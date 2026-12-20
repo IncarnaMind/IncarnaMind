@@ -12,7 +12,6 @@ import {
 import { CONVERSATION_ENDED_COLUMN, CONVERSATION_ENDED_IN_COLUMN } from "../unseenEnd";
 import { MAX_WORDS, toCheckDoc, words } from "./constants";
 import { parseProblemDetail } from "./problemDetail";
-import { parseReplyCitations } from "./replyCitations";
 import type { Preflighting, Running } from "./runtimeTypes";
 import type { ConversationRow, OwnAiConversationsOptions } from "./types";
 
@@ -135,9 +134,7 @@ export function createStoredConversations(ctx: StoredConversationsContext) {
         db,
         log: options.log,
         maxWords: MAX_WORDS,
-        filesPath: Boolean(options.conversationFiles),
         noteStatus: options.noteStatus,
-        citationsOf: options.citationsOf,
         ...(options.mindBlocks && { mindBlocks: options.mindBlocks }),
         ...(options.liveDocuments && { liveDocuments: options.liveDocuments }),
         ...(options.agentClient && { agentClient: options.agentClient }),
@@ -147,7 +144,6 @@ export function createStoredConversations(ctx: StoredConversationsContext) {
           const now = running.get(conversationId);
           return now?.live.turnId() === turnId ? now.live.questions() : [];
         },
-        parseReplyCitations: (raw) => parseReplyCitations(raw, options.log),
         parseProblemDetail: (raw) => parseProblemDetail(raw, options.log),
         toCheckDoc,
       },

@@ -19,8 +19,6 @@ export interface OwnAiRunRequest {
   /** False when a warm lease's MCP child connection died between turns, forcing a cold restart. */
   toolsAlive?(): boolean;
   tools: readonly string[] | "all";
-  /** True when conversation-files mode mirrors Library files and routes marker Note writes (#4392). */
-  conversationFiles?: boolean;
   /**
    * The agent works with its own tools too, on the User's own settings for it (#3653): beside
    * IncarnaMind's server it keeps what it can do by itself, IncarnaMind's instructions are added

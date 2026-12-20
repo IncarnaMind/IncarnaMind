@@ -130,7 +130,6 @@ interface TurnSnapshot {
 }
 
 async function setupHarness(options: { conversationFiles?: boolean; examples?: boolean } = {}) {
-  const conversationFiles = options.conversationFiles ?? true;
   const conversationsDir = await createTempDataFolder();
   const stateFile = join(await createTempDataFolder(), "conversation-files-dirs.json");
   const folderFor = async (key: string) => {
@@ -178,7 +177,6 @@ async function setupHarness(options: { conversationFiles?: boolean; examples?: b
       transcriber,
       transcriptionModelSource: NO_TRANSCRIPTION_FILES,
       transcriptionKeyFetch: async () => new Response(null, { status: 200 }),
-      ...(conversationFiles && { conversationFiles: true }),
       ...(options.examples && {
         paths: { examples: resolve(__dirname, "../../resources/examples") },
       }),
@@ -229,8 +227,6 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
   it("matches every scope case for Documents, other Notes, and INDEX.txt scope line in English and Simplified Chinese", async () => {
     const env = await setupHarness({ conversationFiles: true });
     try {
-      expect((await env.core.getAgents()).conversationFiles).toBe(true);
-
       const folderA = await env.core.createLibraryGroup({ name: "Project A", description: "" });
       const subA = await env.core.createLibraryGroup({
         name: "Sub A",
@@ -762,7 +758,7 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
     });
     const started = await startAgentsCore(
       checkingModel({}),
-      { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+      { ownAi: runner, conversationFilesStore: store },
       { modelSetUp: false },
     );
     started.core.on(
@@ -1112,7 +1108,7 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
     });
     const started = await startAgentsCore(
       checkingModel({}),
-      { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+      { ownAi: runner, conversationFilesStore: store },
       { modelSetUp: false },
     );
     started.core.on(
@@ -1230,21 +1226,6 @@ describe("Note conversation files follow the Note box effective scope (#4392)", 
       }
     } finally {
       await started.core.close();
-    }
-  });
-
-  it("sets getAgents().conversationFiles only when the conversation-files switch is on (#4392)", async () => {
-    const offEnv = await setupHarness({ conversationFiles: false });
-    try {
-      expect((await offEnv.core.getAgents()).conversationFiles).toBeUndefined();
-    } finally {
-      await offEnv.core.close();
-    }
-    const onEnv = await setupHarness({ conversationFiles: true });
-    try {
-      expect((await onEnv.core.getAgents()).conversationFiles).toBe(true);
-    } finally {
-      await onEnv.core.close();
     }
   });
 });

@@ -12,6 +12,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadDryRunHandlers } from "./dryRunShapes.mjs";
 
 const rawArgs = process.argv.slice(2);
@@ -465,6 +466,37 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
             includeReplacedInCites,
             forceJudge,
           );
+        } else {
+          const indexPath = join(session.cwd, "library", "INDEX.txt");
+          if (existsSync(indexPath)) {
+            const index = readFileSync(indexPath, "utf8");
+            const sTokens = new Set((s.text.toLowerCase().match(/[a-z0-9]+|[\u4e00-\u9fff]/g) ?? []).filter((w) => w.length >= 2 || /[\d\u4e00-\u9fff]/.test(w)));
+            let best = null;
+            for (const [, raw] of index.matchAll(/^- ([^|\n]+?) \|/gm)) {
+              const trimmed = (raw ?? "").trim();
+              if (!trimmed) continue;
+              const rel = trimmed.startsWith("library/") ? trimmed : `library/${trimmed}`;
+              const full = join(session.cwd, rel);
+              if (!existsSync(full)) continue;
+              for (const rawLine of readFileSync(full, "utf8").split("\n")) {
+                const line = rawLine.trim();
+                if (!line || line.startsWith("#") || line.startsWith("[")) continue;
+                const lTokens = new Set((line.toLowerCase().match(/[a-z0-9]+|[\u4e00-\u9fff]/g) ?? []).filter((w) => w.length >= 2 || /[\d\u4e00-\u9fff]/.test(w)));
+                let score = 0;
+                for (const t of lTokens) if (sTokens.has(t)) score += 1;
+                if (score >= 2 && (!best || score > best.score)) {
+                  best = { file: rel, quote: line, score };
+                }
+              }
+            }
+            if (best) {
+              judged = {
+                verdict: "supported",
+                cites: [{ file: best.file, quote: best.quote }],
+                explanation: "Supported by the mirrored Document.",
+              };
+            }
+          }
         }
       }
       const { missingQuery: _missingQuery, ...reportJudged } = judged;

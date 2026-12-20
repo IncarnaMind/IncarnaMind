@@ -19,7 +19,6 @@ import {
   motionRunning,
   motionSettled,
   newMind,
-  pointAndClick,
   removeDataFolder,
   runCommand,
   setMotionSpeed,
@@ -347,10 +346,10 @@ test("in Chinese: footnotes typed with an input method number together with an A
   await expect(area).toHaveAttribute("aria-label", "脚注");
   await expect(areaTexts(window)).toHaveText(["每月两次。", "小潮在上下弦月"]);
 
-  // An Answer's Citation, added to the note after them, is 3, in the text and the area.
+  // A Citation, added to the note after them, is 3, in the text and the area.
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -359,8 +358,7 @@ test("in Chinese: footnotes typed with an input method number together with an A
       },
     ],
   });
-  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await askNoteOwnAi(window, "When do spring tides happen?");
   const answer = editor.locator(":scope > p").nth(1);
   await expect(answer.getByTestId("citation-chip")).toHaveText("3");
   const citationRow = area.getByTestId("footnote-row-citation");
@@ -444,7 +442,7 @@ test("two Citations of one page show that page's one footnote number, as Word nu
   await editor.click();
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -453,8 +451,7 @@ test("two Citations of one page show that page's one footnote number, as Word nu
       },
     ],
   });
-  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await askNoteOwnAi(window, "When do spring tides happen?");
   const chip = editor.getByTestId("citation").first().getByTestId("citation-chip");
   await expect(chip).toHaveText("1");
 
@@ -512,7 +509,7 @@ for (const motion of ["on", "off"] as const) {
     await window.keyboard.type("Spring tides");
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
-      target: "reply",
+      target: "note",
       entries: [
         {
           docId,
@@ -521,8 +518,7 @@ for (const motion of ["on", "off"] as const) {
         },
       ],
     });
-    await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-    await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+    await askNoteOwnAi(window, "When do spring tides happen?");
     await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "found");
 
     // The Answer's Citation, kept in the note, copied into a footnote's text.

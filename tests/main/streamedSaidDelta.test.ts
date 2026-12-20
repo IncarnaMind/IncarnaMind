@@ -112,53 +112,32 @@ function assertDeltaContractAndZeroStartsWith(
   expect(chunks.join(""), `${label}: assembled writing`).toBe(expectedCombined);
 }
 
-function assertSwitchOffPayloadParity(
-  label: string,
-  onSteps: readonly SaidStep[],
-  offSteps: readonly SaidStep[],
-): void {
-  expect(
-    offSteps.map((s) => s.text),
-    `${label}: identical text stream when switch is off`,
-  ).toEqual(onSteps.map((s) => s.text));
-  for (const step of offSteps) {
-    expect("delta" in step, `${label}: no delta key when switch is off`).toBe(false);
-    expect("partId" in step, `${label}: no partId key when switch is off`).toBe(false);
-  }
-}
-
 describe("Item 4 (#4392): every Note-conversation producer attaches delta on growing said items", () => {
-  // protects=Item 4 (#4392): createStreamedPart attaches delta and partId to every growing said item when filesMode is true and omits both when false; fails_when=a growing chunk lacks delta or switch-off leaks delta/partId
-  it("createStreamedPart carries delta on every growing chunk with switch on and omits metadata with switch off", () => {
-    const runWith = (filesMode: boolean): SaidStep[] => {
-      const part = createStreamedPart(filesMode);
-      const out: SaidStep[] = [];
-      const push = (step: SaidStep | null) => {
-        if (step) out.push(step);
-      };
-      push(part.append("   "));
-      push(part.append("Writing"));
-      push(part.append(" "));
-      push(part.append("paragraph."));
-      part.reset();
-      push(part.append("Closing"));
-      push(part.append(" part one"));
-      push(part.append(" and part two."));
-      return out;
+  // protects=Item 4 (#4392): createStreamedPart attaches delta and partId to every growing said item; fails_when=a growing chunk lacks delta or partId
+  it("createStreamedPart carries delta on every growing chunk", () => {
+    const part = createStreamedPart();
+    const out: SaidStep[] = [];
+    const push = (step: SaidStep | null) => {
+      if (step) out.push(step);
     };
+    push(part.append("   "));
+    push(part.append("Writing"));
+    push(part.append(" "));
+    push(part.append("paragraph."));
+    part.reset();
+    push(part.append("Closing"));
+    push(part.append(" part one"));
+    push(part.append(" and part two."));
 
-    const onSteps = runWith(true);
-    const offSteps = runWith(false);
     assertDeltaContractAndZeroStartsWith(
       "createStreamedPart",
-      onSteps,
+      out,
       "   Writing paragraph.\n\nClosing part one and part two.",
     );
-    assertSwitchOffPayloadParity("createStreamedPart", onSteps, offSteps);
   });
 
-  // protects=Item 4 (#4392): Claude Code (ownAi.ts) attaches delta to every growing text_delta said item in a Note conversation when conversationFiles is on, so nextWritingDelta never hits startsWith, and omits delta/partId when off; fails_when=Claude Code emits a growing said item without delta or alters switch-off payloads
-  it("Claude Code (ownAi.ts) carries delta on every growing said item with switch on and omits metadata with switch off", async () => {
+  // protects=Item 4 (#4392): Claude Code (ownAi.ts) attaches delta to every growing text_delta said item in a Note conversation so nextWritingDelta never hits startsWith; fails_when=Claude Code emits a growing said item without delta
+  it("Claude Code (ownAi.ts) carries delta on every growing said item", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "delta-cc-")));
     try {
       const bin = join(dir, "claude");
@@ -215,49 +194,39 @@ rl.on("line", (line) => {
 `,
       );
 
-      const runOnce = async (conversationFiles: boolean): Promise<SaidStep[]> => {
-        launch.mockImplementation(spawnScript(script));
-        const steps: SaidStep[] = [];
-        const runner = createOwnAi({ command: bin, conversations: join(dir, "convs") });
-        const end = await runner.run({
-          client: "claude-code",
-          server: { command: "node", args: ["server.js"], env: {} },
-          tools: "all",
-          instructions: "Answer.",
-          prompt: "Question.",
-          conversationFiles,
-          conversation: {
-            key: `delta-cc-${conversationFiles ? "on" : "off"}`,
-            sessionId: conversationFiles
-              ? "22222222-2222-4222-8222-222222222222"
-              : "33333333-3333-4333-8333-333333333333",
-            resume: false,
-          },
-          own: { ask: async () => "deny" },
-          progress: (step) => {
-            if (step.kind === "said") steps.push(step);
-          },
-          signal: new AbortController().signal,
-        });
-        expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
-        return steps;
-      };
-
-      const onSteps = await runOnce(true);
-      const offSteps = await runOnce(false);
+      launch.mockImplementation(spawnScript(script));
+      const steps: SaidStep[] = [];
+      const runner = createOwnAi({ command: bin, conversations: join(dir, "convs") });
+      const end = await runner.run({
+        client: "claude-code",
+        server: { command: "node", args: ["server.js"], env: {} },
+        tools: "all",
+        instructions: "Answer.",
+        prompt: "Question.",
+        conversation: {
+          key: "delta-cc-on",
+          sessionId: "22222222-2222-4222-8222-222222222222",
+          resume: false,
+        },
+        own: { ask: async () => "deny" },
+        progress: (step) => {
+          if (step.kind === "said") steps.push(step);
+        },
+        signal: new AbortController().signal,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
       assertDeltaContractAndZeroStartsWith(
         "Claude Code",
-        onSteps,
+        steps,
         "   Writing paragraph.\n\nClosing part one and part two.",
       );
-      assertSwitchOffPayloadParity("Claude Code", onSteps, offSteps);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  // protects=Item 4 (#4392): Codex (codexConversation.ts) attaches delta to every growing item/agentMessage/delta said item when filesMode is on, so nextWritingDelta never hits startsWith, and omits delta/partId when off; fails_when=Codex emits a growing said item without delta or alters switch-off payloads
-  it("Codex (codexConversation.ts) carries delta on every growing said item with switch on and omits metadata with switch off", async () => {
+  // protects=Item 4 (#4392): Codex (codexConversation.ts) attaches delta to every growing item/agentMessage/delta said item so nextWritingDelta never hits startsWith; fails_when=Codex emits a growing said item without delta
+  it("Codex (codexConversation.ts) carries delta on every growing said item", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "delta-codex-")));
     shell.PATH = dir;
     shell.HOME = dir;
@@ -295,46 +264,38 @@ rl.on("line", (line) => {
 `,
       );
 
-      const runOnce = async (filesMode: boolean): Promise<SaidStep[]> => {
-        launch.mockImplementation(spawnScript(script));
-        const steps: SaidStep[] = [];
-        const end = await runCodexConversation({
-          path: join(dir, "codex"),
-          cwd: dir,
-          server: { command: "node", args: ["server.js"], env: {} },
-          tools: "all",
-          instructions: "Answer.",
-          prompt: "Question.",
-          thread: null,
-          kept: async () => {},
-          own: { ask: async () => "deny" },
-          filesMode,
-          progress: (step) => {
-            if (step.kind === "said") steps.push(step);
-          },
-          signal: new AbortController().signal,
-          maxBytes: 1024 * 1024,
-          stallMs: 10_000,
-        });
-        expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
-        return steps;
-      };
-
-      const onSteps = await runOnce(true);
-      const offSteps = await runOnce(false);
+      launch.mockImplementation(spawnScript(script));
+      const steps: SaidStep[] = [];
+      const end = await runCodexConversation({
+        path: join(dir, "codex"),
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        tools: "all",
+        instructions: "Answer.",
+        prompt: "Question.",
+        thread: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => {
+          if (step.kind === "said") steps.push(step);
+        },
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
       assertDeltaContractAndZeroStartsWith(
         "Codex",
-        onSteps,
+        steps,
         "Writing paragraph.\n\nClosing part one and part two.",
       );
-      assertSwitchOffPayloadParity("Codex", onSteps, offSteps);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 
-  // protects=Item 4 (#4392): ACP (acpAdapter.ts) attaches delta to every growing agent_message_chunk said item when filesMode is on, so nextWritingDelta never hits startsWith, and omits delta/partId when off; fails_when=ACP emits a growing said item without delta or alters switch-off payloads
-  it("ACP (acpAdapter.ts) carries delta on every growing said item with switch on and omits metadata with switch off", async () => {
+  // protects=Item 4 (#4392): ACP (acpAdapter.ts) attaches delta to every growing agent_message_chunk said item so nextWritingDelta never hits startsWith; fails_when=ACP emits a growing said item without delta
+  it("ACP (acpAdapter.ts) carries delta on every growing said item", async () => {
     const dir = await realpath(await mkdtemp(join(tmpdir(), "delta-acp-")));
     shell.PATH = dir;
     shell.HOME = dir;
@@ -367,38 +328,30 @@ rl.on("line", (line) => {
 `,
       );
 
-      const runOnce = async (filesMode: boolean): Promise<SaidStep[]> => {
-        launch.mockImplementation(spawnScript(script));
-        const steps: SaidStep[] = [];
-        const end = await runQwenConversation({
-          path: script,
-          cwd: dir,
-          server: { command: "node", args: ["server.js"], env: {} },
-          instructions: "Answer.",
-          prompt: "Question.",
-          session: null,
-          kept: async () => {},
-          own: { ask: async () => "deny" },
-          filesMode,
-          progress: (step) => {
-            if (step.kind === "said") steps.push(step);
-          },
-          signal: new AbortController().signal,
-          maxBytes: 1024 * 1024,
-          stallMs: 10_000,
-        });
-        expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
-        return steps;
-      };
-
-      const onSteps = await runOnce(true);
-      const offSteps = await runOnce(false);
+      launch.mockImplementation(spawnScript(script));
+      const steps: SaidStep[] = [];
+      const end = await runQwenConversation({
+        path: script,
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Answer.",
+        prompt: "Question.",
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: (step) => {
+          if (step.kind === "said") steps.push(step);
+        },
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "finished", reply: "Closing part one and part two." });
       assertDeltaContractAndZeroStartsWith(
         "ACP",
-        onSteps,
+        steps,
         "   Writing paragraph.\n\nClosing part one and part two.",
       );
-      assertSwitchOffPayloadParity("ACP", onSteps, offSteps);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

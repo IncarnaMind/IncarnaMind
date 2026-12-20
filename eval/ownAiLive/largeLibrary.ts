@@ -508,7 +508,6 @@ async function prepareOrReuseLibrary(options: {
   const host = await openHost({
     dataDir,
     appHome,
-    conversationFiles: false,
   });
   try {
     const allDocIds = new Set<string>();
@@ -1303,7 +1302,6 @@ export async function runLargeLibrary(options: {
       const host = await options.openHost({
         dataDir: runDataDir,
         appHome: runAppHome,
-        conversationFiles,
       });
       try {
         const allDocs = await host.listDocuments();

@@ -15,7 +15,6 @@ import {
   ASKED_CHECK_MS,
   type AskedCheckEnd,
   type NoteChangeApplied,
-  type NoteReadBatch,
   type NoteSelectionBlock,
 } from "../api";
 import { isSealedCheckClient } from "./clients";
@@ -125,30 +124,24 @@ export interface CheckRun {
 }
 
 /**
- * Every Tool a Note's conversation needs (#3653, #4043): includes `hand_over_file` so a file the
- * run made reaches the Library by its path, and omits `read_request` because each turn already
- * carries the User's request and the Note's `mindId` (never a queued external handoff).
+ * Every Tool a Note's conversation offers (#3653, #4043, #4392): includes `hand_over_file`, omits
+ * `read_request` (each turn already carries the User's request and mindId), and omits the five
+ * reading Tools replaced by mirrored Library files.
  */
 export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
-  (tool) => tool !== "read_request",
+  (tool) => tool !== "read_request" && !CONVERSATION_FILES_OMITTED_TOOLS.has(tool),
 );
 
 /**
  * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks, and omits the five reading Tools when `conversationFiles` is on (#4392).
+ * sealed background checks (#4392).
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
-  options?: { readonly conversationFiles?: boolean },
-): readonly AgentToolName[] => {
-  const base =
-    client && !isSealedCheckClient(client as AgentClientId)
-      ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
-      : CONVERSATION_TOOLS;
-  return options?.conversationFiles === true
-    ? base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool))
-    : base;
-};
+): readonly AgentToolName[] =>
+  client && !isSealedCheckClient(client as AgentClientId)
+    ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
+    : CONVERSATION_TOOLS;
 
 /** The words selected in one top-level Block of the Note, by the plain text kept around them. */
 export type SelectedInBlock = NoteSelectionBlock;
@@ -161,8 +154,6 @@ export type SelectedInBlock = NoteSelectionBlock;
 export interface ConversationRun extends ConversationHears {
   kind: "conversation";
   tools: readonly AgentToolName[];
-  /** True when the conversation receives Documents and other Notes as files in `library/` (#4392). */
-  conversationFiles?: boolean;
   /** Version reported at `initialize` when the run also set the program's output limit (#4043). */
   programVersion?(): string | null;
   /** Model id reported by the program for this turn, or null when unreported (#4303). */
@@ -192,7 +183,6 @@ export interface ConversationRun extends ConversationHears {
 /** What the server already knows a Tool call names as it starts, from its own input. */
 export interface CallStarting {
   summary?: string;
-  readBatch?: NoteReadBatch;
   documentIds?: readonly string[];
 }
 

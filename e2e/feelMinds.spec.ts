@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { openFromAll } from "./all";
 import {
@@ -21,6 +20,7 @@ import { endFeel, startFeel } from "./feel";
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
@@ -81,10 +81,6 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
     await addDocuments(window, [join(sources, "Tides.pdf")]);
     await expectReadyDocuments(window, 1);
   });
-  const docId = await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return (await core.listDocuments())[0]?.id ?? "";
-  });
   await feel.step("new Mind", async () => {
     await pointAndClick(window, window.getByTestId("plus-menu"));
     await pointAndClick(window, window.getByTestId("plus-new-mind"));
@@ -100,24 +96,21 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
 
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
+    via: "files",
     entries: [
       {
-        docId,
-        quoteMatch: "every 12 months",
-        text: "Harbours publish the times of high water every 12 months {{H}}.",
+        text: "Harbours publish the times of high water every 12 months.",
       },
     ],
   });
   await feel.step("ask a Question", async () => {
-    await askNoteOwnAi(window, "When do harbours publish the times of high water?", {
-      openReply: true,
-    });
-    await expect(
-      window.getByTestId("note-column-reply").getByTestId("citation-chip").first(),
-    ).toBeVisible();
+    await askNoteOwnAi(window, "When do harbours publish the times of high water?");
+    await checkAndCiteInNote(window);
+    await expect(editorOf(window).getByTestId("citation-chip").first()).toBeVisible();
   });
-  const chip = window.getByTestId("note-column-reply").getByTestId("citation-chip").first();
+  await window.getByTestId("note-ask-input").focus();
+  const chip = editorOf(window).getByTestId("citation-chip").first();
   await feel.step("open a Citation", async () => {
     await pointAndClick(window, chip);
     await expect(window.getByTestId("citation-card")).toBeVisible();

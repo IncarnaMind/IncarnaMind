@@ -783,7 +783,7 @@ describe("Antigravity host result bound (#4339)", () => {
   }, 60_000);
 
   // protects=#4339: the three acceptance content rows (30-sentence Check in a conversation with no Passages in the request, 200-sentence Note read, five long Passages read) deliver identical content on Antigravity as on Claude Code / main, and Claude Code's requests and tool results are byte-identical; fails_when=any sentence/character/Passage is lost across Antigravity's extra pages or Claude Code's output changes
-  it.each([false, true])(
+  it.each([true])(
     "delivers identical content across the three acceptance rows while keeping Claude Code byte-equal (conversation files %s)",
     async (files) => {
       const thirtySentences = makeSentences(30, "Contract term");
@@ -1157,7 +1157,7 @@ describe("Antigravity host result bound (#4339)", () => {
   // Stop between split rule parts restarts cleanly at Part 1 on the next turn; fails_when=preload
   // drops under the 10,000 B tool cap, rules are shortened, or Stop leaves the session believing it
   // already received the rules
-  it.each([false, true])(
+  it.each([true])(
     "keeps whole rules in <preloaded-check-data> with zero check_mind_yourself calls on request-covered paths and resets split parts on Stop (conversation files %s)",
     async (files) => {
       const extractOffer = (prompt: string): AgentCheckTask => {

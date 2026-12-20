@@ -685,10 +685,10 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   await expect(window.getByTestId("viewer-title")).toHaveText("Supply agreement");
   await expect(window.getByTestId("mind-pane")).toBeVisible();
 
-  // A Question beside the Mind cites the clause, by its section.
+  // A Citation in the Note cites the clause, by its section.
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -697,9 +697,8 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
       },
     ],
   });
-  await askNoteOwnAi(window, "Is total liability capped?", { openReply: true });
-  const answer = window.getByTestId("note-column-reply").last();
-  const chip = answer.getByTestId("citation-chip");
+  await askNoteOwnAi(window, "Is total liability capped?");
+  const chip = window.getByTestId("mind-editor").getByTestId("citation-chip").last();
   await expect(chip).toHaveAttribute(
     "aria-label",
     "Citation 1: Supply agreement, § Clause 9 Limitation of liability. Quote found in § Clause 9 Limitation of liability",

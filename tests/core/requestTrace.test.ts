@@ -135,13 +135,10 @@ async function setup(
     agents: await agentsAdapter(dataDir),
     createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
     ownAi,
-    conversationFiles,
-    ...(conversationFiles && {
-      conversationFilesStore: createConversationFilesStore({
-        folderOf,
-        conversationsRoot: () => conversations,
-        stateFile: join(dataDir, "conversation-files-dirs.json"),
-      }),
+    conversationFilesStore: createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => conversations,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
     }),
     log: logger,
     requestTraces: createRequestTraceStore(dataDir, logger),
@@ -198,31 +195,24 @@ const fieldsOf = (line: string) =>
     [...line.matchAll(/(\w+)=([^ ]+)/g)].map(([, key, value]) => [key, Number(value)]),
   );
 
-const CLIENT_MODES = CLIENTS.flatMap(([program, command, fixture]) => [
-  { program, command, fixture, conversationFiles: false },
-  { program, command, fixture, conversationFiles: true },
-]);
+const CLIENT_MODES = CLIENTS.map(([program, command, fixture]) => ({
+  program,
+  command,
+  fixture,
+}));
 
 it.each(CLIENT_MODES)(
-  "records a complete $program Note request with a content-free summary (conversation files $conversationFiles)",
-  async ({ program, command, fixture, conversationFiles }) => {
-    const ctx = await setup([program, command, fixture], "request-trace", conversationFiles);
+  "records a complete $program Note request with a content-free summary",
+  async ({ program, command, fixture }) => {
+    const ctx = await setup([program, command, fixture], "request-trace", true);
     const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
     expect(start.kind).toBe("started");
     if (start.kind !== "started") throw new Error("Note request did not start.");
     const folder = join(ctx.traces, start.conversationId);
     const recorded = await readTrace(join(folder, `${start.turnId}.jsonl`));
     expect(await readdir(ctx.logDir)).toEqual([LOG_FILE]);
-    if (conversationFiles) {
-      expect(recorded.events.some(({ event }) => event === "tool.start")).toBe(false);
-      expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(false);
-    } else {
-      expect(
-        recorded.events.some(({ event }) => event === "tool.start"),
-        recorded.text,
-      ).toBe(true);
-      expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(true);
-    }
+    expect(recorded.events.some(({ event }) => event === "tool.start")).toBe(false);
+    expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(false);
     expect(recorded.events.some(({ event }) => event === "program.end")).toBe(true);
     expect(recorded.events.some(({ event }) => event === "program.stderr")).toBe(true);
     if (program !== "opencode") {
@@ -237,10 +227,7 @@ it.each(CLIENT_MODES)(
     expect(recorded.text).toContain("[redacted]");
     const summary = await ctx.summary();
     const lines = summary.split("\n").filter((line) => line.includes(start.turnId));
-    const expectedSummaryEvents = conversationFiles
-      ? ["start", "firstText", "model", "program", "end"]
-      : ["start", "firstTool", "firstText", "model", "tool", "program", "end"];
-    for (const event of expectedSummaryEvents) {
+    for (const event of ["start", "firstText", "model", "program", "end"]) {
       expect(
         lines.some((line) => line.includes(`request.${event} `)),
         summary,
@@ -252,38 +239,33 @@ it.each(CLIENT_MODES)(
     expect(lines.join("\n")).not.toContain(ctx.documentId);
     const end = fieldsOf(lines.find((line) => line.includes("request.end ")) ?? "");
     expect(end.totalMs).toBe(end.toolMs + end.programMs + end.askMs + end.waitingMs);
-    if (!conversationFiles) {
-      expect(end.firstToolMs).toBeLessThanOrEqual(end.totalMs);
-    }
     expect(end.firstTextMs).toBeLessThanOrEqual(end.totalMs);
-    expect(end.toolCalls).toBe(conversationFiles ? 0 : 1);
+    expect(end.toolCalls).toBe(0);
     expect(end.modelRequests).toBe(1);
-    if (conversationFiles) {
-      const landed = await vi.waitFor(() => {
-        const found = ctx.notes.find(
-          (each) => each.turnId === start.turnId && each.state === "landed",
-        );
-        expect(found).toBeDefined();
-        return found;
-      });
-      expect(landed?.steps).toContainEqual(
-        expect.objectContaining({
-          kind: "call",
-          tool: "read_passages",
-          summary: TITLE,
-          documentId: ctx.documentId,
-        }),
+    const landed = await vi.waitFor(() => {
+      const found = ctx.notes.find(
+        (each) => each.turnId === start.turnId && each.state === "landed",
       );
-      expect(await ctx.core.listAgentActivity(ctx.pairing.id)).toContainEqual(
-        expect.objectContaining({
-          tool: "read_passages",
-          summary: TITLE,
-          documentIds: [ctx.documentId],
-        }),
-      );
-      // The scripted trace also runs an opaque shell command (`echo scripted`), so reading coverage is unknown.
-      expect(landed?.reading).toMatchObject({ kind: "unknown" });
-    }
+      expect(found).toBeDefined();
+      return found;
+    });
+    expect(landed?.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "call",
+        tool: "read_passages",
+        summary: TITLE,
+        documentId: ctx.documentId,
+      }),
+    );
+    expect(await ctx.core.listAgentActivity(ctx.pairing.id)).toContainEqual(
+      expect.objectContaining({
+        tool: "read_passages",
+        summary: TITLE,
+        documentIds: [ctx.documentId],
+      }),
+    );
+    // The scripted trace also runs an opaque shell command (`echo scripted`), so reading coverage is unknown.
+    expect(landed?.reading).toMatchObject({ kind: "unknown" });
 
     if (program === "claude-code") {
       const follow = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Read it again." });

@@ -9,7 +9,6 @@ import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   launchApp,
   motionSettled,
   newMind,
@@ -20,13 +19,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
-import {
-  askNoteOwnAi,
-  assertNoBuiltInChatModel,
-  connectOwnAiStandIn,
-  installOwnAiDriverShim,
-  writeOwnAiScenario,
-} from "./ownAiStandIn";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A Note's Citations read as plain text until the User shows their numbers (#4155): the chip of a
@@ -583,51 +576,6 @@ test("a Note in an author–date style reads as before: no hidden chips, no unde
   await drawn(window);
   await expect(window.getByTestId("citation-card")).toHaveCount(0);
   await expect(window.getByTestId("claim-card")).toHaveCount(0);
-});
-
-test("a reply in a Note's own-AI conversation keeps its chips while the Note's are hidden", async () => {
-  test.setTimeout(240_000);
-  await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const binDir = await createDataFolder();
-  const scenarioDir = await createDataFolder();
-  const claudeBin = await installOwnAiDriverShim(binDir);
-  const { app, window } = await launchApp(dataDir, {
-    citationNumbers: false,
-    ownAi: claudeBin,
-    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-  });
-  try {
-    await dismissChatSetup(window);
-    await connectOwnAiStandIn(window);
-    await setWindowSize(app, window, 1440, 900);
-    await addDocuments(window, [join(sources, "Tides.pdf")]);
-    const tidesId = await documentIdOf(window, "Tides");
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await writeOwnAiScenario(scenarioDir, {
-      mode: "cite-script",
-      target: "reply",
-      entries: [
-        {
-          docId: tidesId,
-          quoteMatch: "Harbours publish",
-          text: "Harbours publish the times of high water every 12 months {{H}}.",
-        },
-      ],
-    });
-    await askNoteOwnAi(window, "When do harbours publish the times of high water?", {
-      openReply: true,
-    });
-    const reply = window.getByTestId("note-column-reply").last();
-    const chip = reply.getByTestId("citation-chip").first();
-    await expect(chip).toBeVisible();
-    await expect(chip).not.toHaveClass(/citation-marker--hidden/);
-    expect(await chip.evaluate((each) => each.getBoundingClientRect().width)).toBeGreaterThan(0);
-  } finally {
-    await app.close();
-    await removeDataFolder(binDir);
-    await removeDataFolder(scenarioDir);
-  }
 });
 
 const HARBOUR_REPORT = buildPdf([

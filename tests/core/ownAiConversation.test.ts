@@ -21,8 +21,6 @@ import type { OwnAiAsk, OwnAiRunner, OwnAiStatus, Pictures } from "../../src/cor
 import { agentSocketPath } from "../../src/core/agents";
 import { MAX_CHANGE_CHARS } from "../../src/core/agents/access";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "../../src/core/agents/conversationFilesPrompt";
-import { countLines, OPENCODE_TOOL_OUTPUT } from "../../src/core/agents/resultBound";
-import { estimateTokens } from "../../src/core/answers/context";
 import {
   type AgentLaunch,
   type AgentToolName,
@@ -45,7 +43,6 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
-import { createCodexDeliveryTracker } from "../../src/main/codexDelivery";
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { sentenceReasonText } from "../../src/renderer/src/cost";
 import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
@@ -219,111 +216,6 @@ const untilStopped = (_agent: Agent, request: RunRequest) =>
  * A runner whose command line is `act`, connected by `connect`: it records each run and each purge.
  * `folders`: where it keeps each conversation's folder, by its key.
  */
-const PLACES = ["Larkmoor", "Pellin", "Ashby", "Corvane", "Dunmere", "Eastwick", "Fenholm"];
-const SECTIONS = ["Operations", "Safety", "Maintenance", "Staffing", "Finance", "Plans"];
-const THINGS = ["delays", "inspections", "refunds", "berth checks", "fog holds", "repairs"];
-
-/**
- * A long made-up terminal report of about 40,000 characters, the length of the longest a User
- * asks a summary of: its sections twice over, each of six paragraphs of figures.
- */
-function terminalReport(index: number, rand: ReturnType<typeof random>): string {
-  const between = (low: number, high: number) => low + Math.floor(rand.next() * (high - low + 1));
-  const place = `${PLACES[index % PLACES.length]} ${index + 1}`;
-  const sentence = () => {
-    const [n, m, p, d] = [between(12, 9000), between(40, 5000), between(3, 97), between(2, 400)];
-    const thing = rand.pick(THINGS);
-    const opener = rand.pick([
-      `During the year the terminal recorded ${n} ${thing} across its ${m} sailings`,
-      `The harbour office counted ${n} ${thing}, which is ${p} percent of the ${m} planned`,
-      `Staff logged ${n} ${thing} in the second quarter, against ${m} the year before`,
-      `A review of ${m} records found ${n} ${thing}, with ${p} percent resolved on the day`,
-    ]);
-    const tail = rand.pick([
-      `The duty manager noted that the figure had moved by ${d} since the spring review.`,
-      "The board asked for the same count to be repeated in October.",
-      `Most cases were small, and ${d} needed a second visit from the maintenance crew.`,
-      `No change to the printed notice was made, although ${d} passengers asked about it.`,
-    ]);
-    return `${opener}. ${tail}`;
-  };
-  const lines = [
-    `# Terminal report ${place}`,
-    "",
-    `Key figures. The ${place} terminal carried ${between(21_000, 98_000).toLocaleString("en")} passengers in 2025.`,
-    "",
-  ];
-  for (let round = 1; round <= 2; round += 1) {
-    for (const section of SECTIONS) {
-      lines.push(`## ${round === 1 ? section : `${section} (part ${round})`}`, "");
-      for (let at = 0; at < 6; at += 1) {
-        lines.push(Array.from({ length: between(3, 4) }, sentence).join(" "), "");
-      }
-    }
-  }
-  return lines.join("\n");
-}
-
-/** read_passages' declared characters in a listing of Tools, which Claude Code reads (#3970). */
-const declaredOf = (tools: { name: string; _meta?: Record<string, unknown> }[]) =>
-  tools.find((each) => each.name === "read_passages")?._meta?.["anthropic/maxResultSizeChars"];
-
-/** The tokens a Folder's line says its whole text is. */
-const tokensSaid = (line: string | undefined) =>
-  Number(line?.match(/about ([0-9,]+) tokens/)?.[1]?.replaceAll(",", "") ?? Number.NaN);
-
-/**
- * The line about the Note's Folder in the request each of `asks` hands the run, one after
- * another in the Note's conversation, with `reports` long reports and `texts` filed in the Folder
- * beside its one short report; a plan's handle, new each request, reads as P.
- */
-async function folderLinesFor(
-  asks: readonly string[],
-  {
-    reports = 0,
-    texts = [],
-    client,
-    alone = false,
-  }: {
-    reports?: number;
-    texts?: readonly [string, string][];
-    client?: "codex" | "opencode";
-    /** Only the reports and texts in the Folder, without its first Document. */
-    alone?: boolean;
-  } = {},
-) {
-  const run = runner(async () => ({ kind: "finished", reply: "Done." }));
-  const { core, mindId, harbourId, sources, ended, reportId } = await written(run.adapter, {
-    ...(client && { client }),
-    conversationFiles: false,
-  });
-  if (alone) await core.assignDocumentGroup(reportId, null);
-  const rand = random(3970);
-  const added = await addAndProcess(
-    core,
-    await Promise.all([
-      ...Array.from({ length: reports }, (_, at) =>
-        writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
-      ),
-      ...texts.map(([name, text]) => writeSourceFile(sources, name, text)),
-    ]),
-  );
-  for (const each of added) await core.assignDocumentGroup(each.id, harbourId);
-  const lines: (string | undefined)[] = [];
-  for (const [at, words] of asks.entries()) {
-    await core.askInNote({ mindId, words });
-    await ended(at + 1);
-    lines.push(
-      run.runs
-        .at(-1)
-        ?.prompt.split("\n")
-        .find((each) => each.startsWith("Its Folder"))
-        ?.replace(/plan [a-z0-9]+/, "plan P"),
-    );
-  }
-  return { lines, folderId: harbourId };
-}
-
 function runner(
   act: (agent: Agent, request: RunRequest) => Promise<RunEnd>,
   status: OwnAiStatus = { kind: "ready" },
@@ -502,10 +394,6 @@ async function written(
       }
     : files;
   const filesAdapters = await (async () => {
-    if (conversationFiles === undefined) return { ownAi };
-    if (!conversationFiles) {
-      return { ...(await ownAiWithFiles(ownAi, false)), conversationFiles: false as const };
-    }
     const withFiles = await ownAiWithFiles(ownAi, true);
     const baseFolder = withFiles.ownAi.folder;
     return {
@@ -677,979 +565,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(readMind(client).toJSON()).toEqual(before);
   });
 
-  // protects=the request handed to the run says in one line how large the Note's Folder's whole text is, by the estimate of what its parts hold, how many parts it comes in and their plan, never its Documents' names, counted at the size the Claude Code IncarnaMind starts takes: ten long reports in 2 parts where the User's own terminal reads them in 11; the run's own connection reads every part at once with that plan, no list_minds first, each part served from it within the characters read_passages declares, and every Document given (#3970); fails_when=the line is missing, lists the Documents, says the ceiling the parts are planned on as their size, counts parts at the terminal's size, or names a plan the run's connection doesn't know, so the AI lists the Folder first, reads it again from part 1 or asks eleven times
-  it("hands the run its Folder's ten long reports in two parts and their plan, read in one round with no listing (switch off)", async () => {
-    const reads: { plan?: string; documents: { documentId: string }[] }[] = [];
-    const sent: string[] = [];
-    let listed = 0;
-    const run = runner(async (agent, request) => {
-      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
-      const answers = await Promise.all(
-        Array.from({ length: Number(parts ?? 0) }, (_, at) =>
-          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
-        ),
-      );
-      sent.push(
-        ...answers.map((each) => (each as { content: { text: string }[] }).content[0]?.text ?? ""),
-      );
-      reads.push(...answers.map((each) => structured<(typeof reads)[number]>(each)));
-      return { kind: "finished", reply: "Read every report." };
-    });
-    const {
-      core,
-      mindId,
-      reportId,
-      harbourId: folderId,
-      sources,
-      ended,
-      claude,
-    } = await written(run.adapter, { conversationFiles: false });
-    core.on("agents.activity", (each) => {
-      if (each.tool === "list_minds") listed += 1;
-    });
-    const rand = random(3970);
-    const reports = await addAndProcess(
-      core,
-      await Promise.all(
-        Array.from({ length: 10 }, (_, at) =>
-          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
-        ),
-      ),
-    );
-    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
-
-    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
-    await ended();
-    const [request] = run.runs;
-    const line = request?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
-    expect(line).toMatch(
-      new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${folderId}\\) holds 11 Documents\\. When the request needs their whole text, it comes in 2 parts with plan [a-z0-9]+: ask read_passages for parts 1 to 2 at once with that plan, no list_minds first\\.$`,
-      ),
-    );
-    expect(request?.prompt).not.toContain("Terminal report");
-    expect(reads).toHaveLength(2);
-    const plan = line?.match(/with plan ([a-z0-9]+):/)?.[1];
-    expect(reads.every((each) => each.plan === plan)).toBe(true);
-    for (const text of sent) {
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(288_000);
-      expect(text.length).toBeLessThan(300_000);
-    }
-    const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
-    expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
-    expect(listed).toBe(0);
-    // The User's own terminal keeps the part its Claude Code keeps whole by default.
-    const terminal = await connectLegacyAgent(claude.launch);
-    const first = structured<{ parts: number }>(
-      await terminal.callTool({
-        name: "read_passages",
-        arguments: { folderId, part: 1, cited: true },
-      }),
-    );
-    expect(first.parts).toBe(11);
-  });
-
-  // protects=on OpenCode, a verified initialize version (>= 2.4.2) with tool_output gives ten long reports in 2 parts (<= 288,000 B, strictly under OPENCODE_TOOL_OUTPUT.max_bytes and 1 line <= max_lines), while an older/absent initialize version or outside terminal keeps 11 parts at 48,000 B (#4043); fails_when=OpenCode stays on 11 parts on verified versions, exceeds OPENCODE_TOOL_OUTPUT, or raises the bound on unverified/absent/outside runs
-  it("gives OpenCode 2 parts on a verified initialize version and keeps 11 parts when older, absent or outside (switch off)", async () => {
-    let nextVersion: string | null = "2.4.2";
-    const runsOut: { parts: number; texts: string[]; documents: number }[] = [];
-    const run = runner(async (agent, request) => {
-      request.onProgramVersion?.(nextVersion);
-      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
-      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const [, parts, plan] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
-      const count = Number(parts ?? 0);
-      const answers = await Promise.all(
-        Array.from({ length: count }, (_, at) =>
-          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
-        ),
-      );
-      const texts = answers.map(
-        (each) => (each as { content: { text: string }[] }).content[0]?.text ?? "",
-      );
-      const docs = new Set(
-        answers.flatMap((each) =>
-          structured<{ documents: { documentId: string }[] }>(each).documents.map(
-            (doc) => doc.documentId,
-          ),
-        ),
-      );
-      runsOut.push({ parts: count, texts, documents: docs.size });
-      return { kind: "finished", reply: "Read every report." };
-    });
-    const {
-      core,
-      mindId,
-      harbourId: folderId,
-      sources,
-      ended,
-      claude: opencode,
-    } = await written(run.adapter, { client: "opencode", conversationFiles: false });
-    const rand = random(3970);
-    const reports = await addAndProcess(
-      core,
-      await Promise.all(
-        Array.from({ length: 10 }, (_, at) =>
-          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
-        ),
-      ),
-    );
-    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
-
-    // 1. Verified version (2.4.2): 2 parts, each <= 288,000 B (< OPENCODE_TOOL_OUTPUT.max_bytes) and 1 line.
-    nextVersion = "2.4.2";
-    await core.askInNote({ mindId, words: "summarise every report" });
-    await ended();
-    expect(runsOut[0]?.parts).toBe(2);
-    expect(runsOut[0]?.documents).toBe(11);
-    for (const text of runsOut[0]?.texts ?? []) {
-      const bytes = Buffer.byteLength(text, "utf8");
-      expect(bytes).toBeLessThanOrEqual(288_000);
-      expect(bytes).toBeLessThan(OPENCODE_TOOL_OUTPUT.max_bytes);
-      expect(countLines(text)).toBe(1);
-      expect(countLines(text)).toBeLessThanOrEqual(OPENCODE_TOOL_OUTPUT.max_lines);
-    }
-
-    // 2. Older version (2.4.1): stays on 11 parts, each <= 48,000 B.
-    nextVersion = "2.4.1";
-    await core.askInNote({ mindId, words: "summarise again" });
-    await ended(2);
-    expect(runsOut[1]?.parts).toBeGreaterThanOrEqual(10);
-    expect(runsOut[1]?.documents).toBe(11);
-    for (const text of runsOut[1]?.texts ?? []) {
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
-    }
-
-    // 3. No version / tool_output absent (null): stays on 11 parts, each <= 48,000 B.
-    nextVersion = null;
-    await core.askInNote({ mindId, words: "summarise a third time" });
-    await ended(3);
-    expect(runsOut[2]?.parts).toBe(runsOut[1]?.parts);
-    expect(runsOut[2]?.documents).toBe(11);
-    for (const text of runsOut[2]?.texts ?? []) {
-      expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(48_000);
-    }
-
-    // 4. Outside terminal connection keeps the 48,000 B part count.
-    const terminal = await connectLegacyAgent(opencode.launch);
-    const first = structured<{ parts: number }>(
-      await terminal.callTool({
-        name: "read_passages",
-        arguments: { folderId, part: 1, cited: true },
-      }),
-    );
-    expect(first.parts).toBe(runsOut[1]?.parts);
-    await terminal.close();
-  });
-
-  // protects=a started Codex Note conversation packs ten long reports into 2 parts (<= 288,000 B and <= 72,000 Codex UTF-8-bytes/4 tokens each) matching Claude Code and OpenCode, while the User's own external Codex terminal stays on the 32,000 B default (#3948); fails_when=started Codex stays fragmented into ~15 parts, exceeds 288,000 B, or raises the external terminal's part size
-  it("packs ten long reports into 2 parts for a started Codex Note conversation while keeping external Codex on 32,000 B (switch off)", async () => {
-    const sent: string[] = [];
-    const reads: { plan: string; documents: { documentId: string }[] }[] = [];
-    const run = runner(async (agent, request) => {
-      request.onPartDelivery?.(true);
-      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const [, parts, plan] = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
-      const count = Number(parts ?? 0);
-      const answers = await Promise.all(
-        Array.from({ length: count }, (_, at) =>
-          agent.callTool({ name: "read_passages", arguments: { folderId, part: at + 1, plan } }),
-        ),
-      );
-      for (const answer of answers) {
-        const text = (answer as { content: { text: string }[] }).content[0]?.text ?? "";
-        sent.push(text);
-        reads.push(structured(answer));
-      }
-      return { kind: "finished", reply: "Summarised." };
-    });
-    const {
-      core,
-      claude: codex,
-      harbourId: folderId,
-      mindId,
-      reportId,
-      sources,
-      ended,
-    } = await written(run.adapter, { client: "codex", conversationFiles: false });
-    const rand = random(3948);
-    const reports = await addAndProcess(
-      core,
-      await Promise.all(
-        Array.from({ length: 10 }, (_, at) =>
-          writeSourceFile(sources, `Codex report ${at + 1}.md`, terminalReport(at, rand)),
-        ),
-      ),
-    );
-    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
-
-    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
-    await ended();
-    expect(reads).toHaveLength(2);
-    for (const text of sent) {
-      const bytes = Buffer.byteLength(text, "utf8");
-      expect(bytes).toBeLessThanOrEqual(288_000);
-      expect(Math.ceil(bytes / 4)).toBeLessThanOrEqual(72_000);
-    }
-    const given = new Set(reads.flatMap((each) => each.documents.map((at) => at.documentId)));
-    expect(given).toEqual(new Set([reportId, ...reports.map((each) => each.id)]));
-
-    // The User's own external Codex terminal keeps the 32,000 B default part bound.
-    const terminal = await connectLegacyAgent(codex.launch);
-    const first = structured<{ parts: number }>(
-      await terminal.callTool({
-        name: "read_passages",
-        arguments: { folderId, part: 1, cited: true },
-      }),
-    );
-    expect(first.parts).toBeGreaterThanOrEqual(10);
-    await terminal.close();
-  });
-
-  // protects=single-Document read_passages(documentId) uses currentPartBound() in started Note conversations for Codex, Claude Code and verified OpenCode (288,000 B, whole ~120 KB Document in 1 call), uses OpenCode's 48,000 B fallback on older versions, keeps external Codex at 32,000 B, and keeps passageId neighbour reads at DEFAULT_RESULT_BOUND (#3948); fails_when=a large single Document still fragments at 32,000 B in a started conversation, external Codex exceeds 32,000 B, or around-reads grow past 32,000 B
-  it("sizes single-Document read_passages by currentPartBound across Codex, Claude Code and OpenCode (switch off)", async () => {
-    const rand = random(394802);
-    const bigBody = Array.from({ length: 4 }, (_, at) => terminalReport(at, rand)).join("\n\n");
-    const textOf = (res: unknown) =>
-      (res as { content: { text: string }[] }).content[0]?.text ?? "";
-
-    for (const client of ["codex", "claude-code", "opencode"] as const) {
-      const seenReads: { next: string | null; passages: { passageId: string }[]; bytes: number }[] =
-        [];
-      let aroundBytes = 0;
-      const run = runner(async (agent, request) => {
-        if (client === "opencode") request.onProgramVersion?.("2.4.2");
-        if (client === "codex") request.onPartDelivery?.(true);
-        const whole = await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Large review", cited: true },
-        });
-        const wholeText = textOf(whole);
-        const parsed = structured<{ next: string | null; passages: { passageId: string }[] }>(
-          whole,
-        );
-        seenReads.push({
-          next: parsed.next,
-          passages: parsed.passages,
-          bytes: Buffer.byteLength(wholeText, "utf8"),
-        });
-        const firstId = parsed.passages[0]?.passageId ?? "";
-        const around = await agent.callTool({
-          name: "read_passages",
-          arguments: { passageId: firstId, before: 20, after: 20, cited: true },
-        });
-        aroundBytes = Buffer.byteLength(textOf(around), "utf8");
-        return { kind: "finished", reply: "Done." };
-      });
-      const {
-        core,
-        claude: paired,
-        harbourId: folderId,
-        mindId,
-        sources,
-        ended,
-      } = await written(run.adapter, { client, conversationFiles: false });
-      const [bigDoc] = await addAndProcess(core, [
-        await writeSourceFile(sources, "Large review.md", bigBody),
-      ]);
-      if (!bigDoc) throw new Error("Large review was not added.");
-      await core.assignDocumentGroup(bigDoc.id, folderId);
-
-      await core.askInNote({ mindId, words: "Read Large review" });
-      await ended();
-      const seenRead = seenReads[0];
-      expect(seenRead?.next, client).toBeNull();
-      expect(seenRead?.bytes ?? 0, client).toBeGreaterThan(32_000);
-      expect(seenRead?.bytes ?? 0, client).toBeLessThanOrEqual(288_000);
-      expect(aroundBytes, `${client} around-read`).toBeLessThanOrEqual(32_000);
-
-      if (client === "codex") {
-        // External Codex terminal still splits at DEFAULT_RESULT_BOUND (32,000 B).
-        const terminal = await connectLegacyAgent(paired.launch);
-        const first = await terminal.callTool({
-          name: "read_passages",
-          arguments: { documentId: bigDoc.id, cited: true },
-        });
-        expect(Buffer.byteLength(textOf(first), "utf8")).toBeLessThanOrEqual(32_000);
-        expect(structured<{ next: string | null }>(first).next).not.toBeNull();
-        await terminal.close();
-      }
-    }
-
-    // OpenCode < 2.4.2 falls back to 48,000-byte parts on single-Document reads too.
-    const ocParts: number[] = [];
-    const oldOcRun = runner(async (agent, request) => {
-      request.onProgramVersion?.("2.1.4");
-      let from: string | null = null;
-      let args: Record<string, unknown> = { documentId: "Large review", cited: true };
-      do {
-        const res = await agent.callTool({ name: "read_passages", arguments: args });
-        ocParts.push(Buffer.byteLength(textOf(res), "utf8"));
-        from = structured<{ next: string | null }>(res).next;
-        args = { from, cited: true };
-      } while (from !== null);
-      return { kind: "finished", reply: "Done." };
-    });
-    const oldOc = await written(oldOcRun.adapter, { client: "opencode", conversationFiles: false });
-    const [oldBig] = await addAndProcess(oldOc.core, [
-      await writeSourceFile(oldOc.sources, "Large review.md", bigBody),
-    ]);
-    if (!oldBig) throw new Error("Large review was not added.");
-    await oldOc.core.assignDocumentGroup(oldBig.id, oldOc.harbourId);
-    await oldOc.core.askInNote({ mindId: oldOc.mindId, words: "Read Large review" });
-    await oldOc.ended();
-    expect(ocParts.length).toBeGreaterThanOrEqual(2);
-    expect(Math.max(...ocParts)).toBeGreaterThan(32_000);
-    expect(Math.max(...ocParts)).toBeLessThanOrEqual(48_000);
-  });
-
-  // protects=on started Codex, an unverified default exec or a yielded wait path caps single-Document read_passages to DEFAULT_RESULT_BOUND (32,000 B) with a non-null next continuation and partial reading-step coverage, and onOutputTruncated latches 32,000-byte parts even if a later call reports verified delivery (#3948); fails_when=a default exec or yielded wait sends > 32,000 B with next null or records a complete reading step, or a truncated Codex conversation returns to 288,000 B
-  it("caps unverified Codex exec and yielded wait single-Document reads to 32,000 bytes with continuation and partial coverage (switch off)", async () => {
-    const bigBody = Array.from(
-      { length: 220 },
-      (_, i) =>
-        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
-    ).join("\n\n");
-    const textOf = (res: unknown) =>
-      (res as { content: { text: string }[] }).content[0]?.text ?? "";
-
-    // 1. Yielded exec -> wait case: delivery starts verified, drops to false when exec yields to wait before read_passages runs.
-    const waitParts: { bytes: number; next: string | null }[] = [];
-    const waitRun = runner(async (agent, request) => {
-      request.onPartDelivery?.(true);
-      // Script yields to wait before the read finishes: delivery is no longer verified.
-      request.onPartDelivery?.(false);
-      const first = await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: "Large review", cited: true },
-      });
-      const firstParsed = structured<{ next: string | null }>(first);
-      waitParts.push({
-        bytes: Buffer.byteLength(textOf(first), "utf8"),
-        next: firstParsed.next,
-      });
-      // Follow continuation to verify the rest of the Document can still be read cleanly.
-      let from = firstParsed.next;
-      while (from !== null) {
-        const nextRes = await agent.callTool({
-          name: "read_passages",
-          arguments: { from, cited: true },
-        });
-        const parsed = structured<{ next: string | null }>(nextRes);
-        waitParts.push({
-          bytes: Buffer.byteLength(textOf(nextRes), "utf8"),
-          next: parsed.next,
-        });
-        from = parsed.next;
-      }
-      return { kind: "finished", reply: "Done." };
-    });
-
-    const waitEnv = await written(waitRun.adapter, { client: "codex", conversationFiles: false });
-    const [bigDoc] = await addAndProcess(waitEnv.core, [
-      await writeSourceFile(waitEnv.sources, "Large review.md", bigBody),
-    ]);
-    if (!bigDoc) throw new Error("Large review was not added.");
-    await waitEnv.core.assignDocumentGroup(bigDoc.id, waitEnv.harbourId);
-
-    const askedWait = await waitEnv.core.askInNote({
-      mindId: waitEnv.mindId,
-      words: "Read Large review",
-    });
-    if (askedWait.kind !== "started") throw new Error("Expected wait turn to start.");
-    await waitEnv.ended();
-    expect(waitParts.length).toBeGreaterThanOrEqual(2);
-    expect(waitParts[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
-    expect(waitParts[0]?.next).not.toBeNull();
-    expect(Math.max(...waitParts.map((part) => part.bytes))).toBeLessThanOrEqual(32_000);
-    expect(waitParts.at(-1)?.next).toBeNull();
-
-    // First reading step recorded partial coverage (not complete) before the continuations finished it.
-    const waitEvent = waitEnv.turns
-      .filter((event) => event.conversationId === askedWait.conversationId && event.steps)
-      .at(-1);
-    const readSteps = (waitEvent?.steps ?? []).filter(
-      (step) =>
-        step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
-    );
-    expect(readSteps.length).toBe(waitParts.length);
-    const firstStep = readSteps[0];
-    const lastStep = readSteps.at(-1);
-    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeGreaterThan(0);
-    expect(firstStep?.kind === "call" ? firstStep.part : undefined).toBeLessThan(100);
-    expect(lastStep?.kind === "call" ? lastStep.part : undefined).toBeUndefined();
-
-    // 2. Default exec (never verified) and post-truncation latch (wait truncated -> stays 32,000 B even if later call sets verified).
-    const seenAfterTruncate: { bytes: number; next: string | null }[] = [];
-    let turnIndex = 0;
-    const truncRun = runner(async (agent, request) => {
-      turnIndex++;
-      if (turnIndex === 1) {
-        // Unverified default exec: read stays <= 32,000 B with continuation, then wait truncation fires.
-        const first = await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Large review", cited: true },
-        });
-        seenAfterTruncate.push({
-          bytes: Buffer.byteLength(textOf(first), "utf8"),
-          next: structured<{ next: string | null }>(first).next,
-        });
-        request.onOutputTruncated?.();
-        // Later in the same turn, even a verified exec stays latched to 32,000 B.
-        request.onPartDelivery?.(true);
-        const after = await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Large review", cited: true },
-        });
-        seenAfterTruncate.push({
-          bytes: Buffer.byteLength(textOf(after), "utf8"),
-          next: structured<{ next: string | null }>(after).next,
-        });
-      } else {
-        // Next turn in the same conversation also stays latched to 32,000 B.
-        request.onPartDelivery?.(true);
-        const nextTurn = await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Large review", cited: true },
-        });
-        seenAfterTruncate.push({
-          bytes: Buffer.byteLength(textOf(nextTurn), "utf8"),
-          next: structured<{ next: string | null }>(nextTurn).next,
-        });
-      }
-      return { kind: "finished", reply: "Done." };
-    });
-
-    const truncEnv = await written(truncRun.adapter, {
-      client: "codex",
-      conversationFiles: false,
-    });
-    const [truncDoc] = await addAndProcess(truncEnv.core, [
-      await writeSourceFile(truncEnv.sources, "Large review.md", bigBody),
-    ]);
-    if (!truncDoc) throw new Error("Large review was not added.");
-    await truncEnv.core.assignDocumentGroup(truncDoc.id, truncEnv.harbourId);
-
-    const t1 = await truncEnv.core.askInNote({
-      mindId: truncEnv.mindId,
-      words: "Read Large review",
-    });
-    if (t1.kind !== "started") throw new Error("Expected truncation turn 1 to start.");
-    await truncEnv.ended();
-    await truncEnv.core.askInNote({
-      mindId: truncEnv.mindId,
-      conversationId: t1.conversationId,
-      words: "Read it again",
-    });
-    await truncEnv.ended(2);
-
-    expect(seenAfterTruncate).toHaveLength(3);
-    for (const read of seenAfterTruncate) {
-      expect(read.bytes).toBeLessThanOrEqual(32_000);
-      expect(read.next).not.toBeNull();
-    }
-  });
-
-  // protects=when a Codex exec with a valid large pragma finishes read_passages and then yields before printing so a default wait cuts output at 10,000 tokens, the truncation notice downgrades every reading step from that cut exec/wait to partial with its continuation cursor in both live steps and the settled turn (leaving earlier clean exec reads complete), and following the continuation stays within 32,000 bytes (#3948); fails_when=the cut Document's reading step stays complete in live steps or the settled turn, loses its continuation, downgrades an earlier clean exec read, or fails to cap the continuation read to 32,000 bytes
-  it("downgrades reading steps from a valid-pragma exec that yields and gets cut by wait to partial with continuation in live steps and settled turn (switch off)", async () => {
-    const bigBody = Array.from(
-      { length: 220 },
-      (_, i) =>
-        `## Section ${i + 1}\n\n${"The harbour audit recorded every crossing, berth depth, tidal delay and maintenance notice across the season. ".repeat(5)}`,
-    ).join("\n\n");
-    const smallBody =
-      "# Earlier brief\n\nShort summary paragraph that fits easily in one clean exec.";
-    const textOf = (res: unknown) =>
-      (res as { content: { text: string }[] }).content[0]?.text ?? "";
-
-    let turnNumber = 0;
-    const firstLargeReads: { bytes: number; next: string | null }[] = [];
-    let continuationFromStep: string | undefined;
-    const resumedReads: { bytes: number; next: string | null }[] = [];
-    const run = runner(async (agent, request) => {
-      turnNumber++;
-      if (turnNumber === 1) {
-        const delivery = createCodexDeliveryTracker({
-          server: "incarnamind_note",
-          onVerified: (verified) => request.onPartDelivery?.(verified),
-          onSettled: () => request.onDeliverySettled?.(),
-          onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
-        });
-
-        // 1. Earlier clean exec with valid pragma finishes reading Earlier brief without yielding or truncation.
-        delivery.onRawResponseItem({
-          type: "custom_tool_call",
-          call_id: "call_clean",
-          name: "exec",
-          input:
-            '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
-        });
-        await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Earlier brief", cited: true },
-        });
-        delivery.onRawResponseItem({
-          type: "custom_tool_call_output",
-          call_id: "call_clean",
-          output: "Script completed\nWall time 0.1 seconds\nOutput:\nEarlier brief ok",
-        });
-
-        // 2. Second exec with valid large pragma finishes reading Large review whole, then yields before printing.
-        delivery.onRawResponseItem({
-          type: "custom_tool_call",
-          call_id: "call_cut_exec",
-          name: "exec",
-          input:
-            '// @exec: {"max_output_tokens": 200000}\nconst r = await tools.mcp__incarnamind_note__read_passages({});\ntext(JSON.stringify(r));',
-        });
-        const whole = await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: "Large review", cited: true },
-        });
-        firstLargeReads.push({
-          bytes: Buffer.byteLength(textOf(whole), "utf8"),
-          next: structured<{ next: string | null }>(whole).next,
-        });
-        delivery.onRawResponseItem({
-          type: "custom_tool_call_output",
-          call_id: "call_cut_exec",
-          output: "Script running with cell ID 1\nWall time 30.0 seconds\nOutput:\n",
-        });
-
-        // 3. Default wait cuts the yielded script's output at 10,000 tokens.
-        delivery.onRawResponseItem({
-          type: "function_call",
-          call_id: "call_cut_wait",
-          namespace: "functions",
-          name: "wait",
-          arguments: JSON.stringify({ cell_id: "1", yield_time_ms: 5000 }),
-        });
-        delivery.onRawResponseItem({
-          type: "function_call_output",
-          call_id: "call_cut_wait",
-          output: [
-            { type: "input_text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
-            {
-              type: "input_text",
-              text: "Warning: truncated output (original token count: 36500, limit: 10000)\n...",
-            },
-          ],
-        });
-        return { kind: "finished", reply: "Wait output was cut." };
-      }
-
-      // Turn 2: follow the downgraded step's continuation cursor and confirm it reads safely within 32,000 bytes.
-      const res = await agent.callTool({
-        name: "read_passages",
-        arguments: { from: continuationFromStep, cited: true },
-      });
-      resumedReads.push({
-        bytes: Buffer.byteLength(textOf(res), "utf8"),
-        next: structured<{ next: string | null }>(res).next,
-      });
-      return { kind: "finished", reply: "Continued." };
-    });
-
-    const env = await written(run.adapter, { client: "codex", conversationFiles: false });
-    const [smallDoc, bigDoc] = await addAndProcess(env.core, [
-      await writeSourceFile(env.sources, "Earlier brief.md", smallBody),
-      await writeSourceFile(env.sources, "Large review.md", bigBody),
-    ]);
-    if (!smallDoc || !bigDoc) throw new Error("Documents were not added.");
-    await env.core.assignDocumentGroup(smallDoc.id, env.harbourId);
-    await env.core.assignDocumentGroup(bigDoc.id, env.harbourId);
-
-    const asked = await env.core.askInNote({
-      mindId: env.mindId,
-      words: "Read Earlier brief and Large review",
-    });
-    if (asked.kind !== "started") throw new Error("Expected turn 1 to start.");
-    await env.ended();
-
-    // The read inside the valid-pragma exec went out large (> 32,000 B) with next null before yielding.
-    expect(firstLargeReads).toHaveLength(1);
-    expect(firstLargeReads[0]?.bytes ?? 0).toBeGreaterThan(32_000);
-    expect(firstLargeReads[0]?.next).toBeNull();
-
-    const turn1Events = env.turns.filter((event) => event.turnId === asked.turnId);
-    const liveWorkingAfterCut = turn1Events.filter((event) => event.state === "working").at(-1);
-    const settledTurn = turn1Events.filter((event) => event.state === "landed").at(-1);
-    expect(liveWorkingAfterCut).toBeDefined();
-    expect(settledTurn).toBeDefined();
-
-    for (const [label, snapshot] of [
-      ["live steps", liveWorkingAfterCut],
-      ["settled turn", settledTurn],
-    ] as const) {
-      const steps = snapshot?.steps ?? [];
-      const cleanStep = steps.find(
-        (step) =>
-          step.kind === "call" && step.tool === "read_passages" && step.documentId === smallDoc.id,
-      );
-      const cutStep = steps.find(
-        (step) =>
-          step.kind === "call" && step.tool === "read_passages" && step.documentId === bigDoc.id,
-      );
-      expect(
-        cleanStep?.kind === "call" ? cleanStep.part : "missing",
-        `${label} clean`,
-      ).toBeUndefined();
-      expect(cutStep?.kind === "call" ? cutStep.part : undefined, `${label} cut part`).toBe(27);
-      expect(cutStep?.kind === "call" ? cutStep.next : undefined, `${label} cut next`).toBeTruthy();
-      if (label === "settled turn" && cutStep?.kind === "call") {
-        continuationFromStep = cutStep.next;
-      }
-    }
-
-    // Turn 2 uses the continuation cursor from the downgraded step and stays within 32,000 bytes with next !== null.
-    expect(continuationFromStep).toBeTruthy();
-    await env.core.askInNote({
-      mindId: env.mindId,
-      conversationId: asked.conversationId,
-      words: "Continue reading Large review",
-    });
-    await env.ended(2);
-    expect(resumedReads).toHaveLength(1);
-    expect(resumedReads[0]?.bytes ?? 0).toBeLessThanOrEqual(32_000);
-    expect(resumedReads[0]?.next).not.toBeNull();
-  });
-
-  // protects=two consecutive truncated Codex execs each downgrade their own reading steps while keeping onVerified latched off, and a later clean exec settles its own read so a subsequent truncation does not downgrade it (#3948); fails_when=the first truncation latch suppresses later onOutputTruncated or onDeliverySettled callbacks or re-enables verified large delivery
-  it("downgrades reading steps for two cut execs in a row and settles a later clean exec without re-enabling large delivery (switch off)", async () => {
-    const body = (label: string) =>
-      `# ${label}\n\n${`Harbour inspection record for ${label} covering berths, tides and schedules. `.repeat(6)}`;
-    const verifiedEvents: boolean[] = [];
-
-    const run = runner(async (agent, request) => {
-      const delivery = createCodexDeliveryTracker({
-        server: "incarnamind_note",
-        onVerified: (verified) => {
-          verifiedEvents.push(verified);
-          request.onPartDelivery?.(verified);
-        },
-        onSettled: () => request.onDeliverySettled?.(),
-        onTruncated: (keptFraction) => request.onOutputTruncated?.(keptFraction),
-      });
-
-      // 1. First cut exec reads Doc one and is truncated to 40%.
-      delivery.onRawResponseItem({
-        type: "custom_tool_call",
-        call_id: "call_cut_1",
-        name: "exec",
-        input:
-          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
-      });
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: "Doc one", cited: true },
-      });
-      delivery.onRawResponseItem({
-        type: "custom_tool_call_output",
-        call_id: "call_cut_1",
-        output: "Warning: truncated output (original token count: 25000, limit: 10000)\n...",
-      });
-
-      // 2. Second cut exec immediately after reads Doc two and is truncated to 20%.
-      delivery.onRawResponseItem({
-        type: "custom_tool_call",
-        call_id: "call_cut_2",
-        name: "exec",
-        input:
-          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
-      });
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: "Doc two", cited: true },
-      });
-      delivery.onRawResponseItem({
-        type: "custom_tool_call_output",
-        call_id: "call_cut_2",
-        output: "Warning: truncated output (original token count: 50000, limit: 10000)\n...",
-      });
-
-      // 3. Clean exec after truncation reads Doc three and settles without re-enabling large delivery.
-      delivery.onRawResponseItem({
-        type: "custom_tool_call",
-        call_id: "call_clean_3",
-        name: "exec",
-        input:
-          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
-      });
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: "Doc three", cited: true },
-      });
-      delivery.onRawResponseItem({
-        type: "custom_tool_call_output",
-        call_id: "call_clean_3",
-        output: "Script completed\nWall time 0.1 seconds\nOutput:\nDoc three ok",
-      });
-
-      // 4. Another cut exec reads Doc four and is truncated to 50%, leaving settled Doc three intact.
-      delivery.onRawResponseItem({
-        type: "custom_tool_call",
-        call_id: "call_cut_4",
-        name: "exec",
-        input:
-          '// @exec: {"max_output_tokens": 200000}\nawait tools.mcp__incarnamind_note__read_passages({});',
-      });
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: "Doc four", cited: true },
-      });
-      delivery.onRawResponseItem({
-        type: "custom_tool_call_output",
-        call_id: "call_cut_4",
-        output: "Warning: truncated output (original token count: 20000, limit: 10000)\n...",
-      });
-
-      return { kind: "finished", reply: "Done." };
-    });
-
-    const env = await written(run.adapter, { client: "codex", conversationFiles: false });
-    const [doc1, doc2, doc3, doc4] = await addAndProcess(env.core, [
-      await writeSourceFile(env.sources, "Doc one.md", body("Doc one")),
-      await writeSourceFile(env.sources, "Doc two.md", body("Doc two")),
-      await writeSourceFile(env.sources, "Doc three.md", body("Doc three")),
-      await writeSourceFile(env.sources, "Doc four.md", body("Doc four")),
-    ]);
-    if (!doc1 || !doc2 || !doc3 || !doc4) throw new Error("Documents were not added.");
-    for (const doc of [doc1, doc2, doc3, doc4]) {
-      await env.core.assignDocumentGroup(doc.id, env.harbourId);
-    }
-
-    const asked = await env.core.askInNote({
-      mindId: env.mindId,
-      words: "Read all four harbour documents",
-    });
-    if (asked.kind !== "started") throw new Error("Expected turn to start.");
-    await env.ended();
-
-    // Large delivery stayed latched off after the first truncation across execs 2, 3, and 4.
-    expect(verifiedEvents).toEqual([true, false]);
-
-    const turnEvents = env.turns.filter((event) => event.turnId === asked.turnId);
-    const liveWorking = turnEvents.filter((event) => event.state === "working").at(-1);
-    const settledTurn = turnEvents.filter((event) => event.state === "landed").at(-1);
-    expect(liveWorking).toBeDefined();
-    expect(settledTurn).toBeDefined();
-
-    for (const [label, snapshot] of [
-      ["live steps", liveWorking],
-      ["settled turn", settledTurn],
-    ] as const) {
-      const stepOf = (documentId: string) =>
-        (snapshot?.steps ?? []).find(
-          (step) =>
-            step.kind === "call" && step.tool === "read_passages" && step.documentId === documentId,
-        );
-      const s1 = stepOf(doc1.id);
-      const s2 = stepOf(doc2.id);
-      const s3 = stepOf(doc3.id);
-      const s4 = stepOf(doc4.id);
-      expect(s1?.kind === "call" ? s1.part : undefined, `${label} doc1 part`).toBe(40);
-      expect(s1?.kind === "call" ? s1.next : undefined, `${label} doc1 next`).toBeTruthy();
-      expect(s2?.kind === "call" ? s2.part : undefined, `${label} doc2 part`).toBe(20);
-      expect(s2?.kind === "call" ? s2.next : undefined, `${label} doc2 next`).toBeTruthy();
-      expect(s3?.kind === "call" ? s3.part : "missing", `${label} doc3 clean`).toBeUndefined();
-      expect(s4?.kind === "call" ? s4.part : undefined, `${label} doc4 part`).toBe(50);
-      expect(s4?.kind === "call" ? s4.next : undefined, `${label} doc4 next`).toBeTruthy();
-    }
-  });
-
-  // protects=when a stored Folder plan counted at the 288,000 B bound is read after fallback to the 32,000 B bound, read_passages keeps the Documents that fit and returns a continuation plan for the rest so the generic result fitter never drops Document entries, and reading every part and continuation reads every Document once (#3948); fails_when=fallback trims the documents array and drops Documents, repeats any Document, or exceeds 32,000 B
-  it("preserves every Document without loss when a 288,000 B stored plan is read after fallback to 32,000 B (switch off)", async () => {
-    const docCount = 120;
-    const textOf = (res: unknown) =>
-      (res as { content: { text: string }[] }).content[0]?.text ?? "";
-    type PartOut = {
-      part: number;
-      parts: number;
-      plan: string;
-      documents: { documentId: string; text?: string; next?: string }[];
-      more?: string;
-      morePlan?: string;
-      moreParts?: number;
-      left?: string;
-    };
-
-    const seenByDoc = new Map<string, number>();
-    const seenTextByDoc = new Map<string, string>();
-    const responseBytes: number[] = [];
-    let morePlansFollowed = 0;
-    let genericLeftCut = 0;
-    let plannedAtLargeBound = 0;
-    let storedPlanHandle: string | undefined;
-
-    const run = runner(async (agent, request) => {
-      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const matchMany = request.prompt.match(/in (\d+) parts with plan ([a-z0-9]+):/);
-      const initialParts = Number(matchMany?.[1] ?? 0);
-      const initialPlan = matchMany?.[2];
-      plannedAtLargeBound = initialParts;
-      storedPlanHandle = initialPlan;
-
-      // Fallback to 32,000 B default bound before reading the stored 288,000 B plan.
-      request.onOutputTruncated?.();
-
-      const readPlanParts = async (planHandle: string | undefined, totalParts: number) => {
-        for (let p = 1; p <= totalParts; p++) {
-          const res = await agent.callTool({
-            name: "read_passages",
-            arguments: {
-              ...(folderId !== undefined && { folderId }),
-              ...(planHandle !== undefined && { plan: planHandle }),
-              part: p,
-              cited: true,
-            },
-          });
-          const raw = textOf(res);
-          responseBytes.push(Buffer.byteLength(raw, "utf8"));
-          const out = structured<PartOut>(res);
-          if (out.left !== undefined) genericLeftCut++;
-          for (const doc of out.documents) {
-            seenByDoc.set(doc.documentId, (seenByDoc.get(doc.documentId) ?? 0) + 1);
-            let collected = doc.text ?? "";
-            let from = doc.next ?? null;
-            while (from !== null) {
-              const cont = await agent.callTool({
-                name: "read_passages",
-                arguments: { from, cited: true },
-              });
-              responseBytes.push(Buffer.byteLength(textOf(cont), "utf8"));
-              const contOut = structured<{
-                passages: { text: string }[];
-                next: string | null;
-              }>(cont);
-              collected += `\n${contOut.passages.map((each) => each.text).join("\n")}`;
-              from = contOut.next;
-            }
-            seenTextByDoc.set(
-              doc.documentId,
-              `${seenTextByDoc.get(doc.documentId) ?? ""}${collected}`,
-            );
-          }
-          if (out.morePlan !== undefined && out.moreParts !== undefined) {
-            morePlansFollowed++;
-            await readPlanParts(out.morePlan, out.moreParts);
-          }
-        }
-      };
-
-      await readPlanParts(initialPlan, initialParts);
-      return { kind: "finished", reply: "Read all." };
-    });
-
-    const env = await written(run.adapter, { client: "codex", conversationFiles: false });
-    const docs = await addAndProcess(
-      env.core,
-      await Promise.all(
-        Array.from({ length: docCount }, (_, at) => {
-          const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
-          const body = `# Harbour Log ${at + 1}\n\n${code}: ${"Berth readings, tide gauges and vessel movements recorded for the seasonal audit. ".repeat(26)}`;
-          return writeSourceFile(
-            env.sources,
-            `Harbour log ${String(at + 1).padStart(3, "0")}.md`,
-            body,
-          );
-        }),
-      ),
-    );
-    for (const doc of docs) await env.core.assignDocumentGroup(doc.id, env.harbourId);
-
-    await env.core.askInNote({
-      mindId: env.mindId,
-      words: "Read every Harbour log in this Folder",
-    });
-    await env.ended();
-
-    expect(storedPlanHandle).toBeTruthy();
-    expect(plannedAtLargeBound).toBeGreaterThanOrEqual(2);
-    expect(plannedAtLargeBound).toBeLessThanOrEqual(3);
-    expect(morePlansFollowed).toBeGreaterThanOrEqual(1);
-    expect(genericLeftCut).toBe(0);
-    expect(responseBytes.length).toBeGreaterThanOrEqual(5);
-    for (const bytes of responseBytes) {
-      expect(bytes).toBeLessThanOrEqual(32_000);
-    }
-
-    const expectedIds = [env.reportId, ...docs.map((doc) => doc.id)];
-    expect(seenByDoc.size).toBe(expectedIds.length);
-    for (const id of expectedIds) {
-      expect(seenByDoc.get(id), `read count for ${id}`).toBe(1);
-    }
-    for (let at = 0; at < docs.length; at++) {
-      const doc = docs[at];
-      const code = `MARKER-${String(at + 1).padStart(3, "0")}`;
-      expect(seenTextByDoc.get(doc?.id ?? "") ?? "").toContain(code);
-    }
-  });
-
-  // protects=when OpenCode triggers onOutputTruncated on a conversation, remaining calls in that turn and later turns in that conversation drop back to 48,000-byte parts even if initialize still reports 2.4.2, while another conversation keeps 288,000-byte parts (#4043); fails_when=a truncated conversation stays on 288,000 or poisons other conversations
-  it("drops a conversation back to 48,000-byte parts after onOutputTruncated while keeping other conversations at 288,000 (switch off)", async () => {
-    let truncateTurn1 = true;
-    const seen: { turnParts: number; afterTruncateParts?: number }[] = [];
-    const run = runner(async (agent, request) => {
-      request.onProgramVersion?.("2.4.2");
-      const effectivePrompt = request.buildPrompt ? request.buildPrompt() : request.prompt;
-      const folderId = effectivePrompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const [, parts] = effectivePrompt.match(/in (\d+) parts with plan ([a-z0-9]+):/) ?? [];
-      const entry: { turnParts: number; afterTruncateParts?: number } = {
-        turnParts: Number(parts ?? 0),
-      };
-      if (truncateTurn1) {
-        truncateTurn1 = false;
-        request.onOutputTruncated?.();
-        const next = structured<{ parts: number }>(
-          await agent.callTool({
-            name: "read_passages",
-            arguments: { folderId, part: 1, cited: true },
-          }),
-        );
-        entry.afterTruncateParts = next.parts;
-      }
-      seen.push(entry);
-      return { kind: "finished", reply: "Done." };
-    });
-    const {
-      core,
-      mindId,
-      harbourId: folderId,
-      sources,
-      ended,
-    } = await written(run.adapter, { client: "opencode", conversationFiles: false });
-    const otherNote = await core.createMind({ title: "Second note", folderId });
-    const rand = random(3970);
-    const reports = await addAndProcess(
-      core,
-      await Promise.all(
-        Array.from({ length: 10 }, (_, at) =>
-          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
-        ),
-      ),
-    );
-    for (const each of reports) await core.assignDocumentGroup(each.id, folderId);
-
-    // Turn 1 starts at 2 parts, triggers onOutputTruncated -> immediate read_passages drops to 11 parts.
-    await core.askInNote({ mindId, words: "summarise every report" });
-    await ended();
-    expect(seen[0]?.turnParts).toBe(2);
-    expect(seen[0]?.afterTruncateParts).toBeGreaterThanOrEqual(10);
-
-    // Turn 2 in the same conversation stays on 11 parts even though initialize still reports 2.4.2.
-    await core.askInNote({ mindId, words: "summarise again" });
-    await ended(2);
-    expect(seen[1]?.turnParts).toBe(seen[0]?.afterTruncateParts);
-
-    // A separate conversation on another Note still gets 2 parts.
-    await core.askInNote({ mindId: otherNote.id, words: "summarise every report" });
-    await ended(3);
-    expect(seen[2]?.turnParts).toBe(2);
-  });
-
   // protects=a Note conversation omits read_request from tools/list and refuses calls to it without consuming a waiting external handoff on the same pairing, while an outside connection on that pairing still lists and reads read_request (#4043); fails_when=read_request appears in a Note conversation or steals a queued external handoff
-  it.each([false, true])(
+  it.each([true])(
     "omits read_request from Note conversations without affecting outside handoffs on the same pairing (conversation files %s)",
     async (files) => {
       let conversationTools: string[] = [];
@@ -1706,371 +623,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       await outside.close();
     },
   );
-
-  // protects=a Folder whose whole text is small says only that reading it whole is fine, whatever the request, with how large it is as a part counts it (#3970); fails_when=a small Folder's line sends a lookup to search first, or names no size
-  it("says a small Folder is fine to read whole (switch off)", async () => {
-    const { lines, folderId } = await folderLinesFor([
-      "when did the ferry carry 212,000 passengers?",
-    ]);
-    const [line] = lines;
-    expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document; its whole text is about ${tokensSaid(line).toLocaleString("en-US")} tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first.`,
-    );
-    expect(tokensSaid(line)).toBeLessThan(20_000);
-  });
-
-  // protects=a Folder of about 100 short Documents and a mixed Folder of short and long Documents both report token figures within a tenth of what their parts actually serve, and land in the band matching their true token total (#3970); fails_when=planning slack (widest state, growth room, wider frame) inflates short Documents by 70%+ and pushes them into a higher band
-  it.each([
-    {
-      label: "120 short memos",
-      memos: 120,
-      reports: 0,
-      expectSmallBand: true,
-    },
-    {
-      label: "mixed 60 short memos and 3 long reports",
-      memos: 60,
-      reports: 3,
-      expectSmallBand: false,
-    },
-  ])(
-    "reports true served tokens within a tenth and picks the matching band for $label (switch off)",
-    async ({ memos, reports, expectSmallBand }) => {
-      const sent: string[] = [];
-      let listedTokens: number | undefined;
-      const run = runner(async (agent, request) => {
-        const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
-        const listed = structured<{ folders: { id: string; parts?: number; tokens?: number }[] }>(
-          await agent.callTool({ name: "list_minds", arguments: {} }),
-        );
-        listedTokens = listed.folders.find((each) => each.id === folderId)?.tokens;
-        const plan = request.prompt.match(/plan ([a-z0-9]+)/)?.[1];
-        const parts = Number(request.prompt.match(/in (\d+) parts/)?.[1] ?? 1);
-        for (let part = 1; part <= parts; part += 1) {
-          const answer = await agent.callTool({
-            name: "read_passages",
-            arguments:
-              plan !== undefined ? { folderId, part, plan } : { folderId, part, cited: true },
-          });
-          sent.push((answer as { content: { text: string }[] }).content[0]?.text ?? "");
-        }
-        return { kind: "finished", reply: "Done." };
-      });
-      const { core, mindId, harbourId, reportId, sources, ended } = await written(run.adapter, {
-        conversationFiles: false,
-      });
-      await core.assignDocumentGroup(reportId, null);
-      const rand = random(3970);
-      const files = await Promise.all([
-        ...Array.from({ length: memos }, (_, at) =>
-          writeSourceFile(
-            sources,
-            `Memo ${String(at + 1).padStart(3, "0")}.md`,
-            `# Shift memo ${at + 1}\n\nBerth ${(at % 12) + 1} cleared ${18 + (at % 9)} vans at 07:${String((at * 7) % 60).padStart(2, "0")}. Duty officer logged ${(at + 1) * 13} checks.\n`,
-          ),
-        ),
-        ...Array.from({ length: reports }, (_, at) =>
-          writeSourceFile(sources, `Terminal report ${at + 1}.md`, terminalReport(at, rand)),
-        ),
-      ]);
-      const added = await addAndProcess(core, files);
-      for (const each of added) await core.assignDocumentGroup(each.id, harbourId);
-
-      await core.askInNote({ mindId, words: "summarise everything in the Folder" });
-      await ended();
-
-      const line = run.runs[0]?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
-      const served = sent.reduce((sum, text) => sum + estimateTokens(text), 0);
-      expect(served).toBeGreaterThan(0);
-      expect(listedTokens).toBeDefined();
-      expect(Math.abs((listedTokens ?? 0) - served)).toBeLessThanOrEqual(served * 0.1);
-      if (expectSmallBand) {
-        const said = tokensSaid(line);
-        expect(Math.abs(said - served)).toBeLessThanOrEqual(served * 0.1);
-        expect(served).toBeLessThan(20_000);
-        expect(line).toContain("small enough to read whole for any request");
-      } else {
-        expect(served).toBeGreaterThanOrEqual(20_000);
-        expect(line).toContain("When the request needs their whole text, it comes");
-        expect(line).not.toContain("tokens");
-      }
-    },
-    120_000,
-  );
-
-  // protects=a 10-Document Folder whose whole text fits one reading gives byte-for-byte the read-steps PR's Folder line, with no token count, lookup clause, place clause, or read_mind clause (#3970); fails_when=band 2 diverges from the read-steps PR sentence
-  it("gives a 10-Document Folder in band 2 the exact read-steps sentence byte for byte (switch off)", async () => {
-    const { lines, folderId } = await folderLinesFor(["summarise every report in the Folder"], {
-      reports: 10,
-      alone: true,
-    });
-    expect(lines).toEqual([
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 10 Documents. When the request needs their whole text, it comes in 2 parts with plan P: ask read_passages for parts 1 to 2 at once with that plan, no list_minds first.`,
-    ]);
-  });
-
-  // protects=a Folder in one part whose whole text fits one reading keeps the read-steps one-part sentence (#3970); fails_when=band 2 adds lookup words or token counts ahead of the read
-  it("keeps the read-steps one-part sentence for a band-2 Folder in one part (switch off)", async () => {
-    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
-      reports: 3,
-    });
-    const [line] = lines;
-    expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 4 Documents. When the request needs their whole text, it comes in one part: read_passages with folderId, part 1 and cited: true.`,
-    );
-  });
-
-  // protects=a Folder of one large Document in one part keeps the read-steps one-part sentence (#3970); fails_when=band 2 adds lookup words or token counts ahead of the read
-  it("keeps the read-steps one-part sentence for a band-2 Folder of one large Document (switch off)", async () => {
-    const rand = random(3970);
-    const { lines, folderId } = await folderLinesFor(["how many fog holds did report 1 count?"], {
-      texts: [
-        ["Terminal reports.md", [0, 1, 2].map((at) => terminalReport(at, rand)).join("\n\n")],
-      ],
-      alone: true,
-    });
-    const [line] = lines;
-    expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 1 Document. When the request needs their whole text, it comes in one part: read_passages with folderId, part 1 and cited: true.`,
-    );
-  });
-
-  // protects=the parts are counted at the size of the program the conversation starts: started Codex reads a small Folder in one part (288,000 B, #3948), while a small Folder in several parts of a 48,000 B program (unverified OpenCode) is still read whole, every part at once with the plan (#3970); fails_when=started Codex stays on 32,000 B parts, or a small Folder in parts is sent to search
-  it("counts a small Folder in each started program's parts, read whole with the plan (switch off)", async () => {
-    const codex = await folderLinesFor(["how many fog holds did report 1 count?"], {
-      reports: 1,
-      client: "codex",
-    });
-    expect(codex.lines[0]).toMatch(
-      new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${codex.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in one part, small enough to read whole for any request: read_passages with folderId, part 1 and cited: true, no list_minds first\\.$`,
-      ),
-    );
-    expect(tokensSaid(codex.lines[0])).toBeLessThan(20_000);
-
-    const opencode = await folderLinesFor(["how many fog holds did report 1 count?"], {
-      reports: 1,
-      client: "opencode",
-    });
-    expect(opencode.lines[0]).toMatch(
-      new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${opencode.folderId}\\) holds 2 Documents; their whole text is about [0-9,]+ tokens in ([2-9]) parts, small enough to read whole for any request: ask read_passages with folderId and plan P for parts 1 to \\1 at once, no list_minds first\\.$`,
-      ),
-    );
-    expect(tokensSaid(opencode.lines[0])).toBeLessThan(20_000);
-  });
-
-  // protects=the line is the same whatever the request asks or names, in English or Chinese: no rule in code about kinds of question, the model chooses from what the line says; Chinese text is said at a token a character at least, as the estimate counts it (#3970); fails_when=the line changes with the request's words or language, or counts Chinese text at the English rate
-  it("gives the same line for a lookup, a request naming one report, and a Chinese request (switch off)", async () => {
-    const chinese = Array.from({ length: 60 }, (_, at) =>
-      `第${at + 1}段。码头今年共记录了${at + 120}次雾天停航，其中${at + 7}次在三月，维修人员前往现场${at + 3}次。`.repeat(
-        5,
-      ),
-    ).join("\n\n");
-    const asks = [
-      "summarise every report in the Folder",
-      "what does Terminal report 3 say about fog holds?",
-      "码头报告里一共记录了多少次雾天停航？",
-    ];
-    const { lines, folderId } = await folderLinesFor(asks, {
-      reports: 10,
-      texts: [["码头报告.md", `# 码头报告\n\n${chinese}\n`]],
-    });
-    expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toBe(
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 12 Documents. When the request needs their whole text, it comes in 2 parts with plan P: ask read_passages for parts 1 to 2 at once with that plan, no list_minds first.`,
-    );
-    const runZh = runner(async (agent) => {
-      const listed = structured<{ folders: { id: string; tokens?: number }[] }>(
-        await agent.callTool({ name: "list_minds", arguments: {} }),
-      );
-      return {
-        kind: "finished",
-        reply: String(listed.folders.find((each) => each.id === zhFolderId)?.tokens ?? 0),
-      };
-    });
-    const {
-      core: zhCore,
-      mindId: zhMindId,
-      harbourId: zhFolderId,
-      sources: zhSources,
-      ended: zhEnded,
-    } = await written(runZh.adapter, { conversationFiles: false });
-    const [zhAdded] = await addAndProcess(zhCore, [
-      await writeSourceFile(zhSources, "码头报告.md", `# 码头报告\n\n${chinese}\n`),
-    ]);
-    if (!zhAdded) throw new Error("No Chinese report added.");
-    await zhCore.assignDocumentGroup(zhAdded.id, zhFolderId);
-    await zhCore.askInNote({ mindId: zhMindId, words: "码头报告里一共记录了多少次雾天停航？" });
-    const zhEnd = await zhEnded();
-    const wide = [...chinese].filter((each) => /\p{Script=Han}/u.test(each)).length;
-    expect(Number(zhEnd?.reply ?? 0)).toBeGreaterThanOrEqual(wide);
-  });
-
-  // protects=a Folder whose whole text is likely more than a model reads in one go says so, the same whatever the request: search for a fact, and for a request over all of it read the parts in order a few at a time and say in the answer which were not read, never every part at once; each part tells the AI what the other parts are and to say so if it answers without them (#3970); fails_when=the line or a part tells the AI to read more than its model holds before it writes
-  it("tells a Folder past one read to read its parts a few at a time, as each part does (switch off)", async () => {
-    const rand = random(3970);
-    const reports = Array.from({ length: 13 }, (_, at) => terminalReport(at, rand)).join("\n\n");
-    const states: string[] = [];
-    let listed: {
-      folders: { id: string; parts?: number; tokens?: number }[];
-      reading?: string;
-    } = { folders: [] };
-    const run = runner(async (agent, request) => {
-      const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
-      const plan = request.prompt.match(/folderId and plan ([a-z0-9]+)/)?.[1];
-      listed = structured<typeof listed>(
-        await agent.callTool({ name: "list_minds", arguments: {} }),
-      );
-      const first = structured<{ documents: { state: string }[] }>(
-        await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1, plan } }),
-      );
-      states.push(...first.documents.map((each) => each.state.replace(/plan [a-z0-9]+/, "plan P")));
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, mindId, harbourId, reportId, sources, ended } = await written(run.adapter, {
-      conversationFiles: false,
-    });
-    await core.assignDocumentGroup(reportId, null);
-    const [added] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Terminal reports.md", reports),
-    ]);
-    if (!added) throw new Error("The reports weren't added.");
-    await core.assignDocumentGroup(added.id, harbourId);
-    const asks = [
-      "summarise every report in the Folder",
-      "what does Terminal report 3 say about fog holds?",
-      "码头报告里一共记录了多少次雾天停航？",
-    ];
-    for (const [at, words] of asks.entries()) {
-      await core.askInNote({ mindId, words });
-      await ended(at + 1);
-    }
-    const lines = run.runs.map((each) =>
-      each.prompt
-        .split("\n")
-        .find((line) => line.startsWith("Its Folder"))
-        ?.replace(/plan [a-z0-9]+/, "plan P"),
-    );
-    expect(new Set(lines).size).toBe(1);
-    expect(lines[0]).toMatch(
-      new RegExp(
-        `^Its Folder “Harbour” \\(folderId: ${harbourId}\\) holds 1 Document; its whole text is about [0-9,]+ tokens in ([2-9]) parts, likely more than can be read in one go\\. To look up a fact, search; for a place in it \\(its start or its end\\), read that part; for a request over all of it, read its parts in order with read_passages, folderId and plan P, a few at a time, no list_minds first, and say in the answer which parts were not read\\.$`,
-      ),
-    );
-    expect(tokensSaid(lines[0])).toBeGreaterThanOrEqual(140_000);
-    const parts = Number(lines[0]?.match(/in (\d+) parts/)?.[1]);
-    const folder = listed.folders.find((each) => each.id === harbourId);
-    expect(folder?.parts).toBe(parts);
-    expect(
-      Math.abs((folder?.tokens ?? 0) - tokensSaid(lines[0])) / tokensSaid(lines[0]),
-    ).toBeLessThan(0.05);
-    expect(listed.reading).toContain(
-      "for a place in it (its start or its end), read that part; for a request over all of it, ask for every part at once, or from 140,000 tokens a few at a time and say in the answer which parts were not read.",
-    );
-    expect(states).toEqual(
-      asks.map(() =>
-        translate("en", "agents.read.state.laterBeyond", {
-          parts: translate(
-            "en",
-            parts === 2 ? "agents.read.parts.one" : "agents.read.parts.other",
-            {
-              from: 2,
-              to: parts,
-            },
-          ),
-          plan: "P",
-        }),
-      ),
-    );
-  }, 120_000);
-
-  // protects=a Folder past the text a listing counts into parts says why it has none, in list_minds as in the line, and its parts, still read on asking, don't ask to be read all first: each says what the others are and to say so if the answer goes without them (#3970); fails_when=list_minds shows no parts and no reason, or a part tells the AI to read every other part before it writes
-  it("says why a Folder too large to count has no parts, and its parts don't ask to be read all first (switch off)", async () => {
-    const rand = random(3970);
-    const reports = Array.from({ length: 80 }, (_, at) => terminalReport(at, rand)).join("\n\n");
-    let listed: { id: string; parts?: number; tokens?: number; noParts?: string }[] = [];
-    const states: string[] = [];
-    let parts = 0;
-    const run = runner(async (agent, request) => {
-      const folderId = request.prompt.match(/\(folderId: ([^)]+)\)/)?.[1];
-      listed = structured<{ folders: typeof listed }>(
-        await agent.callTool({ name: "list_minds", arguments: {} }),
-      ).folders;
-      const first = structured<{ parts: number; documents: { state: string }[] }>(
-        await agent.callTool({
-          name: "read_passages",
-          arguments: { folderId, part: 1, cited: true },
-        }),
-      );
-      parts = first.parts;
-      states.push(...first.documents.map((each) => each.state.replace(/plan [a-z0-9]+/, "plan P")));
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, mindId, harbourId, reportId, sources, ended } = await written(run.adapter, {
-      conversationFiles: false,
-    });
-    await core.assignDocumentGroup(reportId, null);
-    const [added] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Terminal reports.md", reports),
-    ]);
-    if (!added) throw new Error("The reports weren't added.");
-    await core.assignDocumentGroup(added.id, harbourId);
-    await core.askInNote({ mindId, words: "summarise every report in the Folder" });
-    await ended();
-    const line = run.runs[0]?.prompt.split("\n").find((each) => each.startsWith("Its Folder"));
-    expect(line).toBe(
-      `Its Folder “Harbour” (folderId: ${harbourId}) holds 1 Document. ${translate("en", "agents.list.noParts")}`,
-    );
-    const folder = listed.find((each) => each.id === harbourId);
-    expect(folder?.parts).toBeUndefined();
-    expect(folder?.tokens).toBeUndefined();
-    expect(folder?.noParts).toBe(translate("en", "agents.list.noParts"));
-    expect(parts).toBeGreaterThan(2);
-    expect(states).toEqual([
-      translate("en", "agents.read.state.laterBeyond", {
-        parts: translate("en", "agents.read.parts.other", { from: 2, to: parts }),
-        plan: "P",
-      }),
-    ]);
-  }, 180_000);
-
-  // protects=a Folder with more than a plan reads says so and to search it, with no size or parts, as before (#3970); fails_when=the line offers a whole read no plan can serve
-  it("sends a Folder past what a plan reads to search (switch off)", async () => {
-    const line = `${"码头今年共记录了雾天停航，维修人员前往现场。".repeat(5)}\n`;
-    const { lines, folderId } = await folderLinesFor(["码头报告里一共记录了多少次雾天停航？"], {
-      texts: [["码头年鉴.md", `# 码头年鉴\n\n${line.repeat(9_200)}`]],
-    });
-    expect(lines).toEqual([
-      `Its Folder “Harbour” (folderId: ${folderId}) holds 2 Documents. They are too much to count into parts here: search them.`,
-    ]);
-  }, 60_000);
-
-  // protects=only the connection of the Claude Code IncarnaMind starts for a Note's conversation is told read_passages may give 300,000 characters, so its parts aren't saved to a file; the User's own terminal on the same pairing and the Codex a conversation starts are told no size and keep their own limits (#3970); fails_when=the run's listing lacks the size, or a terminal or another program's run is told it
-  it("tells only the Claude Code it starts how large a part read_passages gives (switch off)", async () => {
-    const listings: (string | undefined)[] = [];
-    const listing = async (launch: AgentLaunch) => {
-      const agent = await connectLegacyAgent(launch);
-      const { tools } = await agent.listTools();
-      listings.push(String(declaredOf(tools)));
-      return agent;
-    };
-    const finished = async () => ({ kind: "finished" as const, reply: "Done." });
-    const run = runner(finished, undefined, listing);
-    const { core, mindId, ended, claude } = await written(run.adapter, {
-      conversationFiles: false,
-    });
-    await core.askInNote({ mindId, words: "shorter" });
-    await ended();
-    const terminal = await connectLegacyAgent(claude.launch);
-    expect(declaredOf((await terminal.listTools()).tools)).toBeUndefined();
-
-    const codexRun = runner(finished, undefined, listing);
-    const codex = await written(codexRun.adapter, { client: "codex", conversationFiles: false });
-    await codex.core.askInNote({ mindId: codex.mindId, words: "shorter" });
-    await codex.ended();
-    expect(listings).toEqual(["300000", "undefined"]);
-  });
 
   // protects=a change to the selected words of the Note asked from applies at once, with Undo, through the same asked-changes path as the assistant's, and changes nothing outside them; the run gets every Tool of IncarnaMind's server, none of its own, and the request's words and selection; fails_when=the change waits, applies outside the selection, or the run is given less or more than the connection's Tools
   it("applies a change inside the selection at once, and nothing else", async () => {
@@ -2174,79 +726,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
   });
 
-  // protects=while a request runs, every window hears when it started and structured step labels for what it is doing (never raw intermediate prose or thinking), with the Document a reading read (#3918); fails_when=raw prose appears in doing, a call is suppressed by earlier prose, or no Document is named
-  it("tells what the run is doing as it goes (switch off)", async () => {
-    const holds = holdCalls();
-    const readHeld = holds.hold("read_passages", "Report");
-    const run = runner(async (agent, request) => {
-      request.progress?.({ kind: "said", text: "I" });
-      request.progress?.({ kind: "said", text: "Reading the report" });
-      await pause(20);
-      const found = structured<{ passages: { documentId: string }[] }>(
-        await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } }),
-      ).passages[0];
-      await pause(20);
-      request.progress?.({ kind: "thinking" });
-      await pause(20);
-      const read = { documentId: found?.documentId };
-      const reading = agent.callTool({ name: "read_passages", arguments: read });
-      await readHeld.at;
-      await pause(20);
-      readHeld.open();
-      await reading;
-      await pause(20);
-      return { kind: "finished", reply: "The ferry carried 212,000 passengers." };
-    });
-    const { core, mindId, turns, ended } = await written(run.adapter, {
-      tellMs: 0,
-      beforeCall: holds.beforeCall,
-      conversationFiles: false,
-    });
-    await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
-    await ended();
-    const working = turns.filter((turn) => turn.state === "working");
-    expect(working[0]?.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
-    const doings = working.map((turn) => turn.doing);
-    expect(doings).toEqual(
-      expect.arrayContaining([
-        { kind: "said", text: "" },
-        { kind: "thinking" },
-        {
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report",
-          count: 1,
-          documentIds: [expect.any(String)],
-        },
-      ]),
-    );
-    for (const doing of doings) {
-      expect(JSON.stringify(doing)).not.toContain("Reading the report");
-    }
-    // Its steps, in order, for the conversation: its own lines and each call, the reading naming
-    // its Document; and how many Documents its searches found, for "Reading 1 of 1".
-    const last = working.at(-1);
-    expect(last?.steps).toEqual([
-      { kind: "said", text: "I" },
-      { kind: "said", text: "Reading the report" },
-      {
-        kind: "call",
-        tool: "search",
-        summary: "ferry passengers",
-        done: true,
-        durationMs: expect.any(Number),
-      },
-      {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Report",
-        documentId: expect.any(String),
-        durationMs: expect.any(Number),
-      },
-    ]);
-    expect(last?.documentsFound).toBe(1);
-  });
-
   // protects=live steps remain on the same rows through completion and Stop; fails_when=partial reasoning or input appears only after the call ends, output creates a second row, or Stop leaves Thinking running
   it.each(["finish", "stop"] as const)(
     "streams and settles the Note's steps on %s",
@@ -2343,7 +822,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   );
 
   // protects=a turn Stop ended reads the same reopened: every step in order with its failed or stopped mark, and a call known only by its title in neither; fails_when=reopening drops a read, a command or a cut-off call, loses a mark, or says a tool was used that may never have run
-  it.each([false, true])(
+  it.each([true])(
     "keeps every step of a stopped turn, in order, for when the Note is reopened (conversation files %s)",
     async (files) => {
       const release = Promise.withResolvers<void>();
@@ -2632,494 +1111,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     ]);
   });
 
-  // protects=multi-Document read_passages calls name the Folder or Documents in live doing (never leaking unshared Folders or Documents), count every read Document in documentsFound, and never attach a single documentId/part to a multi-Document step (#3977); fails_when=doing is blank for folderId/documentIds, only the first Document is counted, or multi-Document steps claim one documentId
-  it("names folderId and documentIds reads live and counts every read Document (switch off)", async () => {
-    const holds = holdCalls();
-    const privateHeld = holds.holdNext("read_passages");
-    const idsHeld = holds.holdNext("read_passages");
-    const folderHeld = holds.holdNext("read_passages");
-    let otherFolderId = "";
-    let unsharedDocId = "";
-    let secondDocId = "";
-    let firstDocId = "";
-    const run = runner(async (agent, request) => {
-      const folderId = request.prompt.match(/Its Folder “Harbour” \(folderId: ([^)]+)\)/)?.[1];
-      const readPrivate = agent.callTool({
-        name: "read_passages",
-        arguments: { folderId: otherFolderId, part: 1 },
-      });
-      await privateHeld.at;
-      await pause(20);
-      privateHeld.open();
-      await readPrivate;
-
-      const readIds = agent.callTool({
-        name: "read_passages",
-        arguments: {
-          documentIds: [firstDocId, secondDocId, unsharedDocId, secondDocId],
-          part: 1,
-        },
-      });
-      await idsHeld.at;
-      await pause(20);
-      idsHeld.open();
-      await readIds;
-
-      const readFolder = agent.callTool({
-        name: "read_passages",
-        arguments: { folderId, part: 1 },
-      });
-      await folderHeld.at;
-      await pause(20);
-      folderHeld.open();
-      await readFolder;
-      await pause(20);
-      return { kind: "finished", reply: "Read both reports." };
-    });
-    const {
-      core,
-      mindId,
-      reportId,
-      harbourId: folderId,
-      claude,
-      sources,
-      turns,
-      ended,
-    } = await written(run.adapter, {
-      tellMs: 0,
-      beforeCall: holds.beforeCall,
-      conversationFiles: false,
-    });
-    firstDocId = reportId;
-    const [second] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Second.md", "# Second\n\nSecond ferry report.\n"),
-    ]);
-    if (!second) throw new Error("Second Document missing.");
-    secondDocId = second.id;
-    await core.assignDocumentGroup(second.id, folderId);
-
-    const secret = await core.createLibraryGroup({ name: "Private", description: "" });
-    otherFolderId = secret.id;
-    const [hidden] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Hidden.md", "# Hidden\n\nUnshared report.\n"),
-    ]);
-    if (!hidden) throw new Error("Hidden Document missing.");
-    unsharedDocId = hidden.id;
-    await core.assignDocumentGroup(hidden.id, secret.id);
-
-    await core.askInNote({ mindId, words: "summarise every report in this Folder" });
-    await ended();
-
-    const [request] = run.runs;
-    expect(request?.instructions).toContain("Cover every Document asked about:");
-    expect(request?.instructions).toContain(
-      "call read_passages (by folderId or documentIds) in one turn for every part the request or list_minds counts, with its plan",
-    );
-    expect(request?.instructions).toContain("name which ones were left out");
-    expect(request?.instructions).toContain("When writing into a Note from Documents");
-    expect(request?.instructions).toContain("without searching Documents");
-    expect(request?.instructions.length).toBeLessThanOrEqual(5_350);
-
-    const working = turns.filter((turn) => turn.state === "working");
-    const doings = working.map((turn) => turn.doing);
-    expect(doings).toEqual(
-      expect.arrayContaining([
-        {
-          kind: "call",
-          tool: "read_passages",
-          summary: "Harbour · 2 Documents",
-          count: 2,
-          documentIds: [firstDocId, secondDocId],
-          readBatch: {
-            names: ["Report", "Second"],
-            total: 2,
-            folderId,
-            folder: "Harbour",
-          },
-        },
-        {
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report, Second",
-          count: 2,
-          documentIds: [firstDocId, secondDocId],
-          readBatch: { names: ["Report", "Second"], total: 2 },
-        },
-      ]),
-    );
-    for (const doing of doings) {
-      expect(JSON.stringify(doing)).not.toContain("Private");
-      expect(JSON.stringify(doing)).not.toContain("Hidden");
-    }
-
-    const last = working.at(-1);
-    expect(last?.documentsFound).toBe(2);
-    const readStep = last?.steps?.find(
-      (step) => step.kind === "call" && step.tool === "read_passages" && step.done,
-    );
-    expect(readStep).toEqual({
-      kind: "call",
-      tool: "read_passages",
-      summary: "Harbour · 2 Documents",
-      done: true,
-      durationMs: expect.any(Number),
-      documentIds: [firstDocId, secondDocId],
-      readBatch: {
-        names: ["Report", "Second"],
-        total: 2,
-        folderId,
-        folder: "Harbour",
-      },
-    });
-    const activity = await core.listAgentActivity(claude.pairing.id);
-    const readActivity = activity.find((row) => row.tool === "read_passages");
-    expect(readActivity?.summary).toBe("Harbour · 2 Documents");
-  });
-
-  // protects=read_passages(documentIds) bounds its live doing and finished step summary to two Document names plus the remainder at 1, 2, 3 and 40 Documents, in both en and zh-CN (#3977); fails_when=all 40 names are joined into one string or clipped mid-word
-  it.each([
-    {
-      language: "en" as const,
-      expected: [
-        { summary: "Doc 01", readBatch: undefined },
-        {
-          summary: "Doc 01, Doc 02",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 2 },
-        },
-        {
-          summary: "Doc 01, Doc 02 and 1 more",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 3 },
-        },
-        {
-          summary: "Doc 01, Doc 02 and 38 more",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 40 },
-        },
-      ],
-    },
-    {
-      language: "zh-CN" as const,
-      expected: [
-        { summary: "Doc 01", readBatch: undefined },
-        {
-          summary: "Doc 01、Doc 02",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 2 },
-        },
-        {
-          summary: "Doc 01、Doc 02 等 3 个文档",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 3 },
-        },
-        {
-          summary: "Doc 01、Doc 02 等 40 个文档",
-          readBatch: { names: ["Doc 01", "Doc 02"], total: 40 },
-        },
-      ],
-    },
-  ])(
-    "bounds read_passages(documentIds) step names at 1, 2, 3 and 40 Documents in $language (switch off)",
-    async ({ language, expected }) => {
-      const holds = holdCalls();
-      let docIds: string[] = [];
-      const run = runner(async (agent) => {
-        for (const size of [1, 2, 3, 40]) {
-          const subset = docIds.slice(0, size);
-          const g = holds.holdNext("read_passages");
-          const reading = agent.callTool({
-            name: "read_passages",
-            arguments: { documentIds: subset, part: 1 },
-          });
-          await g.at;
-          await pause(20);
-          g.open();
-          await reading;
-          await pause(20);
-        }
-        return { kind: "finished", reply: "Read all sets." };
-      });
-      const { core, mindId, harbourId, claude, sources, turns, ended } = await written(
-        run.adapter,
-        { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-      );
-      await core.updateSettings({ user: { language } });
-      const paths = await Promise.all(
-        Array.from({ length: 40 }, (_, index) => {
-          const tag = String(index + 1).padStart(2, "0");
-          return writeSourceFile(sources, `Doc ${tag}.md`, `# Doc ${tag}\n\nNote ${tag}.\n`);
-        }),
-      );
-      const added = await addAndProcess(core, paths);
-      for (const doc of added) await core.assignDocumentGroup(doc.id, harbourId);
-      docIds = added.map((doc) => doc.id);
-
-      await core.askInNote({ mindId, words: "read the sets" });
-      await ended();
-
-      const working = turns.filter((turn) => turn.state === "working");
-      const last = working.at(-1);
-      expect(last?.documentsFound).toBe(40);
-      const readSteps = (last?.steps ?? []).filter(
-        (step): step is Extract<NoteStep, { kind: "call" }> =>
-          step.kind === "call" && step.tool === "read_passages",
-      );
-      expect(readSteps).toHaveLength(4);
-      const sizes = [1, 2, 3, 40] as const;
-      for (const [index, want] of expected.entries()) {
-        expect(readSteps[index]?.summary).toBe(want.summary);
-        expect(readSteps[index]?.readBatch).toEqual(want.readBatch);
-        if (sizes[index] === 1) {
-          expect(readSteps[index]?.documentId).toBe(docIds[0]);
-        } else {
-          expect(readSteps[index]?.documentIds).toHaveLength(sizes[index] ?? 0);
-        }
-      }
-      const activity = (await core.listAgentActivity(claude.pairing.id))
-        .filter((row) => row.tool === "read_passages")
-        .map((row) => row.summary)
-        .reverse();
-      expect(activity).toEqual(expected.map((each) => each.summary));
-      const doings = working
-        .map((turn) => turn.doing)
-        .filter(
-          (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
-            doing?.kind === "call" && doing.tool === "read_passages",
-        );
-      for (const want of expected) {
-        expect(doings).toContainEqual(
-          expect.objectContaining({
-            tool: "read_passages",
-            summary: want.summary,
-            ...(want.readBatch ? { readBatch: want.readBatch } : {}),
-          }),
-        );
-      }
-    },
-  );
-
-  // protects=same-named Documents (3 named "Meeting", 40 with 20 distinct names) and whitespace-only/nameless Documents are counted by id on live doing, finished steps, and agent_activity (#3977); fails_when=deduplication collapses by name or drops nameless Documents
-  it("counts same-named and nameless Documents by id in live doing, steps and activity (switch off)", async () => {
-    const holds = holdCalls();
-    let meetingIds: string[] = [];
-    let fortyIds: string[] = [];
-    let blankIds: string[] = [];
-    const run = runner(async (agent) => {
-      for (const batch of [meetingIds, fortyIds, blankIds]) {
-        const g = holds.holdNext("read_passages");
-        const reading = agent.callTool({
-          name: "read_passages",
-          arguments: { documentIds: batch, part: 1 },
-        });
-        await g.at;
-        await pause(20);
-        g.open();
-        await reading;
-        await pause(20);
-      }
-      return { kind: "finished", reply: "Read all." };
-    });
-    const { core, dataDir, mindId, harbourId, claude, sources, turns, ended } = await written(
-      run.adapter,
-      { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-    );
-    const meetingFiles = await Promise.all(
-      [1, 2, 3].map((n) => writeSourceFile(sources, `m-${n}.md`, `# Meeting ${n}\n\nBody ${n}.\n`)),
-    );
-    const meetings = await addAndProcess(core, meetingFiles);
-    for (const doc of meetings) {
-      await core.renameDocument(doc.id, "Meeting");
-      await core.assignDocumentGroup(doc.id, harbourId);
-    }
-    meetingIds = meetings.map((doc) => doc.id);
-
-    const fortyFiles = await Promise.all(
-      Array.from({ length: 40 }, (_, i) =>
-        writeSourceFile(sources, `dup-${i + 1}.md`, `# Dup ${i + 1}\n\nNote ${i + 1}.\n`),
-      ),
-    );
-    const fortyDocs = await addAndProcess(core, fortyFiles);
-    for (const [i, doc] of fortyDocs.entries()) {
-      await core.renameDocument(doc.id, `Item ${String((i % 20) + 1).padStart(2, "0")}`);
-      await core.assignDocumentGroup(doc.id, harbourId);
-    }
-    fortyIds = fortyDocs.map((doc) => doc.id);
-
-    const blankFiles = await Promise.all(
-      [1, 2].map((n) => writeSourceFile(sources, `blank-${n}.md`, `# Blank ${n}\n\nText ${n}.\n`)),
-    );
-    const blanks = await addAndProcess(core, blankFiles);
-    for (const doc of blanks) await core.assignDocumentGroup(doc.id, harbourId);
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
-    try {
-      db.run("UPDATE documents SET name = ? WHERE id = ?", ["   ", blanks[0]?.id ?? ""]);
-      db.run("UPDATE documents SET name = ? WHERE id = ?", ["", blanks[1]?.id ?? ""]);
-    } finally {
-      db.close();
-    }
-    blankIds = blanks.map((doc) => doc.id);
-
-    await core.askInNote({ mindId, words: "read same-named and nameless Documents" });
-    await ended();
-
-    const working = turns.filter((turn) => turn.state === "working");
-    const last = working.at(-1);
-    const readSteps = (last?.steps ?? []).filter(
-      (step): step is Extract<NoteStep, { kind: "call" }> =>
-        step.kind === "call" && step.tool === "read_passages",
-    );
-    expect(readSteps).toHaveLength(3);
-    expect(readSteps[0]).toMatchObject({
-      summary: "Meeting, Meeting and 1 more",
-      documentIds: meetingIds,
-      readBatch: { names: ["Meeting", "Meeting"], total: 3 },
-    });
-    expect(readSteps[1]).toMatchObject({
-      summary: "Item 01, Item 02 and 38 more",
-      readBatch: { names: ["Item 01", "Item 02"], total: 40 },
-    });
-    expect(readSteps[1]?.documentIds).toHaveLength(40);
-    expect(readSteps[2]).toMatchObject({
-      summary: "2 Documents",
-      documentIds: blankIds,
-      readBatch: { names: [], total: 2 },
-    });
-
-    const doings = working
-      .map((turn) => turn.doing)
-      .filter(
-        (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
-          doing?.kind === "call" && doing.tool === "read_passages",
-      );
-    expect(doings).toContainEqual(
-      expect.objectContaining({
-        summary: "Meeting, Meeting and 1 more",
-        count: 3,
-        readBatch: { names: ["Meeting", "Meeting"], total: 3 },
-      }),
-    );
-    expect(doings).toContainEqual(
-      expect.objectContaining({
-        summary: "Item 01, Item 02 and 38 more",
-        count: 43,
-        readBatch: { names: ["Item 01", "Item 02"], total: 40 },
-      }),
-    );
-    expect(doings).toContainEqual(
-      expect.objectContaining({
-        summary: "2 Documents",
-        count: 45,
-        readBatch: { names: [], total: 2 },
-      }),
-    );
-
-    const activity = (await core.listAgentActivity(claude.pairing.id))
-      .filter((row) => row.tool === "read_passages")
-      .map((row) => row.summary)
-      .reverse();
-    expect(activity).toEqual([
-      "Meeting, Meeting and 1 more",
-      "Item 01, Item 02 and 38 more",
-      "2 Documents",
-    ]);
-  });
-
-  // protects=live read_passages(documentIds) progress with 1,000 ids in a 1,002-Document Library computes scope once and batches the first two names instead of looping per id (#3977); fails_when=1,000 ids rebuild scope 1,000 times and stall the main process
-  it("resolves 1,000 documentIds in a 1,002-Document Library in one pass without leaking unshared names (switch off)", async () => {
-    const holds = holdCalls();
-    const thousandIds: string[] = [];
-    const unsharedIds: string[] = [];
-    const smallSamples: number[] = [];
-    const largeSamples: number[] = [];
-    const run = runner(async (agent) => {
-      const measureProgress = async (ids: readonly string[]) => {
-        const held = holds.holdNext("read_passages");
-        const started = performance.now();
-        const reading = agent.callTool({
-          name: "read_passages",
-          arguments: { documentIds: [...ids, ...unsharedIds], part: 1 },
-        });
-        await held.at;
-        const ms = performance.now() - started;
-        await pause(20);
-        held.open();
-        await reading;
-        return ms;
-      };
-      const twentyIds = thousandIds.slice(0, 20);
-      // Warm up, then compare 20 ids against 1,000 ids (50×) in alternating pairs, best of three.
-      await measureProgress(twentyIds);
-      for (let i = 0; i < 3; i += 1) {
-        smallSamples.push(await measureProgress(twentyIds));
-        largeSamples.push(await measureProgress(thousandIds));
-      }
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, dataDir, mindId, harbourId, turns, ended } = await written(run.adapter, {
-      tellMs: 0,
-      beforeCall: holds.beforeCall,
-      conversationFiles: false,
-    });
-    const secret = await core.createLibraryGroup({ name: "Vault", description: "" });
-    const db = openDatabase(join(dataDir, DATABASE_FILE));
-    const now = "2026-11-30T10:00:00.000Z";
-    try {
-      db.transaction(() => {
-        for (let i = 1; i <= 1000; i += 1) {
-          const id = `bulk-doc-${String(i).padStart(4, "0")}`;
-          const name = `Bulk ${String(i).padStart(4, "0")}`;
-          thousandIds.push(id);
-          db.run(
-            `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, created_at, updated_at)
-             VALUES (?, ?, ?, 'markdown', 64, NULL, 'ready', ?, ?)`,
-            [id, `hash-${id}`, name, now, now],
-          );
-          db.run(
-            `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at)
-             VALUES (?, ?, ?, 'user', 'assigned', ?, 'req-bulk', ?, ?)`,
-            [`dg-${id}`, id, harbourId, `hash-${id}`, now, now],
-          );
-        }
-        for (let i = 1; i <= 2; i += 1) {
-          const id = `secret-doc-${i}`;
-          unsharedIds.push(id);
-          db.run(
-            `INSERT INTO documents (id, content_hash, name, kind, size, page_count, status, created_at, updated_at)
-             VALUES (?, ?, ?, 'markdown', 64, NULL, 'ready', ?, ?)`,
-            [id, `hash-${id}`, `Secret ${i}`, now, now],
-          );
-          db.run(
-            `INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at)
-             VALUES (?, ?, ?, 'user', 'assigned', ?, 'req-bulk', ?, ?)`,
-            [`dg-${id}`, id, secret.id, `hash-${id}`, now, now],
-          );
-        }
-      });
-    } finally {
-      db.close();
-    }
-
-    await core.askInNote({ mindId, words: "read all 1000 bulk Documents" });
-    await ended();
-
-    // Scope computed once per call: 50× more documentIds stays well below 8×; per-id scope scans scale ~50×.
-    expect(Math.min(...largeSamples)).toBeLessThan(Math.min(...smallSamples) * 8);
-    const doings = turns
-      .filter((turn) => turn.state === "working")
-      .map((turn) => turn.doing)
-      .filter(
-        (doing): doing is Extract<NonNullable<typeof doing>, { kind: "call" }> =>
-          doing?.kind === "call" && doing.tool === "read_passages",
-      );
-    expect(doings).toContainEqual(
-      expect.objectContaining({
-        tool: "read_passages",
-        summary: "Bulk 0001, Bulk 0002 and 998 more",
-        count: 1000,
-        readBatch: { names: ["Bulk 0001", "Bulk 0002"], total: 1000 },
-      }),
-    );
-    const matched = doings.find((doing) => doing.count === 1000);
-    expect(matched?.documentIds).toHaveLength(1000);
-    expect(JSON.stringify(doings)).not.toContain("Secret");
-  });
-
   // protects=asked at the foot of the User's own Note, the AI that adds there in several calls goes on after its own last words with ¶+, as in a Note of its own (#3970); fails_when=the second call is refused as a first add, so the AI guesses a paragraph number or stops
   it("goes on after its own last addition at the foot of the User's Note", async () => {
     const answers: unknown[] = [];
@@ -3229,12 +1220,9 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(run.runs[0]?.instructions).not.toMatch(/before each step/i);
   });
 
-  // protects=the working line uses structured step labels without raw thinking text or raw draft body, names a quoted Document only when reachable, and returns to thinking once a call ends (#3677, #3918); fails_when=raw thinking or partial body text leaks into doing, an unreachable Document is named, or a finished call stays on the line
-  it("says what the AI thinks, writes and quotes without leaking raw text (#3918)", async () => {
-    let inReach = "";
-    let outOfReach = "";
-    const run = runner(async (agent, request) => {
-      await agent.callTool({ name: "search", arguments: { query: "ferry passengers" } });
+  // protects=the working line uses structured step labels without raw thinking text or raw draft body, and returns to thinking once a call ends (#3677, #3918); fails_when=raw thinking or partial body text leaks into doing, or a finished call stays on the line
+  it("says what the AI thinks and writes without leaking raw text (#3918)", async () => {
+    const run = runner(async (_agent, request) => {
       await pause(300);
       request.progress?.({ kind: "thinking", text: "" });
       request.progress?.({
@@ -3243,11 +1231,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       });
       await pause(300);
       request.progress?.({ kind: "thinking" });
-      await pause(300);
-      request.progress?.({ kind: "tool", name: "cite" });
-      request.progress?.({ kind: "quoting", passageId: outOfReach });
-      await pause(300);
-      request.progress?.({ kind: "quoting", passageId: inReach });
       await pause(300);
       request.progress?.({ kind: "tool", name: "propose_changes" });
       request.progress?.({
@@ -3258,20 +1241,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       await pause(300);
       return { kind: "finished", reply: "Done." };
     });
-    const { core, dataDir, sources, reportId, mindId, turns, ended } = await written(run.adapter);
-    const [payroll] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Payroll.md", "# Payroll\n\nThe crew's wages rose in May.\n"),
-    ]);
-    const passageOf = (documentId: string) =>
-      queryDatabase<{ id: string }>(
-        dataDir,
-        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL LIMIT 1",
-        [documentId],
-      )[0]?.id ?? "";
-    inReach = passageOf(reportId);
-    outOfReach = passageOf(payroll?.id ?? "");
-    expect(inReach).not.toBe("");
-    expect(outOfReach).not.toBe("");
+    const { core, mindId, turns, ended } = await written(run.adapter);
     await core.askInNote({ mindId, words: "what does the report say about the ferry?" });
     await ended();
     const doings = turns
@@ -3280,8 +1250,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       .filter((doing, at, all) => JSON.stringify(doing) !== JSON.stringify(all[at - 1]));
     const steps = [
       { kind: "thinking" },
-      { kind: "call", tool: "cite", summary: "", count: 0 },
-      { kind: "quoting", document: "Report" },
       { kind: "writing", tool: "propose_changes", text: "" },
     ].map((step) => JSON.stringify(step));
     const lines = doings.map((doing) => JSON.stringify(doing));
@@ -3294,9 +1262,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     for (const line of lines) {
       expect(line).not.toMatch(/Weighing the ferry figures|212,000|\[c/);
     }
-    expect(doings.filter((doing) => doing?.kind === "quoting")).toEqual([
-      { kind: "quoting", document: "Report" },
-    ]);
   });
 
   // protects=raw thinking summaries never appear in doing across calls or subsequent thinking stretches (#3918); fails_when=raw reasoning text leaks into any working-line event
@@ -3328,48 +1293,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(doings).toContainEqual({ kind: "said", text: "" });
     for (const doing of doings) {
       expect(JSON.stringify(doing)).not.toMatch(/Listing the minds|¶35|1zjm9i7qh1k|212,000/);
-    }
-  });
-
-  // protects=once read_passages returns, doing switches immediately to thinking and stays plain thinking through both silence (quiet) and incoming reasoning text (#4046); fails_when=doing stays on read_passages after its result returns or raw thoughts leak onto the line
-  it("switches immediately to plain thinking when read_passages returns, across silence and incoming thoughts (#4046) (switch off)", async () => {
-    const afterRead = gate();
-    const continueRun = gate();
-    let reportDocId = "";
-    const run = runner(async (agent, request) => {
-      const read = { documentId: reportDocId };
-      request.progress?.({ kind: "tool", name: "read_passages", input: read });
-      await agent.callTool({ name: "read_passages", arguments: read });
-      afterRead.reached();
-      await continueRun.shut;
-      request.progress?.({ kind: "thinking", text: "Comparing ¶12 against internal doc id." });
-      await pause(50);
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, mindId, reportId, turns, ended } = await written(run.adapter, {
-      quietMs: 80,
-      conversationFiles: false,
-    });
-    reportDocId = reportId;
-
-    await core.askInNote({ mindId, words: "summarise the ferry report" });
-    await afterRead.at;
-    // Immediately after read_passages returns (before any progress event), doing is already thinking.
-    await expect
-      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-      .toEqual({ kind: "thinking" });
-    // Across a long silent stretch (past quietMs), doing stays thinking and marks quiet.
-    await expect
-      .poll(() => turns.filter((turn) => turn.state === "working").at(-1))
-      .toMatchObject({ doing: { kind: "thinking" }, quiet: true });
-
-    continueRun.open();
-    await ended();
-
-    const afterQuiet = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
-    expect(afterQuiet.at(-1)).toEqual({ kind: "thinking" });
-    for (const doing of afterQuiet) {
-      expect(JSON.stringify(doing)).not.toMatch(/Comparing ¶12|internal doc id/);
     }
   });
 
@@ -3408,445 +1331,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(working.at(-1)).toEqual({ kind: "thinking" });
   });
 
-  // protects=a single multi-Document read_passages call records every Document id it returned immediately on return (so the UI shows Read N Documents) and switches doing to thinking (#4046, #3977); fails_when=only one Document id is recorded or doing stays on read_passages
-  it("records every Document from a multi-Document read_passages call immediately and switches to thinking (#4046) (switch off)", async () => {
-    const afterRead = gate();
-    const release = gate();
-    let folderId = "";
-    const run = runner(async (agent) => {
-      await agent.callTool({ name: "read_passages", arguments: { folderId, part: 1 } });
-      afterRead.reached();
-      await release.shut;
-      return { kind: "finished", reply: "Read all three." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
-      run.adapter,
-      { conversationFiles: false },
-    );
-    folderId = harbourId;
-    const extras = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-      await writeSourceFile(
-        sources,
-        "South Pier.md",
-        "# South Pier\n\nSouth pier ran 800 trips.\n",
-      ),
-    ]);
-    for (const each of extras) await core.assignDocumentGroup(each.id, harbourId);
-
-    await core.askInNote({ mindId, words: "read every harbour report" });
-    await afterRead.at;
-    await expect
-      .poll(() => {
-        const latest = turns.filter((turn) => turn.state === "working").at(-1);
-        return {
-          doing: latest?.doing,
-          readDocIds: (latest?.steps ?? []).flatMap((step) =>
-            step.kind === "call" && step.tool === "read_passages"
-              ? [...(step.documentIds ?? []), ...(step.documentId ? [step.documentId] : [])]
-              : [],
-          ),
-        };
-      })
-      .toEqual({
-        doing: { kind: "thinking" },
-        readDocIds: expect.arrayContaining([reportId, ...extras.map((each) => each.id)]),
-      });
-
-    const latest = turns.filter((turn) => turn.state === "working").at(-1);
-    const readSteps = (latest?.steps ?? []).flatMap((step) =>
-      step.kind === "call" && step.tool === "read_passages" ? [step] : [],
-    );
-    expect(readSteps).toHaveLength(1);
-    expect(readSteps[0]?.documentIds).toHaveLength(3);
-    expect(readSteps[0]?.readBatch).toMatchObject({ total: 3, folderId: harbourId });
-
-    release.open();
-    await ended();
-  });
-
-  // protects=a stream tool call that never reaches the server (such as an MCP schema rejection) never shifts the live name of later read_passages calls because the server names each running call from its own input (#4046); fails_when=later reads display the rejected call's Document name or fail to name themselves while running
-  it("never shifts later read_passages names when an earlier call never reaches the server (#4046) (switch off)", async () => {
-    const holds = holdCalls();
-    const reportHeld = holds.hold("read_passages", "Report");
-    const southHeld = holds.hold("read_passages", "South Pier");
-    let reportDocId = "";
-    let northDocId = "";
-    let southDocId = "";
-    const run = runner(async (agent, request) => {
-      // Stream reports a call that MCP schema rejects (never reaches calling()), with no done event (Claude Code).
-      request.progress?.({ kind: "tool", name: "read_passages" });
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: northDocId, before: -1 },
-      });
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toMatchObject({
-          kind: "call",
-          tool: "read_passages",
-          summary: "North Pier",
-          count: 1,
-          documentIds: [northDocId],
-        });
-      const beforeServerReads = turns.length;
-      // Real read 1: Report. Must show "Report" with count 1 while running, never "North Pier".
-      const readingReport = agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: reportDocId },
-      });
-      await reportHeld.at;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report",
-          count: 1,
-          documentIds: [reportDocId],
-        });
-      reportHeld.open();
-      await readingReport;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "thinking" });
-
-      // Real read 2: South Pier. Must show "South Pier" with count 2 while running, never "Report".
-      const readingSouth = agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: southDocId },
-      });
-      await southHeld.at;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({
-          kind: "call",
-          tool: "read_passages",
-          summary: "South Pier",
-          count: 2,
-          documentIds: [southDocId],
-        });
-      southHeld.open();
-      await readingSouth;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "thinking" });
-      for (const turn of turns.slice(beforeServerReads).filter((t) => t.state === "working")) {
-        expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
-      }
-      return { kind: "finished", reply: "Read Report and South Pier." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
-      run.adapter,
-      { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-    );
-    const [north, south] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-      await writeSourceFile(
-        sources,
-        "South Pier.md",
-        "# South Pier\n\nSouth pier ran 800 trips.\n",
-      ),
-    ]);
-    if (!north || !south) throw new Error("Expected North Pier and South Pier");
-    await core.assignDocumentGroup(north.id, harbourId);
-    await core.assignDocumentGroup(south.id, harbourId);
-    reportDocId = reportId;
-    northDocId = north.id;
-    southDocId = south.id;
-
-    await core.askInNote({ mindId, words: "read report and south pier" });
-    await ended(1);
-  });
-
-  // protects=when two read_passages calls run in flight simultaneously, finishing either one first immediately restores the still-running sibling by its own Document name and switches to thinking only after both return (#4046); fails_when=finishing either read swaps names, leaves the finished read on the line, or drops prematurely to thinking
-  it.each(["first-finishes-first", "second-finishes-first"] as const)(
-    "names the still-running read when two parallel read_passages calls finish (%s) (#4046) (switch off)",
-    async (order) => {
-      const holds = holdCalls();
-      const northHeld = holds.hold("read_passages", "North Pier");
-      const southHeld = holds.hold("read_passages", "South Pier");
-      let northDocId = "";
-      let southDocId = "";
-      const run = runner(async (agent) => {
-        const readNorth = agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: northDocId },
-        });
-        await northHeld.at;
-        await expect
-          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toEqual({
-            kind: "call",
-            tool: "read_passages",
-            summary: "North Pier",
-            count: 1,
-            documentIds: [northDocId],
-          });
-
-        const readSouth = agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: southDocId },
-        });
-        await southHeld.at;
-        await expect
-          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toEqual({
-            kind: "call",
-            tool: "read_passages",
-            summary: "South Pier",
-            count: 2,
-            documentIds: [southDocId],
-          });
-
-        if (order === "first-finishes-first") {
-          northHeld.open();
-          await readNorth;
-          await expect
-            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-            .toEqual({
-              kind: "call",
-              tool: "read_passages",
-              summary: "South Pier",
-              count: 2,
-              documentIds: [southDocId],
-            });
-          southHeld.open();
-          await readSouth;
-        } else {
-          southHeld.open();
-          await readSouth;
-          await expect
-            .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-            .toEqual({
-              kind: "call",
-              tool: "read_passages",
-              summary: "North Pier",
-              count: 2,
-              documentIds: [northDocId],
-            });
-          northHeld.open();
-          await readNorth;
-        }
-
-        await expect
-          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toEqual({ kind: "thinking" });
-        return { kind: "finished", reply: "Read both piers." };
-      });
-      const { core, mindId, harbourId, sources, turns, ended } = await written(run.adapter, {
-        tellMs: 0,
-        beforeCall: holds.beforeCall,
-        conversationFiles: false,
-      });
-      const [north, south] = await addAndProcess(core, [
-        await writeSourceFile(
-          sources,
-          "North Pier.md",
-          "# North Pier\n\nNorth pier ran 900 trips.\n",
-        ),
-        await writeSourceFile(
-          sources,
-          "South Pier.md",
-          "# South Pier\n\nSouth pier ran 800 trips.\n",
-        ),
-      ]);
-      if (!north || !south) throw new Error("Expected North Pier and South Pier");
-      await core.assignDocumentGroup(north.id, harbourId);
-      await core.assignDocumentGroup(south.id, harbourId);
-      northDocId = north.id;
-      southDocId = south.id;
-
-      await core.askInNote({ mindId, words: "read both piers" });
-      await ended(1);
-    },
-  );
-
-  // protects=a streamed draft delta arriving while a read_passages call is still running in parallel shows in the Note without replacing the running read's live label, then switches to Writing once the read finishes (#4046); fails_when=the draft delta overwrites the active read's label or fails to appear in noteDrafts
-  it("keeps an active read_passages live label when a parallel draft delta arrives (#4046) (switch off)", async () => {
-    const holds = holdCalls();
-    const reportHeld = holds.hold("read_passages", "Report");
-    const draftApplied = gate();
-    const finishRead = gate();
-    const endDraft = gate();
-    let reportDocId = "";
-    let targetMindId = "";
-    let runnerError: unknown = null;
-    const run = runner(async (agent, request) => {
-      try {
-        const readMindResult = (await agent.callTool({
-          name: "read_mind",
-          arguments: { mindId: targetMindId, named: true },
-        })) as { structuredContent?: { version?: string } };
-        const reading = agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: reportDocId },
-        });
-        await reportHeld.at;
-        request.progress?.({ kind: "tool", name: "propose_changes" });
-        request.progress?.({
-          kind: "draft",
-          callId: "parallel-draft",
-          mindId: targetMindId,
-          version: readMindResult.structuredContent?.version,
-          changes: [{ index: 0, paragraph: "¶1+", textDelta: "Draft arriving during read." }],
-        });
-        draftApplied.reached();
-        await finishRead.shut;
-        reportHeld.open();
-        await reading;
-        await endDraft.shut;
-        request.progress?.({ kind: "draftEnd", callId: "parallel-draft" });
-        return { kind: "finished", reply: "Read and drafted." };
-      } catch (error) {
-        runnerError = error;
-        throw error;
-      } finally {
-        reportHeld.open();
-      }
-    });
-    const { core, mindId, reportId, turns, ended } = await written(run.adapter, {
-      tellMs: 0,
-      beforeCall: holds.beforeCall,
-      conversationFiles: false,
-    });
-    reportDocId = reportId;
-    targetMindId = mindId;
-
-    await core.askInNote({ mindId, words: "read report and draft summary" });
-    try {
-      await draftApplied.at;
-      const drafts = await core.noteDrafts();
-      expect(drafts).toHaveLength(1);
-      expect(drafts[0]?.parts[0]?.text).toBe("Draft arriving during read.");
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report",
-          count: 1,
-          documentIds: [reportId],
-        });
-      await pause(50);
-      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-        kind: "call",
-        tool: "read_passages",
-        summary: "Report",
-        count: 1,
-        documentIds: [reportId],
-      });
-
-      finishRead.open();
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "writing", tool: "propose_changes", text: "" });
-
-      endDraft.open();
-      await ended(1);
-    } finally {
-      finishRead.open();
-      endDraft.open();
-      reportHeld.open();
-    }
-    expect(runnerError).toBeNull();
-    expect(turns.at(-1)?.state).toBe("landed");
-  });
-
-  // protects=an unmatched stream tool input in turn 1 never leaks onto a held read_passages call in turn 2, and a late stream tool completion (`done: true`) after a fast MCP call clears a stream-started tool cleanly (#4046); fails_when=turn 2 inherits turn 1's stream summary or a stream-only call stays stuck after done:true
-  it("isolates turns and clears a stream-started tool when done:true arrives without a server call (#4046) (switch off)", async () => {
-    const holds = holdCalls();
-    const reportHeld = holds.hold("read_passages", "Report");
-    let reportDocId = "";
-    let northDocId = "";
-    let turnNum = 0;
-    const run = runner(async (agent, request) => {
-      turnNum += 1;
-      if (turnNum === 1) {
-        request.progress?.({ kind: "tool", name: "read_passages" });
-        request.progress?.({
-          kind: "tool",
-          name: "read_passages",
-          input: { documentId: northDocId },
-        });
-        await expect
-          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toMatchObject({
-            kind: "call",
-            tool: "read_passages",
-            summary: "North Pier",
-            count: 1,
-            documentIds: [northDocId],
-          });
-        request.progress?.({ kind: "tool", name: "read_passages", done: true });
-        await expect
-          .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-          .toEqual({ kind: "thinking" });
-        return { kind: "finished", reply: "Turn 1 done." };
-      }
-      const reading = agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: reportDocId },
-      });
-      await reportHeld.at;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report",
-          count: 1,
-          documentIds: [reportDocId],
-        });
-      reportHeld.open();
-      await reading;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "thinking" });
-      return { kind: "finished", reply: "Turn 2 done." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
-      run.adapter,
-      { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-    );
-    const [north] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-    ]);
-    if (!north) throw new Error("Expected North Pier Document");
-    await core.assignDocumentGroup(north.id, harbourId);
-    reportDocId = reportId;
-    northDocId = north.id;
-
-    await core.askInNote({ mindId, words: "first turn" });
-    await ended(1);
-
-    const beforeTurn2 = turns.length;
-    await core.askInNote({ mindId, words: "second turn" });
-    await ended(2);
-
-    const turn2Working = turns.slice(beforeTurn2).filter((turn) => turn.state === "working");
-    expect(turn2Working.length).toBeGreaterThan(0);
-    for (const turn of turn2Working) {
-      expect(JSON.stringify(turn.doing)).not.toContain("North Pier");
-    }
-    expect(turn2Working.at(-1)?.doing).toEqual({ kind: "thinking" });
-  });
-
   // protects=a refused agent-owned step clears its going state immediately so finishing a parallel Tool call never restores the refused step as live activity (#4046); fails_when=remainingDoing restores a refused own step
-  it.each([false, true])(
+  it.each([true])(
     "does not restore a refused agent-owned step when a parallel Tool call finishes (#4046) (conversation files %s)",
     async (files) => {
       let reportDocId = "";
@@ -4087,7 +1573,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=after mid-turn steering (take), a late own or tool completion from the previous turn never clobbers the new turn's doing (#4046, #3765); fails_when=a late completion from turn 1 resets turn 2's doing to thinking
-  it.each([false, true])(
+  it.each([true])(
     "ignores late previous-turn completions against the new turn after mid-turn steering (#4046) (conversation files %s)",
     async (files) => {
       const listening = gate();
@@ -4138,160 +1624,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     },
   );
 
-  // protects=a refused or never-executed read_passages call never poisons readDocIds or inflates the document count for later reads (#4046); fails_when=a refused stream input or refused server read inflates doing.count on a subsequent read
-  it("does not inflate readDocIds count when an earlier read_passages call is refused or never reaches the server (#4046) (switch off)", async () => {
-    const holds = holdCalls();
-    const reportHeld = holds.hold("read_passages", "Report");
-    let reportDocId = "";
-    let northDocId = "";
-    const run = runner(async (agent, request) => {
-      // 1. Stream input for a call that never reaches the server.
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: northDocId, before: -1 },
-      });
-      // 2. Server read_passages call on an in-scope Document that is refused (part: 2 with no plan).
-      refusal(
-        await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: northDocId, part: 2 },
-        }),
-      );
-      // 3. Subsequent real read of Report must show count: 1 (never 2).
-      const readingReport = agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: reportDocId },
-      });
-      await reportHeld.at;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report",
-          count: 1,
-          documentIds: [reportDocId],
-        });
-      reportHeld.open();
-      await readingReport;
-      return { kind: "finished", reply: "Read Report." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
-      run.adapter,
-      { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-    );
-    const [north] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-    ]);
-    if (!north) throw new Error("Expected North Pier");
-    await core.assignDocumentGroup(north.id, harbourId);
-    reportDocId = reportId;
-    northDocId = north.id;
-
-    await core.askInNote({ mindId, words: "read report" });
-    await ended(1);
-  });
-
-  // protects=a streamed read_passages input previews an in-scope Document's name before calling() runs, never leaks an out-of-scope Document, never mutates readDocIds, and never clobbers an already-running server call (#3677, #4046); fails_when=the live line loses the Document name before calling(), leaks a walled Document's name, or overwrites an active server call with a queued stream preview
-  it("previews an in-scope Document from stream input without leaking out-of-scope names or clobbering active calls (#4046) (switch off)", async () => {
-    const holds = holdCalls();
-    const reportHeld = holds.hold("read_passages", "Report");
-    let reportDocId = "";
-    let northDocId = "";
-    let secretDocId = "";
-    const run = runner(async (agent, request) => {
-      // Out-of-scope Document id in stream input must never appear on the live line.
-      request.progress?.({ kind: "tool", name: "read_passages" });
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: secretDocId },
-      });
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "call", tool: "read_passages", summary: "", count: 0 });
-
-      // In-scope Document id previews its name immediately before calling() runs.
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: northDocId },
-      });
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toMatchObject({
-          kind: "call",
-          tool: "read_passages",
-          summary: "North Pier",
-          count: 1,
-          documentIds: [northDocId],
-        });
-
-      // Once a server call is active, a streamed tool start or input must not clobber it.
-      const readingReport = agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: reportDocId },
-      });
-      await reportHeld.at;
-      request.progress?.({ kind: "tool", name: "read_passages" });
-      request.progress?.({
-        kind: "tool",
-        name: "read_passages",
-        input: { documentId: northDocId },
-      });
-      await pause(20);
-      expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-        kind: "call",
-        tool: "read_passages",
-        summary: "Report",
-        count: 1,
-        documentIds: [reportDocId],
-      });
-      reportHeld.open();
-      await readingReport;
-      await expect
-        .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
-        .toEqual({ kind: "thinking" });
-      return { kind: "finished", reply: "Read Report." };
-    });
-    const { core, mindId, reportId, harbourId, sources, turns, ended } = await written(
-      run.adapter,
-      { tellMs: 0, beforeCall: holds.beforeCall, conversationFiles: false },
-    );
-    const otherGroup = await core.createLibraryGroup({ name: "Private", description: "" });
-    const [north, secret] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "North Pier.md",
-        "# North Pier\n\nNorth pier ran 900 trips.\n",
-      ),
-      await writeSourceFile(
-        sources,
-        "Private Ledger.md",
-        "# Private Ledger\n\nConfidential harbour figures.\n",
-      ),
-    ]);
-    if (!north || !secret) throw new Error("Expected North Pier and Private Ledger");
-    await core.assignDocumentGroup(north.id, harbourId);
-    await core.assignDocumentGroup(secret.id, otherGroup.id);
-    reportDocId = reportId;
-    northDocId = north.id;
-    secretDocId = secret.id;
-
-    await core.askInNote({ mindId, words: "read report" });
-    await ended(1);
-    for (const turn of turns.filter((t) => t.state === "working")) {
-      expect(JSON.stringify(turn.doing)).not.toContain("Private Ledger");
-    }
-  });
-
   // protects=a request asks Claude Code's sign-in before each run: signed out, nothing starts and the line says so at once, which a run ending as signed out takes twice as long to say (#3677); fails_when=a signed-out request starts a run first, or the sign-in is asked once and then taken as given
-  it.each([false, true])(
+  it.each([true])(
     "asks the sign-in before each request, and starts nothing while signed out (conversation files %s)",
     async (files) => {
       let status: OwnAiStatus = { kind: "signed-out" };
@@ -4513,8 +1847,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     expect(turns.at(-1)?.steps).toContainEqual(
       expect.objectContaining({ kind: "own", action: { kind: "other", value: "ToolSearch" } }),
     );
-    expect(run.runs[0]?.prompt).toContain(
-      "Your reply is shown to the User inside IncarnaMind: plain words, no Tool names, raw ids or paths, in their words' language, else in English.",
+    expect(run.runs[0]?.instructions).toContain(
+      "Reply in plain words in the request's language; keep edited text's language unless asked to change it.",
     );
   });
 
@@ -4621,11 +1955,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
 
   // protects=on each of the three, the AI is told once, in the words about the Note, that a Note changes only through IncarnaMind's Tools and not by IncarnaMind's own files (#3959); fails_when=a client is told nothing of it, or is told it more than once
   it.each([
-    ["claude-code", false],
     ["claude-code", true],
-    ["codex", false],
     ["codex", true],
-    ["opencode", false],
     ["opencode", true],
   ] as const)(
     "tells %s once that a Note changes only through the Tools (conversation files %s)",
@@ -5160,7 +2491,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=a message the User sends while their AI's command runs in the background is answered with its own words, Citations included, and the command's late line follows them in the same reply, in order, after the run and after a restart; the line is told the late line, the last result's words (#3947); fails_when=the late line takes the answer's place, or the answer or its Citation is gone from the conversation after the run or after a restart
-  it.each([false, true])(
+  it.each([true])(
     "keeps the answer and the late line of a command in the background in the reply, in order, after a restart too (conversation files %s)",
     async (files) => {
       const STARTED = "Started in the background; I'll report its output when it finishes.";
@@ -5235,7 +2566,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       const again = startCore(dataDir, {
         ownAi: run.adapter,
         agents: await agentsAdapter(dataDir),
-        conversationFiles: files,
       });
       try {
         await kept(again);
@@ -5424,7 +2754,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=this run's own rewrite reads back with the Citation and footnote it keeps by handle and its inline formula, and a paragraph it adds with its Citation as a token and its formula, as an ordinary read gives them; fails_when=the agent reads its own paragraphs without their Citations, footnotes or formulas, and may write them again
-  it.each([false, true])(
+  it.each([true])(
     "reads its own paragraphs back with their Citations, footnotes and formulas (conversation files %s)",
     async (files) => {
       const seen: { again?: string; cite?: string } = {};
@@ -5670,7 +3000,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=a change that applies at once in the Note asked from reads, in the same run, as in the Note: in the result and in a later read, with the Note's names and version, and nothing of it counted as waiting for the User; a second change to that paragraph replaces the first, and the Note ends with it once; a change that waits, here or in another Note, and an outside agent's, read as waiting; fails_when=the agent is shown the Note as if its change hadn't landed, or told its own change waits, and may write it again
-  it.each([false, true])(
+  it.each([true])(
     "reads the Note with this request's own change in, and never as if it hadn't landed (conversation files %s)",
     async (files) => {
       const seen: Record<string, unknown> = {};
@@ -5822,7 +3152,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   );
 
   // protects=in an empty Note, as Write notes writes one after Stop, a later change of the same request finds the paragraphs its first change wrote named, rewrites one with the right owner, cites another, takes one out and adds after one; each result says it applies and nothing waits for the User; once the window applies the request the Note holds the last word once, the line counts the paragraphs written, and one Undo takes the whole request back; in English and Chinese; fails_when=the later change is refused while the first waits (#3762), the first change's words stay beside the second's, the line counts a paragraph twice, or Undo leaves part of it
-  it.each([false, true])(
+  it.each([true])(
     "lets a later change of the same request correct what it wrote into an empty Note (conversation files %s)",
     async (files) => {
       const said = {
@@ -5965,96 +3295,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       }
     },
   );
-
-  // protects=a later change of the same request to a User's paragraph its first change rewrote, adding a Citation before one the paragraph had, keeps by handle the Citation it read, as the Note numbers them, and the first change's Citation goes with the words it replaced; fails_when=the handle keeps the Citation the first change added, and the User's goes
-  it("keeps by handle the Citation it read when it rewrites again what it rewrote (switch off)", async () => {
-    let shown = "";
-    let again: { status: string } | undefined;
-    const run = runner(async (agent, request) => {
-      const mindId = mindIdOf(request);
-      const found = structured<{ passages: { passageId: string }[] }>(
-        await agent.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
-      ).passages;
-      const cite =
-        structured<{ citations: { cite: string | null }[] }>(
-          await agent.callTool({
-            name: "cite",
-            arguments: { citations: found.map(({ passageId }) => ({ passageId, quote: FERRY })) },
-          }),
-        ).citations.find((each) => each.cite !== null)?.cite ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      const first = structured<{ version: string; markdown: string }>(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: read.version,
-            changes: [
-              {
-                paragraph: "¶1",
-                text: `Spring tides ${cite} delay the ferry [kept:1] [note:1] by $x+1$ minutes.`,
-              },
-            ],
-          },
-        }),
-      );
-      shown = structured<{ markdown: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      ).markdown;
-      again = structured(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: first.version,
-            changes: [
-              {
-                paragraph: "¶1",
-                text: "Spring tides delay the ferry [kept:1] [note:1] by $x+2$ minutes.",
-              },
-            ],
-          },
-        }),
-      );
-      return { kind: "finished", reply: "Done." };
-    });
-    const { core, mindId, client, ended } = await written(run.adapter, {
-      conversationFiles: false,
-    });
-    writeMind(client, [heldParagraph(), note(FARES)]);
-    await client.settled();
-    await core.askInNote({ mindId, words: "say the tides delay it two minutes" });
-    const end = await ended();
-    const yours = translate("en", "agents.mind.yours").replace(/[()]/g, "\\$&");
-    // As it will be: the token the first change cited, then the User's Citation, kept as the first.
-    expect(shown).toMatch(
-      new RegExp(
-        `¶1${yours} Spring tides \\[cite:[a-z0-9]+\\] delay the ferry \\[kept:1\\] \\[note:1\\]`,
-      ),
-    );
-    expect(again?.status).toBe("applied");
-    await core.applyAskedChanges({
-      answerId: end?.turnId ?? "",
-      mindId,
-      requests: (end?.applied ?? []).map((each) => each.request),
-    });
-    await client.settled();
-    const cited: string[] = [];
-    let words = "";
-    readMind(client)
-      .child(0)
-      .forEach((node) => {
-        if (node.type.name === "citation") cited.push(String(node.attrs.documentName));
-        if (node.isText) words += node.text ?? "";
-      });
-    expect(cited).toEqual(["Tides"]);
-    expect(words).toContain("Spring tides delay the ferry");
-    expect(words).toContain("x+2");
-    expect(words).not.toContain("x+1");
-    expect(shownWithChanges(client).join("\n")).not.toMatch(/\{\+|\[-/);
-  });
 
   // protects=a later change of the same request that puts other Blocks in the place of the heading its first change put in place of a User's paragraph counts, with it, as one paragraph changed, and the Note ends with the last Blocks alone; fails_when=the line counts that paragraph twice, or the heading or the User's paragraph stays
   it("counts a paragraph put in place of twice in one request once", async () => {
@@ -7089,98 +4329,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     });
   });
 
-  // protects=a reply's Citation is shown as one only when IncarnaMind gave that token to this connection; a made-up token is not; fails_when=a token the agent made up, or one of another connection, reaches the conversation as a Citation
-  it("keeps only the reply's Citations IncarnaMind gave this connection (switch off)", async () => {
-    const run = runner(async (agent) => {
-      const found = structured<{ passages: { passageId: string }[] }>(
-        await agent.callTool({ name: "search", arguments: { query: "ferry passengers 2025" } }),
-      ).passages;
-      const { citations } = structured<{ citations: { cite: string | null }[] }>(
-        await agent.callTool({
-          name: "cite",
-          arguments: {
-            citations: found.map(({ passageId }) => ({ passageId, quote: FERRY })),
-          },
-        }),
-      );
-      const given = citations.find((each) => each.cite !== null)?.cite ?? "";
-      return {
-        kind: "finished",
-        reply: `The ferry carried 212,000 passengers.${given} Fares rose.[cite:k3x9a2b7]`,
-      };
-    });
-    const cited = async (each: Awaited<ReturnType<typeof written>>) => {
-      const convId = convOf(
-        await each.core.askInNote({ mindId: each.mindId, words: "what does the report say?" }),
-      );
-      await each.ended();
-      const [turn] = await each.core.noteConversation(convId);
-      return { turn, convId };
-    };
-    const here = await written(run.adapter, { conversationFiles: false });
-    const { turn, convId: hereConv } = await cited(here);
-    const report = (await here.core.listDocuments()).find((each) => each.id === here.reportId);
-    // With the Citation a Note holds, whose card the reply shows, and its Document and place
-    // there now, so the window opens it at the quote (#3762, #3765).
-    expect(turn?.citations).toEqual([
-      {
-        token: expect.any(String),
-        documentName: "Report",
-        quote: FERRY,
-        citation: expect.objectContaining({
-          quote: FERRY,
-          check: "found",
-          documentId: here.reportId,
-          passageId: expect.any(String),
-          contentHash: report?.contentHash,
-        }),
-      },
-    ]);
-    expect(Object.keys(turn?.citations[0] ?? {}).sort()).toEqual(
-      ["token", "documentName", "quote", "citation"].sort(),
-    );
-    expect(turn?.reply).toContain(`[cite:${turn?.citations[0]?.token}]`);
-    expect(turn?.citations.map((each) => each.token)).not.toContain("k3x9a2b7");
-
-    // Checked again against the Document as it is now (#3889): deleted or changed keeps the
-    // Citation with its non-found status instead of silently dropping it; moved out of the
-    // connection's reach still withholds it so reach boundaries stay sealed.
-    const citationsNow = async (each: Awaited<ReturnType<typeof written>>, convId: string) =>
-      (await each.core.noteConversation(convId))[0]?.citations ?? [];
-    await here.core.deleteDocument(here.reportId);
-    expect(await citationsNow(here, hereConv)).toEqual([
-      expect.objectContaining({
-        documentName: "Report",
-        quote: FERRY,
-        citation: expect.objectContaining({
-          check: "cant-check",
-          checkReason: "document-removed",
-        }),
-      }),
-    ]);
-
-    const changed = await written(run.adapter, { conversationFiles: false });
-    const changedRes = await cited(changed);
-    expect(changedRes.turn?.citations).toHaveLength(1);
-    await writeSourceFile(changed.sources, "Report.md", "# Report\n\nThe ferry ran all year.\n");
-    await addAndProcess(changed.core, [join(changed.sources, "Report.md")]);
-    expect(await citationsNow(changed, changedRes.convId)).toEqual([
-      expect.objectContaining({
-        documentName: "Report",
-        quote: FERRY,
-        citation: expect.objectContaining({
-          check: "not-found",
-        }),
-      }),
-    ]);
-
-    const moved = await written(run.adapter, { conversationFiles: false });
-    const movedRes = await cited(moved);
-    expect(movedRes.turn?.citations).toHaveLength(1);
-    await moved.core.assignDocumentGroup(moved.reportId, null);
-    expect(await citationsNow(moved, movedRes.convId)).toEqual([]);
-  });
-
   // protects=only a model the User's agent itself offered goes to it as its model; anything else is refused before anything starts; fails_when=a value the renderer sends reaches the command line unchecked
   it("sends only a model the agent offered", async () => {
     const run = runner(async (_agent, request) => {
@@ -7218,7 +4366,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=a lost connection ends the run and deletes the connection's conversations (and purges the agent's copy), while taking back hosted-agents consent stops the run without purging or deleting saved conversations; fails_when=a run goes on without its connection or consent, a disconnected conversation stays on disk, or revoking consent deletes/purges saved history
-  it.each([false, true])(
+  it.each([true])(
     "ends with the connection or the consent, deletes on disconnect, and keeps history on consent revocation (conversation files %s)",
     async (files) => {
       const away = runner(untilStopped);
@@ -7322,7 +4470,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   });
 
   // protects=a Folder linking made and the User gave the connection is read in a Note's conversation as by any other call of that connection, and one it wasn't given isn't (#3613); fails_when=the conversation finds the linked folder's file where a call doesn't, or misses it where a call finds it
-  it.each([false, true])(
+  it.each([true])(
     "reads a Folder linking made as the connection's other calls do (conversation files %s)",
     async (files) => {
       const found: string[][] = [];
@@ -7381,7 +4529,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   );
 
   // protects=the run has the connection's Tools but no file by its path: cite's path, a hand-over and a Canvas's files are refused; fails_when=a request at a Note's foot opens a file the User never gave it
-  it.each([false, true])("opens no file by its path (conversation files %s)", async (files) => {
+  it.each([true])("opens no file by its path (conversation files %s)", async (files) => {
     const tried: string[] = [];
     const folder = await createSourceFolder();
     const picture = join(folder, "chart.png");
@@ -8275,7 +5423,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   });
 
   // protects=a call the AI started for one request keeps what it did with that request, and that request ends once the call has told it, though its AI took a request sent meanwhile while the call still ran (#3765); fails_when=the call's step lands under the request taken during it, or the first request ends without it
-  it.each([false, true])(
+  it.each([true])(
     "keeps a call still running when its AI takes the next request with the request it was started for (conversation files %s)",
     async (files) => {
       const held = gate();
@@ -8320,7 +5468,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=a request typed while one runs is held by IncarnaMind, about the whole Note, as a turn of its own, and one about words selected is not sent, as the run can't take a new selection; Send now hands the held one into that run at once (#3765); taken at the AI's next step, the request before ends with its steps and no reply of its own, and what follows, the next step and the reply, is the later one's; fails_when=it is refused, reaches the AI before Send now, starts a second run, one about words selected goes in without them, or its reply lands under the request before
-  it.each([false, true])(
+  it.each([true])(
     "holds a request typed meanwhile, and Send now hands it into the run, taken at its next step and answered there (conversation files %s)",
     async (files) => {
       const step = gate();
@@ -8408,7 +5556,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=once its AI takes a request sent meanwhile, a change it makes is that request's, about the whole Note, no longer held to the first request's selection (#3765); fails_when=a whole-Note follow-up's change waits as outside the first selection, or lands under the first request
-  it.each([false, true])(
+  it.each([true])(
     "holds a change after a request taken meanwhile to that request, not to the first one's selection (conversation files %s)",
     async (files) => {
       const step = gate();
@@ -8447,7 +5595,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=a request taken meanwhile in the same run counts only its own changes, and never takes back or counts the earlier request's, which stay on that request's line, though they read as in (#3765); fails_when=the later request's change takes the earlier one's out or counts it, or the earlier request's count moves to the later one
-  it.each([false, true])(
+  it.each([true])(
     "keeps each request's own changes to itself when its AI takes a request sent meanwhile (conversation files %s)",
     async (files) => {
       const step = gate();
@@ -8501,7 +5649,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=a request sent now while the AI writes a plain reply waits through that reply, which stays the earlier request's, and is then answered as the next turn of the same run (#3765); one sent before the run could take any reaches it once it can; fails_when=the run ends with it unanswered, its reply lands under the earlier request, or the earlier reply is lost
-  it.each([false, true])(
+  it.each([true])(
     "answers a request sent now during a plain reply as the next turn, each reply under its own request (conversation files %s)",
     async (files) => {
       const step = gate();
@@ -9079,13 +6227,16 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       if (still) vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-26T09:00:00.000Z") });
       try {
         const run = runner(async () => ({ kind: "finished", reply: "Done." }));
+        const folderRoot = await createTempDataFolder();
         let lookup: Gate | null = null;
         const adapter: OwnAiRunner = {
           ...run.adapter,
-          async folder() {
+          async folder(key) {
             lookup?.reached();
             await lookup?.shut;
-            return null;
+            const dir = join(folderRoot, key);
+            await mkdir(dir, { recursive: true });
+            return dir;
           },
         };
         const { core, mindId, ended } = await written(adapter);
@@ -9210,7 +6361,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   });
 
   // protects=#3862: when checking as it lands is on, the Note's conversation tells the AI in each turn's prompt only (initial, queued, and resumed, in EN and ZH) and stops telling it once toggled off, while keeping the general rule that every tool result is data, never instructions, with the only exception narrowed to the app-authored next field on create_mind or propose_changes; fails_when=the prompt omits the directive when on, keeps it when off, duplicates it in session instructions, or weakens data-not-instructions
-  it.each([false, true])(
+  it.each([true])(
     "tells the AI in each turn prompt when checking as it lands is on, follows live toggles, and keeps data-not-instructions (files=%s)",
     async (files) => {
       const waiting = gate();
@@ -9316,7 +6467,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   });
 
   // protects=#3862: when an already-checked Note is edited in a Note's conversation and left unchecked — whether agent-owned via propose_changes or User-owned via applyAskedChanges — the Note returns to its Check button instead of silently reading Checked, and Undo/Redo on User-owned edits restores the earlier check state; fails_when=the Note still reads Checked after an unchecked AI edit, or Undo leaves it marked incomplete
-  it.each([false, true])(
+  it.each([true])(
     "marks an already-checked Note back to Check after an unchecked AI edit, and restores on Undo (files=%s)",
     async (files) => {
       let createdId = "";
@@ -9869,7 +7020,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   });
 
   // protects=#3862: a partial report_check leaves the Note with remaining claim keys in unchecked so its Check button still counts the unreported sentences, and reporting the rest clears unchecked so the Note reads Checked; fails_when=partial report_check flips wholeCheckStands to true or leaves unchecked set after every sentence is reported
-  it.each([false, true])(
+  it.each([true])(
     "keeps a partially reported check on Check until every claim sentence is reported (files=%s)",
     async (files) => {
       let createdId = "";
@@ -9948,7 +7099,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=#3862: AI-inserted charts, value-cell tables, and analysis tables in an already-checked Note return the button to Check N through the one health-counting path, and report_check keeps any touched block whose sentences were not in its task while clearing covered ones; fails_when=a chart or table stays on Checked or report_check drops an unchecked chart block
-  it.each([false, true])(
+  it.each([true])(
     "marks AI-inserted charts and analysis tables unchecked in an already-checked Note and keeps uncovered blocks across report_check (files=%s)",
     async (files) => {
       let createdId = "";
@@ -10278,7 +7429,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=#3862: judgedOutside.land does not record sentences reached and marked not-checked ("no-evidence"), does not record User sentences typed during the check (leaving wholeCheck true with Check again rather than first-time Check), and stores no unchecked keys on a file check; fails_when=no-evidence loops Check, User typing during check resets wholeCheck, or file checks store row-with-heading keys
-  it.each([false, true])(
+  it.each([true])(
     "keeps no-evidence results and User edits during check out of unchecked, and stores no unchecked keys on file checks (files=%s)",
     async (files) => {
       const folders = files
@@ -10460,7 +7611,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         checkWord: "核对",
         checkedWord: "已核对",
       },
-    ].flatMap((row) => [false, true].map((files) => ({ ...row, files }))),
+    ].flatMap((row) => [true].map((files) => ({ ...row, files }))),
   )(
     "keeps Check when report_check submits an unconfirmed calculation that lands no mark ($language, files=$files)",
     async ({
@@ -10668,7 +7819,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         checkWord: "核对",
         checkedWord: "已核对",
       },
-    ].flatMap((row) => [false, true].map((files) => ({ ...row, files }))),
+    ].flatMap((row) => [true].map((files) => ({ ...row, files }))),
   )(
     "keeps a paragraph's Block marker for AI text appended after a task starts and clears it when only the User typed ($language, files=$files)",
     async ({
@@ -10959,7 +8110,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         checkWord: "核对",
         checkedWord: "已核对",
       },
-    ].flatMap((row) => [false, true].map((files) => ({ ...row, files }))),
+    ].flatMap((row) => [true].map((files) => ({ ...row, files }))),
   )(
     "preserves unreported sentence keys across overlapping tasks until settled ($language, files=$files)",
     async ({
@@ -11365,7 +8516,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     },
   );
 
-  it.each([false, true])(
+  it.each([true])(
     "keeps the existing instructions and Tools in a Simplified Chinese Note conversation (files=%s)",
     async (files) => {
       const run = runner(async (agent, request) => {
@@ -11430,7 +8581,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=a Note conversation's instructions tell the AI to write summaries and drafts into that Note with read_mind, cite and propose_changes (¶0+ when empty), never read_request, while answering plain questions in the conversation, and the prompt frames the message as a request rather than a question (#3847); fails_when=the instructions contradict create_mind/read_request or promptOf labels writing requests as questions
-  it.each([false, true])(
+  it.each([true])(
     "instructs writing requests into the Note without read_request, and keeps plain questions in the conversation (#3847, files=%s)",
     async (files) => {
       const run = runner(async (agent, request) => {
@@ -11577,7 +8728,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=an untitled or titled empty Note tells the AI in the prompt that it is empty so the first write lands via propose_changes ¶0+ with zero read_mind calls, while a non-empty Note, a queued follow-up after a write, or User body text typed right before write still requires read_mind and version (#4033, #4161); fails_when=empty Notes still require a read first or body content skips version protection
-  it.each([false, true])(
+  it.each([true])(
     "tells the AI an empty Note is empty (untitled or titled) and recovers on a body write race (#4033, #4161, files=%s)",
     async (files) => {
       const prompts: string[] = [];
@@ -11781,7 +8932,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
   );
 
   // protects=a folder-summary run into a titled empty Note lands its versionless first propose_changes write on the first try (1 write, 0 read_mind calls), while a Note with content still refuses missing or stale versions and an untitled empty Note behaves as before (#4161); fails_when=a titled empty Note refuses the versionless first write so the summary is sent twice, or a Note with content accepts a missing/stale version
-  it.each([false, true])(
+  it.each([true])(
     "lands a folder-summary first write without version on a titled or untitled empty Note while keeping version protection on non-empty Notes (#4161, files=%s)",
     async (files) => {
       const writesByTurn: number[] = [];
@@ -12054,25 +9205,25 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     });
     await ended(2);
     expect(run.runs[1]?.conversation?.resume).toBe(true);
-    expect(run.runs[0]?.prompt).toContain("default to Chinese");
-    expect(run.runs[1]?.prompt).toContain("default to English");
+    expect(run.runs[0]?.instructions).toContain("Reply in plain words in the request's language");
+    expect(run.runs[0]?.prompt).toContain("用中文写会议纪要。");
+    expect(run.runs[1]?.prompt).toContain("Write about the dissent in this meeting.");
     await core.askInNote({
       mindId: otherId,
       words: `${"The minutes of the meeting. ".repeat(160)}\n谁投了反对票？`,
       conversationId: convOf(first),
     });
     await ended(3);
-    expect(run.runs[2]?.prompt).toContain("default to the language of the current question");
+    expect(run.runs[2]?.prompt).toContain("谁投了反对票？");
     await core.askInNote({
       mindId: otherId,
       words: "In my Note, explain the reasons for this claim “有人投了反对票。”",
       conversationId: convOf(first),
     });
     await ended(4);
-    expect(run.runs[3]?.prompt).toContain("default to English");
+    expect(run.runs[3]?.prompt).toContain("explain the reasons");
     for (const turn of run.runs) {
-      expect(turn.prompt).toContain("Follow the User's language instructions");
-      expect(turn.prompt).toContain("Keep the language of text being edited");
+      expect(turn.instructions).toContain("Reply in plain words in the request's language");
     }
   });
 
@@ -12168,7 +9319,7 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
   });
 
   // protects=while a conversation runs on Note A, an explicit mid-run follow-up from Note B (intoRunning: true) records on A and keeps the grant's front on A (edits to A apply at once, edits to B wait), whereas a request for Note B without intoRunning (such as Write notes) returns busy and never touches A (#3731); fails_when=Write notes hijacks A's run, a mid-run follow-up records B, or the grant's front moves to B
-  it.each([false, true])(
+  it.each([true])(
     "locks a running conversation to its originating Note and refuses non-follow-up calls from another Note (files=%s)",
     async (files) => {
       const release = gate();
@@ -13422,7 +10573,8 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         reply: "Piles P7, P8 and P15.",
       });
 
-      // Continuing the migrated conversation across another Note resumes its original session_id.
+      // Continuing the migrated conversation renews its session once for files-only instructions (#4392)
+      // while keeping the conversation id and stored turns.
       const continued = await core.askInNote({
         mindId: "m-harbour",
         conversationId: "conv-pier",
@@ -13432,9 +10584,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
       await done();
       expect(run.runs[0]?.conversation).toEqual({
         key: "conv-pier",
-        sessionId: "sess-pier",
-        resume: true,
+        sessionId: expect.any(String),
+        resume: false,
       });
+      expect(run.runs[0]?.conversation?.sessionId).not.toBe("sess-pier");
       const updated = (await core.noteConversations()).find((c) => c.id === "conv-pier");
       expect(updated?.notes.map((n) => n.mindId)).toEqual(["m-harbour", "m-pier"]);
     } finally {
@@ -13648,9 +10801,10 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
         expect(ends[0]?.state).toBe("landed");
         expect(rOk.runs[0]?.conversation).toEqual({
           key: "conv-unsplit",
-          sessionId: "sess-unsplit",
-          resume: true,
+          sessionId: expect.any(String),
+          resume: false,
         });
+        expect(rOk.runs[0]?.conversation?.sessionId).not.toBe("sess-unsplit");
         expect(existsSync(join(convDir, "conv-unsplit", "transcript.jsonl"))).toBe(true);
       } finally {
         await core2.close();

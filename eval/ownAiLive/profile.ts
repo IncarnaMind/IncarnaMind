@@ -133,6 +133,7 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
     repeats: 1,
     langs: ["en", "zh"],
     shapes: [...defaultShapes],
+    conversationFiles: true,
     timeoutSec: 300,
     dryRun: false,
     keepData: false,
@@ -1613,7 +1614,7 @@ export async function runProfileCli(
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
-        "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
+        "  --conversation-files  No-op (Note conversations always mirror reachable Documents and Notes into library/)",
         "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
@@ -1804,7 +1805,6 @@ export async function runProfileCli(
           hostOpts.sourceOnlyReason ?? "This shape requires source mode (omit --app).",
         );
       }
-      const useConversationFiles = hostOpts.conversationFiles ?? args.conversationFiles;
       if (args.appPath && !hostOpts.sourceOnly) {
         return openAppHost({
           appPath: args.appPath,
@@ -1813,7 +1813,6 @@ export async function runProfileCli(
           appHome: hostOpts.appHome,
           tapBinDir,
           tapCommand: tapShim,
-          ...(useConversationFiles ? { conversationFiles: true } : {}),
         });
       }
       return openSourceHost({
@@ -1832,7 +1831,6 @@ export async function runProfileCli(
         ...(hostOpts.checkFirstDrawFirstSessionOnly !== undefined
           ? { checkFirstDrawFirstSessionOnly: hostOpts.checkFirstDrawFirstSessionOnly }
           : {}),
-        ...(useConversationFiles ? { conversationFiles: true } : {}),
         ...(hostOpts.scanScript ? { scanScript: hostOpts.scanScript } : {}),
       });
     };
@@ -1856,7 +1854,7 @@ export async function runProfileCli(
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
-        ...(args.conversationFiles ? { conversationFiles: true } : {}),
+        conversationFiles: true,
         ...(args.checkAfter ? { checkAfter: true } : {}),
         keepData: args.keepData,
         baseDataDir,
@@ -1999,7 +1997,7 @@ export async function runProfileCli(
         title: spec.title,
         host: args.appPath ? "app" : "source",
         dryRun: args.dryRun,
-        conversationFiles: args.conversationFiles === true,
+        conversationFiles: true,
         standaloneSupported: supportsStandaloneAcp,
         docsFolderName: effectiveDocsFolderName ?? null,
         docCount: docPaths.length,

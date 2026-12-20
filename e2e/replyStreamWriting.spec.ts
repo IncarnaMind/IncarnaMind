@@ -74,7 +74,6 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
   const { app, window } = await launchApp(dataDir, {
     home,
     extraEnv: {
-      INCARNAMIND_CONVERSATION_FILES: "1",
       INCARNAMIND_TEST_CUSTOM_ACP: "1",
       INCARNAMIND_REPLY_WRITE_SCENARIO_FILE: scenarioPath(),
     },

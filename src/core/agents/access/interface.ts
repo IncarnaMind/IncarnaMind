@@ -1,4 +1,4 @@
-import type { AgentToolName, Citation, NoteCitation } from "../../api";
+import type { AgentToolName } from "../../api";
 import type { ConversationRun } from "../askedChecks";
 import type { AgentCanvasText, CanvasesInput } from "../canvases";
 import type { ProposeDeckChangesInput, ReadDeckToolInput } from "../deckEdits";
@@ -31,17 +31,13 @@ import type {
 import type {
   AgentAnalysisInput,
   AgentCanvasTold,
-  AgentCheckedCitation,
   AgentCheckInput,
   AgentCheckResult,
   AgentCiteInput,
   AgentCiteResult,
-  AgentNoteFolderParts,
   AgentPartResult,
   AgentPhraseResult,
   AgentReadInput,
-  AgentReadNamed,
-  AgentReadNamedRef,
   AgentReadRequest,
   AgentReadRequestInput,
   AgentReadResult,
@@ -50,7 +46,6 @@ import type {
   AgentShowInput,
   AgentShown,
   AgentToldCitations,
-  PersistedReplyCitations,
 } from "./readTypes";
 
 /** Everything an outside agent can do: the methods of the core interface every transport uses. */
@@ -72,12 +67,6 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly withheldToolRefusal?: (name: string) => string | null;
   /** Flushes any active reply-stream writing before MCP tool dispatch, even for unoffered tools (#4392). */
   readonly beforeMcpToolCall?: (tool?: string) => Promise<void>;
-  /**
-   * The Folder a Note is in as the request from its conversation names it, with the parts its
-   * Documents' whole text is read in, counted now for `cited`; null for a Folder not reached.
-   */
-  noteFolderParts(mindId: string): AgentNoteFolderParts | null;
-  folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
    * The line search and list_minds add when the built-in examples are lent only inside the example
    * Note and this pairing reaches no Documents of its own (#3918); else null.
@@ -103,21 +92,6 @@ export interface AgentAccess extends AgentPreloadAccess {
   readParts(input: AgentReadInput): Promise<AgentPartResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
   checkCitations(input: AgentCheckInput): Promise<AgentCheckResult>;
-  /**
-   * Checks `tokens` for this pairing against their live Documents without admitting a call or
-   * recording activity (for Note replies, #3677, #3889). A token is rechecked only when its
-   * Document's content hash changes; `stored` carries reply-local unconfirmed Citations persisted
-   * on the turn.
-   */
-  citationsNow(
-    tokens: readonly string[],
-    stored?: ReadonlyMap<string, NoteCitation>,
-  ): { report: AgentCheckedCitation; citation: Citation | null }[];
-  /**
-   * Reached Document ids and first two names (or Folder info) for a live `read_passages` or
-   * quoting progress event; null when nothing is reached (#3677, #3977).
-   */
-  readNamed(ref: AgentReadNamedRef): AgentReadNamed | null;
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */
   showCitation(input: AgentShowInput): Promise<AgentShown>;
   /** `after`: the last Note a list before named in its `left`, to list the older ones. */
@@ -171,15 +145,4 @@ export interface AgentAccess extends AgentPreloadAccess {
   readDeck(input: ReadDeckToolInput): Promise<object>;
   /** Proposes targeted changes to named shapes, cells, notes or chart series of a deck (#149 part 2). */
   proposeDeckChanges(input: ProposeDeckChangesInput): Promise<object>;
-  /** Resolves sentence handles and inline quotes in a completed Note reply into durable tokens (#3753, #3889). */
-  persistReplyCitations(reply: string): PersistedReplyCitations;
-  /**
-   * Read-only Citation preview for a streaming Note reply: holds back unfinished trailing handles,
-   * turns complete verified handles into transient Citation tokens without writing to SQLite, and
-   * strips unverified handles so raw handles never appear on screen.
-   */
-  previewReplyCitations(
-    reply: string,
-    cache?: Map<string, Citation | null>,
-  ): PersistedReplyCitations;
 }

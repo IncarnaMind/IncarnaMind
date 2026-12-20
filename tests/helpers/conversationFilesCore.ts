@@ -220,7 +220,7 @@ export async function startConversationFilesCore(
   };
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
-    { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+    { ownAi: runner, conversationFilesStore: store },
     { modelSetUp: false, ...(reopen.dataDir && { dataDir: reopen.dataDir }) },
   );
   core.on("consent.requested", (request) => {

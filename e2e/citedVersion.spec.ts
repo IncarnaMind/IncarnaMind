@@ -28,7 +28,6 @@ import {
 import {
   askNoteOwnAi,
   connectOwnAiStandIn,
-  ensureReplyOpen,
   installOwnAiDriverShim,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
@@ -262,11 +261,16 @@ interface CitationAttrs {
   check?: string;
 }
 
-/** The Citations of a Note conversation reply: their Document, the version they quote and their place. */
-const citationsOf = (reply: Locator) =>
-  reply.locator(".ProseMirror").evaluate((dom) => {
+/** The Citations of a seeded Note paragraph: their Document, the version they quote and their place. */
+const citationsOf = (paragraph: Locator) =>
+  paragraph.evaluate((el) => {
+    const dom = el.closest(".ProseMirror") as (Element & { editor?: Editor }) | null;
+    const editor = dom?.editor;
+    if (!editor) return [] as CitationAttrs[];
+    const index = Array.from(el.parentElement?.children ?? []).indexOf(el);
+    const block = index >= 0 ? editor.state.doc.child(index) : null;
     const found: CitationAttrs[] = [];
-    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+    block?.descendants((node) => {
       if (node.type.name !== "citation") return;
       found.push({
         documentId: typeof node.attrs.documentId === "string" ? node.attrs.documentId : null,
@@ -349,7 +353,7 @@ async function expectWashOnQuote(
   expect(center.y).toBeLessThanOrEqual(bottom + 1);
 }
 
-/** Asks the User's own AI in the Note conversation and returns the reply locator at its index. */
+/** Seeds a cited paragraph into the open Note via the outside stand-in and returns its paragraph locator. */
 async function asked(
   window: Page,
   kind: keyof typeof OLD,
@@ -358,7 +362,7 @@ async function asked(
 ): Promise<Locator> {
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -368,8 +372,8 @@ async function asked(
       },
     ],
   });
-  await askNoteOwnAi(window, QUESTION[kind], { openReply: true });
-  return window.getByTestId("note-column-reply").nth(index);
+  await askNoteOwnAi(window, QUESTION[kind]);
+  return window.getByTestId("mind-editor").locator(":scope > p").nth(index);
 }
 
 /** Shows a Citation's card by pointing at it, as a person does; it is put away first if it is already up. */
@@ -380,7 +384,6 @@ async function showCard(window: Page, chip: Locator): Promise<Locator> {
       await window.keyboard.press("Escape");
       await expect(card).toHaveCount(0, { timeout: 1000 });
     }
-    await ensureReplyOpen(window);
     await window.mouse.move(0, 0);
     await pointAt(window, chip);
     await expect(card).toBeVisible({ timeout: 2000 });

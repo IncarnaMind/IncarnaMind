@@ -7,7 +7,6 @@ import type {
 } from "../api";
 import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
-import type { AgentNoteFolderParts } from "./access";
 import { isSealedCheckClient } from "./clients";
 import {
   type ConversationFilesTurnHooks,
@@ -43,12 +42,6 @@ export function createNoteRequestSizing(deps: {
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   conversationFiles?: ConversationFilesTurnHooks;
   noteSearchScope?: NoteSearchScopeReader;
-  noteFolderParts?(
-    pairingId: string,
-    mindId: string,
-    startedVersion?: string | null,
-    deliveryVerified?: boolean,
-  ): AgentNoteFolderParts | null;
   liveMeeting?(mindId: string, withTranscript?: boolean): OwnAiLiveMeeting | null;
   checksWritten?(): boolean;
   noteEmpty?(mindId: string): boolean;
@@ -83,9 +76,9 @@ export function createNoteRequestSizing(deps: {
     const empty = deps.noteEmpty?.(targetMindId) ?? false;
     const sealed = isSealedCheckClient(client);
     const noteTitle = deps.titleOf(targetMindId);
-    const prompts = ([true, false] as const).map((verified) => {
-      const s = resolvePromptScope(deps, pairing.id, targetMindId, {}, verified, !files);
-      return conversationPrompt(
+    const s = resolvePromptScope(deps, pairing.id, targetMindId);
+    const prompts = [
+      conversationPrompt(
         files,
         noteTitle,
         targetMindId,
@@ -95,14 +88,13 @@ export function createNoteRequestSizing(deps: {
         meeting,
         languageName,
         checkAsItLands,
-        s.folderParts,
         empty,
         sealed,
         undefined,
         s.searchScope,
         filesOpts,
-      );
-    });
+      ),
+    ];
     assertFitsHostRequest({
       client,
       agentName: deps.agentName(pairing.id),

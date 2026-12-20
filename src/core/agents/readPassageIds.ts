@@ -5,13 +5,7 @@
 
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
-import type {
-  AdmittedPairing,
-  AgentReadInput,
-  AgentReadNamedRef,
-  AgentReadResult,
-  Done,
-} from "./access";
+import type { AdmittedPairing, AgentReadInput, AgentReadResult, Done } from "./access";
 import type { RunCallRead } from "./readCoverage";
 import type {
   AgentReadManyPassagesResult,
@@ -284,25 +278,4 @@ export function createReadManyPassages(
 
   return (input: AgentReadInput): Promise<AgentReadResult | AgentReadManyPassagesResult> =>
     readCall(input, (pairing) => readMany(pairing, input));
-}
-
-const nonEmptyIds = (list: unknown): string[] =>
-  Array.isArray(list) ? list.filter((id): id is string => typeof id === "string" && id !== "") : [];
-
-/** Target reference for the live step before a `read_passages` call finishes (#3989). */
-export function readStartingRef(
-  input: AgentReadInput,
-  planRef: (plan: string) => AgentReadNamedRef | null,
-): AgentReadNamedRef | null {
-  const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
-  if (typeof passageId === "string") return { passageId };
-  const passageIds = nonEmptyIds(
-    input.passageIds ?? (Array.isArray(input.passageId) ? input.passageId : undefined),
-  );
-  if (passageIds.length > 0) return { passageIds };
-  if (typeof input.documentId === "string") return { documentId: input.documentId };
-  const documentIds = nonEmptyIds(input.documentIds);
-  if (documentIds.length > 0) return { documentIds };
-  if (typeof input.folderId === "string") return { folderId: input.folderId };
-  return typeof input.plan === "string" ? planRef(input.plan.trim()) : null;
 }

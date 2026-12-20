@@ -29,7 +29,7 @@
  */
 import { appendFile } from "node:fs/promises";
 import { describe, expect, test } from "vitest";
-import * as Y from "yjs";
+import type * as Y from "yjs";
 import {
   type ChatProviderKind,
   CITATION_NODE,

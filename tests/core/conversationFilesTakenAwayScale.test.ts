@@ -146,7 +146,6 @@ async function setup() {
     // The app's own clock: which conversation was used last is told by when it was laid out.
     {
       ownAi: runner,
-      conversationFiles: true,
       conversationFilesStore: store,
       now: () => new Date(),
     },

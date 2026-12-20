@@ -83,7 +83,6 @@ async function setupEnv(act: (agent: Agent, request: RunRequest) => Promise<RunE
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: true,
       conversationFilesStore: store,
     },
     { modelSetUp: false },

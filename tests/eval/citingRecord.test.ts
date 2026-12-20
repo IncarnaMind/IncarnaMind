@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {} from "../../eval/everyday/asking";
 import { countCiting } from "../../eval/lib/citingCount";
-import { type CitingRecord } from "../../eval/lib/citingRecord";
+import type { CitingRecord } from "../../eval/lib/citingRecord";
 
 describe("The count over run files", () => {
   // protects=Answers with a marker that has no record add up to asked and not asked: a marker that just went, with no request, is not asked, whatever else is cited; fails_when=it counts as asked; no_claim=why no request went out.

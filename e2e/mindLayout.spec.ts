@@ -31,6 +31,7 @@ import {
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
   launchWithOwnAi,
+  writeOwnAiScenario,
 } from "./ownAiStandIn";
 
 /** Three short pages: the line about spring tides is on page 2. */
@@ -166,20 +167,17 @@ test("every text in a Mind starts at one edge, its controls sit in the left marg
     (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
   );
   if (!tides) throw new Error("Tides.pdf was not added.");
-  await writeFile(
-    join(scenarioDir, "scenario.json"),
-    JSON.stringify({
-      mode: "cite-script",
-      target: "reply",
-      entries: [
-        {
-          docId: tides.id,
-          quoteMatch: "Spring tides happen at new moon and at full moon.",
-          text: "Spring tides happen at new moon and at full moon. {{H}}",
-        },
-      ],
-    }),
-  );
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId: tides.id,
+        quoteMatch: "Spring tides happen at new moon and at full moon.",
+        text: "Spring tides happen at new moon and at full moon. {{H}}",
+      },
+    ],
+  });
   await useMockupSize(app, window);
 
   // A title as its first line, a Note, a heading, a list, then a reply added to the note.
@@ -200,17 +198,7 @@ test("every text in a Mind starts at one edge, its controls sit in the left marg
   await window.keyboard.type("Neap tides fall in between");
   await window.keyboard.press("Enter");
   await window.keyboard.press("Enter");
-  await askNoteOwnAi(window, "When do spring tides happen, and what makes them stronger?", {
-    openReply: true,
-  });
-  const putInNote = window.getByTestId("note-column-put-in-note").first();
-  await expect(putInNote).toBeVisible({ timeout: 15_000 });
-  await putInNote.click();
-  // Fold the conversation column again so the Mind sits at its full mockup width.
-  const closeDrawer = window.getByTestId("note-column-close");
-  if ((await closeDrawer.count()) > 0 && (await closeDrawer.isVisible())) {
-    await closeDrawer.click();
-  }
+  await askNoteOwnAi(window, "When do spring tides happen, and what makes them stronger?");
   const addedParagraph = editor
     .locator(":scope > p")
     .filter({ has: window.getByTestId("citation") })

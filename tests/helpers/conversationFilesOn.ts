@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import {
   CONVERSATION_INDEX_REL,
@@ -21,38 +21,52 @@ const folders = new WeakMap<RunRequest, string>();
  */
 export async function conversationFilesOn(ownAi: OwnAiRunner) {
   const root = await createTempDataFolder();
-  const folderFor = async (key: string) => {
+  const defaultFolderFor = async (key: string) => {
     const dir = join(root, key);
     await mkdir(dir, { recursive: true });
     return dir;
   };
-  return {
-    ownAi: {
-      ...ownAi,
-      folder: folderFor,
-      // A request whose files weren't laid out still runs, so a test would pass on the new path
-      // without ever reading a file.
-      run: async (request: RunRequest) => {
-        if (request.instructions.includes(NOT_LAID_OUT)) {
-          throw new Error("The conversation's files were not laid out.");
-        }
-        if (request.conversation) folders.set(request, await folderFor(request.conversation.key));
-        return ownAi.run(request);
-      },
+  let seenParent: string | null = null;
+  const seenDirs = new Map<string, string>();
+  const folderFor = async (key: string) => {
+    const dir = ownAi.folder ? await ownAi.folder(key) : await defaultFolderFor(key);
+    if (dir) {
+      seenDirs.set(key, dir);
+      if (ownAi.folder && !seenParent) seenParent = dirname(dir);
+    }
+    return dir;
+  };
+  const wrappedRun = (request: RunRequest) => {
+    if (request.instructions.includes(NOT_LAID_OUT)) {
+      throw new Error("The conversation's files were not laid out.");
+    }
+    if (request.conversation) {
+      const dir = seenDirs.get(request.conversation.key);
+      if (dir) folders.set(request, dir);
+    }
+    return ownAi.run(request);
+  };
+  const wrapped: OwnAiRunner = new Proxy(ownAi, {
+    get(target, prop, receiver) {
+      if (prop === "folder") return folderFor;
+      if (prop === "run") return wrappedRun;
+      return Reflect.get(target, prop, receiver);
     },
+  });
+  return {
+    ownAi: wrapped,
     folderFor,
-    conversationFiles: true as const,
     conversationFilesStore: createConversationFilesStore({
       folderOf: folderFor,
-      conversationsRoot: () => root,
+      conversationsRoot: () => seenParent ?? root,
       stateFile: join(root, "conversation-files-dirs.json"),
     }),
   };
 }
 
-/** `ownAi` alone with the conversation's files off, or with them on. */
-export const ownAiWithFiles = async (ownAi: OwnAiRunner, files: boolean) =>
-  files ? await conversationFilesOn(ownAi) : { ownAi };
+/** Wires `ownAi` with a temporary conversation-files folder and store. */
+export const ownAiWithFiles = async (ownAi: OwnAiRunner, _files = true) =>
+  await conversationFilesOn(ownAi);
 
 /** The folder a request's files were laid out in; null when its conversation's files are off. */
 export const filesFolderOf = (request: RunRequest): string | null => folders.get(request) ?? null;

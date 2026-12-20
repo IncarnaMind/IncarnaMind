@@ -177,7 +177,6 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: true,
       conversationFilesStore: store,
       agents: { openNoteEditor },
     },

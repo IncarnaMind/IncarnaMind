@@ -125,7 +125,6 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: true,
       conversationFilesStore: store,
       ...(options.beforeCall && { agents: { beforeCall: options.beforeCall } }),
     },
@@ -655,7 +654,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     const measureStartsWith = (length: number) => {
       const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
       const text = `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
-      const part = createStreamedPart(true, "item-long");
+      const part = createStreamedPart("item-long");
       const state = emptyReplyWritingState();
       const chunks: string[] = [];
       const spy = vi.spyOn(String.prototype, "startsWith");
@@ -720,14 +719,5 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
       totalCalls: 1,
       comparedChars: 30_000,
     });
-
-    // Switch-off createStreamedPart(false) emits neither delta nor partId.
-    const offPart = createStreamedPart(false);
-    const off1 = offPart.append("First ");
-    const off2 = offPart.append("second.");
-    expect(off1).toEqual({ kind: "said", text: "First " });
-    expect(off2).toEqual({ kind: "said", text: "First second." });
-    expect(Object.keys(off1 ?? {})).toEqual(["kind", "text"]);
-    expect(Object.keys(off2 ?? {})).toEqual(["kind", "text"]);
   });
 });

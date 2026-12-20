@@ -428,7 +428,6 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
       live: true,
       lines: ["The harbour timetable moves up by fifteen minutes next Monday."],
     },
-    extraEnv: { INCARNAMIND_CONVERSATION_FILES: "1" },
   });
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -961,51 +960,12 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
   }
 });
 
-test("Note box shows no default scope chip when conversation-files switch is off (#4392)", async () => {
-  test.setTimeout(120_000);
-  const dataDir = await createDataFolder();
-  const sources = await createDataFolder();
-  const { app, window } = await launchWithOwnAi(dataDir);
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await connectOwnAiStandIn(window, [ALL_SHARED_ID]);
-
-    const docPath = join(sources, "AlphaSpec.md");
-    await writeFile(docPath, "# Alpha Spec\n\nAlpha requirements.\n");
-    const folderId = await window.evaluate(async (file) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const folder = await core.createLibraryGroup({ name: "Project A", description: "" });
-      await core.addDocuments([file], { groupId: folder.id });
-      return folder.id;
-    }, docPath);
-    await expectReadyDocuments(window, 1);
-
-    const noteFolder = await writeNote(
-      window,
-      "Switch off folder note",
-      [{ text: "Default Folder note with switch off." }],
-      { folderId },
-    );
-    await openNote(window, noteFolder);
-    await expect(
-      window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask"]'),
-    ).toBeVisible();
-    await expect(focusedScopeChip(window)).toHaveCount(0);
-  } finally {
-    await app.close();
-    await removeDataFolder(dataDir);
-    await removeDataFolder(sources);
-  }
-});
-
 test("Note box keeps readable floors for a single-word model (gemini-4-neon) and zh-CN names (#4392, #4442)", async () => {
   test.setTimeout(CAPTURING ? 240_000 : 120_000);
   const dataDir = await createDataFolder();
   const sources = await createDataFolder();
   const { app, window } = await launchWithOwnAi(dataDir, {
     extraEnv: {
-      INCARNAMIND_CONVERSATION_FILES: "1",
       INCARNAMIND_DRIVER_MODEL: "gemini-4-neon",
     },
   });
@@ -1162,9 +1122,7 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
   test.setTimeout(CAPTURING ? 300_000 : 240_000);
   const dataDir = await createDataFolder();
   const sources = await createDataFolder();
-  const { app, window } = await launchWithOwnAi(dataDir, {
-    extraEnv: { INCARNAMIND_CONVERSATION_FILES: "1" },
-  });
+  const { app, window } = await launchWithOwnAi(dataDir);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);

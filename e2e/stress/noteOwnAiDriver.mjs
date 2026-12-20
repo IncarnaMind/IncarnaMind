@@ -13,18 +13,52 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { runSealedCheck } from "./checkDriverHelper.mjs";
 import { answerToolFreeMeetingPrompt, runMeetingFill } from "./meetingDriverHelpers.mjs";
 
-/** The line of a laid-out file sharing the most words with `sentence`. */
+/** The line of a laid-out file sharing the most words or CJK characters with `sentence`. */
 function closestLine(text, sentence) {
-  const words = new Set(sentence.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+  const tokensOf = (raw) => {
+    const out = new Set();
+    for (const word of raw.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
+      if (word.length >= 2 || /\d/.test(word)) out.add(word);
+    }
+    const han = raw.match(/[\p{Script=Han}]/gu) ?? [];
+    for (let i = 0; i < han.length; i += 1) {
+      out.add(han[i]);
+      if (i + 1 < han.length) out.add(han[i] + han[i + 1]);
+    }
+    return out;
+  };
+  const words = tokensOf(sentence);
   let best = null;
   for (const line of text.split("\n").map((each) => each.trim())) {
     if (line === "" || line.startsWith("#") || line.startsWith("[")) continue;
-    const score = (line.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) =>
-      words.has(w),
-    ).length;
+    let score = 0;
+    for (const token of tokensOf(line)) {
+      if (words.has(token)) score += token.length >= 2 ? 2 : 1;
+    }
     if (!best || score > best.score) best = { line, score };
   }
-  return best && best.score > 0 ? best.line : null;
+  return best && best.score > 0 ? best : null;
+}
+
+/** Files listed in `library/INDEX.txt` under `cwd`, each as `{ file, text }`. */
+function readLaidOutLibrary(cwd) {
+  const indexPath = join(cwd, "library", "INDEX.txt");
+  if (!existsSync(indexPath)) return [];
+  const index = readFileSync(indexPath, "utf8");
+  const out = [];
+  for (const [, raw] of index.matchAll(/^- ([^|\n]+?) \|/gm)) {
+    const trimmed = (raw ?? "").trim();
+    if (!trimmed) continue;
+    const rel = trimmed.startsWith("library/") ? trimmed : `library/${trimmed}`;
+    const full = join(cwd, rel);
+    if (!existsSync(full)) continue;
+    try {
+      out.push({ file: rel, text: readFileSync(full, "utf8") });
+    } catch {
+      // Skip unreadable entries.
+    }
+  }
+  return out;
 }
 
 const args = process.argv.slice(2);
@@ -346,6 +380,57 @@ async function runTurn(message) {
   if (args.includes("--restricted")) {
     await runSealedCheck({ prompt, scenario, scenarioDir, callTool, say, finish });
     await agent.close();
+    return;
+  }
+
+  // Note-conversation Check on the files path: reads library/ files and calls report_check with { file, quote } cites (#4392).
+  if (
+    targetMindId &&
+    existsSync(join(process.cwd(), "library", "INDEX.txt")) &&
+    /(?:check\s+(?:this|the)\s+note|核对(?:这|当前)篇?笔记|check_mind_yourself|preloaded-check)/i.test(
+      prompt,
+    )
+  ) {
+    const library = readLaidOutLibrary(process.cwd());
+    const zh = /[\u4e00-\u9fff]/.test(prompt);
+    let batch = await callTool("check_mind_yourself", { mindId: targetMindId });
+    let totalMarked = 0;
+    for (let round = 0; round < 50; round += 1) {
+      const sentences = Array.isArray(batch?.sentences) ? batch.sentences : [];
+      const task = typeof batch?.task === "string" ? batch.task : "";
+      if (sentences.length === 0 || !task) break;
+      const results = sentences.map((sentence) => {
+        const text = String(sentence.text ?? "");
+        let best = null;
+        for (const entry of library) {
+          const match = closestLine(entry.text, text);
+          if (match && (!best || match.score > best.score)) {
+            best = { file: entry.file, quote: match.line, score: match.score };
+          }
+        }
+        if (best) {
+          return {
+            n: sentence.n,
+            verdict: "supported",
+            cites: [{ file: best.file, quote: best.quote }],
+            explanation: zh ? "文档是这样写的。" : "The Document says so.",
+          };
+        }
+        return {
+          n: sentence.n,
+          verdict: "not found",
+          explanation: zh ? "文档中未找到相关内容。" : "Not found in the Documents.",
+        };
+      });
+      const reported = await callTool("report_check", { mindId: targetMindId, task, results });
+      totalMarked += Number(reported?.marked ?? results.length);
+      if (!reported?.task) break;
+      batch = reported;
+    }
+    const done = zh ? `已核对 ${totalMarked} 句话。` : `Checked ${totalMarked} sentence(s).`;
+    sayText(done);
+    await agent.close();
+    finish(done);
     return;
   }
 
@@ -1092,7 +1177,7 @@ async function runTurn(message) {
     const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
     // Where Documents are files (#4392), the request names the new version's file to read.
     const newQuote = file
-      ? closestLine(readFileSync(join(process.cwd(), file), "utf8"), oldSentence)
+      ? (closestLine(readFileSync(join(process.cwd(), file), "utf8"), oldSentence)?.line ?? null)
       : (quoteMatch?.[1]?.trim() ?? null);
 
     const read = await callTool("read_mind", { mindId: targetMindId, named: true });
@@ -1348,105 +1433,54 @@ async function runTurn(message) {
     return;
   }
 
-  // Generic scripted citation writer / replier for #4256 e2e specs
+  // Generic scripted Note writer / replier on the files path (#4256, #4392):
+  // writes Note text via the note marker (<<note ¶0+>> / <<note ¶end+>>) and never calls withheld Tools.
   if (scenario.mode === "cite-script") {
     const entries = Array.isArray(scenario.entries) ? scenario.entries : [];
-    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
-    const stripHandles = (line) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
-    const readAllPassages = async (docId) => {
-      const out = [];
-      let from;
-      for (let page = 0; page < 40; page += 1) {
-        const read = await callTool("read_passages", {
-          documentId: docId,
-          cited: true,
-          ...(from !== undefined ? { from } : {}),
-        });
-        const passages = Array.isArray(read?.passages) ? read.passages : [];
-        out.push(...passages);
-        if (!read?.next || passages.length === 0) break;
-        from = read.next;
-      }
-      return out;
-    };
-    const needsMind = entries.some(
-      (entry) => typeof entry.text === "string" && entry.text.includes("{{MIND}}"),
-    );
+    const needsMind =
+      entries.some((entry) => typeof entry.text === "string" && entry.text.includes("{{MIND}}")) ||
+      (typeof scenario.reply === "string" && scenario.reply.includes("{{MIND}}"));
     const mindMarkdown = needsMind
       ? String((await callTool("read_mind", { mindId: targetMindId }))?.markdown ?? "")
       : "";
-    const parts = [];
-    for (const entry of entries) {
-      let token = "";
-      if (entry.docId) {
-        const passages = await readAllPassages(entry.docId);
-        const passage =
-          (entry.quoteMatch
-            ? passages.find((p) => String(p.text ?? "").includes(entry.quoteMatch))
-            : null) ??
-          passages[0] ??
-          null;
-        if (passage && (entry.citeQuote || entry.rowSpan)) {
-          let quote = entry.citeQuote ?? "";
-          if (!quote && entry.rowSpan) {
-            const lines = String(passage.text ?? "")
-              .split("\n")
-              .map(stripHandles)
-              .filter(Boolean);
-            const at = entry.quoteMatch
-              ? lines.findIndex((line) => line.includes(entry.quoteMatch))
-              : 0;
-            const start = at >= 0 ? at : 0;
-            quote = lines.slice(start, start + entry.rowSpan).join("\n");
-          }
-          const cited = await callTool("cite", {
-            citations: [{ passageId: passage.passageId, quote }],
-          });
-          const first = Array.isArray(cited?.citations) ? cited.citations[0] : null;
-          token = first?.cite ? String(first.cite) : "";
-        } else if (passage && entry.rawPassageQuote) {
-          token = `[cite:${passage.passageId}: ${entry.rawPassageQuote}]`;
-        } else if (passage) {
-          const text = String(passage.text ?? "");
-          if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
-            const before = text.slice(0, text.indexOf(entry.quoteMatch));
-            const allBefore = before.match(handleRe);
-            token = allBefore?.at(-1) ?? "";
-          }
-          if (!token) {
-            const match = text.match(handleRe);
-            token = match?.[0] ?? "";
-          }
-        }
-      }
-      if (typeof entry.text === "string") {
-        parts.push(entry.text.replaceAll("{{H}}", token).replaceAll("{{MIND}}", mindMarkdown));
-      } else {
-        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
-      }
-    }
+    const cleanText = (raw) =>
+      raw
+        .replaceAll("{{H}}", "")
+        .replaceAll("{{MIND}}", mindMarkdown)
+        .replace(/ +([.,!?;:。，！？；：])/g, "$1")
+        .replace(/ {2,}/g, " ");
+    const parts = entries.map((entry) =>
+      typeof entry.text === "string"
+        ? cleanText(entry.text)
+        : cleanText(`${entry.before ?? "Source note"}${entry.after ?? "."}`),
+    );
     const sep = scenario.join === "inline" ? "" : "\n\n";
     const assembled = parts.join(sep);
     const target = scenario.target ?? "note";
     if (target === "note" || target === "both") {
-      const read = await callTool("read_mind", { mindId: targetMindId, named: true });
-      const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
-      await callTool("propose_changes", {
-        mindId: targetMindId,
-        ...(read?.version ? { version: read.version } : {}),
-        changes: [
-          {
-            paragraph: scenario.paragraph ?? (hasContent ? "¶end+" : "¶0+"),
-            text: assembled,
-          },
-        ],
-      });
+      let marker = "<<note ¶0+>>";
+      if (scenario.paragraph === "¶end+") {
+        marker = "<<note ¶end+>>";
+      } else if (scenario.paragraph !== "¶0+") {
+        const read = await callTool("read_mind", { mindId: targetMindId, named: true });
+        const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
+        marker = hasContent ? "<<note ¶end+>>" : "<<note ¶0+>>";
+      }
+      const closingReply =
+        target === "both"
+          ? cleanText(scenario.reply ?? assembled)
+          : cleanText(scenario.reply ?? "");
+      const body =
+        closingReply && target === "both"
+          ? `${marker}\n${assembled}\n<</note>>\n${closingReply}`
+          : `${marker}\n${assembled}`;
+      sayText(body);
+      await agent.close();
+      finish(body);
+      return;
     }
-    const replyText =
-      target === "reply" || target === "both"
-        ? assembled
-        : (scenario.reply ?? "Added to the Note.");
-    if (target === "reply" || target === "both") sayText(replyText);
+    const replyText = cleanText(scenario.reply ?? assembled);
+    sayText(replyText);
     await agent.close();
     finish(replyText);
     return;

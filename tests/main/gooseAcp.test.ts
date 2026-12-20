@@ -1386,7 +1386,7 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
       // Goose loaded IncarnaMind's real Tools before calling the model (no tools-unavailable).
       expect(offeredToolSets.length).toBeGreaterThanOrEqual(2);
       expect(offeredToolSets[0]).toContain(`${GOOSE_NOTE_SERVER}__read_mind`);
-      expect(offeredToolSets[0]).toContain(`${GOOSE_NOTE_SERVER}__search`);
+      expect(offeredToolSets[0]).not.toContain(`${GOOSE_NOTE_SERVER}__search`);
       expect(offeredToolSets[0]).toContain(`${GOOSE_NOTE_SERVER}__propose_changes`);
 
       // Once allowed by the User on their cards, both read_mind and propose_changes reached

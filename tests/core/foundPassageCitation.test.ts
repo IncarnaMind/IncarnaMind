@@ -13,9 +13,9 @@ import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { pendingProposals } from "../../src/shared/proposals";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
-import { type MindClient } from "../helpers/mindClient";
+import type { MindClient } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
-import { type ModelCall } from "../helpers/models";
+import type { ModelCall } from "../helpers/models";
 
 /*
  * A Passage a check finds that the sentence's Citations don't hold becomes a Citation in the

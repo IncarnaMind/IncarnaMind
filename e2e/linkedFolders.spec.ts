@@ -688,7 +688,7 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   expect(tidesDocId).toBeTruthy();
   await writeOwnAiScenario(scenario, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId: tidesDocId,
@@ -699,8 +699,8 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
     ],
   });
   await newMind(window);
-  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-  const citation = window.getByTestId("note-column-reply").getByTestId("citation").first();
+  await askNoteOwnAi(window, "When do spring tides happen?");
+  const citation = window.getByTestId("mind-editor").getByTestId("citation").first();
   await expect(citation).toHaveAttribute("data-check", "found");
 
   await openLinkedFolder(window, "Library");
@@ -710,13 +710,6 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await expect(row).toHaveCount(0);
   await expect(linkedRows(window)).toHaveCount(0);
   await window.getByTestId("mind-tab").first().click();
-  if ((await window.getByTestId("note-column-reply").count()) === 0) {
-    await window
-      .getByTestId("note-ask-pill-open")
-      .or(window.getByTestId("note-ask-handle-toggle"))
-      .first()
-      .click();
-  }
 
   // The page it quotes is kept, so its check stands.
   await expect(citation).toHaveAttribute("data-check", "found");

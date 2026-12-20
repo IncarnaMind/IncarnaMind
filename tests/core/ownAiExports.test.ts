@@ -83,7 +83,6 @@ async function withFilesStore(
       : baseStore;
   return {
     ownAi: { ...runner, folder: folderFor } as OwnAiRunner,
-    conversationFiles: true as const,
     conversationFilesStore: store,
     folderFor,
   };
@@ -176,7 +175,7 @@ beforeAll(() => buildAgentShim(), 60_000);
 
 describe("Exports with the User's own AI (#4303)", () => {
   for (const language of ["en", "zh-CN"] as const) {
-    for (const files of [false, true] as const) {
+    for (const files of [true] as const) {
       test(`AI-use statement, Check record, and Figure schedule name the own AI program and model (${language}, conversation files ${files})`, async () => {
         const exportsDir = await createTempDataFolder();
         let mode: "ask" | "ask-haiku" | "ask-nomodel" | "ask-edit" | "check" | "check-nomodel" =
@@ -329,8 +328,7 @@ describe("Exports with the User's own AI (#4303)", () => {
           checkingModel({}, []),
           {
             ownAi: wired.ownAi,
-            ...(wired.conversationFiles && {
-              conversationFiles: true,
+            ...(wired.conversationFilesStore && {
               conversationFilesStore: wired.conversationFilesStore,
             }),
             paths: { documents: exportsDir },
@@ -800,7 +798,7 @@ describe("Exports with the User's own AI (#4303)", () => {
   }
 
   // protects=deleting a conversation, disconnecting the AI, or revoking hosted-agents consent keeps the durable own-AI reply and search/documents-readable counts in the AI-use statement (#4303 B2, #4392); fails_when=statement reads from own_ai_turns or forget() wipes ai_use rows
-  test.each([false, true])(
+  test.each([true])(
     "deleting the conversation, disconnecting the AI, or revoking consent keeps AI-use counts intact (B2, conversation files %s)",
     async (files) => {
       let folderLookup: ((key: string) => Promise<string>) | undefined;
@@ -855,8 +853,7 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          ...(wired.conversationFiles && {
-            conversationFiles: true,
+          ...(wired.conversationFilesStore && {
             conversationFilesStore: wired.conversationFilesStore,
           }),
         },
@@ -1436,7 +1433,7 @@ describe("Exports with the User's own AI (#4303)", () => {
   });
 
   // protects=a Check asked for in the Note's conversation counts as checks and searches/documents-readable, never also as an Answer, and a failing ai_use write never fails report_check (#4303, #4392); fails_when=conversation check emits an extra Answer row or ai_use write failure breaks report_check
-  test.each([false, true])(
+  test.each([true])(
     "a Check in the conversation counts as checks and searches without an Answer row, and report_check survives an ai_use write failure (conversation files %s)",
     async (files) => {
       let checkRun = 0;
@@ -1526,8 +1523,7 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          ...(wired.conversationFiles && {
-            conversationFiles: true,
+          ...(wired.conversationFilesStore && {
             conversationFilesStore: wired.conversationFilesStore,
           }),
         },
@@ -1637,7 +1633,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },
@@ -1795,7 +1790,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },
@@ -1886,7 +1880,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },
@@ -1997,7 +1990,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },
@@ -2101,7 +2093,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },
@@ -2175,7 +2166,6 @@ describe("Exports with the User's own AI (#4303)", () => {
         checkingModel({}, []),
         {
           ownAi: wired.ownAi,
-          conversationFiles: true,
           conversationFilesStore: wired.conversationFilesStore,
         },
         { modelSetUp: false },

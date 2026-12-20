@@ -359,8 +359,6 @@ describe("model picked for one AI program stays with it (#4104)", () => {
       },
       moded: () => undefined,
       modeled: (conversationId, mindId) => modelEvents.push({ conversationId, mindId }),
-      citationsOf: () => [],
-      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
     });
     try {
       // Warm Claude Code so its model list is known.

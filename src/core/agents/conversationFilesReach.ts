@@ -165,16 +165,13 @@ export function computeConversationReach(
   }
 }
 
-export function conversationLeaseFileOptions(enabled: boolean | undefined) {
-  return enabled === true
-    ? { conversationFiles: true as const, withheldToolRefusal: withheldConversationToolLine }
-    : {};
+export function conversationLeaseFileOptions() {
+  return { withheldToolRefusal: withheldConversationToolLine };
 }
 
 export function createConversationFilesAgentHelpers<
   TIssued extends { launch: AgentLaunch; end(): Promise<void> },
 >(deps: {
-  conversationFiles?: boolean;
   admissible(pairingId: string): AdmittedPairing;
   lendingIn(admitted: AdmittedPairing, mindId: string): AgentAccessDeps;
   record(entry: Omit<AgentActivity, "id" | "at">): void;
@@ -192,9 +189,7 @@ export function createConversationFilesAgentHelpers<
   const reportedClearFailedPaths = new Set<string>();
   return {
     toolsFor(pairingId: string): readonly AgentToolName[] {
-      return conversationToolsFor(deps.clientOf(pairingId), {
-        conversationFiles: deps.conversationFiles,
-      });
+      return conversationToolsFor(deps.clientOf(pairingId));
     },
 
     conversationReach(
@@ -257,10 +252,7 @@ export function createConversationFilesAgentHelpers<
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
-        tools: conversationToolsFor(deps.clientOf(pairingId), {
-          conversationFiles: deps.conversationFiles,
-        }),
-        ...(deps.conversationFiles && { conversationFiles: true }),
+        tools: conversationToolsFor(deps.clientOf(pairingId)),
         programVersion: () => version,
         reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,

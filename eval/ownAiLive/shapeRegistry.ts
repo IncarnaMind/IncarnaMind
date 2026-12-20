@@ -74,7 +74,6 @@ export interface OpenHostOptions {
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
-  conversationFiles?: boolean;
   scanScript?: FakeScanScript;
 }
 

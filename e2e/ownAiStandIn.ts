@@ -1,9 +1,11 @@
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
-import { type LaunchOptions, launchApp, type RunningApp } from "./app";
+import { checkCard, type LaunchOptions, launchApp, noteCheck, type RunningApp } from "./app";
 
 export const OWN_AI_DRIVER_PATH = resolve(__dirname, "stress/noteOwnAiDriver.mjs");
 const DRY_RUN_ACP_PATH = resolve(__dirname, "../eval/ownAiLive/dryRunFake.mjs");
@@ -216,7 +218,21 @@ export interface CiteScriptScenario {
   join?: "paragraphs" | "inline";
   paragraph?: string;
   reply?: string;
+  /**
+   * How a `cite-script` with `docId` entries lands: `"outside"` (default when `target !== "reply"`)
+   * seeds Citations into the Note through a desktop agent connected from outside (which keeps every
+   * Tool); `"files"` drives the Note's conversation through the note marker on the files path.
+   */
+  via?: "outside" | "files";
 }
+
+const pendingCiteScripts = new Map<string, CiteScriptScenario>();
+
+const isCiteScript = (value: unknown): value is CiteScriptScenario =>
+  typeof value === "object" &&
+  value !== null &&
+  (value as { mode?: unknown }).mode === "cite-script" &&
+  Array.isArray((value as { entries?: unknown }).entries);
 
 /** Writes scenario.json (or scenario.<mindId>.json) for noteOwnAiDriver.mjs. */
 export async function writeOwnAiScenario(
@@ -224,11 +240,201 @@ export async function writeOwnAiScenario(
   scenario: CiteScriptScenario | Record<string, unknown>,
   mindId?: string,
 ): Promise<void> {
+  const key = mindId ?? "";
+  if (isCiteScript(scenario as Record<string, unknown>)) {
+    pendingCiteScripts.set(key, scenario as CiteScriptScenario);
+  } else {
+    pendingCiteScripts.delete(key);
+  }
   await mkdir(scenarioDir, { recursive: true });
   const target = mindId
     ? join(scenarioDir, `scenario.${mindId}.json`)
     : join(scenarioDir, "scenario.json");
   await writeFile(target, JSON.stringify(scenario));
+}
+
+type McpToolResult = {
+  isError?: boolean;
+  structuredContent?: Record<string, unknown>;
+  content?: { text?: string }[];
+};
+
+async function callOutsideTool(
+  agent: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const result = (await agent.callTool({ name, arguments: args })) as McpToolResult;
+  if (result.isError) {
+    throw new Error(`Outside agent ${name} failed: ${result.content?.[0]?.text ?? "unknown"}`);
+  }
+  return result.structuredContent ?? {};
+}
+
+/**
+ * Seeds cited Note content through a desktop agent connected from outside (which keeps every Tool:
+ * `read_passages`, `cite`, `read_mind`, `propose_changes`), accepts any waiting Proposal it creates,
+ * and disconnects the temporary outside pairing so the spec's own setup stays untouched (#4392).
+ */
+export async function seedCitedNoteFromOutside(
+  window: Page,
+  mindId: string,
+  scenario: CiteScriptScenario,
+): Promise<void> {
+  const connected = await window.evaluate(
+    async ({ ids }) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const secrets = await core.getSecretStorage();
+      if (secrets.protection === "plain-text" && !secrets.plainTextAccepted) {
+        await core.acceptPlainTextSecretStorage();
+      }
+      await core.setAgentsEnabled(true);
+      const { pairing, launch } = await core.connectAgent({
+        name: "Outside Desktop Seeder",
+        folderIds: [...ids],
+        propose: true,
+      });
+      return { pairingId: pairing.id, launch };
+    },
+    { ids: [ALL_SHARED_ID] },
+  );
+  const agent = new Client({ name: "e2e-outside-seeder", version: "1.0.0" });
+  try {
+    await agent.connect(new StdioClientTransport({ ...connected.launch, stderr: "pipe" }));
+    const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
+    const stripHandles = (line: string) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
+    const readAllPassages = async (docId: string) => {
+      const out: Array<{ passageId?: string; text?: string }> = [];
+      let from: number | undefined;
+      for (let page = 0; page < 40; page += 1) {
+        const read = await callOutsideTool(agent, "read_passages", {
+          documentId: docId,
+          cited: true,
+          ...(from !== undefined ? { from } : {}),
+        });
+        const passages = Array.isArray(read.passages)
+          ? (read.passages as Array<{ passageId?: string; text?: string }>)
+          : [];
+        out.push(...passages);
+        if (typeof read.next !== "number" || passages.length === 0) break;
+        from = read.next;
+      }
+      return out;
+    };
+    const needsMind = scenario.entries.some(
+      (entry) => typeof entry.text === "string" && entry.text.includes("{{MIND}}"),
+    );
+    const mindMarkdown = needsMind
+      ? String((await callOutsideTool(agent, "read_mind", { mindId })).markdown ?? "")
+      : "";
+    const parts: string[] = [];
+    for (const entry of scenario.entries) {
+      let token = "";
+      if (entry.docId) {
+        const passages = await readAllPassages(entry.docId);
+        const passage =
+          (entry.quoteMatch
+            ? passages.find((p) => String(p.text ?? "").includes(entry.quoteMatch ?? ""))
+            : null) ??
+          passages[0] ??
+          null;
+        if (passage && (entry.citeQuote || entry.rowSpan)) {
+          let quote = entry.citeQuote ?? "";
+          if (!quote && entry.rowSpan) {
+            const lines = String(passage.text ?? "")
+              .split("\n")
+              .map(stripHandles)
+              .filter(Boolean);
+            const at = entry.quoteMatch
+              ? lines.findIndex((line) => line.includes(entry.quoteMatch ?? ""))
+              : 0;
+            const start = at >= 0 ? at : 0;
+            quote = lines.slice(start, start + entry.rowSpan).join("\n");
+          }
+          const cited = await callOutsideTool(agent, "cite", {
+            citations: [{ passageId: passage.passageId, quote }],
+          });
+          const list = Array.isArray(cited.citations)
+            ? (cited.citations as Array<{ cite?: string | null }>)
+            : [];
+          token = list[0]?.cite ? String(list[0].cite) : "";
+        } else if (passage && entry.rawPassageQuote) {
+          token = `[cite:${passage.passageId ?? ""}: ${entry.rawPassageQuote}]`;
+        } else if (passage) {
+          const text = String(passage.text ?? "");
+          if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
+            const before = text.slice(0, text.indexOf(entry.quoteMatch));
+            const allBefore = before.match(handleRe);
+            token = allBefore?.at(-1) ?? "";
+          }
+          if (!token) {
+            const match = text.match(handleRe);
+            token = match?.[0] ?? "";
+          }
+        }
+      }
+      if (typeof entry.text === "string") {
+        parts.push(entry.text.replaceAll("{{H}}", token).replaceAll("{{MIND}}", mindMarkdown));
+      } else {
+        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
+      }
+    }
+    const sep = scenario.join === "inline" ? "" : "\n\n";
+    const assembled = parts.join(sep);
+    const read = await callOutsideTool(agent, "read_mind", { mindId, named: true });
+    const hasContent = Array.isArray(read.paragraphs) && read.paragraphs.length > 0;
+    const proposed = await callOutsideTool(agent, "propose_changes", {
+      mindId,
+      ...(typeof read.version === "string" ? { version: read.version } : {}),
+      changes: [
+        {
+          paragraph: scenario.paragraph ?? (hasContent ? "¶end+" : "¶0+"),
+          text: assembled,
+        },
+      ],
+    });
+    if (proposed.status === "waiting") {
+      const acceptAll = window
+        .locator('[data-testid="tab-group"][data-focused] [data-testid="proposals-accept-all"]')
+        .or(window.getByTestId("proposals-accept-all"))
+        .first();
+      await expect(acceptAll).toBeVisible({ timeout: 15_000 });
+      await acceptAll.click();
+      await expect(acceptAll).toHaveCount(0, { timeout: 15_000 });
+    }
+    await window.evaluate(
+      () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        ),
+    );
+  } finally {
+    await agent.close().catch(() => undefined);
+    await window
+      .evaluate(async (id) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await core.disconnectAgent(id);
+      }, connected.pairingId)
+      .catch(() => undefined);
+  }
+}
+
+/**
+ * Checks the focused Note in its own-AI conversation on the files path (`report_check` with
+ * `{ file, quote }` cites) and clicks Add all on the Check card so the Citations land in the Note.
+ */
+export async function checkAndCiteInNote(
+  window: Page,
+  prompt = "Check this Note against my Documents.",
+): Promise<void> {
+  await askNoteOwnAi(window, prompt, { forceConversation: true });
+  const card = await checkCard(window);
+  const addAll = card.getByTestId("found-passages-add");
+  await expect(addAll).toBeVisible({ timeout: 30_000 });
+  await addAll.click();
+  await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
+  await window.keyboard.press("Escape");
+  await expect(noteCheck(window)).toBeVisible();
 }
 
 /** Opens the Note's own-AI conversation drawer/column if a reply is currently folded. */
@@ -247,7 +453,7 @@ export async function ensureReplyOpen(window: Page): Promise<void> {
 export async function askNoteOwnAi(
   window: Page,
   prompt: string,
-  options?: { openReply?: boolean },
+  options?: { openReply?: boolean; forceConversation?: boolean },
 ): Promise<void> {
   const input = window
     .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
@@ -260,6 +466,19 @@ export async function askNoteOwnAi(
       el.closest<HTMLElement>("[data-mind-id]")?.getAttribute("data-mind-id") ??
       null,
   );
+  const script = !options?.forceConversation
+    ? ((mindId ? pendingCiteScripts.get(mindId) : undefined) ?? pendingCiteScripts.get(""))
+    : undefined;
+  if (
+    mindId &&
+    script &&
+    script.via !== "files" &&
+    script.target !== "reply" &&
+    script.entries.some((entry) => Boolean(entry.docId))
+  ) {
+    await seedCitedNoteFromOutside(window, mindId, script);
+    return;
+  }
   const countTurns = () =>
     window.evaluate(async (id) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;

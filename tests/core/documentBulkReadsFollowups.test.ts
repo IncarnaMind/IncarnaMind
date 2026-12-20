@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import { type Document } from "../../src/core/api";
+import type { Document } from "../../src/core/api";
 import { createDocuments } from "../../src/core/documents";
 import { statIdentity } from "../../src/core/documents/files";
 import {

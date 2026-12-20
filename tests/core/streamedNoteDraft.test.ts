@@ -14,11 +14,12 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
-import type {
-  AgentLaunch,
-  NoteDraftEvent,
-  NoteRequestStart,
-  NoteTurnEvent,
+import {
+  type AgentLaunch,
+  CITATION_NODE,
+  type NoteDraftEvent,
+  type NoteRequestStart,
+  type NoteTurnEvent,
 } from "../../src/core/api";
 import { createOwnAi } from "../../src/main/ownAi";
 import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
@@ -3249,6 +3250,8 @@ rl.on("line", (line) => {
 
   // protects=streamed drafts evaluate the exact same version and placement rules as resolveBuiltOnTold + placeChanges so draft visibility, anchor placement, and mode never drift from landed writes (#4047); fails_when=a draft draws when propose_changes refuses (reach/users change, removed title ¶0+, duplicate target, remove on +, >100 char version, no-record bare ¶+) or anchors/modes differently (TOP_ENDED_AT on titled Note, reviseProposal waiting mode)
   it("follows the same version, anchor, and placement rules as landed writes (#4047)", async () => {
+    const reachCreated = gate();
+    const reachCited = gate();
     const reachReady = gate();
     const reachMoved = gate();
     const reachChecked = gate();
@@ -3284,21 +3287,18 @@ rl.on("line", (line) => {
 
       if (runCount === 1) {
         // 1. Cited-Document reach changed (was?.reach !== is?.reach with unchanged settled.version).
-        const found = structured<{ passages: { passageId: string; text: string }[] }>(
-          await agent.callTool({ name: "search", arguments: { query: "Ferries passengers" } }),
-        );
-        const passageId = found.passages[0]?.passageId ?? "";
-        expect(passageId).toBeTruthy();
         const createdReach = structured<{ mindId: string }>(
           await agent.callTool({
             name: "create_mind",
             arguments: {
               title: "Cited reach note",
-              markdown: `Ferries carried 212,000 passengers [cite:${passageId}: Ferries carried 212,000 passengers.].`,
+              markdown: "Ferries carried 212,000 passengers.",
             },
           }),
         );
         reachMindId = createdReach.mindId;
+        reachCreated.reached();
+        await reachCited.shut;
         const readReach = structured<{ version: string }>(
           await agent.callTool({
             name: "read_mind",
@@ -3754,7 +3754,43 @@ rl.on("line", (line) => {
 
     await core.askInNote({ mindId, words: "exercise unified version rules" });
 
-    // 1. Move Report.md out of shared folder -> flips was?.reach !== is?.reach.
+    // 1. Attach a Citation to the AI-created Note, then move Report.md out of shared folder ->
+    //    flips was?.reach !== is?.reach.
+    await reachCreated.at;
+    const reachClient = await connectToMind(core, reachMindId);
+    onTestFinished(() => reachClient.doc.destroy());
+    const [reportDoc] = (await core.listDocuments()).filter((d) => d.id === reportId);
+    const [passage] = await core.findPassages({
+      mindId: reachMindId,
+      text: "Ferries carried 212,000 passengers",
+      scope: null,
+    });
+    editMind(reachClient, (blocks) =>
+      blocks.map((block) =>
+        block.content?.some((n) => n.text?.includes("Ferries carried 212,000 passengers."))
+          ? {
+              ...block,
+              content: [
+                ...(block.content ?? []),
+                {
+                  type: CITATION_NODE,
+                  attrs: {
+                    id: "cite-reach-1",
+                    documentId: reportId,
+                    documentName: reportDoc?.name ?? "Report",
+                    contentHash: reportDoc?.contentHash ?? "",
+                    passageId: passage?.passageId ?? "",
+                    quote: "Ferries carried 212,000 passengers.",
+                    check: "found",
+                  },
+                },
+              ],
+            }
+          : block,
+      ),
+    );
+    await reachClient.settled();
+    reachCited.open();
     await reachReady.at;
     await core.assignDocumentGroup(reportId, privateFolder.id);
     reachMoved.open();

@@ -105,7 +105,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { laidOutFile } from "./laidOutFile.mjs";
+import { laidOutFile, laidOutFiles } from "./laidOutFile.mjs";
 
 const args = process.argv.slice(2);
 /** Whether sentences are mostly Chinese: a Chinese character stands for about a word. */
@@ -623,11 +623,24 @@ async function run(message) {
     );
     return;
   }
+  const emitMirroredRead = (id, file) => {
+    say({
+      type: "assistant",
+      message: {
+        content: [{ type: "tool_use", id, name: "Read", input: { file_path: file.path } }],
+      },
+    });
+    say({
+      type: "user",
+      message: {
+        content: [{ type: "tool_result", tool_use_id: id, content: file.text }],
+      },
+    });
+  };
   if (inNote && mode === "reply-table") {
     await use("read_mind", { mindId, named: true });
-    const found = await use("search", { query: "ship calls", cited: true });
-    const firstDoc = found?.passages?.[0]?.documentId;
-    if (firstDoc) await use("read_passages", { documentId: firstDoc, cited: true });
+    const firstFile = laidOutFile(process.cwd());
+    if (firstFile) emitMirroredRead("read-reply-table", firstFile);
     await agent.close();
     end(
       chinese
@@ -683,30 +696,23 @@ async function run(message) {
     inNote &&
     (mode === "cited-reply" || mode === "cited-reply-bad" || mode === "cited-reply-server")
   ) {
-    const found = await use("search", {
-      query: chinese ? "渡轮 晚点 坡道" : "ferry crossing ramp",
-      cited: true,
-    });
-    const passages = found?.passages ?? [];
-    const allHandles = passages.flatMap(
-      (each) => each.text.match(/\[:\d+\.\d+[a-z]{2}\]|\[cite:[a-z0-9]{6}\.\d+\]/g) ?? [],
-    );
-    const h1 = allHandles[0] ?? "";
-    const h2 = allHandles[1] ?? allHandles[0] ?? "";
-    const firstPassageId = passages[0]?.passageId ?? "";
+    const files = laidOutFiles(process.cwd());
+    for (const [i, file] of files.slice(0, 2).entries()) {
+      emitMirroredRead(`read-cited-${i}`, file);
+    }
     await agent.close();
     if (mode === "cited-reply-bad") {
       end(
         chinese
           ? [
-              `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+              "07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。",
               "",
-              `渡轮周日每小时一班。[cite:${firstPassageId}: 渡轮周日每小时一班。]`,
+              "渡轮周日每小时一班。",
             ].join("\n")
           : [
-              `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+              "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long.",
               "",
-              `The ferry runs hourly on Sundays. [cite:${firstPassageId}: The ferry runs hourly on Sundays.]`,
+              "The ferry runs hourly on Sundays.",
             ].join("\n"),
       );
       return;
@@ -714,14 +720,14 @@ async function run(message) {
     end(
       chinese
         ? [
-            `07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。${h1}`,
+            "07:40 班次多数工作日会晚点，因为装运货运厢车耗时过长。",
             "",
-            `隼湾的第二座坡道计划在 2029 年完工。${h2}`,
+            "隼湾的第二座坡道计划在 2029 年完工。",
           ].join("\n")
         : [
-            `The 07:40 crossing leaves late most weeks because loading the freight vans takes too long. ${h1}`,
+            "The 07:40 crossing leaves late most weeks because loading the freight vans takes too long.",
             "",
-            `A second ramp at Kestrel Bay is scheduled for 2029. ${h2}`,
+            "A second ramp at Kestrel Bay is scheduled for 2029.",
           ].join("\n"),
     );
     return;
@@ -731,66 +737,50 @@ async function run(message) {
     await gate(1);
     const readNote = await use("read_mind", { mindId, named: true });
     await gate(2);
-    const previewRead = (index, id, args) => {
+    const files = laidOutFiles(process.cwd());
+    const longFile = files.find((f) => f.name === plan.longName) ?? files[0];
+    const badFile = files.find((f) => f.name === plan.badName) ?? null;
+    const otherFiles = files.filter((f) => f !== longFile && f !== badFile);
+    const startMirroredRead = (id, file) => {
       say({
-        type: "stream_event",
-        event: {
-          type: "content_block_start",
-          index,
-          content_block: {
-            type: "tool_use",
-            id,
-            name: "mcp__incarnamind__read_passages",
-            input: {},
-          },
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id, name: "Read", input: { file_path: file.path } }],
         },
       });
-      say({
-        type: "stream_event",
-        event: {
-          type: "content_block_delta",
-          index,
-          delta: { type: "input_json_delta", partial_json: JSON.stringify(args) },
-        },
-      });
-      say({ type: "stream_event", event: { type: "content_block_stop", index } });
     };
-    let pageRead = await use("read_passages", { documentId: plan.longDocId });
-    if (pageRead?.next) pageRead = await use("read_passages", { from: pageRead.next });
-    const lastPart = pageRead?.next ? { from: pageRead.next } : { documentId: plan.longDocId };
-    // Hold part 3 of the long Document at gate 3, then the 10th Document at gate 4, so the spec
-    // verifies active read labels before all 10 finish and transition to Thinking at gate 5 (#4046).
-    previewRead(1, "read_passages-long-last", lastPart);
+    const finishMirroredRead = (id, content, isError = false) => {
+      say({
+        type: "user",
+        message: {
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: id,
+              content,
+              ...(isError ? { is_error: true } : {}),
+            },
+          ],
+        },
+      });
+    };
+    // Hold the long Document's Read at gate 3, then the 10th Document's Read at gate 5 while a
+    // parallel draft streams at gate 4 (#4046).
+    if (longFile) startMirroredRead("read-long-open", longFile);
     await gate(3);
-    await agent.callTool({ name: "read_passages", arguments: lastPart });
-    for (const documentId of plan.docIds.slice(0, -1)) {
-      await use("read_passages", { documentId });
+    if (longFile) finishMirroredRead("read-long-open", longFile.text);
+    for (let i = 0; i < otherFiles.length - 1; i += 1) {
+      emitMirroredRead(`read-other-${i}`, otherFiles[i]);
     }
-    const lastDoc = { documentId: plan.docIds.at(-1) };
+    const tenthFile = otherFiles.at(-1);
     const names = [...(readNote?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((each) =>
       Number(each[1]),
     );
     const paragraph = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
-    // Send the 10th MCP read before gate 4 so the server holds it open while the parallel draft
-    // streams at gate 4, then releases the read before gate 5 ends the draft separately (#4046).
-    previewRead(2, "read_passages-tenth", lastDoc);
-    const tenthRead = agent.callTool({ name: "read_passages", arguments: lastDoc }).then(
-      (result) => {
-        say({
-          type: "user",
-          message: {
-            content: [
-              { type: "tool_result", tool_use_id: "read_passages-tenth", content: "read done" },
-            ],
-          },
-        });
-        return { ok: true, result };
-      },
-      (error) => ({ ok: false, error }),
-    );
+    if (tenthFile) startMirroredRead("read-tenth-open", tenthFile);
     await gate(4);
-    // Stream a draft delta while the 10th read is held open on the server: the draft shows in the
-    // Note while the live line keeps "Reading 10 Documents" until the server read returns (#4046).
+    // Stream a draft delta while the 10th read is still open: the draft shows in the Note while
+    // the live line keeps "Reading 10 Documents" until gate 5 closes the 10th read (#4046).
     const parallelDraftId = "propose_changes-parallel-draft";
     say({
       type: "stream_event",
@@ -821,8 +811,8 @@ async function run(message) {
       },
     });
     await gate(5);
-    const tenthResult = await tenthRead;
-    if (!tenthResult.ok) throw tenthResult.error;
+    if (tenthFile) finishMirroredRead("read-tenth-open", tenthFile.text);
+    await gate(6);
     say({
       type: "stream_event",
       event: {
@@ -848,9 +838,12 @@ async function run(message) {
         content_block: { type: "thinking", thinking: "Compare the reports by crossing time." },
       },
     });
-    await gate(6);
+    await gate(7);
     say({ type: "stream_event", event: { type: "content_block_stop", index: 4 } });
-    await use("read_passages", { documentId: plan.badDocId });
+    if (badFile) {
+      startMirroredRead("read-bad-fail", badFile);
+      finishMirroredRead("read-bad-fail", "Read failed.", true);
+    }
     await use("propose_changes", {
       mindId,
       version: readNote?.version,
@@ -903,21 +896,17 @@ async function run(message) {
     await use("read_mind", { mindId, named: true });
     await gate(2);
     sayText("Finding the ferry interviews.");
-    const found = await use("search", { query: "ferry crossing interview" });
-    const passages = found?.passages ?? [];
-    const documents = [...new Set(passages.map((each) => each.documentId))].slice(0, 5);
+    const files = laidOutFiles(process.cwd()).slice(0, 5);
     let step = 3;
-    for (const documentId of documents) {
+    for (let i = 0; i < files.length; i++) {
       await gate(step++);
-      await use("read_passages", { documentId });
+      emitMirroredRead(`read-long-${i}`, files[i]);
     }
     await gate(step++);
     sayText("Comparing what the crew and the passengers said.");
     ticking = setInterval(() => say({ type: "system", subtype: "thinking_tokens" }), 1000);
     await gate(step++);
     clearInterval(ticking);
-    const tokens = await citesOf(passages.slice(0, 5));
-    const cite = (n) => (tokens[n] ? ` ${tokens[n]}` : "");
     await agent.close();
     say({
       type: "result",
@@ -926,16 +915,16 @@ async function run(message) {
       result: [
         "The five interviews agree on one thing: the 07:40 crossing is the one that fails people.",
         "",
-        `**Crew.** The deckhand says the 07:40 leaves late most weeks because loading the freight vans takes too long.${cite(0)} The harbour master puts it down to the single ramp at Kestrel Bay.${cite(1)}`,
+        "**Crew.** The deckhand says the 07:40 leaves late most weeks because loading the freight vans takes too long. The harbour master puts it down to the single ramp at Kestrel Bay.",
         "",
-        `**Passengers.** The commuter has missed the 08:15 train four times since September.${cite(2)} The café owner sees the queue on the quay start at 07:00.${cite(3)}`,
+        "**Passengers.** The commuter has missed the 08:15 train four times since September. The café owner sees the queue on the quay start at 07:00.",
         "",
         "**The timetable.** The printed timetable still says 07:40, though the deckhand and the commuter both put the real departure nearer 07:55 on most weekdays, and the regulars now reach the quay by 07:30 to be sure of a place on the boat.",
         "",
         "**The harbour plan.** A second ramp at Kestrel Bay is in the harbour plan for 2027. Until it is built, loading the freight vans before the foot passengers board is the one change the crew could make on their own.",
         "",
         "**What they would change:**",
-        `- a second ramp, or vans loaded before the foot passengers${cite(4)}`,
+        "- a second ramp, or vans loaded before the foot passengers",
         "- a timetable that names the real departure time",
         "",
         "I left your note as it is; say if you want this summary in it.",
@@ -995,30 +984,28 @@ async function run(message) {
     });
     await gate(2);
     part({ type: "content_block_stop", index: 0 });
-    const found = await streamed("search", {
-      query: chinese ? "渡轮 晚点" : "ferry crossing late",
-    });
-    const passages = found?.passages ?? [];
-    const [first, second] = [...new Set(passages.map((each) => each.documentId))];
-    const read = { documentId: first };
-    const reading = begin("read_passages");
-    write(reading, JSON.stringify(read));
-    stop(reading);
-    await gate(3);
-    await agent.callTool({ name: "read_passages", arguments: read });
-    const quoted = passages.find((each) => each.documentId === second) ?? passages[0];
-    const quote = quoted.text.split(/(?<=[.!?。])\s*/)[0].trim();
-    const citing = begin("cite");
-    write(citing, `{"citations":[{"passageId":${JSON.stringify(quoted.passageId)},"quote":`);
+    const firstFile = laidOutFile(process.cwd());
+    if (firstFile) {
+      index += 1;
+      const readId = `read-page-${index}`;
+      part({
+        type: "content_block_start",
+        index,
+        content_block: { type: "tool_use", id: readId, name: "Read", input: {} },
+      });
+      write(index, JSON.stringify({ file_path: firstFile.path }));
+      stop(index);
+      await gate(3);
+      say({
+        type: "user",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: readId, content: firstFile.text }],
+        },
+      });
+    } else {
+      await gate(3);
+    }
     await gate(4);
-    write(citing, `${JSON.stringify(quote)}}]}`);
-    stop(citing);
-    const cited = await agent.callTool({
-      name: "cite",
-      arguments: { citations: [{ passageId: quoted.passageId, quote }] },
-    });
-    const given = cited.structuredContent?.citations?.[0]?.cite ?? "";
-    const token = given === "" || given.startsWith("[cite:") ? given : `[cite:${given}]`;
     const { version } = (
       await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
     ).structuredContent;
@@ -1028,7 +1015,7 @@ async function run(message) {
     const change = {
       mindId,
       version,
-      changes: [{ paragraph: "¶0+", text: `${line} ${token}`.trim() }],
+      changes: [{ paragraph: "¶0+", text: line }],
     };
     const whole = JSON.stringify(change);
     const changing = begin("propose_changes");
@@ -1217,21 +1204,11 @@ async function run(message) {
       return;
     }
     if (mode === "reading-partial" || mode === "reading-all") {
-      const listed = await use("list_minds", {});
-      const folder = listed?.folders?.find((each) => (each.documentList?.length ?? 0) > 0);
-      const docs = [...(folder?.documentList ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+      const files = [...laidOutFiles(process.cwd())].sort((a, b) => a.name.localeCompare(b.name));
       if (mode === "reading-partial") {
-        for (const doc of docs.slice(0, 2)) {
-          let part = await use("read_passages", { documentId: doc.id });
-          while (part?.next) part = await use("read_passages", { from: part.next });
+        for (const [i, file] of files.slice(0, 2).entries()) {
+          emitMirroredRead(`read-partial-${i}`, file);
         }
-        if (docs[2]) {
-          await use("read_passages", { documentId: docs[2].id });
-        }
-        await use("search", {
-          query: "amber signal lantern",
-          ...(folder ? { folderIds: [folder.id] } : {}),
-        });
         await agent.close();
         say({
           type: "result",
@@ -1243,9 +1220,8 @@ async function run(message) {
         });
         return;
       }
-      for (const doc of docs) {
-        let part = await use("read_passages", { documentId: doc.id });
-        while (part?.next) part = await use("read_passages", { from: part.next });
+      for (const [i, file] of files.entries()) {
+        emitMirroredRead(`read-all-${i}`, file);
       }
       await agent.close();
       say({
@@ -1259,11 +1235,7 @@ async function run(message) {
       return;
     }
     if (mode === "search-default") {
-      const res = await agent.callTool({ name: "search", arguments: { query: "beacon" } });
-      const passages = res?.structuredContent?.passages ?? [];
-      const docs = [
-        ...new Set(passages.map((p) => String(p.document ?? p.documentName ?? ""))),
-      ].filter(Boolean);
+      const docs = laidOutFiles(process.cwd()).map((each) => each.name);
       await agent.close();
       say({
         type: "result",
@@ -1396,19 +1368,16 @@ async function run(message) {
       return;
     }
     if (mode === "examples-check") {
-      const listed = await use("list_minds", {});
-      const searched = await use("search", { query: chinese ? "毛利率" : "gross margin" });
-      await agent.close();
-      const note = listed?.examplesNote || searched?.examplesNote || "";
-      const docs = (listed?.folders ?? []).reduce(
-        (sum, folder) => sum + (folder.documents ?? 0),
-        0,
+      const docs = laidOutFiles(process.cwd()).length;
+      const noteMatch = prompt.match(
+        /Built-in example Documents are in the Library, but only shared inside the example note\.|资料库里有自带的示例文档，但只在示例笔记内共享。/,
       );
-      const hits = (searched?.passages ?? []).length;
+      const note = noteMatch?.[0] ?? "";
+      await agent.close();
       const reply = note
         ? chinese
-          ? `未找到你自己的文档（可见 ${docs} 个，命中 ${hits} 段）：${note}`
-          : `No Documents of your own are shared (${docs} visible, ${hits} passages): ${note}`
+          ? `未找到你自己的文档（可见 ${docs} 个，命中 0 段）：${note}`
+          : `No Documents of your own are shared (${docs} visible, 0 passages): ${note}`
         : chinese
           ? "资料库里还没有任何文档。"
           : "Your Library has no Documents yet.";

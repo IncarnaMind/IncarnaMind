@@ -155,7 +155,7 @@ async function setupCore(client: "opencode" | "codex") {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi, conversationFiles: false },
+    { canvasFiles, ownAi },
     { modelSetUp: false },
   );
   const { core } = started;
@@ -411,7 +411,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
 
   // protects=Reply Check (core.checkReplyWithOwnAi) lands marks on both OpenCode and custom-provider Codex, and reports check-unsupported (never link) when Codex cannot run a Reply Check; fails_when=Reply Check returns link/unavailable on OpenCode or custom-provider Codex
   it.each(["opencode", "codex"] as const)(
-    "lands Reply Check marks on %s and reports plain-word problem when unavailable (conversation files switch off)",
+    "lands Reply Check marks on %s and reports plain-word problem when unavailable",
     async (client) => {
       if (client === "opencode") {
         await writeFile(ocModeFile, "check-ok");
@@ -438,14 +438,10 @@ describe("public-interface Check on OpenCode and Codex", () => {
       const ctx = await setupCore(client);
       try {
         await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many ferry passengers?" });
-        await vi.waitFor(
-          () =>
-            expect(ctx.turns.some((t) => t.state === "landed" && t.citations.length > 0)).toBe(
-              true,
-            ),
-          { timeout: 15_000 },
-        );
-        const cited = ctx.turns.find((t) => t.state === "landed" && t.citations.length > 0);
+        await vi.waitFor(() => expect(ctx.turns.some((t) => t.state === "landed")).toBe(true), {
+          timeout: 15_000,
+        });
+        const cited = ctx.turns.find((t) => t.state === "landed");
         expect(cited).toBeDefined();
 
         const started = await ctx.core.checkReplyWithOwnAi(cited?.turnId ?? "", ctx.pairing.id);

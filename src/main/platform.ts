@@ -1134,8 +1134,6 @@ export async function createElectronAdapters(
       }
     },
     join(dataDir, "conversation-files-dirs.json"),
-    process.argv,
-    process.env,
     log,
   );
   const deckFiles = createHostDeckFiles();

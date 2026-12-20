@@ -148,7 +148,6 @@ export function keptBytes(max: number): KeptBytes {
         case "compacting":
         case "compacted":
         case "writing":
-        case "quoting":
         case "model":
         case "mode":
         case "modeRefused":

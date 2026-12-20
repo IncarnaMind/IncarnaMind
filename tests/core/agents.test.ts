@@ -6,7 +6,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { type Core } from "../../src/core";
+import type { Core } from "../../src/core";
 import { agentSocketPath, isSocketPathUsable, MAX_SOCKET_PATH_BYTES } from "../../src/core/agents";
 import { estimateTokens } from "../../src/core/answers/context";
 import {

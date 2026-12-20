@@ -1204,8 +1204,6 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         own,
         () => root,
         join(top, "conversation-files-dirs.json"),
-        ["--conversation-files"],
-        {},
       );
       const item = { relPath: "Tides.txt", contentKey: "k1", readContent: () => "Spring tides.\n" };
       await expect(store.resolveTarget?.(KEY)).resolves.toBeNull();
@@ -4454,8 +4452,8 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
     // That something came at all is told once here: the whole stream came within a second.
     expect(steps).toEqual([
       { kind: "heard" },
-      { kind: "said", text: "Reading " },
-      { kind: "said", text: "Reading the tides" },
+      { kind: "said", text: "Reading ", partId: "p1" },
+      { kind: "said", text: "Reading the tides", delta: "the tides", partId: "p1" },
       { kind: "tool", name: "search" },
       { kind: "thinking" },
     ]);
@@ -4518,7 +4516,6 @@ describe("a run that goes quiet, and one that says what it does (#3677)", () => 
         completedAt: expect.any(Number),
       },
       { kind: "tool", name: "cite" },
-      { kind: "quoting", passageId: "p-one" },
       {
         kind: "tool",
         name: "cite",
@@ -5653,7 +5650,7 @@ describe("what a run keeps of the messages it doesn't keep whole, counted where 
       reply: "Checked.",
     });
     expect(steps.filter((step) => step.kind === "said")).toEqual([
-      { kind: "said", text: "\n\nDone." },
+      { kind: "said", text: "\n\nDone.", partId: "p1" },
     ]);
   });
 

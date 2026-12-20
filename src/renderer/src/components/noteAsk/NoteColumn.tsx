@@ -55,7 +55,6 @@ import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./gr
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
-import { ReadLabel } from "./NoteReadLabel";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { isUnaskingMode } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
@@ -584,7 +583,6 @@ function Turn({
         (trail.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
       : (trail.reply ?? "")
     : turn.reply;
-  const displayCitations = useTrail ? (trail.citations ?? []) : turn.citations;
   const isStreamingReply = state === "working" && displayReply.trim() !== "";
   const showReply =
     isStreamingReply ||
@@ -592,20 +590,15 @@ function Turn({
     (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const checksReply = displayCitations.length > 0 || turn.filesPath === true;
   const canCheckReply =
-    replyCheckable({ outcome: state, problem, reply: displayReply }) &&
-    checksReply &&
-    hasReplyActions;
+    replyCheckable({ outcome: state, problem, reply: displayReply }) && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
       mindId={replyMindId}
       pairingId={pairingId || undefined}
       reply={displayReply}
-      citations={displayCitations}
       checkDoc={turn.checkDoc}
-      {...(turn.filesPath && { filesPath: true })}
       place="reply"
     />
   ) : null;
@@ -753,7 +746,6 @@ function Turn({
         >
           <Reply
             text={displayReply}
-            citations={displayCitations}
             mindId={replyMindId}
             turnId={turn.id}
             checkDoc={state === "working" ? null : turn.checkDoc}
@@ -763,7 +755,7 @@ function Turn({
           {state === "working" && (
             <div
               aria-hidden="true"
-              data-has-actions={checksReply && hasReplyActions ? "" : undefined}
+              data-has-actions={hasReplyActions ? "" : undefined}
               className="note-column-reply-foot"
             />
           )}
@@ -781,7 +773,7 @@ function Turn({
                       setPutting(true);
                       void putReplyInNote(editor, mindId, {
                         text: displayReply,
-                        citations: displayCitations,
+                        citations: [],
                         checkDoc: turn.checkDoc,
                         agent: turn.agent ?? agent ?? null,
                         modelId: turn.model ?? trail?.model ?? null,
@@ -1095,11 +1087,6 @@ function LiveSteps({
 
   const liveStepLabel = (): ReactNode => {
     if (liveRead !== null) {
-      if (liveRead.readBatch && liveRead.count <= liveRead.readBatch.total) {
-        return (
-          <ReadLabel batch={liveRead.readBatch} kind="doing" className="note-column-live-text" />
-        );
-      }
       return (
         <span className="note-column-live-text">
           {liveRead.count > 1

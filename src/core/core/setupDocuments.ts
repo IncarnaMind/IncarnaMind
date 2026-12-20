@@ -1,10 +1,5 @@
 import { silentLogger } from "../activityLog";
 import { handedCopyAt } from "../agentFiles/handOver";
-import {
-  addOwnAiReplyCitedUnits,
-  addOwnAiReplyCitedVersions,
-  eachOwnAiReplyCitation,
-} from "../agents/ownAiConversations";
 import { createAnnotations } from "../annotations";
 import { citeSelection } from "../answers/citations";
 import {
@@ -132,7 +127,6 @@ export function setupDocuments(ctx: Stage3) {
         const cited: CitedUnits[] = [];
         eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
         conversations.addCitedUnits(wanted, cited);
-        addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
         retention.addRetainedUnits(wanted, cited);
         return cited;
       },
@@ -193,12 +187,10 @@ export function setupDocuments(ctx: Stage3) {
       // First, so a version only a page that went retained goes now too.
       if (pagesCited) {
         conversations.eachCitation(pagesCited.cite);
-        eachOwnAiReplyCitation(db, pagesCited.cite, adapters.log);
         pagesCited.collect();
       }
       if (collectVersions && complete) {
         conversations.addCitedVersions(cited);
-        addOwnAiReplyCitedVersions(db, cited, adapters.log);
         retention.addRetainedVersions(cited);
         const quoted = (documentId: string, contentHash: string) =>
           isCited(cited, documentId, contentHash);

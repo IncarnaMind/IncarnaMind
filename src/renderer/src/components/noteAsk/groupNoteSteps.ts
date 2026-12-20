@@ -1,4 +1,4 @@
-import type { NoteDoing, NoteReadBatch, NoteStep } from "../../../../core/api";
+import type { NoteDoing, NoteStep } from "../../../../core/api";
 import { countUniqueReads } from "../../../../shared/noteRead";
 import { isHiddenOwnToolReadStep } from "../../../../shared/ownToolDescriptionRead";
 
@@ -7,7 +7,6 @@ export interface GroupedDocumentRead {
   readonly documentId?: string;
   readonly documentIds?: readonly string[];
   readonly summary: string;
-  readonly readBatch?: NoteReadBatch;
   readonly durationMs?: number;
 }
 
@@ -48,41 +47,14 @@ const idsOfStep = (step: {
       : [];
 
 const readKey = (
-  step: { documentId?: string; documentIds?: readonly string[]; readBatch?: NoteReadBatch },
+  step: { documentId?: string; documentIds?: readonly string[] },
   fallbackIndex: number,
 ): string => {
-  if (step.readBatch?.folderId) return `folder:${step.readBatch.folderId}`;
   const ids = idsOfStep(step);
   if (ids.length === 1 && ids[0]) return `id:${ids[0]}`;
   if (ids.length > 1) return `ids:${[...new Set(ids)].sort().join(",")}`;
   return `step:${fallbackIndex}`;
 };
-
-function mergeReadBatch(
-  current: NoteReadBatch | undefined,
-  next: NoteReadBatch | undefined,
-  mergedIds: readonly string[],
-): NoteReadBatch | undefined {
-  const base = current ?? next;
-  if (!base) return undefined;
-  const names = [...base.names];
-  if (names.length < 2 && next && next !== base) {
-    for (const name of next.names) {
-      if (names.length >= 2) break;
-      names.push(name);
-    }
-  }
-  const folder = base.folder || next?.folder;
-  const folderId = base.folderId ?? next?.folderId;
-  const total =
-    mergedIds.length > 0 ? mergedIds.length : Math.max(current?.total ?? 0, next?.total ?? 0);
-  return {
-    names,
-    total,
-    ...(folderId !== undefined && { folderId }),
-    ...(folder !== undefined && folder !== "" && { folder }),
-  };
-}
 
 function addUniqueRead(
   target: GroupedDocumentRead[],
@@ -90,7 +62,6 @@ function addUniqueRead(
     documentId?: string;
     documentIds?: readonly string[];
     summary: string;
-    readBatch?: NoteReadBatch;
     durationMs?: number;
   },
   fallbackIndex: number,
@@ -103,7 +74,6 @@ function addUniqueRead(
       ...(step.documentId !== undefined && { documentId: step.documentId }),
       ...(step.documentIds !== undefined && { documentIds: [...new Set(step.documentIds)] }),
       summary: step.summary,
-      ...(step.readBatch && { readBatch: step.readBatch }),
       ...(step.durationMs !== undefined && { durationMs: step.durationMs }),
     });
     return;
@@ -114,7 +84,6 @@ function addUniqueRead(
   const mergedIds = hasAnyIds
     ? [...new Set([...idsOfStep(current), ...idsOfStep(step)])]
     : [...idsOfStep(current)];
-  const readBatch = mergeReadBatch(current.readBatch, step.readBatch, mergedIds);
   const summary = current.summary === "" && step.summary !== "" ? step.summary : current.summary;
   const durationMs =
     current.durationMs !== undefined || step.durationMs !== undefined
@@ -124,7 +93,6 @@ function addUniqueRead(
     ...current,
     ...(hasAnyIds && { documentIds: mergedIds }),
     summary,
-    ...(readBatch && { readBatch }),
     ...(durationMs !== undefined && { durationMs }),
   };
 }
@@ -178,7 +146,7 @@ export function failedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
 export function liveReadRun(
   steps: readonly NoteStep[],
   doing: NoteDoing | null,
-): { count: number; summary: string; readBatch?: NoteReadBatch } | null {
+): { count: number; summary: string } | null {
   if (doing?.kind === "call" && doing.tool === "read_passages") {
     let runStart = steps.length;
     const trailingCalls: { step: CallStep; index: number }[] = [];
@@ -208,15 +176,14 @@ export function liveReadRun(
     const hasDoingIds = doing.documentIds !== undefined && doing.documentIds.length > 0;
     const hasTrailingIds = trailing.some((each) => idsOfStep(each).length > 0);
 
-    if (hasDoingIds || hasTrailingIds || doing.readBatch) {
+    if (hasDoingIds || hasTrailingIds) {
       const merged: GroupedDocumentRead[] = [...trailing];
-      if (hasDoingIds || doing.readBatch) {
+      if (hasDoingIds) {
         addUniqueRead(
           merged,
           {
             ...(doing.documentIds && { documentIds: doing.documentIds }),
             summary: doing.summary,
-            ...(doing.readBatch && { readBatch: doing.readBatch }),
           },
           steps.length,
         );
@@ -235,8 +202,6 @@ export function liveReadRun(
           for (const id of ids) {
             if (!mergedIds.has(id)) priorOnlyIds.add(id);
           }
-        } else if (prior.readBatch) {
-          priorExtra += prior.readBatch.total;
         } else if (prior.summary !== "") {
           priorExtra += 1;
         }
@@ -244,16 +209,9 @@ export function liveReadRun(
       const trailingCount = countUniqueReads(merged);
       const fromDoing = Math.max(0, doing.count - (priorOnlyIds.size + priorExtra));
       const count = Math.max(trailingCount, fromDoing);
-      const only = merged.length === 1 ? merged[0] : undefined;
       const lastTrailing = trailing.at(-1);
       const summary = doing.summary || lastTrailing?.summary || "";
-      const readBatch =
-        only?.readBatch && count <= only.readBatch.total
-          ? only.readBatch
-          : doing.readBatch && count <= doing.readBatch.total
-            ? doing.readBatch
-            : undefined;
-      return { count, summary, ...(readBatch && { readBatch }) };
+      return { count, summary };
     }
 
     const trailingSummaries = new Set(

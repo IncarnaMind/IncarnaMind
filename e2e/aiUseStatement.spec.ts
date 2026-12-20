@@ -8,7 +8,6 @@ import {
   checkNote,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   launchApp,
   motionSettled,
   nameMind,
@@ -24,6 +23,7 @@ import {
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   launchWithOwnAi,
   writeOwnAiScenario,
@@ -119,7 +119,6 @@ const tabs = (window: Page) => window.getByRole("tab");
 async function writeThesis(window: Page, heading: string): Promise<Locator> {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
-  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   await nameMind(window, "Thesis");
   const editor = editorOf(window);
@@ -128,17 +127,16 @@ async function writeThesis(window: Page, heading: string): Promise<Locator> {
   await window.keyboard.press("Enter");
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
+    via: "files",
     entries: [
       {
-        docId,
-        quoteMatch: "Spring tides happen at new moon",
-        text: "Spring tides happen at new moon and at full moon {{H}}.",
+        text: "Spring tides happen at new moon and at full moon.",
       },
     ],
   });
-  await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await askNoteOwnAi(window, "When do spring tides happen?");
+  await checkAndCiteInNote(window);
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "found");
   await checkNote(window);

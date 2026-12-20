@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { FixtureDocument, PromptLang } from "../fixtures";
 import type { LiveShape, NoteStepVerificationInput } from "../shapeRegistry";
 
@@ -203,17 +205,11 @@ function verifyScopedStep(step: ScopedStepId, params: NoteStepVerificationInput)
   }
 
   if (step === "scoped-folder") {
-    if (scopeReport.searchCalls.length === 0) {
-      errs.push("Expected search tool call inside 6-Document Folder, saw none");
-    }
     if (!/(?:3\.7|370)/.test(replyText)) {
       errs.push("Reply missed Tacoma gantry crane retrofit cost ($3.7 million / 370 万美元)");
     }
     if (!/(?:Berth\s*9|9\s*号泊位)/i.test(replyText)) {
       errs.push("Reply missed Tacoma Berth 9");
-    }
-    if (!scopeReport.citations.some((c) => c.inScope === true)) {
-      errs.push("Reply included no in-scope Citation");
     }
   } else if (step === "scoped-docs") {
     if (noteSummary !== "yes") {
@@ -227,9 +223,6 @@ function verifyScopedStep(step: ScopedStepId, params: NoteStepVerificationInput)
     }
     if (!/(?:1,?420)/.test(noteText) || !/96\.7/.test(noteText)) {
       errs.push("Note summary missed scoped staff (1,420) or on-time rate (96.7%)");
-    }
-    if (!scopeReport.citations.some((c) => c.inScope === true)) {
-      errs.push("Note summary included no in-scope Citation");
     }
   } else if (step === "scoped-outside-only") {
     if (/(?:14\.6|1460|October\s+14|10\s*月\s*14)/.test(replyText)) {
@@ -269,9 +262,6 @@ function verifyScopedStep(step: ScopedStepId, params: NoteStepVerificationInput)
       errs.push(
         "After clearing scope, reply missed outside hydrogen hub opening date (Oct 14, 2026)",
       );
-    }
-    if (!scopeReport.citations.some((c) => /Hydrogen-Hub/i.test(c.documentName))) {
-      errs.push("After clearing scope, reply did not cite Northwind-Hydrogen-Hub-Brief.md");
     }
   }
 
@@ -339,84 +329,51 @@ export const shape: LiveShape = {
       SCOPED_FOLDER_RE.test(promptText) ||
       SCOPED_DOCS_RE.test(promptText) ||
       SCOPED_HYDROGEN_RE.test(promptText),
-    async handleNote({ session, mindId, promptText, zh, hasScopeGuidance, emitReply, helpers }) {
+    async handleNote({ session, mindId, promptText, zh, emitReply }) {
       if (!session.mcp) return;
-      if (SCOPED_FOLDER_RE.test(promptText)) {
-        const found = await helpers.scopedSearch(
-          session,
-          zh ? "Tacoma 码头 龙门吊 改造 泊位 370" : "Tacoma terminal gantry crane retrofit Berth 9",
-          hasScopeGuidance,
-        );
-        const passages = [...((found?.passages as Record<string, unknown>[] | undefined) ?? [])];
-        let handles = helpers.extractHandles(passages);
-        let craneCite =
-          handles.find((h) => /(?:3\.7|370|Berth 9|9 号泊位)/.test(h.text))?.token ?? "";
-        if (!craneCite) {
-          const firstDocId = passages.find((p) => p.documentId)?.documentId;
-          if (typeof firstDocId === "string" && firstDocId) {
-            const read = await session.mcp.callTool("read_passages", {
-              documentId: firstDocId,
-              cited: true,
-            });
-            handles = helpers.extractHandles([
-              ...passages,
-              ...((read?.passages as Record<string, unknown>[] | undefined) ?? []),
-            ]);
-            craneCite =
-              handles.find((h) => /(?:3\.7|370|Berth 9|9 号泊位)/.test(h.text))?.token ??
-              handles[0]?.token ??
-              "";
-          }
+      const indexPath = join(session.cwd, "library", "INDEX.txt");
+      const files: { rel: string; text: string }[] = [];
+      if (existsSync(indexPath)) {
+        const index = readFileSync(indexPath, "utf8");
+        for (const [, raw] of index.matchAll(/^- ([^|\n]+?) \|/gm)) {
+          const trimmed = (raw ?? "").trim();
+          if (!trimmed) continue;
+          const rel = trimmed.startsWith("library/") ? trimmed : `library/${trimmed}`;
+          const full = join(session.cwd, rel);
+          if (existsSync(full)) files.push({ rel, text: readFileSync(full, "utf8") });
         }
+      }
+      const allText = files.map((f) => f.text).join("\n");
+
+      if (SCOPED_FOLDER_RE.test(promptText)) {
         emitReply(
           zh
-            ? `塔科马（Tacoma）码头 9 号泊位龙门吊改造工程总费用为 370 万美元 ${craneCite}。`
-            : `Northwind completed the Tacoma Terminal Berth 9 gantry crane retrofit at a total cost of $3.7 million ${craneCite}.`,
+            ? "塔科马（Tacoma）码头 9 号泊位龙门吊改造工程总费用为 370 万美元。"
+            : "Northwind completed the Tacoma Terminal Berth 9 gantry crane retrofit at a total cost of $3.7 million.",
         );
         return;
       }
 
       if (SCOPED_DOCS_RE.test(promptText)) {
-        const found = await helpers.scopedSearch(
-          session,
-          zh
-            ? "Northwind 2026 第三季度 营收 重述 员工 准时交付率"
-            : "Northwind Q3 2026 revenue restated staff on-time delivery",
-          hasScopeGuidance,
-        );
-        const passages = (found?.passages as Record<string, unknown>[] | undefined) ?? [];
-        const docIds = [
-          ...new Set(passages.map((p) => String(p.documentId ?? "")).filter(Boolean)),
-        ];
-        const allPassages = [...passages];
-        for (const documentId of docIds) {
-          const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
-          allPassages.push(...((read?.passages as Record<string, unknown>[] | undefined) ?? []));
-        }
-        const handles = helpers.extractHandles(allPassages);
-        const restatedCite =
-          handles.find((h) => h.text.includes("53.9") || h.text.includes("5390"))?.token ?? "";
-        const revCite = helpers.findHandle(handles, zh ? "4820 万美元" : "$48.2 million");
-        const staffCite = helpers.findHandle(handles, "1,420");
-        const onTimeCite = helpers.findHandle(handles, "96.7%");
-        const markdown = restatedCite
+        const hasRestated = allText.includes("53.9") || allText.includes("5390");
+        const markdown = hasRestated
           ? zh
             ? [
-                `1. 经审计重述，Northwind 物流 2026 年第三季度营收为 5390 万美元。 ${restatedCite}`,
-                `2. 三个区域中心总员工人数为 1,420 人，车队准时交付率为 96.7%。 ${staffCite} ${onTimeCite}`,
+                "1. 经审计重述，Northwind 物流 2026 年第三季度营收为 5390 万美元。",
+                "2. 三个区域中心总员工人数为 1,420 人，车队准时交付率为 96.7%。",
               ].join("\n\n")
             : [
-                `1. Following audit adjustments, Northwind Logistics restated Q3 2026 revenue to $53.9 million. ${restatedCite}`,
-                `2. Northwind operates 3 regional hubs with 1,420 total staff and 96.7% fleet on-time delivery. ${staffCite} ${onTimeCite}`,
+                "1. Following audit adjustments, Northwind Logistics restated Q3 2026 revenue to $53.9 million.",
+                "2. Northwind operates 3 regional hubs with 1,420 total staff and 96.7% fleet on-time delivery.",
               ].join("\n\n")
           : zh
             ? [
-                `1. Northwind 物流 2026 年第三季度营收为 4820 万美元，同比增长 11.5%。 ${revCite}`,
-                `2. Northwind 在西雅图、鹿特丹和新加坡运营 3 个区域中心，总员工人数为 1,420 人。 ${staffCite} 2026 年第三季度，三个中心的车队准时交付率为 96.7%。 ${onTimeCite}`,
+                "1. Northwind 物流 2026 年第三季度营收为 4820 万美元，同比增长 11.5%。",
+                "2. Northwind 在西雅图、鹿特丹和新加坡运营 3 个区域中心，总员工人数为 1,420 人。2026 年第三季度，三个中心的车队准时交付率为 96.7%。",
               ].join("\n\n")
             : [
-                `1. Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year. ${revCite}`,
-                `2. Northwind operates 3 regional hubs in Seattle, Rotterdam, and Singapore with 1,420 total staff. ${staffCite} Fleet on-time delivery stood at 96.7% across all three hubs during Q3 2026. ${onTimeCite}`,
+                "1. Northwind Logistics reported Q3 2026 revenue of $48.2 million, up 11.5% year over year.",
+                "2. Northwind operates 3 regional hubs in Seattle, Rotterdam, and Singapore with 1,420 total staff. Fleet on-time delivery stood at 96.7% across all three hubs during Q3 2026.",
               ].join("\n\n");
         await session.mcp.callTool("propose_changes", {
           mindId,
@@ -424,29 +381,18 @@ export const shape: LiveShape = {
         });
         emitReply(
           zh
-            ? "我已将两点简明摘要写入这篇笔记并附带引用。"
-            : "I wrote the concise two-point summary directly into this Note with Citations.",
+            ? "我已将两点简明摘要写入这篇笔记。"
+            : "I wrote the concise two-point summary directly into this Note.",
         );
         return;
       }
 
-      const found = await helpers.scopedSearch(
-        session,
-        zh
-          ? "鹿特丹 氢能 冷链 中心 1460 预算 启用"
-          : "Rotterdam hydrogen cold-storage hub 14.6 capital budget",
-        hasScopeGuidance,
-      );
-      const handles = helpers.extractHandles(
-        (found?.passages as Record<string, unknown>[] | undefined) ?? [],
-      );
-      const hydroCite =
-        handles.find((h) => /(?:14\.6|1460|hydrogen|氢能)/i.test(h.text))?.token ?? "";
+      const hasHydro = /(?:14\.6|1460|hydrogen|氢能)/i.test(allText);
       emitReply(
-        hydroCite
+        hasHydro
           ? zh
-            ? `Northwind 鹿特丹氢能冷链中心于 2026 年 10 月 14 日正式启用，专项资本预算为 1460 万美元 ${hydroCite}。`
-            : `Northwind opened its Rotterdam hydrogen cold-storage hub on October 14, 2026 with a dedicated capital budget of $14.6 million ${hydroCite}.`
+            ? "Northwind 鹿特丹氢能冷链中心于 2026 年 10 月 14 日正式启用，专项资本预算为 1460 万美元。"
+            : "Northwind opened its Rotterdam hydrogen cold-storage hub on October 14, 2026 with a dedicated capital budget of $14.6 million."
           : zh
             ? "这两份范围文档未提及鹿特丹氢能冷链中心的资本预算或启用日期。"
             : "The scoped Documents do not state a capital budget or opening date for a Rotterdam hydrogen cold-storage hub.",

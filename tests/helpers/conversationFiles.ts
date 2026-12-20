@@ -139,7 +139,6 @@ export async function waitTurnEnded(
 export async function setupCoreWithFiles(
   act: (agent: Agent, request: RunRequest, folder: string) => Promise<RunEnd>,
   options: {
-    conversationFiles?: boolean;
     client?: OwnAiClient;
     shareAll?: boolean;
     propose?: boolean;
@@ -162,7 +161,6 @@ export async function setupCoreWithFiles(
   });
   const effectiveFolder = options.folderOverride ? options.folderOverride(folderFor) : folderFor;
   adapter.folder = effectiveFolder;
-  const enabled = options.conversationFiles !== false;
   const baseStore = createConversationFilesStore({
     folderOf: effectiveFolder,
     conversationsRoot: () => conversationsDir,
@@ -176,7 +174,7 @@ export async function setupCoreWithFiles(
     {
       ownAi: adapter,
       ...(canvasFiles && { canvasFiles }),
-      ...(enabled && { conversationFiles: true, conversationFilesStore: store }),
+      conversationFilesStore: store,
       ...(options.scanScript && {
         textRecognizer: createFakeTextRecognizer({ script: options.scanScript }),
         textRecognitionModelSource: NO_MODEL_FILES,

@@ -32,7 +32,7 @@ export interface ParsedCliArgs {
 
 function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const out: ParsedCliArgs = {
-    conversationFiles: false,
+    conversationFiles: true,
     dryRun: false,
     timeoutSec: 300,
     help: false,
@@ -161,7 +161,7 @@ function usageText(spec: ProgramSpec): string {
     "  --out-dir <path>    Directory for report.md, report.json, and raw-asks.jsonl (default: <data-dir>/report)",
     "  --asks-out <path>   JSONL file for raw ACP session/request_permission wire frames",
     "  --timeout-s <sec>   Per-request timeout in seconds (default: 300)",
-    "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
+    "  --conversation-files  No-op (Note conversations always mirror reachable Documents and Notes into library/)",
     "  --dry-run           Run end-to-end against eval/ownAiLive/dryRunFake.mjs with a temporary empty HOME",
     "  --help              Show this help",
   ].join("\n");
@@ -296,7 +296,6 @@ export async function runOwnAiLive(
         appHome,
         tapBinDir,
         tapCommand: tapShimPath,
-        ...(args.conversationFiles ? { conversationFiles: true } : {}),
       })
     : await openSourceHost({
         spec,
@@ -304,7 +303,6 @@ export async function runOwnAiLive(
         appHome,
         tapCommand: tapShimPath,
         timeoutMs,
-        ...(args.conversationFiles ? { conversationFiles: true } : {}),
       });
 
   let noteRows = [];

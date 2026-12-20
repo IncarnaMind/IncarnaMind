@@ -89,6 +89,7 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
         conversationId: first.conversationId,
       });
       expect(held.kind).toBe("sent");
+      await vi.waitFor(() => expect(env.runs).toHaveLength(1));
       await vi.advanceTimersByTimeAsync(START_MS - 1_000);
       expect(env.ends.has(first.turnId)).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);

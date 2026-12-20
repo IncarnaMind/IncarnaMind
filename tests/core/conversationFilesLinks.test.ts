@@ -675,7 +675,6 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
 
     const { core } = await startAgentsCore(checkingModel({}), {
       ownAi,
-      conversationFiles: true,
       conversationFilesStore: store,
     });
     core.on("consent.requested", (req) => {

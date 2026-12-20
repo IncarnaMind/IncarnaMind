@@ -1,4 +1,4 @@
-import type { AgentHandedFileInfo, AgentSavedFile, Effect, NoteReadBatch } from "../../api";
+import type { AgentHandedFileInfo, AgentSavedFile, Effect } from "../../api";
 import type { CheckReportUsage } from "../../ownAiUsage";
 import type { AgentCanvasListed } from "../canvases";
 import type { RulesDeliveryOutcome } from "../checkRulesPaging";
@@ -217,8 +217,6 @@ export interface Done<T> {
   rules?: RulesDeliveryOutcome<JudgingRules>;
   /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
   handed?: AgentHandedFileInfo;
-  /** Bounded Document names and total count for a multi-Document read step (#3977). */
-  readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
   readCursor?: ReadCursor;
   /** `check_mind_yourself` found no unchecked sentences left to judge. */

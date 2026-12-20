@@ -1038,56 +1038,6 @@ for (const language of ["en", "zh-CN"] as const) {
   }
 
   describe(`outside-agent Transcript Citation rechecks, ${language}`, () => {
-    // protects=a reply's Citation is checked against its Document as a change's is, and the look records no use of the connection (no last-used time, no change told) (#3677); fails_when=reading a conversation reorders the connections or tells every window they changed
-    it.each(cases)(
-      "citationsNow checks $name as a change does, admitting nothing",
-      ({ location, check, label }) => {
-        const { access, cite } = transcriptAccess(location, {
-          admit: () => {
-            throw new Error("A reply's Citation is looked at without admitting a call.");
-          },
-        });
-        const [now] = access.citationsNow([cite.slice("[cite:".length, -1)]);
-        expect(now?.report).toEqual({
-          cite,
-          check,
-          document: "Review",
-          location: label,
-          quote,
-          changed: true,
-        });
-        // Found or not-found, citationsNow keeps the Citation so a reply's chip shows its live
-        // state rather than silently dropping (#3765, #3889); found carries the live location.
-        expect(now?.citation?.quote ?? null).toBe(quote);
-        expect(now?.citation?.check ?? null).toBe(check);
-        expect(
-          now?.citation
-            ? {
-                documentId: now.citation.documentId,
-                passageId: now.citation.passageId,
-                contentHash: now.citation.contentHash,
-                pageFrom: now.citation.pageFrom,
-                pageTo: now.citation.pageTo,
-                location: now.citation.location,
-              }
-            : null,
-        ).toEqual(
-          check === "found"
-            ? {
-                documentId: "tides",
-                passageId: "review",
-                contentHash: "v2",
-                pageFrom: 1,
-                pageTo: 1,
-                location: expect.objectContaining({ kind: "time" }),
-              }
-            : expect.objectContaining({
-                documentId: "tides",
-              }),
-        );
-      },
-    );
-
     it.each(cases)("checkCitations preserves $name", async ({ location, check, label }) => {
       const { access, cite } = transcriptAccess(location);
       const result = await access.checkCitations({ text: `${quote} ${cite}` });
@@ -2853,7 +2803,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     ]);
     const run: RunGrant = {
       kind: "conversation",
-      tools: CONVERSATION_TOOLS,
+      tools: [...CONVERSATION_TOOLS, "search"],
       front: { mindId: EXAMPLE, selection: null, words: "What was the margin?", folder: null },
     };
     expect(await searched(exampleAccess([], run))).toEqual(["tides", "credit-results"]);
@@ -2869,108 +2819,8 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(await searched(walledNote)).toEqual(["tides"]);
   });
 
-  // protects=a reply in a fresh example Note persists and re-hydrates its example Document Citations without polluting grantless access, and a reply check grant lends the example Note (#3889); fails_when=example Note reply citations drop to not-found or leak into grantless access
-  it("persists and hydrates reply Citations for a fresh example Note via askedIn and lends on reply check grant (#3889)", async () => {
-    const examplePassage = passageOf("credit-results", "credit-results");
-    const exampleQuote = examplePassage.text;
-    const sharedCites = new Map<string, AgentCitation>();
-    const passageCites = createPassageCiteRegistry();
-    const overrides: Partial<AgentAccessDeps> = {
-      exampleNotes: () => [EXAMPLE],
-      exampleDocuments: (mindId) => (mindId === EXAMPLE ? ["credit-results"] : null),
-      requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-      search: async (_query, documentIds) =>
-        documentIds.map((documentId) => passageOf(documentId, documentId)),
-      passage: (id) => (id === examplePassage.passageId ? examplePassage : null),
-      liveDocuments: () => [
-        { id: "tides", name: "Tides", contentHash: "h-tides" },
-        { id: "credit-results", name: "Credit Results", contentHash: examplePassage.contentHash },
-      ],
-      citing: {
-        locate: () => null,
-        citeQuote: (passageId, quote) =>
-          passageId === examplePassage.passageId && quote === exampleQuote
-            ? {
-                passageId: examplePassage.passageId,
-                documentId: "credit-results",
-                documentName: "Credit Results",
-                contentHash: examplePassage.contentHash,
-                pageFrom: examplePassage.pageFrom,
-                pageTo: examplePassage.pageTo,
-                location: null,
-                quote,
-                check: "found",
-                checkReason: null,
-              }
-            : null,
-      },
-      recheck: ({ documentId, quote }) => ({
-        check: documentId === "credit-results" && quote === exampleQuote ? "found" : "not-found",
-        checkReason: null,
-        passageId: examplePassage.passageId,
-        contentHash: examplePassage.contentHash,
-        pageFrom: examplePassage.pageFrom,
-        pageTo: examplePassage.pageTo,
-        location: null,
-      }),
-      citations: {
-        documentsOf: () => new Set(),
-        find: (_pairingId, token) => sharedCites.get(token) ?? null,
-        near: () => [],
-        mint: (pairingId, citation) => {
-          const minted: AgentCitation = {
-            token: "ex9k2m4p",
-            pairingId,
-            passageId: citation.passageId,
-            documentId: citation.documentId,
-            documentName: citation.documentName,
-            contentHash: citation.contentHash,
-            pageFrom: citation.pageFrom,
-            pageTo: citation.pageTo,
-            location: citation.location,
-            quote: citation.quote,
-          };
-          sharedCites.set(minted.token, minted);
-          return minted;
-        },
-      },
-      passageCites,
-    };
-
-    const runGrant: RunGrant = {
-      kind: "conversation",
-      tools: CONVERSATION_TOOLS,
-      front: { mindId: EXAMPLE, selection: null, words: "What was the margin?", folder: null },
-    };
-    const runAccess = agentAccessWith(overrides, runGrant);
-    const found = await runAccess.search({ query: "gross margin", cited: true });
-    const creditPassage = found.passages.find((each) => each.documentId === "credit-results");
-    const handle = creditPassage?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-    expect(handle).not.toBe("");
-
-    // Persisting and hydrating with askedIn: EXAMPLE resolves the example Document Citation.
-    const scopedAccess = agentAccessWith(overrides, undefined, EXAMPLE);
-    const persisted = scopedAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(persisted.reply).toBe("Revenue rose. [cite:ex9k2m4p]");
-    expect(persisted.citations).toEqual([]);
-    const hydrated = scopedAccess.citationsNow(["ex9k2m4p"]);
-    expect(hydrated[0]?.citation).toMatchObject({
-      check: "found",
-      documentId: "credit-results",
-    });
-
-    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate,
-    // stripping the out-of-scope handle without storing a synthetic not-found Citation (#4065).
-    const grantlessAccess = agentAccessWith(overrides);
-    const grantlessPersisted = grantlessAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(grantlessPersisted.reply).toBe("Revenue rose.");
-    expect(grantlessPersisted.citations).toEqual([]);
-    const grantlessHydrated = grantlessAccess.citationsNow(["ex9k2m4p"]);
-    expect(grantlessHydrated[0]).toMatchObject({
-      report: { check: "unknown" },
-      citation: null,
-    });
-
+  // protects=a reply check grant lends the example Note through grant.reply.scopeMindId (#3889); fails_when=a reply check grant fails to lend the example Note and its Documents
+  it("lends a fresh example Note and its Documents on reply check grant (#3889)", async () => {
     // Reply check grant lends the example Note through grant.reply.scopeMindId.
     const checkGrant: RunGrant = {
       kind: "check",
@@ -3471,183 +3321,6 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(landed.marked).toBe(1);
     expect(landJudged).toHaveBeenCalledTimes(1);
   });
-
-  // protects=citationsNow never calls deps.recheck on an empty-quote saved Citation (such as one persisted for a changed Passage), keeping it not-found while in reach, hidden while live outside reach, and cant-check/document-removed once deleted (#4040); fails_when=a permissive recheck flips an empty-quote changed Citation to found or leaks its Document name outside reach
-  it("never rechecks an empty-quote changed-Passage saved Citation into found and enforces reach (#4040)", async () => {
-    const passageCites = createPassageCiteRegistry();
-    const tidePassage = passageOf("tides", "tides");
-    let currentPassage = tidePassage;
-    let folderDocs = ["tides"];
-    let liveDocs = [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }];
-    const recheck = vi.fn(() => ({
-      check: "found" as const,
-      checkReason: null,
-      passageId: currentPassage.passageId,
-      contentHash: currentPassage.contentHash,
-      pageFrom: currentPassage.pageFrom,
-      pageTo: currentPassage.pageTo,
-      location: null,
-    }));
-
-    const access = agentAccessWith({
-      passageCites,
-      documentsIn: () => folderDocs,
-      liveDocuments: () => liveDocs,
-      documentsNamed: (ids) =>
-        ids.flatMap((id) => {
-          const live = liveDocs.find((each) => each.id === id);
-          return live ? [{ id: live.id, name: live.name, kind: "markdown" }] : [];
-        }),
-      search: async () => [currentPassage],
-      passage: (id) => (id === currentPassage.passageId ? currentPassage : null),
-      passagesBetween: (docId) => (docId === "tides" ? [currentPassage] : []),
-      recheck,
-    });
-
-    const found = await access.search({ query: "tides", cited: true });
-    const handle = found.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-    expect(handle).not.toBe("");
-
-    // Change the Passage before persisting the reply.
-    currentPassage = {
-      ...tidePassage,
-      contentHash: "h-tides-v2",
-      text: "Completely rewritten tides passage.",
-    };
-    liveDocs = [{ id: "tides", name: "Tides", contentHash: "h-tides-v2" }];
-
-    const persisted = access.persistReplyCitations(`Spring tides rose ${handle}.`);
-    expect(persisted.citations).toHaveLength(1);
-    const saved = persisted.citations[0];
-    if (!saved) throw new Error("Expected saved citation.");
-    expect(saved.citation).toMatchObject({
-      documentId: "tides",
-      documentName: "Tides",
-      quote: "",
-      check: "not-found",
-      checkReason: null,
-    });
-    const stored = new Map([[saved.token, saved]]);
-
-    // In reach: keeps not-found and shows Document name without calling deps.recheck.
-    const inReach = access.citationsNow([saved.token], stored);
-    expect(recheck).not.toHaveBeenCalled();
-    expect(inReach[0]).toMatchObject({
-      report: { check: "not-found", document: "Tides", quote: null, changed: true },
-      citation: { documentId: "tides", documentName: "Tides", check: "not-found", quote: "" },
-    });
-
-    // Live outside reach: hidden (unknown / null citation).
-    folderDocs = [];
-    const outsideReach = access.citationsNow([saved.token], stored);
-    expect(outsideReach[0]).toMatchObject({
-      report: { check: "unknown", document: null, quote: null },
-      citation: null,
-    });
-
-    // Deleted: shows Document name as cant-check / document-removed.
-    liveDocs = [];
-    const deleted = access.citationsNow([saved.token], stored);
-    expect(deleted[0]).toMatchObject({
-      report: { check: "cant-check", document: "Tides" },
-      citation: {
-        documentId: "tides",
-        documentName: "Tides",
-        check: "cant-check",
-        checkReason: "document-removed",
-      },
-    });
-    expect(recheck).not.toHaveBeenCalled();
-  });
-
-  // protects=persistReplyCitations strips wrong-check, unknown, and out-of-scope short handles without storing synthetic not-found Citations (#4065); fails_when=a slipped or out-of-scope handle persists a synthetic not-found citation row or leaves raw handle text in the reply
-  it("strips wrong-check, unknown, and out-of-scope short handles in persistReplyCitations without storing synthetic citations", async () => {
-    const passageCites = createPassageCiteRegistry();
-    const tidePassage = passageOf("tides", "tides");
-    let folderDocs = ["tides"];
-    let notCitedIds = new Set<string>();
-    const access = agentAccessWith({
-      passageCites,
-      documentsIn: () => folderDocs,
-      liveDocuments: () => [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }],
-      documentsNamed: (ids) =>
-        ids.includes("tides") ? [{ id: "tides", name: "Tides", kind: "markdown" }] : [],
-      search: async () => [tidePassage],
-      passage: (id) => (id === tidePassage.passageId ? tidePassage : null),
-      passagesBetween: (docId) => (docId === "tides" ? [tidePassage] : []),
-      notCited: (passageId) => notCitedIds.has(passageId),
-      citing: {
-        locate: () => null,
-        citeQuote: (passageId, quote) =>
-          passageId === tidePassage.passageId
-            ? {
-                passageId: tidePassage.passageId,
-                documentId: "tides",
-                documentName: "Tides",
-                contentHash: tidePassage.contentHash,
-                pageFrom: tidePassage.pageFrom,
-                pageTo: tidePassage.pageTo,
-                location: null,
-                quote,
-                check: "found",
-                checkReason: null,
-              }
-            : null,
-      },
-      citations: {
-        documentsOf: () => new Set(),
-        find: () => null,
-        near: () => [],
-        mint: (pairingId, citation) => ({
-          token: "ok123456",
-          pairingId,
-          passageId: citation.passageId,
-          documentId: citation.documentId,
-          documentName: citation.documentName,
-          contentHash: citation.contentHash,
-          pageFrom: citation.pageFrom,
-          pageTo: citation.pageTo,
-          location: citation.location,
-          quote: citation.quote,
-        }),
-      },
-    });
-
-    const found = await access.search({ query: "tides", cited: true });
-    const match = found.passages[0]?.text.match(/\[:(\d+)\.(\d+)([a-z]{2})\]/);
-    const goodHandle = match?.[0] ?? "";
-    expect(goodHandle).not.toBe("");
-    const wrongCheck = `[:${match?.[1]}.${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}]`;
-    const unknownHandle = "[:999.1aa]";
-
-    const persisted = access.persistReplyCitations(
-      `Wrong check ${wrongCheck}. Unknown ${unknownHandle}. Bad list [:999.1aa, .2ab]. Good ${goodHandle}.`,
-    );
-    expect(persisted.reply).not.toContain(wrongCheck);
-    expect(persisted.reply).not.toContain(unknownHandle);
-    expect(persisted.reply).not.toContain("[:999.1aa");
-    expect(persisted.reply).toMatch(/Good \[cite:[a-z0-9]{8}\]\.$/);
-    expect(persisted.citations).toEqual([]);
-
-    // Mixed list keeps the valid handle and silently drops the wrong-check sibling without synthetic citations.
-    const mixedList = access.persistReplyCitations(
-      `Mixed [:1.${match?.[2]}${match?.[3]}, .${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}].`,
-    );
-    expect(mixedList.reply).toMatch(/^Mixed \[cite:[a-z0-9]{8}\]\.$/);
-    expect(mixedList.citations).toEqual([]);
-
-    // Not-cited Document handle and revoked Document handle are both stripped with zero synthetic citations.
-    notCitedIds = new Set([tidePassage.passageId]);
-    const notCitedPersisted = access.persistReplyCitations(`Working ${goodHandle}.`);
-    expect(notCitedPersisted.reply).toBe("Working.");
-    expect(notCitedPersisted.citations).toEqual([]);
-
-    notCitedIds = new Set();
-    folderDocs = [];
-    const revokedPersisted = access.persistReplyCitations(`Unshared ${goodHandle}.`);
-    expect(revokedPersisted.reply).toBe("Unshared.");
-    expect(revokedPersisted.citations).toEqual([]);
-  });
 });
 
 describe("readPassageList disclosure, live step, coverage, and phrase-scan re-entry (#3989)", () => {
@@ -3701,7 +3374,7 @@ describe("readPassageList disclosure, live step, coverage, and phrase-scan re-en
       },
       {
         kind: "conversation",
-        tools: CONVERSATION_TOOLS,
+        tools: [...CONVERSATION_TOOLS, "read_passages"],
         front: { mindId: "note", selection: null, words: "Read passages.", folder: null },
         calling: (_tool, initial) => {
           started.push({ summary: initial?.summary, documentIds: initial?.documentIds });
@@ -3734,10 +3407,6 @@ describe("readPassageList disclosure, live step, coverage, and phrase-scan re-en
       expect(JSON.stringify(clipped)).not.toContain("Walled Secret");
     }
     expect(sessionRead).toEqual(["doc-open"]);
-    // Live starting step must see BOTH Documents in passageIds, not just passageIds[0].
-    expect(started[0]?.documentIds).toEqual(["doc-open", "doc-walled"]);
-    expect(started[0]?.summary).toContain("Open Ledger");
-    expect(started[0]?.summary).toContain("Walled Secret");
     // Multi-Document fitting return records coverage for the delivered Passage.
     expect(recordedReads[0]).toEqual([{ documentId: "doc-open", totalParts: 2, positions: [0] }]);
 

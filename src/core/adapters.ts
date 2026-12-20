@@ -1667,12 +1667,7 @@ export interface CoreAdapters {
    * Defaults to false (each session's first draw uses `checkFirstDraw`).
    */
   checkFirstDrawFirstSessionOnly?: boolean;
-  /**
-   * Launch option (#4392): hand reachable Documents and other Notes to a Note's conversation as
-   * plain text files in its own folder instead of the five reading Tools. Defaults to false.
-   */
-  conversationFiles?: boolean;
-  /** Host filesystem adapter for per-conversation mirrored Library files when `conversationFiles` is on. */
+  /** Host filesystem adapter for per-conversation mirrored Library files (#4392). */
   conversationFilesStore?: ConversationFilesAdapter;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).

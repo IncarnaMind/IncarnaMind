@@ -1,14 +1,13 @@
 import { useState } from "react";
 import type { AgentToolName, NoteStep } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
-import { countUniqueReads, noteReadText } from "../../../../shared/noteRead";
+import { countUniqueReads } from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import { ChevronRightLineIcon } from "../icons";
 import { type GroupedDocumentRead, type GroupedStepRow, isFailedStep } from "./groupNoteSteps";
 import { NativeChatReasoningRow } from "./NativeChatReasoningRow";
 import { NativeChatToolOutput, NativeChatToolRun } from "./NativeChatToolRun";
-import { ReadLabel } from "./NoteReadLabel";
 import { OwnStepText } from "./OwnAsk";
 import {
   AGENT_DOING,
@@ -179,9 +178,6 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
         })
       : label;
   }
-  if (step.tool === "read_passages" && step.readBatch) {
-    return noteReadText(step.readBatch, going ? "doing" : "did", t);
-  }
   if (!going) {
     if (step.stillStarting) return t("noteColumn.analysis.stillStarting");
     if (step.pythonBusy) return t("noteColumn.analysis.busy");
@@ -319,21 +315,11 @@ export function StepLine({
   }
   const text = stepText(step, t, going || state === "running" || state === "stopped");
   const writeProblem = failed && step.kind === "call" && step.writeProblem;
-  const readBatch =
-    step.kind === "call" && !failed && step.tool === "read_passages" ? step.readBatch : undefined;
   return (
     <NativeChatToolRun
       icon={icon}
       title={text}
-      label={
-        readBatch ? (
-          <ReadLabel batch={readBatch} kind={state === "done" ? "did" : "doing"} />
-        ) : writeProblem ? (
-          <span className="note-column-step-label--problem">{text}</span>
-        ) : (
-          text
-        )
-      }
+      label={writeProblem ? <span className="note-column-step-label--problem">{text}</span> : text}
       preview={step.kind === "own" && step.action.kind === "other" ? step.action.value : undefined}
       duration={duration}
       state={state}
@@ -374,17 +360,15 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
       {expanded && (
         <ul data-testid="note-column-reads-list" className="note-column-reads-list">
           {documents.map((doc) => {
-            const label = doc.readBatch
-              ? noteReadText(doc.readBatch, "item", t)
-              : doc.summary || t("noteColumn.readDoc.any");
+            const label = doc.summary || t("noteColumn.readDoc.any");
             return (
               <li
                 key={doc.key}
                 data-testid="note-column-read-doc"
-                title={doc.readBatch || doc.summary ? label : undefined}
+                title={doc.summary ? label : undefined}
                 className="note-column-read-doc"
               >
-                {doc.readBatch ? <ReadLabel batch={doc.readBatch} kind="item" /> : label}
+                {label}
               </li>
             );
           })}
@@ -424,9 +408,8 @@ export function GroupedStepsList({
         if (row.kind === "reads") {
           const [only] = row.documents;
           if (row.documents.length === 1 && only) {
-            const label = only.readBatch
-              ? noteReadText(only.readBatch, "did", t)
-              : only.summary !== ""
+            const label =
+              only.summary !== ""
                 ? t("noteAsk.did.read_passages", { summary: only.summary })
                 : t("noteColumn.readDoc.any");
             return (
@@ -435,7 +418,7 @@ export function GroupedStepsList({
                 <NativeChatToolRun
                   icon={<StepIcon kind="read" />}
                   title={label}
-                  label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
+                  label={label}
                   duration={formatStepDuration(only.durationMs, t)}
                   state="done"
                 />

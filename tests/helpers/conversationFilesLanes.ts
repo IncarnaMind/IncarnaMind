@@ -194,7 +194,7 @@ export async function startLaneWorld(
   };
 
   const libraryOf = (request: Parameters<NonNullable<ConversationFilesHooks["onRun"]>>[0]) => {
-    const rel = request.conversationFiles ? readsLibrary(request.instructions) : null;
+    const rel = readsLibrary(request.instructions);
     const key = request.conversation?.key;
     return rel && key
       ? { key, rel, there: existsSync(join(env.conversationsDir, key, rel)) }

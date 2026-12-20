@@ -78,7 +78,6 @@ const LANGUAGES = {
     working: "Working",
     thinking: "Thinking",
     reading: /^Reading “Ferry interview \d – [a-z ]+”$/,
-    quoting: /^Checking quotes from “Ferry interview \d – [a-z ]+”$/,
     writing: "Writing the change",
     written: "The 07:40 crossing leaves late most weeks",
     reply: "I wrote why the early crossing runs late into the note, with its source.",
@@ -101,7 +100,6 @@ const LANGUAGES = {
     working: "处理中",
     thinking: "思考中",
     reading: /^正在读“渡轮访谈 \d – \S+”$/,
-    quoting: /^正在核对“渡轮访谈 \d – \S+”中的引文$/,
     writing: "正在写修改",
     written: "07:40 的渡轮大多数周都晚开",
     reply: "已把早班渡轮晚点的原因写进笔记，并注明了出处。",
@@ -177,10 +175,6 @@ for (const [language, words] of Object.entries(LANGUAGES) as [
       await stepTo(2);
       await expect(line).toHaveText(words.reading);
       await shot(window, `line-long-read-${language}`);
-
-      // Its call ended, the line says it thinks, then the Document whose quote it writes.
-      await stepTo(3);
-      await expect(line).toHaveText(words.quoting);
 
       // The paragraph it writes, by its first words.
       await stepTo(4);

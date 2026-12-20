@@ -436,7 +436,7 @@ async function reportBatch(
 describe("Note conversation shared check hand-overs (#4057)", () => {
   beforeAll(buildAgentShim);
 
-  describe.each([false, true])("conversation files %s", (convFiles) => {
+  describe.each([true])("conversation files %s", (convFiles) => {
     beforeEach(() => {
       activeConvFiles = convFiles;
     });
@@ -3853,7 +3853,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 describe("Whole-Note Check from the conversation (#4036)", () => {
   beforeAll(buildAgentShim);
 
-  describe.each([false, true])("conversation files %s", (convFiles) => {
+  describe.each([true])("conversation files %s", (convFiles) => {
     beforeEach(() => {
       activeConvFiles = convFiles;
     });

@@ -342,7 +342,6 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
       agents: await agentsAdapter(dataDir),
       createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
       ownAi,
-      conversationFiles: true,
       conversationFilesStore: store,
     });
     core.on("consent.requested", (req) => {

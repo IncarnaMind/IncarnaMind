@@ -310,17 +310,9 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
       }
     };
 
-    const off = await runSide(false);
     const on = await runSide(true);
 
-    // Switch OFF: read_passages has both confirmed lines with [time speaker], prompt has partial.
-    expect(off?.readPassagesText).toContain("[0:00 Them] We start with the rollout schedule.");
-    expect(off?.readPassagesText).toContain(
-      "[0:02 Them] Our updated price is sixty-two dollars per seat.",
-    );
-    expect(off?.prompt).toContain("And we can waive");
-
-    // Switch ON: laid-out file has BOTH confirmed lines with [time speaker], excludes unconfirmed partial,
+    // Laid-out file has BOTH confirmed lines with [time speaker], excludes unconfirmed partial,
     // sits under Meetings/ (never Unfiled), and INDEX.txt notes still recording + up to time.
     expect(on?.files).toEqual(["Meetings/Transcript · Pricing call.txt"]);
     const text = on?.contents["Meetings/Transcript · Pricing call.txt"] ?? "";

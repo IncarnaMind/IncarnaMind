@@ -72,7 +72,7 @@ describe("long Note conversation replies survive end-to-end and across reload", 
     await buildAgentShim();
   }, 60_000);
 
-  it.each([false, true])(
+  it.each([true])(
     "preserves a 12,000+ character English reply and a 12,000+ character Chinese reply through reload (conversation files %s)",
     async (files) => {
       let nextKind: "en" | "zh" = "en";

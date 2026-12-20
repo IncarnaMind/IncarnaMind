@@ -155,7 +155,7 @@ test("shows true Document reading coverage under the reply, persists across rest
     await expect(reading0).toBeVisible();
     await expect(reading0).toHaveAttribute("data-incomplete", "");
     await expect(reading0.getByTestId("note-column-reading-toggle")).toHaveText(
-      "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
+      "Read 2 of 6 Documents · 4 not read",
     );
 
     // Turn 2: read all 6 Documents in full.
@@ -189,7 +189,7 @@ test("shows true Document reading coverage under the reply, persists across rest
     const reloadedReadings = reloadedColumn.getByTestId("note-column-reading");
     await expect(reloadedReadings).toHaveCount(2, { timeout: 15_000 });
     await expect(reloadedReadings.first().getByTestId("note-column-reading-toggle")).toHaveText(
-      "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
+      "Read 2 of 6 Documents · 4 not read",
     );
     await expect(reloadedReadings.nth(1).getByTestId("note-column-reading-toggle")).toHaveText(
       "Read all 6 Documents",

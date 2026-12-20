@@ -491,7 +491,7 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   await pointAndClick(window, editor);
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -505,18 +505,15 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
       },
     ],
   });
-  await askNoteOwnAi(window, "When do spring tides happen? Answer as a table.", {
-    openReply: true,
-  });
-  const answer = window.getByTestId("note-column-reply").last();
+  await askNoteOwnAi(window, "When do spring tides happen? Answer as a table.");
 
   // The heading row, two rows, the "<br>" a line break, and the second column aligned right.
-  const table = answer.locator("table");
+  const table = editor.locator("table");
   await expect(table.locator("th")).toHaveText(["Claim", "Where"]);
   await expect(table.locator("tr")).toHaveCount(3);
   await expect(table.locator("tr").nth(2).locator("td").first().locator("br")).toHaveCount(1);
   await expect(table.locator("td").nth(1)).toHaveCSS("text-align", "right");
-  await expect(answer).not.toContainText("|");
+  await expect(editor).not.toContainText("|");
 
   // The marker in the cell is a Citation whose quote was found, with its check in its badge.
   const citation = table.locator("td").first().getByTestId("citation");
@@ -527,15 +524,6 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
   );
   await expect(citation.locator(".citation-marker-icon")).toBeVisible();
   await screenshot(window, "table-answer-en");
-
-  // Added to the note, it is a table there, its Citation found in the same cell.
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
-  const added = editor.locator("table");
-  await expect(added.locator("th")).toHaveText(["Claim", "Where"]);
-  await expect(added.locator("td").first().getByTestId("citation")).toHaveAttribute(
-    "data-check",
-    "found",
-  );
   await first.app.close();
 
   const second = await launchApp(dataDir);

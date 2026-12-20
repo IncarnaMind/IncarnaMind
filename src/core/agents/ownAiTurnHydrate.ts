@@ -3,7 +3,6 @@ import type { Logger } from "../adapters";
 import type {
   AgentClientId,
   NoteAction,
-  NoteCitation,
   NoteQuestion,
   NoteTurn,
   NoteTurnChange,
@@ -11,7 +10,6 @@ import type {
   NoteTurnProblem,
 } from "../api";
 import type { Database } from "../storage";
-import { extractCitationTokens } from "./inlineCitations";
 import * as noteAskPayload from "./noteAskPayload";
 import * as noteAskPurpose from "./noteAskPurpose";
 import { hydrateNoteChangeCard, refreshReadingNames } from "./ownAiTurnHydrateParts";
@@ -52,14 +50,7 @@ export interface HydrateTurnsDeps {
   db: Database;
   log: Logger;
   maxWords: number;
-  filesPath: boolean;
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
-  citationsOf(
-    pairingId: string,
-    tokens: readonly string[],
-    stored?: ReadonlyMap<string, NoteCitation>,
-    mindId?: string,
-  ): NoteCitation[];
   mindBlocks?<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   liveDocuments?(
     pairingId: string,
@@ -70,7 +61,6 @@ export interface HydrateTurnsDeps {
   agentName(pairingId: string): string;
   heldTurnIds(conversationId: string): readonly string[];
   activeQuestions(conversationId: string, turnId: string): NoteQuestion[];
-  parseReplyCitations(raw: string): NoteCitation[];
   parseProblemDetail(raw: string | null): {
     agent?: string;
     client?: AgentClientId;
@@ -111,40 +101,6 @@ export function hydrateTurnRows(
       ...(each.server !== null && { server: each.server }),
     };
     closed.set(each.turn_id, [...(closed.get(each.turn_id) ?? []), action]);
-  }
-  const foundByScope = new Map<string, Map<string, NoteCitation>>();
-  const scopeKey = (pairingId: string, mindId: string) => `${pairingId}\0${mindId}`;
-  const groups = new Map<string, { pairingId: string; mindId: string; rows: TurnRow[] }>();
-  for (const row of rows) {
-    const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
-    const key = scopeKey(pairingId, row.mind_id);
-    let group = groups.get(key);
-    if (!group) {
-      group = { pairingId, mindId: row.mind_id, rows: [] };
-      groups.set(key, group);
-    }
-    group.rows.push(row);
-  }
-  for (const [key, group] of groups) {
-    const stored = new Map<string, NoteCitation>();
-    for (const row of group.rows) {
-      for (const each of deps.parseReplyCitations(row.reply_citations))
-        stored.set(each.token, each);
-    }
-    const tokens = [...new Set(group.rows.flatMap((row) => extractCitationTokens(row.reply)))];
-    foundByScope.set(
-      key,
-      new Map(
-        deps
-          .citationsOf(
-            group.pairingId,
-            tokens,
-            stored.size > 0 ? stored : undefined,
-            group.mindId || undefined,
-          )
-          .map((cited) => [cited.token, cited]),
-      ),
-    );
   }
   const holding = new Set<string>();
   for (const row of rows) {
@@ -219,7 +175,6 @@ export function hydrateTurnRows(
     hydrateNoteChangeCard(card, statusOf, deps.mindBlocks);
   return rows.map((row) => {
     const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
-    const found = foundByScope.get(scopeKey(pairingId, row.mind_id));
     const note = statusOf(row.mind_id, row.mind_title);
     const steps = parseTurnSteps(row.steps);
     const reading = refreshReadingNames(
@@ -269,10 +224,7 @@ export function hydrateTurnRows(
       outcome: row.outcome === "waiting" && holding.has(row.id) ? "held" : row.outcome,
       problem: (row.problem as NoteTurnProblem | null) ?? null,
       at: row.created_at,
-      citations: extractCitationTokens(row.reply).flatMap((token) => {
-        const cited = found?.get(token);
-        return cited ? [cited] : [];
-      }),
+      citations: [],
       checkDoc: deps.toCheckDoc(row.check_doc),
       questions: row.outcome === "working" ? deps.activeQuestions(row.conversation_id, row.id) : [],
       closed: closed.get(row.id) ?? [],
@@ -281,7 +233,6 @@ export function hydrateTurnRows(
       ...(steps.length > 0 && { steps }),
       ...(row.worked_ms !== null && { workedMs: row.worked_ms }),
       ...(reading !== null && { reading }),
-      ...(deps.filesPath && { filesPath: true as const }),
       ...(noteChanges && { noteChanges }),
       ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
       ...(pairingId && { pairingId }),

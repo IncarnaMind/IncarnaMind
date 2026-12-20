@@ -1,5 +1,4 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
   coreOf,
@@ -15,6 +14,7 @@ import {
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   writeOwnAiScenario,
@@ -58,29 +58,6 @@ async function waitExampleReady(window: Page): Promise<void> {
   }
 }
 
-async function docIdMatching(window: Page, pattern: string): Promise<string> {
-  const id = await window.evaluate(async (needle) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const docs = await core.listDocuments();
-    return docs.find((each) => each.name.includes(needle))?.id ?? "";
-  }, pattern);
-  expect(id, `Expected document matching "${pattern}"`).not.toBe("");
-  return id;
-}
-
-async function openConversationColumn(window: Page): Promise<Locator> {
-  const reply = window.getByTestId("note-column-reply");
-  if ((await reply.count()) === 0) {
-    const opener = window
-      .getByTestId("note-ask-pill-open")
-      .or(window.getByTestId("note-ask-handle-toggle"))
-      .first();
-    await opener.click();
-  }
-  await expect(reply.last()).toBeVisible({ timeout: 15_000 });
-  return reply.last();
-}
-
 async function expectCitedPage(
   window: Page,
   container: Locator,
@@ -119,42 +96,36 @@ test("an English Conversation's Citations open their original pages after the in
   await connectOwnAiStandIn(first.window);
   await waitExampleReady(first.window);
 
-  const q3Id = await docIdMatching(first.window, "Q3 2026 results");
-  const sfaId = await docIdMatching(first.window, "Senior facilities agreement");
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
+    via: "files",
     entries: [
       {
-        docId: q3Id,
-        quoteMatch: "3.1 times",
-        citeQuote: EN_Q3_QUOTE,
-        text: "Net debt to EBITDA was 3.1 times {{H}}.",
+        text: "Net debt to EBITDA was 3.1 times at quarter end.",
       },
       {
-        docId: sfaId,
-        quoteMatch: "3.5:1",
-        citeQuote: EN_SFA_QUOTE,
-        text: "Leverage shall not exceed 3.5:1 {{H}}.",
+        text: "Leverage shall not exceed 3.5:1 under the senior facilities agreement.",
       },
     ],
   });
-  await askNoteOwnAi(first.window, ENGLISH_QUESTION, { openReply: true });
-  const reply = first.window.getByTestId("note-column-reply").last();
-  await expect(reply.getByTestId("citation-chip")).toHaveCount(2);
+  await askNoteOwnAi(first.window, ENGLISH_QUESTION);
+  await checkAndCiteInNote(first.window);
+  const editor = frontMind(first.window).getByTestId("mind-editor");
+  await expect(editor.getByTestId("citation-chip")).toHaveCount(4);
 
   await setLanguage(first.window, "zh-CN");
   await expectCitedPage(
     first.window,
-    await openConversationColumn(first.window),
-    0,
+    frontMind(first.window).getByTestId("mind-editor"),
+    2,
     "Northwind Retail · Q3 2026 results",
     EN_Q3_QUOTE,
   );
   await expectCitedPage(
     first.window,
-    await openConversationColumn(first.window),
-    1,
+    frontMind(first.window).getByTestId("mind-editor"),
+    3,
     "Northwind Retail · Senior facilities agreement (excerpt)",
     EN_SFA_QUOTE,
   );
@@ -168,19 +139,19 @@ test("an English Conversation's Citations open their original pages after the in
   });
   await setWindowSize(again.app, again.window, 1440, 900);
   await assertNoBuiltInChatModel(again.window);
-  const reopened = await openConversationColumn(again.window);
-  await expect(reopened.getByTestId("citation-chip")).toHaveCount(2);
+  const reopened = frontMind(again.window).getByTestId("mind-editor");
+  await expect(reopened.getByTestId("citation-chip")).toHaveCount(4);
   await expectCitedPage(
     again.window,
     reopened,
-    0,
+    2,
     "Northwind Retail · Q3 2026 results",
     EN_Q3_QUOTE,
   );
   await expectCitedPage(
     again.window,
-    await openConversationColumn(again.window),
-    1,
+    reopened,
+    3,
     "Northwind Retail · Senior facilities agreement (excerpt)",
     EN_SFA_QUOTE,
   );
@@ -202,42 +173,36 @@ test("a Chinese Conversation's Citations open their original pages after the int
   await connectOwnAiStandIn(first.window);
   await waitExampleReady(first.window);
 
-  const sfaId = await docIdMatching(first.window, "优先级贷款协议");
-  const q3Id = await docIdMatching(first.window, "第三季度业绩");
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
+    via: "files",
     entries: [
       {
-        docId: sfaId,
-        quoteMatch: "合并经营利润",
-        citeQuote: ZH_SFA_QUOTE,
-        text: "协议界定了 EBITDA 定义 {{H}}。",
+        text: "优先级贷款协议中合并经营利润界定了 EBITDA 定义。",
       },
       {
-        docId: q3Id,
-        quoteMatch: "9,600 万英镑",
-        citeQuote: ZH_Q3_QUOTE,
-        text: "基础 EBITDA 为 9,600 万英镑 {{H}}。",
+        text: "第三季度业绩中基础 EBITDA 为 9,600 万英镑。",
       },
     ],
   });
-  await askNoteOwnAi(first.window, CHINESE_QUESTION, { openReply: true });
-  const reply = first.window.getByTestId("note-column-reply").last();
-  await expect(reply.getByTestId("citation-chip")).toHaveCount(2);
+  await askNoteOwnAi(first.window, CHINESE_QUESTION);
+  await checkAndCiteInNote(first.window, "核对这篇笔记。");
+  const editor = frontMind(first.window).getByTestId("mind-editor");
+  await expect(editor.getByTestId("citation-chip")).toHaveCount(4);
 
   await setLanguage(first.window, "en");
   await expectCitedPage(
     first.window,
-    await openConversationColumn(first.window),
-    0,
+    frontMind(first.window).getByTestId("mind-editor"),
+    2,
     "Northwind Retail · 优先级贷款协议（节选）",
     ZH_SFA_QUOTE,
   );
   await expectCitedPage(
     first.window,
-    await openConversationColumn(first.window),
-    1,
+    frontMind(first.window).getByTestId("mind-editor"),
+    3,
     "Northwind Retail · 2026 年第三季度业绩",
     ZH_Q3_QUOTE,
   );
@@ -251,19 +216,19 @@ test("a Chinese Conversation's Citations open their original pages after the int
   });
   await setWindowSize(again.app, again.window, 1440, 900);
   await assertNoBuiltInChatModel(again.window);
-  const reopened = await openConversationColumn(again.window);
-  await expect(reopened.getByTestId("citation-chip")).toHaveCount(2);
+  const reopened = frontMind(again.window).getByTestId("mind-editor");
+  await expect(reopened.getByTestId("citation-chip")).toHaveCount(4);
   await expectCitedPage(
     again.window,
     reopened,
-    0,
+    2,
     "Northwind Retail · 优先级贷款协议（节选）",
     ZH_SFA_QUOTE,
   );
   await expectCitedPage(
     again.window,
-    await openConversationColumn(again.window),
-    1,
+    reopened,
+    3,
     "Northwind Retail · 2026 年第三季度业绩",
     ZH_Q3_QUOTE,
   );
@@ -283,29 +248,22 @@ test("a Citation written into a Note about the example opens its original page a
   await connectOwnAiStandIn(window);
   await waitExampleReady(window);
 
-  const q3Id = await docIdMatching(window, "Q3 2026 results");
-  const sfaId = await docIdMatching(window, "Senior facilities agreement");
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
+    via: "files",
     entries: [
       {
-        docId: q3Id,
-        quoteMatch: "3.1 times",
-        citeQuote: EN_Q3_QUOTE,
-        text: "Net debt to EBITDA was 3.1 times {{H}}.",
+        text: "Net debt to EBITDA was 3.1 times at quarter end.",
       },
       {
-        docId: sfaId,
-        quoteMatch: "3.5:1",
-        citeQuote: EN_SFA_QUOTE,
-        text: "Leverage shall not exceed 3.5:1 {{H}}.",
+        text: "Leverage shall not exceed 3.5:1 under the senior facilities agreement.",
       },
     ],
   });
 
-  await askNoteOwnAi(window, ENGLISH_QUESTION, { openReply: true });
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await askNoteOwnAi(window, ENGLISH_QUESTION);
+  await checkAndCiteInNote(window);
   const copy = frontMind(window).getByTestId("mind-editor");
   await expect(copy.getByTestId("citation-chip")).toHaveCount(4);
   await expect(copy.getByTestId("citation-chip").nth(2)).toHaveAttribute("data-check", "found");

@@ -53,7 +53,7 @@ import {
 } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
-import { type ModelCall } from "../helpers/models";
+import type { ModelCall } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { expectOnlyGiven } from "../helpers/plantedWordFile";
 import { reviewedContract } from "../helpers/reviewedContracts";

@@ -13,13 +13,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import type {
-  CitationAttributes,
-  CitationCheck,
-  CitationRecheck,
-  SignOffNow,
-  StyledRun,
-} from "../../../core/api";
+import type { CitationAttributes, CitationRecheck, SignOffNow, StyledRun } from "../../../core/api";
 import {
   badgeMessage,
   type CitationState,
@@ -114,7 +108,6 @@ import {
   JudgedAnswerContext,
   MindIdContext,
   RegenerateAnswerContext,
-  ReplyCitationOpensContext,
   SignOffsContext,
   useCitedOrigin,
 } from "./mindContext";
@@ -206,7 +199,6 @@ export function CitationView({
   const mindId = useContext(MindIdContext);
   const regenerateHere = useContext(RegenerateAnswerContext);
   const judgedAnswer = useContext(JudgedAnswerContext);
-  const replyOpens = useContext(ReplyCitationOpensContext);
   const attributes = node.attrs as CitationAttributes;
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -357,34 +349,6 @@ export function CitationView({
     };
   }, [hold, dropPointer, pointer, clearPeek]);
 
-  /** Whether the reply it is in opened it, at `quote` over these Units. */
-  const openedByReply = (
-    documentId: string,
-    quote: string | null,
-    pages: { pageFrom: number | null; pageTo: number | null },
-    check: CitationCheck,
-  ): boolean => {
-    if (!replyOpens) return false;
-    const units = {
-      ...(pages.pageFrom !== null && { pageFrom: pages.pageFrom }),
-      ...(pages.pageTo !== null && { pageTo: pages.pageTo }),
-    };
-    // With the Citation's own place, so the sheet says so when that place is gone.
-    return replyOpens({
-      documentId,
-      ...(quote !== null && { quote }),
-      ...units,
-      citation: {
-        check,
-        origin,
-        ...(attributes.contentHash !== null && { contentHash: attributes.contentHash }),
-        ...(attributes.location && { location: attributes.location }),
-        ...units,
-      },
-      request: 0,
-    });
-  };
-
   const opening = (at: CitationLook | null = null) =>
     citationOpening(
       editor.state,
@@ -404,7 +368,6 @@ export function CitationView({
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: state.check } });
     const { check } = opening();
-    if (openedByReply(documentId, attributes.quote, attributes, check)) return;
     // The version it was made from, at its own place (#2159); the bar's action opens the current one.
     openCitedPlace(
       { ...attributes, documentId },
@@ -429,7 +392,6 @@ export function CitationView({
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
     const { quote, pages, quotes, check } = opening(at);
-    if (openedByReply(documentId, quote, pages, check)) return;
     openCitedPlace(
       { ...attributes, documentId, quote, ...pages },
       {
@@ -490,17 +452,7 @@ export function CitationView({
 
   const onClick = () => {
     setPinned(true);
-    if (groupsMerged()) {
-      // The sheet a reply opens a meeting's Transcript in lies over the Note, which needs no group
-      // beside it (#3762).
-      const documentId = state.documentId ?? attributes.documentId;
-      const opens =
-        many || showsQuote || state.reason === "document-removed" || state.check !== "not-found";
-      const { quote, pages, check } = opening();
-      if (documentId && !onScreen && opens && openedByReply(documentId, quote, pages, check))
-        recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
-      return;
-    }
+    if (groupsMerged()) return;
     if (many) openGroup(false);
     else if (showsQuote) openCited(true);
     // A deleted Document: the viewer shows the stored quote with "Document removed".

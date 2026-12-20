@@ -449,78 +449,6 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     });
   }
 
-  // protects=with the conversation-files switch off, no default scope chip shows, saved outside scopes are not clamped, × on meeting/example Notes preserves null, and live agents.changed toggles the guard (#4392); fails_when=any files-path guard in useNoteScopeControl or useConversationFilesEnabled is removed
-  it("keeps the Note box unchanged (no default chip) when the conversation-files switch is off", async () => {
-    await setConversationFiles(false);
-    seedStore({ language: "en", withWall: true });
-    const exampleDoc = makeDoc("doc-example", "ExampleGuide.txt", {
-      linkedFolderId: "linked-examples",
-    });
-    useAppStore.setState((prev) => ({
-      documents: [...prev.documents, exampleDoc],
-      minds: [...prev.minds, makeMind("mind-example", "Example Note", null)],
-      examples: {
-        group: "credit",
-        available: true,
-        mindId: "mind-example",
-        linkedFolderId: "linked-examples",
-        answerId: null,
-        more: [],
-      },
-    }));
-
-    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
-    const removeBtn = () =>
-      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
-
-    // Default Folder Note shows no chip when switch is off
-    await mountBox("mind-a", new Y.Doc(), "folder-a");
-    expect(chip()).toBeNull();
-
-    // Top-level Note shows no chip when switch is off
-    await mountBox("mind-top", new Y.Doc(), null);
-    expect(chip()).toBeNull();
-
-    // Walled Folder Note shows no chip when switch is off
-    await mountBox("mind-wall", new Y.Doc(), "folder-wall");
-    expect(chip()).toBeNull();
-
-    // Unfiled meeting Note and lent example Note show no chip when switch is off
-    await mountBox("mind-meeting", new Y.Doc(), null);
-    expect(chip()).toBeNull();
-    await mountBox("mind-example", new Y.Doc(), null);
-    expect(chip()).toBeNull();
-
-    // Walled Note with saved outside Folder shows saved scope (unclamped) when switch is off
-    const docWallOutside = new Y.Doc();
-    setMindScope(docWallOutside, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
-    await mountBox("mind-wall", docWallOutside, "folder-wall");
-    expect(chip()?.textContent).toBe("Project B");
-
-    // Clicking × on a lent example Note with saved scope saves null (not NO_SCOPE) when switch is off
-    const docExampleSaved = new Y.Doc();
-    setMindScope(docExampleSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
-    await mountBox("mind-example", docExampleSaved, null);
-    await act(async () => {
-      removeBtn()?.click();
-    });
-    expect(mindScopeOf(docExampleSaved)).toBeNull();
-
-    // Saved scope still shows its chip when switch is off (existing main behaviour)
-    const docSaved = new Y.Doc();
-    setMindScope(docSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
-    await mountBox("mind-saved", docSaved, "folder-a");
-    expect(chip()?.textContent).toBe("Project B");
-
-    // Live agents.changed toggles the scope chip on and back off while mounted
-    await mountBox("mind-a", new Y.Doc(), "folder-a");
-    expect(chip()).toBeNull();
-    await setConversationFiles(true);
-    expect(chip()?.textContent).toBe("Project A");
-    await setConversationFiles(false);
-    expect(chip()).toBeNull();
-  });
-
   // protects=saved scopes crossing a work wall clamp in both directions without rewriting Y.Doc, and a walled child Folder's Documents do not count as held by its unwalled parent (#4392); fails_when=walled Folder name leaks outside the wall, outside scope shows behind a wall, or Y.Doc is mutated on render
   it("clamps saved scopes across walls without rewriting saved scope and excludes nested walls from parent counts", async () => {
     await setConversationFiles(true);
@@ -614,41 +542,14 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
   });
 
-  // protects=with switch off, clicking × preserves main's exact saved values across all states; with switch on, clicking × saves values where box, library/, and claimScope agree (#4392); fails_when=switch-off mutates saved scope differently from main or walled sub-Folder saves null instead of NO_SCOPE
-  it("pins exact saved values on × click with switch off (exact main) and switch on (agreeing with claimScope)", async () => {
+  // protects=clicking × saves values where box, library/, and claimScope agree (#4392); fails_when=walled sub-Folder saves null instead of NO_SCOPE
+  it("pins exact saved values on × click (agreeing with claimScope)", async () => {
     const removeBtn = () =>
       host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
     const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
 
-    // Switch OFF: exact main behaviour (chosenScope(NO_SCOPE, folder)) for every state.
-    await setConversationFiles(false);
     seedStore({ language: "en", withWall: true });
-
-    const offMeetingDoc = new Y.Doc();
-    setMindScope(offMeetingDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
-    await mountBox("mind-meeting", offMeetingDoc, null);
-    await act(async () => {
-      removeBtn()?.click();
-    });
-    expect(mindScopeOf(offMeetingDoc)).toBeNull();
-
-    const offWalledDoc = new Y.Doc();
-    setMindScope(offWalledDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
-    await mountBox("mind-wall", offWalledDoc, "folder-wall");
-    await act(async () => {
-      removeBtn()?.click();
-    });
-    expect(mindScopeOf(offWalledDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
-
-    const offFolderDoc = new Y.Doc();
-    setMindScope(offFolderDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
-    await mountBox("mind-a", offFolderDoc, "folder-a");
-    await act(async () => {
-      removeBtn()?.click();
-    });
-    expect(mindScopeOf(offFolderDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
-
-    // Switch ON: walled sub-Folder Note with saved sub-Folder scope saves NO_SCOPE so box, library/, and claimScope all resolve to Client Wall.
+    // Walled sub-Folder Note with saved sub-Folder scope saves NO_SCOPE so box, library/, and claimScope all resolve to Client Wall.
     await setConversationFiles(true);
     const onWalledSubDoc = new Y.Doc();
     setMindScope(onWalledSubDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });

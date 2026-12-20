@@ -1,14 +1,11 @@
-import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { NoteCitation } from "../../../../core/api";
 import type { NoteFooting } from "../../../../shared/claimChecks";
 import { createIncrementalReplyParser } from "../../../../shared/incrementalReplyBlocks";
-import { CitationView } from "../../editor/CitationView";
 import { ClaimMark } from "../../editor/ClaimCheckCard";
 import { checklistLabel } from "../../editor/checklistLabel";
-import { CitationGlue, withCitationGlue } from "../../editor/citationGlue";
-import { CitationNumbers } from "../../editor/citationNumbers";
 import {
   ClaimChecks,
   everyResultShown,
@@ -21,42 +18,30 @@ import {
   setClaimRooms,
   shownClaims,
 } from "../../editor/claimChecks";
-import { CopyCitations } from "../../editor/copyCitations";
 import { endOfSentence, INLINE_GAP } from "../../editor/MarginChecks";
 import { MARK_HEIGHT } from "../../editor/marginMarks";
-import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../editor/mindContext";
+import { InReplyContext, MindIdContext } from "../../editor/mindContext";
 import { noteExtensions } from "../../editor/noteSchema";
 import { useEveryCheckResult } from "../../editor/useEveryCheckResult";
 import { itemKey } from "../../itemCheck";
 import { parseReplyContent } from "../../replyDoc";
 import { useAppStore } from "../../store";
 import { useKeptInsideOf } from "../../turnWall";
-import { showCitedInTranscript } from "../meetings/MeetingFoot";
 import { blocksToProseMirrorDoc, patchReplyDoc } from "./patchReplyDoc";
 
-/** A Citation redraws when it changes, and when its number does, as in a Note. */
-const citationView = ReactNodeViewRenderer(CitationView, {
-  as: "span",
-  update: ({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) => {
-    if (newNode.type !== oldNode.type) return false;
-    if (newNode !== oldNode || oldDecorations !== newDecorations) updateProps();
-    return true;
-  },
-});
+const NO_CITATIONS: readonly NoteCitation[] = [];
 
 const initialDocOf = (
   text: string,
-  citations: readonly NoteCitation[],
   checkDoc: Uint8Array | null,
   streaming: boolean,
   parser: ReturnType<typeof createIncrementalReplyParser>,
 ) => ({
   type: "doc",
-  content: withCitationGlue(
+  content:
     checkDoc && checkDoc.byteLength > 0
-      ? parseReplyContent(text, citations, checkDoc, { streaming }).blocks
-      : parser.update(text, citations, streaming),
-  ),
+      ? parseReplyContent(text, NO_CITATIONS, checkDoc, { streaming }).blocks
+      : parser.update(text, NO_CITATIONS, streaming),
 });
 
 const NO_FOOTING: NoteFooting = new Map();
@@ -98,20 +83,18 @@ const checkDocKey = (checkDoc: Uint8Array | null | undefined): string => {
 };
 
 /**
- * A reply of the User's own AI as it wrote it, drawn by a Note's own schema and node views, read
- * only: its paragraphs, lists and bold, each Citation as the Note's own chip, and once checked,
- * the Note's own inline ClaimMarks and ClaimCheckCards (#3677, #3765, #3889).
+ * A reply of the User's own AI as it wrote it, drawn by a Note's own schema, read only: its
+ * paragraphs, lists and bold, and once checked, the Note's own inline ClaimMarks and
+ * ClaimCheckCards (#3677, #3765, #3889, #4392).
  */
 export function Reply({
   text,
-  citations,
   mindId,
   turnId,
   checkDoc = null,
   streaming = false,
 }: {
   text: string;
-  citations: readonly NoteCitation[];
   mindId?: string;
   turnId?: string;
   checkDoc?: Uint8Array | null;
@@ -121,22 +104,19 @@ export function Reply({
   if (parserRef.current === null) parserRef.current = createIncrementalReplyParser();
   const initialDocRef = useRef<ReturnType<typeof initialDocOf> | null>(null);
   if (initialDocRef.current === null) {
-    initialDocRef.current = initialDocOf(text, citations, checkDoc, streaming, parserRef.current);
+    initialDocRef.current = initialDocOf(text, checkDoc, streaming, parserRef.current);
   }
   const appliedRef = useRef<{
     text: string;
-    citations: readonly NoteCitation[];
     checkKey: string;
     streaming: boolean;
   }>({
     text,
-    citations,
     checkKey: checkDocKey(checkDoc),
     streaming,
   });
   const pendingRef = useRef<{
     text: string;
-    citations: readonly NoteCitation[];
     checkDoc: Uint8Array | null;
     checkKey: string;
     streaming: boolean;
@@ -169,13 +149,7 @@ export function Reply({
       shouldRerenderOnTransaction: false,
       content: initialDocRef.current,
       editorProps: PROPS,
-      extensions: [
-        ...noteExtensions({ citationView, checklistLabel, uniqueIds: false }),
-        CitationGlue,
-        CitationNumbers,
-        ClaimChecks,
-        CopyCitations,
-      ],
+      extensions: [...noteExtensions({ checklistLabel, uniqueIds: false }), ClaimChecks],
     },
     [],
   );
@@ -187,7 +161,6 @@ export function Reply({
     const nextCheckKey = checkDocKey(checkDoc);
     const apply = (next: {
       text: string;
-      citations: readonly NoteCitation[];
       checkDoc: Uint8Array | null;
       checkKey: string;
       streaming: boolean;
@@ -196,7 +169,6 @@ export function Reply({
       const last = appliedRef.current;
       if (
         last.text === next.text &&
-        last.citations === next.citations &&
         last.checkKey === next.checkKey &&
         last.streaming === next.streaming
       ) {
@@ -204,21 +176,20 @@ export function Reply({
       }
       appliedRef.current = {
         text: next.text,
-        citations: next.citations,
         checkKey: next.checkKey,
         streaming: next.streaming,
       };
       const blocks =
         next.checkDoc && next.checkDoc.byteLength > 0
-          ? parseReplyContent(next.text, next.citations, next.checkDoc, {
+          ? parseReplyContent(next.text, NO_CITATIONS, next.checkDoc, {
               streaming: next.streaming,
             }).blocks
-          : (parserRef.current?.update(next.text, next.citations, next.streaming) ?? []);
+          : (parserRef.current?.update(next.text, NO_CITATIONS, next.streaming) ?? []);
       const nextDoc = blocksToProseMirrorDoc(blocks, editor.schema);
       patchReplyDoc(editor, nextDoc, { noClaims: next.checkKey === "" });
     };
 
-    const next = { text, citations, checkDoc, checkKey: nextCheckKey, streaming };
+    const next = { text, checkDoc, checkKey: nextCheckKey, streaming };
     if (!streaming || nextCheckKey !== "") {
       if (frameIdRef.current !== 0) {
         cancelAnimationFrame(frameIdRef.current);
@@ -243,7 +214,7 @@ export function Reply({
     } else {
       pendingRef.current = next;
     }
-  }, [editor, text, citations, checkDoc, streaming]);
+  }, [editor, text, checkDoc, streaming]);
 
   useEffect(
     () => () => {
@@ -345,27 +316,25 @@ export function Reply({
 
   const content = (
     <InReplyContext.Provider value={true}>
-      <ReplyCitationOpensContext.Provider value={showCitedInTranscript}>
-        <div ref={frameRef} className="note-ask-reply-frame">
-          <EditorContent editor={editor} />
-          {replyYDoc &&
-            mindId &&
-            marks.map((mark) => (
-              <ClaimMark
-                key={mark.key}
-                claim={mark.claim}
-                editor={editor}
-                mindId={mindId}
-                doc={replyYDoc}
-                inline
-                shown={mark.shown}
-                reveal={false}
-                onRevealed={() => undefined}
-                style={{ top: mark.top, left: mark.left }}
-              />
-            ))}
-        </div>
-      </ReplyCitationOpensContext.Provider>
+      <div ref={frameRef} className="note-ask-reply-frame">
+        <EditorContent editor={editor} />
+        {replyYDoc &&
+          mindId &&
+          marks.map((mark) => (
+            <ClaimMark
+              key={mark.key}
+              claim={mark.claim}
+              editor={editor}
+              mindId={mindId}
+              doc={replyYDoc}
+              inline
+              shown={mark.shown}
+              reveal={false}
+              onRevealed={() => undefined}
+              style={{ top: mark.top, left: mark.left }}
+            />
+          ))}
+      </div>
     </InReplyContext.Provider>
   );
 

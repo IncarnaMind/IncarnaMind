@@ -154,7 +154,7 @@ async function setup(
   };
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
-    { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+    { ownAi: runner, conversationFilesStore: store },
     { modelSetUp: false },
   );
   core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));

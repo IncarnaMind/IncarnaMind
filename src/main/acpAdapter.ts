@@ -170,7 +170,6 @@ export interface AcpConversationRun {
   model?: string;
   modes?: { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void };
   listModels?: boolean;
-  filesMode?: boolean;
   progress?(step: OwnAiProgress): void;
   started?(): void;
   signal: AbortSignal;
@@ -538,7 +537,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let denied = false;
     let replies: string[] = [];
     let reply = "";
-    const part = createStreamedPart(run.filesMode);
+    const part = createStreamedPart();
     let resetPart = false;
     const queued: { id: string; prompt: OwnAiPrompt }[] = [];
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),

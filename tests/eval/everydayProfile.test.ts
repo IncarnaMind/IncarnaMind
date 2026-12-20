@@ -90,7 +90,7 @@ describe("everyday live-profile set and CLI options (#4392)", () => {
         const report = JSON.parse(readFileSync(outJson, "utf8")) as EverydayReport;
         const markdown = readFileSync(outMd, "utf8");
         expect(report.dryRun).toBe(true);
-        expect(report.conversationFiles).toBe(conversationFiles);
+        expect(report.conversationFiles).toBe(true);
         expect(report.standaloneSupported).toBe(true);
         // 2 languages x 2 arms x 3 requests = 12 rows.
         expect(report.results).toHaveLength(12);
@@ -114,7 +114,7 @@ describe("everyday live-profile set and CLI options (#4392)", () => {
             expect(row.editScore?.allNumbersKept, `${row.arm}/${row.lang}`).toBe(true);
             expect(row.editScore?.passed, `${row.arm}/${row.lang}`).toBe(true);
           }
-          if (conversationFiles && row.arm === "note") {
+          if (row.arm === "note") {
             for (const withheld of CONVERSATION_FILES_OMITTED_TOOLS) {
               expect(
                 row.ourToolsByName[withheld],

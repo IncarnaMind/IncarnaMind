@@ -1,9 +1,9 @@
-import type { AgentToolName, NoteAction, NoteReadBatch } from "./api";
+import type { AgentToolName, NoteAction } from "./api";
 
 /**
  * What the active request in a Note's conversation is doing right now: a Tool call, a step of the
- * AI's own, writing a change or a new Note, checking a quote, checking a Note, streaming the
- * AI's own words to the User, thinking, compacting, or waiting on background work.
+ * AI's own, writing a change or a new Note, checking a Note, streaming the AI's own words to the
+ * User, thinking, compacting, or waiting on background work.
  */
 export type NoteDoing =
   | {
@@ -12,7 +12,6 @@ export type NoteDoing =
       summary: string;
       count: number;
       documentIds?: readonly string[];
-      readBatch?: NoteReadBatch;
       startingPython?: true;
     }
   /** A step with a tool of its own (#3653). */
@@ -22,8 +21,6 @@ export type NoteDoing =
   | { kind: "thinking"; summary?: string }
   /** The paragraph a change or a new Note is at, as the AI writes it (#3677). */
   | { kind: "writing"; tool: AgentToolName; text: string }
-  /** The Document of the quote the AI is writing, by its name (#3677). */
-  | { kind: "quoting"; document: string }
   /** Checking a Note's sentences, counting across hand-overs (#4057). */
   | { kind: "checking"; done: number; total: number }
   /** The write or check result is already on the Note while the AI finishes its closing line (#4213). */

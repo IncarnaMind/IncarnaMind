@@ -107,7 +107,6 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: true,
       conversationFilesStore: store,
       ...(options.beforeCall && { agents: { beforeCall: options.beforeCall } }),
     },

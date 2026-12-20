@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
 import { MAX_CITES, sentencesOf } from "../../src/core/agents/access";
 import { findInlineQuoteTags, rewriteInlineQuoteTags } from "../../src/core/agents/inlineCitations";
 import {
@@ -15,22 +14,16 @@ import {
   formatCitedWindow,
   sentenceSpansOf,
 } from "../../src/core/agents/passageCites";
-import {
-  ALL_SHARED_ID,
-  CITATION_NODE,
-  type CitationLocation,
-  type NoteTurnEvent,
-} from "../../src/core/api";
+import { ALL_SHARED_ID, CITATION_NODE, type CitationLocation } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
 import {
-  agentsAdapter,
   buildAgentShim,
   connectLegacyAgent,
   startAgentsCore,
   startMeetingAgentsCore,
 } from "../helpers/agents";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -1322,83 +1315,6 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(wordXml).toContain("42 boats");
     expect(wordXml).not.toContain("[cite:");
     await agent.close();
-
-    let replyHandle = "";
-    const ownRunner: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => false,
-      purge: async () => true,
-      async run(request) {
-        request.started?.();
-        const conn = await connectLegacyAgent(request.server);
-        const found = structured<{ passages: { text: string }[] }>(
-          await conn.callTool({
-            name: "search",
-            arguments: { query: "Spring tides happen twice", cited: true },
-          }),
-        );
-        replyHandle =
-          found.passages
-            .map((each) => each.text)
-            .join("\n")
-            .match(/(\[:\d+\.\d+[a-z]{2}\]) Spring tides happen/)?.[1] ?? "";
-        await conn.close();
-        return { kind: "finished", reply: `Spring tides occur twice a month ${replyHandle}.` };
-      },
-    };
-    const kept = await createTempDataFolder();
-    const { core: convCore, dataDir: convDataDir } = await startAgentsCore(replyingModel(), {
-      ownAi: ownRunner,
-      conversationFiles: false,
-      canvasFiles: createCanvasFiles(join(kept, "Canvases")),
-    });
-    const folder = await convCore.createLibraryGroup({ name: "Coast", description: "" });
-    const src = await createSourceFolder();
-    const [doc] = await addAndProcess(convCore, [await writeSourceFile(src, "Tides.md", TIDES)]);
-    if (!doc) throw new Error("Tides wasn't added.");
-    await convCore.assignDocumentGroup(doc.id, folder.id);
-    const mind = await convCore.createMind({ title: "Tides Q&A", folderId: folder.id });
-    await convCore.setAgentsEnabled(true);
-    await convCore.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const events: NoteTurnEvent[] = [];
-    convCore.on("agents.noteTurn", (event) => events.push(event));
-    await convCore.askInNote({ mindId: mind.id, words: "When do spring tides happen?" });
-    await expect
-      .poll(() => events.some((event) => event.state !== "working"), { timeout: 5_000 })
-      .toBe(true);
-    const turns = await convCore.noteTurnsForMind(mind.id);
-    expect(replyHandle).toBeTruthy();
-    expect(turns[0]?.reply).toMatch(/^Spring tides occur twice a month \[cite:[a-z0-9]{8}\]\.$/);
-    expect(turns[0]?.citations).toEqual([
-      expect.objectContaining({
-        token: expect.stringMatching(/^[a-z0-9]{8}$/),
-        quote: SPRING,
-      }),
-    ]);
-
-    convCore.close();
-    const restartedCore = startCore(convDataDir, {
-      agents: await agentsAdapter(convDataDir),
-      ownAi: ownRunner,
-      canvasFiles: createCanvasFiles(join(kept, "Canvases")),
-    });
-    try {
-      const persistedTurns = await restartedCore.noteTurnsForMind(mind.id);
-      expect(persistedTurns[0]?.citations).toEqual([
-        expect.objectContaining({
-          token: expect.stringMatching(/^[a-z0-9]{8}$/),
-          quote: SPRING,
-        }),
-      ]);
-    } finally {
-      restartedCore.close();
-    }
   });
 
   /**

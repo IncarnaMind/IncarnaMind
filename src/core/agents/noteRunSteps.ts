@@ -37,7 +37,6 @@ export function activeCallDoing(runningCall: ActiveCall, count: number): NoteDoi
     count,
     ...(runningCall.documentIds &&
       runningCall.documentIds.length > 0 && { documentIds: runningCall.documentIds }),
-    ...(runningCall.readBatch && { readBatch: runningCall.readBatch }),
     ...(runningCall.startingPython && { startingPython: true as const }),
   };
 }
@@ -155,7 +154,6 @@ export function createNoteRunSteps() {
       if (step) {
         const { stillStarting, pythonBusy } = step;
         delete step.documentIds;
-        delete step.readBatch;
         delete step.startingPython;
         Object.assign(step, result);
         if (stillStarting || pythonBusy) {
