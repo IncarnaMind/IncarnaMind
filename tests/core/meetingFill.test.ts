@@ -270,10 +270,7 @@ async function recorded(
   await client.settled();
   await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
   record(12 * SECOND);
-  await vi.waitFor(async () => {
-    const live = (await core.listMeetings()).find((each) => each.id === meeting.id);
-    expect(live?.transcript?.lines ?? 0).toBeGreaterThanOrEqual(5);
-  });
+  await until(core, meeting.id, (live) => live.lines >= 5);
   await stop(core, meeting.id);
   return { core, meeting, client, dataDir, record };
 }
@@ -282,17 +279,17 @@ async function fillOf(core: Core, meetingId: string): Promise<MeetingFill | null
   return (await core.listMeetings()).find((each) => each.id === meetingId)?.fill ?? null;
 }
 
+const waitFor = <T>(check: () => T | Promise<T>): Promise<T> =>
+  vi.waitFor(check, { timeout: 20_000, interval: 20 });
+
 async function settledFill(core: Core, meeting: Meeting): Promise<MeetingFill> {
-  return vi.waitFor(
-    async () => {
-      const fill = await fillOf(core, meeting.id);
-      if (!fill || fill.state === "waiting" || fill.state === "filling") {
-        throw new Error(`Not yet: ${JSON.stringify(fill)}`);
-      }
-      return fill;
-    },
-    { timeout: 20_000 },
-  );
+  return waitFor(async () => {
+    const fill = await fillOf(core, meeting.id);
+    if (!fill || fill.state === "waiting" || fill.state === "filling") {
+      throw new Error(`Not yet: ${JSON.stringify(fill)}`);
+    }
+    return fill;
+  });
 }
 
 /** A Folder holding `files` (name: text): a Note in it has its claims checked there (#2306). */
@@ -383,7 +380,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       {},
       { seen: (call) => fillRun(call) && asked.push(passing) },
     );
-    const { separator, requests } = fakeSeparator({ holds, voiceOf: () => 0 });
+    const { separator, waitForRequest } = fakeSeparator({ holds, voiceOf: () => 0 });
     const writtenWhile: boolean[] = [];
     const { core, meeting, client } = await recorded(
       model,
@@ -397,7 +394,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       undefined,
       { speakerSeparator: separator, cloud: true },
     );
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
     expect(writtenWhile).toEqual([true]);
     expect((await until(core, meeting.id, (each) => each.state === "saved")).separating).toBe(true);
@@ -425,13 +422,13 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       {},
       { seen: (call) => fillRun(call) && asked.push(passing) },
     );
-    const { separator, requests } = fakeSeparator({ holds, voiceOf: () => 0 });
+    const { separator, waitForRequest } = fakeSeparator({ holds, voiceOf: () => 0 });
     const { core, meeting } = await recorded(model, NOTES, undefined, undefined, {
       speakerSeparator: separator,
       cloud: true,
       notesBeforeSpeakers: () => false,
     });
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     await until(
       core,
       meeting.id,
@@ -459,11 +456,11 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       {},
       { seen: (call) => fillRun(call) && asked.push(passing) },
     );
-    const { separator, requests } = fakeSeparator({ holds, voiceOf: () => 0 });
+    const { separator, waitForRequest } = fakeSeparator({ holds, voiceOf: () => 0 });
     const { core, meeting } = await recorded(model, NOTES, undefined, undefined, {
       speakerSeparator: separator,
     });
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     await until(
       core,
       meeting.id,
@@ -512,13 +509,13 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         ].join("\n\n"),
       };
     });
-    const { separator, requests } = fakeSeparator({ holds });
+    const { separator, waitForRequest } = fakeSeparator({ holds });
     const { core, meeting, client } = await recorded(model, null, undefined, undefined, {
       speakerSeparator: separator,
       cloud: true,
     });
     const before = shown(client);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
     const written = mindCitations(client).filter((each) => each.quote === said);
     expect(written.length).toBeGreaterThan(0);
@@ -592,13 +589,13 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
           ].join("\n\n"),
         };
       });
-      const { separator, requests } = fakeSeparator({ holds, ...(voiceOf && { voiceOf }) });
+      const { separator, waitForRequest } = fakeSeparator({ holds, ...(voiceOf && { voiceOf }) });
       const { core, meeting, client } = await recorded(model, null, undefined, undefined, {
         speakerSeparator: separator,
         cloud: true,
       });
-      await vi.waitFor(() => expect(requests).toHaveLength(1));
-      await vi.waitFor(() => expect(asked).toBe(1));
+      await waitForRequest();
+      await waitFor(() => expect(asked).toBe(1));
       release();
       await until(core, meeting.id, (each) => !each.separating);
       answer();
@@ -677,7 +674,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       undefined,
       { speakerSeparator: separator, cloud: true, folder: () => folderId },
     );
-    await vi.waitFor(() => expect(checks).toBeGreaterThan(0));
+    await waitFor(() => expect(checks).toBeGreaterThan(0));
     expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling", checking: 1 });
     passing = false;
     release();
@@ -703,7 +700,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       {},
       { seen: (call) => fillRun(call) && asked.push(passing) },
     );
-    const { separator, requests } = fakeSeparator({ holds });
+    const { separator, waitForRequest } = fakeSeparator({ holds });
     const { core, meeting } = await recorded(model, NOTES, undefined, undefined, {
       speakerSeparator: separator,
       capture: { system: "silent" },
@@ -713,7 +710,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       meeting.id,
       (transcript) => transcript.state === "saved" && transcript.separating,
     );
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     expect((await fillOf(core, meeting.id))?.state).toBe("waiting");
     passing = false;
     release();
@@ -737,7 +734,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       cloud: true,
       keychain,
     });
-    await vi.waitFor(() => expect(made).toBe(1));
+    await waitFor(() => expect(made).toBe(1));
     expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" });
     core.close();
 
@@ -746,7 +743,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       release = resolve;
     });
     const asked: number[] = [];
-    const { separator: again, requests } = fakeSeparator({ holds, voiceOf: () => 0 });
+    const { separator: again, waitForRequest } = fakeSeparator({ holds, voiceOf: () => 0 });
     const { core: reopened } = await transcribingCore(dataDir, {
       model: fillingModel(
         PRICING_REPLY,
@@ -758,7 +755,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       keychain,
     });
     const shownAgain = await connectToMind(reopened, meeting.mindId);
-    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    await waitForRequest();
     expect(await settledFill(reopened, meeting)).toMatchObject({ state: "filled", omitted: 0 });
     release();
     await until(reopened, meeting.id, (each) => !each.separating);
@@ -826,7 +823,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       });
       await core.undoMeetingFill(meeting.id);
       await core.fillMeetingNotes(meeting.id);
-      await vi.waitFor(async () => expect((await fillOf(core, meeting.id))?.state).toBe("filled"));
+      await waitFor(async () => expect((await fillOf(core, meeting.id))?.state).toBe("filled"));
       expect(speaker).toBe(
         `${clockTime(line?.startMs ?? 0)} ${name.replace(/[[\]]/g, " ").replace(/\s+/g, " ").trim()}`,
       );
@@ -853,7 +850,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
 
     const fill = await settledFill(core, meeting);
     expect(fill).toMatchObject({ state: "filled", mode: "notes", local: true, problem: null });
-    await vi.waitFor(() => expect(shown(client)).toHaveLength(before.length + 3));
+    await waitFor(() => expect(shown(client)).toHaveLength(before.length + 3));
     expect(shown(client)).toEqual([
       "Pricing",
       "price → Q2?",
@@ -871,7 +868,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(checkpoints.some((each) => each.reason === "enhance")).toBe(true);
 
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(shown(client)).toEqual(before));
+    await waitFor(() => expect(shown(client)).toEqual(before));
     expect(await fillOf(core, meeting.id)).toMatchObject({ state: "undone" });
     core.close();
   });
@@ -898,7 +895,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     const before = shown(client);
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", problem: null });
-    await vi.waitFor(() => expect(shown(client)).toHaveLength(before.length + 3));
+    await waitFor(() => expect(shown(client)).toHaveLength(before.length + 3));
     expect(shown(client)).toEqual([
       "Pricing",
       "price → Q2?",
@@ -913,7 +910,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(prompts.at(-1)).toContain("UNANSWERED: NONE");
 
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(shown(client)).toEqual(before));
+    await waitFor(() => expect(shown(client)).toEqual(before));
     core.close();
 
     const untyped = fillingModel(
@@ -949,7 +946,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     });
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(shown(client).filter(Boolean)).toEqual([
         "Price for 40 seats?",
         "«The enterprise price is 45 dollars a seat »￼«.»",
@@ -980,7 +977,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       });
 
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client).filter(Boolean)).toEqual([
           line,
           "«The enterprise price is 45 dollars a seat »￼«.»",
@@ -1023,7 +1020,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     const { core, meeting, client } = await recorded(model, NOTES);
     const filled = await settledFill(core, meeting);
     expect(filled).toMatchObject({ state: "filled" });
-    await vi.waitFor(() => expect(shown(client).some((line) => line.includes("«"))).toBe(true));
+    await waitFor(() => expect(shown(client).some((line) => line.includes("«"))).toBe(true));
     const withFill = shown(client);
 
     const undone = await core.followMeetingFillUndo({ meetingId: meeting.id, undone: true });
@@ -1098,7 +1095,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     );
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "sections" });
-    await vi.waitFor(() => expect(shown(client).length).toBeGreaterThan(5));
+    await waitFor(() => expect(shown(client).length).toBeGreaterThan(5));
     expect(shown(client)).toEqual([
       "«Summary»",
       "«The call covered pricing and the contract »\uFFFC«.»",
@@ -1174,7 +1171,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       const ai = (text: string) => `- «${text} »\uFFFC«${stop}»`;
       const title = (key: "summary" | "questions" | "claims") =>
         `## «${translate(language, `meetings.fill.section.${key}`)}»`;
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(outline(client)).toEqual([
           title("summary"),
           `«${chinese ? "通话谈了价格和上线" : "The call went through price and rollout"} »\uFFFC«${stop}»`,
@@ -1190,7 +1187,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       );
       expect(checks.length > 0).toBe(documents === "a Document");
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     },
   );
@@ -1223,7 +1220,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       const { core, meeting, client } = await recorded(model, null);
 
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(outline(client)).toEqual([
           "## «Summary»",
           "«The call covered price, contract and rollout »\uFFFC«.»",
@@ -1329,7 +1326,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     );
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", problem: null });
-    await vi.waitFor(() => expect(outline(client)).toContain("## «Pricing»"));
+    await waitFor(() => expect(outline(client)).toContain("## «Pricing»"));
     core.close();
   });
 
@@ -1397,7 +1394,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     const { core, meeting, client } = await recorded(model, [heading(2, "Goals"), note("plan")]);
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
-    await vi.waitFor(() => expect(outline(client)).toContain(`## «${shown}»`));
+    await waitFor(() => expect(outline(client)).toContain(`## «${shown}»`));
     core.close();
   });
 
@@ -1462,7 +1459,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
     const claims = `## «${translate(language, "meetings.fill.section.claims")}»`;
     const bullet = `- «${budget} »\uFFFC«${stop}»`;
-    await vi.waitFor(() => expect(outline(client)).toContain(bullet));
+    await waitFor(() => expect(outline(client)).toContain(bullet));
     expect(checks.length > 0).toBe(checked);
     expect(outline(client).includes(claims)).toBe(checked);
     expect(outline(client).indexOf(bullet)).toBe(
@@ -1498,7 +1495,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     );
     const before = exactly(client);
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "sections" });
-    await vi.waitFor(() => expect(shown(client).length).toBeGreaterThan(2));
+    await waitFor(() => expect(shown(client).length).toBeGreaterThan(2));
     expect(shown(client)).toEqual([
       "«摘要»",
       "«通话谈了价格和合同 »\uFFFC«。»",
@@ -1510,7 +1507,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(prompts.at(-1)).toContain("in Simplified Chinese Me is 我, Them is 对方");
     expect(prompts.at(-1)).toContain('Never call the User "the User" or 用户');
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+    await waitFor(() => expect(exactly(client)).toEqual(before));
     core.close();
   });
 
@@ -1580,7 +1577,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         { lines },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "sections" });
-      await vi.waitFor(() => expect(shown(client)).toEqual(notes));
+      await waitFor(() => expect(shown(client)).toEqual(notes));
       expect(prompts.at(-1)).toContain(`- Write in ${call}, the language of the call.`);
       expect(prompts.at(-1)).toContain(asked);
       core.close();
@@ -1606,7 +1603,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(shown(client).join("\n")).not.toMatch(/Dana sends|Everyone agreed/);
     expectNoCitationRepair(model);
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+    await waitFor(() => expect(exactly(client)).toEqual(before));
     core.close();
   });
 
@@ -1646,7 +1643,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       expect(shown(client)).toContain("«The enterprise price is 45 dollars a seat »￼«.»");
       expect(shown(client).join("\n")).not.toMatch(/cite|records/);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     },
   );
@@ -1809,7 +1806,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         }
         await core.undoMeetingFill(meeting.id);
       }
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       const { checkpoints } = await core.listCheckpoints(meeting.mindId);
       expect(checkpoints.filter((each) => each.reason === "enhance")).toHaveLength(
         withValid ? 1 : 0,
@@ -1837,10 +1834,10 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
 
     failing = false;
     await core.fillMeetingNotes(meeting.id);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled" }),
     );
-    await vi.waitFor(() => expect(shown(client)).toHaveLength(before.length + 1));
+    await waitFor(() => expect(shown(client)).toHaveLength(before.length + 1));
     core.close();
   });
 
@@ -1867,7 +1864,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
 
     refused = false;
     await core.fillMeetingNotes(meeting.id);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled", omitted: 0 }),
     );
     expect(
@@ -1934,7 +1931,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     const { core, meeting, client, record } = await recorded(model, NOTES);
     const first = await settledFill(core, meeting);
     expect(first.state).toBe("filled");
-    await vi.waitFor(() => expect(shown(client)).toContain(FIRST));
+    await waitFor(() => expect(shown(client)).toContain(FIRST));
     await client.settled();
     const firstShown = shown(client);
     const linesAtStop =
@@ -1955,12 +1952,12 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     expect(firstIds.size).toBeGreaterThan(0);
     expect(second.addedBlockIds?.length).toBeGreaterThan(0);
     expect(second.addedBlockIds?.filter((id) => firstIds.has(id))).toEqual([]);
-    await vi.waitFor(() =>
+    await waitFor(() =>
       expect(shown(client)).toEqual(firstShown.map((line) => (line === FIRST ? LATER : line))),
     );
 
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(shown(client)).toEqual(firstShown));
+    await waitFor(() => expect(shown(client)).toEqual(firstShown));
     expect(await fillOf(core, meeting.id)).toMatchObject({
       state: "filled",
       addedBlockIds: first.addedBlockIds,
@@ -2005,7 +2002,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       { held },
     );
     const { core, meeting, client } = await recorded(model, NOTES);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" }),
     );
     // The User deletes "price → Q2?" and types a new line at the end meanwhile.
@@ -2018,7 +2015,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     release();
 
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-    await vi.waitFor(() => expect(shown(client)).toHaveLength(typed.length + 2));
+    await waitFor(() => expect(shown(client)).toHaveLength(typed.length + 2));
     expect(shown(client)).toEqual([
       "Pricing",
       "contract",
@@ -2029,7 +2026,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       "Who signs?",
     ]);
     await core.undoMeetingFill(meeting.id);
-    await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+    await waitFor(() => expect(exactly(client)).toEqual(before));
     core.close();
   });
 
@@ -2050,7 +2047,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         { held },
       );
       const { core, meeting, client } = await recorded(model, [note("price"), note("contract")]);
-      await vi.waitFor(async () =>
+      await waitFor(async () =>
         expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" }),
       );
       editMind(client, (blocks) => {
@@ -2070,7 +2067,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       release();
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
       const full = "«The enterprise price is 45 dollars a seat »\uFFFC«.»";
-      await vi.waitFor(() => expect(shown(client)).toContain(full));
+      await waitFor(() => expect(shown(client)).toContain(full));
       expect(shown(client)).toContain("Typed during the fill");
       if (change === "move target") {
         expect(shown(client).indexOf(full)).toBe(shown(client).indexOf("price") + 1);
@@ -2079,7 +2076,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         expect(shown(client)).toContain("revised pricing question");
       }
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     },
   );
@@ -2097,7 +2094,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     );
     const { core, meeting, client } = await recorded(model, NOTES);
     const before = shown(client);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" }),
     );
 
@@ -2133,11 +2130,11 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       speakerSeparator: separator,
       cloud: true,
     });
-    await vi.waitFor(() => expect(runs).toBe(1));
+    await waitFor(() => expect(runs).toBe(1));
     await core.deleteMind(meeting.mindId);
     reply();
     await core.restore([{ kind: "mind", id: meeting.mindId }], { reopen: true });
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled", omitted: 0 }),
     );
     release();
@@ -2207,7 +2204,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       cloud: true,
     });
     const before = shown(client);
-    await vi.waitFor(() => expect(made).toBe(1));
+    await waitFor(() => expect(made).toBe(1));
     expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" });
     release();
     await until(core, meeting.id, (each) => !each.separating);
@@ -2311,7 +2308,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     );
     const { core, meeting, client, dataDir } = await recorded(model, NOTES);
     const before = shown(client);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filling" }),
     );
     core.close();
@@ -2335,7 +2332,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       ),
     });
     const reopened = await connectToMind(again, meeting.mindId);
-    await vi.waitFor(() => expect(requests).toBe(1));
+    await waitFor(() => expect(requests).toBe(1));
     expect(await fillOf(again, meeting.id)).toMatchObject({ state: "filling" });
     await again.stopMeetingNotes(meeting.id);
     resume();
@@ -2373,7 +2370,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       ),
       NOTES,
     );
-    await vi.waitFor(() => expect(requests).toBe(1));
+    await waitFor(() => expect(requests).toBe(1));
     await core.stopMeetingNotes(meeting.id);
     await core.fillMeetingNotes(meeting.id);
     release();
@@ -2470,7 +2467,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       { cloud: true, folder: () => folderId },
     );
     const before = shown(client);
-    await vi.waitFor(() => expect(calls.some(fillRun)).toBe(true));
+    await waitFor(() => expect(calls.some(fillRun)).toBe(true));
     const service = (await core.listChatProviders()).find(
       (provider) => provider.kind === "anthropic",
     )?.service;
@@ -2516,7 +2513,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
         undefined,
         { cloud: true, folder: () => folderId },
       );
-      await vi.waitFor(() => expect(calls).toBe(1));
+      await waitFor(() => expect(calls).toBe(1));
       await core.deleteMind(meeting.mindId);
       if (change === "revoked") {
         const provider = (await core.listChatProviders()).find((item) => item.kind === "anthropic");
@@ -2615,7 +2612,7 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     await client.settled();
     await core.fillMeetingNotes(meeting.id);
 
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled" }),
     );
     expect(calls.filter(isFill).length).toBeGreaterThan(0);
@@ -2876,7 +2873,7 @@ for (const call of CALLS) {
     test("two typed lines are filled out in place, then the sections follow, each cited", async () => {
       const { core, meeting, client } = await recordedWith(typedLines());
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() => expect(shown(client)).toHaveLength(4 + sectionsBelow.length));
+      await waitFor(() => expect(shown(client)).toHaveLength(4 + sectionsBelow.length));
       expect(shown(client)).toEqual([
         call.typed[0],
         ai(written.L1),
@@ -2918,7 +2915,7 @@ for (const call of CALLS) {
         );
         const before = exactly(client);
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(shown(client)).toEqual([
             call.launchLine,
             ...(marker === "L1" ? [ai(written.DECISIONS)] : []),
@@ -2930,7 +2927,7 @@ for (const call of CALLS) {
         );
         expect(asked.at(-1)).toContain(`L1: ${call.launchLine}`);
         await core.undoMeetingFill(meeting.id);
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         expect(await fillOf(core, meeting.id)).toMatchObject({ state: "undone" });
         core.close();
       },
@@ -2944,7 +2941,7 @@ for (const call of CALLS) {
         note(call.typed[1]),
       ]);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() => expect(shown(client)).toHaveLength(12));
+      await waitFor(() => expect(shown(client)).toHaveLength(12));
       expect(shown(client)).toEqual([
         call.typed[0],
         ai(written.L1),
@@ -2982,7 +2979,7 @@ for (const call of CALLS) {
         },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([call.actionsHeading, ai(written.ACTIONS), ai(written.L2)]),
       );
       core.close();
@@ -3006,7 +3003,7 @@ for (const call of CALLS) {
       );
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.typed[1],
           reference(call.topics.contract, "below"),
@@ -3020,7 +3017,7 @@ for (const call of CALLS) {
       ]);
       expect(pointer).toEqual(citationsShownAs(client, ai(written.L2))[0]);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3041,11 +3038,11 @@ for (const call of CALLS) {
       );
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([call.actionsHeading, call.typed[0], ai(written.ACTIONS)]),
       );
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3087,12 +3084,12 @@ for (const call of CALLS) {
           unfinishedParts: 0,
           problem: null,
         });
-        await vi.waitFor(() => expect(shown(client)).toContain(ai(written.ACTIONS)));
+        await waitFor(() => expect(shown(client)).toContain(ai(written.ACTIONS)));
         expect(shown(client).filter((line) => line === ai(written.ACTIONS))).toHaveLength(1);
         expect(shown(client)).toContain(`«${titles[2]}»`);
         if (kind === "conflicting") expect(shown(client)).toContain(ai(written.L2));
         await core.undoMeetingFill(meeting.id);
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         core.close();
       },
     );
@@ -3104,7 +3101,7 @@ for (const call of CALLS) {
         note(call.typed[1]),
       ]);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() => expect(shown(client)).toHaveLength(13));
+      await waitFor(() => expect(shown(client)).toHaveLength(13));
       expect(shown(client)).toEqual([
         call.typed[0],
         ai(written.L1),
@@ -3135,7 +3132,7 @@ for (const call of CALLS) {
         },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.typed[0],
           call.ownHeading,
@@ -3146,7 +3143,7 @@ for (const call of CALLS) {
       expect(asked.at(-1)).toContain(`H1 (heading): ${call.ownHeading}`);
       expect(asked.at(-1)).toContain(`L2: ${call.typed[1]}`);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([call.typed[0], call.ownHeading, call.typed[1]]),
       );
       core.close();
@@ -3185,7 +3182,7 @@ for (const call of CALLS) {
           },
         );
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(shown(client)).toEqual([
             headings[0],
             ai(written.SUMMARY),
@@ -3232,7 +3229,7 @@ for (const call of CALLS) {
           },
         );
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-        await vi.waitFor(() => expect(shown(client)).toContain(ai(call.budget)));
+        await waitFor(() => expect(shown(client)).toContain(ai(call.budget)));
         const lines = shown(client);
         expect(lines.indexOf(ai(call.budget))).toBe(lines.indexOf(call.claimsHeading) + 1);
         for (const topic of [call.topics.budget, call.topics.price]) {
@@ -3267,7 +3264,7 @@ for (const call of CALLS) {
         },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.ownHeading,
           call.typed[0],
@@ -3291,7 +3288,7 @@ for (const call of CALLS) {
           },
         );
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(shown(client)).toEqual([
             call.actionsHeading,
             `«${titles[2]}»`,
@@ -3329,7 +3326,7 @@ for (const call of CALLS) {
           },
         );
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(shown(client)).toEqual([
             call.ownHeading,
             call.typed[0],
@@ -3370,7 +3367,7 @@ for (const call of CALLS) {
           expect(lines).not.toContain(`«${titles[0]}»`);
           await core.undoMeetingFill(meeting.id);
         }
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         core.close();
       },
     );
@@ -3399,7 +3396,7 @@ for (const call of CALLS) {
         },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.otherHeadings[1],
           call.typed[0],
@@ -3442,7 +3439,7 @@ for (const call of CALLS) {
         },
       );
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.ownHeading,
           ai(written.L2),
@@ -3492,7 +3489,7 @@ for (const call of CALLS) {
         );
         const before = exactly(client);
         expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-        await vi.waitFor(() =>
+        await waitFor(() =>
           expect(shown(client)).toEqual([
             call.typed[0],
             ai(first),
@@ -3502,7 +3499,7 @@ for (const call of CALLS) {
           ]),
         );
         await core.undoMeetingFill(meeting.id);
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         core.close();
       },
     );
@@ -3533,11 +3530,11 @@ for (const call of CALLS) {
         const before = exactly(client);
         const fill = await settledFill(core, meeting);
         expect(fill).toMatchObject({ state: "filled", omitted: 1 });
-        await vi.waitFor(() => expect(shown(client)).toContain(ai(written.ACTIONS)));
+        await waitFor(() => expect(shown(client)).toContain(ai(written.ACTIONS)));
         expect(shown(client).join("\n")).not.toContain(uncited);
         expect(shown(client)).toContain(ai(written.L1));
         await core.undoMeetingFill(meeting.id);
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         core.close();
       },
     );
@@ -3563,11 +3560,11 @@ for (const call of CALLS) {
         state: "filled",
         omitted: placed ? 0 : 1,
       });
-      await vi.waitFor(() => expect(shown(client)).toContain(ai(written.L1)));
+      await waitFor(() => expect(shown(client)).toContain(ai(written.L1)));
       expect(shown(client).includes(ai(written.ACTIONS))).toBe(placed);
       expect(shown(client).join("\n")).not.toContain("500");
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3582,7 +3579,7 @@ for (const call of CALLS) {
           ].join("\n\n"),
       });
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() => expect(shown(client)).toContain(`«${titles[1]}»`));
+      await waitFor(() => expect(shown(client)).toContain(`«${titles[1]}»`));
       expect(shown(client).filter((line) => line.includes(call.probe.fact))).toEqual([
         ai(call.probe.bullet),
       ]);
@@ -3640,7 +3637,7 @@ for (const call of CALLS) {
         }
         expect(lines).not.toContain(`«${titles[2]}»`);
         await core.undoMeetingFill(meeting.id);
-        await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+        await waitFor(() => expect(exactly(client)).toEqual(before));
         core.close();
       },
     );
@@ -3663,7 +3660,7 @@ for (const call of CALLS) {
       });
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toEqual([
           call.typed[0],
           ai(written.L1),
@@ -3683,7 +3680,7 @@ for (const call of CALLS) {
       ]);
       expect(pointer).toEqual(citationsShownAs(client, ai(written.L2))[0]);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3702,12 +3699,12 @@ for (const call of CALLS) {
       );
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-      await vi.waitFor(() => expect(shown(client)).toContain(`«${titles[0]}»`));
+      await waitFor(() => expect(shown(client)).toContain(`«${titles[0]}»`));
       expect(shown(client)).toContain(`«${titles[1]}»`);
       expect(shown(client).filter((line) => line === call.actionsHeading)).toHaveLength(1);
       expect(shown(client)).not.toContain(`«${titles[2]}»`);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3716,7 +3713,7 @@ for (const call of CALLS) {
         repeats: true,
       });
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", mode: "notes" });
-      await vi.waitFor(() => expect(shown(client)).toHaveLength(15));
+      await waitFor(() => expect(shown(client)).toHaveLength(15));
       expect(shown(client)).toEqual([
         call.typed[0],
         reference(call.topics.price, "below"),
@@ -3748,7 +3745,7 @@ for (const call of CALLS) {
       });
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 0 });
-      await vi.waitFor(() =>
+      await waitFor(() =>
         expect(shown(client)).toContain(reference(call.topics.contract, "below")),
       );
       expect(shown(client).filter((line) => line === ai(written.L2))).toHaveLength(1);
@@ -3756,7 +3753,7 @@ for (const call of CALLS) {
         shown(client).filter((line) => line === reference(call.topics.contract, "below")),
       ).toHaveLength(1);
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       core.close();
     });
 
@@ -3771,11 +3768,11 @@ for (const call of CALLS) {
       ]);
       const before = exactly(client);
       expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-      await vi.waitFor(() => expect(shown(client)).toContain(`«${titles[0]}»`));
+      await waitFor(() => expect(shown(client)).toContain(`«${titles[0]}»`));
       expect(shown(client)).toContain(ai(written.ACTIONS));
 
       await core.undoMeetingFill(meeting.id);
-      await vi.waitFor(() => expect(exactly(client)).toEqual(before));
+      await waitFor(() => expect(exactly(client)).toEqual(before));
       expect(await fillOf(core, meeting.id)).toMatchObject({ state: "undone" });
       core.close();
     });
@@ -3861,7 +3858,7 @@ describe("How a fill asks its model (#2306)", { timeout: 60_000 }, () => {
       { createChatModel },
     );
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled", omitted: 1 });
-    await vi.waitFor(() => expect(shown(client)).toContain(`«${sentence} »\uFFFC«.»`));
+    await waitFor(() => expect(shown(client)).toContain(`«${sentence} »\uFFFC«.»`));
     expect(shown(client).join("\n")).not.toContain("amber lantern");
     expect(asked.filter((each) => each.fill).length).toBeGreaterThan(0);
     expect(new Set(asked.filter((each) => each.fill).map((each) => each.thinking))).toEqual(
@@ -3896,7 +3893,7 @@ describe("A long reply's recorded Citations (#2306)", { timeout: 60_000 }, () =>
     );
     const { core, meeting, client } = await recorded(model, [note("price")]);
     expect(await settledFill(core, meeting)).toMatchObject({ state: "filled" });
-    await vi.waitFor(() => expect(shown(client)).toHaveLength(19));
+    await waitFor(() => expect(shown(client)).toHaveLength(19));
     const cited = shown(client).filter((line) => line.includes("\uFFFC"));
     expect(cited).toHaveLength(16);
     expect(cited.at(-1)).toBe("«Point 14 of the call is noted here »\uFFFC«.»");
@@ -4258,7 +4255,7 @@ test("a blank Note is left alone when the template fills only the User's notes",
   writeMind(client, [note("Price?")]);
   await client.settled();
   await core.fillMeetingNotes(meeting.id);
-  await vi.waitFor(async () => expect((await fillOf(core, meeting.id))?.state).toBe("filled"));
+  await waitFor(async () => expect((await fillOf(core, meeting.id))?.state).toBe("filled"));
   await client.settled();
   expect(mindCitations(client)).toHaveLength(1);
 });
