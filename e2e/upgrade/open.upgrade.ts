@@ -262,30 +262,35 @@ async function openAndSettle(data: string, home: string, scenario: string): Prom
   const agents = await standIns(join(WORK, "bin-now"));
   const started = Date.now();
   const { app, window } = await launchApp(data, { home, citationNumbers: true, ...agents.launch });
-  const usableMs = Date.now() - started;
-  await window.screenshot({ path: test.info().outputPath(`${scenario}-first-look.png`) });
-  const statuses: { ms: number; reading: number }[] = [];
-  let shotDuring = false;
-  await expect
-    .poll(
-      async () => {
-        const documents: Document[] = await viaCore(window, (core) => core.listDocuments(), null);
-        const reading = documents.filter((document) => !SETTLED.includes(document.status)).length;
-        statuses.push({ ms: Date.now() - started, reading });
-        if (reading > 0 && !shotDuring) {
-          shotDuring = true;
-          await window.screenshot({
-            path: test.info().outputPath(`${scenario}-while-reading.png`),
-          });
-        }
-        return reading;
-      },
-      { timeout: 30 * 60_000, intervals: [500] },
-    )
-    .toBe(0);
-  const readyMs = Date.now() - started;
-  await window.screenshot({ path: test.info().outputPath(`${scenario}-ready.png`) });
-  return { app, window, usableMs, readyMs, statuses };
+  try {
+    const usableMs = Date.now() - started;
+    await window.screenshot({ path: test.info().outputPath(`${scenario}-first-look.png`) });
+    const statuses: { ms: number; reading: number }[] = [];
+    let shotDuring = false;
+    await expect
+      .poll(
+        async () => {
+          const documents: Document[] = await viaCore(window, (core) => core.listDocuments(), null);
+          const reading = documents.filter((document) => !SETTLED.includes(document.status)).length;
+          statuses.push({ ms: Date.now() - started, reading });
+          if (reading > 0 && !shotDuring) {
+            shotDuring = true;
+            await window.screenshot({
+              path: test.info().outputPath(`${scenario}-while-reading.png`),
+            });
+          }
+          return reading;
+        },
+        { timeout: 30 * 60_000, intervals: [500] },
+      )
+      .toBe(0);
+    const readyMs = Date.now() - started;
+    await window.screenshot({ path: test.info().outputPath(`${scenario}-ready.png`) });
+    return { app, window, usableMs, readyMs, statuses };
+  } catch (error) {
+    await forceQuit(app).catch(() => undefined);
+    throw error;
+  }
 }
 
 const restore = (snapshot: string, to: string) => restoreTo(join(SNAPSHOTS, snapshot), to);
