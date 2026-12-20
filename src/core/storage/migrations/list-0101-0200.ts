@@ -89,6 +89,7 @@ import { migration as m0193 } from "./0193-persist-structured-fix-and-composed";
 import { migration as m0194 } from "./0194-keep-when-a-note-conversation";
 import { migration as m0195 } from "./0195-mark-a-note-discarded-because-its";
 import { migration as m0196 } from "./0196-stop-the-tasks-an-earlier-version";
+import { migration as m0197 } from "./0197-cited-page-slices";
 import type { Migration } from "./types";
 
 export const migrations0101To0200: readonly Migration[] = [
@@ -183,4 +184,5 @@ export const migrations0101To0200: readonly Migration[] = [
   m0194,
   m0195,
   m0196,
+  m0197,
 ];

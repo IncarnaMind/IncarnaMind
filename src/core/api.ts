@@ -1,5 +1,6 @@
 import type { NodeJSON } from "../shared/blockJson";
 import type { NoteReadBatch } from "../shared/noteRead";
+import type { RowLocation } from "../shared/rowsCited";
 import type { AgentSettings } from "./agents/agentSettingsTypes";
 import type { NoteConversationClientId } from "./agents/clientDefinitions";
 import type {
@@ -3129,14 +3130,7 @@ export type CitationLocation =
       lines?: { from: number; to: number };
     } & MaybeArea)
   | ({ kind: "slide"; from: number; to: number } & MaybeArea)
-  | ({
-      kind: "rows";
-      sheet: string | null;
-      from: number;
-      to: number;
-      /** Every row quoted is one the workbook hides by hand (#3963). */
-      hidden?: true;
-    } & MaybeArea)
+  | (RowLocation & MaybeArea)
   | ({ kind: "lines"; from: number; to: number } & MaybeArea)
   | ({ kind: "time"; from: number; to: number; speaker?: string } & MaybeArea)
   | ({

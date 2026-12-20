@@ -52,7 +52,13 @@ describe("a range of cells cited from a sheet (#118)", () => {
     });
 
     expect(cited).toMatchObject({ check: "found", quote: expect.stringContaining("1431") });
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Revenue", from: 12, to: 14 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Revenue",
+      from: 12,
+      to: 14,
+      columns: { from: 0, to: 4 },
+    });
   });
 
   test("is found with its header row when one is selected too", async () => {
@@ -70,7 +76,13 @@ describe("a range of cells cited from a sheet (#118)", () => {
     });
 
     expect(cited).toMatchObject({ check: "found" });
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Revenue", from: 4, to: 14 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Revenue",
+      from: 4,
+      to: 14,
+      columns: { from: 0, to: 4 },
+    });
   });
 });
 
@@ -110,13 +122,25 @@ describe("a range cited from real sheet Units, across a block edge (#118)", () =
   test("one row in a later block is found", async () => {
     const cited = (await citeRows(2, 151, 151)) as { check: string; location: unknown };
     expect(cited.check).toBe("found");
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from: 151, to: 151 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Data",
+      from: 151,
+      to: 151,
+      columns: { from: 0, to: 1 },
+    });
   });
 
   test("two rows in a later block are found", async () => {
     const cited = (await citeRows(2, 150, 151)) as { check: string; location: unknown };
     expect(cited.check).toBe("found");
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from: 150, to: 151 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Data",
+      from: 150,
+      to: 151,
+      columns: { from: 0, to: 1 },
+    });
   });
 
   test("a range that takes the header row is found", async () => {
@@ -128,7 +152,13 @@ describe("a range cited from real sheet Units, across a block edge (#118)", () =
     ] as const) {
       const cited = (await citeRows(2, from, to)) as { check: string; location: unknown };
       expect(cited.check, `rows ${from}–${to}`).toBe("found");
-      expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from, to });
+      expect(cited.location).toEqual({
+        kind: "rows",
+        sheet: "Data",
+        from,
+        to,
+        columns: { from: 0, to: 1 },
+      });
     }
   });
 
@@ -141,18 +171,36 @@ describe("a range cited from real sheet Units, across a block edge (#118)", () =
   test("150 rows over two blocks are found", async () => {
     const cited = (await citeRows(2, 2, 151)) as { check: string; location: unknown };
     expect(cited.check).toBe("found");
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from: 2, to: 151 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Data",
+      from: 2,
+      to: 151,
+      columns: { from: 0, to: 1 },
+    });
   });
 
   test("rows 2–20 of a wide sheet, over a block edge, are found", async () => {
     const cited = (await citeRows(9, 2, 20)) as { check: string; location: unknown };
     expect(cited.check).toBe("found");
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from: 2, to: 20 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Data",
+      from: 2,
+      to: 20,
+      columns: { from: 0, to: 8 },
+    });
   });
 
   test("rows 19–21 of a wide sheet, another block edge, are found", async () => {
     const cited = (await citeRows(9, 19, 21)) as { check: string; location: unknown };
     expect(cited.check).toBe("found");
-    expect(cited.location).toEqual({ kind: "rows", sheet: "Data", from: 19, to: 21 });
+    expect(cited.location).toEqual({
+      kind: "rows",
+      sheet: "Data",
+      from: 19,
+      to: 21,
+      columns: { from: 0, to: 8 },
+    });
   });
 });

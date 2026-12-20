@@ -297,6 +297,9 @@ function savedPages(dataFolder: string): Record<string, { width: number; height:
   try {
     const rows = db.all<{ name: string; width: number; height: number }>(
       `SELECT d.name, p.width, p.height FROM cited_pages p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+       UNION ALL
+       SELECT d.name, p.width, p.height FROM cited_page_slices p JOIN documents d ON d.id = p.document_id
        WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL`,
     );
     return Object.fromEntries(rows.map(({ name, ...size }) => [name, size]));

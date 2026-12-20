@@ -48,6 +48,7 @@ const USER_DATA_ENTRIES = new Set(
     "skills",
     "Canvases",
     "Cited pages",
+    "Cited page slices",
     "Word imports",
     "Handed files",
     "Kept decks",
