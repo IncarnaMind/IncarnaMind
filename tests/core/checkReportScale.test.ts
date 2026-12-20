@@ -287,7 +287,10 @@ test("documents.getMany batches lookups instead of querying one row per Document
   });
   try {
     // Exercise workWall.searchedScope -> documents.getMany(folderDocIds) during check_mind_yourself.
-    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+    const checked = await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+    expect(checked.isError).not.toBe(true);
+    const content = checked.structuredContent as { sentences?: unknown[] } | undefined;
+    expect(content?.sentences?.length ?? 0).toBeGreaterThan(0);
   } finally {
     getSpy.mockRestore();
   }
@@ -299,19 +302,31 @@ test("documents.getMany batches lookups instead of querying one row per Document
 
 test("cachedSystemLanguages reuses the OS language list within its TTL and refreshes afterwards", async () => {
   const { cachedSystemLanguages } = await import("../../src/main/userName");
-  let reads = 0;
-  let current: readonly string[] = ["en-US"];
-  const read = cachedSystemLanguages(() => {
-    reads += 1;
-    return current;
-  }, 50);
-  expect(read()).toEqual(["en-US"]);
-  expect(read()).toEqual(["en-US"]);
-  expect(reads).toBe(1);
-  current = ["zh-CN"];
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  expect(read()).toEqual(["zh-CN"]);
-  expect(reads).toBe(2);
+  let now = 1_000_000;
+  const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+  try {
+    let reads = 0;
+    let current: readonly string[] = ["en-US"];
+    const read = cachedSystemLanguages(() => {
+      reads += 1;
+      return current;
+    }, 50);
+    expect(read()).toEqual(["en-US"]);
+    now += 40;
+    expect(read()).toEqual(["en-US"]);
+    expect(reads).toBe(1);
+    current = ["zh-CN"];
+    now += 20;
+    expect(read()).toEqual(["zh-CN"]);
+    expect(reads).toBe(2);
+    // Backward clock jump must invalidate rather than serving indefinitely.
+    current = ["fr-FR"];
+    now -= 100;
+    expect(read()).toEqual(["fr-FR"]);
+    expect(reads).toBe(3);
+  } finally {
+    nowSpy.mockRestore();
+  }
 });
 
 test("libraryListsVersion updates when a Note starts citing an example Document", async () => {

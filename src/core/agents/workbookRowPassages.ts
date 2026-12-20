@@ -132,7 +132,6 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
   for (let at = 0; at < sentences.length; at += 1) {
-    turnStarted = await yieldTurnIfLong(turnStarted);
     const sentence = sentences[at];
     if (!sentence) continue;
     const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
@@ -191,7 +190,6 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
   for (let at = 0; at < sentences.length; at += 1) {
-    turnStarted = await yieldTurnIfLong(turnStarted);
     const sentence = sentences[at];
     if (!sentence) continue;
     const terms = keywordTerms(queries[at] ?? "");
