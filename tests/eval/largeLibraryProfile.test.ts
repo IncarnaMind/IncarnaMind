@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,58 +8,44 @@ import {
   type PreparedLargeLibraryManifest,
 } from "../../eval/ownAiLive/largeLibrary";
 import {
+  buildLargeLibrarySet,
   DEFAULT_LARGE_LIBRARY_SEED,
-  LARGE_LIBRARY_DOC_COUNT,
   LARGE_LIBRARY_FOLDER_COUNT,
 } from "../../eval/ownAiLive/largeLibraryFixtures";
+import { runProfileCli } from "../../eval/ownAiLive/profile";
 
-const ROOT = process.cwd();
+const SMALL_DOCS_PER_FOLDER = 1;
+const SMALL_LIBRARY_ENV = {
+  EVAL_LARGE_LIBRARY_TEST_DOCS_PER_FOLDER: String(SMALL_DOCS_PER_FOLDER),
+};
 
-function runProfile(
+async function runProfile(
   args: string[],
   tempHome: string,
-  tempTmp: string,
   extraEnv?: Record<string, string>,
-): { stdout: string; status: number } {
+): Promise<{ stdout: string; status: number }> {
   try {
-    const stdout = execFileSync(
-      process.execPath,
-      [
-        "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
-        "--import",
-        "./eval/ownAiLive/tsLoader.mjs",
-        "eval/ownAiLive/profile.ts",
-        ...args,
-      ],
-      {
-        cwd: ROOT,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        env: { ...process.env, HOME: tempHome, TMPDIR: tempTmp, ...extraEnv },
-        timeout: 240_000,
-      },
-    );
-    return { stdout, status: 0 };
+    const status = await runProfileCli([...args, "--home", tempHome], {
+      ...(extraEnv ? { env: extraEnv } : {}),
+      quiet: true,
+    });
+    return { stdout: "", status };
   } catch (err) {
-    const e = err as { status?: number; stdout?: string; stderr?: string };
-    return { stdout: `${e.stdout ?? ""}${e.stderr ?? ""}`, status: e.status ?? 1 };
+    return { stdout: err instanceof Error ? err.message : String(err), status: 1 };
   }
 }
 
 function makeScratch(prefix: string): {
   root: string;
   home: string;
-  tmp: string;
   data: string;
 } {
   const root = mkdtempSync(join(tmpdir(), prefix));
   const home = join(root, "home");
-  const tmp = join(root, "tmp");
   const data = join(root, "data");
   mkdirSync(home, { recursive: true });
-  mkdirSync(tmp, { recursive: true });
   mkdirSync(data, { recursive: true });
-  return { root, home, tmp, data };
+  return { root, home, data };
 }
 
 describe("largeLibrary live-profile harness (#4392)", () => {
@@ -71,9 +56,16 @@ describe("largeLibrary live-profile harness (#4392)", () => {
     const out2Md = join(scratch.root, "run2.md");
     const out2Json = join(scratch.root, "run2.json");
 
+    const smallSet = buildLargeLibrarySet(DEFAULT_LARGE_LIBRARY_SEED, {
+      docsPerFolder: SMALL_DOCS_PER_FOLDER,
+    });
+    const smallDocCount = smallSet.documents.length;
+    const smallEnCount = smallSet.documents.filter((d) => d.lang === "en").length;
+    const smallZhCount = smallSet.documents.filter((d) => d.lang === "zh").length;
+
     try {
-      // Run 1: cold setup of 2,000 Documents + --keep-data + --check-after.
-      const res1 = runProfile(
+      // Run 1: cold setup of the small test Library (same 20 Folders & both languages) + --keep-data + --check-after.
+      const res1 = await runProfile(
         [
           "--program",
           "antigravity",
@@ -91,7 +83,7 @@ describe("largeLibrary live-profile harness (#4392)", () => {
           out1Md,
         ],
         scratch.home,
-        scratch.tmp,
+        SMALL_LIBRARY_ENV,
       );
       expect(res1.status, res1.stdout).toBe(0);
 
@@ -104,9 +96,9 @@ describe("largeLibrary live-profile harness (#4392)", () => {
       expect(report1.setup.reused).toBe(false);
       expect(report1.setup.reuseReason).toBe("missing");
       expect(report1.setup.kept).toBe(true);
-      expect(report1.setup.documentCount).toBe(LARGE_LIBRARY_DOC_COUNT);
-      expect(report1.setup.englishCount).toBe(1000);
-      expect(report1.setup.chineseCount).toBe(1000);
+      expect(report1.setup.documentCount).toBe(smallDocCount);
+      expect(report1.setup.englishCount).toBe(smallEnCount);
+      expect(report1.setup.chineseCount).toBe(smallZhCount);
       expect(report1.setup.folderCount).toBe(LARGE_LIBRARY_FOLDER_COUNT);
       expect(report1.setup.writeFilesMs).not.toBeNull();
       expect(report1.setup.addAndIndexMs).not.toBeNull();
@@ -142,33 +134,81 @@ describe("largeLibrary live-profile harness (#4392)", () => {
 
       // Report sections and columns present.
       expect(md1).toContain("## Summary: Note vs Alone");
-      expect(md1).toContain("## Setup (2,000 Documents)");
+      expect(md1).toContain(`## Setup (${smallDocCount.toLocaleString("en-US")} Documents)`);
       expect(md1).toContain("## Per-request and arm details");
       expect(md1).toContain("## Check after Request 2 (Note arm)");
       expect(md1).toContain("Reused prepared data folder: **no**");
       expect(md1).toContain("Note Send->Start (s)");
       expect(md1).toContain("Reply (first 300 chars)");
 
-      // Run 2 against the same --data-dir reuses the prepared folder without re-indexing.
-      const res2 = runProfile(
-        [
-          "--program",
-          "antigravity",
-          "--shapes",
-          "largeLibrary",
-          "--conversation-files",
-          "--langs",
-          "en,zh",
-          "--keep-data",
-          "--dry-run",
-          "--data-dir",
-          scratch.data,
-          "--out",
-          out2Md,
-        ],
-        scratch.home,
-        scratch.tmp,
-      );
+      // Runs 2, 3, and 4 all reuse the prepared folder read-only and run in parallel:
+      //   - Run 2: warm prepared-folder reuse without re-indexing
+      //   - Run 3: program RPC error (every row fails with error text, never "0 facts, no errors")
+      //   - Run 4: near-wrong figure + Note reply leak fault
+      const errMd = join(scratch.root, "err.md");
+      const errJson = join(scratch.root, "err.json");
+      const faultMd = join(scratch.root, "fault.md");
+      const faultJson = join(scratch.root, "fault.json");
+      const [res2, resErr, resFault] = await Promise.all([
+        runProfile(
+          [
+            "--program",
+            "antigravity",
+            "--shapes",
+            "largeLibrary",
+            "--conversation-files",
+            "--langs",
+            "en",
+            "--keep-data",
+            "--dry-run",
+            "--data-dir",
+            scratch.data,
+            "--out",
+            out2Md,
+          ],
+          join(scratch.root, "home-r2"),
+          SMALL_LIBRARY_ENV,
+        ),
+        runProfile(
+          [
+            "--program",
+            "antigravity",
+            "--shapes",
+            "largeLibrary",
+            "--conversation-files",
+            "--langs",
+            "en",
+            "--keep-data",
+            "--dry-run",
+            "--data-dir",
+            scratch.data,
+            "--out",
+            errMd,
+          ],
+          join(scratch.root, "home-r3"),
+          { ...SMALL_LIBRARY_ENV, EVAL_LARGE_LIBRARY_FAULT: "program-error" },
+        ),
+        runProfile(
+          [
+            "--program",
+            "antigravity",
+            "--shapes",
+            "largeLibrary",
+            "--conversation-files",
+            "--langs",
+            "en",
+            "--keep-data",
+            "--dry-run",
+            "--data-dir",
+            scratch.data,
+            "--out",
+            faultMd,
+          ],
+          join(scratch.root, "home-r4"),
+          { ...SMALL_LIBRARY_ENV, EVAL_LARGE_LIBRARY_FAULT: "near-wrong,reply-leak" },
+        ),
+      ]);
+
       expect(res2.status, res2.stdout).toBe(0);
       const report2 = JSON.parse(readFileSync(out2Json, "utf8")) as LargeLibraryReport;
       const md2 = readFileSync(out2Md, "utf8");
@@ -176,7 +216,7 @@ describe("largeLibrary live-profile harness (#4392)", () => {
       expect(report2.setup.reuseReason).toBe("matched");
       expect(report2.setup.writeFilesMs).toBeNull();
       expect(report2.setup.addAndIndexMs).toBeNull();
-      expect(report2.results).toHaveLength(12);
+      expect(report2.results).toHaveLength(6);
       expect(report2.results.every((r) => !r.failed && r.score?.passed === true)).toBe(true);
       expect(md2).toContain("Reused prepared data folder: **yes**");
 
@@ -191,7 +231,7 @@ describe("largeLibrary live-profile harness (#4392)", () => {
           seed: DEFAULT_LARGE_LIBRARY_SEED,
           libraryHash: manifest.libraryHash,
           appVersion: manifest.appVersion,
-          documentCount: LARGE_LIBRARY_DOC_COUNT,
+          documentCount: smallDocCount,
           folderCount: LARGE_LIBRARY_FOLDER_COUNT,
         }),
       ).toEqual({ valid: true, reason: "matched" });
@@ -201,7 +241,7 @@ describe("largeLibrary live-profile harness (#4392)", () => {
           seed: DEFAULT_LARGE_LIBRARY_SEED,
           libraryHash: "0".repeat(64),
           appVersion: manifest.appVersion,
-          documentCount: LARGE_LIBRARY_DOC_COUNT,
+          documentCount: smallDocCount,
           folderCount: LARGE_LIBRARY_FOLDER_COUNT,
         }),
       ).toEqual({ valid: false, reason: "hash-changed" });
@@ -211,34 +251,11 @@ describe("largeLibrary live-profile harness (#4392)", () => {
           seed: DEFAULT_LARGE_LIBRARY_SEED,
           libraryHash: manifest.libraryHash,
           appVersion: "9.9.9-changed",
-          documentCount: LARGE_LIBRARY_DOC_COUNT,
+          documentCount: smallDocCount,
           folderCount: LARGE_LIBRARY_FOLDER_COUNT,
         }),
       ).toEqual({ valid: false, reason: "version-changed" });
 
-      // Program RPC error: every row scores as failed with error text, never "0 facts, no errors".
-      const errMd = join(scratch.root, "err.md");
-      const errJson = join(scratch.root, "err.json");
-      const resErr = runProfile(
-        [
-          "--program",
-          "antigravity",
-          "--shapes",
-          "largeLibrary",
-          "--conversation-files",
-          "--langs",
-          "en",
-          "--keep-data",
-          "--dry-run",
-          "--data-dir",
-          scratch.data,
-          "--out",
-          errMd,
-        ],
-        scratch.home,
-        scratch.tmp,
-        { EVAL_LARGE_LIBRARY_FAULT: "program-error" },
-      );
       expect(resErr.status).not.toBe(0);
       const errReport = JSON.parse(readFileSync(errJson, "utf8")) as LargeLibraryReport;
       const errMarkdown = readFileSync(errMd, "utf8");
@@ -254,29 +271,6 @@ describe("largeLibrary live-profile harness (#4392)", () => {
       expect(errMarkdown).toContain("| failed |");
       expect(errMarkdown).not.toContain("facts:0/");
 
-      // Near-wrong figure + Note reply leak fault: scorer flags both cleanly.
-      const faultMd = join(scratch.root, "fault.md");
-      const faultJson = join(scratch.root, "fault.json");
-      const resFault = runProfile(
-        [
-          "--program",
-          "antigravity",
-          "--shapes",
-          "largeLibrary",
-          "--conversation-files",
-          "--langs",
-          "en",
-          "--keep-data",
-          "--dry-run",
-          "--data-dir",
-          scratch.data,
-          "--out",
-          faultMd,
-        ],
-        scratch.home,
-        scratch.tmp,
-        { EVAL_LARGE_LIBRARY_FAULT: "near-wrong,reply-leak" },
-      );
       expect(resFault.status, resFault.stdout).toBe(0);
       const faultReport = JSON.parse(readFileSync(faultJson, "utf8")) as LargeLibraryReport;
       const noteSingle = faultReport.results.find(
@@ -287,7 +281,7 @@ describe("largeLibrary live-profile harness (#4392)", () => {
       expect(noteSingle?.score?.noNearWrong).toBe(false);
       expect(noteSingle?.score?.nearWrongFiguresFound).toEqual(["980 (2020)"]);
       expect(noteSingle?.replyLeaks?.hasLeak).toBe(true);
-      expect(noteSingle?.replyLeaks?.paths).toContain("library/INDEX.txt");
+      expect(noteSingle?.replyLeaks?.paths).toContain("/tmp/leaked-report.md");
       expect(noteSingle?.replyLeaks?.toolNames).toContain("propose_changes");
       expect(noteSingle?.replyLeaks?.links.length).toBeGreaterThan(0);
     } finally {

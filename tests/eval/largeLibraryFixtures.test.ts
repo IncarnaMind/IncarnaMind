@@ -226,4 +226,23 @@ describe("largeLibrary 2,000-Document bilingual fixture set (#4392)", () => {
       }
     }
   });
+
+  it("supports a test-only docsPerFolder size option keeping all 20 Folders, both languages, and all 6 requests", () => {
+    const smallA = buildLargeLibrarySet(DEFAULT_LARGE_LIBRARY_SEED, { docsPerFolder: 1 });
+    const smallB = buildLargeLibrarySet(DEFAULT_LARGE_LIBRARY_SEED, { docsPerFolder: 1 });
+    expect(smallA.hash).toBe(smallB.hash);
+    expect(smallA.folders).toHaveLength(LARGE_LIBRARY_FOLDER_COUNT);
+    expect(smallA.documents).toHaveLength(30);
+    expect(smallA.documents.filter((d) => d.lang === "en")).toHaveLength(15);
+    expect(smallA.documents.filter((d) => d.lang === "zh")).toHaveLength(15);
+    expect(smallA.documents.filter((d) => d.role === "target")).toHaveLength(10);
+    expect(smallA.documents.filter((d) => d.role === "near-wrong")).toHaveLength(10);
+    for (const folder of smallA.folders) {
+      const count = smallA.documents.filter((d) => d.folderName === folder.name).length;
+      expect(count, folder.name).toBeGreaterThanOrEqual(1);
+    }
+    const twoPerFolder = buildLargeLibrarySet(DEFAULT_LARGE_LIBRARY_SEED, { docsPerFolder: 2 });
+    expect(twoPerFolder.documents).toHaveLength(48);
+    expect(() => buildLargeLibrarySet(DEFAULT_LARGE_LIBRARY_SEED, { docsPerFolder: 0 })).toThrow();
+  });
 });
