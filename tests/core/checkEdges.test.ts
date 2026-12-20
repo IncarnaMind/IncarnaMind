@@ -433,4 +433,78 @@ describe("Check subsystem edge cases", { timeout: 60_000 }, () => {
     );
     core.close();
   });
+
+  test("contradictionWatchOf reads a stored plan-limit stop from a Note", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const model = scriptedModel(
+      () => ({ error: { status: 402, message: "You have reached your weekly usage limit" } }),
+      { generate: judgesNothing },
+    );
+    const core = startCore(dataDir, {
+      createChatModel: () => model,
+      contradictionWatch: { delayMs: 0 },
+    });
+    await core.saveChatProvider({ kind: "ollama", modelId: "glm-5.3:cloud" });
+    await core.allowDataFlow("checks", OLLAMA_CLOUD.id);
+    const folder = await core.createLibraryGroup({ name: "Rates", description: "" });
+    const [rateDoc, amendDoc] = await addAndProcess(core, [
+      await writeSourceFile(
+        sources,
+        "Rate.md",
+        "The bank charges an interest rate of 4% per year on standard loans.\n",
+      ),
+      await writeSourceFile(
+        sources,
+        "Amend.md",
+        "From July 2026 the bank charges an interest rate of 6% per year on standard loans.\n",
+      ),
+    ]);
+    if (!rateDoc || !amendDoc) throw new Error("Missing docs.");
+    await core.moveToFolder({ documentIds: [rateDoc.id, amendDoc.id], folderId: folder.id });
+    const found = await core.searchPassages("interest rate of 4%", { mode: "keyword" });
+    const passageId = found.find((p) => p.documentId === rateDoc.id)?.passageId;
+    if (!passageId) throw new Error("Missing passage.");
+
+    const mind = await core.createMind({ title: "Loan plan limit" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: "loan-claim" },
+        content: [
+          {
+            type: "text",
+            text: "The bank charges an interest rate of 4% per year on standard loans.",
+          },
+          {
+            type: "citation",
+            attrs: {
+              passageId,
+              documentId: rateDoc.id,
+              documentName: rateDoc.name,
+              contentHash: rateDoc.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: null,
+              quote: "The bank charges an interest rate of 4% per year on standard loans.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ],
+      },
+    ]);
+    await client.settled();
+    await core.moveToFolder({ mindIds: [mind.id], folderId: folder.id });
+
+    await vi.waitFor(
+      () => {
+        const watch = contradictionWatchOf(client.doc);
+        expect(watch?.stop).toEqual({ reason: "plan-limit", resetsAt: null });
+      },
+      { timeout: 10_000 },
+    );
+    core.close();
+  });
 });

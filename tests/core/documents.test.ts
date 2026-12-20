@@ -426,6 +426,10 @@ describe("Documents", { timeout: 30_000 }, () => {
     expect((await core.searchPassages("Transformer"))[0]?.documentName).toBe("Attention paper");
     await expect(core.renameDocument(document.id, "   ")).rejects.toThrow(InvalidInputError);
     await expect(core.renameDocument("no-such-id", "Name")).rejects.toThrow(NotFoundError);
+    await expect(core.openDocumentFile("no-such-id")).rejects.toMatchObject({
+      name: NotFoundError.name,
+      wording: { key: "error.document.notFound" },
+    });
   });
 
   test("deleting a Document hides it and its Passages; its file isn't touched", async () => {
@@ -448,6 +452,14 @@ describe("Documents", { timeout: 30_000 }, () => {
     expect(await readFile(englishPath, "utf8")).toBe(ENGLISH_NOTES);
     await expect(core.deleteDocument(english.id)).rejects.toThrow(NotFoundError);
     await expect(core.renameDocument(english.id, "Back")).rejects.toThrow(NotFoundError);
+
+    // Deleting a Document while openDocumentFile checks its file on disk hits openablePath's post-check guard.
+    const opening = core.openDocumentFile(chinese.id);
+    await core.deleteDocument(chinese.id);
+    await expect(opening).rejects.toMatchObject({
+      name: NotFoundError.name,
+      wording: { key: "error.document.notFound" },
+    });
   });
 
   test("a deleted file added again becomes a new Document", async () => {

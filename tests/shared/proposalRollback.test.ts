@@ -14,9 +14,16 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
+import { messageReference } from "../../src/core/references";
+import { setOrigins } from "../../src/shared/blockOrigins";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { diffStateVectors } from "../../src/shared/proposalRollback";
-import { keepRevised, pendingProposals, resolveProposals } from "../../src/shared/proposals";
+import {
+  keepRevised,
+  pendingProposals,
+  resolveProposals,
+  restoreRevised,
+} from "../../src/shared/proposals";
 
 function syncPair() {
   const core = new Y.Doc();
@@ -200,5 +207,48 @@ describe("item-level staged Proposal rollback (#4392)", () => {
     expect(
       editorBlocks.toArray().every((el) => !(el as Y.XmlElement).getAttribute(PROPOSAL_ATTRIBUTE)),
     ).toBe(true);
+  });
+
+  it("restoreRevised returns empty when absent or pending, anchors after a sibling block, and returns origin answers", () => {
+    const { core, coreBlocks } = syncPair();
+    core.transact(() => {
+      coreBlocks.insert(0, [
+        paragraphWith("anchor-1", "First paragraph."),
+        paragraphWith("target-1", "Original middle."),
+        paragraphWith("tail-1", "Last paragraph."),
+      ]);
+    });
+
+    expect(core.transact(() => restoreRevised(coreBlocks, "no-such-request"))).toEqual([]);
+
+    setOrigins(core, ["target-1"], {
+      from: messageReference("conv-1", "ans-42"),
+      question: "What was it?",
+    });
+
+    core.transact(() => {
+      const target = coreBlocks.get(1) as Y.XmlElement;
+      keepRevised(coreBlocks, "r-anchor", [target]);
+      coreBlocks.delete(1, 1);
+      const replacement = paragraphWith("rep-1", "Replacement text.");
+      setProposal(
+        replacement,
+        blockProposal({ id: "prop-anchor", request: "r-anchor" }, "insert", ""),
+      );
+      coreBlocks.insert(1, [replacement]);
+    });
+
+    expect(core.transact(() => restoreRevised(coreBlocks, "r-anchor"))).toEqual([]);
+
+    const restored = core.transact(() => {
+      coreBlocks.delete(1, 1);
+      return restoreRevised(coreBlocks, "r-anchor");
+    });
+    expect(restored).toHaveLength(1);
+    expect(restored[0]?.from).toContain('"messageId":"ans-42"');
+    const texts = coreBlocks
+      .toArray()
+      .map((el) => ((el as Y.XmlElement).get(0) as Y.XmlText).toString());
+    expect(texts).toEqual(["First paragraph.", "Original middle.", "Last paragraph."]);
   });
 });
