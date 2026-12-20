@@ -53,12 +53,14 @@ const TIDES = [
 const NOTES = [
   "Tides rise twice a day along this rocky northern coast in winter.",
   "The harbour office posts the high water times each week on the quay.",
+  "Light buoys mark the narrow eastern channel past the breakwater.",
   "Spring tides happen at new moon and at full moon.",
 ];
 
 const REWRITE_CHANGES = [
   { matchText: "Tides rise twice a day", text: "Gulls wheel over the quay at dawn." },
   { matchText: "The harbour office posts", text: "Boats rest on the mud at low water." },
+  { matchText: "Light buoys mark", text: "Lanterns blink along the stone pier at dusk." },
 ];
 
 let dataDir: string;
@@ -112,8 +114,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await writeNote(window, "Harbour notes", NOTES);
       const editor = window.locator('[data-testid="mind-editor"]:visible');
 
-      // Type a request in the Note's own box that rewrites two of the three paragraphs (>50% of
-      // the Note's words), so two changes wait for the User while paragraph 3 stays untouched.
+      // Type a request in the Note's own box that rewrites three of the four paragraphs (>50% of
+      // the Note's words), so three changes wait for the User while paragraph 4 stays untouched.
       await writeOwnAiScenario(scenarioDir, {
         mode: "propose-existing",
         changes: REWRITE_CHANGES,
@@ -125,7 +127,7 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       const footBar = window.getByTestId("changes-foot-bar");
       await expect(footBar).toBeVisible({ timeout: 30_000 });
-      await expect(editor.locator("ins.proposal-insert")).toHaveCount(2);
+      await expect(editor.locator("ins.proposal-insert")).toHaveCount(3);
 
       // Start a held Check on the untouched sentence in the same Note.
       const stepFile = join(scenarioDir, "step-review");
@@ -137,14 +139,15 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
         await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
 
-        // Review the waiting changes while the Check is actively running: stepping to the first
-        // change focuses the editor and keeps the Check running.
+        // Review the waiting changes while the Check is actively running: stepping through the bar
+        // moves across the changes and keeps the Check running.
+        await pointAndClick(window, footBar.getByTestId("changes-foot-next"));
+        await expect(footBar).toBeVisible();
         await pointAndClick(window, editor.locator("ins.proposal-insert").first());
         await expect(editor).toBeFocused();
-        await expect(footBar).toBeVisible();
         await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
 
-        // Release the Check: it finishes on paragraph 3 while both waiting changes remain intact.
+        // Release the Check: it finishes on paragraph 4 while all three waiting changes stay intact.
         await writeFile(stepFile, "99");
         await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
         await expect(window.getByTestId("claim-mark").first()).toHaveAttribute(
@@ -152,7 +155,7 @@ for (const language of ["en", "zh-CN"] as const) {
           "supported",
           { timeout: 30_000 },
         );
-        await expect(editor.locator("ins.proposal-insert")).toHaveCount(2);
+        await expect(editor.locator("ins.proposal-insert")).toHaveCount(3);
         await expect(footBar).toBeVisible();
       } finally {
         await writeFile(stepFile, "99").catch(() => undefined);
@@ -166,7 +169,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(180_000);
     const { app, window } = await launch(language);
     try {
-      await writeNote(window, "Harbour notes", NOTES.slice(0, 2));
+      await writeNote(window, "Harbour notes", NOTES.slice(0, 3));
       await writeOwnAiScenario(scenarioDir, {
         mode: "propose-existing",
         changes: REWRITE_CHANGES,
@@ -179,7 +182,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
 
       // Open a second Note and start a held Check on it.
-      await writeNote(window, "Tide summary", [NOTES[2] ?? ""]);
+      await writeNote(window, "Tide summary", [NOTES[3] ?? ""]);
       await expect(frontMindName(window)).toHaveText("Tide summary");
       const stepFile = join(scenarioDir, "step-bg");
       const readyFile = join(scenarioDir, "ready-bg");

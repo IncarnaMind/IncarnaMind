@@ -331,6 +331,8 @@ test("when the Note's own scope holds nothing, the check says so and offers all 
 
     // In Chinese, adding an unchecked sentence and checking again via ⌘K hits the Note's deleted
     // scope again; Change the Search scope moves focus to the Note's scope-chip remove control.
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
     await setLanguage(window, "zh-CN");
     const editor = window.getByTestId("mind-editor");
     await editor.click();
