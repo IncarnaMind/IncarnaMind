@@ -13,5 +13,4 @@ export const messages = {
   "drop.moveTo.documents": "将 {count} 个文档移动到“{folder}”",
   "drop.moveTo.items": "将 {count} 项移动到“{folder}”",
   "drop.moveTo.minds": "将 {count} 篇笔记移动到“{folder}”",
-  "drop.topLevel": "移到顶层",
 } satisfies Record<keyof typeof english, string>;
