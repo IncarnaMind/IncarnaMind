@@ -42,7 +42,8 @@ const rowOf = (from: HTMLElement | null) => from?.closest<HTMLElement>("[data-ob
  * a short window); in the middle of the window when nothing shows the object.
  */
 function place(panel: HTMLElement, row: HTMLElement | null): Box {
-  const { width, height } = panel.getBoundingClientRect();
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
   const around = row?.getBoundingClientRect();
   const clamp = (value: number, size: number, limit: number) =>
     Math.max(EDGE_PX, Math.min(value, limit - size - EDGE_PX));
@@ -109,10 +110,15 @@ function Panel() {
   useEffect(() => {
     const element = panel.current;
     if (!element) return;
+    let last = { width: element.offsetWidth, height: element.offsetHeight };
     const keepInView = () => {
+      last = { width: element.offsetWidth, height: element.offsetHeight };
       place(element, row);
     };
-    const observed = new ResizeObserver(keepInView);
+    const observed = new ResizeObserver(() => {
+      if (element.offsetWidth === last.width && element.offsetHeight === last.height) return;
+      keepInView();
+    });
     observed.observe(element);
     window.addEventListener("resize", keepInView);
     return () => {
