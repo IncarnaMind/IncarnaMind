@@ -24,7 +24,6 @@ import {
   launchApp,
   linkFolderFromSidebar,
   newMind,
-  pointAt,
   removeDataFolder,
   setLanguage,
 } from "./app";
@@ -434,7 +433,8 @@ test("a sheet's cited row with a quote far to the right (BE and BZ) includes the
   }
 });
 
-test("column BZ saved page highlights the quote, stays within byte budget vs col C, and renders in EN/zh-CN light/dark (#3963)", async (_fixtures, testInfo) => {
+test("column BZ saved page highlights the quote, stays within byte budget vs col C, and renders in EN/zh-CN light/dark (#3963)", async () => {
+  const testInfo = test.info();
   test.setTimeout(120_000);
   const library = join(await realpath(sources), "Library");
   await mkdir(library, { recursive: true });
@@ -559,11 +559,13 @@ test("column BZ saved page highlights the quote, stays within byte budget vs col
     const chip = window.getByTestId("citation-chip").first();
     const card = window.getByTestId("citation-card");
     await expect(async () => {
-      await window.mouse.move(0, 0);
-      await pointAt(window, chip);
+      await chip.click({ timeout: 2000 });
       await expect(card).toBeVisible({ timeout: 2000 });
+      await card
+        .getByTestId("citation-open")
+        .or(card.getByTestId("citation-open-anyway"))
+        .click({ timeout: 2000 });
     }).toPass({ timeout: 20_000 });
-    await card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway")).click();
     const viewer = window.getByRole("tabpanel", { name: "WideBallast" }).getByTestId("viewer");
     await expect(viewer.getByTestId("viewer-cited-page")).toBeVisible({ timeout: 20_000 });
     await expect(
