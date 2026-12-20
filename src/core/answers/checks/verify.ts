@@ -58,7 +58,6 @@ import {
   type ClaimCheckResult,
   type Document,
   type DocumentStatus,
-  type DocumentText,
   type FileCheckMade,
   type FindClaimsResult,
   MIND_COMMENTS_FIELD,
@@ -70,10 +69,13 @@ import {
 } from "../../api";
 import type { PagePart } from "../../documents/extract";
 import type { SlideOutline } from "../../documents/formats/pptx";
+import { unsureSpansIn } from "../../documents/scan/layout";
+import type { UnitsInPages, UnitsReadPace } from "../../documents/unitsInPages";
 import { InvalidInputError, NotFoundError } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
+import { createSliceYielder } from "../../sliceYielder";
 import { recordChanges, recordSources } from "../../wordImports";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
@@ -144,11 +146,28 @@ function within(check: CheckScope, reach: ReadonlySet<string>): CheckScope {
   return { ...check, scope: { ...check.scope, documentIds } };
 }
 
-/** The pages, each with the anchors its stored Unit has, which name a deposition's printed lines. */
-function withAnchors(pages: DocumentText["pages"], units: readonly UnitText[]): DocumentPage[] {
-  const anchors = new Map(units.map((unit) => [unit.page, unit.anchors ?? null]));
-  return pages.map((page) => ({ ...page, anchors: anchors.get(page.page) ?? null }));
-}
+/** How many times a Document whose kept text changed while it was read is read again (#4392). */
+const READS_OF_A_CHANGING_DOCUMENT = 3;
+
+const pagesOf = (units: readonly UnitText[]): DocumentPage[] =>
+  units.map((unit) => ({
+    page: unit.page ?? 1,
+    text: unit.text,
+    kind: unit.kind ?? "page",
+    label: unit.label ?? null,
+    anchors: unit.anchors ?? null,
+  }));
+
+const scannedOf = (units: readonly UnitText[]): ScannedText["pages"] =>
+  units
+    .filter((unit) => unit.label?.scan?.reader !== undefined)
+    .map((unit) => ({
+      page: unit.page ?? 1,
+      text: unit.text,
+      label: unit.label ?? null,
+      anchors: unit.anchors ?? [],
+      unsure: unsureSpansIn(unit),
+    }));
 
 /** What a check started with nothing asked did: its claims checked, or why it didn't run. */
 export type UnaskedCheck =
@@ -176,12 +195,12 @@ export interface VerifyOptions extends CheckRuns {
   /** Throws NotFoundError for a Document that is gone. */
   document(documentId: string): Document;
   onStatus(listener: (document: Document) => void): () => void;
-  readText(documentId: string): DocumentText;
-  /** A live Document's Units as the index keeps them, a workbook's formulas and saved values too (#3278). */
-  readUnits(documentId: string): { contentHash: string; units: UnitText[] };
+  /** A live Document's Units a part at a time, a workbook's formulas and saved values too (#3278, #4392). */
+  readUnitsInPages(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
+  /** Aborted when the core closes, ending an in-flight paged read. */
+  lifetime?: AbortSignal;
   /** A PDF's text-layer pages that hold a table, laid out (#1368); none when it can't be read again. */
   readTables(documentId: string): Promise<ReadonlyMap<number, PagePart[]>>;
-  readScanned(documentId: string): ScannedText;
   /** A deck's slides, read again from its file; null for another kind of file, or when it can't be read again. */
   readSlides(documentId: string): Promise<SlideOutline[] | null>;
   /** A Word file's Blocks as Word import reads them; null for another kind of file, or when it can't be read again. */
@@ -753,6 +772,22 @@ export function createVerify(options: VerifyOptions) {
     }
   }
 
+  async function readUnits(
+    documentId: string,
+  ): Promise<{ contentHash: string; units: UnitText[] } | null> {
+    const pace: UnitsReadPace = {
+      yieldNow: createSliceYielder(0),
+      ...(options.lifetime && { stopped: () => options.lifetime?.aborted === true }),
+    };
+    for (let attempt = 0; attempt < READS_OF_A_CHANGING_DOCUMENT; attempt += 1) {
+      const read = await options.readUnitsInPages(documentId, pace);
+      if (read.kind === "read") return read;
+      if (read.kind === "stopped") return null;
+      options.document(documentId);
+    }
+    return null;
+  }
+
   /**
    * A workbook's sheet, or a range of it, as the check's one table (#3278), or every sheet, each
    * its own table under its name (#3412), every sheet when none is named: each row with a typed-in
@@ -767,8 +802,10 @@ export function createVerify(options: VerifyOptions) {
       const now = options.document(document.id);
       return { ok: false, reason: now.status === "no-text" ? "no-text" : "unreadable" };
     }
+    const read = await readUnits(document.id);
+    if (!read) return { ok: false, reason: "unreadable" };
     const { name } = options.document(document.id);
-    const { contentHash, units } = options.readUnits(document.id);
+    const { contentHash, units } = read;
     const model = workbookOf(document.id, contentHash, units);
     if (!model) return { ok: false, reason: "no-text" };
     const chosen = { ...asked, allSheets: asked.allSheets || asked.sheet === undefined };
@@ -1003,13 +1040,16 @@ export function createVerify(options: VerifyOptions) {
       const locked = now.failure?.reason === "password-protected";
       return { ok: false, reason: locked ? "password-protected" : "unreadable" };
     }
-    const text = options.readText(document.id);
-    const { name, kind, contentHash } = options.document(document.id);
+    const { name, kind, contentHash: initialHash } = options.document(document.id);
     // A Markdown file keeps its own shape: its headings are headings, not "#" in a paragraph (#2771).
     const markdown = kind === "markdown";
     const slides = markdown ? null : await options.readSlides(document.id);
     // A Word file keeps its headings, lists and tables, as its import did (#110); it has no pages.
     const word = markdown || slides ? null : await options.readWordBlocks(document.id);
+    const read = slides || word ? null : await readUnits(document.id);
+    if (!slides && !word && !read) return { ok: false, reason: "unreadable" };
+    const contentHash = read?.contentHash ?? initialHash;
+    const pages = read ? pagesOf(read.units) : [];
     const found = markdown
       ? []
       : slides
@@ -1017,13 +1057,12 @@ export function createVerify(options: VerifyOptions) {
         : word
           ? word.structure.blocks.map((node) => ({ node, pages: [] }))
           : documentBlocks(
-              withAnchors(text.pages, options.readUnits(document.id).units),
+              pages,
               await options.readTables(document.id),
-              options.readScanned(document.id).pages,
+              scannedOf(read?.units ?? []),
             );
     if (markdown) {
-      if (!text.pages.some((each) => each.text.trim() !== ""))
-        return { ok: false, reason: "no-text" };
+      if (!pages.some((each) => each.text.trim() !== "")) return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };
 
     const targetId = options.createCheck(document.id, contentHash);
@@ -1031,21 +1070,21 @@ export function createVerify(options: VerifyOptions) {
       const doc = blocks.doc;
       if (!doc) return;
       const nodes = markdown
-        ? markdownToBlocks(text.pages.map((each) => each.text).join("\n\n"))
+        ? markdownToBlocks(pages.map((each) => each.text).join("\n\n"))
         : found.map(({ node }) => node);
       const elements = nodes.map((node) => createElement(node));
-      blocks.insert(0, elements);
-      const pages: Record<string, number> = {};
+      const pageByBlock: Record<string, number> = {};
       const record = (element: Y.XmlElement, page: number | undefined) => {
         if (page === undefined) return;
         for (const each of [element, ...element.createTreeWalker(() => true)]) {
           const id = each instanceof Y.XmlElement ? each.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-          if (typeof id === "string") pages[id] = page;
+          if (typeof id === "string") pageByBlock[id] = page;
         }
       };
+      blocks.insert(0, elements);
       elements.forEach((element, index) => {
         if (markdown) {
-          record(element, text.pages[0]?.page ?? 1);
+          record(element, pages[0]?.page ?? 1);
           return;
         }
         const shown = found[index]?.pages ?? [];
@@ -1080,13 +1119,13 @@ export function createVerify(options: VerifyOptions) {
             const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
             return typeof id === "string" ? [id] : [];
           })
-        : Object.keys(pages);
+        : Object.keys(pageByBlock);
       setTextOrigin(doc, ids, "checked-document");
       const pictures = slides?.reduce((total, slide) => total + slide.images.length, 0) ?? 0;
       writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
         documentId: document.id,
         documentName: name,
-        pages,
+        pages: pageByBlock,
         claims: null,
         comments: word !== null,
         ...(pictures > 0 && { pictures }),

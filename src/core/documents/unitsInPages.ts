@@ -37,6 +37,8 @@ export type UnitsInPages =
 
 const SIZES = `SELECT id, octet_length(text) AS bytes FROM document_pages
   WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
+const IDS = `SELECT id FROM document_pages
+  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
 /**
  * A version's Units as `readUnits` reads them, each with its size; a Unit longer than the most
  * one read takes comes without its text, so it is never held whole.
@@ -71,6 +73,9 @@ export async function readUnitsInPages(
   const whole = readWhole(db, documentId, contentHash, most);
   if (whole) return { kind: "read", contentHash, units: whole.map(toUnit) };
   const current = () => versionNow(db, documentId) === contentHash;
+  await pace.yieldNow();
+  if (pace.stopped?.()) return { kind: "stopped" };
+  if (!current()) return { kind: "changed" };
   const sizes = db.all<UnitSize>(SIZES, [documentId, contentHash]);
   const units: UnitText[] = [];
   for (const part of partsOf(sizes, most)) {
@@ -85,7 +90,7 @@ export async function readUnitsInPages(
     if (read === null) return { kind: "changed" };
     for (const row of read) units.push(toUnit(row));
   }
-  const now = db.all<UnitSize>(SIZES, [documentId, contentHash]);
+  const now = db.all<{ id: string }>(IDS, [documentId, contentHash]);
   const same =
     current() &&
     now.length === sizes.length &&

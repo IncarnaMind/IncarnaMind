@@ -236,12 +236,10 @@ export interface ChecksOptions
     VerifyOptions,
     | "document"
     | "onStatus"
-    | "readText"
-    | "readUnits"
+    | "readUnitsInPages"
     | "readTables"
     | "readSlides"
     | "readWordBlocks"
-    | "readScanned"
     | "createCheck"
     | "recordAiUse"
     | "unread"
@@ -1625,6 +1623,7 @@ export function createChecks(given: ChecksOptions) {
 
   const verify = createVerify({
     ...options,
+    lifetime: options.closed,
     log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     prepare,
