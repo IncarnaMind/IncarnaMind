@@ -1,6 +1,6 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { OwnAiEnd } from "../adapters";
-import type { AgentProblem, AgentToolName, NoteDoing } from "../api";
+import type { AgentProblem, AgentToolName, NoteAction, NoteDoing } from "../api";
 import { MindReadOnlyError } from "../errors";
 import type { ReplyWritingLandedVersion } from "./noteWritePlace";
 import { InvalidNoteWrite } from "./noteWriteRefusal";
@@ -41,6 +41,58 @@ export interface ReplyWritingHears {
   replyWritingLanded?(mindId: string): ReplyWritingLandedVersion | undefined;
   /** Latest unplaced-writing reason for this turn, consumed once by the next Tool result (#4392). */
   takeReplyWritingFailure?(): string | null;
+}
+
+const START_WRITING_OWN_LABEL =
+  /^(?:(?:mcp\s+tool\s+|(?:mcp[_:])?[a-z0-9][a-z0-9_.-]*(?:__|[_:./]))?start_writing(?:\s+\([^)]*\))?)$/i;
+
+function claimLateStartNotice<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  id?: string,
+): boolean {
+  if (entry.receivedSaid) return false;
+  if (!id) return true;
+  if (entry.lateStartToolId !== null) return false;
+  entry.lateStartToolId = id;
+  entry.seenToolIdsAtStart.add(id);
+  entry.seenOwnIdsAtStart.add(id);
+  return true;
+}
+
+/**
+ * Whether an active writing should ignore a not-done `tool` progress step because it belongs to
+ * the `start_writing` call that opened it (seen before `begin`, first late `start_writing` notice
+ * before any text, or a repeated update with that same id) rather than a new Tool call (#4392).
+ */
+export function isStartWritingNotice<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  step: { readonly name: string; readonly id?: string },
+): boolean {
+  if (step.id && (entry.seenToolIdsAtStart.has(step.id) || entry.seenOwnIdsAtStart.has(step.id))) {
+    return true;
+  }
+  if (step.name !== "start_writing") return false;
+  return claimLateStartNotice(entry, step.id);
+}
+
+/**
+ * Whether an active writing should ignore an `own` progress step (including a title-only preview)
+ * because it is a notice of the `start_writing` call that opened it rather than another tool call
+ * (#4392).
+ */
+export function isOwnStartWritingNotice<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  step: { readonly id?: string; readonly action: Pick<NoteAction, "kind" | "value"> },
+): boolean {
+  if (step.id && (entry.seenOwnIdsAtStart.has(step.id) || entry.seenToolIdsAtStart.has(step.id))) {
+    return true;
+  }
+  const matches =
+    step.action.kind === "tool"
+      ? step.action.value === "start_writing"
+      : (step.action.kind === "other" || step.action.kind === "command") &&
+        START_WRITING_OWN_LABEL.test(step.action.value.trim());
+  return matches && claimLateStartNotice(entry, step.id);
 }
 
 export interface ReplyWritingTurn {
@@ -103,8 +155,9 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
   readonly priorSegments: readonly string[];
-  readonly seenToolIdsAtStart: ReadonlySet<string>;
-  readonly seenOwnIdsAtStart: ReadonlySet<string>;
+  readonly seenToolIdsAtStart: Set<string>;
+  readonly seenOwnIdsAtStart: Set<string>;
+  lateStartToolId: string | null;
   readonly segment: ReplySegment;
   partId: string | undefined;
   segmentText: string;

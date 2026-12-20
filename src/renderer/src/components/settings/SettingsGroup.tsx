@@ -189,7 +189,7 @@ export function SettingsRow({
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{control}</div>
         )}
       </div>
-      {present(children) && <div className="px-4 pb-3">{children}</div>}
+      {present(children) && <div className="px-4 pb-3 empty:hidden">{children}</div>}
     </div>
   );
 }

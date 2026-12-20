@@ -111,8 +111,10 @@ export function errorMessage(
   error: unknown,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  const { message, wording } = describeError(error);
-  return wording ? t(wording.key, wording.values) : message;
+  const { message, wording, reason, programError } = describeError(error);
+  if (programError) return t("error.action.plain");
+  if (wording) return t(wording.key, wording.values);
+  return reason ? t(reason) : message;
 }
 
 /** What a provider's error says, in the interface language when the core worded it. */

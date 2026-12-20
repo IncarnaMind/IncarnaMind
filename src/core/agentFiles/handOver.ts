@@ -12,11 +12,12 @@ import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import type { Logger } from "../adapters";
 import type { FoundClaim, HandedCheck, HandOverDone } from "../agents/handedFiles";
 import { AgentRefusedError } from "../agents/refusals";
-import type { UnaskedCheck, UnaskedOptions } from "../answers/checks/verify";
+import type { MakeFileCheckInput, UnaskedCheck, UnaskedOptions } from "../answers/checks/verify";
 import type { Document, FileCheckMade, HandedFile } from "../api";
 import { hashBytes, hashFile, isGone } from "../documents/files";
 import { type WrittenFile, writeWholeFile } from "../documents/writeWhole";
 import type { Language } from "../language";
+import { cardUnreadWords, unreadWords } from "./handOverUnread";
 import type { AgentFiles, StoredHandedFile, StoredHandedVersion } from "./index";
 
 /** The data folder's folder of handed-over files. */
@@ -104,7 +105,7 @@ export interface HandOverDeps {
   rename(documentId: string, name: string): void;
   assign(documentId: string, folderId: string): void;
   /** The version's check, kept with it, not in a Note (#4170). */
-  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  makeCheck(input: MakeFileCheckInput): Promise<FileCheckMade>;
   checkUnasked(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck>;
   mindTitle(mindId: string): string;
   /**
@@ -454,38 +455,6 @@ export function createHandOver(deps: HandOverDeps) {
     });
     runs.set(mindId, run);
   }
-
-  const unreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
-    switch (result.reason) {
-      case "too-many":
-        return deps.say(
-          result.kind === "items"
-            ? "agents.handOver.unread.too-many-items"
-            : "agents.handOver.unread.too-many",
-          {
-            typed: result.typed,
-            most: result.most,
-          },
-        );
-      case "password-protected":
-      case "no-text":
-      case "range":
-        return deps.say(`agents.handOver.unread.${result.reason}`);
-      default:
-        return deps.say("agents.handOver.unread.unreadable");
-    }
-  };
-
-  const cardUnreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
-    if (result.reason === "too-many") {
-      const most = new Intl.NumberFormat(deps.language?.() ?? "en").format(result.most);
-      return deps.say(
-        result.kind === "items" ? "noteColumn.saved.tooManyItems" : "noteColumn.saved.tooMany",
-        { most },
-      );
-    }
-    return unreadWords(result);
-  };
 
   const doneOf = (
     file: StoredHandedFile,
@@ -1143,13 +1112,14 @@ export function createHandOver(deps: HandOverDeps) {
     requireReach(input, file);
     const made = await deps.makeCheck({
       documentId,
+      contentHash,
       ...(file.kind === "xlsx" && { allSheets: true }),
     });
     if (deps.signal.aborted) throw new Error("Closed.");
     stillThere(file);
     if (!made.ok) {
-      const words = unreadWords(made);
-      const cardWords = cardUnreadWords(made);
+      const words = unreadWords(deps, made);
+      const cardWords = cardUnreadWords(deps, made);
       if (cardWords !== words) cardUnreads.set(version.id, cardWords);
       store.setUnread(version.id, words);
       return doneOf(file, { ...version, unread: words });

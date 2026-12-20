@@ -9,6 +9,7 @@ import { useAppStore } from "../store";
 import { closeTip } from "../tips";
 import { ProblemLine } from "./ProblemLine";
 import { SettingsGroup, SettingsSection, SettingsSwitchRow } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 const TARGET = ["background"] as const;
 
@@ -22,7 +23,7 @@ const TARGET = ["background"] as const;
 export function BackgroundSettings() {
   const t = useT();
   const keepRunning = useAppStore((state) => state.settings?.device.keepRunning);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const keepRunningSave = useSettingSave();
   const [login, setLogin] = useState<OpenAtLogin | null>(null);
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
@@ -43,14 +44,19 @@ export function BackgroundSettings() {
 
   const setOpenAtLogin = (on: boolean) => {
     if (!login) return;
-    closeTip("call-offers");
     const before = login;
     setLogin({ ...login, on });
     setFailed(null);
-    core.setOpenAtLogin(on).then(setLogin, (error: unknown) => {
-      setLogin(before);
-      setFailed({ error });
-    });
+    core.setOpenAtLogin(on).then(
+      (saved) => {
+        setLogin(saved);
+        closeTip("call-offers");
+      },
+      (error: unknown) => {
+        setLogin(before);
+        setFailed({ error });
+      },
+    );
   };
 
   return (
@@ -89,11 +95,14 @@ export function BackgroundSettings() {
           detail={t(mac ? "settings.keepRunning.detail.mac" : "settings.keepRunning.detail.other")}
           checked={keepRunning}
           onChange={(on) => {
-            closeTip("call-offers");
-            void updateSettings({ device: { keepRunning: on } });
+            void keepRunningSave.save({ device: { keepRunning: on } }).then((ok) => {
+              if (ok) closeTip("call-offers");
+            });
           }}
           switchTestId="keep-running-switch"
-        />
+        >
+          <SettingSaveProblem failed={keepRunningSave.failed} />
+        </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
   );

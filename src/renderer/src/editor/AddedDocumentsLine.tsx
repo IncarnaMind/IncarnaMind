@@ -42,11 +42,14 @@ export function useWatchAddedDocuments(editor: Editor, mindId: string): void {
     state.status.kind === "ready" ? state.documents : null,
   );
   const library = useAppStore((state) => state.library);
+  const running = useChecks((state) => state.running[mindId] !== undefined);
+  const asking = useMindCheck((state) => state.asking[mindId] !== undefined);
   useEffect(() => {
     if (checks === "" || documents === null || library === null) {
       setAdded(mindId, null);
       return;
     }
+    if (running || asking) return;
     let live = true;
     const timer = setTimeout(() => {
       core
@@ -66,7 +69,7 @@ export function useWatchAddedDocuments(editor: Editor, mindId: string): void {
       live = false;
       clearTimeout(timer);
     };
-  }, [checks, documents, library, mindId]);
+  }, [asking, checks, documents, library, mindId, running]);
   useEffect(() => () => setAdded(mindId, null), [mindId]);
 }
 

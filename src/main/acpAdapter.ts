@@ -41,7 +41,7 @@ import {
 } from "./acpPermissionMode";
 import { acpToolOutput, createAcpOwnSteps, createAcpTitlePreviews } from "./acpStepPreviews";
 import { waitBounded, waitSettle } from "./acpTiming";
-import { isAcpFileSearchTool } from "./acpToolNames";
+import { isAcpFileSearchTool, resolveConversationOurTool } from "./acpToolNames";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -1245,11 +1245,12 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
       const merged = asks.mergeToolCall(toolCalls.get(callId), update);
       keepCall(callId, merged);
       const status = text(merged.status);
+      const resolvedOur = resolveConversationOurTool(merged, serverName, asks.directOurTool);
 
       if (status === "completed" || status === "failed" || status === "cancelled") {
         if (!isChild) finishThought();
         const startedDirect = announcedDirect.get(callId) ?? null;
-        const directTool = asks.directOurTool(merged, serverName) ?? startedDirect;
+        const directTool = resolvedOur?.name ?? startedDirect;
         const preview = previews.ended(callId);
         const onlyOurServer = directTool !== null || asks.isOnlyOurServer(merged, serverName);
         const output = onlyOurServer ? "" : acpToolOutput(merged);
@@ -1280,7 +1281,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           preview.drop();
           // Its step is the one the server keeps once it hears it; one whose input wasn't told
           // counts here, as a told one did (#3955).
-          if (!inputTold) kept.called(object(merged.rawInput));
+          if (!inputTold) kept.called(resolvedOur ? resolvedOur.input : object(merged.rawInput));
           if (!isChild && directTool !== null) reportDone(directTool);
           if (status === "completed") prepared.onOurToolCompleted?.(merged, version);
         } else {
@@ -1306,24 +1307,23 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
       going.set(callId, performance.now());
       helpers.cancelSettle();
-      const directTool = asks.directOurTool(merged, serverName);
-      if (directTool !== null) {
+      if (resolvedOur !== null) {
         previews.drop(callId);
         if (!isChild) finishThought();
-        const rawInput = object(merged.rawInput);
+        const rawInput = resolvedOur.input;
         const hasInput = Object.keys(rawInput).length > 0;
         if (
           (status === "pending" || (status === "in_progress" && !hasInput)) &&
           !toldDirectStart.has(callId)
         ) {
           toldDirectStart.add(callId);
-          announcedDirect.set(callId, directTool);
-          progress?.({ kind: "tool", name: directTool, id: callId });
+          announcedDirect.set(callId, resolvedOur.name);
+          progress?.({ kind: "tool", name: resolvedOur.name, id: callId });
         }
         if (status === "in_progress" && hasInput && !toldDirectInput.has(callId)) {
           toldDirectInput.add(callId);
-          announcedDirect.set(callId, directTool);
-          progress?.({ kind: "tool", name: directTool, id: callId, input: rawInput });
+          announcedDirect.set(callId, resolvedOur.name);
+          progress?.({ kind: "tool", name: resolvedOur.name, id: callId, input: rawInput });
         }
         return;
       }

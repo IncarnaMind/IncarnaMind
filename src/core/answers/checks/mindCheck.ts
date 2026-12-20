@@ -461,18 +461,18 @@ export function createMindCheck(options: MindCheckOptions) {
     if (since === undefined) return found;
     const joined = new Map<boolean, { id: string; joinedAt: string }[]>();
     const joinedIn = (widened: boolean) => {
+      const cached = joined.get(widened);
+      if (cached !== undefined) return cached;
       const { check } = options.scopeOf(mindId, widened);
-      const known =
-        joined.get(widened) ??
-        options.documents.joinedAfter(
-          check.scope.documentIds,
-          since,
-          widened
-            ? null
-            : check.marked.chosen
-              ? oneFolderOf(check.marked.chosen)
-              : check.marked.folderId,
-        );
+      const known = options.documents.joinedAfter(
+        check.scope.documentIds,
+        since,
+        widened
+          ? null
+          : check.marked.chosen
+            ? oneFolderOf(check.marked.chosen)
+            : check.marked.folderId,
+      );
       joined.set(widened, known);
       return known;
     };

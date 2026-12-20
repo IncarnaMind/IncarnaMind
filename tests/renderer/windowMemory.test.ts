@@ -14,7 +14,7 @@ describe("The drafts a reload leaves", () => {
     const full = {
       text: "Compare these",
       scope: { folderIds: ["f"], tagIds: [], documentIds: ["d"] },
-      skill: "summarise-document",
+      skill: "meeting-team",
       pastes: [
         { id: "p1", text: "A long paste.", place: { mindId: "mind", conversationId: null } },
       ],

@@ -872,6 +872,16 @@
       @apply p-0;
       box-shadow: none;
     }
+    th.viewer-grid-gap,
+    td.viewer-grid-gap {
+      @apply bg-frame px-1 text-center text-small text-ink-meta;
+      box-shadow:
+        inset -1px 0 0 var(--color-rule),
+        inset 0 -1px 0 var(--color-rule);
+    }
+    tr.viewer-grid-row-gap {
+      height: 18px;
+    }
   }
   /* A workbook's cells: Excel's text colour and spacing, each cell's look inline. */
   .viewer-grid--styled td {

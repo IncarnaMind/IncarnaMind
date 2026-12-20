@@ -28,6 +28,7 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { CheckDecisionRow } from "./CheckDecisionRow";
 import { CheckWritesRow } from "./CheckWritesRow";
 import { DocumentSearchRows } from "./DocumentSearchRows";
@@ -160,6 +161,7 @@ function ModelRow({
   roles: ModelRoles | null;
   children?: React.ReactNode;
 }) {
+  const { failed, save } = useSettingSave();
   const focusPicker = useCallback(() => document.getElementById(id)?.focus(), [id]);
   const reached = useSettingsTarget<HTMLDivElement>(
     job === "chatModel" ? ANSWERS : NONE,
@@ -184,10 +186,12 @@ function ModelRow({
           providers={providers}
           roles={roles}
           describedBy={tip === undefined ? `${id}-line` : `${id}-line ${id}-tip`}
+          onSave={save}
         />
       }
     >
       {children}
+      <SettingSaveProblem failed={failed} />
     </SettingsRow>
   );
 }
@@ -198,6 +202,7 @@ const TRANSCRIPTION: readonly SettingsTarget[] = ["transcription"];
 function TranscriptionRow({ id, services }: { id: string; services: ServicesView }) {
   const t = useT();
   const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
+  const { failed, save } = useSettingSave();
   const setUp = useTranscriptionSetUp(id, services);
   const reached = useSettingsTarget<HTMLDivElement>(TRANSCRIPTION, true, () =>
     document.getElementById(id)?.focus(),
@@ -227,10 +232,12 @@ function TranscriptionRow({ id, services }: { id: string; services: ServicesView
           setUp={setUp.rows}
           onAddKey={() => useAppStore.getState().openSettings("ai", "add-provider")}
           onChosen={setUp.onChosen}
+          onSave={save}
         />
       }
     >
       {setUp.panel}
+      <SettingSaveProblem failed={failed} />
     </SettingsRow>
   );
 }
@@ -247,7 +254,7 @@ function WebSearchRow({ id }: { id: string }) {
   const on = useAppStore((state) => state.settings?.user.webSearch);
   const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
   const readiness = useAppStore((state) => state.chatReadiness);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
 
   const reached = useSettingsTarget<HTMLDivElement>(WEB, on !== undefined, () =>
     document.getElementById(id)?.focus({ preventScroll: true }),
@@ -283,10 +290,12 @@ function WebSearchRow({ id }: { id: string }) {
         <SettingsSwitch
           id={id}
           checked={on}
-          onChange={(next) => void updateSettings({ user: { webSearch: next } })}
+          onChange={(next) => void save({ user: { webSearch: next } })}
           testId="web-search-switch"
         />
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsRow>
   );
 }

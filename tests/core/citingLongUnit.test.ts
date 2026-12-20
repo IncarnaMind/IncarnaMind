@@ -288,7 +288,7 @@ describe("citing a quote in a one-line text kept as one Unit (#4595)", () => {
     const { citing } = citingOf([unit], "", `${rows[14_999]}\n${rows[15_000]}`);
     expect(shown(citing.citeQuote("p", MARKER))).toEqual({
       ...FOUND,
-      location: { kind: "rows", sheet: "Berths", from: 3, to: 3 },
+      location: { kind: "rows", sheet: "Berths", from: 3, to: 3, columns: { from: 1, to: 1 } },
       quote: MARKER,
     });
   });

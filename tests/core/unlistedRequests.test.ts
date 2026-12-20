@@ -8,7 +8,6 @@
  * `npx vitest run tests/core/unlistedRequests.test.ts -u`.
  */
 import { describe, expect, test, vi } from "vitest";
-import { DRAFT_INSTRUCTIONS } from "../../src/core/skills/draft";
 import { setUpWithDocuments, shownPassages, transcriptCitations } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
@@ -199,7 +198,7 @@ describe("A model no list names, or one in a flow no list admits it to", {
   });
 
   test.each(["en", "zh-CN"] as const)(
-    "a check request and the draft instructions say Note, never Mind (%s)",
+    "a check request says Note, never Mind (%s)",
     async (language) => {
       const checked = fixingModel(
         "Tides says spring tides follow new and full moons [^1].",
@@ -212,7 +211,6 @@ describe("A model no list names, or one in a flow no list admits it to", {
       ).toMatchObject({ verdict: "supported" });
 
       expect(oldWordsSent(checked)).toEqual([]);
-      expect(oldWordsIn(DRAFT_INSTRUCTIONS)).toEqual([]);
     },
   );
 });

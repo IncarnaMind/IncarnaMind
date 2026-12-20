@@ -10,8 +10,6 @@ export const messages = {
     "Matching document passages, the live transcript, and text from your selected meeting window",
   "consent.data.checked-sentences":
     "Each sentence of a note you check, with its paragraph, and the passages from your Documents found for it or cited in it, with their Documents’ names and pages",
-  "consent.data.connector-search":
-    "What you type in the Connectors search, sent on every search; IncarnaMind asks before the first one",
   "consent.data.document-names":
     "The names, Folders and Tags of the Documents and notes a Question or a command finds (up to 50 Documents)",
   "consent.data.document-text":
@@ -79,12 +77,9 @@ export const messages = {
   "consent.data.search-terms":
     "What you or an Answer search for: the words and filters, such as years. An Answer’s words are written by the model from your Question and what it read, so they can include its text.",
   "consent.data.selection": "The selected text and its paragraphs, each time you ask",
-  "consent.data.skill-files":
-    "The names and descriptions of the Skills that are on, and the instructions and files of the Skills an Answer loads",
   "consent.data.source-quotes":
     "The quotes from your Documents that the selected text’s Citations name, when a change rewrites or removes cited text",
   "consent.data.tool-arguments": "What an Answer asks its Tools, such as what to look up",
-  "consent.data.tool-results": "Results of Connectors and Skill scripts an Answer uses",
   "consent.data.verified-document": "The sentences of a document you verify, to find claims",
   "consent.data.watched-sentences":
     "After a new version of a Document, the cited sentences of the notes in its Folder, to check them for contradictions",
@@ -117,10 +112,6 @@ export const messages = {
   "consent.flow.chat.purpose": "answer your Questions",
   "consent.flow.checks": "Checks",
   "consent.flow.checks.purpose": "check sentences, notes and documents against your Documents",
-  "consent.flow.connector-registry": "Connector search",
-  "consent.flow.connector-registry.purpose": "find community connectors in the MCP Registry",
-  "consent.flow.connectors": "Connectors",
-  "consent.flow.connectors.purpose": "use its Tools in your Answers",
   "consent.flow.decision-checks": "Checks by a decision model",
   "consent.flow.decision-checks.purpose":
     "read each sentence of a note you check before your AI model does",

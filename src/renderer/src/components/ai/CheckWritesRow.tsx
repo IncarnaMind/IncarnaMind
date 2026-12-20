@@ -1,6 +1,7 @@
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { SettingsSwitchRow } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 
 /**
  * Settings › AI › Check what the assistant and your own AI write (#3154, #3576): a switch, off by
@@ -11,7 +12,7 @@ import { SettingsSwitchRow } from "../settings/SettingsGroup";
 export function CheckWritesRow({ assistant }: { assistant: boolean }) {
   const t = useT();
   const on = useAppStore((state) => state.settings?.user.checkAssistantWrites);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   if (on === undefined) return null;
   return (
     <SettingsSwitchRow
@@ -19,8 +20,10 @@ export function CheckWritesRow({ assistant }: { assistant: boolean }) {
       label={t(assistant ? "ai.jobs.checkWrites" : "ai.jobs.checkWrites.ownAi")}
       detail={t("ai.jobs.checkWrites.line")}
       checked={on}
-      onChange={(next) => void updateSettings({ user: { checkAssistantWrites: next } })}
+      onChange={(next) => void save({ user: { checkAssistantWrites: next } })}
       switchTestId="check-writes-switch"
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsSwitchRow>
   );
 }

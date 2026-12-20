@@ -95,13 +95,64 @@ export function quoteBoxes(
   return boxes.length > 0 ? boxes : null;
 }
 
+/** The hidden capture window's width in CSS pixels, shared with sheet capture slicing (#3963). */
+export const CITED_PAGE_WIDTH = 1000;
+
 /**
- * What a cited page shows of its Units: the rows a sheet's Citation covers,
- * or all of them, for every other kind of Location.
+ * What a cited page shows of its Units: the rows (and 0-based columns when known) a sheet's
+ * Citation covers, or all of them, for every other kind of Location.
  */
 export type PageArea =
-  | { kind: "rows"; sheet: string | null; from: number; to: number }
+  | {
+      kind: "rows";
+      sheet: string | null;
+      from: number;
+      to: number;
+      columns?: { from: number; to: number };
+    }
   | { kind: "page" | "slide" | "section" | "lines" | "time" };
+
+const isPositiveInt = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/** What a Location's picture shows: a sheet's cited rows (and columns when known), or all of its Units. */
+export function pageAreaOf(
+  location: Exclude<CitationLocation, { kind: "properties" | "library" | "screen" }>,
+): PageArea {
+  if (location.kind !== "rows") return { kind: location.kind };
+  const { sheet, from, to, columns } = location;
+  return { kind: "rows", sheet, from, to, ...(columns && { columns }) };
+}
+
+/** Parses a stored `cited_pages.area` JSON value, including optional 0-based `columns`. */
+export function parsePageArea(
+  stored: string,
+  parseColumns: (value: unknown) => { from: number; to: number } | undefined,
+): PageArea {
+  const value: unknown = JSON.parse(stored);
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const { kind, sheet, from, to, columns } = value as Record<string, unknown>;
+    if (
+      kind === "rows" &&
+      isPositiveInt(from) &&
+      isPositiveInt(to) &&
+      (sheet === null || typeof sheet === "string")
+    ) {
+      const span = parseColumns(columns);
+      return { kind, sheet, from, to, ...(span && { columns: span }) };
+    }
+    if (
+      kind === "page" ||
+      kind === "slide" ||
+      kind === "section" ||
+      kind === "lines" ||
+      kind === "time"
+    ) {
+      return { kind };
+    }
+  }
+  throw new Error("A cited page's area couldn't be read.");
+}
 
 /** A cited page to draw: the cited Units of a Document, as its file is now. */
 export interface PageCaptureRequest {

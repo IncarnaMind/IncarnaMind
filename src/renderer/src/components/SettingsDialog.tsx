@@ -24,6 +24,7 @@ import { SuggestionSettings } from "./SuggestionSettings";
 import { MovedToAi } from "./settings/MovedToAi";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { dialogFrameClass, navRowClass } from "./ui";
 import { useBackdropClose, useModal } from "./useModal";
 
@@ -214,7 +215,7 @@ function InterfaceSettings() {
 function LanguageRow() {
   const t = useT();
   const language = useAppStore((state) => state.settings?.user.language);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   if (language === undefined) return null;
   return (
     <SettingsPopUpRow
@@ -224,9 +225,11 @@ function LanguageRow() {
       value={language}
       options={languageOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
       onChange={(value) => {
-        if (value !== language) void updateSettings({ user: { language: value } });
+        if (value !== language) void save({ user: { language: value } });
       }}
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsPopUpRow>
   );
 }
 
