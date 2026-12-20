@@ -269,7 +269,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
 
   const citations = await citationsOf(
     window,
-    [...added, ...linkedA, ...linkedB],
+    [...added.slice(0, -3), ...linkedA, ...linkedB],
     documents,
     size.citations,
   );
@@ -319,13 +319,16 @@ async function fillProfile(profile: ProfileName): Promise<void> {
     async (core, given) => {
       const tags = [];
       for (const name of given.tags) tags.push(await core.createTag({ name }));
-      const documents = await core.listDocuments();
+      const documents = (await core.listDocuments()).filter(
+        (d) => d.meetingMindId === null && d.kind !== "transcript",
+      );
       for (const [index, document] of documents.entries()) {
         const tag = tags[index % tags.length];
         if (tag && index % 3 === 0) await core.addDocumentTag(document.id, tag.id);
       }
       const folder = await core.createLibraryGroup({ name: given.folder, description: "" });
-      for (const document of documents.filter((d) => d.linkedFolderId === null).slice(0, 8))
+      const unfiled = documents.filter((d) => d.linkedFolderId === null);
+      for (const document of unfiled.slice(0, Math.min(8, Math.max(0, unfiled.length - 3))))
         await core.assignDocumentGroup(document.id, folder.id);
       for (const document of documents.filter((d) => d.kind === "markdown").slice(0, 5)) {
         const text = await core.readDocumentText(document.id);
