@@ -295,3 +295,72 @@ test("Shift+ArrowLeft pressed as the Note takes the focus back keeps the letter 
   expect([editor.state.selection.anchor, editor.state.selection.head]).toEqual([13, 12]);
   expect(shown.focusOffset).toBe(11);
 });
+
+test("clicking into selected words right after focus returns keeps the caret through ProseMirror's 20 ms focus check (#1741)", () => {
+  vi.useFakeTimers();
+  const element = document.body.appendChild(document.createElement("div"));
+  const editor = new Editor({
+    element,
+    extensions: [...editorExtensions(), PageCaret],
+    content: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: LINE }] }],
+    },
+  });
+  editors.push(editor);
+  const userBlocking: (() => void)[] = [];
+  vi.stubGlobal("scheduler", {
+    postTask: (callback: () => void) => {
+      userBlocking.push(callback);
+      return Promise.resolve();
+    },
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    element.remove();
+  });
+  const text = editor.view.dom.querySelector("p")?.firstChild ?? null;
+  const from = LINE.indexOf("outer");
+  const to = from + "outer harbour pier".length;
+  const caret = LINE.indexOf("harbour") + 3;
+  const shown = { anchorNode: text, anchorOffset: from, focusNode: text, focusOffset: to };
+  Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+    configurable: true,
+    value: () => ({
+      ...shown,
+      get isCollapsed() {
+        return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
+      },
+      rangeCount: 1,
+      collapse(node: Node, offset: number) {
+        Object.assign(shown, { anchorNode: node, anchorOffset: offset });
+        Object.assign(shown, { focusNode: node, focusOffset: offset });
+      },
+      extend(node: Node, offset: number) {
+        Object.assign(shown, { focusNode: node, focusOffset: offset });
+      },
+      addRange() {},
+      removeAllRanges() {},
+    }),
+  });
+  Object.assign(page.defaultView as object, { Selection: class {} });
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + from, 1 + to)),
+  );
+  vi.runAllTimers();
+
+  // Esc from Find returns focus with the match selected, starting ProseMirror's 20 ms focus check.
+  editor.view.dom.dispatchEvent(new (page.defaultView as typeof globalThis).Event("focus"));
+  // A click into the match fires mouseup and collapses the page's selection before selectionchange.
+  editor.view.dom.dispatchEvent(new (page.defaultView as typeof globalThis).Event("mouseup"));
+  shown.anchorOffset = caret;
+  shown.focusOffset = caret;
+  for (const task of userBlocking.splice(0)) task();
+  vi.advanceTimersByTime(20);
+  expect(editor.state.selection.empty).toBe(true);
+  expect(editor.state.selection.from).toBe(1 + caret);
+  expect(shown.anchorOffset).toBe(caret);
+  expect(shown.focusOffset).toBe(caret);
+});

@@ -8,7 +8,6 @@ import {
   noteAgentsNow,
   useAgentsToAsk,
   useConnectedAgentsRead,
-  useNoteAgents,
   useNoteAgentsRead,
   useReadAgentsToAsk,
 } from "./askYourAi";
@@ -132,7 +131,10 @@ function useReadAskedOn(): void {
  */
 export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
   useReadAgentsToAsk(mindId);
-  return pillOf({ mindId, documentId: null }, useAgentsToAsk(mindId), useNoteAgents(mindId));
+  const agents = useAgentsToAsk(mindId);
+  const noteAgents = useNoteAgentsRead(mindId);
+  if (noteAgents === null) return null;
+  return pillOf({ mindId, documentId: null }, agents, noteAgents);
 }
 
 /**

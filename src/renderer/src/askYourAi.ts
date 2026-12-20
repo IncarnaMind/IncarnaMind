@@ -21,8 +21,10 @@ import {
   nextReadSeq,
   putAgents,
   putAgentsAndRunsHere,
+  putAgentsPair,
   putNoteAgents,
   putRunsHere,
+  runPreloadAgents,
   sameAsHeld,
   useAskable,
 } from "./askYourAiStore";
@@ -62,8 +64,9 @@ export async function loadConnectedAgents(): Promise<void> {
       hasNoteAgentsApi() ? core.listNoteAgents(null) : Promise.resolve(undefined),
     ]);
     if (!isLatestRead("", seq)) return;
-    if (Array.isArray(agents)) putAgents("", agents);
-    if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
+    if (Array.isArray(agents))
+      putAgentsPair("", agents, Array.isArray(noteAgents) ? noteAgents : undefined);
+    else if (Array.isArray(noteAgents)) putNoteAgents("", noteAgents);
   } catch (error) {
     useAppStore.getState().reportError(error);
   }
@@ -81,32 +84,30 @@ export function refreshRunsHere(): void {
  * frame 0 (#1741). Never waits behind `ownAiRunsHere` when no agent reads the Note or when
  * `ownAiRunsHere` has already resolved once.
  */
-export async function preloadAgentsToAsk(
+export function preloadAgentsToAsk(
   mindId: string | null,
   documentId?: string,
+  maxWaitMs?: number,
 ): Promise<void> {
-  const key = keyOf(mindId, documentId);
-  const seq = nextReadSeq(key);
-  try {
-    const readHosted = documentId === undefined && hasNoteAgentsApi();
-    const [agents, noteAgents] = await Promise.all([
-      core.listAgentsToAsk(mindId, documentId),
-      readHosted ? core.listNoteAgents(mindId) : Promise.resolve(undefined),
-    ]);
-    if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
-    const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
-    if (!anyFound || useAskable.getState().runsHereRead) {
-      putAgents(key, agents);
-      if (Array.isArray(noteAgents)) putNoteAgents(key, noteAgents);
-      return;
-    }
-    const runsHere = await readRunsHere();
-    if (isLatestRead(key, seq) && Array.isArray(runsHere)) {
-      putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
-    }
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-  }
+  if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
+  const { minds, library, reportError } = useAppStore.getState();
+  const folderId =
+    mindId !== null && documentId === undefined
+      ? minds.find((each) => each.id === mindId)?.folderId
+      : undefined;
+  return runPreloadAgents({
+    key: keyOf(mindId, documentId),
+    readAgents: () => core.listAgentsToAsk(mindId, documentId),
+    readNoteAgents: () =>
+      documentId === undefined && hasNoteAgentsApi()
+        ? core.listNoteAgents(mindId)
+        : Promise.resolve(undefined),
+    readRunsHere,
+    reportError,
+    folderId,
+    groups: library?.groups,
+    maxWaitMs,
+  });
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */
@@ -210,17 +211,21 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       // known or no agent reads the Note, `byMind` updates immediately without stalling on PATH
       // lookups (#1741).
       const runs = readRunsHere();
+      const noteList: Promise<readonly AgentPairing[] | "failed" | undefined> = readHosted
+        ? core.listNoteAgents(mindId).catch((error: unknown) => {
+            if (current) reportError(error);
+            return "failed" as const;
+          })
+        : Promise.resolve(undefined);
+      const hostedOf = (read: readonly AgentPairing[] | "failed" | undefined) =>
+        Array.isArray(read) ? read : undefined;
       if (useAskable.getState().runsHereRead) {
-        core.listAgentsToAsk(mindId, documentId).then((agents) => {
-          if (current && isLatestRead(key, seq)) putAgents(key, agents);
-        }, reportError);
-        if (readHosted) {
-          core.listNoteAgents(mindId).then((noteAgents) => {
-            if (current && isLatestRead(key, seq) && Array.isArray(noteAgents)) {
-              putNoteAgents(key, noteAgents);
-            }
-          }, reportError);
-        }
+        Promise.all([core.listAgentsToAsk(mindId, documentId), noteList]).then(
+          ([agents, noteAgents]) => {
+            if (current && isLatestRead(key, seq)) putAgentsPair(key, agents, hostedOf(noteAgents));
+          },
+          reportError,
+        );
         runs.then((runsHere) => {
           if (current) putRunsHere(runsHere);
         }, reportError);
@@ -240,16 +245,10 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
           throw error;
         },
       );
-      const noteList = readHosted
-        ? core.listNoteAgents(mindId).catch((error: unknown) => {
-            if (current) reportError(error);
-            return NONE;
-          })
-        : Promise.resolve(undefined);
       Promise.all([list, noteList, runs]).then(
         ([agents, noteAgents, runsHere]) => {
           if (current && isLatestRead(key, seq)) {
-            putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
+            putAgentsAndRunsHere(key, agents, runsHere, hostedOf(noteAgents));
           }
         },
         (error: unknown) => {

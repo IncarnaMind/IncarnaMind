@@ -1225,6 +1225,24 @@ describe("making a Mind", () => {
     for (const notice of useNotices.getState().errors)
       useNotices.getState().dismissError(notice.id);
   });
+
+  // protects=a slow PATH scan in listNoteAgents never keeps New note or Duplicate from opening (#1741); fails_when=showNewMind waits indefinitely for preloadAgentsToAsk before calling changeLayout
+  test("opens a new Note even when listNoteAgents never resolves", async () => {
+    method("listAgentsToAsk").mockResolvedValueOnce([]);
+    method("listNoteAgents").mockReturnValueOnce(new Promise(() => undefined));
+    const opening = useAppStore.getState().createMind({ titled: true });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    const opened = await Promise.race([opening, Promise.resolve("pending" as const)]);
+    expect(opened).toBe(made.id);
+    expect(method("changeLayout")).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({
+        type: "open",
+        item: { kind: "mind", mindId: made.id },
+      }),
+    );
+  });
 });
 
 describe("Get started's Add your Documents", () => {

@@ -184,12 +184,16 @@ const {
   askedAbout,
   askFirstAgent,
   askOwnAiAbout,
+  loadConnectedAgents,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
+  useConnectedAgentsRead,
+  useNoteAgentsRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
+const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { cantReadWordingFor, decideNoneNotice } = await import(
   "../../src/renderer/src/askNoneNotice"
 );
@@ -365,6 +369,48 @@ describe("the pill that asks the User's own AI", () => {
     user(NO_MODEL, agents);
     expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents });
   });
+
+  // protects=opening a Note whose connected AI runs in-app never flashes the Ask pill before listNoteAgents resolves (#1741); fails_when=useOwnAiPillAt renders a non-null pill between listAgentsToAsk and listNoteAgents resolving
+  test("never flashes the Ask pill while listNoteAgents is still in flight for a newly opened Note", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const freshMind = "mind-fresh-pill-flash";
+    bridge.runsHere = ["claude-code"];
+    user(NO_MODEL, [claudeCode]);
+    // Seed runsHereRead as startup does, then open a brand-new Note where listNoteAgents arrives
+    // after listAgentsToAsk.
+    await pillShown();
+    await unmount?.();
+
+    let releaseNoteAgents: ((agents: AgentPairing[]) => void) | null = null;
+    const originalListNoteAgents = bridge.listNoteAgents;
+    bridge.listNoteAgents = async () =>
+      await new Promise<AgentPairing[]>((resolve) => {
+        releaseNoteAgents = resolve;
+      });
+    const seen: (OwnAiPill | null)[] = [];
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    const Probe = () => {
+      seen.push(useOwnAiPillAt(freshMind));
+      return null;
+    };
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+      await act(async () => {
+        releaseNoteAgents?.([claudeCode]);
+      });
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+    } finally {
+      bridge.listNoteAgents = originalListNoteAgents;
+      await act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
 
 describe("the agents read again as they were (#3943)", () => {
@@ -493,6 +539,163 @@ describe("the agents read again as they were (#3943)", () => {
     } finally {
       bridge.ownAiRunsHere = realOwnAiRunsHere;
       bridge.listAgentsToAsk = realListAgentsToAsk;
+    }
+  });
+
+  // protects=when showNewMind's 150 ms preload bound expires before a slow listNoteAgents PATH scan resolves, the Note renders its settled footer on frame 0 and late arrival causes no state flip or focus change (#1741)
+  test("late-arriving listNoteAgents after bounded preload causes no layout-affecting state flip or focus change (#1741)", async () => {
+    const claude: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    user(NO_MODEL, [claude]);
+    const realListNoteAgents = bridge.listNoteAgents;
+    let releaseNoteAgents: (value: AgentPairing[]) => void = () => undefined;
+    try {
+      // Startup read already knows Claude Code is installed and runs in Notes.
+      bridge.listNoteAgents = async () => [claude];
+      await loadConnectedAgents();
+
+      // New Note: listAgentsToAsk is fast, but listNoteAgents is stuck behind a slow PATH scan.
+      const newMindId = "slow-path-note";
+      useAppStore.setState({
+        minds: [
+          {
+            id: newMindId,
+            kind: "note",
+            title: "",
+            autoTitle: "",
+            folderId: null,
+            createdAt: "2026-12-20T10:00:00.000Z",
+            updatedAt: "2026-12-20T10:00:00.000Z",
+          },
+        ],
+      });
+      bridge.listNoteAgents = (mindId?: string | null) =>
+        mindId === newMindId
+          ? new Promise<AgentPairing[]>((resolve) => {
+              releaseNoteAgents = resolve;
+            })
+          : Promise.resolve([claude]);
+
+      // Bounded preload returns before the slow PATH scan resolves.
+      await preloadAgentsToAsk(newMindId, undefined, 20);
+
+      // Focus sits on the newly opened Note's editor.
+      const editor = page.createElement("div", {});
+      editor.setAttribute("tabindex", "0");
+      page.body.append(editor);
+      let active: Element | null = editor;
+      Object.defineProperty(page, "activeElement", {
+        configurable: true,
+        get: () => active,
+      });
+      const noteSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const externalSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const Probe = () => {
+        noteSnapshots.push(useNoteAgentsRead(newMindId));
+        externalSnapshots.push(useAgentsToAskRead(newMindId));
+        return null;
+      };
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      unmount = async () => {
+        await act(() => root.unmount());
+        container.remove();
+        editor.remove();
+        active = null;
+      };
+
+      await act(async () => root.render(createElement(Probe)));
+      // Frame 0 already sees the settled hosted and external agents — no empty-then-pop-in flip.
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(externalSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      const rendersBeforeArrival = noteSnapshots.length;
+
+      // Late arrival of listNoteAgents resolves after the Note is already open.
+      releaseNoteAgents([claude]);
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(noteSnapshots.length).toBe(rendersBeforeArrival);
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+    }
+  });
+
+  // protects=a failed listNoteAgents read reports the error and keeps the last known hosted list instead of publishing an empty list, while a successful empty read stays authoritative (#4800)
+  test("failed listNoteAgents keeps the cached hosted list while a successful empty list clears it", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(NO_MODEL, [claude]);
+    bridge.runsHere = ["claude-code"];
+    bridge.changed = [];
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realReportError = useAppStore.getState().reportError;
+    const reported: unknown[] = [];
+    useAppStore.setState({ reportError: (error: unknown) => reported.push(error) });
+
+    const seen: {
+      hosted: readonly AgentPairing[] | null;
+      connected: readonly AgentPairing[] | null;
+    } = { hosted: null, connected: null };
+    const Probe = () => {
+      useReadAgentsToAsk(MIND);
+      seen.hosted = useNoteAgentsRead(MIND);
+      seen.connected = useConnectedAgentsRead(MIND);
+      return null;
+    };
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      // Seed the hosted list first (runsHereRead is still false, then becomes true).
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload after runsHereRead=true reports the error and keeps the cached hosted list.
+      const firstFailure = new Error("hosted read failed");
+      bridge.listNoteAgents = async () => {
+        throw firstFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(firstFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload on the unread runsHereRead=false path also keeps the cached hosted list.
+      useAskable.setState({ runsHereRead: false });
+      const secondFailure = new Error("hosted read failed before runsHere");
+      bridge.listNoteAgents = async () => {
+        throw secondFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(secondFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A successful empty list stays authoritative and clears the cached hosted list.
+      bridge.listNoteAgents = async () => [];
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.hosted).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      useAppStore.setState({ reportError: realReportError });
     }
   });
 });

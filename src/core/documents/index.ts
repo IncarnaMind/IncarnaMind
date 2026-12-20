@@ -97,7 +97,7 @@ import {
 } from "./chunkedRecord";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
-import { createDocumentMapper } from "./documentMapper";
+import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
 import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
@@ -212,43 +212,8 @@ const SEARCH_MODES: readonly SearchMode[] = ["hybrid", "keyword", "vector"];
  */
 const HAS_HAN = "*[\u2e80-\u2fdf\u3400-\u9fff\uf900-\ufaff]*";
 
-interface DocumentRow {
-  id: string;
-  content_hash: string;
-  name: string;
-  kind: string;
-  size: number;
-  page_count: number | null;
-  status: string;
-  failure_reason: string | null;
-  failure_message: string | null;
-  unread_parts: string | null;
-  read_hidden_sheets: number;
-  folder_id: string | null;
-  embedding_model: string | null;
-  path: string;
-  linked_folder_id: string | null;
-  file_status: string;
-  source_kind: string;
-  creation_date: string | null;
-  title: string | null;
-  own_file: string | null;
-  converted_from: string | null;
-  your_note_mind_id: string | null;
-  your_note_at: string | null;
-  meeting_mind_id: string | null;
-  counted_as_evidence: number;
-  not_cited: number;
-  cited_by: string | null;
-  processing_version: number;
-  keywords_version: number;
-  file_mtime_ms: number | null;
-  file_created_ns: string | null;
-  file_properties: string | null;
-  speakers: string | null;
-  text_encoding: string | null;
-  created_at: string;
-  updated_at: string;
+interface DocumentRow extends DocumentMapperRow {
+  indexed_read_hidden_sheets: number;
 }
 
 /**
@@ -345,7 +310,7 @@ const versionMomentOf = (row: Pick<DocumentRow, "file_mtime_ms">, readAt: string
     : new Date(row.file_mtime_ms).toISOString();
 
 const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
-  failure_reason, failure_message, unread_parts, read_hidden_sheets, folder_id,
+  failure_reason, failure_message, unread_parts, read_hidden_sheets, indexed_read_hidden_sheets, folder_id,
   embedding_model, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
@@ -1263,7 +1228,12 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(job.documentId);
       const early = row !== undefined && stillReading.early(row);
       if (!row || (!underWay(row) && !early)) return undefined;
-      const result = withNewDamage(row, () => indexedStatus(row) !== null, read);
+      const result = withNewDamage(
+        row,
+        () => indexedStatus(row) !== null,
+        read,
+        job.readHiddenSheets === true,
+      );
       taken = result;
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
@@ -1481,7 +1451,7 @@ export function createDocuments(options: DocumentsOptions) {
       const textEncoding = result.outcome === "ready" ? (result.textEncoding ?? null) : null;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
-           unread_parts = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
+           unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
            embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
            title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
@@ -1494,6 +1464,7 @@ export function createDocuments(options: DocumentsOptions) {
           failure?.reason ?? null,
           failure?.message ?? null,
           parts,
+          result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
           BigInt(PROCESSING_VERSION),
           unchanged ? row.embedding_model : status === "embedding" ? model.id : null,

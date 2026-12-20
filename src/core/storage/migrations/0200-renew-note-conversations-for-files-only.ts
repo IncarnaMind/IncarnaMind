@@ -1,7 +1,7 @@
 import type { Migration } from "./types";
 
 export const migration: Migration = {
-  version: 199,
+  version: 200,
   description:
     "Renew existing Note conversations so they pick up files-only marker instructions (#4392)",
   sql: `

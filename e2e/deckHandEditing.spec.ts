@@ -382,6 +382,9 @@ test("a file that can't be written keeps the edit and saves it as a copy beside 
       .poll(async () => slideOnDisk(path, 1))
       .not.toBe(part(unzip(DECK), "ppt/slides/slide1.xml"));
     const edited = await readFile(path);
+    const editedTop = await first
+      .locator('[data-shape-id="4"]')
+      .evaluate((element) => (element as HTMLElement).style.top);
     await openViewerVersions(window, viewer);
     const list = window.getByTestId("version-list-popover");
     await expect(list).toBeVisible();
@@ -397,11 +400,18 @@ test("a file that can't be written keeps the edit and saves it as a copy beside 
     await window.keyboard.press("ControlOrMeta+z");
     await expect.poll(async () => Buffer.compare(await readFile(path), edited)).toBe(0);
 
+    // Wait for the viewer to redraw the undone version before making the file read-only and
+    // editing it, so the edit runs on the current version rather than racing the reload (#1741).
+    const box = viewer.getByTestId("viewer-slide-editor").first().locator('[data-shape-id="4"]');
+    await expect
+      .poll(() => box.evaluate((element) => (element as HTMLElement).style.top))
+      .toBe(editedTop);
+
     // Read-only: the line says so where it happened, and the edit waits for a copy beside it.
     await chmod(path, 0o444);
     const shown = await readFile(path);
-    const box = viewer.getByTestId("viewer-slide-editor").first().locator('[data-shape-id="4"]');
     await box.click();
+    await expect(viewer.getByTestId("viewer-slide-editor").first()).toBeFocused();
     await window.keyboard.press("Shift+ArrowRight");
     const problem = window.getByTestId("viewer-deck-unwritable");
     // One short line: what is wrong, then the actions.

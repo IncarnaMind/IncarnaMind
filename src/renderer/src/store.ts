@@ -52,7 +52,7 @@ import { showOpened } from "./agentOpened";
 import { showJustLinked } from "./allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
-import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
+import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askYourAi";
 import { canvasOf, loadCanvases } from "./canvases";
 import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
 import { describeDocumentDelete, loadCitedIn, withCitedInSelection } from "./citedIn";
@@ -1288,6 +1288,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     showNewMind: async (mind, groupId) => {
       // The "minds.changed" event may have listed it already.
       set((state) => ({ minds: [mind, ...state.minds.filter((each) => each.id !== mind.id)] }));
+      await preloadAgentsToAsk(mind.id, undefined, 150);
       return (
         (await get().changeLayout({
           type: "open",

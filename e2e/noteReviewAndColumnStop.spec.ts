@@ -19,6 +19,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  focusSettled,
   frontMind,
   launchApp,
   pointAndClick,
@@ -280,11 +281,14 @@ async function placeCaretAtRun(
   runText: string,
   offset: number,
 ): Promise<void> {
+  // Let ProseMirror's 20 ms focus timer settle before setting a raw DOM selection (#1741).
+  const editor = window.getByTestId("mind-editor");
+  await editor.focus();
+  await focusSettled(window, editor);
   await window.evaluate(
     ({ para, text, at }) => {
       const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
       const p = ed.querySelectorAll(":scope > p")[para] as HTMLElement;
-      ed.focus();
       const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
       let node: Node | null = walker.nextNode();
       while (node) {
@@ -308,11 +312,14 @@ async function selectBetweenRuns(
   start: { para: number; text: string; at: number },
   end: { para: number; text: string; at: number },
 ): Promise<void> {
+  // Let ProseMirror's 20 ms focus timer settle before setting a raw DOM range (#1741).
+  const editor = window.getByTestId("mind-editor");
+  await editor.focus();
+  await focusSettled(window, editor);
   await window.evaluate(
     ({ s, e }) => {
       const ed = document.querySelector('[data-testid="mind-editor"]') as HTMLElement;
       const ps = ed.querySelectorAll(":scope > p");
-      ed.focus();
       const findNode = (para: number, text: string): Node => {
         const p = ps[para] as HTMLElement;
         const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);

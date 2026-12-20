@@ -55,6 +55,7 @@ import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./gr
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
+import { endScroll, markScrolled, roomForNewest, scrolledUpFrom } from "./noteColumnScroll";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { isUnaskingMode } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
@@ -157,56 +158,6 @@ export function NoteColumn({
 
 const isHeld = (turn: NoteTurn) => turn.outcome === "held";
 
-/** Marks the turns scrolled past their start, where their top fades out (styles.css). */
-const markScrolled = (element: HTMLElement) =>
-  element.toggleAttribute("data-scrolled", element.scrollTop > 0);
-
-/**
- * Gives the last of the turns the turns' whole height, so at their end it starts under the top
- * row (#3765): the newest request sent here once they overflow, as a chat moves a request up when
- * it is sent, rather than below the tail of the turn before it.
- */
-const roomForNewest = (element: HTMLElement) => {
-  const last = element.lastElementChild as HTMLElement | null;
-  const current = element.style.getPropertyValue("--newest-room");
-  if (!last?.hasAttribute("data-newest")) {
-    if (current !== "") element.style.removeProperty("--newest-room");
-    return;
-  }
-  if (current !== "" && last.offsetHeight > element.clientHeight) return;
-  if (current !== "") element.style.removeProperty("--newest-room");
-  if (element.scrollHeight <= element.clientHeight) return;
-  const style = getComputedStyle(element);
-  const held = element.closest("[data-held]") !== null;
-  // Its height once it has grown as far as it may: opened upward, it grows with its turns unless held.
-  const most = Number.parseFloat(style.maxHeight);
-  const room =
-    (held || Number.isNaN(most) ? element.clientHeight : Math.max(most, element.clientHeight)) -
-    Number.parseFloat(style.paddingTop) -
-    Number.parseFloat(style.paddingBottom);
-  element.style.setProperty("--newest-room", `${room}px`);
-};
-
-function endScroll(element: HTMLDivElement, pinnedTurnId: string | null): number {
-  const bottom = Math.max(0, element.scrollHeight - element.clientHeight);
-  const running = pinnedTurnId
-    ? element.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(pinnedTurnId)}"]`)
-    : null;
-  if (running) return Math.min(bottom, Math.max(element.scrollTop, running.offsetTop - 8));
-  // A question's card taller than the turns' view is reached from its top, past what the AI would
-  // do before its answers (#3942).
-  const card = element
-    .querySelector<HTMLElement>('[data-testid="own-ask-card"]')
-    ?.getBoundingClientRect();
-  const style = getComputedStyle(element);
-  const head = Number.parseFloat(style.paddingTop);
-  if (!card || card.height <= element.clientHeight - head - Number.parseFloat(style.paddingBottom))
-    return bottom;
-  const top =
-    card.top - element.getBoundingClientRect().top - element.clientTop + element.scrollTop - head;
-  return Math.min(bottom, Math.max(element.scrollTop, Math.floor(top)));
-}
-
 /**
  * The conversation's turns, `turns` as read while it is open (null until then), newest in view,
  * scrolling in their own place: the column's body, or the panel that opens upward inside the
@@ -301,6 +252,7 @@ export function NoteConversationBody({
       ?.id ?? null;
 
   const atEnd = useRef(true);
+  const lastScrollTop = useRef(0);
   const pinnedRunningTurn = useRef<string | null>(null);
   pinnedRunningTurn.current =
     going && ask?.turnId && displayedTurns?.some((each, i) => i > ranAt && isHeld(each))
@@ -338,6 +290,7 @@ export function NoteConversationBody({
       now.at !== shown.current.at;
     shown.current = now;
     if (turn || added) atEnd.current = !turn;
+    else if (scrolledUpFrom(element, lastScrollTop.current)) atEnd.current = false;
     roomForNewest(element);
     if (turn) {
       const target = Math.max(0, turn.offsetTop - 8);
@@ -346,6 +299,7 @@ export function NoteConversationBody({
       const target = endScroll(element, pinnedRunningTurn.current);
       if (Math.abs(element.scrollTop - target) > 1) element.scrollTop = target;
     }
+    lastScrollTop.current = element.scrollTop;
     markScrolled(element);
   }, [conversationId, mindId, displayedTurns, trails, waiting, at, ask?.questions]);
 
@@ -356,20 +310,22 @@ export function NoteConversationBody({
   useEffect(() => {
     const element = body.current;
     if (!element) return;
-    let was = element.scrollTop;
+    lastScrollTop.current = element.scrollTop;
     const scrolled = () => {
       // Only the User scrolling up leaves the end: content that grows before this hears of a scroll
       // makes the end look farther, though nothing moved.
       if (element.scrollHeight - element.scrollTop - element.clientHeight <= 2)
         atEnd.current = true;
-      else if (element.scrollTop < was - 1) atEnd.current = false;
-      was = element.scrollTop;
+      else if (element.scrollTop < lastScrollTop.current - 1) atEnd.current = false;
+      lastScrollTop.current = element.scrollTop;
       markScrolled(element);
     };
     const observer = new ResizeObserver(() => {
+      if (scrolledUpFrom(element, lastScrollTop.current)) atEnd.current = false;
       roomForNewest(element);
       const bottom = endScroll(element, pinnedRunningTurn.current);
       if (atEnd.current && Math.abs(element.scrollTop - bottom) > 1) element.scrollTop = bottom;
+      lastScrollTop.current = element.scrollTop;
     });
     observer.observe(element);
     sizes.current = observer;

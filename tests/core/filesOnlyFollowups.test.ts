@@ -2,7 +2,7 @@
  * Regression tests for the #4392 files-only follow-up items (CodeRabbit review of #4792):
  * 1. Queued reply landings snapshot the originating `front` so a later request taken meanwhile
  *    cannot clear `selection` (still lands as Proposal) or overwrite `words` (`outsideAgentMade`).
- * 2. Migration 0199 renews existing live `own_ai_conversations` once so resumed Claude Code
+ * 2. Migration 0200 renews existing live `own_ai_conversations` once so resumed Claude Code
  *    sessions pick up the files-only marker instructions while keeping stored conversation turns.
  * 3. Prose emitted before a marker in the same `said` event is returned to the conversation.
  * 4. Fenced code blocks preserve arbitrary fence-run length (>128 chars) across split deltas and
@@ -33,7 +33,7 @@ import {
   type ProposalRequest,
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
-import { migration as migration0199 } from "../../src/core/storage/migrations/0199-renew-note-conversations-for-files-only";
+import { migration as migration0200 } from "../../src/core/storage/migrations/0200-renew-note-conversations-for-files-only";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createStreamedPart } from "../../src/main/streamedPartText";
 import { pendingProposals } from "../../src/shared/proposals";
@@ -330,8 +330,8 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
     clientB.doc.destroy();
   });
 
-  // protects=migration 0199 marks existing live own_ai_conversations renewed=1 once so resumed Claude Code sessions start fresh with files-only marker instructions while keeping stored conversation turns (#4392); fails_when=a pre-upgrade Claude Code session resumes with old start_writing instructions or loses prior turns
-  it("renews existing Claude Code sessions once via migration 0199 while keeping conversation turns", async () => {
+  // protects=migration 0200 marks existing live own_ai_conversations renewed=1 once so resumed Claude Code sessions start fresh with files-only marker instructions while keeping stored conversation turns (#4392); fails_when=a pre-upgrade Claude Code session resumes with old start_writing instructions or loses prior turns
+  it("renews existing Claude Code sessions once via migration 0200 while keeping conversation turns", async () => {
     const env = await setupCore(async () => ({ kind: "finished", reply: "First reply." }));
     const mind = await env.core.createMind({ title: "Renew Note", folderId: env.folder.id });
 
@@ -348,12 +348,12 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
     const oldSessionId = env.requests[0]?.conversation?.sessionId ?? "";
     expect(oldSessionId).not.toBe("");
 
-    // Simulate a pre-upgrade database row (renewed = 0) and run migration 0199 directly, then reopen core.
+    // Simulate a pre-upgrade database row (renewed = 0) and run migration 0200 directly, then reopen core.
     await env.core.close();
     const db = openDatabase(join(env.dataDir, "incarnamind.db"));
     try {
       db.run("UPDATE own_ai_conversations SET renewed = 0 WHERE id = ?", [convId]);
-      if (migration0199.sql) db.exec(migration0199.sql);
+      if (migration0200.sql) db.exec(migration0200.sql);
       const row = db.get<{ renewed: number }>(
         "SELECT renewed FROM own_ai_conversations WHERE id = ?",
         [convId],
