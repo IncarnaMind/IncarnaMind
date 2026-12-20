@@ -7203,14 +7203,8 @@
   /*
    * A Tool or Skill script waiting for the User: a ruled block in three
    * sections (what wants to run, what it would send, the choices), whose text
-   * all starts 32px in, after the attention dot.
+   * all starts 32px in.
    */
-  .answer-approvals {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin-top: 4px;
-  }
   .approval-card {
     border: 1px solid var(--color-rule);
     border-radius: 8px;
@@ -7243,25 +7237,11 @@
   .approval-title-text {
     min-width: 0;
   }
-  .approval-dot {
-    width: 8px;
-    height: 8px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-attention);
-  }
   .approval-explanation {
     margin-left: 16px;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);
-  }
-  .approval-read-text {
-    margin-left: 16px;
-    overflow-wrap: anywhere;
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-details {
     display: flex;
@@ -7269,11 +7249,6 @@
     gap: 6px;
     padding: 10px 16px 12px 32px;
     border-top: 1px solid var(--color-rule);
-  }
-  .approval-label {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-args {
     display: grid;
@@ -7300,11 +7275,6 @@
       font-family: var(--font-mono);
       font-size: var(--text-small);
     }
-  }
-  .approval-empty {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-actions {
     display: flex;
@@ -7350,53 +7320,6 @@
       background: var(--color-chip);
       color: var(--color-ink);
     }
-  }
-  /* An approval's choices in one row at the card's right: Deny, then the wider consent, then the one to do. */
-  .approval-actions--row {
-    justify-content: flex-end;
-    padding-left: 16px;
-
-    & .approval-button--ghost {
-      margin-left: 0;
-    }
-  }
-  /* In the assistant's narrower column the choices take less room; when they don't fit in a row, a narrow tray or a wide system font wraps them (#400). */
-  .assistant-answer .approval-actions {
-    gap: 4px;
-    padding-right: 8px;
-  }
-  .assistant-answer .approval-button {
-    padding: 0 10px;
-  }
-  /* Deny has no frame: its padding is only its hit area, and the others need the room. */
-  .assistant-answer .approval-button--ghost {
-    padding-inline: 8px;
-  }
-  .assistant-answer .approval-button--primary {
-    padding: 0 12px;
-  }
-  /* "Always run": the risk, in the choices' section, before it can be confirmed. */
-  .approval-warning {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-  }
-  .approval-warning-title {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .approval-warning-body {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-  }
-  .approval-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 8px;
   }
 
   /*
@@ -12080,12 +12003,6 @@
     padding: 4px 8px;
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
-  }
-  .approval-keys {
-    margin-left: 4px;
-    font-size: var(--text-small);
-    font-weight: 400;
-    opacity: 0.75;
   }
 
   /* History: a popover under its clock or the title. */
