@@ -2,6 +2,10 @@ import { clockTime } from "../../shared/clock";
 import type { AgentToolName } from "../api";
 import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
 import {
+  type ConversationFilesReplyResolver,
+  sanitizeLibraryLinksInReply,
+} from "./conversationFilesLinks";
+import {
   type ParsedInlineTag,
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
@@ -50,17 +54,22 @@ const MINTED_TAG = /^\[cite:[a-z0-9]{8}\\?\]$/;
 const isWrittenTagShape = (tag: ParsedInlineTag): boolean =>
   tag.kind !== "malformed" || MINTED_TAG.test(tag.raw);
 
-/** Strips any stray raw citation handles from a plain reply in conversation-files mode (#4392). */
-export function stripRawHandlesFromReply(raw: string, landed: boolean): string {
+/** Strips stray raw citation handles and mirrored library links/paths from a reply (#4392). */
+export function stripRawHandlesFromReply(
+  raw: string,
+  landed: boolean,
+  resolver?: ConversationFilesReplyResolver,
+): string {
   const safe = trimIncompleteCitationTail(raw, { landed, stripEscaped: true });
-  if (!safe.includes("[cite:") && !safe.includes("[:")) return safe;
-  return (
-    rewriteInlineQuoteTags([safe], (tag) => (isWrittenTagShape(tag) ? null : tag.raw), {
-      includeMinted: true,
-      preserveSpacing: true,
-      stripEscaped: true,
-    })[0] ?? safe
-  );
+  const withoutHandles =
+    !safe.includes("[cite:") && !safe.includes("[:")
+      ? safe
+      : (rewriteInlineQuoteTags([safe], (tag) => (isWrittenTagShape(tag) ? null : tag.raw), {
+          includeMinted: true,
+          preserveSpacing: true,
+          stripEscaped: true,
+        })[0] ?? safe);
+  return sanitizeLibraryLinksInReply(withoutHandles, landed, resolver);
 }
 
 /** Builds the `AgentAccess` fields for conversation-files mode from the turn's grant (#4392). */

@@ -110,6 +110,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   segmentText: string;
   segmentLength: number;
   chunks: string[];
+  emittedText: string;
   receivedSaid: boolean;
   started: boolean;
   toldWriting: boolean;
@@ -230,6 +231,38 @@ export function replyLandingFailureReason(
   }
   if (error instanceof AgentRefusedError) return error.message;
   return t("agents.problem.failed");
+}
+
+export const cleanWritingText = (
+  raw: string,
+  landed: boolean,
+  clean?: (raw: string, landed: boolean) => string,
+): string => (clean ? clean(raw, landed) : raw);
+
+export function nextCleanDelta<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  delta: string,
+  clean?: (raw: string, landed: boolean) => string,
+): string {
+  if (!clean) return delta;
+  const safe = clean(entry.chunks.join(""), false);
+  if (!safe.startsWith(entry.emittedText)) return "";
+  const emit = safe.slice(entry.emittedText.length);
+  if (emit !== "") entry.emittedText = safe;
+  return emit;
+}
+
+export function recordStoppedWriting<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  clean: ((raw: string, landed: boolean) => string) | undefined,
+  keep: boolean,
+): void {
+  if (!keep) return;
+  const raw = entry.chunks.join("");
+  const trimmed = cleanWritingText(raw, true, clean).trim();
+  if (trimmed === "") return;
+  entry.segment.text = raw.trim();
+  entry.segment.stoppedText = trimmed;
 }
 
 export function recordLandingFailure(opts: {

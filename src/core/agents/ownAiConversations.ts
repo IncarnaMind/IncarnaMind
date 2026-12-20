@@ -112,7 +112,6 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
-import { wholeNoteCheckForTurn } from "./conversationFilesPrompt";
 import * as convFiles from "./conversationFilesTurn";
 import {
   clearLeaseTimer,
@@ -1506,6 +1505,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       turn.pairingId,
       turn.mindId,
       tokensOfReply,
+      turn.conversationId,
     );
     // Only immediate applied changes in this turn's Note count as "Changed N paragraphs": waiting
     // Proposals elsewhere or here are never called "Changed" (#3731).
@@ -3269,15 +3269,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
-      const noteEmpty = options.noteEmpty?.(mindId) ?? false;
-      const wholeNoteCheck = wholeNoteCheckForTurn(
-        isSealedCheckClient(client),
-        Boolean(options.conversationFiles),
-        noteEmpty,
-        "",
-        wordsNow,
-        entry.purpose?.kind === "check",
-      );
       return (checkTask: string | undefined) =>
         convFiles.conversationPrompt(
           options.conversationFiles,
@@ -3290,11 +3281,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
           null,
-          noteEmpty,
-          wholeNoteCheck,
+          options.noteEmpty?.(mindId) ?? false,
+          isSealedCheckClient(client),
           checkTask,
           s.searchScope,
           convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
+          entry.purpose?.kind === "check",
         );
     };
     const filesHooks = options.conversationFiles;
@@ -3464,6 +3456,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mindId,
         of.previewCache,
         tokensOfReply,
+        conversation.id,
       );
       of.previewInput = raw;
       of.previewResult = result;
@@ -4102,6 +4095,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       drafts,
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
+      cleanText: convFiles.cleanConversationText(options.conversationFiles, conversation.id),
       isStopped: () => signal.aborted || over || lost !== null,
       unshared: () => lost === "access",
       isLost: () => lost !== null,
@@ -5274,15 +5268,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record === true,
           current ?? latest,
         );
-        const noteEmpty = options.noteEmpty?.(mindId) ?? false;
-        const wholeNoteCheck = wholeNoteCheckForTurn(
-          sealedCheck,
-          Boolean(options.conversationFiles),
-          noteEmpty,
-          promptQuote,
-          wordsNow,
-          turn.purpose?.kind === "check",
-        );
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
@@ -5294,13 +5279,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
           s.folderParts,
-          noteEmpty,
-          wholeNoteCheck,
+          options.noteEmpty?.(mindId) ?? false,
+          sealedCheck,
           preloads.offer
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
           convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
+          turn.purpose?.kind === "check",
         );
         return { meeting, prompt };
       };
