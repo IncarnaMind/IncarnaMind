@@ -1,7 +1,7 @@
 # The README recorder
 
 `npm run demo:record` films the built app, once in English and once in Chinese, and cuts the
-README's eight feature pictures from the same take. See `readmeDemo.demo.ts` for the environment
+README's seven feature pictures from the same take. See `readmeDemo.demo.ts` for the environment
 variables, `sceneTable.ts` for what each scene shows, and `stills.ts` for the pictures' size.
 
 ## Its test Documents
