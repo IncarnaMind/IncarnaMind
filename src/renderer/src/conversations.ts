@@ -1,10 +1,8 @@
 import { create } from "zustand";
 import type {
   AskedQuote,
-  ChatModelChoice,
   Conversation,
   ConversationAnswer,
-  ConversationAskResult,
   ConversationMessage,
   ConversationQuestion,
   Money,
@@ -13,19 +11,12 @@ import type {
 } from "../../core/api";
 import { conversationModelOf } from "../../shared/mindModel";
 import { conversationName } from "../../shared/naming";
-import { settleAsk, useAnswers } from "./answers";
-import { applyNotAsked, applyWhatWasAsked, expectRestart, sawRestart } from "./askedChanges";
-import { watchCommands } from "./assistantCommands";
-import { watchMindsMadeBy } from "./assistantMinds";
-import { offeredCommands } from "./assistantWindow";
-import { clientId } from "./clientId";
+import { useAnswers } from "./answers";
 import { forgetConversationPick, showConversationModel } from "./conversationModel";
 import { core } from "./core";
-import { documentsOnScreen } from "./documentsOnScreen";
 import { describeError } from "./errors";
 import { translateNow } from "./i18n";
-import { currentTabOf, WINDOW_ID } from "./layoutSlice";
-import { useNotices } from "./notices";
+import { WINDOW_ID } from "./layoutSlice";
 import { openOldConversation } from "./oldConversationSheet";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -218,16 +209,6 @@ export async function openConversation(
   return openOldConversation(conversationId, answerId, conversationById(conversationId));
 }
 
-function sayLeftOut(result: ConversationAskResult): void {
-  if (!result.asked || !result.leftOut?.length) return;
-  for (const quote of result.leftOut) {
-    const k = useAppStore.getState().documents.some((d) => d.id === quote.documentId)
-      ? "assistant.quote.leftOut"
-      : "assistant.quote.leftOut.deleted";
-    useNotices.getState().showError(new Error(translateNow(k, { document: quote.documentName })));
-  }
-}
-
 /** What judging the rest of an Answer's sentences costs, past its checking limit (#2311). */
 export function estimateCheckTheRest(answer: {
   id: string;
@@ -286,17 +267,6 @@ export const answerBeingWritten = (): string | null =>
 export function useAnswerBeingWritten(): string | null {
   const writing = useAnswers((state) => state.writing);
   return useConversations((state) => writingIn(state, writing));
-}
-
-/**
- * Stop, in the composer and on the Answer on its way: stops the open
- * conversation's Answer being written, keeping what it has; one whose
- * Question is still on its way stops as soon as it starts.
- */
-export function stopWriting(): void {
-  const answerId = answerBeingWritten();
-  if (answerId) stopAnswer(answerId);
-  else if (answerId === "") useConversations.setState({ stopWanted: true });
 }
 
 /**

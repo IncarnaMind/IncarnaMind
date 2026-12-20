@@ -8721,10 +8721,6 @@ export function createCore(adapters: CoreAdapters): Core {
       return meter.estimate(metered, items, searches, each);
     },
 
-    askQuestion: async (input) => answers.ask(input),
-    regenerateAnswer: async (input) =>
-      answers.regenerate(input, (mindId) => checkpoints.save(mindId, "regenerate")),
-    stopAnswer: async (input) => answers.stop(input),
     suggestNext: (request) => inFlow("suggestion", () => suggestions.suggest(request)),
     cancelSuggestion: async (requestId) => suggestions.cancel(requestId),
     acceptSuggestion: async (input) => suggestions.accept(input),

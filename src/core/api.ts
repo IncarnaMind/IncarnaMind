@@ -15159,23 +15159,6 @@ export interface CoreApi extends VersionsApi {
   estimateRun(input: RunEstimateInput): Promise<RunEstimate>;
 
   /**
-   * Asks a Question: its Answer is written into the Mind right after it, as the
-   * model streams it ("answer.*" events follow its progress). Asking a Question
-   * that already has an Answer writes it again in place. An Answer the User
-   * has edited isn't replaced: the new one is written, once it is finished,
-   * as Proposals over the User's version (#94), which stays until they accept
-   * a change to it. Nothing is sent when Questions can't be asked yet.
-   */
-  askQuestion(input: AskQuestionInput): Promise<AskResult>;
-  /** Writes an Answer again, in place, from its Question. Same rules as `askQuestion`. */
-  regenerateAnswer(input: RegenerateAnswerInput): Promise<AskResult>;
-  /**
-   * Stops an Answer being written. It keeps what was written so far and is
-   * marked "stopped". Stopping a finished Answer does nothing.
-   */
-  stopAnswer(input: StopAnswerInput): Promise<void>;
-
-  /**
    * At a pause at the end of a paragraph: how it may go on, from the
    * Documents of `scope`, with a checked Citation (#282). The paragraph's end
    * is searched as an Answer's Question is; only when the best Passage
@@ -15214,7 +15197,7 @@ export interface CoreApi extends VersionsApi {
    * new Proposals, written as `editWithAi` writes them; when the model gives
    * the text back as it is, the change just goes ("unchanged"). If the model
    * fails or is stopped, the change stays. Not for changes from other
-   * requests (an Answer's Regenerate is `regenerateAnswer`).
+   * requests.
    */
   regenerateProposal(input: RegenerateProposalInput): Promise<EditWithAiResult>;
   /** Stops an Edit with AI request: it gives "cancelled". Stopping one that ended does nothing. */
@@ -17061,9 +17044,6 @@ const methods: Record<CoreApiMethod, true> = {
   setChatModelInMenu: true,
   getCostSummary: true,
   estimateRun: true,
-  askQuestion: true,
-  regenerateAnswer: true,
-  stopAnswer: true,
   suggestNext: true,
   cancelSuggestion: true,
   acceptSuggestion: true,
