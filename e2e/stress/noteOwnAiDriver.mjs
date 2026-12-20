@@ -28,18 +28,39 @@ function closestLine(text, sentence) {
     return out;
   };
   const words = tokensOf(sentence);
-  let best = null;
-  for (const rawLine of text.split("\n").map((each) => each.trim())) {
-    if (rawLine === "" || rawLine.startsWith("#") || /^\[[^\]]+\]$/.test(rawLine)) continue;
-    const line = rawLine
+  const candidates = [];
+  const cleanLine = (rawLine) => {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || /^\[[^\]]+\]$/.test(trimmed)) return "";
+    return trimmed
       .replace(/^(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu, "")
       .trim();
-    if (line === "") continue;
+  };
+  for (const rawLine of text.split("\n")) {
+    const line = cleanLine(rawLine);
+    if (line !== "") candidates.push(line);
+  }
+  for (const para of text.split(/\n{2,}/)) {
+    const lines = para.split("\n").map(cleanLine).filter(Boolean);
+    if (lines.length < 2) continue;
+    const joined = lines.join(" ").replace(/\s+/g, " ").trim();
+    if (joined !== "") {
+      candidates.push(joined);
+      for (const sent of joined.split(/(?<=[.!?。！？])\s+/)) {
+        const s = sent.trim();
+        if (s !== "" && s !== joined) candidates.push(s);
+      }
+    }
+  }
+  let best = null;
+  for (const line of candidates) {
     let score = 0;
     for (const token of tokensOf(line)) {
       if (words.has(token)) score += token.length >= 2 ? 2 : 1;
     }
-    if (!best || score > best.score) best = { line, score };
+    if (!best || score > best.score || (score === best.score && line.length < best.line.length)) {
+      best = { line, score };
+    }
   }
   return best && best.score > 0 ? best : null;
 }

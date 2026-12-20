@@ -382,9 +382,13 @@ async function openCitation(
   answer: Locator,
   kind: keyof typeof NAME,
 ): Promise<Locator> {
-  await pointAndClick(window, answer.getByTestId("citation-chip"));
-  // Its own tab: more than one Document can be open, each in its group.
-  return window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  const viewer = window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  await expect(async () => {
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, answer.getByTestId("citation-chip"));
+    await expect(viewer).toBeVisible({ timeout: 2000 });
+  }).toPass({ timeout: 20_000 });
+  return viewer;
 }
 
 /** Closes the Document's tab, so the next Citation opens a page of its own. */

@@ -312,7 +312,8 @@ export async function seedCitedNoteFromOutside(
     const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
     const stripHandles = (line: string) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
     const readAllPassages = async (docId: string) => {
-      const out: Array<{ passageId?: string; text?: string; page?: number; place?: string }> = [];
+      const out: Array<{ passageId?: string; text?: string; page?: number; location?: string }> =
+        [];
       let from: number | undefined;
       for (let page = 0; page < 40; page += 1) {
         const read = await callOutsideTool(agent, "read_passages", {
@@ -325,7 +326,7 @@ export async function seedCitedNoteFromOutside(
               passageId?: string;
               text?: string;
               page?: number;
-              place?: string;
+              location?: string;
             }>)
           : [];
         out.push(...passages);
@@ -388,7 +389,7 @@ export async function seedCitedNoteFromOutside(
           token = list[0]?.cite ? String(list[0].cite) : "";
         } else if (passage && entry.rawPassageQuote) {
           needsDirectEditorInsert = true;
-          const placeRange = String(passage.place ?? "").match(/(\d+)(?:\s*[–-]\s*(\d+))?/);
+          const placeRange = String(passage.location ?? "").match(/(\d+)(?:\s*[–-]\s*(\d+))?/);
           const rangeFrom = placeRange
             ? Number(placeRange[1])
             : typeof passage.page === "number"
@@ -539,7 +540,7 @@ export async function seedCitedNoteFromOutside(
         // pictures render on the Citation card without touching the seeded Note.
         let scanTokens: string[] = [];
         for (let attempt = 0; attempt < 20 && scanTokens.length === 0; attempt += 1) {
-          const checked = await callOutsideTool(agent, "check_citations", { mindId });
+          const checked = await callOutsideTool(agent, "check_citations", { written: mindId });
           const list = Array.isArray(checked.citations)
             ? (checked.citations as Array<{ cite?: string }>)
             : [];
