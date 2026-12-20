@@ -19,7 +19,6 @@ import {
   motionSettled,
   newMind,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   runFromPalette,
   setLanguage,
@@ -377,32 +376,13 @@ async function asked(
 }
 
 /** Shows a Citation's card by pointing at it, as a person does; it is put away first if it is already up. */
-async function showCard(window: Page, chip: Locator): Promise<Locator> {
-  const card = window.getByTestId("citation-card");
-  await expect(async () => {
-    if ((await card.count()) > 0) {
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0, { timeout: 1000 });
-    }
-    await window.mouse.move(0, 0);
-    await pointAt(window, chip);
-    await expect(card).toBeVisible({ timeout: 2000 });
-  }).toPass({ timeout: 20_000 });
-  return card;
-}
-
-/** Opens a Citation's card and its Open, and gives the viewer of the Document's own tab. */
+/** Opens a Citation by clicking its chip, and gives the viewer of the Document's own tab. */
 async function openCitation(
   window: Page,
   answer: Locator,
   kind: keyof typeof NAME,
 ): Promise<Locator> {
-  const card = await showCard(window, answer.getByTestId("citation-chip"));
-  await expect(async () => {
-    const open = card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway"));
-    await open.click({ timeout: 2000 });
-    await expect(card).toHaveCount(0, { timeout: 2000 });
-  }).toPass({ timeout: 20_000 });
+  await pointAndClick(window, answer.getByTestId("citation-chip"));
   // Its own tab: more than one Document can be open, each in its group.
   return window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
 }

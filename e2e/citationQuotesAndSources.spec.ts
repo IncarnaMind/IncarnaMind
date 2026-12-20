@@ -440,7 +440,7 @@ test("a cited Note turned into a report keeps its Citations in the new Note and 
         name: "create_mind",
         arguments: {
           title: "Tides report",
-          content: `# Tides Report\n\nSpring tides occur at new moon and full moon ${token}.`,
+          markdown: `# Tides Report\n\nSpring tides occur at new moon and full moon ${token}.`,
         },
       });
     } finally {

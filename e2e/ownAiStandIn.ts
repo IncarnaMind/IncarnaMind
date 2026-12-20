@@ -388,6 +388,13 @@ export async function seedCitedNoteFromOutside(
           token = list[0]?.cite ? String(list[0].cite) : "";
         } else if (passage && entry.rawPassageQuote) {
           needsDirectEditorInsert = true;
+          const placeRange = String(passage.place ?? "").match(/(\d+)(?:\s*[–-]\s*(\d+))?/);
+          const rangeFrom = placeRange
+            ? Number(placeRange[1])
+            : typeof passage.page === "number"
+              ? passage.page
+              : null;
+          const rangeTo = placeRange ? Number(placeRange[2] ?? placeRange[1]) : rangeFrom;
           if (passage.passageId) {
             const base = await window.evaluate(
               async ({ pid, q }) => {
@@ -403,6 +410,12 @@ export async function seedCitedNoteFromOutside(
             if (base) {
               directAttrs = {
                 ...base,
+                ...(rangeFrom !== null &&
+                  rangeTo !== null && {
+                    pageFrom: rangeFrom,
+                    pageTo: rangeTo,
+                    location: { kind: "page", from: rangeFrom, to: rangeTo },
+                  }),
                 quote: entry.rawPassageQuote,
                 check: "not-found",
                 checkReason: "quote-not-on-pages",
@@ -412,13 +425,7 @@ export async function seedCitedNoteFromOutside(
           if (!directAttrs) {
             isRawMisquote = true;
             directPassageId = passage.passageId;
-            const placeMatch = String(passage.place ?? "").match(/(\d+)/);
-            directPage =
-              typeof passage.page === "number"
-                ? passage.page
-                : placeMatch
-                  ? Number(placeMatch[1])
-                  : 1;
+            directPage = rangeFrom ?? 1;
             directQuote = entry.rawPassageQuote;
           }
         } else if (passage) {
@@ -431,6 +438,22 @@ export async function seedCitedNoteFromOutside(
           if (!token) {
             const match = text.match(handleRe);
             token = match?.[0] ?? "";
+          }
+          if (passage.passageId) {
+            const probed = await window.evaluate(
+              async ({ pid, q }) => {
+                const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+                const res = await core.citePassage({ passageId: pid, text: q });
+                return res && res.check === "cant-check"
+                  ? (res as unknown as Record<string, unknown>)
+                  : null;
+              },
+              { pid: passage.passageId, q: entry.quoteMatch ?? stripHandles(text) },
+            );
+            if (probed) {
+              needsDirectEditorInsert = true;
+              directAttrs = probed;
+            }
           }
         }
       }
@@ -511,6 +534,33 @@ export async function seedCitedNoteFromOutside(
             requestAnimationFrame(() => requestAnimationFrame(() => done())),
           ),
       );
+      if (directItems.some((item) => item.attrs?.check === "cant-check")) {
+        // Trigger `citedPages.citationsMade` via the real outside MCP path so scanned page
+        // pictures render on the Citation card without touching the seeded Note.
+        let scanTokens: string[] = [];
+        for (let attempt = 0; attempt < 20 && scanTokens.length === 0; attempt += 1) {
+          const checked = await callOutsideTool(agent, "check_citations", { mindId });
+          const list = Array.isArray(checked.citations)
+            ? (checked.citations as Array<{ cite?: string }>)
+            : [];
+          scanTokens = list
+            .map((item) => (typeof item.cite === "string" ? item.cite : ""))
+            .filter((tag) => /^\[cite:[a-z0-9]+\]$/.test(tag));
+          if (scanTokens.length === 0) await new Promise((r) => setTimeout(r, 100));
+        }
+        if (scanTokens.length > 0) {
+          const warmed = await callOutsideTool(agent, "create_mind", {
+            title: "__scan-page-warm__",
+            markdown: `Scan check ${scanTokens.join(" ")}.`,
+          });
+          if (typeof warmed.mindId === "string" && warmed.mindId !== "") {
+            await window.evaluate(async (id) => {
+              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              await core.deleteMind(id);
+            }, warmed.mindId);
+          }
+        }
+      }
       return;
     }
     const sep = scenario.join === "inline" ? "" : "\n\n";

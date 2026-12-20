@@ -1470,7 +1470,7 @@ async function runTurn(message) {
         marker = "<<note ¶end+>>";
       } else if (scenario.paragraph !== "¶0+") {
         const read = await callTool("read_mind", { mindId: targetMindId, named: true });
-        const hasContent = Array.isArray(read?.paragraphs) && read.paragraphs.length > 0;
+        const hasContent = typeof read?.markdown === "string" && read.markdown.trim().length > 0;
         marker = hasContent ? "<<note ¶end+>>" : "<<note ¶0+>>";
       }
       const closingReply =
