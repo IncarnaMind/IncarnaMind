@@ -1,10 +1,10 @@
 import type {
   ChatModelChoice,
   ChatProvider,
+  CheckDecisionStatus,
   EmbeddingProvider,
   ModelRoles,
   RerankSettings,
-  TaggingClassifier,
   TranscriptionRoute,
   TranscriptionServiceStatus,
 } from "../../../../core/api";
@@ -14,9 +14,8 @@ import { DECISION_HOST_ENTRIES } from "../../../../core/providers/catalog/decisi
 export type AccountJob =
   | "answers"
   | "quick"
+  | "checks"
   | "images"
-  | "organize"
-  | "hints"
   | "transcription"
   | "search"
   | "rerank";
@@ -24,9 +23,8 @@ export type AccountJob =
 const ORDER: readonly AccountJob[] = [
   "answers",
   "quick",
+  "checks",
   "images",
-  "organize",
-  "hints",
   "transcription",
   "search",
   "rerank",
@@ -36,8 +34,7 @@ const ORDER: readonly AccountJob[] = [
 export type AccountRowKey =
   | `provider:${string}`
   | `transcription:${string}`
-  | `sorting:${string}`
-  | "jev"
+  | `decision:${string}`
   | `rerank:${string}`
   | `search:${string}`
   | "built-in";
@@ -56,8 +53,8 @@ const accountRow = (
 };
 
 /**
- * What each account or key does today, by row: the jobs whose model it answers, sorts, transcribes
- * or searches with. A company's key is one row whatever it is for (a transcription route or a
+ * What each account or key does today, by row: the jobs whose model it answers, checks,
+ * transcribes or searches with. A company's key is one row whatever it is for (a transcription route or a
  * decision host on a chat provider's key is that provider's row); a key kept for one job only is
  * its own row; what runs built in is the built-in models' row.
  */
@@ -65,7 +62,7 @@ export function accountUses({
   providers,
   chatModel,
   roles,
-  sorting,
+  checkDecision,
   transcriptionRoute,
   services,
   embedding,
@@ -74,8 +71,8 @@ export function accountUses({
   providers: readonly ChatProvider[];
   chatModel: ChatModelChoice | null;
   roles: ModelRoles | null;
-  /** What sorts now: the saved choice, or Automatic's pick; null for none. */
-  sorting: TaggingClassifier | null;
+  /** The decision model for checks, as Checking sentences shows it; null with none to show. */
+  checkDecision: CheckDecisionStatus | null;
   transcriptionRoute: TranscriptionRoute | null;
   services: readonly TranscriptionServiceStatus[];
   embedding: EmbeddingProvider | null;
@@ -106,28 +103,14 @@ export function accountUses({
   add(saved(roles?.quickTasks), "quick");
   add(saved(roles?.images), "images");
 
-  switch (sorting?.kind) {
-    case "chat":
-      add(saved(sorting.choice), "organize");
-      break;
-    case "decision": {
-      const host = DECISION_HOST_ENTRIES[sorting.host];
-      add(
-        host.key === "provider" && host.provider
-          ? accountRow(providers, host.provider)
-          : `sorting:${sorting.host}`,
-        "organize",
-        "hints",
-      );
-      break;
-    }
-    case "jev":
-      add("jev", "organize", "hints");
-      break;
-    case "ollama":
-    case "auto":
-      add(ollama(), "organize", "hints");
-      break;
+  if (checkDecision?.reads) {
+    const host = DECISION_HOST_ENTRIES[checkDecision.model.host];
+    add(
+      host.key === "provider" && host.provider
+        ? accountRow(providers, host.provider)
+        : `decision:${checkDecision.model.host}`,
+      "checks",
+    );
   }
 
   if (transcriptionRoute === null || transcriptionRoute === "local") {

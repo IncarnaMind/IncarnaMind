@@ -1881,14 +1881,6 @@ function exceptionOf(text: string, start: number, end: number): StatedUnit["exce
   return noted ? "noted" : null;
 }
 
-/** A currency a line states on its own first figure, as written, as a code, and where that figure is. */
-export interface StatedCurrency {
-  chars: string;
-  code: string;
-  /** Where the figure starts in the line. */
-  at: number;
-}
-
 // A currency a scale is written with: a sign, an ISO code or a Han currency word.
 const CURRENCY_ANY = `(?:${CURRENCY_ISO_CODES}|CN¥|JP¥|US\\$|HK\\$|A\\$|C\\$|S\\$|NT\\$|\\$|[¥€£₹₩₽₺฿₫₱]|${HAN_CURRENCIES})`;
 // The scale tokens a Document writes next to a currency when it scales its amounts.

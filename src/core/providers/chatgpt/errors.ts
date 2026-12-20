@@ -31,10 +31,6 @@ export class ChatGptPlanError extends Error {
   }
 }
 
-/** The plan's or this app's usage limit is reached: a request refused, or tagging waiting for it to reset. */
-export const isPlanLimit = (error: unknown): error is ChatGptPlanError =>
-  error instanceof ChatGptPlanError && error.kind === "plan-limit";
-
 /** The User signed in but didn't allow IncarnaMind to use their ChatGPT plan. */
 export class ChatGptPlanNotAllowedError extends Error {
   override name = "ChatGptPlanNotAllowedError";

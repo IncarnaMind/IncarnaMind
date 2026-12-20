@@ -114,10 +114,7 @@ jobs:
 
       # The three packaging steps build into dist/ and upload nothing: the upload is the last
       # step, once the package check has passed.
-      # Signs with the Developer ID certificate and notarizes when the secrets exist.
-      # Without the certificate, the app is ad-hoc signed instead: it still opens (see the
-      # README), but it can't update itself, and the job still succeeds.
-      - name: Package and publish (macOS)
+      - name: Package the macOS app and disk image
         if: runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -132,32 +129,8 @@ jobs:
           APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          signing=""
-          if [ -z "$CSC_LINK" ]; then
-            echo "::warning title=Unsigned macOS build::No CSC_LINK secret, so the macOS app is ad-hoc signed and not notarized. It can't update itself."
-            # A missing secret still arrives as an empty variable, and electron-builder reads an
-            # empty CSC_LINK as a path: the checkout folder, "not a file".
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID \
-              APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER
-            export CSC_IDENTITY_AUTO_DISCOVERY=false
-            signing="-c.mac.identity=- -c.mac.notarize=false"
-          else
-            if [ -n "$APPLE_API_KEY_P8" ]; then
-              # electron-builder wants the API key as a file.
-              export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
-              printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY"
-            elif [ -z "$APPLE_ID" ]; then
-              echo "::warning title=macOS build not notarized::The app is signed, but there are no notarization secrets, so Gatekeeper will still block it."
-            fi
-          fi
-          # Apple silicon only: Macs with an Intel processor aren't supported (#2199).
-          # $signing is unquoted on purpose: it holds zero or two arguments.
-          npx electron-builder --mac --arm64 --publish never $signing
+        run: bash scripts/packageMac.sh
 
-      # With the SIGNPATH_API_TOKEN secret, SignPath signs IncarnaMind.exe, then the installer
-      # built from it (docs/releasing.md, Windows signing). Without it, the installer is unsigned
-      # (SmartScreen warns, see the README) and the job still succeeds. Linux needs no signing.
       - name: Check the Windows signing settings
         id: signpath
         if: runner.os == 'Windows'
@@ -168,16 +141,16 @@ jobs:
           SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
           SIGNPATH_SIGNING_POLICY_SLUG: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
         run: |
-          if [ -z "$SIGNPATH_API_TOKEN" ]; then
-            echo "::warning title=Unsigned Windows build::No SIGNPATH_API_TOKEN secret, so the Windows app and installer are unsigned."
+          if [ -z "$SIGNPATH_API_TOKEN$SIGNPATH_ORGANIZATION_ID$SIGNPATH_PROJECT_SLUG$SIGNPATH_SIGNING_POLICY_SLUG" ]; then
+            echo "::warning title=Unsigned Windows build::No SignPath settings, so the Windows app and installer are unsigned."
             exit 0
           fi
           missing=""
-          for name in SIGNPATH_ORGANIZATION_ID SIGNPATH_PROJECT_SLUG SIGNPATH_SIGNING_POLICY_SLUG; do
+          for name in SIGNPATH_API_TOKEN SIGNPATH_ORGANIZATION_ID SIGNPATH_PROJECT_SLUG SIGNPATH_SIGNING_POLICY_SLUG; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::error title=Windows signing isn't set up::There's a SIGNPATH_API_TOKEN secret, but these repository variables are missing:$missing. See Windows signing in docs/releasing.md."
+            echo "::error title=Windows signing isn't set up::Missing settings:$missing. See Windows signing in docs/releasing.md."
             exit 1
           fi
           version="$(node -p 'require("./package.json").version')"
@@ -239,10 +212,11 @@ jobs:
         shell: pwsh
         env:
           CALL_WATCHER_READY: ${{ vars.WINDOWS_CALL_WATCHER_SIGNPATH_READY }}
+          SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
           WINDOWS_VERSION: ${{ steps.signpath.outputs.windows-version }}
         run: |
           ./scripts/verifyWindowsCallWatcher.ps1 -AppRoot "$env:RUNNER_TEMP/signed-app" `
-            -Expected:($env:CALL_WATCHER_READY -eq "true") -Version $env:WINDOWS_VERSION
+            -Expected:($env:CALL_WATCHER_READY -eq "true") -Version $env:WINDOWS_VERSION -SigningPolicy $env:SIGNING_POLICY
 
       - name: Package the Windows installer again, from the signed app
         if: steps.signpath.outputs.sign == 'true'
@@ -293,44 +267,21 @@ jobs:
           node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/signedInstaller.ts \
             "$RUNNER_TEMP/signed-installer/IncarnaMind-$VERSION-win-x64.exe" dist
 
-      # SignPath's test certificate is self-signed, so Windows doesn't trust its root: that one
-      # error passes, with a warning, for a self-signed certificate only. The summary lists the
-      # signer, which win.signtoolOptions.publisherName takes once the real certificate signs.
       - name: Check the Windows signatures
         if: steps.signpath.outputs.sign == 'true'
         shell: pwsh
         env:
           VERSION: ${{ steps.signpath.outputs.version }}
+          SIGNING_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
         run: |
-          # CERT_E_UNTRUSTEDROOT (0x800B0109), in the runner's language.
-          $untrustedRoot = [System.ComponentModel.Win32Exception]::new(-2146762487).Message
-          $failed = $false
+          $appSigner = $null
           "| File | Signature | Signer |`n| --- | --- | --- |" >> $env:GITHUB_STEP_SUMMARY
           foreach ($file in "dist/win-unpacked/IncarnaMind.exe", "dist/IncarnaMind-$($env:VERSION)-win-x64.exe") {
             $signature = Get-AuthenticodeSignature -LiteralPath $file
-            $signer = $signature.SignerCertificate
-            $bad = $true
-            if (-not $signer) {
-              $result = "not signed"
-            } elseif (-not $signature.TimeStamperCertificate) {
-              $result = "signed without a timestamp"
-            } elseif ($signature.Status -eq "Valid") {
-              $result = "valid"
-              $bad = $false
-            } elseif ($signer.Subject -eq $signer.Issuer -and $signature.StatusMessage -eq $untrustedRoot) {
-              $result = "signed with a self-signed certificate, which Windows doesn't trust"
-              $bad = $false
-              echo "::warning title=Test signature::$file is $result."
-            } else {
-              $result = "invalid: $($signature.StatusMessage)"
-            }
-            if ($bad) {
-              echo "::error title=Windows signing failed::$file is $result."
-              $failed = $true
-            }
-            "| $file | $result | $($signer.Subject) |" >> $env:GITHUB_STEP_SUMMARY
+            $result = ./scripts/verifyWindowsSignature.ps1 -Signature $signature -SigningPolicy $env:SIGNING_POLICY -AppSigner $appSigner
+            $appSigner = $signature.SignerCertificate.Thumbprint
+            "| $file | $result | $($signature.SignerCertificate.Subject) |" >> $env:GITHUB_STEP_SUMMARY
           }
-          if ($failed) { exit 1 }
 
       - name: Package and publish (Linux)
         if: runner.os == 'Linux'

@@ -39,7 +39,6 @@ import { ClaimCheck } from "./claimChecks";
 import { lowlight } from "./codeLanguages";
 import { Comment } from "./commentSchema";
 import { ComparisonCell, ComparisonRow, ComparisonTable } from "./comparisonSchema";
-import { ComparisonStructureLock } from "./comparisonStructureLock";
 import { CopiedBlocks } from "./copiedBlocks";
 import { DocumentChip } from "./documentChipSchema";
 import { Footnote } from "./footnoteSchema";
@@ -240,7 +239,6 @@ export function noteExtensions({
     }),
     InlineCode,
     MindDocument,
-    ComparisonStructureLock,
     Numbering,
     // One colour: a `highlight` mark with no attributes. Mod-Shift-H, or `==text==` typed or pasted.
     Highlight,

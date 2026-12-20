@@ -446,9 +446,6 @@ test("stills of one Note after a check, with the foot line's card open and with 
     if (!found) throw new Error(`${name} wasn't added.`);
     return found;
   });
-  // The Note's page alone beside the sidebar, as a reader sees it.
-  const fold = window.getByTestId("assistant-fold").first();
-  if (await fold.isVisible()) await pointAndClick(window, fold);
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
     for (const every of [false, true]) {

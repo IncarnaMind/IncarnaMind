@@ -12,10 +12,9 @@ import type { Language } from "../../src/core/language";
 import { formatDateTime } from "../../src/shared/dates";
 
 /*
- * An Answer in the assistant says when a cited Transcript's call started (#3005), in its
- * Citations' labels and the sources under its steps: an earlier call's, and this call's when
- * another cited Transcript has its name, so two calls named for the same day read apart. An Answer
- * citing only the call recording now says no start.
+ * An Answer says when a cited Transcript's call started (#3005), in its Citations' labels: an
+ * earlier call's, and this call's when another cited Transcript has its name, so two calls named
+ * for the same day read apart. An Answer citing only the call recording now says no start.
  */
 
 const NAME = "Transcript · Meeting, 12 November";
@@ -104,16 +103,11 @@ beforeEach(async () => {
     "../../src/renderer/src/editor/mindContext"
   );
   // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
-  const stepsPath = "../../src/renderer/src/components/assistant/AnswerSteps";
   const viewPath = "../../src/renderer/src/editor/CitationView";
-  const { AnswerSteps }: { AnswerSteps: ComponentType<Record<string, unknown>> } = await import(
-    stepsPath
-  );
   const { CitationView }: { CitationView: ComponentType<Record<string, unknown>> } = await import(
     viewPath
   );
-  // What an Answer in the assistant draws of its sources: its steps, and its Citations as its text
-  // draws them, in the starts `AssistantAnswer` gives them.
+  // An Answer's Citations as its text draws them, in the starts an earlier conversation gives them.
   Shown = ({ answer }) => {
     const { citations, toolCalls } = answer;
     const cited = useMemo(() => citedBy({ citations, toolCalls }), [citations, toolCalls]);
@@ -132,14 +126,6 @@ beforeEach(async () => {
     return createElement(
       CallStartsContext.Provider,
       { value: starts },
-      createElement(AnswerSteps, {
-        answer,
-        question: undefined,
-        streaming: false,
-        waitingForApproval: false,
-        wait: null,
-        onRegenerate: () => undefined,
-      }),
       createElement(
         AssistantFoldedContext.Provider,
         { value: false },
@@ -217,65 +203,41 @@ function answerCiting(...citations: MarkedCitation[]): ConversationAnswer {
 const all = (testId: string) =>
   Array.from(container.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`));
 
-/** What the User reads of each source: its chip's label, its card's source line, its row under the steps. */
+/** What the User reads of each source: its chip's label. */
 async function sourcesShown(answer: ConversationAnswer) {
   await act(() => root?.render(createElement(Shown, { answer })));
-  const toggle = all("answer-steps")[0];
-  if (!toggle) throw new Error("The Answer has no steps to open.");
-  await act(() => {
-    toggle.dispatchEvent(new window.Event("click", { bubbles: true }));
-  });
-  return {
-    labels: all("citation-chip").map((chip) => chip.getAttribute("aria-label") ?? ""),
-    rows: all("answer-step-source").map((row) => ({
-      text: row.textContent ?? "",
-      title: row.getAttribute("title") ?? "",
-    })),
-  };
+  return all("citation-chip").map((chip) => chip.getAttribute("aria-label") ?? "");
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  describe(`${language}: an Answer in the assistant`, () => {
+  describe(`${language}: an Answer's Citations`, () => {
     const started = STARTED[language];
 
     test("citing two Transcripts with one name shows each with its call's start", async () => {
       setLanguage(language);
-      const { labels, rows } = await sourcesShown(
-        answerCiting(cited(1, "earlier"), cited(2, "this")),
-      );
+      const labels = await sourcesShown(answerCiting(cited(1, "earlier"), cited(2, "this")));
 
       expect(labels).toHaveLength(2);
       expect(labels[0]).toContain(NAME);
       expect(labels[0]).toContain(started(EARLIER));
       expect(labels[1]).toContain(started(THIS));
       expect(labels[0]).not.toBe(labels[1]);
-      expect(rows.map((row) => row.text)).toEqual([
-        expect.stringContaining(started(EARLIER)),
-        expect.stringContaining(started(THIS)),
-      ]);
-      for (const row of rows) expect(row.text.startsWith(NAME)).toBe(true);
-      expect(rows[0]?.title).toContain(started(EARLIER));
-      expect(rows[1]?.title).toContain(started(THIS));
     });
 
     test("citing only the call recording now shows no start", async () => {
       setLanguage(language);
-      const { labels, rows } = await sourcesShown(answerCiting(cited(1, "this")));
+      const labels = await sourcesShown(answerCiting(cited(1, "this")));
 
       expect(labels).toHaveLength(1);
       expect(labels[0]).toContain(NAME);
-      expect(rows).toHaveLength(1);
-      for (const shown of [labels[0], rows[0]?.text, rows[0]?.title]) {
-        expect(shown).not.toContain(STARTED_WORD[language]);
-      }
+      expect(labels[0]).not.toContain(STARTED_WORD[language]);
     });
 
     test("citing an earlier call's Transcript alone shows its start", async () => {
       setLanguage(language);
-      const { labels, rows } = await sourcesShown(answerCiting(cited(1, "earlier")));
+      const labels = await sourcesShown(answerCiting(cited(1, "earlier")));
 
       expect(labels[0]).toContain(started(EARLIER));
-      expect(rows[0]?.text).toContain(started(EARLIER));
     });
   });
 }

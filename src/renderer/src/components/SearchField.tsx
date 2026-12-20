@@ -39,7 +39,7 @@ export function SearchField({
             onChange("");
           }
         }}
-        className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder"
+        className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-meta"
       />
     </label>
   );

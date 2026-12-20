@@ -381,11 +381,9 @@ export async function askAgent(
     const about: AskedFor | null =
       ask.kind === "check" && mindId !== null
         ? { kind: "check", mindId }
-        : ask.kind === "organize"
-          ? { kind: "organize", target: ask.target }
-          : ask.kind === "selection" && mindId !== null
-            ? { kind: ask.action === "explain" ? "explain" : "change", mindId }
-            : null;
+        : ask.kind === "selection" && mindId !== null
+          ? { kind: ask.action === "explain" ? "explain" : "change", mindId }
+          : null;
     if (about) rememberAsked(agent, about, { copied: result.kind === "copy", at });
     const partialFix =
       ask.kind === "fix" && !openChat && fixTotal !== undefined && fixTotal > ask.sentences.length;

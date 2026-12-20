@@ -1,6 +1,6 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core, Document, SearchScope } from "../../src/core";
-import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import { askAssistant } from "../helpers/assistant";
 import {
   answerEnded,
@@ -8,9 +8,7 @@ import {
   setUpWithDocuments,
   shownPassages,
 } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel } from "../helpers/library";
+import { startCore } from "../helpers/core";
 import type { MindClient } from "../helpers/mindClient";
 import { editMind, question } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
@@ -345,76 +343,8 @@ describe("A Folder that keeps its work inside it", () => {
     expect(searches.at(-1)).toEqual([documentA.name]);
   });
 
-  test("refuses a Research target on the other side of a wall", async () => {
-    const { core, mind, clientA, noteB } = await setUp();
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    await expect(
-      core.startResearch({
-        mindId: mind.id,
-        topic: "Lease terms",
-        plan: { title: "Lease terms", steps: ["Search the lease"] },
-        sources: { web: false, library: true },
-        writeInto: { mindId: noteB.id },
-        scope: NO_SCOPE,
-      }),
-    ).rejects.toThrow("This Folder keeps its work inside it.");
-  });
-
-  test("Research with no explicit scope reads only the target Note's wall", async () => {
-    const { core, mind, clientA, documentA, documentB, searches } = await setUp((call) => {
-      if (
-        call.tools.includes("search_documents") &&
-        !call.results.some((result) => result.tool === "search_documents")
-      ) {
-        return { calls: [{ tool: "search_documents", input: { query: "notice" } }] };
-      }
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const passage = call.results.flatMap((result) => shownPassages(result.text))[0];
-        if (passage) {
-          return {
-            calls: [
-              {
-                tool: "cite",
-                input: { citations: [{ marker: 1, passage: passage.id, quote: passage.text }] },
-              },
-            ],
-          };
-        }
-      }
-      return { text: "Research notes [^1]." };
-    });
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    const result = await core.startResearch({
-      mindId: mind.id,
-      topic: "Lease terms",
-      plan: { title: "Lease terms", steps: ["Search the lease"] },
-      sources: { web: false, library: true },
-      writeInto: { mindId: mind.id },
-      scope: NO_SCOPE,
-    });
-    if (!result.started) throw new Error("Research didn't start.");
-    await vi.waitFor(async () => {
-      expect((await core.listTasks()).find((task) => task.id === result.task.id)?.status).toBe(
-        "done",
-      );
-    });
-
-    expect(searches.flat()).toContain(documentA.name);
-    expect(searches.flat()).not.toContain(documentB.name);
-  });
-
   test("leaves both walled Folders out of an outside Note's All Documents scope", async () => {
-    const { core, looseMind, clientA, clientB, otherDocument } = await setUp();
+    const { core, clientA, clientB } = await setUp();
     for (const folder of [clientA, clientB]) {
       await core.updateLibraryGroup(folder.id, {
         name: folder.name,
@@ -424,13 +354,6 @@ describe("A Folder that keeps its work inside it", () => {
     }
 
     expect(await core.countScopeDocuments(NO_SCOPE)).toBe(1);
-    await expect(
-      core.compareDocuments({
-        mindId: looseMind.id,
-        documentIds: [otherDocument.id],
-        questions: ["What is the notice?"],
-      }),
-    ).resolves.toMatchObject({ started: true });
   });
 
   test("does not turn a Note that exists nowhere into a wall refusal", async () => {
@@ -449,23 +372,6 @@ describe("A Folder that keeps its work inside it", () => {
     const answer = await askAssistant(core, { text: "Read No such note", mindId: mind.id });
     expect(answer.text).toContain("Good answer");
     expect(answer.text).not.toContain("This Folder keeps its work inside it.");
-  });
-
-  test("Compare cannot bring another Folder's Document into a walled Note", async () => {
-    const { core, mind, clientA, documentB } = await setUp();
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    await expect(
-      core.compareDocuments({
-        mindId: mind.id,
-        documentIds: [documentB.id],
-        questions: ["What is the termination notice?"],
-      }),
-    ).rejects.toThrow();
   });
 
   test("keeps walled Notes out of an outside assistant and check", async () => {
@@ -494,46 +400,6 @@ describe("A Folder that keeps its work inside it", () => {
       scope: NO_SCOPE,
     });
     expect(checked.verdict).not.toBe("supported");
-  });
-
-  test("only the User's own filings count in a walled Folder", async () => {
-    const fake = classifierModel();
-    const core = startCore(await createTempDataFolder(), { createChatModel: () => fake.model });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    const folder = await core.createLibraryGroup({ name: "Client A", description: "" });
-    await core.saveLibrarySettings({
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "small-classifier" },
-      },
-      automatic: false,
-    });
-    const [document] = await addAndProcess(core, [
-      await writeSourceFile(
-        await createTempDataFolder(),
-        "Client A lease.txt",
-        "Termination notice: 90 days.",
-      ),
-    ]);
-    if (!document) throw new Error("The lease wasn't added.");
-    await core.updateLibraryGroup(folder.id, {
-      name: folder.name,
-      description: folder.description,
-      keepInside: true,
-    });
-
-    await core.classifyDocuments([document.id]);
-    await vi.waitFor(async () => {
-      const assignment = (await core.getLibrary()).assignments.find(
-        (each) => each.documentId === document.id,
-      );
-      expect(assignment?.status).toBe("classified");
-      expect(assignment?.source).toBe("automatic");
-    });
-    expect(await core.countScopeDocuments(folderScope(folder.id))).toBe(0);
-
-    await core.assignDocumentGroup(document.id, folder.id);
-    expect(await core.countScopeDocuments(folderScope(folder.id))).toBe(1);
   });
 
   test("keeps the wall after a restart", async () => {

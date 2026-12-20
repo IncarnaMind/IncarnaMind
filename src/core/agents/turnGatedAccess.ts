@@ -17,7 +17,6 @@ export const createTurnGatedAccess = (
     readonly conversationFiles?: boolean;
     readonly libraryDir?: string;
     readonly withheldToolRefusal?: (name: string) => string | null;
-    readonly organizes?: boolean;
   },
 ): AgentAccess => {
   const requireActive = (): AgentAccess => {
@@ -35,7 +34,6 @@ export const createTurnGatedAccess = (
       if (prop === "conversationFiles")
         return getActive()?.conversationFiles ?? options?.conversationFiles;
       if (prop === "libraryDir") return getActive()?.libraryDir ?? options?.libraryDir;
-      if (prop === "organizes") return getActive()?.organizes ?? options?.organizes;
       if (prop === "withheldToolRefusal")
         return getActive()?.withheldToolRefusal ?? options?.withheldToolRefusal;
       if (prop === "beforeMcpToolCall")
@@ -69,7 +67,6 @@ export const createHostedStandingRefusalAccess = (
       if (prop === "allowedTools") return base.allowedTools;
       if (prop === "conversationFiles") return base.conversationFiles;
       if (prop === "libraryDir") return base.libraryDir;
-      if (prop === "organizes") return base.organizes;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "beforeMcpToolCall") return base.beforeMcpToolCall;
       if (prop === "requestTrace") return undefined;
@@ -123,7 +120,6 @@ export const createRecheckingHostedStandingAccess = (
       if (prop === "allowedTools") return base.allowedTools;
       if (prop === "conversationFiles") return base.conversationFiles;
       if (prop === "libraryDir") return base.libraryDir;
-      if (prop === "organizes") return base.organizes;
       if (prop === "withheldToolRefusal") return base.withheldToolRefusal;
       if (prop === "beforeMcpToolCall") return base.beforeMcpToolCall;
       if (prop === "requestTrace")

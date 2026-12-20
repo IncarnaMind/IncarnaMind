@@ -8,7 +8,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
-  AtSign,
   Ban,
   BetweenHorizontalEnd,
   BetweenHorizontalStart,
@@ -31,11 +30,9 @@ import {
   ChevronUp,
   CircleCheck,
   CircleDot,
-  CircleHelp,
   CircleMinus,
   ClipboardPaste,
   Clock,
-  Cloud,
   Code,
   Columns2,
   Columns3,
@@ -67,15 +64,12 @@ import {
   Info,
   Italic,
   KeyRound,
-  Languages,
   Laptop,
-  Layers,
   LayoutGrid,
   LayoutTemplate,
   Link,
   List,
   ListChevronsUpDown,
-  ListCollapse,
   ListFilter,
   ListIndentDecrease,
   ListIndentIncrease,
@@ -88,7 +82,6 @@ import {
   type LucideIconNode,
   type LucideProps,
   Maximize2,
-  Merge,
   MessageSquare,
   MessageSquareText,
   Mic,
@@ -144,7 +137,6 @@ import {
   TriangleAlert,
   Type,
   Unlink,
-  Upload,
   UserCheck,
   WandSparkles,
   X,
@@ -228,7 +220,6 @@ export const AlignRightIcon = line(TextAlignEnd);
 export const AreaIcon = line(SquareDashed);
 export const AskArrowIcon = line(ArrowUp);
 export const AskIcon = line(Play, true);
-export const AtLineIcon = line(AtSign);
 export const BookmarkLineIcon = line(Bookmark);
 export const CalculatorLineIcon = line(Sigma);
 export const CalendarLineIcon = line(Calendar);
@@ -242,7 +233,6 @@ export const ChevronRightLineIcon = line(ChevronRight);
 export const ChevronUpDownLineIcon = line(ChevronsUpDown);
 export const ChevronUpLineIcon = line(ChevronUp);
 export const CloseLineIcon = line(X);
-export const CloudLineIcon = line(Cloud);
 export const CollapseIcon = line(Minimize2);
 export const CommentLineIcon = line(MessageSquareText);
 export const ComputerLineIcon = line(Laptop);
@@ -252,7 +242,6 @@ export const CornerDownRightLineIcon = line(CornerDownRight);
 /** Points right; turned a quarter to point down when its entry is open. */
 export const DisclosureIcon = line(ChevronRight);
 export const DockBottomLineIcon = line(PanelBottom);
-export const DockLeftLineIcon = line(PanelLeft);
 export const DockRightLineIcon = line(PanelRight);
 export const DropLineIcon = line(ArrowDownToLine);
 export const ExpandIcon = line(Maximize2);
@@ -280,7 +269,6 @@ export const GridLineIcon = line(LayoutGrid);
 export const ListLineIcon = line(List);
 export const LinkLineIcon = line(Link);
 export const LockLineIcon = line(Lock);
-export const MergeLineIcon = line(Merge);
 export const MicLineIcon = line(Mic);
 export const MicOffLineIcon = line(MicOff);
 export const MindLineIcon = line(SquarePen);
@@ -299,7 +287,6 @@ export const PageBreakLineIcon = line(SeparatorHorizontal);
 export const PauseLineIcon = line(Pause);
 export const PencilLineIcon = line(Pencil);
 export const PinLineIcon = line(Pin);
-export const PlanLineIcon = line(Layers);
 export const PlugIcon = line(Plug);
 export const PlusLineIcon = line(Plus);
 export const PreviousPageIcon = line(ChevronLeft);
@@ -326,7 +313,6 @@ export const SuperscriptIcon = line(Superscript);
 export const TableLineIcon = line(Table);
 export const TagLineIcon = line(Tag);
 export const TrashLineIcon = line(Trash);
-export const UploadLineIcon = line(Upload);
 export const VerifyLineIcon = line(FileCheck);
 export const WarningLineIcon = line(TriangleAlert);
 export const AddColumnLeftIcon = line(BetweenVerticalStart);
@@ -375,10 +361,7 @@ export const CodeIcon = line(Code);
 export const ArchiveIcon = line(FileArchive);
 export const ClearFormatIcon = line(RemoveFormatting);
 export const CutIcon = line(Scissors);
-export const ExplainIcon = line(CircleHelp);
 export const ImproveIcon = line(WandSparkles);
-export const ShortenIcon = line(ListCollapse);
-export const TranslateIcon = line(Languages);
 export const PasteIcon = line(ClipboardPaste);
 export const ZoomInIcon = line(Plus);
 export const ZoomOutIcon = line(Minus);

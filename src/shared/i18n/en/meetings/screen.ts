@@ -7,7 +7,6 @@ export const messages = {
   "meetings.screen.choose": "Choose window…",
   "meetings.screen.choosing": "Starting to read the window…",
   "meetings.screen.closed": "The shared window was closed.",
-  "meetings.screen.continue": "Continue",
   "meetings.screen.decline": "Not this time",
   "meetings.screen.denied":
     "IncarnaMind isn’t allowed to record the screen, so the shared screen isn’t read.",

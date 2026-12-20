@@ -27,7 +27,6 @@ export const messages = {
   "info.modified": "Modified",
   "info.onComputer": "(on this computer)",
   "info.onComputer.tooltip": "Copying or downloading a file changes this date",
-  "info.organize": "Organize",
   "info.pages.one": "1 page",
   "info.pages.other": "{count} pages",
   "info.sheets.one": "1 sheet",
@@ -36,7 +35,6 @@ export const messages = {
   "info.slides.one": "1 slide",
   "info.slides.other": "{count} slides",
   "info.status": "Status",
-  "info.tags": "Tags",
   "info.upToDate": "Up to date",
   "info.where": "Where",
 } as const satisfies Record<string, string>;

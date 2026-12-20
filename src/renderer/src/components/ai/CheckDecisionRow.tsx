@@ -1,10 +1,10 @@
 import { useState } from "react";
 import type { CheckDecisionStatus } from "../../../../core/api";
 import { core } from "../../core";
+import { hostName } from "../../decisionHosts";
 import { useLanguage, useT } from "../../i18n";
 import { useSettingsTarget } from "../../settingsTarget";
 import { useAppStore } from "../../store";
-import { hostName } from "../providers/DecisionKeyForm";
 import { SettingsRow, SettingsSwitch } from "../settings/SettingsGroup";
 
 const TARGET = ["check-decision"] as const;

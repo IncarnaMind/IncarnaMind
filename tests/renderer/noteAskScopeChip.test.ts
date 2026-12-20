@@ -166,8 +166,6 @@ const makeDoc = (id: string, name: string, extra: Partial<Document> = {}): Docum
     readHiddenSheets: false,
     folderId: null,
     tags: [],
-    tagging: "tagged",
-    taggingError: null,
     creationDate: null,
     modifiedAt: null,
     fileCreatedAt: null,
@@ -190,9 +188,6 @@ const makeAssignment = (documentId: string, groupId: string): DocumentGroupAssig
   documentId,
   groupId,
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 });
 
 function BoxHarness({
@@ -323,14 +318,6 @@ function seedStore(options: { language: "en" | "zh-CN"; withWall: boolean }) {
       groups,
       deletedGroups: [],
       assignments,
-      settings: {
-        classifier: { kind: "automatic" },
-        organizeWith: null,
-        automatic: false,
-        taggingStopped: [],
-      },
-      asksFor: [],
-      reviewCount: 0,
     },
   });
 }
@@ -1611,14 +1598,6 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
         groups: [folder],
         deletedGroups: [],
         assignments: [makeAssignment(doc.id, folder.id)],
-        settings: {
-          classifier: { kind: "automatic" },
-          organizeWith: null,
-          automatic: false,
-          taggingStopped: [],
-        },
-        asksFor: [],
-        reviewCount: 0,
       },
     });
     const ydoc = new Y.Doc();
@@ -1810,14 +1789,6 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
           groups: [folder],
           deletedGroups: [],
           assignments: [makeAssignment(doc.id, folder.id)],
-          settings: {
-            classifier: { kind: "automatic" },
-            organizeWith: null,
-            automatic: false,
-            taggingStopped: [],
-          },
-          asksFor: [],
-          reviewCount: 0,
         },
       });
       const ydoc = new Y.Doc();

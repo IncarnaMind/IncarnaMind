@@ -1363,7 +1363,6 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
   const makeScopedAccess = (purpose?: ConversationRun["front"]["purpose"]) => {
     const spies = {
       createMind: vi.fn(),
-      sortingSubmit: vi.fn(),
       saveWordFile: vi.fn(),
       handOver: vi.fn(),
       publishCanvas: vi.fn(),
@@ -1373,7 +1372,6 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
       { asked: false, reason: "not-ready" },
       {
         createMind: spies.createMind as never,
-        sorting: { list: vi.fn(), submit: spies.sortingSubmit as never },
         saveWordFile: spies.saveWordFile as never,
         wordFile: spies.saveWordFile as never,
         handOver: spies.handOver as never,
@@ -1401,18 +1399,6 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
       message: /only update the note whose citation was pressed/,
     });
     expect(spies.createMind).not.toHaveBeenCalled();
-  });
-
-  test("refuses propose_sorting at call() under update-citation purpose", async () => {
-    const { access, spies } = makeScopedAccess({ kind: "update-citation" });
-    await expect(
-      access.proposeSorting([{ documentId: "tides", folderId: "coast", version: "v1" }]),
-    ).rejects.toMatchObject({
-      name: AgentRefusedError.name,
-      problem: "invalid",
-      message: /only update the note whose citation was pressed/,
-    });
-    expect(spies.sortingSubmit).not.toHaveBeenCalled();
   });
 
   test("refuses save_as_word at call() under update-citation purpose", async () => {
@@ -1456,23 +1442,10 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
     expect(spies.publishCanvas).not.toHaveBeenCalled();
   });
 
-  test("leaves reads open under update-citation and leaves non-update purposes unaffected", async () => {
+  test("leaves reads open under update-citation", async () => {
     const { access, spies } = makeScopedAccess({ kind: "update-citation" });
     await expect(access.search({ query: "notice" })).resolves.toMatchObject({ passages: [] });
     expect(spies.search).toHaveBeenCalledOnce();
-
-    // Another purpose ("meeting-notes") reaches sorting.submit without being blocked by update-citation scope.
-    const { access: meetingAccess, spies: meetingSpies } = makeScopedAccess({
-      kind: "meeting-notes",
-    });
-    meetingSpies.sortingSubmit.mockReturnValue({
-      taken: { waiting: 1, skipped: [] },
-      documentIds: ["tides"],
-    });
-    await expect(
-      meetingAccess.proposeSorting([{ documentId: "tides", folderId: "coast", version: "v1" }]),
-    ).resolves.toMatchObject({ waiting: 1 });
-    expect(meetingSpies.sortingSubmit).toHaveBeenCalledOnce();
   });
 });
 

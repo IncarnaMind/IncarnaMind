@@ -21,7 +21,7 @@ import { createLog, type Log } from "../lib/log";
 import { createWorkerCrossEncoder } from "../lib/rerank";
 import { tokenLine, watchTokens } from "../lib/tokens";
 import { type CaseResult, fetchPapers, fetchReserves, judgeOf, reports, runCase } from "./asking";
-import { CASES, type EverydayCase, floorOf, type LibraryName } from "./cases";
+import { CASES, type EverydayCase, everydayLibraries, floorOf, type LibraryName } from "./cases";
 import { writeCedarDocuments } from "./cedar";
 import { failureLine, pointsBack, type RequestFailure } from "./checks";
 import { writeDatedDocuments } from "./dated";
@@ -85,7 +85,7 @@ async function runModel(
   );
   const model = `${chat.kind}/${chat.modelId}${decider ? ` + ${decider.provider} decisions` : ""}`;
   const results: CaseResult[] = [];
-  for (const name of [
+  for (const { name, wanted } of everydayLibraries(cases, [
     "papers",
     "reports",
     "dated",
@@ -93,9 +93,7 @@ async function runModel(
     "filings",
     "cedar",
     "cedar-zh",
-  ] as const) {
-    const wanted = cases.filter((each) => each.library === name);
-    if (wanted.length === 0) continue;
+  ])) {
     const watch = watchReasks();
     const citing = watchCiting();
     const forced = forcing();

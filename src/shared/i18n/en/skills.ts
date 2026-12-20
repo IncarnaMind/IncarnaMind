@@ -75,10 +75,6 @@ export const messages = {
     "Writes a cited summary of a Document, with sections that fit its kind: a paper’s claims, an agreement’s terms.",
   "skills.builtIn.summarise-document.short": "Summaries sectioned to fit the kind of Document.",
   "skills.builtIn.summarise-document.title": "Summarize document",
-  "skills.chip.disabled": "{name} is turned off",
-  "skills.chip.label": "Skill: {name}",
-  "skills.chip.remove": "Don’t use {name} for this Question",
-  "skills.chip.removed": "{name} isn’t installed any more",
   "skills.edit.cancel": "Cancel",
   "skills.edit.close": "Close",
   "skills.edit.drafted": "drafted from this note",
@@ -168,8 +164,4 @@ export const messages = {
   "skills.settings.yours.empty": "No Skills yet. Make, write or import one.",
   "skills.size.kb": "{size} KB",
   "skills.size.mb": "{size} MB",
-  "skills.unavailable.disabled": "This Question uses the Skill “{name}”, which is turned off",
-  "skills.unavailable.drop": "Ask without it",
-  "skills.unavailable.removed":
-    "This Question uses the Skill “{name}”, which isn’t installed any more",
 } as const satisfies Record<string, string>;

@@ -10,11 +10,9 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { MessageKey } from "../../../shared/i18n";
-import { assistantHandle } from "../commands/handles";
 import { keysHere, pressesShortcut } from "../commands/keymap";
 import { commands, labelOf } from "../commands/registry";
 import { mindInFront } from "../commands/targets";
-import { conversationById, conversationLabel, useConversations } from "../conversations";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { findable, keepsPreviousFound, staleFound } from "../finding";
@@ -22,12 +20,10 @@ import "../findingKinds";
 import { useLanguage, useT } from "../i18n";
 import { prepareName } from "../matcher";
 import { exit } from "../motion";
-import { useHiddenForOwnAi } from "../ownAiPanel";
 import {
   actionGroup,
   activeOf,
   annotationTextGroup,
-  askGroup,
   conversationTextGroup,
   documentTextGroup,
   findings,
@@ -142,11 +138,6 @@ function Palette() {
   const context = usePalette((state) => state.context);
   const minds = useAppStore((state) => state.minds);
   const documents = useAppStore((state) => state.documents);
-  const openConversation = useConversations((state) =>
-    state.openId ? conversationById(state.openId) : undefined,
-  );
-  // Followed, so the Ask row comes and goes as the panel does (`askGroup`).
-  useHiddenForOwnAi();
   const version = useSyncExternalStore(findable.subscribe, findable.version);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` is when the objects changed.
   const found = useMemo(() => findings(t), [version, t]);
@@ -220,19 +211,15 @@ function Palette() {
     return () => clearTimeout(timer);
   }, [waiting, text]);
   const showPending = waiting && pendingForText === text;
-  const asking =
-    text !== "" && !actionsOnly && assistantHandle.current !== null
-      ? askGroup(text, conversationLabel(openConversation), t)
-      : [];
   const failed = searching
     ? (notes?.failed ?? passages?.failed ?? annotations?.failed ?? said?.failed)
     : undefined;
   const problem = failed ? errorMessage(failed.error, t) : undefined;
 
-  const items = [...groups, ...asking].flatMap((group) => group.items);
+  const items = groups.flatMap((group) => group.items);
   const isStale = staleFound(text, asyncHits);
   const hasStale = waiting && items.some(isStale);
-  const active = activeOf(items, activeKey, waiting, isStale);
+  const active = activeOf(items, activeKey, isStale);
   const previewable = opensInPreview(active);
   const opensTab = previewable || (active?.kind === "object" && active.ref.kind === "canvas");
 
@@ -341,7 +328,7 @@ function Palette() {
         data-testid="palette-results"
         className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-2 pb-2"
       >
-        {[...groups, ...asking].map((group) => (
+        {groups.map((group) => (
           <Group
             key={group.id}
             id={`${id}-${group.id}`}

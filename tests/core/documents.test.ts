@@ -118,8 +118,6 @@ describe("Documents", { timeout: 30_000 }, () => {
         readHiddenSheets: false,
         folderId: null,
         tags: [],
-        tagging: "pending",
-        taggingError: null,
         // Read while it's processed.
         creationDate: null,
         modifiedAt: new Date((await stat(path)).mtimeMs).toISOString(),

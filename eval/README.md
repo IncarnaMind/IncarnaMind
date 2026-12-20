@@ -92,7 +92,7 @@ npm run eval
 
 - **Gating:** a cloud model (`anthropic`, `openai`, `google`, or `openai-compatible` with a server elsewhere) is the gating model. Its name is recorded in the report. Use one named model for runs you compare, such as the current Claude Sonnet.
 - **Local models:** an Ollama model, or an `openai-compatible` server on this computer, is reported but never gates. For example: `INCARNAMIND_EVAL_CHAT_KIND=ollama INCARNAMIND_EVAL_CHAT_MODEL=llama3.2 npm run eval`. The `ollama` kind talks to Ollama's own `/api/chat`, as the app does, and cites as the app's rule says: a model under 7 billion parameters with structured output, a larger one that can call Tools in the Tool loop (ADR-0007, #67). `INCARNAMIND_EVAL_CHAT_NUM_CTX` fixes its window and `INCARNAMIND_EVAL_CHAT_CITING` its citing mode (see the table below), so the modes can be compared, e.g. `INCARNAMIND_EVAL_CHAT_NUM_CTX=8192 INCARNAMIND_EVAL_CHAT_CITING=tools INCARNAMIND_EVAL_MAX_ROUNDS=1`.
-- **Consent:** setting the variables is the consent to send Questions and Passages to the chat model. The run declines automatic tagging's consent request, so no Document excerpts are sent for tagging. A local model has no consent step, so it also tags the Documents while the run asks its Questions, which slows the run.
+- **Consent:** setting the variables is the consent to send Questions and Passages to the chat model.
 - **Cost:** each Question is asked in a Mind of its own. Round 1 asks all 65. Each later round, up to 3 in all, asks again the gating Questions of any language that still has fewer than 30 Citations; the cross-lingual and paraphrase Questions are asked once. That is between 65 and 145 Answers, each with up to 5 searches. The every-format set's 137 Questions are then asked once each: 137 Answers more.
 - **Short checks:** `INCARNAMIND_EVAL_QUESTIONS` names the Questions to ask, by id, and `INCARNAMIND_EVAL_FORMATS=off` skips the every-format set, so a local model can be tried on a few Questions in minutes. Retrieval still scores every Question. The Questions named are asked once each, with no further rounds, and the run never gates on Citations, whatever the model: the report and the summary say which Questions were asked. For example, ten gating Questions with a small model in Ollama:
 
@@ -315,7 +315,7 @@ These cases of the Citation check are unit tests, so they run with `npm test` on
 | Table rows (#76) | A Markdown row without its pipes; a slide's or a Word file's row, stored with tabs between its cells, quoted with pipes; a cell changed or left out isn't found. | The same, for rows whose cells have no spaces around them once read. | `tests/shared/quoteMatch.test.ts` ("a table's row…"), `tests/core/locations.test.ts`, `tests/renderer/slides.test.ts` (the viewer's highlight) |
 | A slide's figures (#76) | A chart's `1560` quoted as `1,560`, only when the quote isn't found as it is; another figure isn't found. | The same. | `tests/shared/numberMatch.test.ts` ("matching numbers in a slide…") |
 | The match is exact | A paraphrase, a quote with one word changed, and a quote from another page than the one cited aren't found. | A paraphrase, and a quote from another page. | `tests/core/citations.test.ts` ("a paraphrased quote is 'not found'") |
-| Words an Answer puts in quotation marks (#483) | A span of at least 4 words in `"…"`, `“…”`, `‘…’` or `«…»` is looked for in the Units its sentence cites, as a quote is; a changed word, or two words joined across a colon, isn't found. A comma or full stop inside the closing mark, a Document's own name, and a span in a sentence with no Citation aren't looked at. | A span of at least 6 characters in `“…”`, `「…」` or `『…』`: “培训覆盖率达到98%” isn't found in “安全培训，覆盖率达到98%”. | `tests/core/quotedWords.test.ts`, `tests/core/quotedWordsEdges.test.ts`, `e2e/quotedWords.spec.ts` |
+| Words an Answer puts in quotation marks (#483) | A span of at least 4 words in `"…"`, `“…”`, `‘…’` or `«…»` is looked for in the Units its sentence cites, as a quote is; a changed word, or two words joined across a colon, isn't found. A comma or full stop inside the closing mark, a Document's own name, and a span in a sentence with no Citation aren't looked at. | A span of at least 6 characters in `“…”`, `「…」` or `『…』`: “培训覆盖率达到98%” isn't found in “安全培训，覆盖率达到98%”. | `tests/core/quotedWords.test.ts`, `tests/core/quotedWordsEdges.test.ts` |
 
 `tests/eval/recordedCitations.test.ts` also checks again the Citations a real run recorded (see Results).
 
@@ -528,14 +528,6 @@ The check now ignores letter case, reads "[^3]" as "[3]", and finds a quote with
 ## The citation benchmark
 
 `npm run eval:citations` asks one model the citation benchmark's 150 Questions, in English and Chinese, through the app's own Answers path, checks each Answer's Note as Check this Note does, and keeps every Answer, Citation, Location, check result, setting, token, cost and time in a run file per model and language, resuming where a run stopped (#1999). `npm run eval:citations:score` scores quote found, supported, figure right and what the check catches of each miss, and writes a results page that leads with the misses. A run on a model with a price needs a cap; `npm run eval:citations:estimate` prints the expected cost first. See `citations/README.md`; `tests/eval/citationBenchmark.test.ts` checks the scorers, the cap, the scan and the results page.
-
-## The grouping check
-
-The check before building the Library's grouping (#51) found that clustering Documents' vectors into Topics splits them by language, and ADR-0012 replaced Topics with Folders and Tags. It was removed on 2026-10-10 with the Topic code. Its fixture set stays in `grouping/`, because the classification comparison (`classification/`) reads it; `grouping/README.md` gives the set and the check's results.
-
-## The Organize benchmark
-
-`npm run eval:organize` measures how well Organize puts Documents in the right Folder with the right Tags (ADR-0012), per classifier route, on 80 labelled English and Chinese Documents split into a tuning half and a held-out half. It reads the chat route's model from the same `INCARNAMIND_EVAL_CHAT_*` variables. `npm run eval` doesn't run it. See `organize/README.md` and `organize/RESULTS.md`.
 
 ## The harness bake-off
 

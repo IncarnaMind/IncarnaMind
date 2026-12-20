@@ -10,7 +10,7 @@ function presence() {
       gone: (clientId) => told.push(`commands gone ${clientId}`),
       reloaded: (clientId) => told.push(`commands reloaded ${clientId}`),
     },
-    { calls: ["watchComparisonMind"], gone: (clientId) => told.push(`tables gone ${clientId}`) },
+    { calls: ["editHeldInNote"], gone: (clientId) => told.push(`notes gone ${clientId}`) },
   ];
   const windows = createWindowPresence(held, (error) => {
     throw error;
@@ -25,7 +25,7 @@ describe("Which window holds what (#2921)", () => {
     windows.called(7, "askInConversation", { clientId: "window-a" });
 
     windows.gone(7);
-    expect(told).toEqual(["commands gone window-a", "tables gone window-a"]);
+    expect(told).toEqual(["commands gone window-a", "notes gone window-a"]);
 
     windows.gone(7);
     expect(told).toHaveLength(2);
@@ -43,7 +43,7 @@ describe("Which window holds what (#2921)", () => {
     expect(told).toEqual([
       "commands reloaded window-a",
       "commands gone window-a",
-      "tables gone window-a",
+      "notes gone window-a",
     ]);
   });
 
@@ -55,9 +55,9 @@ describe("Which window holds what (#2921)", () => {
     windows.reloaded(7);
     expect(told).toEqual([]);
 
-    windows.called(7, "watchComparisonMind", { clientId: "window-a" });
+    windows.called(7, "editHeldInNote", { clientId: "window-a" });
     windows.gone(7);
-    expect(told).toEqual(["commands gone window-a", "tables gone window-a"]);
+    expect(told).toEqual(["commands gone window-a", "notes gone window-a"]);
   });
 
   // protects=a call that says no window leaves its window unknown; fails_when=an empty or malformed id is kept and later let go; no_claim=what the call itself answers.
@@ -79,27 +79,27 @@ describe("Which window holds what (#2921)", () => {
   test("one window going leaves another's alone", () => {
     const { windows, told } = presence();
     windows.called(7, "askInConversation", { clientId: "window-a" });
-    windows.called("panel", "watchComparisonMind", { clientId: "window-b" });
+    windows.called("panel", "editHeldInNote", { clientId: "window-b" });
 
     windows.gone("panel");
-    expect(told).toEqual(["commands gone window-b", "tables gone window-b"]);
+    expect(told).toEqual(["commands gone window-b", "notes gone window-b"]);
 
     windows.gone(7);
-    expect(told.slice(2)).toEqual(["commands gone window-a", "tables gone window-a"]);
+    expect(told.slice(2)).toEqual(["commands gone window-a", "notes gone window-a"]);
   });
 
   // protects=a window whose page comes back under another id has the old id let go at once, and the new one when it goes; a call under the same id lets nothing go; fails_when=the old id is kept waiting for a page that can't return, or a repeated call lets go of a live page; no_claim=why a page lost its id.
   test("a page that comes back under another id has the old one let go", () => {
     const { windows, told } = presence();
-    windows.called(7, "watchComparisonMind", { clientId: "window-a" });
+    windows.called(7, "editHeldInNote", { clientId: "window-a" });
     windows.called(7, "askInConversation", { clientId: "window-a" });
     expect(told).toEqual([]);
 
     windows.called(7, "askInConversation", { clientId: "window-b" });
-    expect(told).toEqual(["commands gone window-a", "tables gone window-a"]);
+    expect(told).toEqual(["commands gone window-a", "notes gone window-a"]);
 
     windows.gone(7);
-    expect(told.slice(2)).toEqual(["commands gone window-b", "tables gone window-b"]);
+    expect(told.slice(2)).toEqual(["commands gone window-b", "notes gone window-b"]);
   });
 
   // protects=one feature failing to let go leaves the others told, and its failure reported; fails_when=the failure stops the rest or is dropped; no_claim=what the host logs.
@@ -116,8 +116,8 @@ describe("Which window holds what (#2921)", () => {
           },
         },
         {
-          calls: ["watchComparisonMind"],
-          gone: (clientId) => told.push(`tables gone ${clientId}`),
+          calls: ["editHeldInNote"],
+          gone: (clientId) => told.push(`notes gone ${clientId}`),
         },
       ],
       (error) => reported.push(error),
@@ -126,7 +126,7 @@ describe("Which window holds what (#2921)", () => {
 
     windows.gone(7);
 
-    expect(told).toEqual(["tables gone window-a"]);
+    expect(told).toEqual(["notes gone window-a"]);
     expect(reported).toEqual([stuck]);
   });
 });

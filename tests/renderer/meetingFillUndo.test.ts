@@ -50,8 +50,6 @@ vi.mock("../../src/renderer/src/core", () => ({
     applyMindUpdate: (mindId: string, update: Uint8Array) => bridge.applyMindUpdate(mindId, update),
     closeMind: async () => undefined,
     settleUnfinished: async () => undefined,
-    watchComparisonMind: async () => undefined,
-    unwatchComparisonMind: async () => undefined,
   },
 }));
 

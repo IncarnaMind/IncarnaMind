@@ -4,13 +4,7 @@ import * as Y from "yjs";
 import { CONTENT_SCHEMA_VERSION, type CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { openFromAll } from "./all";
-import {
-  createDataFolder,
-  dismissChatSetup,
-  launchApp,
-  removeDataFolder,
-  saveProvider,
-} from "./app";
+import { createDataFolder, dismissChatSetup, launchApp, removeDataFolder } from "./app";
 
 /*
  * A Mind a newer version wrote opens read-only, with a notice, and is never
@@ -39,10 +33,8 @@ function newerContent(): number[] {
 }
 
 test("a Mind written by a newer version opens read-only with a notice, and its stored state is unchanged", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   const mindId = await window.evaluate(async (update) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const mind = await core.createMind({ title: "From the other computer" });
@@ -63,11 +55,6 @@ test("a Mind written by a newer version opens read-only with a notice, and its s
   await expect(window.getByTestId("mind-notice-read-only")).toContainText("Read-only");
   await expect(window.getByTestId("mind-notice-read-only")).toContainText("Update to edit it");
   await expect(editor).toHaveAttribute("contenteditable", "false");
-  // The assistant's composer asks of every Document, not of this Mind, which it can't read.
-  await expect(window.getByTestId("assistant")).toBeVisible();
-  await expect(window.getByTestId("composer")).toHaveCount(1);
-  await expect(window.getByTestId("assistant-reads")).toHaveText("Searches All Documents");
-
   // Typing does nothing, and the stored state is exactly what it was.
   await editor.click();
   await window.keyboard.type("Lost words");
@@ -77,7 +64,7 @@ test("a Mind written by a newer version opens read-only with a notice, and its s
 });
 
 test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to open this", async () => {
-  const first = await launchApp(dataDir, { assistantPanel: true });
+  const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   await first.window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -88,7 +75,7 @@ test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to 
   db.run("UPDATE minds SET kind = 'deck' WHERE title = 'A deck'");
   db.close();
 
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await openFromAll(window, "A deck", false);
 
   await expect(window.getByTestId("mind-notice-update")).toContainText(

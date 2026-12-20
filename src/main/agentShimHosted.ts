@@ -1,8 +1,7 @@
 /**
  * Stdio JSON-RPC responders used by `./agentShim` when it must not open the app socket
  * (incomplete settings, unavailable/untrusted socket, or a standing `incarnamind` entry spawned
- * inside an IncarnaMind-hosted run; #4049). Imported ONLY by `./agentShim` so its Rollup build
- * stays one self-contained file.
+ * inside an IncarnaMind-hosted run, #4049).
  */
 
 import { HOSTED_RUN_ENV, HOSTED_SESSION_ARG } from "../shared/agentSocket";

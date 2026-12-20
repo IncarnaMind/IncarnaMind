@@ -288,7 +288,6 @@ async function recordedFill(
     now: clock.now,
     ...(modelFacts && { modelFacts }),
   });
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   await core.updateSettings({ user: { language }, device: { meetingNoticeAccepted: true } });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   if (cloud) await onAnthropic(core, cloud, quick);

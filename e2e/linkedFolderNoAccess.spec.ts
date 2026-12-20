@@ -5,6 +5,7 @@ import { allPage, documentsInAll, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
+  expectReadyDocuments,
   interceptShowItemInFolder,
   launchApp,
   linkedFolderRow,
@@ -94,6 +95,9 @@ test("a Linked folder IncarnaMind may not read says so on its page with Show in 
     await openLinkedFolder(window, "Ledgers");
     const page = allPage(window);
     await expect(documentsInAll(window)).toHaveCount(3, { timeout: 30_000 });
+    // Read before a folder closes: one closed while its file is being read stays to be read, and
+    // the folder's line says so.
+    await expectReadyDocuments(window, 3);
 
     // Two folders inside it closed: one quiet line, the first named, nothing else changes.
     const inside = page.getByTestId("linked-folder-unreadable-folders");
@@ -116,6 +120,7 @@ test("a Linked folder IncarnaMind may not read says so on its page with Show in 
     await backToTheApp(app);
     await expect(inside).toHaveCount(0, { timeout: 15_000 });
     await expect(documentsInAll(window)).toHaveCount(5, { timeout: 15_000 });
+    await expectReadyDocuments(window, 5);
 
     // The folder itself closed: No access on its line, why on its page with Show in Finder, its
     // Documents kept.

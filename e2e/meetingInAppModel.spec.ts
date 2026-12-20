@@ -1,19 +1,16 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { ASKED_ANEW } from "../src/main/fakeChat/meetingHelp";
 import {
-  askInAssistant,
   closeSettings,
   createDataFolder,
   dismissChatSetup,
-  emit,
   expectQuoteLines,
   firstTranscriptLine,
   heldGlobalKeys as held,
   launchApp,
-  motionSettled,
   openMeetingSheet,
   openSettings,
   panelOf,
@@ -28,14 +25,13 @@ import {
   setWindowSize,
   stopMeeting,
   useLocalChatModel,
-  useOutputLocation,
 } from "./app";
 
 /**
  * Engine-in-the-app meeting specs (split unchanged from Group 3 meeting specs for #4256):
  * cases that specifically exercise built-in model features not yet on the User's own AI path
  * (shared-screen reading & visual citations; Call Help answering from Documents, streaming/live-text-behind/error cases).
- * Kept with `fakeChat: true` and `assistantPanel: true` until the engine in the app is decided.
+ * Kept with `fakeChat: true` until the engine in the app is decided.
  */
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 async function shot(window: Page | Locator, name: string): Promise<void> {
@@ -75,215 +71,10 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-const bridge = (window: Page) =>
-  window.evaluate(async () =>
-    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listMeetings(),
-  );
-
-/** A slide, as the window someone shares in a call shows it (ADR-0031): its lines, a table's cells apart. */
-const SLIDE = `<!doctype html><html><head><meta charset="utf-8"><title>Q3 review · slides</title>
-<style>body{margin:0;background:#1f2430;color:#fff;font:28px sans-serif}main{padding:48px}td{padding:6px 24px}</style>
-</head><body><main><h1>Launch budget</h1><table>
-<tr><td>Budget</td><td>£1.2m</td></tr><tr><td>Spent to date</td><td>£640k</td></tr>
-<tr><td>Contingency left</td><td>£90k</td></tr></table></main></body></html>`;
-
-/** What the fake text recognition reads on the first screen read: the slide's lines. */
-const SLIDE_READ = {
-  pages: {
-    "1": {
-      lines: [
-        { text: "Launch budget", quad: [0.04, 0.13, 0.34, 0.13, 0.34, 0.21, 0.04, 0.21] },
-        { text: "Budget £1.2m", quad: [0.055, 0.28, 0.34, 0.28, 0.34, 0.33, 0.055, 0.33] },
-        { text: "Spent to date £640k", quad: [0.055, 0.35, 0.34, 0.35, 0.34, 0.4, 0.055, 0.4] },
-        { text: "Contingency left £90k", quad: [0.055, 0.42, 0.34, 0.42, 0.34, 0.47, 0.055, 0.47] },
-      ],
-    },
-  },
-};
-
-const screenOf = async (window: Page) => (await bridge(window))[0]?.screen ?? null;
-
-type ChooseSeen = { starting: boolean; left: number; top: number };
-
-async function screenLineHoldsAsTranscriptStarts(
-  app: ElectronApplication,
-  window: Page,
-): Promise<void> {
-  await window.evaluate(() => {
-    const seen: ChooseSeen[] = [];
-    const scope = globalThis as unknown as { chooseSeen?: ChooseSeen[] };
-    scope.chooseSeen = seen;
-    const tick = () => {
-      if (scope.chooseSeen !== seen) return;
-      const over = document.querySelector(".meeting-foot-over");
-      const choose = over?.querySelector('[data-testid="meeting-screen-choose"]');
-      if (choose) {
-        const box = choose.getBoundingClientRect();
-        seen.push({
-          starting: Boolean(over?.querySelector('[data-testid="meeting-transcript-line"]')),
-          left: Math.round(box.left),
-          top: Math.round(box.top),
-        });
-      }
-      requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  const seen = () =>
-    window.evaluate(
-      () => (globalThis as unknown as { chooseSeen?: ChooseSeen[] }).chooseSeen ?? [],
-    );
-  const starting = (await bridge(window)).map((meeting) => ({
-    ...meeting,
-    transcript: {
-      documentId: null,
-      lines: 0,
-      partials: [],
-      model: null,
-      cloud: null,
-      fellBack: null,
-      savedPath: null,
-      ...meeting.transcript,
-      state: "preparing",
-      problem: null,
-    },
-  }));
-  await expect
-    .poll(async () => {
-      await emit(app, "meetings.changed", starting);
-      return (await seen()).some((each) => each.starting);
-    })
-    .toBe(true);
-  await firstTranscriptLine(window);
-  await expect(
-    window.locator(".meeting-foot-over").getByTestId("meeting-transcript-line"),
-  ).toHaveCount(0);
-  const frames = await window.evaluate(() => {
-    const scope = globalThis as unknown as { chooseSeen?: ChooseSeen[] };
-    const all = scope.chooseSeen ?? [];
-    scope.chooseSeen = undefined;
-    return all;
-  });
-  expect(frames.some((each) => !each.starting)).toBe(true);
-  const places = new Set(frames.map((each) => `${each.left},${each.top}`));
-  const seenAt = new Set(
-    frames.map((each) => `${each.starting ? "starting" : "started"} at ${each.left},${each.top}`),
-  );
-  expect(places.size, [...seenAt].join("; ")).toBe(1);
-}
-
-test("the shared screen: one line over the control asks at the start, one chosen window is read, an Answer cites it, and after Stop the Citation says it was deleted; Not this time reads nothing, and the sheet offers it later", async () => {
-  const slide = join(sources, "slide.html");
-  await writeFile(slide, SLIDE);
-  const scans = join(sources, "slide-read.json");
-  await writeFile(scans, JSON.stringify(SLIDE_READ));
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    sharedWindow: slide,
-    scans,
-    assistantPanel: true,
-  });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await useOutputLocation(window, sources);
-  const control = await recordMeeting(window);
-
-  // Asked over the meeting's control as recording starts: one line, not a dialog.
-  const line = window.locator(".meeting-foot-over").getByTestId("meeting-screen-line");
-  await expect(line).toHaveAttribute("data-state", "ask");
-  await expect(line).toHaveText(
-    /^Read a shared screen\? When you ask, .*Ollama.* gets its text, or a picture if needed\. · Choose window… · Not this time$/,
-  );
-  const lineBox = await line.boundingBox();
-  const footBox = await control.boundingBox();
-  expect((lineBox?.y ?? 0) + (lineBox?.height ?? 0)).toBeLessThanOrEqual((footBox?.y ?? 0) + 1);
-  await motionSettled(window);
-  await shot(window, "screen-ask-en");
-
-  // The line saying the Transcript starts stands farther out: its going moves nothing pressed.
-  await screenLineHoldsAsTranscriptStarts(app, window);
-
-  // Choose window…: IncarnaMind's picker lists the one window there is to read.
-  await pointAndClick(window, line.getByTestId("meeting-screen-choose"));
-  const picker = window.getByTestId("screen-picker");
-  await expect(picker).toBeVisible();
-  await expect(picker.getByTestId("screen-picker-window")).toHaveText(["Q3 review · slides"]);
-  await shot(window, "screen-picker-en");
-  await pointAndClick(window, picker.getByTestId("screen-picker-read"));
-  await expect(picker).toBeHidden();
-  await expect(line).toHaveText("Reading the “Q3 review · slides” window · Stop");
-  // Read once it has settled, on this computer.
-  await expect.poll(async () => (await screenOf(window))?.screens, { timeout: 20_000 }).toBe(1);
-
-  // A Question about the slide: its Answer cites the shared screen, the card shows the screen.
-  await window.getByTestId("mind-editor").click();
-  const answer = await askInAssistant(window, "How much has been spent, as the slide shows?");
-  await expect(answer.getByTestId("answer-steps")).toContainText("Used the screen text");
-  const chip = answer.getByTestId("citation-chip").first();
-  await expect(chip).toHaveAttribute("aria-label", /^Citation 1: Shared screen \d{1,2}:\d{2}.*$/);
-  await pointAndClick(window, chip);
-  const card = window.getByTestId("screen-citation-card");
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("screen-citation-where")).toContainText(
-    "Q3 review · slides window",
-  );
-  await expect(card.getByTestId("screen-citation-quote")).toHaveText("Spent to date £640k");
-  await expect(card.getByTestId("screen-citation-picture")).toBeVisible();
-  await motionSettled(window);
-  await shot(window, "screen-reading-en");
-
-  // After Stop nothing of the screen is kept: the Citation says it was deleted, with nothing to open.
-  await window.keyboard.press("Escape");
-  await expect(card).toBeHidden();
-  await stopMeeting(window);
-  await expect(line).toHaveCount(0);
-  await expect(chip).toHaveAttribute("data-check", "cant-check");
-  await pointAndClick(window, chip);
-  await expect(card).toHaveAttribute("data-gone", "true");
-  await expect(card.getByTestId("citation-badge")).toHaveText("Deleted after the meeting");
-  await expect(card.getByTestId("screen-citation-picture")).toHaveCount(0);
-  await expect(card.getByTestId("screen-citation-quote")).toHaveCount(0);
-  await motionSettled(window);
-  await shot(window, "screen-after-en");
-  await window.keyboard.press("Escape");
-  await expect(card).toBeHidden();
-
-  // In Chinese, Not this time: nothing is read, the line goes, and the sheet's Shared screen…
-  // offers it for later in the call.
-  await window.evaluate(async () =>
-    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-      user: { language: "zh-CN" },
-    }),
-  );
-  await recordMeeting(window);
-  const asked = window.locator(".meeting-foot-over").getByTestId("meeting-screen-line");
-  await expect(asked).toHaveText(
-    /^要读取共享屏幕吗？你提问时，.*Ollama.* 会收到屏幕文字，需要时收到一张画面。 · 选择窗口… · 这次不用$/,
-  );
-  await motionSettled(window);
-  await shot(window, "screen-ask-zh");
-  await pointAndClick(window, asked.getByTestId("meeting-screen-decline"));
-  await expect(asked).toHaveCount(0);
-  const later = (await openMeetingSheet(window)).getByTestId("meeting-sheet-screen");
-  await expect(later).toBeEnabled();
-  await expect(later).toHaveText("共享屏幕…");
-  await pointAndClick(window, window.getByTestId("meeting-sheet-hide"));
-  await expect(window.getByTestId("meeting-sheet")).toBeHidden();
-  await window.getByTestId("assistant-new-chat").click();
-  await window.getByTestId("mind-editor").click();
-  const plain = await askInAssistant(window, "屏幕上的预算花了多少？");
-  await expect(plain.getByTestId("answer-steps")).not.toContainText("共享屏幕");
-  const meetings = await bridge(window);
-  expect(meetings[0]?.screen).toMatchObject({ state: "off", screens: 0 });
-  await app.close();
-});
-
 test("help during the call: Answer their question cites the price sheet, checked; the shortcuts are held only while recording, work with another app in front and can be changed; the level bars hold still with reduced motion", async () => {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -386,7 +177,6 @@ test("help during the call: a model's notes before its records never show, the o
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -426,7 +216,6 @@ test("help during the call: a reading that came without its → line stays once 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -457,7 +246,6 @@ test("help during the call with the live text behind and no line yet: the panel 
     fakeChat: true,
     // No line is decoded in time: the audio piles up until the live text falls behind.
     transcriber: { decodeMs: 600_000 },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -496,7 +284,6 @@ test("help during the call: a model that can't answer says why in the panel, in 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -530,7 +317,6 @@ test("a Chinese question on a Chinese call answered in English is asked anew onc
       theirLines: BUYER_ZH,
       lines: ["我们先看一下报价。", "企业版的价格在报价单上。"],
     },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

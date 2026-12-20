@@ -7,7 +7,11 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
-import type { AgentNoteSearchScope, OwnAiLiveMeeting } from "./noteRequestPrompt";
+import {
+  type AgentNoteSearchScope,
+  noteLanguage,
+  type OwnAiLiveMeeting,
+} from "./noteRequestPrompt";
 import {
   CHECK_DATA_TAG,
   CHECK_IN_CONVERSATION,
@@ -250,6 +254,7 @@ export function conversationFilesPromptOf(
         : CHECK_IN_CONVERSATION;
   return [
     `${where}, the User's request: ${request}`,
+    noteLanguage(request),
     unavailable
       ? "IncarnaMind could not lay out the User's Documents and other Notes into this conversation's folder for this request; tell the User so instead of guessing from memory."
       : `Reachable Documents and other Notes are in \`${dir}/\` (listed in \`${indexRel}\`).`,

@@ -567,10 +567,6 @@ export const opencodeDbOf = (
 export const kimiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
   environment.KIMI_CODE_HOME || join(environment.HOME || homedir(), ".kimi-code");
 
-/** Gemini CLI's home folder: `GEMINI_CLI_HOME`, else `~/.gemini`. */
-export const geminiHomeOf = (environment: Readonly<Record<string, string | undefined>>) =>
-  environment.GEMINI_CLI_HOME || join(environment.HOME || homedir(), ".gemini");
-
 export const expandHome = (value: string, home: string): string =>
   value === "~"
     ? home

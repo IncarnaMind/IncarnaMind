@@ -6,7 +6,6 @@
  * parts that live in script read.
  */
 export const MIND_FOLD = 760;
-export const MIND_GUTTER = 40;
 
 /** Whether a column this wide has folded its margins, the checks moving into the text. */
 export const mindFolded = (columnWidth: number) => columnWidth < MIND_FOLD;

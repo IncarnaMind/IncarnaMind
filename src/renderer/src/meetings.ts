@@ -8,12 +8,12 @@ import { mindName } from "../../shared/naming";
 import { preloadAgentsToAsk } from "./askYourAi";
 import { core, files } from "./core";
 import { errorMessage } from "./errors";
+import { placedIn } from "./folders";
 import { translateNow } from "./i18n";
 import { currentMindIdOf, currentTabOf } from "./layoutSlice";
 import { fillHeldInEditor, undoFillInEditor } from "./meetingFillSteps";
 import { useRequests } from "./requests";
 import { useAppStore } from "./store";
-import { placeOf } from "./taggingStop";
 import { useUndo } from "./undo";
 
 type AppState = ReturnType<typeof useAppStore.getState>;
@@ -29,7 +29,7 @@ function folderInView(layout: AppState["layout"], minds: AppState["minds"]): str
   }
   // A Document's own folder id names its folder on disk, never a Folder of the Library: only the
   // Library's placement does, a linked folder's files included, once a Folder is bound to it.
-  if (item?.kind === "document") return placeOf(useAppStore.getState().library, item.documentId);
+  if (item?.kind === "document") return placedIn(useAppStore.getState().library, item.documentId);
   return null;
 }
 

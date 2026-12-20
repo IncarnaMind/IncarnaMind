@@ -44,7 +44,6 @@ describe("what a confirmation says is lost", () => {
 
   test("names one of a kind and counts several, each kind once, Documents first", () => {
     const items = [
-      { kind: "tag", name: "Shortlist" },
       { kind: "document", name: "Invoice 4471" },
       { kind: "document", name: "Lease" },
       { kind: "mind", name: "Budget" },
@@ -52,7 +51,6 @@ describe("what a confirmation says is lost", () => {
     expect(lostSentences(items, name)).toEqual([
       { key: "deleted.lost.document", params: { count: 2 } },
       { key: "deleted.lost.mind.one", params: { name: "Budget" } },
-      { key: "deleted.lost.tag.one", params: { name: "Shortlist" } },
     ]);
   });
 
@@ -65,7 +63,7 @@ describe("what a confirmation says is lost", () => {
     const [sentence] = lostSentences(items, name);
     if (!sentence) throw new Error("No sentence.");
     expect(translate("en", sentence.key, sentence.params)).toBe(
-      "IncarnaMind forgets the text it read from 3 Documents and their Tags.",
+      "IncarnaMind forgets the text it read from 3 Documents.",
     );
     expect(translate("en", "deleted.confirm.foot")).toBe(
       "This can’t be undone. Your files stay where they are.",

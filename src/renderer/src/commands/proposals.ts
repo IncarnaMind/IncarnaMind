@@ -1,9 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { EditAction } from "../../../core/api";
-import { translate } from "../../../shared/i18n";
 import { actOnAppliedEdit } from "../appliedEdits";
 import { agentsToAsk } from "../askYourAi";
-import { useComposer } from "../composer";
 import { holdsAiText } from "../editor/aiText";
 import { type AppliedAction, type AppliedLine, appliedLineIn } from "../editor/appliedEditLine";
 import { resolveCardsAndAdvance, shortcutProposalIdsAtSelection } from "../editor/changeStepper";
@@ -13,17 +11,9 @@ import { noteHolding } from "../editor/noteKeymap";
 import { madeAgain, pendingAtSelection, pendingIn } from "../editor/proposalReview";
 import { proposalOriginalAt, toggleProposalOriginal } from "../editor/proposalRewrites";
 import { requestEditField } from "../editor/selectionCommands";
-import {
-  regenerateChange,
-  requestEdit,
-  resolveProposalsIn,
-  startEditing,
-  useEdits,
-} from "../editWithAi";
+import { regenerateChange, requestEdit, resolveProposalsIn, useEdits } from "../editWithAi";
 import { markSelectionAsMine } from "../markAsMine";
 import { noteAskShownNow } from "../ownAiInNote";
-import { ownAiOnlyNow } from "../ownAiPanel";
-import { useAppStore } from "../store";
 import { noteHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
 
@@ -91,7 +81,6 @@ function withSelection() {
 function withSelectionAi() {
   const note = withSelection();
   if (!note) return null;
-  if (!ownAiOnlyNow()) return note;
   return noteAskShownNow(note.mindId) || agentsToAsk(note.mindId).length > 0 ? note : null;
 }
 
@@ -234,15 +223,13 @@ export const proposalCommands: readonly Command[] = [
     run() {
       const note = withSelection();
       if (!note || requestEditField(note.editor, true)) return;
-      // With only their own AI, the words go to it, and they say there what to change (#3612).
-      if (ownAiOnlyNow()) void requestEdit(note.editor, note.mindId, note.doc, "instruction");
-      else if (startEditing(note.editor, note.mindId)) useComposer.getState().requestFocus();
+      // The words go to their own AI, and they say there what to change (#3612).
+      void requestEdit(note.editor, note.mindId, note.doc, "instruction");
     },
   },
   editAction("improve", "editor.ai.improve"),
   editAction("shorten", "editor.ai.shorten"),
   {
-    // From ⌘K the language is said in the composer: "Translate into …".
     id: "edit.translate",
     label: "editor.ai.translate",
     group: "main",
@@ -252,17 +239,8 @@ export const proposalCommands: readonly Command[] = [
     run() {
       const note = withSelection();
       if (!note) return;
-      // With only their own AI, they name the language there (#3612).
-      if (ownAiOnlyNow()) {
-        void requestEdit(note.editor, note.mindId, note.doc, "translate");
-        return;
-      }
-      if (!startEditing(note.editor, note.mindId)) return;
-      const language = useAppStore.getState().settings?.language ?? "en";
-      useComposer
-        .getState()
-        .update(note.mindId, { text: translate(language, "composer.edit.translateInto") });
-      useComposer.getState().requestFocus();
+      // They name the language to their own AI (#3612).
+      void requestEdit(note.editor, note.mindId, note.doc, "translate");
     },
   },
   {

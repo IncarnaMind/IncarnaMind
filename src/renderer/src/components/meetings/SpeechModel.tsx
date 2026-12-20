@@ -4,16 +4,13 @@ import { formatBytes } from "../../../../shared/bytes";
 import type { MessageKey } from "../../../../shared/i18n";
 import { core } from "../../core";
 import { useT } from "../../i18n";
-import { useSettingsTarget } from "../../settingsTarget";
-import { speechModelDownload, transcribesHere } from "../../speechModelDownload";
+import { speechModelDownload } from "../../speechModelDownload";
 import { useAppStore } from "../../store";
 import { type Read, useRead } from "../../useRead";
 import { useDownloadSources } from "../DownloadSources";
 import { CheckLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 import { ReadProblem } from "../ReadProblem";
-import { SettingsRow } from "../settings/SettingsGroup";
-import { buttonStyle } from "../ui";
 
 type ModelRead = Read<TranscriptionModelStatus | null>;
 
@@ -110,39 +107,5 @@ export function SpeechModelStatus({
     <span data-testid="speech-model-not-downloaded">
       {t(MISSING[where], { size: formatBytes(model.totalBytes, t) })}
     </span>
-  );
-}
-
-/** Settings › Meetings: the speech model's state, and its download ahead of the first Meeting (#1252). */
-export function SpeechModelSetting() {
-  const t = useT();
-  const here = useAppStore(transcribesHere);
-  const read = useSpeechModel(here);
-  const drawn = here && read.state !== "loading" && !(read.state === "ready" && !read.data);
-  const target = useSettingsTarget<HTMLDivElement>(["speech-model"], drawn, () =>
-    target.current?.focus(),
-  );
-  if (!drawn) return null;
-  return (
-    <SettingsRow
-      ref={target}
-      tabIndex={-1}
-      data-testid="meetings-speech-model"
-      label={t("meetings.model.label")}
-      detail={<SpeechModelStatus read={read} where="settings" />}
-      control={
-        read.state === "ready" &&
-        read.data?.state === "not-downloaded" && (
-          <button
-            type="button"
-            data-testid="speech-model-download"
-            className={buttonStyle("secondary", "sm")}
-            onClick={() => void downloadSpeechModel()}
-          >
-            {t("meetings.model.download")}
-          </button>
-        )
-      }
-    />
   );
 }

@@ -1,4 +1,4 @@
-import type { Folder } from "../../core/api";
+import type { DocumentGroupAssignment, Folder } from "../../core/api";
 
 /** The parts of a Folder the tree reads: one of a Linked folder's Folders, or an in-app Folder. */
 export interface TreeFolder {
@@ -87,4 +87,16 @@ export function folderWallOf<T extends TreeFolder & { keepInside?: boolean }>(
   id: string,
 ): string | null {
   return folderChain(folders, id).findLast((folder) => folder.keepInside === true)?.id ?? null;
+}
+
+/** The Folder a Document is placed in, as the core places it: a deleted Folder doesn't count. */
+export function placedIn(
+  library: {
+    assignments: readonly Pick<DocumentGroupAssignment, "documentId" | "groupId">[];
+    groups: readonly { id: string }[];
+  } | null,
+  documentId: string,
+): string | null {
+  const groupId = library?.assignments.find((each) => each.documentId === documentId)?.groupId;
+  return groupId && library?.groups.some((group) => group.id === groupId) ? groupId : null;
 }

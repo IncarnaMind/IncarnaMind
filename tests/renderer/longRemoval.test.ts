@@ -18,10 +18,6 @@ vi.mock("../../src/renderer/src/core", () => ({
   files: {},
 }));
 vi.mock("../../src/renderer/src/editWithAi", () => ({ speak: () => undefined }));
-vi.mock("../../src/renderer/src/mindCopies", () => ({
-  EDIT_FROM_CORE: Symbol("edit-from-core"),
-  FROM_CORE: Symbol("from-core"),
-}));
 vi.mock("../../src/renderer/src/store", () => {
   const state = {
     minds: [{ id: "long-note", title: "Interviews", folderId: null }],

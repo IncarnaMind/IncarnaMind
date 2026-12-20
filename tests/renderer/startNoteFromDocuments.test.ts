@@ -199,14 +199,6 @@ describe("document.startMind opens via openNewNoteForScope (#822)", () => {
         ],
         assignments: [],
         deletedGroups: [],
-        settings: {
-          classifier: { kind: "automatic" },
-          organizeWith: null,
-          automatic: false,
-          taggingStopped: [],
-        },
-        asksFor: [],
-        reviewCount: 0,
       },
     });
     const scope: SearchScope = { folderIds: ["walled-1"], tagIds: [], documentIds: [] };

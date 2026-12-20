@@ -1256,6 +1256,14 @@ describe("Check this Note with a decision model chosen (#3118)", { timeout: 30_0
     await choose(core, null);
     expect((await core.getSettings()).device.checkDecisionModel).toBeNull();
   });
+
+  // protects=choosing the decision model while its host has no key says which key to add, in the words of checking, and saves nothing; fails_when=the sentence says the key is for sorting, or the choice is kept; no_claim=the wording for a host that also needs account details.
+  test("choosing it before its host has a key says which key to add, to check with it", async () => {
+    const core = startCore(await createTempDataFolder(), { keychain: createMemoryKeychain() });
+
+    await expect(choose(core)).rejects.toThrow("Add your OpenRouter key to check with it.");
+    expect((await core.getSettings()).device.checkDecisionModel).toBeNull();
+  });
 });
 
 const SOURCE_LINE = "These lines come from the Tides file alone.";

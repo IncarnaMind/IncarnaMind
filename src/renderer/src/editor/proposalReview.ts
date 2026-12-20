@@ -603,9 +603,6 @@ export function shownProposal(state: EditorState): PendingProposal | null {
   return hovered || (pendingAtSelection(state)[0] ?? null);
 }
 
-/** The text waiting for Edit with AI, or being edited from the composer. */
-export const editTarget = (state: EditorState) => proposalReviewKey.getState(state)?.target ?? null;
-
 export function setApplying(editor: Editor, applying: ReadonlySet<string>): void {
   if (editor.isDestroyed) return;
   editor.view.dispatch(editor.state.tr.setMeta(proposalReviewKey, { applying } satisfies Meta));
@@ -1023,16 +1020,6 @@ export function outsideAgentOf(
   const doc = editorDoc(editor);
   const made = doc ? proposalRequestOf(doc, proposal.request) : null;
   return made?.source === "outside-agent" ? made.agent : null;
-}
-
-/** Why the assistant made a change, in the model's few words (#202); null when it didn't say. */
-export function changeReason(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "request">,
-): string | null {
-  const doc = editorDoc(editor);
-  const made = doc ? proposalRequestOf(doc, proposal.request) : null;
-  return made?.source === "edit-with-ai" ? (made.reason ?? null) : null;
 }
 
 /**

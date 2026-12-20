@@ -5,6 +5,7 @@ import { part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
+  capture,
   checkNote,
   createDataFolder,
   dismissChatSetup,
@@ -58,6 +59,14 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   await window.keyboard.type(WRONG);
+  const openMenu = () => pointAndClick(window, window.getByTestId("export-mind"));
+  const docx = window.getByTestId("export-as-docx");
+  const pdf = window.getByTestId("export-as-pdf");
+  await openMenu();
+  await expect(window.getByTestId("export-note-state")).toBeVisible();
+  await expect(docx).not.toContainText("Includes check comments");
+  await expect(pdf).not.toContainText("Leaves issues unmarked");
+  await window.keyboard.press("Escape");
   await checkNote(window);
   await expect(window.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted", {
     timeout: 30_000,
@@ -66,7 +75,11 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
 
   // Word: a comment on the sentence, counted on the line.
   const result = window.getByTestId("export-result");
-  await exportFromMenu(window, "docx");
+  await openMenu();
+  await expect(docx).toContainText("Includes check comments");
+  await expect(pdf).toContainText("Leaves issues unmarked");
+  await capture(window, "export-format-checks");
+  await pointAndClick(window, docx);
   const comments = result.getByTestId("export-comments");
   await expect(comments).toHaveText("1 check comment");
   // The last part before Change on the saved line, with the note's check state below it.
@@ -81,6 +94,11 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
 
   await setLanguage(window, "zh-CN");
   await expect(comments).toHaveText("1 条核对批注");
+  await openMenu();
+  await expect(docx).toContainText("附带核对批注");
+  await expect(pdf).toContainText("不标记核对发现的问题");
+  await capture(window, "export-format-checks-zh");
+  await window.keyboard.press("Escape");
   await setLanguage(window, "en");
 
   // A narrow window: the line and its parts stay inside the Mind, its buttons whole.
@@ -101,6 +119,11 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   );
   await expect(result.getByTestId("export-comments")).toHaveCount(0);
   await expect(result.getByTestId("export-dismiss")).toBeVisible();
+  await openMenu();
+  await expect(window.getByTestId("export-menu").getByRole("menuitem").first()).toContainText(
+    "Leaves issues unmarked",
+  );
+  await window.keyboard.press("Escape");
   await setLanguage(window, "zh-CN");
   await expect(unmarked).toHaveText("有 1 句与文档矛盾，导出时没有标记 · 改为导出 Word");
   await setLanguage(window, "en");
@@ -114,7 +137,10 @@ test("a Contradicted sentence goes into a Word file as a comment and the line sa
   await sheet.getByTestId("export-comment-failed-checks").uncheck();
   await sheet.getByTestId("export-save").click();
   await expect(sheet).toBeHidden();
-  await exportFromMenu(window, "docx");
+  await openMenu();
+  await expect(docx).toContainText("Leaves issues unmarked");
+  await capture(window, "export-format-checks-off");
+  await pointAndClick(window, docx);
   await expect(unmarked).toHaveText("1 Contradicted sentence went out unmarked · Export options…");
   const plain = unzip(await readFile(join(out, "Memo 3.docx")));
   expect(plain.has("word/comments.xml")).toBe(false);

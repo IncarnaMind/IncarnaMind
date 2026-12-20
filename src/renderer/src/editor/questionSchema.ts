@@ -33,8 +33,8 @@ export interface QuestionOptions {
 }
 
 /**
- * A Question: the User's text. The editor asks it with Enter (see
- * `QuestionCommands`); typing "@" in it chooses its Search scope (see `ScopePicker`).
+ * A Question from an earlier version: the User's text, with the model, Search
+ * scope and Skill it was asked with. It is read and edited, not asked again.
  */
 export const Question = Node.create<QuestionOptions>({
   name: QUESTION_BLOCK,

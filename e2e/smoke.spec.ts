@@ -43,8 +43,8 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-test("a Note created before quitting is still there after reopening the app", async () => {
-  // First run: create a Note. It opens in the centre and All lists it.
+test("a Note left as New note made it is gone after reopening the app (#1337)", async () => {
+  // First run: New note. While its tab is open, All lists it.
   const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   await newMind(first.window);
@@ -56,14 +56,10 @@ test("a Note created before quitting is still there after reopening the app", as
   await expect(created).toHaveAttribute("data-item", `mind:${mindId}`);
   await first.app.close();
 
-  // Second run on the same data folder: the Note is listed and opens.
+  // Second run on the same data folder: nothing was put in it, so no tab and no row is left.
   const second = await launchApp(dataDir);
-  const restored = await notesInAll(second.window);
-  await expect(restored).toHaveCount(1);
-  await expect(restored).toHaveAttribute("data-item", `mind:${mindId}`);
-  await restored.getByTestId("all-open").click();
-  await expect(second.window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", `${mindId}`);
-  await expect(second.window.getByTestId("mind-editor")).toBeVisible();
+  await expect(await notesInAll(second.window)).toHaveCount(0);
+  await expect(second.window.getByTestId("mind-tab")).toHaveCount(0);
   await second.app.close();
 });
 

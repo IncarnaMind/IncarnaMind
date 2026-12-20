@@ -78,18 +78,13 @@ export const messages = {
   "providers.kind.short.qwen": "通义千问",
   "providers.kind.siliconflow": "硅基流动",
   "providers.kind.xai": "xAI",
-  "providers.list.separator": "、",
   "providers.local.checking": "正在查找这台电脑上的 {provider}…",
   "providers.local.notRunning": "{address} 没有响应。请启动 {provider}，或修改地址。",
   "providers.local.running": "{provider} 正在运行。问题和文档不会离开这台电脑。",
   "providers.local.runningAway": "{address} 上的 {provider} 有响应。",
   "providers.ollama.checkAgain": "重新检查",
 
-  "providers.ollama.checking": "正在查找本机的 Ollama…",
-  "providers.ollama.detected": "Ollama 正在运行。问题和文档不会离开这台电脑。",
   "providers.ollama.get": "下载 Ollama",
-  "providers.ollama.noAnswer": "Ollama 没有回应 · 重新检查",
-  "providers.ollama.notDetected": "要在本机运行模型，请从 ollama.com 安装并启动 Ollama。",
   "providers.ollama.pulling": "正在下载 {model}（3.3 GB）…可能需要一些时间。",
   "providers.ollama.use": "使用本地模型（{model}，3.3 GB）",
   "providers.readiness.api-key-unreadable":
@@ -117,8 +112,6 @@ export const messages = {
     "你核对的每一句话及其所在段落、笔记中它上方说明它在讲什么的内容（所属的标题和本节前文，最多约 2,000 个字符，不含已排除的内容）和数字；句中由回答算出的数字的算法：标签、公式及其输入的引文和文档名称（工作簿中的数字为其经过的单元格和公式），或数据分析的标签和单位、读取的列和行以及上方的标题；以及用于核对的段落、其文档名称、页码或位置和工作簿中哪些行的数值由公式算出；你发起的核对根据表格或 CSV 文件重算数字时，重算代码的报告（有上限）：文件名称和大小、算出的数字和表格行、打印的结果、警告和错误；句子讲的是资料库本身时，你发起的核对和对助手所写句子的核对会在这台电脑上按 IncarnaMind 自己的清单来数，只发送代码数出的数字，不发送清单；整篇核对笔记或文件时，其中每一句话（用于找出说法）；核对别人的文件时，找出的说法再带着编号和页码发送一次（用于写出文件的结论）；助手所写句子上方的标题；文档有新版本后，所在文件夹中笔记里带引用的句子（不含其中数字的算法）",
   "providers.sends.edits":
     "你让助手修改的文字及其所在段落；修改会改写或删除带引用的文字时，还有该引用的引文",
-  "providers.sends.onRequest":
-    "给文档打标签和整理，会发送每个文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹的名称和描述、文档类别、你自己的标签的名称和描述以及你的界面语言；只有在你开启或要求时才会发送。扫描件的页面图片只有在你于“设置 → 隐私”中允许后才会发送。",
   "providers.sends.suggestions":
     "写作建议时你停下的那一段，以及最多 8 个匹配的段落（含文档名称和位置）",
   "providers.sendsLine":

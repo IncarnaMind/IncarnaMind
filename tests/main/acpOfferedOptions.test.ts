@@ -428,6 +428,52 @@ describe("ACP offered permission answers (#4049)", () => {
     ]);
   });
 
+  it("shows agy 1.6.1 wrapped MCP calls as permission cards, keeping both decisions", () => {
+    const rawInput = {
+      ServerName: SERVER,
+      ToolName: "propose_changes",
+      Arguments: { changes: [{ text: "Morning delays" }], mindId: "m1" },
+    };
+    const toolCall = {
+      toolCallId: "toolu_vrtx_01",
+      sessionUpdate: "tool_call",
+      status: "pending",
+      name: "call_mcp_tool",
+      title: "MCP Tool propose_changes",
+      kind: "execute",
+      args: rawInput,
+      rawInput,
+    };
+    const options = [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+    ];
+    const cardFor = (call: Record<string, unknown>) =>
+      questionOfAcp({ options, toolCall: call }, call, PLACES, STEERING, SERVER);
+    const card = cardFor(toolCall);
+    expect(card?.action).toMatchObject({
+      kind: "tool",
+      value: "propose_changes",
+      server: SERVER,
+      input: [
+        { name: "changes", value: JSON.stringify(rawInput.Arguments.changes) },
+        { name: "mindId", value: "m1" },
+      ],
+    });
+    expect(card?.answer("once")).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
+    expect(card?.answer("deny")).toEqual({ outcome: { outcome: "selected", optionId: "deny" } });
+    expect(GENERAL_ACP_ASKS.directOurTool(toolCall, SERVER)).toBeNull();
+    expect(cardFor({ ...toolCall, rawInput: {} })).toBeNull();
+    expect(
+      cardFor({ ...toolCall, rawInput: { ...rawInput, CommandLine: "echo hi" } })?.action,
+    ).toMatchObject({ kind: "command" });
+    const external = { ...rawInput, ServerName: "another" };
+    expect(cardFor({ ...toolCall, args: external, rawInput: external })?.action).toMatchObject({
+      kind: "tool",
+      server: "another",
+    });
+  });
+
   it("shows a card with offered options for question asks named ask_user/ask_user_question and question asks with no title or name", () => {
     const opts = [
       { optionId: "yes", name: "Proceed", kind: "allow_once" },

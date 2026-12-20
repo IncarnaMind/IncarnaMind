@@ -107,11 +107,10 @@ test("real OCR stores deposition anchors and resolves a printed range across sca
   await expect
     .poll(
       () =>
-        bridge.evaluate(
-          async (core, documentId) =>
-            (await core.listDocuments()).find((document) => document.id === documentId)?.status,
-          id,
-        ),
+        bridge.evaluate(async (core, documentId) => {
+          const document = (await core.listDocuments()).find((each) => each.id === documentId);
+          return document?.stillReading ? "reading its scanned pages" : document?.status;
+        }, id),
       { timeout: 10 * 60_000 },
     )
     .toMatch(/^(ready|failed)$/);

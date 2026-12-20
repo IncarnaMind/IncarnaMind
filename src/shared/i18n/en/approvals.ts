@@ -55,11 +55,6 @@ export const messages = {
   "approvals.thirdParty.read.transcript":
     "This Answer read what was said in a meeting, so it asks you first.",
   "approvals.thirdParty.read.webPage": "Asks first: this Answer read a web page.",
-  "approvals.thirdParty.task.checkedDocument": "Asks first: this Task read the checked document.",
-  "approvals.thirdParty.task.imported": "Asks first: this Task read a note with imported text.",
-  "approvals.thirdParty.task.outsideAgent":
-    "Asks first: this Task read a note with text from a connected agent.",
-  "approvals.thirdParty.task.webPage": "Asks first: this Task read web pages.",
   "approvals.tools.always": "Always allow",
   "approvals.tools.ask": "Ask every time",
   "approvals.tools.off": "Off",

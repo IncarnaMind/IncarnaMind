@@ -112,7 +112,6 @@ const JOBS = {
     "Quick tasks",
     "Checking sentences",
     "Reading images",
-    "Organize and Tags",
     "Meeting transcription",
     "Document search",
     "Search the web in Answers",
@@ -122,7 +121,6 @@ const JOBS = {
     "快速任务",
     "核对句子",
     "读取图片",
-    "整理和标签",
     "会议转写",
     "文档搜索",
     "回答时搜索网页",
@@ -150,7 +148,6 @@ for (const width of [1440, 900] as const) {
       for (const label of JOBS[language]) {
         await expect(jobs.getByText(label, { exact: true })).toHaveCount(1);
       }
-      await expect(page.getByTestId("models-sorting")).toHaveCount(1);
       await expect(page.getByTestId("meetings-route")).toHaveCount(1);
       await expect(page.getByTestId("model-default-chatModel")).toHaveCount(1);
 
@@ -182,7 +179,6 @@ const JOB_PICKERS = {
   quick: "model-default-quickTasksModel",
   checks: "check-decision-switch",
   images: "model-default-imageModel",
-  organize: "models-sorting",
   transcription: "meetings-route",
   search: "embedding-model",
   rerank: "rerank-choice",
@@ -255,14 +251,6 @@ test("each job's picker chooses, and keeps it", async () => {
     await expect(quick.locator("option:checked")).toHaveText(/^Follows Answers · /);
     await choose(quick, `${server}\nlocal-a`);
 
-    const organize = jobs.getByTestId("models-sorting");
-    const sortingValue = await organize
-      .locator("option:not([value='']):not([value^='set-up:'])")
-      .last()
-      .getAttribute("value");
-    if (!sortingValue) throw new Error("Nothing can sort.");
-    await choose(organize, sortingValue);
-
     await choose(jobs.getByTestId("meetings-route"), "openai");
 
     // Document search asks before it reads every Document again.
@@ -288,7 +276,6 @@ test("each job's picker chooses, and keeps it", async () => {
         quick: settings.user.quickTasksModel,
         route: settings.device.transcriptionRoute,
         web: settings.user.webSearch,
-        sorting: (await bridge.getLibrary()).settings.classifier,
         search: (await bridge.getEmbeddingSettings()).provider,
       };
     });
@@ -299,14 +286,12 @@ test("each job's picker chooses, and keeps it", async () => {
       web: true,
       search: { kind: "openai", hasApiKey: true },
     });
-    expect(JSON.stringify(kept.sorting)).toBe(sortingValue);
 
     const again = (await openSettings(window, "ai")).getByTestId("ai-jobs");
     await expect(again.getByTestId("model-default-chatModel")).toHaveValue(`${server}\nlocal-b`);
     await expect(again.getByTestId("model-default-quickTasksModel")).toHaveValue(
       `${server}\nlocal-a`,
     );
-    await expect(again.getByTestId("models-sorting")).toHaveValue(sortingValue);
     await expect(again.getByTestId("meetings-route")).toHaveValue("openai");
     await expect(again.getByTestId("embedding-model")).toHaveValue("openai");
     await expect(again.getByTestId("web-search-switch")).toBeChecked();
@@ -439,17 +424,15 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-// protects=a new User with nothing set up meets Your AI first, no row to set up a model (#3767), only the jobs that run without one, Organize done by their own AI, no Accounts and keys, and the limits, with no dead end (#3645); fails_when=a row to set up a model shows, a picker offers a choice that does nothing, a job that needs a model is listed, or a section is missing; no_claim=first run.
+// protects=a new User with nothing set up meets Your AI first, no row to set up a model (#3767), only the jobs that run without one, no Accounts and keys, and the limits, with no dead end (#3645); fails_when=a row to set up a model shows, a picker offers a choice that does nothing, a job that needs a model is listed, or a section is missing; no_claim=first run.
 test("with no model at all, there is no row to set one up, only the jobs that run without one are listed, and there is no Accounts and keys", async () => {
-  // No Ollama answers, whatever runs on this computer: nothing local can sort either.
+  // No Ollama answers, whatever runs on this computer.
   const window = await launch({ ollama: "http://127.0.0.1:9" });
   const settings = await openSettings(window, "ai");
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
   const jobs = settings.getByTestId("ai-jobs");
   await expect(jobs.getByTestId("model-default-chatModel")).toHaveCount(0);
-  // With no model, the User's own AI organizes when asked (#3764, #3767).
-  await expect(jobs.getByTestId("models-sorting").locator("option:checked")).toHaveText("Your AI");
-  await expect(jobs.getByTestId("ai-organize-automatic")).toHaveCount(0);
+  await expect(jobs.getByTestId("models-sorting")).toHaveCount(0);
   await expect(settings.getByTestId("your-providers")).toHaveCount(0);
   await expect(settings.getByTestId("ai-limits-privacy")).toContainText("No service allowed yet");
   await shot(window, "after-ai-empty-en-1440");

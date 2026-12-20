@@ -30,7 +30,6 @@ import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
   fitWhile,
-  RESULT_BYTES,
   type ResultBound,
   resultFits,
   safeSlice,
@@ -38,9 +37,6 @@ import {
 
 const READS_DOCUMENTS: Effect = { action: "read", scope: { kind: "documents" } };
 const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
-
-/** Maximum serialized size of `read_deck`'s result, shared with every Tool (#3941). */
-export const MAX_READ_DECK_CHARS = RESULT_BYTES;
 
 /** Hard upper bound on pixel coordinates so EMU conversion stays well inside OOXML limits (#149 S12). */
 const MAX_BOX_PX = 20_000;

@@ -276,7 +276,7 @@ for (const language of LANGUAGES) {
       await window.evaluate(() =>
         (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveFirstRunProgress({
           step: "ai",
-          work: [],
+          work: ["meetings"],
         }),
       );
       await window.reload();
@@ -346,7 +346,7 @@ for (const language of LANGUAGES) {
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveFirstRunProgress({
         step: "meetings",
-        work: [],
+        work: ["meetings"],
       }),
     );
     await window.reload();

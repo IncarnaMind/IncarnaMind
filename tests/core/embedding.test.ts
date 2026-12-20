@@ -25,6 +25,7 @@ import {
   startModelServer,
   turnOnEmbeddings,
   waitForModel,
+  waitForPartialFile,
 } from "../helpers/embedding";
 
 const PLANTS = `Photosynthesis converts light energy into chemical energy stored in glucose.
@@ -201,15 +202,17 @@ describe("The built-in embedding model", { timeout: 30_000 }, () => {
 
   test("a download that stops part way resumes where it stopped", async () => {
     const server = await startModelServer(MODEL_FILES);
-    server.behave("onnx/model.onnx", { cutAfter: 150_000 });
+    server.behave("onnx/model.onnx", { stallAfter: 150_000 });
     const { dataDir, start } = await setUp({ server });
     const core = await start();
 
     await core.downloadEmbeddingModel();
+    const partial = join(modelFolder(dataDir), "onnx/model.onnx.partial");
+    await waitForPartialFile(partial);
+    server.release();
     const failed = await waitForModel(core, (status) => status.state === "failed");
 
     expect(failed.error?.kind).toBe("network");
-    const partial = join(modelFolder(dataDir), "onnx/model.onnx.partial");
     const kept = (await stat(partial)).size;
     expect(kept).toBeGreaterThan(0);
     expect(kept).toBeLessThanOrEqual(150_000);
