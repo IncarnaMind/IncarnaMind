@@ -13,7 +13,7 @@ const NO_ACCESS: Readonly<Record<string, LinkedFolderNoAccess>> = {
  */
 export function createFolderAccess() {
   const roots = new Map<string, LinkedFolderNoAccess>();
-  const inside = new Map<string, Set<string>>();
+  const inside = new Map<string, Map<string, string>>();
   return {
     /** The root was looked at: refused with `code`, or null when it could be read or is gone. */
     root(folderId: string, code: string | null): void {
@@ -22,10 +22,14 @@ export function createFolderAccess() {
       else roots.delete(folderId);
     },
     /** `part` was walked: of the folders in it, those in `unreadable` couldn't be listed. */
-    walked(folderId: string, part: string, unreadable: readonly string[]): void {
-      const dirs = inside.get(folderId) ?? new Set<string>();
-      for (const dir of dirs) if (isInside(part, dir)) dirs.delete(dir);
-      for (const dir of unreadable) dirs.add(dir);
+    walked(
+      folderId: string,
+      part: string,
+      unreadable: readonly { path: string; code: string }[],
+    ): void {
+      const dirs = inside.get(folderId) ?? new Map<string, string>();
+      for (const dir of dirs.keys()) if (isInside(part, dir)) dirs.delete(dir);
+      for (const dir of unreadable) dirs.set(dir.path, dir.code);
       if (dirs.size > 0) inside.set(folderId, dirs);
       else inside.delete(folderId);
     },
@@ -36,12 +40,15 @@ export function createFolderAccess() {
     of(folderId: string, root: string): Pick<LinkedFolder, "noAccess" | "unreadableFolders"> {
       const noAccess = roots.get(folderId);
       const dirs = [...(inside.get(folderId) ?? [])]
-        .map((dir) => relativePath(root, dir))
-        .sort((a, b) => a.localeCompare(b));
+        .map(([dir, code]) => [relativePath(root, dir), code] as const)
+        .sort(([a], [b]) => a.localeCompare(b));
       const [first] = dirs;
+      const codes = [...new Set(dirs.map(([, code]) => code))].sort();
       return {
         ...(noAccess && { noAccess }),
-        ...(first !== undefined && { unreadableFolders: { first, count: dirs.length } }),
+        ...(first !== undefined && {
+          unreadableFolders: { first: first[0], count: dirs.length, codes },
+        }),
       };
     },
   };

@@ -2,7 +2,7 @@ import { isMacOS } from "@tiptap/core";
 import type { LinkedFolder } from "../../../../core/api";
 import { showFileLabelKey } from "../../fileInfo";
 import { useLanguage, useT } from "../../i18n";
-import { formatCount } from "../../linkedFolders";
+import { formatCount, unreadableFoldersMessageKey } from "../../linkedFolders";
 import { useAppStore } from "../../store";
 import { ProblemLine } from "../ProblemLine";
 
@@ -39,7 +39,7 @@ export function LinkedFolderNoAccess({ linked, name }: { linked: LinkedFolder; n
   );
 }
 
-/** Folders inside a Linked folder IncarnaMind isn't allowed to read: one quiet line, the first named. */
+/** Folders inside a Linked folder that couldn't be read: one quiet line, the first named. */
 export function UnreadableFoldersLine({ linked }: { linked: LinkedFolder }) {
   const t = useT();
   const language = useLanguage();
@@ -51,15 +51,10 @@ export function UnreadableFoldersLine({ linked }: { linked: LinkedFolder }) {
       data-testid="linked-folder-unreadable-folders"
       className="mb-3 text-ui text-ink-meta"
     >
-      {t(
-        folders.count === 1
-          ? "linkedFolders.unreadableFolders.one"
-          : "linkedFolders.unreadableFolders.other",
-        {
-          folder: folders.first,
-          count: formatCount(folders.count, language),
-        },
-      )}
+      {t(unreadableFoldersMessageKey(folders), {
+        folder: folders.first,
+        count: formatCount(folders.count, language),
+      })}
     </p>
   );
 }
