@@ -66,24 +66,13 @@ export function useDraftScrollFollow(
       activeElementRef.current = null;
       followingRef.current = false;
       setShowGoTo(false);
-      if (scroller) {
-        lastScrollRef.current = {
-          top: scroller.scrollTop,
-          height: scroller.scrollHeight,
-          atFoot: isAtFoot(scroller),
-        };
-      }
+      lastScrollRef.current = null;
     }
-  }, [hasDraft, scroller, setShowGoTo]);
+  }, [hasDraft, setShowGoTo]);
 
   // Track foot state before writing starts and permanently pause follow once the User scrolls away.
   useEffect(() => {
     if (!scroller) return;
-    lastScrollRef.current = {
-      top: scroller.scrollTop,
-      height: scroller.scrollHeight,
-      atFoot: isAtFoot(scroller),
-    };
     const onScroll = () => {
       if (programmaticRef.current) return;
       const atFoot = isAtFoot(scroller);

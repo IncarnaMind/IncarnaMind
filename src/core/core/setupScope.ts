@@ -63,12 +63,12 @@ export function setupScope(ctx: Stage6) {
   // its Documents are in: a Linked folder filed into it whole names the Linked folder.
   const foldersOnDisk = (folderIds: readonly string[]) => {
     const all = folders.list();
+    if (all.length === 0) return [];
     const named = all.filter((folder) => folderIds.includes(folder.id));
-    const filed = new Set(
+    const filed = documents.folderIdsOf(
       folderIds
         .filter((id) => !named.some((folder) => folder.id === id))
-        .flatMap((id) => documents.getMany(late.library.treeDocumentIds(id)))
-        .map((document) => document.folderId),
+        .flatMap((id) => late.library.treeDocumentIds(id)),
     );
     return [...named, ...all.filter((folder) => filed.has(folder.id))];
   };

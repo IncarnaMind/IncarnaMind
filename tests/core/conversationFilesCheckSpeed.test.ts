@@ -293,12 +293,11 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
 
     // Tool schemas reflect the same concise rules in files mode.
     const schemaJson = JSON.stringify(reportCheckTool?.inputSchema ?? {});
-    expect(schemaJson).toContain("Short exact span copied from that file");
-    expect(schemaJson).toContain("deciding quote(s) only, no duplicates");
-    expect(schemaJson).toContain("at most 12 source numbers");
-    expect(schemaJson).toContain("aggregates over many entries or text files");
-    expect(schemaJson).toContain("sheets, CSVs, or Library lists only");
-    expect(runAnalysisTool?.description).toContain("never for plain text files in library/");
+    expect(schemaJson).toContain("short exact deciding quotes, no duplicates");
+    expect(schemaJson).toContain("at most 12 cited numbers");
+    expect(schemaJson).toContain("larger aggregates: verify and cite deciding quotes");
+    expect(schemaJson).toContain("sheets/CSV/Library only");
+    expect(runAnalysisTool?.description).toContain("never text files in library/");
 
     // User sees all 4 sentences settled: 3 supported (notYetCited / canBeCited) and 1 contradicted, 0 unconfirmed / unchecked.
     expect(unconfirmedAll).toEqual([]);
@@ -327,7 +326,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
       expect(text).toContain(`over many entries or text files in \`${dir}/\``);
     }
     expect(FILES_MODE_TOOL_TEXT.runAnalysis("pdf/csv", dir)).toContain(
-      `never for plain text files in ${dir}/`,
+      `never text files in ${dir}/`,
     );
     const fallbackSchema = JSON.stringify(z.toJSONSchema(reportCheckInputSchemaForFiles(dir)));
     expect(fallbackSchema).toContain(dir);
@@ -342,7 +341,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     expect(nonFilesGiven).toContain("with their own task and Passages");
 
     const nonFilesSchema = JSON.stringify(z.toJSONSchema(reportCheckInputSchema));
-    expect(nonFilesSchema).not.toContain("at most 12 source numbers");
-    expect(nonFilesSchema).not.toContain("deciding quote(s) only");
+    expect(nonFilesSchema).not.toContain("at most 12 cited numbers");
+    expect(nonFilesSchema).not.toContain("short exact deciding quotes");
   });
 });

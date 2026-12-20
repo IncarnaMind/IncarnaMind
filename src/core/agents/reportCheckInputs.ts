@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Citation } from "../api";
-import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
+import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import { parseSentenceHandle } from "./inlineCitations";
 import { OWN_VERDICT_WORDS } from "./ownCheck";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
@@ -12,58 +12,39 @@ const buildReportCheckInputSchema = (
   libraryDir = CONVERSATION_LIBRARY_DIR,
 ) => {
   const fileQuoteCiteSchema = z.object({
-    file: z
-      .string()
-      .describe(`Relative path in ${libraryDir}/ from ${conversationIndexRel(libraryDir)}.`),
-    quote: z
-      .string()
-      .describe(
-        "Short exact span copied from that file holding only the deciding words or figure.",
-      ),
+    file: z.string(),
+    quote: z.string(),
   });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
-    ? `The handle from passages, or { file, quote } from ${libraryDir}/, it rests on — deciding quote(s) only, no duplicates.`
-    : "The [:…] or [cite:…] it rests on.";
-  const otherwiseDesc = withFileQuotes
-    ? "Of its sources (passage handles or { file, quote }), each one whose quote says otherwise than the sentence, a contradicting one too."
-    : "Of its [:…]/[cite:…], each one whose quote says otherwise than the sentence, a contradicting one too.";
-  const replacedDesc = withFileQuotes
-    ? "On supported only: each passage handle or { file, quote } from an older dated Document that a newer one replaced; put it here, not in cites."
-    : "On supported only: each [:…] or [cite:…] from an older dated Document that a newer one replaced; put it here, not in cites.";
-  const workingCiteDesc = withFileQuotes
-    ? "The passage handle or { file, quote } whose quote holds it."
-    : "The [:…] or [cite:…] whose quote holds it.";
+    ? `Passage handles or { file, quote } in ${libraryDir}/ (short exact deciding quotes, no duplicates).`
+    : "[:…] or [cite:…] handles.";
   const changeWithDesc = withFileQuotes
-    ? "The words to put in their place: plain words only, no source handles."
-    : "The words to put in their place: words only, no [:…]/[cite:…].";
+    ? "Replacement words (no handles)."
+    : "Replacement words (no [:…]/[cite:…]).";
   const runDesc = withFileQuotes
-    ? "Or the id of a run_analysis result it rests on (sheets, CSVs, or Library lists only)."
-    : "Or the id of a run_analysis result it rests on.";
+    ? "run_analysis id (sheets/CSV/Library only)."
+    : "run_analysis id.";
   const workingDesc = withFileQuotes
-    ? "Or, for a figure worked out from at most 12 source numbers, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure. For aggregates over many entries or text files, verify from the files and cite deciding or boundary quotes in cites instead."
-    : "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.";
+    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and cite deciding quotes)."
+    : "Worked calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
-    task: z.string().describe("The task the sentences came with."),
+    task: z.string().describe("Task id."),
     results: z.array(
       z.object({
         n: z.number().int(),
         verdict: z.enum(OWN_VERDICT_WORDS),
         cites: z.array(citeEntry).optional().describe(citeDesc),
-        otherwise: z.array(citeEntry).optional().describe(otherwiseDesc),
-        replaced: z.array(citeEntry).optional().describe(replacedDesc),
+        otherwise: z.array(citeEntry).optional().describe("Sources whose quote says otherwise."),
+        replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
         change: z
           .object({
-            replace: z
-              .string()
-              .describe("The sentence's own words to change, copied exactly, as few as will do."),
+            replace: z.string().describe("Exact sentence words to replace."),
             with: z.string().describe(changeWithDesc),
           })
           .optional()
-          .describe(
-            "For an overstated, partly supported or contradicted sentence, the change that makes it state what its quotes say of its own subject; none where they don't say it.",
-          ),
+          .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
         run: z.string().optional().describe(runDesc),
         working: z
           .object({
@@ -71,28 +52,20 @@ const buildReportCheckInputSchema = (
               .array(
                 z.object({
                   name: z.string(),
-                  value: z.number().describe("The number used, as a plain number."),
-                  cite: citeEntry.describe(workingCiteDesc),
+                  value: z.number(),
+                  cite: citeEntry.describe("Source holding this number."),
                 }),
               )
               .min(1),
-            expression: z
-              .string()
-              .describe("Excel syntax over the inputs' names: north + south, b / a - 1."),
-            figure: z
-              .string()
-              .describe(
-                'What it gives, with its unit, even where the note says otherwise: "£2,100,000".',
-              ),
+            expression: z.string().describe("Formula over input names."),
+            figure: z.string().describe("Result with unit."),
           })
           .optional()
           .describe(workingDesc),
         explanation: z
           .string()
           .optional()
-          .describe(
-            "One plain sentence in the note's language explaining the verdict; omit on supported unless a newer dated Document replaced an older one.",
-          ),
+          .describe("One sentence in the note's language (omit on supported unless replaced)."),
       }),
     ),
     // Any value is taken, so a malformed answer never refuses the report: what can't be read
@@ -100,13 +73,8 @@ const buildReportCheckInputSchema = (
     rows: z
       .unknown()
       .optional()
-      .describe(
-        'With `sheets`, an object: for each row without figures it lists, "all" (every figure on its sheet) or the rows of the figures it applies to. One left out applies to every figure.',
-      ),
-    references: z
-      .unknown()
-      .optional()
-      .describe("With `references` given, the b of each one that is a reference entry."),
+      .describe('With sheets: map of non-figure row to "all" or figure rows.'),
+    references: z.unknown().optional().describe("Reference entry b numbers."),
   });
 };
 

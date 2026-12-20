@@ -24,6 +24,18 @@ export { clearFigureRows, publishFigureRows, useFigureRows } from "./figureRows"
 /** The longest a deferred initial schedule fetch waits for the window to be idle. */
 const FIRST_SCHEDULE_MS = 1_000;
 
+interface CachedSchedule {
+  mindId: string;
+  token: string;
+  schedule: FigureSchedule;
+  documents: readonly unknown[];
+  wallKey: string;
+  folderId: string | null;
+  title: string;
+}
+
+const cachedSchedules = new WeakMap<Y.Doc, CachedSchedule>();
+
 export function useFigureSchedule(
   mindId: string,
   doc: Y.Doc | null,
@@ -51,9 +63,27 @@ export function useFigureSchedule(
       .join(",");
     return `${groups}|${walls}`;
   });
-  const [read, setRead] = useState<{ doc: Y.Doc; schedule: FigureSchedule } | null>(null);
+  const folderId = mind?.folderId ?? null;
+  const title = mind?.title ?? "";
+  const cached = doc ? cachedSchedules.get(doc) : undefined;
+  const matchedCache =
+    cached &&
+    cached.mindId === mindId &&
+    cached.documents === documents &&
+    cached.wallKey === wallKey &&
+    cached.folderId === folderId &&
+    cached.title === title
+      ? cached
+      : null;
+  const [read, setRead] = useState<{ doc: Y.Doc; schedule: FigureSchedule } | null>(() =>
+    doc && matchedCache ? { doc, schedule: matchedCache.schedule } : null,
+  );
   // The last schedule the core gave, shown or not: the next is asked for as a change to it.
-  const given = useRef<{ mindId: string; token: string; schedule: FigureSchedule } | null>(null);
+  const given = useRef<{ mindId: string; token: string; schedule: FigureSchedule } | null>(
+    matchedCache
+      ? { mindId: matchedCache.mindId, token: matchedCache.token, schedule: matchedCache.schedule }
+      : null,
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Source versions and Folder/title changes invalidate the core projection.
   useEffect(() => {
     if (!doc) return;
@@ -94,6 +124,15 @@ export function useFigureSchedule(
             return;
           }
           given.current = { mindId, token: change.token, schedule };
+          cachedSchedules.set(doc, {
+            mindId,
+            token: change.token,
+            schedule,
+            documents,
+            wallKey,
+            folderId,
+            title,
+          });
           if (active && schedule.basis === basis && schedule.basis === fingerprintOfMind(doc)) {
             setRead((prev) =>
               prev && prev.doc === doc && prev.schedule === schedule ? prev : { doc, schedule },

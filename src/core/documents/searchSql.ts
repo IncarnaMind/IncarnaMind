@@ -1,6 +1,6 @@
 import type { Database } from "../storage";
 import { indexedTextSql } from "./indexedText";
-import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import type { RankedPage } from "./search";
 
 const indexedDocument = indexedTextSql("d", "coalesce(d.content_hash, 'id:' || d.id)");

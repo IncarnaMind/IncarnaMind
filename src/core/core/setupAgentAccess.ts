@@ -1,4 +1,3 @@
-import { fileNameOf } from "../../shared/documentNames";
 import { translate } from "../../shared/i18n";
 import { mindScopeIn } from "../../shared/mindScope";
 import type { createAgents } from "../agents";
@@ -182,28 +181,15 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
       const partial = new Map(
         documents.unreadPartial(documentIds).map((each) => [each.id, each.notRead]),
       );
-      return documents.getMany(documentIds).map((document) => {
+      return documents.named(documentIds).map((document) => {
         const notRead = partial.get(document.id) ?? null;
         return {
-          id: document.id,
-          name: document.name,
-          kind: document.kind,
-          contentHash: document.contentHash,
+          ...document,
           ...(notRead !== null && { notRead }),
         };
       });
     },
-    documentFileNames: (documentIds) => {
-      const files = new Map<string, string>();
-      for (const document of documents.getMany(documentIds)) {
-        if (document.web) continue;
-        const file = fileNameOf(document.path);
-        if (file.length > document.name.length + 1 && file.startsWith(`${document.name}.`)) {
-          files.set(document.id, file);
-        }
-      }
-      return files;
-    },
+    documentFileNames: (documentIds) => documents.fileNames(documentIds),
     unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
     withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
     allWithoutPassages: () => documents.withoutPassages(),

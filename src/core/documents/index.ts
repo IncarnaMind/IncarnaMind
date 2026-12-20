@@ -736,7 +736,9 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
-    const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+    const matching = readCache.problemIdsIn(documentIds);
+    if (matching.length === 0) return [];
+    const { where, params } = filterWhere({ ids: matching });
     return toDocuments(
       db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
@@ -2750,12 +2752,7 @@ export function createDocuments(options: DocumentsOptions) {
     documentIds: readonly string[] | undefined,
     sources: boolean,
   ): string[] | undefined {
-    if (documentIds) return ids({ ids: documentIds, searchable: true, sources }, false);
-    const narrowed = db.get(
-      `SELECT 1 FROM documents d WHERE d.deleted_at IS NULL
-         AND (d.file_status = 'missing' ${sources ? `OR NOT ${isSource("d")}` : ""}) LIMIT 1`,
-    );
-    return narrowed ? ids({ searchable: true, sources }, false) : undefined;
+    return readCache.searchScope(documentIds, sources);
   }
 
   /**
@@ -2803,11 +2800,7 @@ export function createDocuments(options: DocumentsOptions) {
   const languageScanner = createLanguageScanner(db);
 
   function searchableCount(documentIds?: readonly string[]): number {
-    const { where, params } = searchable(documentIds);
-    return (
-      db.get<{ count: number }>(`SELECT count(*) AS count FROM documents d WHERE ${where}`, params)
-        ?.count ?? 0
-    );
+    return readCache.searchableCount(documentIds);
   }
 
   /**
@@ -3721,19 +3714,22 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds?: readonly string[],
     ): { id: string; name: string; notRead: string }[] {
       if (documentIds && documentIds.length === 0) return [];
-      const { where, params } = filterWhere(
-        documentIds && documentIds.length <= 500 ? { ids: documentIds } : {},
-      );
-      const rows = db.all<{
-        id: string;
-        name: string;
-        kind: DocumentKind;
-        content_hash: string | null;
-        status: string;
-        failure_reason: string | null;
-        unread_parts: string | null;
-      }>(
-        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
+      const matching = readCache.problemIdsIn(documentIds);
+      const { where, params } =
+        matching.length > 0 ? filterWhere({ ids: matching }) : { where: "", params: [] };
+      const rows =
+        matching.length === 0
+          ? []
+          : db.all<{
+              id: string;
+              name: string;
+              kind: DocumentKind;
+              content_hash: string | null;
+              status: string;
+              failure_reason: string | null;
+              unread_parts: string | null;
+            }>(
+              `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
          FROM documents d
          WHERE ${where} AND d.file_status <> 'missing' AND (
            d.unread_parts IS NOT NULL
@@ -3745,8 +3741,8 @@ export function createDocuments(options: DocumentsOptions) {
              )
            )
          )`,
-        params,
-      );
+              params,
+            );
       const pdfRows = rows.filter(
         (row) =>
           row.kind !== "image" &&
@@ -3875,24 +3871,7 @@ export function createDocuments(options: DocumentsOptions) {
      * many couldn't be read.
      */
     unsearchable(documentIds?: readonly string[]): { reading: number; unreadable: number } {
-      const row = db.get<{ reading: number | null; unreadable: number | null }>(
-        `SELECT
-           SUM(CASE WHEN d.status IN ('queued', 'extracting') AND d.file_status <> 'missing'
-             AND NOT EXISTS (SELECT 1 FROM linked_folders l WHERE l.id = d.linked_folder_id
-                             AND l.paused = 1 AND l.deleted_at IS NULL)
-             THEN 1 ELSE 0 END) AS reading,
-           SUM(CASE WHEN d.status IN ('failed', 'no-text') OR d.file_status = 'missing'
-             THEN 1 ELSE 0 END) AS unreadable
-         FROM documents d
-         WHERE d.deleted_at IS NULL AND ${isSource("d")}
-           AND (
-             d.processing_version = 0
-             OR NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-           )
-           ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
-        documentIds ? [JSON.stringify(documentIds)] : [],
-      );
-      return { reading: row?.reading ?? 0, unreadable: row?.unreadable ?? 0 };
+      return readCache.unsearchable(documentIds);
     },
 
     /** A live Document. Throws NotFoundError for an unknown or deleted one. */
@@ -3912,10 +3891,40 @@ export function createDocuments(options: DocumentsOptions) {
       return row.path;
     },
 
+    hasText(documentIds: readonly string[]): boolean {
+      return readCache.hasText(documentIds);
+    },
+
+    fileNames(documentIds: readonly string[]): Map<string, string> {
+      return readCache.fileNames(documentIds);
+    },
+
+    named(documentIds: readonly string[]) {
+      return readCache.named(documentIds);
+    },
+
+    folderIdsOf(documentIds: readonly string[]): Set<string> {
+      return readCache.folderIdsOf(documentIds);
+    },
+
     /** The live Documents among `ids`, in that order. */
     getMany(documentIds: readonly string[]): Document[] {
+      if (documentIds.length === 0) return [];
+      if (documentIds.length === 1) {
+        const first = documentIds[0];
+        const row = first === undefined ? undefined : find(first);
+        return row ? toDocuments([row]) : [];
+      }
+      const byId = new Map(
+        db
+          .all<DocumentRow>(
+            `SELECT ${COLUMNS} FROM documents WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,
+            [JSON.stringify(documentIds)],
+          )
+          .map((row) => [row.id, row] as const),
+      );
       const found = documentIds.flatMap((id) => {
-        const row = find(id);
+        const row = byId.get(id);
         return row ? [row] : [];
       });
       return toDocuments(found);
