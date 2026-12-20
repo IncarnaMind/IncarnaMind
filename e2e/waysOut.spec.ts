@@ -94,12 +94,19 @@ async function expectDotLeads(dot: Locator, line: Locator): Promise<void> {
 }
 
 /** Presses Sum up so far in the call-help panel and waits for the new suggestion to reach `status`. */
-async function askCallHelp(panel: Page, status: "done" | "failed"): Promise<Locator> {
-  const suggestions = panel.getByTestId("help-suggestion");
-  const before = await suggestions.count();
+async function askCallHelp(window: Page, panel: Page, status: "done" | "failed"): Promise<Locator> {
+  const helpCount = () =>
+    window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await core.listMeetings())[0]?.helps.length ?? 0;
+    });
+  const before = await helpCount();
   await pressHelpPrompt(panel, "Sum up so far");
-  await expect(suggestions).toHaveCount(before + 1, { timeout: 20_000 });
-  const latest = suggestions.last();
+  await expect.poll(helpCount, { timeout: 20_000 }).toBe(before + 1);
+  // Previous helps collapse into `help-earlier` once the panel mounts the newest `help-suggestion`.
+  await expect(panel.getByTestId("help-earlier")).toHaveCount(before, { timeout: 20_000 });
+  const latest = panel.getByTestId("help-suggestion");
+  await expect(latest).toHaveCount(1, { timeout: 20_000 });
   await expect(latest).toHaveAttribute("data-status", status, { timeout: 20_000 });
   return latest;
 }
@@ -129,7 +136,7 @@ test("a refused key: Check the key opens its field with the refusal, and once a 
     await recordMeeting(window);
     await firstTranscriptLine(window);
     const panel = await panelOf(app);
-    await askCallHelp(panel, "failed");
+    await askCallHelp(window, panel, "failed");
     await stopMeeting(window);
 
     const models = await openSettings(window, "ai");
@@ -183,8 +190,7 @@ test("a refused key: Check the key opens its field with the refusal, and once a 
     await expect(key).toHaveValue("");
     await settings.getByTestId("models-back").click();
     await expect(settings.getByTestId("model-health")).toHaveCount(0);
-    await window.keyboard.press("Escape");
-    await expect(settings).toBeHidden();
+    await closeSettings(window);
 
     // The Check offers to ask again, and asking again finishes checking.
     await expect(action).toHaveText("Ask again");
@@ -291,7 +297,7 @@ test("the default model's failure line is about the model in use: another model 
     await recordMeeting(window);
     await firstTranscriptLine(window);
     const panel = await panelOf(app);
-    await askCallHelp(panel, "failed");
+    await askCallHelp(window, panel, "failed");
     await stopMeeting(window);
 
     const models = await openSettings(window, "ai");
@@ -347,7 +353,7 @@ test("signing in again to a plan clears its failure line before anything is aske
       body: JSON.stringify({ message: "Resource not accessible by integration" }),
     };
     github.replies.push(refusal, refusal, refusal, refusal);
-    await askCallHelp(panel, "failed");
+    await askCallHelp(window, panel, "failed");
 
     const settings = await openSettings(window, "ai");
     const health = settings.getByTestId("model-health");
@@ -370,13 +376,13 @@ test("signing in again to a plan clears its failure line before anything is aske
     await closeSettings(window);
 
     github.replies.push(refusal, refusal, refusal, refusal);
-    await askCallHelp(panel, "failed");
+    await askCallHelp(window, panel, "failed");
     await openSettings(window, "ai");
     await expect(health).toBeVisible();
     await closeSettings(window);
 
     github.replies.length = 0;
-    await askCallHelp(panel, "done");
+    await askCallHelp(window, panel, "done");
     await openSettings(window, "ai");
     await expect(health).toHaveCount(0);
     await closeSettings(window);

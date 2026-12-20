@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import { type AgentLaunch, ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { openFromAll } from "./all";
 import {
+  acceptPlainTextKeys,
   blocksUpdate,
   capture,
   createDataFolder,
@@ -25,6 +28,7 @@ import {
 } from "./app";
 import {
   askNoteOwnAi,
+  assertNoBuiltInChatModel,
   connectOwnAiStandIn,
   launchWithOwnAi,
   writeOwnAiScenario,
@@ -153,30 +157,69 @@ const stopSampling = (window: Page) =>
     return holder.frames;
   });
 
-/** Opens the app with the User's own AI stand-in and opens a seeded Note for top-band checks. */
-async function launchOwnAiNote(
+function structured<T>(result: unknown): T {
+  const { isError, structuredContent, content } = result as {
+    isError?: boolean;
+    structuredContent?: unknown;
+    content?: { text?: string }[];
+  };
+  expect(isError ?? false, content?.[0]?.text).toBe(false);
+  return structuredContent as T;
+}
+
+/** Opens the app with an outside MCP agent connected and a seeded Note in front. */
+async function launchAgentBandNote(
   kind: keyof typeof MINDS,
   width: number,
   language: "en" | "zh-CN" = "en",
 ) {
-  const { app, window } = await launchWithOwnAi(dataDir, {
-    home: homeDir,
-    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-  });
-  await setWindowSize(app, window, width, 800);
+  const { app, window } = await launchApp(dataDir, { home: homeDir });
+  await acceptPlainTextKeys(window);
   await dismissChatSetup(window);
-  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
+  await setWindowSize(app, window, width, 800);
   await setLanguage(window, language);
+  const launch = await window.evaluate(async (allSharedId) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.setAgentsEnabled(true);
+    const connected = await bridge.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [allSharedId],
+      propose: true,
+    });
+    return connected.launch as AgentLaunch;
+  }, ALL_SHARED_ID);
   const mindId = await mindOf(window, kind);
-  await writeOwnAiScenario(
-    scenarioDir,
-    { mode: "three-point-summary", append: true, lang: language === "zh-CN" ? "zh" : "en" },
-    mindId,
-  );
-  return { app, window, mindId };
+  const agent = new Client({ name: "top-band-agent", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  return { app, window, mindId, agent };
 }
 
-test.describe("top band during own-AI writes", () => {
+/** Appends a section through the connected MCP agent so the top-band applied line appears. */
+async function writeRisksSection(agent: Client, mindId: string): Promise<void> {
+  const read = structured<{ version: string }>(
+    await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+  );
+  const applied = structured<{ status: string }>(
+    await agent.callTool({
+      name: "propose_changes",
+      arguments: {
+        mindId,
+        version: read.version,
+        changes: [
+          {
+            paragraph: "¶end+",
+            text: "## Risks\n\nSupply delays could affect Q4 delivery.",
+          },
+        ],
+      },
+    }),
+  );
+  expect(applied.status).toBe("applied");
+}
+
+test.describe("top band during AI writes", () => {
   test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
   for (const [kind, width, language] of [
@@ -191,7 +234,7 @@ test.describe("top band during own-AI writes", () => {
   ] as const) {
     test(`with ${kind}, at ${width}px in ${language}, the lines of the AI's write come in the top margin and the text doesn't move`, async () => {
       test.setTimeout(90_000);
-      const { app, window, mindId } = await launchOwnAiNote(kind, width, language);
+      const { app, window, mindId, agent } = await launchAgentBandNote(kind, width, language);
       try {
         const editor = window.locator('[data-testid="mind-editor"]:visible');
         await sampleFrames(window);
@@ -209,7 +252,7 @@ test.describe("top band during own-AI writes", () => {
         await emit(app, "mind.writing", { mindId, place: null });
         await expect(editor.getByTestId("mind-writing")).toBeHidden();
 
-        await askNoteOwnAi(window, "Add a section on the risks");
+        await writeRisksSection(agent, mindId);
         await expect(editor.getByTestId("applied-line")).toBeVisible();
         await expect
           .poll(() =>
@@ -234,14 +277,27 @@ test.describe("top band during own-AI writes", () => {
           expect(span?.[1]).toBeLessThanOrEqual((frames[0]?.first ?? 0) + 1);
         }
       } finally {
+        await agent.close();
         await app.close();
       }
     });
   }
 
   test("the bar of changes waiting never shows for what the User's own request is writing", async () => {
-    const { app, window } = await launchOwnAiNote("a heading first", 1440, "en");
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      home: homeDir,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
+      await setWindowSize(app, window, 1440, 800);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      const mindId = await mindOf(window, "a heading first");
+      await writeOwnAiScenario(
+        scenarioDir,
+        { mode: "three-point-summary", append: true, lang: "en" },
+        mindId,
+      );
       await window.evaluate(() => {
         const holder = globalThis as unknown as { barShown: number };
         holder.barShown = 0;
@@ -250,7 +306,10 @@ test.describe("top band during own-AI writes", () => {
         }).observe(document.body, { subtree: true, childList: true });
       });
       await askNoteOwnAi(window, "Add a section on the risks");
-      await expect(window.getByTestId("applied-line")).toBeVisible();
+      await expect(window.locator('[data-testid="mind-editor"]:visible')).toContainText(
+        "Three-Point Operations Summary",
+      );
+      await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed");
       expect(
         await window.evaluate(() => (globalThis as unknown as { barShown: number }).barShown),
       ).toBe(0);
@@ -369,12 +428,12 @@ test.describe("top band exclusivity and line layout", () => {
 
   test("Writing and the applied line are never visible together, and the applied line returns after Writing ends", async () => {
     test.setTimeout(90_000);
-    const { app, window, mindId } = await launchOwnAiNote("a heading first", 900, "en");
+    const { app, window, mindId, agent } = await launchAgentBandNote("a heading first", 900, "en");
     try {
       const editor = window.locator('[data-testid="mind-editor"]:visible');
       const line = editor.getByTestId("applied-line");
 
-      await askNoteOwnAi(window, "Add a section on the risks");
+      await writeRisksSection(agent, mindId);
       await expect(line).toBeVisible();
       await sampleFrames(window);
       await expect
@@ -418,6 +477,7 @@ test.describe("top band exclusivity and line layout", () => {
         frames.slice(lastWriting + 1).some((frame) => frame.lineVisible && !frame.writingVisible),
       ).toBe(true);
     } finally {
+      await agent.close();
       await app.close();
     }
   });
@@ -431,9 +491,13 @@ test.describe("top band exclusivity and line layout", () => {
   ] as const) {
     test(`at 900px in ${language}, a long change count stays on one line with Undo inside the band`, async () => {
       test.setTimeout(90_000);
-      const { app, window } = await launchOwnAiNote("a heading first", 900, language);
+      const { app, window, mindId, agent } = await launchAgentBandNote(
+        "a heading first",
+        900,
+        language,
+      );
       try {
-        await askNoteOwnAi(window, "Add a section on the risks");
+        await writeRisksSection(agent, mindId);
         const editor = window.locator('[data-testid="mind-editor"]:visible');
         const line = editor.getByTestId("applied-line");
         const count = line.getByTestId("applied-count");
@@ -473,6 +537,7 @@ test.describe("top band exclusivity and line layout", () => {
           ),
         ).toBe(true);
       } finally {
+        await agent.close();
         await app.close();
       }
     });
@@ -481,9 +546,13 @@ test.describe("top band exclusivity and line layout", () => {
   for (const language of ["en", "zh-CN"] as const) {
     test(`at 1280px in ${language}, Undo follows the change count on one line, not the band's far edge`, async () => {
       test.setTimeout(90_000);
-      const { app, window } = await launchOwnAiNote("a heading first", 1280, language);
+      const { app, window, mindId, agent } = await launchAgentBandNote(
+        "a heading first",
+        1280,
+        language,
+      );
       try {
-        await askNoteOwnAi(window, "Add a section on the risks");
+        await writeRisksSection(agent, mindId);
         const line = window
           .locator('[data-testid="mind-editor"]:visible')
           .getByTestId("applied-line");
@@ -509,6 +578,7 @@ test.describe("top band exclusivity and line layout", () => {
           Math.abs(undoBox.y + undoBox.height / 2 - (countBox.y + countBox.height / 2)),
         ).toBeLessThanOrEqual(2);
       } finally {
+        await agent.close();
         await app.close();
       }
     });

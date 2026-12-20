@@ -6,7 +6,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  openProviderRow,
   pointAndClick,
   removeDataFolder,
   saveProviderUnasked,
@@ -106,7 +105,9 @@ async function triggerConsentFromTest(window: Page): Promise<void> {
     return (await bridge.listChatProviders())[0]?.id ?? "";
   });
   expect(providerId).not.toBe("");
-  const settings = await openProviderRow(window, providerId);
+  await window.keyboard.press("ControlOrMeta+,");
+  const settings = await showSettingsPage(window, "ai");
+  await settings.locator(`[data-testid="provider-row"][data-provider-id="${providerId}"]`).click();
   const testButton = settings.getByTestId("provider-test");
   await expect(testButton).toBeVisible();
   await pointAndClick(window, testButton);
