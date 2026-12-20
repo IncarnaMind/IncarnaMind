@@ -15,7 +15,7 @@ export const LIBRARY_QUESTION: JevNoulQuestion = {
   instructions:
     "Is the sentence about the reader's own collection of files itself, rather than about what a file says? The sentence is one line of a note someone will check against their documents.",
   criteria: {
-    true: "The sentence is about the collection: how many documents, folders or notes it holds, what one of them is called, what kind of file one is or where one is filed.",
+    true: "The sentence is about the collection: how many documents, folders or notes it holds, what one of them is called, what kind of file one is, where one is filed or how it is tagged.",
     false:
       "The sentence is about something a document's text could state: a fact, a figure, an event, a comparison, or the writer's judgement about them.",
   },
