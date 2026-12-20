@@ -647,6 +647,7 @@ async function runClaudeUserMessage(msg) {
         ? content.map((p) => (p && typeof p.text === "string" ? p.text : "")).join("\n")
         : "";
   let replyText = "";
+  session.stopReason = undefined;
   try {
     if (session.mcp) {
       await handleNotePrompt(session, "claude", promptText, (text) => {
@@ -655,8 +656,17 @@ async function runClaudeUserMessage(msg) {
     } else {
       replyText = "ok";
     }
-    sendAcp({ type: "assistant", message: { content: [{ type: "text", text: replyText }] } });
-    sendAcp({ type: "result", subtype: "success", is_error: false, result: replyText });
+    if (session.stopReason && session.stopReason !== "end_turn") {
+      sendAcp({
+        type: "result",
+        subtype: session.stopReason,
+        is_error: true,
+        result: replyText || session.stopReason,
+      });
+    } else {
+      sendAcp({ type: "assistant", message: { content: [{ type: "text", text: replyText }] } });
+      sendAcp({ type: "result", subtype: "success", is_error: false, result: replyText });
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     sendAcp({ type: "result", subtype: "error", is_error: true, result: message });
@@ -818,14 +828,17 @@ async function onMessage(msg) {
       const fault = process.env.INCARNAMIND_DRY_PROMPT_FAULT_FILE;
       if (fault && existsSync(fault)) throw new Error("Usage limit reached for this model. Try again later.");
       const promptText = extractPromptText(msg.params?.prompt);
-      if (!session?.cancelled) {
-        if (session?.mcp) await handleNotePrompt(session, sessionId, promptText);
-        else await handleStandalonePrompt(session ?? { cwd: process.cwd() }, sessionId, promptText);
+      const turnSession = session ?? { cwd: process.cwd(), mcp: null, lastMindId: "", cancelled: false };
+      turnSession.stopReason = undefined;
+      if (!turnSession.cancelled) {
+        if (turnSession.mcp) await handleNotePrompt(turnSession, sessionId, promptText);
+        else await handleStandalonePrompt(turnSession, sessionId, promptText);
       }
+      const stopReason = turnSession.cancelled ? "cancelled" : (turnSession.stopReason ?? "end_turn");
       sendAcp({
         jsonrpc: "2.0",
         id: msg.id,
-        result: { stopReason: session?.cancelled ? "cancelled" : "end_turn" },
+        result: { stopReason },
       });
       return;
     }
