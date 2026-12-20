@@ -86,12 +86,19 @@ export function createConversationFilesStore(
   };
 
   // Each step awaited may end after closing began: none goes on to the files then (#1741).
-  const resolveTarget = async (key: string): Promise<ConversationFilesTarget | null> => {
-    const folder = await resolveFolder(key);
-    if (!folder || closed) return null;
-    const root = await currentRoot();
-    return closed ? null : targetOfFolder(key, folder, root, state, () => closed);
-  };
+  const resolveTarget = async (key: string): Promise<ConversationFilesTarget | null> =>
+    enqueue(key, async () => {
+      if (closed) return null;
+      const folder = await resolveFolder(key);
+      if (!folder || closed) return null;
+      const folderKey = await canonicalFolderKey(folder);
+      if (closed) return null;
+      return enqueueFolder(folderKey, async () => {
+        if (closed) return null;
+        const root = await currentRoot();
+        return closed ? null : targetOfFolder(key, folder, root, state, () => closed);
+      });
+    });
 
   return {
     ...(options.bounds && { bounds: options.bounds }),
