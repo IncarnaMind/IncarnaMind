@@ -99,3 +99,25 @@ export function startupProblem(
     detail: translate(language, `error.startup.${reason}`),
   };
 }
+
+/**
+ * Shows a startup problem once Electron is ready, then quits through `app.quit()`. On Windows and
+ * Linux `whenReady` resolves inside `PreMainMessageLoopRun`, before Electron's message-loop exit
+ * path is armed; calling `app.exit(0)` there falls back to raw `exit(0)`, skipping Chromium's
+ * child-process teardown and leaving `NetworkService` alive on the data folder (#1741).
+ */
+export function quitAfterStartupProblem(
+  app: { whenReady(): Promise<void>; quit(): void },
+  show: () => Promise<void> | void,
+  onError: (error: unknown) => void,
+): void {
+  void app.whenReady().then(async () => {
+    try {
+      await show();
+    } catch (error) {
+      onError(error);
+    } finally {
+      app.quit();
+    }
+  });
+}
