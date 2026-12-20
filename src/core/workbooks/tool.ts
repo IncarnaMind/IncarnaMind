@@ -11,6 +11,7 @@ import { readFigures } from "../../shared/figures";
 import { FORMULA_VERSION, type ResultUnit, showResult } from "../../shared/formula";
 import { translate } from "../../shared/i18n";
 import { listOf } from "../../shared/i18n/join";
+import { cellRowLocation } from "../../shared/rowsCited";
 import { cellNumber, type UnitText } from "../../shared/units";
 import { documentFigureContext } from "../answers/calculations";
 import { setAsideRowsOf } from "../answers/sheetRows";
@@ -166,8 +167,7 @@ function columnLetters(index: number): string {
 function placeInUnit(cell: WorkbookCell): { unit: UnitText; line: string; at: number } | null {
   const { unit } = cell;
   if (!unit || unit.page === null) return null;
-  const rows = unit.label?.rows ?? [];
-  const index = rows.indexOf(cell.row);
+  const index = (unit.label?.rows ?? []).indexOf(cell.row);
   const line = unit.text.split("\n")[index];
   if (index < 0 || line === undefined) return null;
   const cells = line.split("\t");
@@ -193,7 +193,7 @@ function cellCitation(
       contentHash: source.contentHash,
       pageFrom: place.unit.page,
       pageTo: place.unit.page,
-      location: { kind: "rows", sheet, from: cell.row, to: cell.row },
+      location: cellRowLocation(sheet, cell.row, cell.column),
       quote: place.line,
       check: "found",
       checkReason: null,

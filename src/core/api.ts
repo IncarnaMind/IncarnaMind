@@ -3134,6 +3134,8 @@ export type CitationLocation =
       sheet: string | null;
       from: number;
       to: number;
+      /** 0-based columns the quote spans, when known (#3963). */
+      columns?: { from: number; to: number };
       /** Every row quoted is one the workbook hides by hand (#3963). */
       hidden?: true;
     } & MaybeArea)

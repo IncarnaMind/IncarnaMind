@@ -1,0 +1,190 @@
+import type { CSSProperties } from "react";
+import type { SheetDrawing } from "../../../core/documents/formats/sheetLayout";
+import { columnName } from "../../../shared/units";
+import type { useT } from "../i18n";
+import { CAPTURE_GAP_WIDTH, type SheetCapturePlan } from "./sheetCaptureSlice";
+import type { Axis } from "./sheetGeometry";
+
+const HEADER_HEIGHT = 24;
+const ROW_HEADER_WIDTH = 45;
+
+/** Rows not drawn, above or below the view: one empty row of their height. */
+export function Spacer({ height, columns }: { height: number; columns: number }) {
+  return height > 0 ? (
+    <tr aria-hidden>
+      <td colSpan={columns} className="viewer-grid-spacer" style={{ height }} />
+    </tr>
+  ) : null;
+}
+
+/** `<colgroup>` for the sheet grid, including virtual scroll or capture ellipsis gaps. */
+export function SheetColGroup({
+  columns,
+  activeColumns,
+  gapIndices,
+  gapWidth,
+  tailWidth,
+  capturePlan,
+}: {
+  columns: Axis;
+  activeColumns: readonly number[];
+  gapIndices: ReadonlySet<number>;
+  gapWidth: number;
+  tailWidth: number;
+  capturePlan: SheetCapturePlan | null;
+}) {
+  return (
+    <colgroup>
+      <col style={{ width: ROW_HEADER_WIDTH }} />
+      {activeColumns.flatMap((column, index) => [
+        ...(gapIndices.has(index)
+          ? [
+              <col
+                key={`gap-${column}`}
+                style={{ width: capturePlan ? CAPTURE_GAP_WIDTH : gapWidth }}
+              />,
+            ]
+          : []),
+        <col
+          key={column}
+          style={{ width: capturePlan?.columnWidths.get(column) ?? columns.size(column) }}
+        />,
+      ])}
+      {tailWidth > 0 && <col style={{ width: tailWidth }} />}
+    </colgroup>
+  );
+}
+
+/** Column-letter header row (`<thead>`), with `data-quote-skip` so column letters aren't quote text. */
+export function SheetTableHead({
+  columns,
+  activeColumns,
+  gapIndices,
+  tailWidth,
+  frozenColumns,
+  capturePlan,
+}: {
+  columns: Axis;
+  activeColumns: readonly number[];
+  gapIndices: ReadonlySet<number>;
+  tailWidth: number;
+  frozenColumns: number;
+  capturePlan: SheetCapturePlan | null;
+}) {
+  return (
+    <thead>
+      <tr aria-rowindex={1}>
+        <td className="viewer-grid-corner" aria-colindex={1} data-quote-skip="" />
+        {activeColumns.flatMap((column, index) => [
+          ...(gapIndices.has(index)
+            ? [
+                <th
+                  key={`gap-${column}`}
+                  scope="col"
+                  aria-hidden
+                  data-quote-skip=""
+                  className={capturePlan ? "viewer-grid-gap" : "viewer-grid-spacer"}
+                >
+                  {capturePlan ? "…" : null}
+                </th>,
+              ]
+            : []),
+          <th
+            key={column}
+            scope="col"
+            aria-colindex={column + 2}
+            data-quote-skip=""
+            style={
+              !capturePlan && column < frozenColumns
+                ? { left: ROW_HEADER_WIDTH + columns.start(column), zIndex: 9 }
+                : undefined
+            }
+          >
+            {columnName(column)}
+          </th>,
+        ])}
+        {tailWidth > 0 && <td aria-hidden className="viewer-grid-spacer" />}
+      </tr>
+    </thead>
+  );
+}
+
+/** Thin ellipsis divider between pinned header rows and far-down cited rows during capture. */
+export function CaptureRowGap({ columns }: { columns: number }) {
+  return (
+    <tr data-capture-row-gap="" data-quote-skip="" className="viewer-grid-row-gap">
+      <th scope="row" className="viewer-grid-gap" data-quote-skip="">
+        …
+      </th>
+      <td colSpan={columns - 1} className="viewer-grid-gap" data-quote-skip="">
+        …
+      </td>
+    </tr>
+  );
+}
+
+/** A picture over the cells, or a placeholder for a chart or a picture that can't be shown. */
+export function Drawing({
+  drawing,
+  rows,
+  columns,
+  label,
+  raised,
+}: {
+  drawing: SheetDrawing;
+  rows: Axis;
+  columns: Axis;
+  label: ReturnType<typeof useT>;
+  raised: boolean;
+}) {
+  const left = ROW_HEADER_WIDTH + columns.start(drawing.from.column) + drawing.from.x;
+  const top = HEADER_HEIGHT + rows.start(drawing.from.row) + drawing.from.y;
+  const right = drawing.to
+    ? ROW_HEADER_WIDTH + columns.start(drawing.to.column) + drawing.to.x
+    : left + (drawing.size?.width ?? 0);
+  const bottom = drawing.to
+    ? HEADER_HEIGHT + rows.start(drawing.to.row) + drawing.to.y
+    : top + (drawing.size?.height ?? 0);
+  const box: CSSProperties = {
+    left,
+    top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+    ...(raised ? { zIndex: 5 } : {}),
+  };
+  if (drawing.kind === "picture" && drawing.src) {
+    return (
+      <img
+        src={drawing.src}
+        alt={drawing.text ?? ""}
+        data-testid="viewer-sheet-picture"
+        className="viewer-sheet-drawing"
+        style={box}
+      />
+    );
+  }
+  if (drawing.kind === "shape") {
+    return (
+      <div
+        data-testid="viewer-sheet-shape"
+        className="viewer-sheet-drawing viewer-sheet-shape"
+        style={{ ...box, ...(drawing.fill ? { background: drawing.fill } : {}) }}
+      >
+        {drawing.text}
+      </div>
+    );
+  }
+  const kind =
+    drawing.kind === "chart" ? label("viewer.sheet.chart") : label("viewer.sheet.picture");
+  return (
+    <div
+      data-testid="viewer-sheet-placeholder"
+      data-kind={drawing.kind}
+      className="viewer-sheet-drawing viewer-sheet-placeholder"
+      style={box}
+    >
+      <span className="viewer-sheet-placeholder-kind">{kind}</span>
+      {drawing.text && <span className="viewer-sheet-placeholder-title">{drawing.text}</span>}
+    </div>
+  );
+}

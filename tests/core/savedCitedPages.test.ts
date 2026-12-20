@@ -167,7 +167,13 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     expect(cited.check).toBe("found");
     const saved = await savedPage(core, cited);
     expect(saved.type).toBe("image/png");
-    expect(viewer.asked[0]?.area).toEqual({ kind: "rows", sheet: null, from: 2, to: 2 });
+    expect(viewer.asked[0]?.area).toEqual({
+      kind: "rows",
+      sheet: null,
+      from: 2,
+      to: 2,
+      columns: { from: 0, to: 1 },
+    });
 
     const folder = join(dataDir, CITED_PAGES_FOLDER);
     await mkdir(folder, { recursive: true });

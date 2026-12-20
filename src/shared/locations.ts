@@ -26,7 +26,7 @@ import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import type { MatchOptions, TextRange } from "./quoteMatch";
 import { quoteInText } from "./quoteWindows";
-import { rowsCited } from "./rowsCited";
+import { parseColumnSpan, rowsCited } from "./rowsCited";
 import { partStartOf, shownSpeaker } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
@@ -117,15 +117,18 @@ export function parseLocation(value: unknown): CitationLocation | null {
         ? { kind, at, screen, from, to }
         : null;
     }
-    case "rows":
+    case "rows": {
       if (!isCount(from) || !isCount(to) || to < from) return null;
+      const columns = parseColumnSpan(location.columns);
       return withArea({
         kind,
         sheet: typeof location.sheet === "string" ? location.sheet : null,
         from,
         to,
+        ...(columns && { columns }),
         ...(location.hidden === true && { hidden: true as const }),
       });
+    }
     case "section": {
       const comment = location.comment;
       const author =
@@ -628,13 +631,14 @@ export function locationOf(
     }
     case "rows": {
       const whole = { from: first.label?.from ?? 1, to: last.label?.to ?? first.label?.to ?? 1 };
-      const { rows, hidden } = rowsCited(units, parts);
+      const { rows, columns, hidden } = rowsCited(units, parts);
       const range =
         rows.length > 0 ? { from: Math.min(...rows), to: Math.max(...rows) } : clamp(whole);
       return {
         kind: "rows",
         sheet: first.label?.sheet ?? null,
         ...range,
+        ...(columns && { columns }),
         ...(hidden && { hidden }),
       };
     }

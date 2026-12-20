@@ -127,7 +127,13 @@ describe("The check of a quote in a spreadsheet's rows", () => {
     const quote = "West £350,200 £389,600 £421,800 £466,100 £1,627,700 All regions";
     const location = locationOf(block, quoteInUnits(block, quote));
 
-    expect(location).toEqual({ kind: "rows", sheet: "Revenue", from: 7, to: 8 });
+    expect(location).toEqual({
+      kind: "rows",
+      sheet: "Revenue",
+      from: 7,
+      to: 8,
+      columns: { from: 0, to: 5 },
+    });
     expect(englishLocation(location as never)).toBe("Revenue, rows 7–8");
     // Not found: the rows the record named, within the block, or else the whole block.
     expect(locationOf(block, null, { from: 4, to: 5 })).toMatchObject({ from: 4, to: 5 });

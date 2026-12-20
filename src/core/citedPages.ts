@@ -24,16 +24,12 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { DrawnPage, PageArea, PageText } from "../shared/citedPage";
+import { type DrawnPage, type PageText, pageAreaOf, parsePageArea } from "../shared/citedPage";
 import { parseLocation } from "../shared/locations";
+import { parseColumnSpan } from "../shared/rowsCited";
 import type { CapturePage, Logger } from "./adapters";
 import type { CitationFields, CitedUnits } from "./answers/citedVersions";
-import {
-  type CitationAttributes,
-  type CitationLocation,
-  type Document,
-  RECENTLY_DELETED_DAYS,
-} from "./api";
+import { type CitationAttributes, type Document, RECENTLY_DELETED_DAYS } from "./api";
 import type { BackgroundCall, BackgroundJob, BackgroundQueue } from "./backgroundQueue";
 import { hashFile, isGone } from "./documents/files";
 import type { createVersionRetention } from "./documents/retention";
@@ -59,15 +55,6 @@ export type CitedPlace = Pick<
   CitationAttributes,
   "documentId" | "contentHash" | "pageFrom" | "pageTo" | "location"
 >;
-
-/** What a Location's picture shows: a sheet's cited rows, or else all of its Units. */
-function areaOf(
-  location: Exclude<CitationLocation, { kind: "properties" | "library" | "screen" }>,
-): PageArea {
-  return location.kind === "rows"
-    ? { kind: "rows", sheet: location.sheet, from: location.from, to: location.to }
-    : { kind: location.kind };
-}
 
 /** A Citation's place, as saved pages are kept by. */
 interface Place {
@@ -97,7 +84,7 @@ function placeOf(citation: CitationFields): Place | null {
     contentHash: typeof contentHash === "string" && contentHash !== "" ? contentHash : null,
     pageFrom: Math.min(pageFrom, to),
     pageTo: Math.max(pageFrom, to),
-    area: location ? JSON.stringify(areaOf(location)) : null,
+    area: location ? JSON.stringify(pageAreaOf(location)) : null,
   };
 }
 
@@ -107,30 +94,7 @@ export function citedPageKey(citation: CitationFields): string | null {
   return place?.contentHash && place.area !== null ? JSON.stringify(place) : null;
 }
 
-function parseArea(stored: string): PageArea {
-  const value: unknown = JSON.parse(stored);
-  if (isRecord(value)) {
-    const { kind, sheet, from, to } = value;
-    if (
-      kind === "rows" &&
-      isUnit(from) &&
-      isUnit(to) &&
-      (sheet === null || typeof sheet === "string")
-    ) {
-      return { kind, sheet, from, to };
-    }
-    if (
-      kind === "page" ||
-      kind === "slide" ||
-      kind === "section" ||
-      kind === "lines" ||
-      kind === "time"
-    ) {
-      return { kind };
-    }
-  }
-  throw new Error("A cited page's area couldn't be read.");
-}
+const parseArea = (stored: string) => parsePageArea(stored, parseColumnSpan);
 
 const isBox = (value: unknown): boolean =>
   isRecord(value) &&

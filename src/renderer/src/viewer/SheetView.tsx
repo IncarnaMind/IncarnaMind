@@ -25,7 +25,6 @@ import {
 import { shortDatePattern } from "../../../core/documents/formats/numberDisplay";
 import {
   cellIndex,
-  type SheetDrawing,
   type SheetLayout,
   type WorkbookLayout,
 } from "../../../core/documents/formats/sheetLayout";
@@ -58,8 +57,16 @@ import {
 } from "./quoteSteps";
 import { citeRangeAction, SheetSelectionMenu } from "./SelectionMenu";
 import { CellText } from "./SheetCellText";
+import { CaptureRowGap, Drawing, SheetColGroup, SheetTableHead, Spacer } from "./SheetGridParts";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
 import { autoFitUnstatedColumns, csvWidths, fullFont } from "./sheetAutoFit";
+import {
+  CAPTURE_GAP_WIDTH,
+  captureSpills,
+  citedAreaCells,
+  planSheetCapture,
+  runBounds,
+} from "./sheetCaptureSlice";
 import { useSheetFind } from "./sheetFind";
 import {
   Axis,
@@ -248,9 +255,12 @@ function Sheets({
     }
     return sheet === null ? null : { sheet, cells, quoteOf };
   }, [units, locationSheet, target.quote, target.quotes, target.pageFrom, target.pageTo]);
+  const capture = useContext(CitedAreaContext);
   const citedUnit =
     target.pageFrom !== undefined ? units.find((unit) => unit.page === target.pageFrom) : undefined;
-  const citedSheet = found?.sheet ?? locationSheet ?? citedUnit?.label?.sheet ?? null;
+  const captureSheet = capture?.area.kind === "rows" ? capture.area.sheet : null;
+  const citedSheet =
+    found?.sheet ?? locationSheet ?? captureSheet ?? citedUnit?.label?.sheet ?? null;
   const [active, setActive] = useState(() =>
     citedSheet === null
       ? (workbook.layout?.activeSheet ?? 0)
@@ -343,20 +353,8 @@ function Sheets({
       const cited = units.filter((unit) => unit.page >= from && unit.page <= to);
       const first = asked.kind === "rows" ? asked.from : Math.min(...cited.map(rowsFrom));
       const last = asked.kind === "rows" ? asked.to : Math.max(...cited.map(rowsTo));
-      const rows = [...(box.current?.querySelectorAll("th[data-row-header]") ?? [])]
-        .filter((header) => {
-          const row = Number(header.getAttribute("data-row-header"));
-          return row >= first && row <= last;
-        })
-        .flatMap((header) => header.closest("tr") ?? []);
-      let used = 0;
-      for (const row of rows) {
-        [...row.children].forEach((cell, index) => {
-          if (cell.textContent?.trim()) used = Math.max(used, index);
-        });
-      }
-      const cells = rows.flatMap((row) => [...row.children].slice(0, used + 1));
-      return cells.length > 0 ? cells : null;
+      const sliced = box.current?.querySelector("[data-capture-sliced]") !== null;
+      return citedAreaCells(box.current, first, last, sliced);
     },
     [units, from, to],
   );
@@ -683,15 +681,6 @@ function edgeCss(edge: Edge, side: "right" | "bottom", css: CSSProperties, shado
   }
 }
 
-/** Rows not drawn, above or below the view: one empty row of their height. */
-function Spacer({ height, columns }: { height: number; columns: number }) {
-  return height > 0 ? (
-    <tr aria-hidden>
-      <td colSpan={columns} className="viewer-grid-spacer" style={{ height }} />
-    </tr>
-  ) : null;
-}
-
 function Grid({
   sheet,
   doc,
@@ -835,15 +824,13 @@ function Grid({
     return Math.min(end, columns.last + 1);
   }, [model, columns]);
   const markReach = measured?.full ?? 0;
-  // A cited page drawn to save it (#133) draws every column, so its area still runs to the cited
-  // rows' last column with something in it, however far past the window that is.
-  const capturing = useContext(CitedAreaContext) !== null;
-  const firstColumn = capturing
-    ? pinned
-    : Math.max(pinned, columns.indexAt(view.left - markReach) - COLUMN_OVERSCAN);
-  const lastColumn = capturing
-    ? columns.last
-    : Math.min(columns.last, columns.indexAt(view.left + view.width + markReach) + COLUMN_OVERSCAN);
+  const capture = useContext(CitedAreaContext);
+  const capturing = capture !== null;
+  const firstColumn = Math.max(pinned, columns.indexAt(view.left - markReach) - COLUMN_OVERSCAN);
+  const lastColumn = Math.min(
+    columns.last,
+    columns.indexAt(view.left + view.width + markReach) + COLUMN_OVERSCAN,
+  );
   const gapWidth = columns.start(firstColumn) - columns.start(pinned);
   const tailWidth = columns.total - columns.start(Math.max(lastColumn, pinned - 1) + 1);
   /** The columns drawn, and where those around the view start when a gap is drawn before them. */
@@ -899,7 +886,7 @@ function Grid({
   // own size, as the rows past the sheet's last are counted from it, and for the mark's width.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (!element || !scrollTo || applied.current === scrollTo) return;
+    if (capturing || !element || !scrollTo || applied.current === scrollTo) return;
     if (view.height !== element.clientHeight || view.width !== element.clientWidth) return;
     if (mark && !measured) return;
     applied.current = scrollTo;
@@ -936,6 +923,7 @@ function Grid({
     mark,
     measured,
     gutter,
+    capturing,
   ]);
 
   /** The cell under a pointer or an event's target, if it is one of the grid's. */
@@ -1233,26 +1221,73 @@ function Grid({
     return layout.right >= column ? layout : null;
   };
 
-  const drawRow = (row: number, frozen: boolean): ReactNode => {
+  const capturePlan = (() => {
+    if (!capture) return null;
+    const citedRows =
+      capture.area.kind === "rows"
+        ? { from: capture.area.from, to: capture.area.to }
+        : {
+            from: units.length > 0 ? Math.min(...units.map(rowsFrom)) : 1,
+            to: units.length > 0 ? Math.max(...units.map(rowsTo)) : 1,
+          };
+    const spills = captureSpills(
+      citedRows,
+      capture.area.kind === "rows" ? capture.area.columns : undefined,
+      (row, col) => model.merges.get(cellIndex(row, col))?.left ?? col,
+      (row, col) => layoutOf(row, col, model.merges.get(cellIndex(row, col))).right,
+    );
+    return planSheetCapture({
+      columns,
+      rows,
+      frozen: model.frozen,
+      pinned,
+      headerRow: sheetHeaderRow,
+      citedRows,
+      ...spills,
+    });
+  })();
+  const activeColumns = capturePlan ? capturePlan.shownColumns : shownColumns;
+  const activeGaps = capturePlan ? capturePlan.gapBefore : gapAt >= 0 ? [gapAt] : [];
+  const gapIndices = new Set(activeGaps);
+  const activeTailWidth = capturePlan ? 0 : tailWidth;
+
+  const drawRow = (row: number, frozen: boolean, captureHeader = false): ReactNode => {
     const height = rows.size(row);
     const tds: ReactNode[] = [];
-    const around = shownColumns[gapAt];
+    const around = capturePlan ? undefined : activeColumns[gapAt];
     const carried = around === undefined ? null : carriedInto(row, around);
-    for (let index = 0; index < shownColumns.length; index++) {
-      const column = shownColumns[index] as number;
-      if (index === gapAt) tds.push(<td key="gap" aria-hidden className="viewer-grid-spacer" />);
+    let wrapsClamped = false;
+    for (let index = 0; index < activeColumns.length; index++) {
+      const column = activeColumns[index] as number;
+      if (gapIndices.has(index)) {
+        tds.push(
+          <td
+            key={`gap-${column}`}
+            aria-hidden
+            data-quote-skip=""
+            className={capturePlan ? "viewer-grid-gap" : "viewer-grid-spacer"}
+          >
+            {capturePlan ? "…" : null}
+          </td>,
+        );
+      }
       // The run of columns drawn without a gap that this one is in.
-      const from = index < gapAt ? 0 : Math.max(gapAt, 0);
-      const to = index < gapAt ? gapAt : shownColumns.length;
+      const { from, to } = runBounds(activeGaps, index, activeColumns.length);
       const merge = model.merges.get(cellIndex(row, column));
       // A merged range is drawn once, from its first row and column drawn (or its first frozen row).
-      const anchorRow = merge ? (frozen ? merge.top : Math.max(merge.top, first)) : row;
-      const anchorColumn = merge ? Math.max(merge.left, shownColumns[from] ?? 0) : column;
+      const anchorRow = merge
+        ? frozen || captureHeader
+          ? merge.top
+          : Math.max(merge.top, capturePlan ? (capturePlan.bodyRows[0] ?? first) : first)
+        : row;
+      const anchorColumn = merge ? Math.max(merge.left, activeColumns[from] ?? 0) : column;
       if (merge && (column !== anchorColumn || row !== anchorRow)) continue;
       const top = merge ? merge.top : row;
       // Text that runs on from a column not drawn is drawn from the first one that is.
       const layout =
-        index === gapAt && carried ? carried : layoutOf(top, merge?.left ?? column, merge);
+        !capturePlan && index === gapAt && carried
+          ? carried
+          : layoutOf(top, merge?.left ?? column, merge);
       const { at, shown, text, style, font, horizontal, wraps, numeric, display } = layout;
       const { unworked, right, width } = layout;
       const leftmost = layout.column;
@@ -1265,12 +1300,12 @@ function Grid({
 
       // Its extent: the columns drawn it covers, and merged rows in view.
       let spanColumns = 1;
-      while (index + spanColumns < to && (shownColumns[index + spanColumns] as number) <= right) {
+      while (index + spanColumns < to && (activeColumns[index + spanColumns] as number) <= right) {
         spanColumns++;
       }
       // A kept column whose text runs on past the gap is out of view: its text is drawn after the
       // gap only, so the cell is drawn once.
-      if (index < gapAt && carried?.column === leftmost) {
+      if (!capturePlan && index < gapAt && carried?.column === leftmost) {
         tds.push(
           <td
             key={column}
@@ -1286,9 +1321,10 @@ function Grid({
       let boxHeight = height;
       let bottom = row;
       if (merge) {
-        const lastRow = frozen
-          ? Math.min(merge.bottom, model.frozen.rows)
-          : Math.min(merge.bottom, last);
+        const lastRow =
+          frozen || captureHeader
+            ? Math.min(merge.bottom, captureHeader ? row : model.frozen.rows)
+            : Math.min(merge.bottom, capturePlan ? (capturePlan.bodyRows.at(-1) ?? last) : last);
         const mergedRows = rows.visible(anchorRow, lastRow);
         spanRows = Math.max(1, mergedRows.length);
         boxHeight = mergedRows.reduce((sum, each) => sum + rows.size(each), 0);
@@ -1308,7 +1344,8 @@ function Grid({
       edgeCss(edges.bottom, "bottom", css, shadows);
       if (column === 0 && style?.border.left) css.borderLeft = borderCss(style.border.left);
       if (top === 1 && style?.border.top) css.borderTop = borderCss(style.border.top);
-      if (frozen && row === model.frozen.rows) shadows.push("inset 0 -1px 0 var(--grid-freeze)");
+      if ((frozen || captureHeader) && row === model.frozen.rows)
+        shadows.push("inset 0 -1px 0 var(--grid-freeze)");
       if (column === model.frozen.columns - 1) shadows.push("inset -1px 0 0 var(--grid-freeze)");
       if (isHighlighted && css.background) {
         // A filled cell keeps its fill, washed over.
@@ -1325,7 +1362,7 @@ function Grid({
       if (shadows.length > 0) css.boxShadow = shadows.join(", ");
       else if (!csv) css.boxShadow = "none";
       // Frozen panes stay put as the rest scrolls under them.
-      const sticky = frozen || column < model.frozen.columns;
+      const sticky = !capturePlan && (frozen || column < model.frozen.columns);
       if (sticky) {
         css.position = "sticky";
         if (frozen) css.top = HEADER_HEIGHT + rows.start(row);
@@ -1340,6 +1377,8 @@ function Grid({
         }
       }
 
+      const clampedWidth = capturePlan?.columnWidths.get(column);
+      if (clampedWidth !== undefined) wrapsClamped = true;
       const borderRight = edges.right && edges.right !== "grid" ? borderWidth(edges.right) : 0;
       const borderBottom = edges.bottom && edges.bottom !== "grid" ? borderWidth(edges.bottom) : 0;
       const centred = model.look?.centred.has(at) ?? false;
@@ -1360,14 +1399,15 @@ function Grid({
       const vertical = style?.vertical ?? "bottom";
       const indent = (style?.indent ?? 0) * INDENT;
       const boxStyle: CSSProperties = {
-        height: Math.max(0, boxHeight - borderBottom),
-        width: Math.max(0, width - borderRight),
+        ...(clampedWidth === undefined && { height: Math.max(0, boxHeight - borderBottom) }),
+        width: Math.max(0, (clampedWidth ?? width) - borderRight),
         justifyContent:
           vertical === "top" ? "flex-start" : vertical === "center" ? "center" : "flex-end",
         textAlign: align as CSSProperties["textAlign"],
         paddingLeft: CELL_PADDING + (align === "left" ? indent : 0),
         paddingRight: CELL_PADDING + (align === "right" ? indent : 0),
-        whiteSpace: wraps ? "pre-wrap" : "nowrap",
+        whiteSpace: wraps || clampedWidth !== undefined ? "pre-wrap" : "nowrap",
+        ...(clampedWidth !== undefined && { overflowWrap: "anywhere" }),
         // Drawn from a later column than its own: placed where its own would put it.
         ...(column > leftmost && { marginLeft: columns.start(leftmost) - columns.start(column) }),
       };
@@ -1407,12 +1447,17 @@ function Grid({
       // The columns its text spilled over are drawn by it (a merge's are skipped above).
       if (!merge) index += spanColumns - 1;
     }
-    if (tailWidth > 0) tds.push(<td key="tail" aria-hidden className="viewer-grid-spacer" />);
-    const headerCss: CSSProperties | undefined = frozen
-      ? { top: HEADER_HEIGHT + rows.start(row), zIndex: 7 }
-      : undefined;
+    if (activeTailWidth > 0) tds.push(<td key="tail" aria-hidden className="viewer-grid-spacer" />);
+    const headerCss: CSSProperties | undefined =
+      frozen && !capturePlan ? { top: HEADER_HEIGHT + rows.start(row), zIndex: 7 } : undefined;
     return (
-      <tr key={row} aria-rowindex={row + 1} style={{ height }}>
+      <tr
+        key={captureHeader ? `h-${row}` : row}
+        aria-rowindex={row + 1}
+        data-capture-header={captureHeader ? "" : undefined}
+        data-quote-skip={captureHeader ? "" : undefined}
+        style={wrapsClamped ? undefined : { height }}
+      >
         <th
           scope="row"
           aria-colindex={1}
@@ -1429,11 +1474,19 @@ function Grid({
   };
 
   const bodyRows: ReactNode[] = [];
-  for (const row of rows.visible(first, last)) bodyRows.push(drawRow(row, false));
-  const spannedColumns = shownColumns.length + 1 + (gapAt >= 0 ? 1 : 0) + (tailWidth > 0 ? 1 : 0);
-  const style = {
-    "--grid-width": `${ROW_HEADER_WIDTH + columns.total}px`,
-  } as CSSProperties;
+  for (const row of capturePlan ? capturePlan.bodyRows : rows.visible(first, last))
+    bodyRows.push(drawRow(row, false));
+  const spannedColumns =
+    activeColumns.length + 1 + activeGaps.length + (activeTailWidth > 0 ? 1 : 0);
+  const gridWidth = capturePlan
+    ? ROW_HEADER_WIDTH +
+      activeGaps.length * CAPTURE_GAP_WIDTH +
+      activeColumns.reduce(
+        (sum, col) => sum + (capturePlan.columnWidths.get(col) ?? columns.size(col)),
+        0,
+      )
+    : ROW_HEADER_WIDTH + columns.total;
+  const style = { "--grid-width": `${gridWidth}px` } as CSSProperties;
   const grid = (
     <div
       ref={scroller}
@@ -1470,60 +1523,60 @@ function Grid({
           ref={table}
           aria-rowcount={rows.count + 1}
           aria-colcount={columns.count + 1}
+          data-capture-sliced={capturePlan?.sliced ? "" : undefined}
           className={`viewer-grid ${csv ? "" : "viewer-grid--styled"}`}
         >
-          <colgroup>
-            <col style={{ width: ROW_HEADER_WIDTH }} />
-            {shownColumns.flatMap((column, index) => [
-              ...(index === gapAt ? [<col key="gap" style={{ width: gapWidth }} />] : []),
-              <col key={column} style={{ width: columns.size(column) }} />,
-            ])}
-            {tailWidth > 0 && <col style={{ width: tailWidth }} />}
-          </colgroup>
-          <thead>
-            <tr aria-rowindex={1}>
-              <td className="viewer-grid-corner" aria-colindex={1} />
-              {shownColumns.flatMap((column, index) => [
-                ...(index === gapAt
-                  ? [<td key="gap" aria-hidden className="viewer-grid-spacer" />]
-                  : []),
-                <th
-                  key={column}
-                  scope="col"
-                  aria-colindex={column + 2}
-                  style={
-                    column < model.frozen.columns
-                      ? { left: ROW_HEADER_WIDTH + columns.start(column), zIndex: 9 }
-                      : undefined
-                  }
-                >
-                  {columnName(column)}
-                </th>,
-              ])}
-              {tailWidth > 0 && <td aria-hidden className="viewer-grid-spacer" />}
-            </tr>
-          </thead>
+          <SheetColGroup
+            columns={columns}
+            activeColumns={activeColumns}
+            gapIndices={gapIndices}
+            gapWidth={gapWidth}
+            tailWidth={activeTailWidth}
+            capturePlan={capturePlan}
+          />
+          <SheetTableHead
+            columns={columns}
+            activeColumns={activeColumns}
+            gapIndices={gapIndices}
+            tailWidth={activeTailWidth}
+            frozenColumns={model.frozen.columns}
+            capturePlan={capturePlan}
+          />
           <tbody>
-            {frozenRows.map((row) => drawRow(row, true))}
-            <Spacer height={rows.start(first) - rows.start(firstBody)} columns={spannedColumns} />
-            {bodyRows}
-            <Spacer height={rows.total - rows.start(last + 1)} columns={spannedColumns} />
+            {capturePlan ? (
+              <>
+                {capturePlan.headerRows.map((row) => drawRow(row, false, true))}
+                {capturePlan.rowGap && <CaptureRowGap columns={spannedColumns} />}
+                {bodyRows}
+              </>
+            ) : (
+              <>
+                {frozenRows.map((row) => drawRow(row, true))}
+                <Spacer
+                  height={rows.start(first) - rows.start(firstBody)}
+                  columns={spannedColumns}
+                />
+                {bodyRows}
+                <Spacer height={rows.total - rows.start(last + 1)} columns={spannedColumns} />
+              </>
+            )}
           </tbody>
         </table>
-        {model.look?.drawings.map((drawing, index) => (
-          <Drawing
-            // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder
-            key={index}
-            drawing={drawing}
-            rows={rows}
-            columns={columns}
-            label={t}
-            // One anchored in the frozen panes lies over them, as it does in Excel.
-            raised={
-              drawing.from.row <= model.frozen.rows || drawing.from.column < model.frozen.columns
-            }
-          />
-        ))}
+        {!capturePlan?.sliced &&
+          model.look?.drawings.map((drawing, index) => (
+            <Drawing
+              // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder
+              key={index}
+              drawing={drawing}
+              rows={rows}
+              columns={columns}
+              label={t}
+              // One anchored in the frozen panes lies over them, as it does in Excel.
+              raised={
+                drawing.from.row <= model.frozen.rows || drawing.from.column < model.frozen.columns
+              }
+            />
+          ))}
         {mark && place && (
           <CitationMark
             mark={mark}
@@ -1555,71 +1608,5 @@ function Grid({
         />
       )}
     </>
-  );
-}
-
-/** A picture over the cells, or a placeholder for a chart or a picture that can't be shown. */
-function Drawing({
-  drawing,
-  rows,
-  columns,
-  label,
-  raised,
-}: {
-  drawing: SheetDrawing;
-  rows: Axis;
-  columns: Axis;
-  label: ReturnType<typeof useT>;
-  raised: boolean;
-}) {
-  const left = ROW_HEADER_WIDTH + columns.start(drawing.from.column) + drawing.from.x;
-  const top = HEADER_HEIGHT + rows.start(drawing.from.row) + drawing.from.y;
-  const right = drawing.to
-    ? ROW_HEADER_WIDTH + columns.start(drawing.to.column) + drawing.to.x
-    : left + (drawing.size?.width ?? 0);
-  const bottom = drawing.to
-    ? HEADER_HEIGHT + rows.start(drawing.to.row) + drawing.to.y
-    : top + (drawing.size?.height ?? 0);
-  const box: CSSProperties = {
-    left,
-    top,
-    width: Math.max(1, right - left),
-    height: Math.max(1, bottom - top),
-    ...(raised ? { zIndex: 5 } : {}),
-  };
-  if (drawing.kind === "picture" && drawing.src) {
-    return (
-      <img
-        src={drawing.src}
-        alt={drawing.text ?? ""}
-        data-testid="viewer-sheet-picture"
-        className="viewer-sheet-drawing"
-        style={box}
-      />
-    );
-  }
-  if (drawing.kind === "shape") {
-    return (
-      <div
-        data-testid="viewer-sheet-shape"
-        className="viewer-sheet-drawing viewer-sheet-shape"
-        style={{ ...box, ...(drawing.fill ? { background: drawing.fill } : {}) }}
-      >
-        {drawing.text}
-      </div>
-    );
-  }
-  const kind =
-    drawing.kind === "chart" ? label("viewer.sheet.chart") : label("viewer.sheet.picture");
-  return (
-    <div
-      data-testid="viewer-sheet-placeholder"
-      data-kind={drawing.kind}
-      className="viewer-sheet-drawing viewer-sheet-placeholder"
-      style={box}
-    >
-      <span className="viewer-sheet-placeholder-kind">{kind}</span>
-      {drawing.text && <span className="viewer-sheet-placeholder-title">{drawing.text}</span>}
-    </div>
   );
 }
