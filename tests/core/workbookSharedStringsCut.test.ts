@@ -7,7 +7,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { shownSheetRows } from "../../src/core/analysis/ranges";
-import { extractXlsx } from "../../src/core/documents/formats/xlsx";
+import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
+import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";
 import { unreadPartsOf } from "../../src/core/documents/formats/xlsxRows";
 import { xlsxPackage } from "../helpers/office";
 import { withoutResults, withParts } from "../helpers/workbookParts";
@@ -98,16 +99,18 @@ test("a blank t='s' cell without a shared strings table does not mark the sheet 
 
 test("an unsaved t='s' formula or blank t='s' cell with shared strings is not damaged or mapped to shared[0]", async () => {
   const bytes = xlsxPackage({
-    sharedStrings: ["FirstString"],
+    sharedStrings: ["<si><t>FirstString</t></si>"],
     sheets: [
       {
         name: "Totals",
-        xml: '<sheetData><row r="1"><c r="A1" t="s"/><c r="B1"><v>5</v></c><c r="C1" t="s"><f>IF(B1&gt;0,"Yes","No")</f></c></row></sheetData>',
+        xml: '<sheetData><row r="1"><c r="A1" t="s"/><c r="B1"><v>5</v></c><c r="C1" t="s"><f>IF(B1&gt;0,"Yes","No")</f></c><c r="D1" t="s"><v>0</v></c></row></sheetData>',
       },
     ],
   });
   const read = await extractXlsx(bytes);
   expect(unreadPartsOf(read.workbook)?.damagedSheets).toBeUndefined();
-  expect(read.units[0]?.text).not.toContain("FirstString");
+  expect(read.units[0]?.text).toBe("5\t\tFirstString");
   expect(read.units[0]?.label?.worked?.C1).toBe("Yes");
+  const laid = await readWorkbook(bytes, undefined, {});
+  expect(laid.sheets[0]?.layout?.noValue.has(cellIndex(1, 2))).toBe(true);
 });

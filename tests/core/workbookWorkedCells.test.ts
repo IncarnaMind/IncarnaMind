@@ -254,6 +254,49 @@ test("stripping worked-out values never cites an earlier row with the same label
     "Other\t500\nTotal",
   );
   expect(quoteAsIn(pages, "Total\t100", { lostLigatures: false })).toBe("Total");
+
+  const joined = joinUnits(pages);
+  const opts = { lostLigatures: false, numbers: numbersIn(pages) };
+  expect(runSteps(findQuoteOnceInWindows(joined.text, "Total\t500", opts, [], pages))).toBeNull();
+  expect(
+    runSteps(findQuoteOnceInWindows(joined.text, "Other\t500\nTotal\t500", opts, [], pages))?.quote,
+  ).toBe("Other\t500\nTotal");
+  expect(runSteps(findQuoteOnceInWindows(joined.text, "Total\t100", opts, [], pages))?.quote).toBe(
+    "Total",
+  );
+});
+
+test("multi-part ellipsis quote with a repeated label in part 1 does not resolve to the earlier row", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Summary",
+        xml: sheetData(
+          row(1, text("A1", "Item"), text("B1", "Amount")),
+          row(2, text("A2", "Grand Total Summary"), formula("B2", "100")),
+          row(3, text("A3", "Middle Row"), number("B3", 200)),
+          row(4, text("A4", "Grand Total Summary"), formula("B4", "500")),
+          row(5, text("A5", "South Harbour Final"), number("B5", 900)),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const pages = units.map((unit) => ({ ...unit, page: unit.page ?? 1 }));
+  const quote = "Grand Total Summary\t500 … South Harbour Final\t900";
+  expect(quoteAsIn(pages, quote, { lostLigatures: false })).toBe(quote);
+  const joined = joinUnits(pages);
+  expect(
+    runSteps(
+      findQuoteOnceInWindows(
+        joined.text,
+        quote,
+        { lostLigatures: false, numbers: numbersIn(pages) },
+        [],
+        pages,
+      ),
+    ),
+  ).toBeNull();
 });
 
 test("ellipsis quotes with worked-out values keep the ellipsis and reject worked-only parts", async () => {

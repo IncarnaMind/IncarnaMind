@@ -553,7 +553,8 @@ async function readSheetExtras(
  * no number to show, which isn't 0.
  */
 function savedNoResult(c: XmlElement): boolean {
-  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n")) return false;
+  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n" && c.attrs.t !== "s"))
+    return false;
   const v = child(c, "v");
   return !v || textOf(v).trim() === "";
 }

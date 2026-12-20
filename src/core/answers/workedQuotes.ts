@@ -122,6 +122,13 @@ export function* findFilledQuoteInWindows(
         !rejectedStarts.includes(filled.stored(ranges[0]?.start ?? -1)),
     }),
   };
+  const storedOpts: MatchOptions = {
+    ...options,
+    ...(rejectedStarts.length > 0 && {
+      acceptMatch: (ranges: readonly TextRange[]) =>
+        !rejectedStarts.includes(ranges[0]?.start ?? -1),
+    }),
+  };
   const tried = new Set<string>();
   for (const { quote, once } of readings) {
     if (quote === "" || tried.has(quote)) continue;
@@ -131,6 +138,9 @@ export function* findFilledQuoteInWindows(
     if (!stored) continue;
     // A reading that names no column, found in a second place, may be another row's.
     if (once && !(yield* foundOnce(filled.text, quote, found, options))) return null;
+    // Stripping worked-out values must still resolve to the same place, never an earlier row.
+    const resolved = yield* findQuoteInWindows(text, stored.quote, storedOpts);
+    if (!resolved || !sameRanges(resolved, stored.ranges)) continue;
     return stored;
   }
   return null;
