@@ -5,7 +5,6 @@ import type { CoreBridge } from "../src/core/api";
 import { notesInAll, openAll, openAllItemMenu, openFolderInAll } from "./all";
 import {
   acceptPlainTextKeys,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -15,7 +14,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  showSettingsPage,
 } from "./app";
 
 /*
@@ -92,22 +90,6 @@ test("a refused key and a variable with no name read in ink after the amber mark
     await expect(refused).toContainText("密钥被拒绝。");
     await expectProblem(refused);
     await setLanguage(window, "en");
-
-    // Connectors are listed once a model is set up (#3537).
-    await connectLocalChatModel(window);
-    await showSettingsPage(window, "connectors");
-    const page = window.getByTestId("settings-page-connectors");
-    await page.getByTestId("connector-add-custom").click();
-    await page.getByRole("tab", { name: "Command" }).click();
-    const connector = page.getByTestId("connector-form");
-    const variables = connector.getByLabel(/^Environment variables/);
-    await variables.fill("not a variable");
-    await connector.getByLabel("Name", { exact: true }).focus();
-    await expect(variables).toHaveAttribute("aria-invalid", "true");
-    await expect(variables).toHaveCSS("border-top-color", WARNING);
-    await expectProblem(connector.getByRole("alert"));
-    await variables.fill("TOKEN=value");
-    await expect(variables).not.toHaveAttribute("aria-invalid", "true");
   } finally {
     await app.close();
   }

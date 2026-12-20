@@ -2,7 +2,6 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { translate } from "../src/shared/i18n";
 import {
-  useLocalChatModel as connectLocalChatModel,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -32,7 +31,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
     translate(language, key, params);
 
-  test(`${language}: Settings › Skills says why the sandbox for analyses and scripts can't start, and how to fix it`, async () => {
+  test(`${language}: Settings › Privacy says why the sandbox for analyses can't start, and how to fix it`, async () => {
     const launched = await launchApp(dataDir, {
       extraEnv: {
         INCARNAMIND_TEST_SANDBOX_PROBLEM: JSON.stringify({
@@ -45,10 +44,8 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await setWindowSize(app, window, 900, 700);
       await dismissChatSetup(window);
-      // Skills are listed once a model is set up (#3537).
-      await connectLocalChatModel(window);
       // Opened by its English name, then shown in the language under test.
-      await openSettings(window, "skills");
+      await openSettings(window, "privacy");
       await (await coreOf(window)).evaluate(
         (bridge, chosen) => bridge.updateSettings({ user: { language: chosen } }),
         language,

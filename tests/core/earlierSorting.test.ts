@@ -95,6 +95,10 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
       "INSERT INTO organize_review_tags (id, item_id, tag_id, name, description, created_at, updated_at) VALUES ('t1', 'r1', ?, 'Harbour lease', '', ?, ?)",
       [tag.id, AT, AT],
     );
+    db.run(
+      "INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at) VALUES ('p1', 'Earlier agent', '[\"all\"]', 'claude-code', 0, 0, ?, ?)",
+      [AT, AT],
+    );
   } finally {
     db.close();
   }
@@ -123,6 +127,10 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
   expect(flows).not.toContain("tagging");
   expect(flows).not.toContain("classification");
   expect(flows).not.toContain("scan-images");
+
+  const pairing = (await core.getAgents()).pairings.find((each) => each.id === "p1");
+  expect(pairing).toMatchObject({ id: "p1", name: "Earlier agent", propose: false });
+  expect("tagNamesNotShared" in (pairing ?? {})).toBe(false);
 
   // A hand filing still works on a Document sorting never finished.
   await core.moveToFolder({ documentIds: [waiting.id], folderId: folder.id });

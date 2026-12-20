@@ -244,7 +244,7 @@ function sourceFootingFor(
       })),
     ]),
   );
-  const header = headerRow(headers);
+  const header = cell.sheet === null ? (numbers[0] ?? null) : headerRow(headers);
   const heading = header === null ? undefined : rows.get(header);
   const coordinate = (ref: string) => {
     const parsed = parseCellRef(ref);

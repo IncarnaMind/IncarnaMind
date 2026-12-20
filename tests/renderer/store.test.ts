@@ -149,6 +149,7 @@ beforeEach(() => {
   for (const each of methods.values()) each.mockReset();
   filesBridge.pickDocuments.mockReset();
   method("restore").mockResolvedValue({ audioLost: [], audioExpired: [] });
+  method("listCitedIn").mockResolvedValue([]);
   useAppStore.setState({
     documents: [doc("a"), doc("b"), doc("c")],
     library: snapshot([assignment("a"), assignment("b")]),
@@ -619,6 +620,83 @@ describe("changes the User can take back", () => {
       ],
       { reopen: true },
     );
+  });
+
+  // protects=deleting a Document the User's Notes cite says how many, each Note once (#345); fails_when=the line says nothing of them, counts a Note twice, or counts a deleted or unlisted Note; no_claim=which Notes the core finds.
+  test("a delete says how many Notes cite what went, each once, in English and Chinese", async () => {
+    const chinese = undoLines((key, params) => translate("zh-CN", key, params)).said;
+    const other = { ...mind, id: "m2" };
+    const earlier = { ...mind, id: "m3", supersededBy: "m" };
+    useAppStore.setState({ minds: [mind, other, earlier] });
+    const notes = [
+      { mindId: "m", cited: [{ documentId: "a", blockId: "p1" }] },
+      {
+        mindId: "m2",
+        cited: [
+          { documentId: "b", blockId: "p2" },
+          { documentId: "a", blockId: "p3" },
+        ],
+      },
+      { mindId: "m3", cited: [{ documentId: "a", blockId: "p4" }] },
+      { mindId: "gone", cited: [{ documentId: "a", blockId: "p5" }] },
+    ];
+    emit("citations.changed", { notes });
+
+    await useAppStore.getState().deleteDocuments(["a"]);
+    expect(said(top())).toBe("Moved “a v0” to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将“a v0”移到回收站 · 2\u00a0篇笔记引用了它");
+    useAppStore.setState({ documents: [doc("a"), doc("b"), doc("c")] });
+    await useAppStore.getState().deleteDocuments(["a", "b"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2\u00a0篇笔记引用了它们");
+    await useAppStore.getState().deleteDocuments(["c"]);
+    expect(said(top())).toBe("Moved “c v0” to Recently deleted");
+
+    // Singular count (1 note citing 1 Document, and 1 note citing several), Linked folder file, and mixed selection.
+    useAppStore.setState({
+      documents: [{ ...doc("b"), linkedFolderId: "lf1" }, doc("c")],
+      linkedFolders: [{ id: "lf1", path: "/tmp/Research" } as never],
+    });
+    await useAppStore.getState().deleteDocuments(["b"]);
+    expect(said(top())).toBe(
+      "Removed “b v0” from IncarnaMind · cited in 1 note. The file stays in “Research”.",
+    );
+    expect(chinese(top())).toBe(
+      "已从 IncarnaMind 中移除“b v0” · 1\u00a0篇笔记引用了它，文件仍在“Research”中。",
+    );
+
+    useAppStore.setState({ documents: [doc("b"), doc("c")], linkedFolders: [] });
+    await useAppStore.getState().deleteDocuments(["b", "c"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 1\u00a0篇笔记引用了它们");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "folder", id: "g" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 2\u00a0篇笔记引用了它");
+
+    // A citing Note deleted in the same mixed selection isn't counted as still citing the Document.
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 1\u00a0篇笔记引用了它");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+      { kind: "mind", id: "m2" },
+    ]);
+    expect(said(top())).toBe("Moved 3 items to Recently deleted");
+    expect(chinese(top())).toBe("已将 3 项移到回收站");
+
+    emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
   });
 
   const slow = () => {
@@ -1199,16 +1277,6 @@ describe("Get started's Add your Documents", () => {
       expect(ticked()).toBe(false);
     }
     emit("document.status", inFolder("mine", null, "waiting-for-model"));
-    expect(ticked()).toBe(true);
-  });
-
-  test("the Documents already there tick it only when one of the User's own has been read (#1457)", () => {
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null, "failed")] });
-    emit("connectors.changed", []);
-    expect(ticked()).toBe(false);
-
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null)] });
-    emit("connectors.changed", []);
     expect(ticked()).toBe(true);
   });
 });
@@ -1797,8 +1865,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   };
 
   test("a Folder pushed while loading still waits stays", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([folder("mine")]);
 
     const loading = useAppStore.getState().load();
@@ -1806,7 +1874,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     await settle();
     // The example Linked folder's first scan makes its Folder after the list was read.
     emit("folders.changed", [folder("mine"), folder("examples")]);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
 
     expect(folderIds()).toEqual(["mine", "examples"]);
@@ -1814,7 +1882,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
 
   test("a list pushed before it was read gives way to the read, which is newer", async () => {
     const folders = later<Folder[]>();
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockReturnValue(folders.promise);
 
     const loading = useAppStore.getState().load();
@@ -1827,8 +1895,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   });
 
   test("a Document read while loading still waits shows the status the core gave it since (#1741)", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([]);
     const reading = { ...doc("example"), status: "extracting" } as Document;
     method("listDocuments").mockResolvedValue([reading, doc("mine")]);
@@ -1839,7 +1907,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     // The example's PDF, cut off by the last quit, is read to the end while loading waits.
     emit("document.status", { ...reading, status: "ready" });
     vi.advanceTimersByTime(100);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
     vi.advanceTimersByTime(100);
 
@@ -1869,7 +1937,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     method("getSettings").mockResolvedValue({
       device: { openedBefore: true, gettingStarted: { askedOwn: false }, work: [] },
     });
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockResolvedValue([]);
     method("listDocuments").mockResolvedValue([]);
     method("getLayout").mockResolvedValue({ groups: [], focusedGroupId: null });

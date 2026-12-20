@@ -274,6 +274,7 @@ import { createCheckRecord } from "./checkRecord";
 import { markReadSet } from "./checkRecord/markReadSet";
 import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
+import { createCitedIn } from "./citedIn";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { createConnectors } from "./connectors";
 import { connectorDirectory } from "./connectors/directory";
@@ -1171,6 +1172,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   let noteReadAgain: ((mindId: string) => void) | undefined;
+  const citedIn = createCitedIn(db, content, (notes) =>
+    events.emit("citations.changed", { notes }),
+  );
   const mindIndex = createMindIndex({
     db,
     now,
@@ -1180,6 +1184,7 @@ export function createCore(adapters: CoreAdapters): Core {
         noteReadAgain?.(mindId);
       } finally {
         reframed.keep(mindId);
+        citedIn.read(mindId);
       }
     },
     reportError: (error) => console.error(error),
@@ -2640,23 +2645,7 @@ export function createCore(adapters: CoreAdapters): Core {
         );
       },
     },
-    toolProviders: [
-      {
-        kind: "connector",
-        tools: async (signal) =>
-          (await connectors.tools(signal)).filter(
-            (tool) =>
-              tool.provider.kind !== "connector" ||
-              !approvals.turnedOff({
-                kind: "tool",
-                connectorId: tool.provider.id,
-                tool: tool.providerTool,
-              }),
-          ),
-      },
-      { kind: "sources", tools: async (_signal, turn) => sources.tools(turn) },
-    ],
-    connectorsNeedingSignIn: () => connectors.needingSignIn(),
+    toolProviders: [{ kind: "sources", tools: async (_signal, turn) => sources.tools(turn) }],
     web: webSearch,
     commands: {
       host: commandsHost,
@@ -2765,7 +2754,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     questions: { ask: (request, signal) => questions.ask(request, signal) },
     scripts: {
-      enabled: () => settings.get().device.skillScriptsEnabled,
+      enabled: () => false,
       timeoutSeconds: () => settings.get().device.skillScriptTimeoutSeconds,
       check: (script) => scriptRunner.check(script),
       access: (skillDir) => scriptRunner.access(skillDir),
@@ -3177,7 +3166,6 @@ export function createCore(adapters: CoreAdapters): Core {
     const scopedSet = scoped === null ? null : new Set(scoped);
     const seen =
       scopedSet === null ? listedRows : listedRows.filter((row) => scopedSet.has(row.id));
-    const docTags = tags.linksByDocument();
     const walls = library.folders().filter((folder) => folder.keepInside).length;
     return libraryLists({
       source:
@@ -3190,7 +3178,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : walls > 0
             ? { kind: "left-out", folders: walls }
             : { kind: "library" },
-      documents: seen.map((row) => ({ ...row, tags: docTags.get(row.id) ?? [] })),
+      documents: seen,
       folders: library.folders().filter((folder) => sees(folder.id)),
       folderOf: new Map(
         library
@@ -3199,7 +3187,6 @@ export function createCore(adapters: CoreAdapters): Core {
             groupId === null ? [] : [[documentId, groupId] as const],
           ),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mind.id !== mindId && sees(mind.folderId))
@@ -3264,11 +3251,9 @@ export function createCore(adapters: CoreAdapters): Core {
     );
     // A meeting is counted once, as its Note (#2528, #3384).
     const grantedIds = new Set(documentIds);
-    const docTags = tags.linksByDocument();
     const listed = documents
       .rows()
-      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null)
-      .map((document) => ({ ...document, tags: docTags.get(document.id) ?? [] }));
+      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null);
     return libraryLists({
       source,
       documents: listed,
@@ -3279,7 +3264,6 @@ export function createCore(adapters: CoreAdapters): Core {
           return folder ? [[documentId, folder] as const] : [];
         }),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mindIds.includes(mind.id))
@@ -4415,6 +4399,7 @@ export function createCore(adapters: CoreAdapters): Core {
     forgotten: (ids) => {
       layouts.forgetClosed(ids);
       aiUse.forget(ids);
+      citedIn.forget(ids);
     },
     foldersRestored: (folderIds) => {
       const live = library.folders();
@@ -4724,8 +4709,6 @@ export function createCore(adapters: CoreAdapters): Core {
     syncChatFlow();
     readinessChanged().catch((error: unknown) => console.error(error));
   };
-  // Connectors that are on start with the app.
-  connectors.startAll();
   const directory = connectorDirectory(adapters.connectorDirectory);
   const registry = createConnectorRegistry({
     baseUrl: adapters.connectorRegistryUrl ?? REGISTRY.id,
@@ -7425,7 +7408,6 @@ export function createCore(adapters: CoreAdapters): Core {
       readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
       agents,
       library,
-      tags: () => tags.list(),
       documents: (ids) => documents.getMany(ids),
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
@@ -7793,6 +7775,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  citedIn.start();
   leftEmptyNotes.purge();
 
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
@@ -7913,6 +7896,7 @@ export function createCore(adapters: CoreAdapters): Core {
       });
     },
     listMinds: async () => listedMinds(),
+    listCitedIn: async () => citedIn.list(),
     renameMind: async (mindId, title) => {
       const mind = minds.rename(mindId, title);
       mindsChanged();
@@ -9259,9 +9243,9 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     draftSkillFromMind: (input) => inFlow("skill-draft", () => skillDrafts.draft(input)),
     cancelSkillDraft: async (requestId) => skillDrafts.cancel(requestId),
-    listRemovedBuiltInSkills: async () => skills.removedBuiltIns(),
-    restoreBuiltInSkills: async () => {
-      const restored = await skills.restoreBuiltIns();
+    listRemovedBuiltInSkills: async (options) => skills.removedBuiltIns(options),
+    restoreBuiltInSkills: async (options) => {
+      const restored = await skills.restoreBuiltIns(options);
       if (restored.length > 0) skillsChanged();
       return restored;
     },
@@ -10319,6 +10303,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      citedIn.close();
       reframed.close();
       events.clear();
       content.closeAll();

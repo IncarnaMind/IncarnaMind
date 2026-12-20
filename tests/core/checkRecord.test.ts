@@ -8399,10 +8399,10 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         libraryLists: () => ({
           source: { kind: "library" },
           documents: {
-            columns: ["name", "kind", "folder", "folder_path", "tags"],
+            columns: ["name", "kind", "folder", "folder_path"],
             rows: [
-              ["Open A", "markdown", "Coast", "Coast", ""],
-              ["Ledger B", "markdown", "Coast", "Coast", ""],
+              ["Open A", "markdown", "Coast", "Coast"],
+              ["Ledger B", "markdown", "Coast", "Coast"],
             ],
           },
           folders: { columns: ["name", "inside", "path", "documents"], rows: [] },

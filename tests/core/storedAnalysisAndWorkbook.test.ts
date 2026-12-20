@@ -102,7 +102,23 @@ function makeAnalysis(doc: { id: string; name: string; contentHash: string }): A
           },
         },
       ],
-      charts: [],
+      charts: [
+        {
+          kind: "bar",
+          title: "Region chart",
+          x: "Region",
+          y: ["Total"],
+          table: {
+            columns: ["Region", "Chart total"],
+            rows: [
+              ["North", 1250],
+              ["South", 840],
+            ],
+            rowCount: 2,
+            columnCount: 2,
+          },
+        },
+      ],
       pictures: [],
       steps: [],
       merges: [],
@@ -213,7 +229,7 @@ describe("Stored Analysis records, printed figures, and workbook formulas", {
           (id, conversation_id, position, kind, question_id, text, figures, analyses, status, created_at, updated_at)
          VALUES ('a-an', 'conv-an', 1, 'answer', 'q-an', ?, ?, ?, 'done', ?, ?)`,
         [
-          "## Regional summary\n\nAll figures in $ thousands.\n\nNorth reached [=1] with margin [=2] and index [=3].\n\n| Region | Total | Volume |\n| --- | --- | --- |\n| North | 1,250 | 12,500 |\n| South | 840 | 8,400 |",
+          "## Regional summary\n\nAll figures in $ thousands.\n\nNorth reached [=1] with margin [=2] and index [=3].\n\n| Region | Total | Volume |\n| --- | --- | --- |\n| North | 1,250 | 12,500 |\n| South | 840 | 8,400 |\n\n| Region | Chart total |\n| --- | --- |\n| North | 1,250 |\n| South | 840 |",
           JSON.stringify(figures),
           JSON.stringify([analysis]),
           AT,
@@ -232,7 +248,11 @@ describe("Stored Analysis records, printed figures, and workbook formulas", {
     const runs = figureRunsOfAnswer(answer, blocks);
     expect(runs).toHaveLength(1);
     expect(runs[0]?.versions).toEqual(analysis.versions);
-    expect(runs[0]?.tables).toHaveLength(1);
+    expect(runs[0]?.tables).toHaveLength(2);
+    expect(runs[0]?.tables?.map((each) => each.label)).toEqual([
+      "Total amount by region",
+      "Region chart",
+    ]);
     expect(runs[0]?.values.map((v) => v.unit)).toEqual(["USD", "%"]);
 
     const mind = await core.createMind({ title: "Region Report" });
@@ -246,7 +266,7 @@ describe("Stored Analysis records, printed figures, and workbook formulas", {
 
     const schedule = await core.getFigureSchedule(mind.id);
     const tableRows = schedule.rows.filter((row) => row.analysisTable);
-    expect(tableRows).toHaveLength(1);
+    expect(tableRows).toHaveLength(2);
     expect(tableRows[0]?.analysisTable?.title).toBe("Total amount by region");
     expect(tableRows[0]?.shown).toEqual({ state: "not-checked", reason: "analysis" });
     expect(schedule.rows.some((row) => row.reading.chars === "$1,250.5")).toBe(true);

@@ -11,6 +11,7 @@ import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createMeters } from "../../src/main/programMeter";
 import { createCodeHost } from "../../src/main/runCode/host";
 import { answerBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
+import { projectedContent } from "../../src/shared/inlineText";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { PNG, savedPage } from "../helpers/citedPages";
@@ -111,7 +112,12 @@ describe("plain-text line locations, slide citation deduplication and projectedC
     });
     const core = startCore(await createTempDataFolder(), { createChatModel: () => model });
     onTestFinished(() => core.close());
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const provider = await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-ant-test",
+      modelId: "claude-haiku-5-5",
+    });
+    if (provider.service) await core.allowDataFlow("chat", provider.service.id);
     const sources = await createSourceFolder();
     const prefixLines = Array.from({ length: 50 }, (_, index) => `L${index + 1}`).join("\n");
     await addAndProcess(core, [
@@ -177,8 +183,28 @@ describe("plain-text line locations, slide citation deduplication and projectedC
           ],
         };
       }
+      if (!call.results.some((result) => result.tool === "calculate")) {
+        return {
+          calls: [
+            {
+              tool: "calculate",
+              input: {
+                figures: [
+                  {
+                    marker: 1,
+                    label: "Doubled revenue",
+                    formula: "rev * 2",
+                    shown: "1,000 million",
+                    inputs: [{ name: "rev", value: 500_000_000, citation: 1 }],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
       return {
-        text: "First line holds the full slide revenue [^1]  \nRevenue was [=1].\n\nSlide one summary [^1][^2].",
+        text: "First line holds the full slide revenue [^1]  \nRevenue was [=1] [^1]\n\nSlide one summary [^1][^2].",
       };
     });
 
@@ -192,7 +218,12 @@ describe("plain-text line locations, slide citation deduplication and projectedC
     });
     onTestFinished(() => core.close());
     await core.updateSettings({ device: { meetingNoticeAccepted: true } });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const provider = await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-ant-test",
+      modelId: "claude-haiku-5-5",
+    });
+    if (provider.service) await core.allowDataFlow("chat", provider.service.id);
     const sources = await createSourceFolder();
     const [doc] = await addAndProcess(core, [await writeSourceFile(sources, "Deck.pptx", deck)]);
     if (!doc) throw new Error("Deck was not added.");
@@ -221,6 +252,7 @@ describe("plain-text line locations, slide citation deduplication and projectedC
     const answer = conv.messages.find((each) => each.id === asked.answerId);
     if (answer?.kind !== "answer") throw new Error("No Answer found.");
     expect(answer.citations.length).toBeGreaterThanOrEqual(2);
+    expect(answer.figures).toHaveLength(1);
 
     // Converting the call help Answer to Note blocks invokes dedupeCoveredCitations + coversLocation("slide"),
     // and withAnswerChecks invokes projectedContent (handling hardBreak and calculatedFigure atoms).
@@ -231,23 +263,6 @@ describe("plain-text line locations, slide citation deduplication and projectedC
         check: "found" as const,
         judgedAt: "2026-11-10T10:00:00.000Z",
       })),
-      figures: [
-        {
-          marker: 1,
-          label: "Revenue",
-          formula: "",
-          inputs: [],
-          value: 500,
-          unit: { kind: "plain" as const },
-          approximate: false,
-          shown: "500",
-          show: { language: "en" as const, as: "number" as const, decimals: 0, scale: null },
-          literals: [],
-          engine: 1,
-          written: null,
-          analysis: { analysis: 1, result: "rev" },
-        },
-      ],
     };
     const blocks = withAnswerChecks(answerBlocks(judgedAnswer), judgedAnswer, null);
     const secondParaCitations: unknown[] = [];
@@ -285,10 +300,14 @@ describe("plain-text line locations, slide citation deduplication and projectedC
     expect(claimMarks.map((attrs) => attrs.text)).toContainEqual(
       expect.stringContaining("Slide one summary"),
     );
-    // hardBreak splits "First line holds the full slide revenue" from "Revenue was 500.", so the carried claimCheck mark lands on line 1 alone.
+    // hardBreak splits "First line holds the full slide revenue" from "Revenue was 1,000 million",
+    // and projectedContent reads the calculatedFigure's shown value ("1,000 million") on line 2.
     expect(
       claimMarks.some((attrs) => attrs.text === "First line holds the full slide revenue"),
     ).toBe(true);
+    expect(projectedContent(blocks[0]?.content ?? []).projection.text).toContain(
+      "Revenue was 1,000 million",
+    );
   });
 });
 

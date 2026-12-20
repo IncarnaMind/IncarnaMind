@@ -1400,7 +1400,7 @@ function MindEditorView({
               <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
             )}
         </div>
-        {guide && <StartGuide mindId={mindId} />}
+        {guide && <StartGuide />}
         {!readOnly && (
           <SelectionMenu
             editor={editor}

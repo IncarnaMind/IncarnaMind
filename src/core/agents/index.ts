@@ -102,7 +102,6 @@ import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
-import { readableTagIds } from "./noteScopeReach";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -283,7 +282,6 @@ interface PairingRow {
   folder_ids: string;
   client: string | null;
   propose: number;
-  share_tag_names: number;
   last_used_at: string | null;
   created_at: string;
 }
@@ -319,7 +317,6 @@ const toPairing = (row: PairingRow): AgentPairing => ({
   folderIds: parseList<string>(row.folder_ids).filter((id) => typeof id === "string"),
   client: row.client,
   propose: row.propose === 1,
-  ...(row.share_tag_names === 0 && { tagNamesNotShared: true }),
   lastUsedAt: row.last_used_at,
   createdAt: row.created_at,
 });
@@ -460,14 +457,14 @@ export function createAgents(options: AgentsOptions) {
   const livePairings = () =>
     db
       .all<PairingRow>(
-        `SELECT id, name, folder_ids, client, propose, share_tag_names, last_used_at, created_at FROM agent_pairings
+        `SELECT id, name, folder_ids, client, propose, last_used_at, created_at FROM agent_pairings
          WHERE deleted_at IS NULL ORDER BY created_at, rowid`,
       )
       .map(toPairing);
 
   const findPairing = (pairingId: string): AgentPairing | null => {
     const row = db.get<PairingRow>(
-      `SELECT id, name, folder_ids, client, propose, share_tag_names, last_used_at, created_at FROM agent_pairings
+      `SELECT id, name, folder_ids, client, propose, last_used_at, created_at FROM agent_pairings
        WHERE id = ? AND deleted_at IS NULL`,
       [pairingId],
     );
@@ -759,7 +756,6 @@ export function createAgents(options: AgentsOptions) {
       name: pairing.name,
       folderIds,
       createdAt: pairing.createdAt,
-      shareTagNames: pairing.tagNamesNotShared !== true,
       propose: pairing.propose,
     };
   };
@@ -1318,8 +1314,8 @@ export function createAgents(options: AgentsOptions) {
     await options.secrets.set(secretName(id), token);
     const at = options.now();
     db.run(
-      `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+      `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
       [id, name, JSON.stringify(folderIds), client, propose ? 1 : 0, at, at],
     );
     tokens.set(id, token);
@@ -1455,11 +1451,10 @@ export function createAgents(options: AgentsOptions) {
       named: {
         folderIds: readonly string[];
         documentIds: readonly string[];
-        tagIds?: readonly string[];
       },
       mindId: string | null = null,
       askableOptions?: { hosted?: boolean },
-    ): { folderIds: string[]; documentIds: string[]; tagIds: string[] } {
+    ): { folderIds: string[]; documentIds: string[] } {
       try {
         const admitted = admissible(pairingId, undefined, askableOptions?.hosted === true);
         const deps = lendingIn(admitted, mindId);
@@ -1468,11 +1463,9 @@ export function createAgents(options: AgentsOptions) {
         return {
           folderIds: named.folderIds.filter((id) => reached.has(id)),
           documentIds: named.documentIds.filter((id) => readable.has(id)),
-          tagIds: readableTagIds(db, named.tagIds, admitted.shareTagNames === true, readable),
         };
       } catch (error) {
-        if (error instanceof AgentRefusedError)
-          return { folderIds: [], documentIds: [], tagIds: [] };
+        if (error instanceof AgentRefusedError) return { folderIds: [], documentIds: [] };
         throw error;
       }
     },
@@ -1583,15 +1576,8 @@ export function createAgents(options: AgentsOptions) {
       const propose = parsePropose(input.propose, pairing.propose);
       const at = options.now();
       db.run(
-        "UPDATE agent_pairings SET name = ?, folder_ids = ?, propose = ?, share_tag_names = ?, updated_at = ? WHERE id = ?",
-        [
-          name,
-          JSON.stringify(folderIds),
-          propose ? 1 : 0,
-          input.shareTagNames === true || !pairing.tagNamesNotShared ? 1 : 0,
-          at,
-          pairing.id,
-        ],
+        "UPDATE agent_pairings SET name = ?, folder_ids = ?, propose = ?, updated_at = ? WHERE id = ?",
+        [name, JSON.stringify(folderIds), propose ? 1 : 0, at, pairing.id],
       );
       changed();
       return requirePairing(pairing.id);

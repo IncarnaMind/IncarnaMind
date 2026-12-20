@@ -30,7 +30,7 @@ test.afterEach(async () => {
 const INK_SECONDARY = "rgb(74, 79, 87)";
 const CHECK_GREEN = "rgb(22, 101, 52)";
 
-const PAGES: SettingsPage[] = ["general", "ai", "meetings", "connectors", "skills", "privacy"];
+const PAGES: SettingsPage[] = ["general", "ai", "meetings", "privacy"];
 
 /** The text in a part of the page that is drawn in the check green. */
 function greenTexts(scope: Locator): Promise<string[]> {

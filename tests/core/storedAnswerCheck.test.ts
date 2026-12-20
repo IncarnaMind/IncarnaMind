@@ -5,8 +5,13 @@
  * holding batches within the checking limit and monthly cap.
  */
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
-import { type ConversationAnswer, DATABASE_FILE, type MarkedCitation } from "../../src/core";
+import { describe, expect, test, vi } from "vitest";
+import {
+  type ConversationAnswer,
+  createOllamaModels,
+  DATABASE_FILE,
+  type MarkedCitation,
+} from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { checkGenerate, checkReply, isCheckRun, sentenceOf } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -18,6 +23,7 @@ import {
   scriptedModel,
   unscripted,
 } from "../helpers/models";
+import { startOllamaServer } from "../helpers/ollama";
 
 const AT = "2026-10-01T00:00:00.000Z";
 const BATCH_USAGE: ReportedUsage = {
@@ -454,5 +460,162 @@ describe("Stored Conversation Answer checks", { timeout: 60_000 }, () => {
       capped.citations.every((c) => c.check === "not-checked" && c.checkReason === "answer-limit"),
     ).toBe(true);
     core.close();
+  });
+
+  test("checkAnswerAgain handles unreadable JSON, cut-short batches, provider errors, small models, and check time limits", async () => {
+    const QUOTE = "Our two kilns are fourteen years old.";
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      // 1. Unreadable batch reply (`send` L549-550) + provider error (`send` L557) + cut-short under tight limit (`send` L556 + `judgeBatch` L746-747).
+      let mode: "unreadable" | "cut-short" | "error" | "hang" = "unreadable";
+      const model = scriptedModel(() => ({ text: "" }), {
+        generate: (call) => {
+          if (call.question !== "sentence-batch") return judgesNothing(call);
+          if (mode === "unreadable") return { text: "not json at all" };
+          if (mode === "cut-short") return { text: "", cutOff: true };
+          if (mode === "error") return { error: { status: 500, message: "judge unavailable" } };
+          return {
+            text: JSON.stringify({
+              sentences: [
+                {
+                  number: 1,
+                  kind: "fact",
+                  verdict: "supported",
+                  roles: "same",
+                  time: "same",
+                  quoted: "states",
+                  says: "Confirmed.",
+                },
+              ],
+            }),
+            until: new Promise<void>((resolve) => setTimeout(resolve, 250)),
+          };
+        },
+      });
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const core = startCore(dataDir, {
+        createChatModel: () => model,
+        contradictionWatch: { delayMs: 60_000, claimTimeLimitMs: 80 },
+      });
+      const provider = await core.saveChatProvider({
+        kind: "anthropic",
+        apiKey: "sk-ant-test",
+        modelId: "claude-opus-5-5",
+      });
+      if (provider.service) {
+        await core.allowDataFlow("chat", provider.service.id);
+        await core.allowDataFlow("checks", provider.service.id);
+      }
+      const [kilnsDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Kilns.md", `${QUOTE}\n`),
+      ]);
+      if (!kilnsDoc) throw new Error("Missing doc.");
+      const [passage] = passageRows(dataDir, kilnsDoc.id);
+      if (!passage) throw new Error("Missing passage.");
+
+      const seedOne = (id: string) =>
+        seedStoredAnswer(dataDir, {
+          conversationId: `conv-${id}`,
+          answerId: `ans-${id}`,
+          questionText: "How old are the kilns?",
+          answerText: "The kilns are fourteen years old[^1].",
+          providerId: provider.id,
+          modelId: "claude-opus-5-5",
+          citations: [uncheckedCitation(1, kilnsDoc, passage, QUOTE)],
+        });
+
+      seedOne("unreadable");
+      await core.checkAnswerAgain({
+        conversationId: "conv-unreadable",
+        answerId: "ans-unreadable",
+      });
+      expect(
+        warnSpy.mock.calls.some((args) => String(args[0]).includes("had no readable reply")),
+      ).toBe(true);
+
+      mode = "cut-short";
+      seedOne("cut");
+      await core.checkAnswerAgain({
+        conversationId: "conv-cut",
+        answerId: "ans-cut",
+        limit: { amount: 0.05, currency: "USD" },
+      });
+      const cutAns = await readAnswer(core, "conv-cut", "ans-cut");
+      expect(cutAns.citations[0]).toMatchObject({
+        check: "not-checked",
+        checkReason: "answer-limit-unfinished",
+      });
+
+      mode = "error";
+      seedOne("err");
+      await core.checkAnswerAgain({ conversationId: "conv-err", answerId: "ans-err" });
+      const errAns = await readAnswer(core, "conv-err", "ans-err");
+      expect(errAns.citations[0]?.check).toBe("not-checked");
+
+      // Timeout fires inside heldTime.ts :: run (L102-105) via answerCheck.ts `behind.timeout`.
+      mode = "hang";
+      seedOne("hang");
+      await core.checkAnswerAgain({ conversationId: "conv-hang", answerId: "ans-hang" });
+      const hangAns = await readAnswer(core, "conv-hang", "ans-hang");
+      expect(hangAns.citations[0]?.check).toBe("not-checked");
+      core.close();
+
+      // 2. Small local model (< 20B parameters) stops at checkAnswer L451 with "small-model".
+      const ollama = await startOllamaServer({
+        models: [
+          {
+            name: "qwen3:4b",
+            size: 2_500_000_000,
+            capabilities: ["completion", "tools"],
+            modelInfo: { "general.parameter_count": 4_000_000_000 },
+          },
+        ],
+        reply: () => ({ content: "" }),
+      });
+      const smallDir = await createTempDataFolder();
+      const smallSources = await createTempDataFolder();
+      let smallJudgeCalls = 0;
+      const smallModel = scriptedModel(() => ({ text: "" }), {
+        generate: (call) => {
+          if (call.question === "sentence-batch") smallJudgeCalls++;
+          return judgesNothing(call);
+        },
+      });
+      const smallCore = startCore(smallDir, {
+        createChatModel: () => smallModel,
+        ollamaModels: createOllamaModels(),
+      });
+      const smallProvider = await smallCore.saveChatProvider({
+        kind: "ollama",
+        baseUrl: ollama.baseUrl,
+        modelId: "qwen3:4b",
+      });
+      const [smallDoc] = await addAndProcess(smallCore, [
+        await writeSourceFile(smallSources, "Kilns.md", `${QUOTE}\n`),
+      ]);
+      if (!smallDoc) throw new Error("Missing smallDoc.");
+      const [smallPassage] = passageRows(smallDir, smallDoc.id);
+      if (!smallPassage) throw new Error("Missing smallPassage.");
+      seedStoredAnswer(smallDir, {
+        conversationId: "conv-small",
+        answerId: "ans-small",
+        questionText: "How old are the kilns?",
+        answerText: "The kilns are fourteen years old[^1].",
+        providerId: smallProvider.id,
+        modelId: "qwen3:4b",
+        citations: [uncheckedCitation(1, smallDoc, smallPassage, QUOTE)],
+      });
+      await smallCore.checkAnswerAgain({ conversationId: "conv-small", answerId: "ans-small" });
+      expect(smallJudgeCalls).toBe(0);
+      const smallAns = await readAnswer(smallCore, "conv-small", "ans-small");
+      expect(smallAns.citations[0]).toMatchObject({
+        check: "not-checked",
+        checkReason: "small-model",
+      });
+      smallCore.close();
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });

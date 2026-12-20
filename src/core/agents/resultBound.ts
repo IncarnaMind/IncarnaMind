@@ -369,7 +369,7 @@ const ACK_KEYS = [
 
 /**
  * Guarantees a Tool result stays within `bound` even when a fixed field (a huge Document name,
- * Note title, Folder name, or long list of Folders/Tags) exceeds the bound on its own (#3941).
+ * Note title, Folder name, or long list of Folders) exceeds the bound on its own (#3941).
  * Never shortens counts, cursors, `from`/`nextFrom`, IDs, or `requestId`; names every field it
  * shortens in the result along with where the whole lives, and touches nothing when `result` fits.
  * Throws when a `how` can't fit whole, rather than send part of it.

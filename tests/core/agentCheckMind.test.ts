@@ -405,10 +405,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
       {
         name: "files",
         rows: expect.arrayContaining([
-          ["Tides", "markdown", "Coast", "Coast", ""],
-          ["Chart", "markdown", "Coves", "Coast / Coves", ""],
-          ["Quays", "markdown", "Wharf", "Harbour / Wharf", ""],
-          ["OwnWorking", "markdown", "Coast", "Coast", ""],
+          ["Tides", "markdown", "Coast", "Coast"],
+          ["Chart", "markdown", "Coves", "Coast / Coves"],
+          ["Quays", "markdown", "Wharf", "Harbour / Wharf"],
+          ["OwnWorking", "markdown", "Coast", "Coast"],
         ]),
       },
       {

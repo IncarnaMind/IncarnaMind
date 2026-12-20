@@ -81,7 +81,6 @@ const EXCEPTIONS: readonly Exception[] = [
       "meetings.words.waiting",
       "privacy.meetings.words",
       "privacy.meetings.wordsHere",
-      "privacy.skills.body",
       "providers.sendsLine",
       "webPages.add.fetch.details.keepLook",
       "webPages.keepLook.body",

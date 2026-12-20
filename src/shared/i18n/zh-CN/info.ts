@@ -3,6 +3,9 @@ import type { messages as english } from "../en/info";
 export const messages = {
   "info.added": "添加时间",
   "info.address": "网址",
+  "info.citedIn": "被引用于",
+  "info.citedIn.notes.one": "1 篇笔记",
+  "info.citedIn.notes.other": "{count} 篇笔记",
   "info.computerDate": "{date}{whose}",
   "info.convertedFrom": "转换自",
   "info.copied": "已复制",

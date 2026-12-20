@@ -306,11 +306,17 @@ function Sheets({
         list.push(cell);
         byRow.set(cell.row, list);
       }
-      // The core takes the first 10 rows that have anything, however far down they start.
-      rows.set(each.name, headerRow(byRow));
+      // A CSV's first row is its header; a workbook sheet's is found among its first ten rows.
+      let header: number | null = null;
+      if (document.kind === "csv") {
+        for (const row of byRow.keys()) if (header === null || row < header) header = row;
+      } else {
+        header = headerRow(byRow);
+      }
+      rows.set(each.name, header);
     }
     return rows;
-  }, [sheets]);
+  }, [document.kind, sheets]);
   const language = useLanguage();
   const mark = useMemo(
     () =>

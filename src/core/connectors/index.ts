@@ -1582,25 +1582,21 @@ export function createConnectors(options: ConnectorsOptions) {
     anyEnabled: () => liveRows().some((row) => row.enabled === 1 && !paused(row)),
 
     consentChanged(): void {
-      const resume: ConnectorRow[] = [];
       for (const row of liveRows()) {
         if (row.transport !== "http" || row.enabled !== 1) continue;
         if (!consent.allows("connectors", serviceOf(row))) stop(row.id);
-        else if (!paused(row)) resume.push(row);
       }
-      startIdle(resume);
       changed();
     },
 
-    /** "Keep everything on this computer" was turned on or off: remote Connectors disconnect, or connect again. */
+    /** "Keep everything on this computer" was turned on: remote Connectors disconnect. */
     localModeChanged(): void {
-      for (const row of liveRows()) {
-        if (row.enabled !== 1) continue;
-        if (runtimes.get(row.id)?.error?.kind === "key-refused") continue;
-        const away = awayFromHere(row);
-        if (!away && !runtimes.get(row.id)?.heldBack) continue;
-        if (!options.localOnly()) start(row.id);
-        else if (away) stop(row.id);
+      if (options.localOnly()) {
+        for (const row of liveRows()) {
+          if (row.enabled !== 1) continue;
+          if (runtimes.get(row.id)?.error?.kind === "key-refused") continue;
+          if (awayFromHere(row)) stop(row.id);
+        }
       }
       changed();
       options.onEnabledChange();

@@ -131,10 +131,10 @@ test("a sentence about the Library is supported on the count of its lists", asyn
   expect(jobs()[0]?.inputs[0]).toMatchObject({
     kind: "table",
     name: "files",
-    columns: ["name", "kind", "folder", "folder_path", "tags"],
+    columns: ["name", "kind", "folder", "folder_path"],
     rows: expect.arrayContaining([
-      ["Tides", "markdown", "", "", ""],
-      ["Harbour office", "markdown", "Client A", "Client A", ""],
+      ["Tides", "markdown", "", ""],
+      ["Harbour office", "markdown", "Client A", "Client A"],
     ]),
   });
 });
@@ -193,8 +193,8 @@ test("a walled Folder's Documents are counted only for a Note inside it", async 
   const within = await core.checkClaim({ claim: CLAIM, mindId: inside.id });
 
   expect(jobs().map((job) => job.inputs[0])).toMatchObject([
-    { rows: [["Tides", "markdown", "", "", ""]] },
-    { rows: [["Harbour office", "markdown", "Client A", "Client A", ""]] },
+    { rows: [["Tides", "markdown", "", ""]] },
+    { rows: [["Harbour office", "markdown", "Client A", "Client A"]] },
   ]);
   expect(from.verdict === "supported" && from.evidence?.location).toMatchObject({
     source: { kind: "left-out", folders: 1 },
@@ -235,7 +235,7 @@ test("Folders of one name are told apart by their paths", () => {
   const seen = (inNorth: boolean) =>
     libraryLists({
       source: { kind: "library" },
-      documents: [{ id: "d1", name: "Lease", kind: "pdf", tags: [] }],
+      documents: [{ id: "d1", name: "Lease", kind: "pdf" }],
       folders: [
         folder("north", "North", null),
         folder("south", "South", null),
@@ -243,13 +243,12 @@ test("Folders of one name are told apart by their paths", () => {
         folder("sa", "Archive", "south"),
       ],
       folderOf: new Map([["d1", inNorth ? "na" : "sa"]]),
-      tagNames: new Map(),
       notes: [{ name: "Rundown", folderId: "sa" }],
     });
 
   const lists = seen(true);
 
-  expect(lists.documents.rows).toEqual([["Lease", "pdf", "Archive", "North / Archive", ""]]);
+  expect(lists.documents.rows).toEqual([["Lease", "pdf", "Archive", "North / Archive"]]);
   expect(lists.folders.rows).toEqual([
     ["North", "", "North", 1],
     ["South", "", "South", 0],
@@ -264,18 +263,16 @@ test("Folders of one name are told apart by their paths", () => {
 test("an outside check with no grant gets no Library lists", () => {
   const full = libraryLists({
     source: { kind: "library" },
-    documents: [{ id: "d1", name: "Secret", kind: "pdf", tags: [] }],
+    documents: [{ id: "d1", name: "Secret", kind: "pdf" }],
     folders: [],
     folderOf: new Map(),
-    tagNames: new Map(),
     notes: [],
   });
   const granted = libraryLists({
     source: { kind: "scope", name: "Coast", more: 0 },
-    documents: [{ id: "d2", name: "Tides", kind: "markdown", tags: [] }],
+    documents: [{ id: "d2", name: "Tides", kind: "markdown" }],
     folders: [{ id: "f1", name: "Coast", parentId: null }],
     folderOf: new Map([["d2", "f1"]]),
-    tagNames: new Map(),
     notes: [],
   });
   const deps = { libraryLists: () => full };
@@ -289,10 +286,9 @@ test("an outside check with no grant gets no Library lists", () => {
 test("a Library-backed mark stands for an outside reader only at its grant version and never on a left-out wall count", () => {
   const scoped = libraryLists({
     source: { kind: "scope", name: "Coast", more: 0 },
-    documents: [{ id: "d1", name: "Tides", kind: "markdown", tags: [] }],
+    documents: [{ id: "d1", name: "Tides", kind: "markdown" }],
     folders: [{ id: "f1", name: "Coast", parentId: null }],
     folderOf: new Map([["d1", "f1"]]),
-    tagNames: new Map(),
     notes: [],
   });
   const version = libraryVersion(scoped);

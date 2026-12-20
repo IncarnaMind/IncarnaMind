@@ -257,19 +257,21 @@ function titleRows(
 }
 
 /**
- * The range of a sheet's rows, its first row the headings; null when it holds none. A whole
- * sheet's headings are the first row under its titles.
+ * The range of a sheet's rows, its first row the headings; null when it holds none. When
+ * `skipTitles` is set (for a workbook sheet, never a CSV), a whole sheet's headings are the first
+ * row under its titles.
  */
 export function readRange(
   rows: ReadonlyMap<number, readonly AnalysisCell[]>,
   bounds: RangeBounds,
   limits = { rows: MAX_ROWS, cells: MAX_CELLS },
   sourceCut?: boolean,
+  skipTitles = false,
 ): ReadRange | null {
   const numbers = [...rows.keys()]
     .filter((row) => row >= bounds.firstRow && (bounds.lastRow === null || row <= bounds.lastRow))
     .sort((a, b) => a - b);
-  if (isWhole(bounds)) numbers.splice(0, titleRows(rows, numbers));
+  if (isWhole(bounds) && skipTitles) numbers.splice(0, titleRows(rows, numbers));
   const [headingRow, ...dataRows] = numbers;
   if (headingRow === undefined) return null;
   const widest = numbers.reduce((most, row) => Math.max(most, rows.get(row)?.length ?? 0), 0);

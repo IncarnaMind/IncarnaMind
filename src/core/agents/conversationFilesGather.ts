@@ -58,10 +58,6 @@ export interface ConversationFilesGatherDeps {
   readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
 }
 
-export const readTagName = (db: Database, id: string): string | null =>
-  db.get<{ name: string }>("SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL", [id])
-    ?.name ?? null;
-
 export function readFolderByDocument(db: Database): ReadonlyMap<string, string> {
   const rows = db.all<{ document_id: string; group_id: string }>(
     `SELECT a.document_id, a.group_id

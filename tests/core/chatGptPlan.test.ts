@@ -5,20 +5,25 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   ChatNotReadyError,
   ConsentDeclinedError,
+  type ConversationAnswer,
+  type ConversationAskResult,
   type Core,
   type CoreEventName,
   type CoreEvents,
   createAiSdkChatModel,
 } from "../../src/core";
 import { DATABASE_FILE } from "../../src/core/core";
+import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { CHAT_FLOW_SENDS } from "../../src/core/providers/chat";
 import { planResetTime, shapePlanRequest } from "../../src/core/providers/chatgpt/planEndpoint";
 import { classifyProviderError } from "../../src/core/providers/providerErrors";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
+import { firstReset, nextPlanModel } from "../../src/shared/planLimits";
 import {
   ACCOUNT_MODELS,
   ANSWER,
+  answerResponses,
   createFakeBrowser,
   EMAIL,
   type FakeBrowser,
@@ -29,6 +34,7 @@ import {
   startFakeOpenAI,
 } from "../helpers/chatgpt";
 import { createFakeCipher, createLegacyCipher } from "../helpers/cipher";
+import { answerEnded } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -39,6 +45,7 @@ import {
   startCore,
   type TestAdapters,
 } from "../helpers/core";
+import { inProcessTranscriber, NO_TRANSCRIPTION_FILES } from "../helpers/transcription";
 
 const CHATGPT_SERVICE = { id: "chatgpt-plan", name: "ChatGPT" };
 const MODEL = "gpt-6.1-sol";
@@ -1421,6 +1428,247 @@ describe("Refusals", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "blocked" } });
     expect(refreshes(fake)).toHaveLength(1);
     expect((await core.getChatGptPlan()).account.state).toBe("signed-in");
+  });
+});
+
+describe("A model's usage limit, used up", { timeout: 30_000 }, () => {
+  const SOL = "gpt-6.1-sol";
+  const ASTRA = "gpt-6-astra";
+  const LUNA = "gpt-6-luna";
+  const PLAN_MODELS = [
+    { slug: SOL, display_name: "GPT-6.1 Sol", visibility: "list" },
+    { slug: ASTRA, display_name: "GPT-6 Astra", visibility: "list" },
+    { slug: LUNA, display_name: "GPT-6 Luna", visibility: "list" },
+  ];
+  const START = Date.parse("2026-10-06T09:00:00.000Z");
+  const hours = (count: number) => count * 60 * 60_000;
+
+  /** The plan refuses `model` for its usage limit, saying when it resets (epoch milliseconds) or not. */
+  const usedUp = (fake: FakeOpenAI, model: string, resetsAt: number | null) => {
+    fake.replyFor[model] = {
+      kind: "error",
+      status: 429,
+      body: {
+        error: {
+          code: "subscription_sharing_usage_limit_exceeded",
+          message: "Limit reached.",
+          ...(resetsAt !== null && { resets_at: resetsAt / 1000 }),
+        },
+      },
+    };
+  };
+
+  async function onPlan() {
+    const engineHost = inProcessTranscriber();
+    const setup = await signedIn(
+      {
+        audioCapture: createFakeCapture(),
+        transcriber: engineHost.transcriber,
+        transcriptionModelSource: NO_TRANSCRIPTION_FILES,
+      },
+      PLAN_MODELS,
+    );
+    await setup.core.updateSettings({ device: { meetingNoticeAccepted: true } });
+    await setup.core.setOutputLocation(join(setup.dataDir, "Documents", "IncarnaMind"));
+    const meeting = await setup.core.createMeeting();
+    await setup.core.startMeeting({ meetingId: meeting.id });
+    return { ...setup, meetingId: meeting.id };
+  }
+
+  /** Asks during the live call and resolves once the Answer ended. */
+  async function settled(core: Core, result: Promise<ConversationAskResult>) {
+    const asked = await result;
+    if (!asked.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(asked)}`);
+    const { event } = await answerEnded(core, asked.answerId);
+    const { messages } = await core.getConversation(asked.conversation.id);
+    const answer = messages.find((message) => message.id === asked.answerId);
+    if (answer?.kind !== "answer") throw new Error("No Answer.");
+    return { event, answer: answer as ConversationAnswer, conversationId: asked.conversation.id };
+  }
+
+  const lastModel = (fake: FakeOpenAI) => answerResponses(fake).at(-1)?.body.model;
+
+  /** What the Problem line offers for an Answer `modelId` couldn't write: the next model, or the first reset. */
+  async function offered(core: Core, modelId: string) {
+    const { models, limits } = await core.getChatGptPlan();
+    return { next: nextPlanModel(models, limits, modelId)?.id ?? null, reset: firstReset(limits) };
+  }
+
+  test("the chosen model's limit offers the next model in the plan's order; one click answers with it until the reset", async () => {
+    const { core, fake, meetingId } = await onPlan();
+    const resetsAt = START + hours(2);
+    usedUp(fake, SOL, resetsAt);
+
+    const failed = await settled(
+      core,
+      core.askMeetingQuestion({ meetingId, text: "What is attention?" }),
+    );
+
+    expect(failed.event).toBe("failed");
+    expect(failed.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
+    expect((await core.getChatGptPlan()).limits).toEqual({
+      usedUp: [{ modelId: SOL, resetsAt: new Date(resetsAt).toISOString() }],
+      standIn: null,
+    });
+    expect(await offered(core, SOL)).toEqual({
+      next: ASTRA,
+      reset: new Date(resetsAt).toISOString(),
+    });
+
+    const status = await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
+    expect(status.limits.standIn).toEqual({
+      insteadOf: SOL,
+      modelId: ASTRA,
+      until: new Date(resetsAt).toISOString(),
+    });
+    const again = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "What is attention?",
+      }),
+    );
+    expect(again).toMatchObject({
+      event: "finished",
+      answer: { text: ANSWER },
+    });
+    expect(again.answer.model?.modelId).toBe(ASTRA);
+    expect(lastModel(fake)).toBe(ASTRA);
+
+    const followUp = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And transformers?",
+      }),
+    );
+    expect(followUp.answer.model?.modelId).toBe(ASTRA);
+  });
+
+  test("a model whose limit is already used up is passed over, and with none left the first reset is all there is", async () => {
+    const { core, fake, meetingId } = await onPlan();
+    usedUp(fake, SOL, START + hours(3));
+    await settled(core, core.askMeetingQuestion({ meetingId, text: "What is attention?" }));
+    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
+    usedUp(fake, ASTRA, START + hours(1));
+
+    const second = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And transformers?",
+      }),
+    );
+
+    expect(second.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: ASTRA } });
+    expect((await offered(core, ASTRA)).next).toBe(LUNA);
+    // Luna stands in for the model the User chose, until that one's reset.
+    const status = await core.answerWithPlanModel({ insteadOf: ASTRA, modelId: LUNA });
+    expect(status.limits.standIn).toEqual({
+      insteadOf: SOL,
+      modelId: LUNA,
+      until: new Date(START + hours(3)).toISOString(),
+    });
+
+    usedUp(fake, LUNA, START + hours(2));
+    const third = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And attention heads?",
+      }),
+    );
+    expect(third.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: LUNA } });
+    expect(await offered(core, LUNA)).toEqual({
+      next: null,
+      reset: new Date(START + hours(1)).toISOString(),
+    });
+  });
+
+  test("after the reset time the chosen model answers again, with nothing to click", async () => {
+    const { core, fake, clock, meetingId } = await onPlan();
+    usedUp(fake, SOL, START + hours(2));
+    await settled(core, core.askMeetingQuestion({ meetingId, text: "What is attention?" }));
+    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
+    fake.replyFor = {};
+
+    clock.advance(hours(2));
+    const after = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And transformers?",
+      }),
+    );
+
+    expect(after.answer.model?.modelId).toBe(SOL);
+    expect(lastModel(fake)).toBe(SOL);
+    expect((await core.getChatGptPlan()).limits).toEqual({ usedUp: [], standIn: null });
+  });
+
+  test("the User's own pick wins over the stand-in", async () => {
+    const { core, fake, meetingId } = await onPlan();
+    usedUp(fake, SOL, START + hours(2));
+    await settled(core, core.askMeetingQuestion({ meetingId, text: "What is attention?" }));
+    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
+
+    expect((await core.endPlanStandIn()).limits.standIn).toBeNull();
+    const picked = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And transformers?",
+      }),
+    );
+
+    // Sol is still used up: the Answer says so again, rather than switch by itself.
+    expect(picked.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
+    expect(lastModel(fake)).toBe(SOL);
+  });
+
+  test("nothing switches model without the click", async () => {
+    const { core, fake, meetingId } = await onPlan();
+    usedUp(fake, SOL, START + hours(2));
+    await settled(core, core.askMeetingQuestion({ meetingId, text: "What is attention?" }));
+
+    const again = await settled(
+      core,
+      core.askMeetingQuestion({
+        meetingId,
+        text: "And transformers?",
+      }),
+    );
+
+    expect(again.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
+    expect(fake.responses().map((request) => request.body.model)).toEqual([SOL, SOL]);
+  });
+
+  test("with no reset time, it lasts for now: the chosen model gets one small try an hour, and answers once it can", async () => {
+    const { core, fake, clock, meetingId } = await onPlan();
+    usedUp(fake, SOL, null);
+    await settled(core, core.askMeetingQuestion({ meetingId, text: "What is attention?" }));
+    expect((await core.getChatGptPlan()).limits.usedUp).toEqual([{ modelId: SOL, resetsAt: null }]);
+    await core.answerWithPlanModel({ insteadOf: SOL, modelId: LUNA });
+    const ask = (text: string) => settled(core, core.askMeetingQuestion({ meetingId, text }));
+
+    clock.advance(hours(1) - 60_000);
+    expect((await ask("Second?")).answer.model?.modelId).toBe(LUNA);
+    clock.advance(60_000);
+    const sent = answerResponses(fake).length;
+    expect((await ask("Third?")).answer.model?.modelId).toBe(LUNA);
+    // One small try of Sol first, refused, then the Question to Luna.
+    expect(
+      answerResponses(fake)
+        .slice(sent)
+        .map((request) => request.body.model),
+    ).toEqual([SOL, LUNA]);
+    expect((await core.getChatGptPlan()).limits.standIn).toMatchObject({ modelId: LUNA });
+
+    fake.replyFor = {};
+    clock.advance(hours(1));
+    const back = await ask("Fourth?");
+    expect(back.answer.model?.modelId).toBe(SOL);
+    expect((await core.getChatGptPlan()).limits).toEqual({ usedUp: [], standIn: null });
   });
 });
 

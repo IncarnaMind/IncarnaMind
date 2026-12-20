@@ -177,6 +177,26 @@ export function folderName(path: string): string {
 }
 
 /**
+ * The message key for unreadable subfolders inside a Linked folder: says "not allowed to read"
+ * only when every failure is a permission refusal (EACCES/EPERM); otherwise uses can't-read words.
+ */
+export function unreadableFoldersMessageKey(
+  folders: NonNullable<LinkedFolder["unreadableFolders"]>,
+): MessageKey {
+  const noAccess =
+    folders.codes.length > 0 &&
+    folders.codes.every((code) => code === "EACCES" || code === "EPERM");
+  if (noAccess) {
+    return folders.count === 1
+      ? "linkedFolders.unreadableFolders.one"
+      : "linkedFolders.unreadableFolders.other";
+  }
+  return folders.count === 1
+    ? "linkedFolders.unreadableFolders.cantRead.one"
+    : "linkedFolders.unreadableFolders.cantRead.other";
+}
+
+/**
  * What a Document's row says at its end about its file, and why its file
  * can't be opened or shown: nothing for a file that is where it was.
  */

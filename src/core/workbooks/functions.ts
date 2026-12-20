@@ -22,9 +22,12 @@ import {
 } from "./context";
 import { ERROR_CODES, LAST_COLUMN, LAST_ROW, parseFormula } from "./parse";
 import {
+  assertTextLength,
   at,
+  boundedText,
   type CellError,
   compare,
+  concatenateValues,
   DATE_LIKE,
   DIV0,
   equal,
@@ -39,8 +42,10 @@ import {
   REF,
   type Reference,
   Refusal,
+  repeatValue,
   type Scalar,
   sameNumber,
+  substituteValue,
   textNumber,
   toBoolean,
   toNumber,
@@ -1208,18 +1213,24 @@ function text(args: Arg[], context: Evaluation): Value {
     if (isError(code)) return code;
     if (isError(value)) return value;
     const read = typeof value === "string" ? textNumber(value) : toNumber(value ?? null);
-    if (read === null) return displayText(String(value), code).text;
+    if (read === null) {
+      const raw = String(value);
+      assertTextLength(code.length + (code.match(/@/g)?.length ?? 0) * raw.length);
+      return boundedText(displayText(raw, code).text);
+    }
     if (isError(read)) return read;
     const options = { date1904: context.date1904 };
     if (isDateFormat(code)) {
       assertCalendar(Math.floor(read), context.date1904);
-      return displayNumber(read, code, options).text;
+      return boundedText(displayNumber(read, code, options).text);
     }
     // A format of one section shows a negative number as a minus before the number's size, even
     // one it rounds to zero ("-0.00"), whatever "-" the format writes itself.
-    return read < 0 && !code.includes(";")
-      ? `-${displayNumber(-read, code, options).text}`
-      : displayNumber(read, code, options).text;
+    return boundedText(
+      read < 0 && !code.includes(";")
+        ? `-${displayNumber(-read, code, options).text}`
+        : displayNumber(read, code, options).text,
+    );
   }).call(args, context);
 }
 
@@ -1255,12 +1266,15 @@ function textOf(value: Scalar): string {
 
 function joinAll(args: Arg[], context: Evaluation, separator: string, skipEmpty: boolean): Value {
   const parts: string[] = [];
+  let length = 0;
   for (const arg of args) {
     if (arg.missing) continue;
     for (const value of flatten(arg.value(), context)) {
       if (isError(value)) return value;
       const part = textOf(value);
       if (skipEmpty && part === "") continue;
+      length += (parts.length > 0 ? separator.length : 0) + part.length;
+      assertTextLength(length);
       parts.push(part);
     }
   }
@@ -1647,7 +1661,7 @@ const FUNCTIONS: ReadonlyMap<string, WorkbookFunction> = new Map<string, Workboo
       yearFraction(start, end, Math.trunc(basis), date1904),
     ),
   ],
-  ["CONCATENATE", stringFunction(1, MANY, (values) => values.map(textOf).join(""))],
+  ["CONCATENATE", stringFunction(1, MANY, concatenateValues)],
   ["CONCAT", { min: 1, max: MANY, call: (args, context) => joinAll(args, context, "", false) }],
   [
     "TEXTJOIN",
@@ -1695,8 +1709,8 @@ const FUNCTIONS: ReadonlyMap<string, WorkbookFunction> = new Map<string, Workboo
     }),
   ],
   ["LEN", stringFunction(1, 1, ([value]) => textOf(value ?? null).length)],
-  ["UPPER", stringFunction(1, 1, ([value]) => textOf(value ?? null).toUpperCase())],
-  ["LOWER", stringFunction(1, 1, ([value]) => textOf(value ?? null).toLowerCase())],
+  ["UPPER", stringFunction(1, 1, ([value]) => boundedText(textOf(value ?? null).toUpperCase()))],
+  ["LOWER", stringFunction(1, 1, ([value]) => boundedText(textOf(value ?? null).toLowerCase()))],
   [
     "TRIM",
     stringFunction(1, 1, ([value]) =>
@@ -1706,34 +1720,8 @@ const FUNCTIONS: ReadonlyMap<string, WorkbookFunction> = new Map<string, Workboo
     ),
   ],
   ["EXACT", stringFunction(2, 2, ([a, b]) => textOf(a ?? null) === textOf(b ?? null))],
-  [
-    "REPT",
-    stringFunction(2, 2, ([value, times]) => {
-      const n = toNumber(times ?? null);
-      if (isError(n)) return n;
-      return n < 0 ? VALUE : textOf(value ?? null).repeat(Math.trunc(n));
-    }),
-  ],
-  [
-    "SUBSTITUTE",
-    stringFunction(3, 4, ([value, old, now, instance], given) => {
-      const whole = textOf(value ?? null);
-      const from = textOf(old ?? null);
-      const to = textOf(now ?? null);
-      if (from === "") return whole;
-      if (!given[3]) return whole.split(from).join(to);
-      const n = toNumber(instance ?? null);
-      if (isError(n)) return n;
-      let seen = 0;
-      let at = whole.indexOf(from);
-      while (at >= 0) {
-        if (++seen === Math.trunc(n))
-          return whole.slice(0, at) + to + whole.slice(at + from.length);
-        at = whole.indexOf(from, at + from.length);
-      }
-      return whole;
-    }),
-  ],
+  ["REPT", stringFunction(2, 2, repeatValue)],
+  ["SUBSTITUTE", stringFunction(3, 4, substituteValue)],
   [
     "FIND",
     stringFunction(2, 3, ([wanted, within, start], given) => {

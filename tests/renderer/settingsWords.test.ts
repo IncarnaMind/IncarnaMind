@@ -12,24 +12,27 @@ import { en } from "../../src/shared/i18n/en";
 
 const COMPONENTS = join(__dirname, "../../src/renderer/src/components");
 
-/** What makes up the Settings pages: each page's files, and the folders of the Agents, AI and Connectors pages. */
+/** What makes up the Settings pages: each page's files, and the folders of the Agents, AI and Providers pages. */
 const FILES = [
   "SettingsDialog.tsx",
   "AiUseSettings.tsx",
-  "ApprovalsSettings.tsx",
   "AuthorNameSettings.tsx",
   "EvidenceSettings.tsx",
   "MeetingsSettings.tsx",
+  "MeetingTemplateEditor.tsx",
+  "MeetingTemplateRow.tsx",
+  "MeetingTemplatesSettings.tsx",
+  "MeetingTemplateTransfer.tsx",
   "MotionSettings.tsx",
   "NotificationSettings.tsx",
   "OutputLocationSettings.tsx",
+  "PrivacySandboxNotices.tsx",
   "PrivacySettings.tsx",
   "SavedWebPagesSettings.tsx",
-  "SkillsSettings.tsx",
   "SpendingCapSettings.tsx",
   "SuggestionSettings.tsx",
 ];
-const FOLDERS = ["agents", "ai", "connectors", "providers", "settings"];
+const FOLDERS = ["agents", "ai", "providers", "settings"];
 /** First-run screens in those folders: not Settings. */
 const NOT_SETTINGS = new Set(["GetOllama.tsx", "OllamaCard.tsx"]);
 
@@ -109,10 +112,6 @@ const CONSENT_FACTS = [
   // What the leave to write allows: a check of its notes goes to the User's AI model (#3317), and
   // IncarnaMind copies the files it names for a Canvas (#3406).
   "agents.propose.hint",
-  "connectors.directory.where.body",
-  "connectors.form.sends",
-  "connectors.import.sends",
-  "connectors.import.placeholder",
   "embeddingProviders.confirm.cloud",
   "privacy.flows.intro",
   // What a Meeting's summary and transcriber send (ADR-0022).
@@ -121,7 +120,6 @@ const CONSENT_FACTS = [
   "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
-  "privacy.skills.body",
   "privacy.usageData.tester",
   "providers.secrets.plainText.accept",
   "providers.secrets.plainText.body",

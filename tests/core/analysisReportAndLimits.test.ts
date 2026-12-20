@@ -173,39 +173,52 @@ describe("analysis reports and limits", () => {
   );
 
   test("marks and reports charts, pictures and plots left out for missing font glyphs", async () => {
-    const runtime = createFakeAnalysisRuntime({
-      answer: () => ({
-        output: {
-          results: [{ kind: "figure", name: "rev", label: "Revenue", unit: "USD", value: 200 }],
-          charts: [
-            {
-              kind: "bar",
-              title: "Quarterly revenue",
-              x: "Quarter",
-              y: ["Revenue"],
-              table: {
-                columns: ["Quarter", "Revenue"],
-                rows: [
-                  ["Q1", 120],
-                  ["Q2", 80],
-                ],
-                rowCount: 2,
-                columnCount: 2,
+    const runtime: AnalysisRuntime = {
+      languages: [FAKE_PYTHON],
+      async run() {
+        return {
+          end: { kind: "done" },
+          ms: 5,
+          output: {
+            ...noAnalysisOutput(),
+            results: [{ kind: "figure", name: "rev", label: "Revenue", unit: "USD", value: 200 }],
+            charts: [
+              {
+                kind: "bar",
+                title: "Quarterly revenue",
+                x: "Quarter",
+                y: ["Revenue"],
+                table: {
+                  columns: ["Quarter", "Revenue"],
+                  rows: [
+                    ["Q1", 120],
+                    ["Q2", 80],
+                  ],
+                  rowCount: 2,
+                  columnCount: 2,
+                },
               },
-            },
-          ],
-          pictures: [
-            {
-              title: "Trend line",
-              png: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
-              width: 100,
-              height: 80,
-            },
-          ],
-          withoutGlyphs: ["日本語チャート"],
-        },
-      }),
-    });
+            ],
+            pictures: [
+              {
+                title: "Trend line",
+                png: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+                width: 100,
+                height: 80,
+              },
+            ],
+            withoutGlyphs: ["日本語チャート", "图表二", "图表三", "图表四", "图表五", "图表六"],
+          },
+          outFiles: {
+            files: [
+              { name: "summary.txt", bytes: 12, sha256: "a".repeat(64), text: "Total: 200\n" },
+            ],
+            left: 2,
+          },
+        };
+      },
+      close() {},
+    };
     const { agent, docs } = await startAgentWithFiles(
       [{ name: "Sales.csv", contents: "Quarter,Revenue\nQ1,120\nQ2,80\n" }],
       runtime,
@@ -219,7 +232,8 @@ describe("analysis reports and limits", () => {
     expect(report).toContain("Revenue: 200 USD");
     expect(report).toContain("[=chart 1] Quarterly revenue (bar of Revenue by Quarter)");
     expect(report).toContain("[=picture 1] Trend line (a picture matplotlib drew)");
-    expect(report).toContain('Left out: a picture ("日本語チャート")');
+    expect(report).toContain("Left out: 6 pictures");
+    expect(report).toContain("1 more");
   });
 
   test("reports out-of-memory, stopped, starting and busy outcomes", async () => {
@@ -228,6 +242,7 @@ describe("analysis reports and limits", () => {
       endedBefore({ kind: "stopped" }),
       endedBefore({ kind: "unavailable", reason: "starting", detail: "starting" }),
       endedBefore({ kind: "unavailable", reason: "busy", detail: "busy" }),
+      endedBefore({ kind: "error", message: "ZeroDivisionError", line: null }),
     ];
     let index = 0;
     const runtime: AnalysisRuntime = {
@@ -253,6 +268,9 @@ describe("analysis reports and limits", () => {
       "Python is still starting on this computer",
     );
     expect((await callOnce()).structured?.report).toContain("Python was busy with other analyses");
+    expect((await callOnce()).structured?.report).toContain(
+      "It stopped with an error:\nZeroDivisionError",
+    );
   });
 
   test("refuses reading the same sheet or document table twice in one run", async () => {
@@ -327,7 +345,15 @@ describe("analysis reports and limits", () => {
               tool: ANALYSIS_TOOLS.run,
               input: {
                 title: "Bad passage",
-                inputs: [{ name: "bad", passage: "p999" }],
+                inputs: [{ name: "bad", passage: "" }],
+                code: "pass",
+              },
+            },
+            {
+              tool: ANALYSIS_TOOLS.run,
+              input: {
+                title: "Number input in check",
+                inputs: [{ name: "num", citation: 1 }],
                 code: "pass",
               },
             },
@@ -373,7 +399,10 @@ describe("analysis reports and limits", () => {
     ]);
     await core.checkClaim({ claim: "Q1 revenue was 120." });
 
-    expect(reports.some((text) => text.includes("p999 isn't a Passage you were given"))).toBe(true);
+    expect(reports.some((text) => text.includes("passage isn't a Passage you were given"))).toBe(
+      true,
+    );
+    expect(reports.some((text) => text.includes("a check's Analysis reads rows only"))).toBe(true);
     expect(
       reports.some((text) =>
         text.includes(
@@ -381,5 +410,32 @@ describe("analysis reports and limits", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  test("notes a single footnote mark on a Document table cell", async () => {
+    const at = [72, 220] as const;
+    const row = (cells: readonly string[], y: number) =>
+      cells.map((text, index) => ({ text, x: at[index] ?? 72, y }));
+    const pdf = buildPdf([
+      {
+        lines: ["Prices"],
+        placed: [
+          ...row(["Item", "Price"], 680),
+          ...row(["Bolt", "12*"], 660),
+          ...row(["Nut", "8"], 640),
+        ],
+      },
+    ]);
+    const runtime = createFakeAnalysisRuntime({ answer: () => ({ output: { results: [] } }) });
+    const { agent, docs } = await startAgentWithFiles(
+      [{ name: "Prices.pdf", contents: pdf }],
+      runtime,
+    );
+    const res = await agent.call("run_analysis", {
+      title: "Prices",
+      inputs: [{ name: "prices", documentId: docs[0]?.id }],
+      code: "pass",
+    });
+    expect(res.structured?.report).toContain("1 cell has a footnote mark after its number");
   });
 });

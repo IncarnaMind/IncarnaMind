@@ -163,6 +163,18 @@ import type { Anchor, UnitKind, UnitLabel } from "../shared/units";
 import type { ErrorWording } from "./errors";
 import type { Language, LanguagePreference } from "./language";
 
+/** A Document a Note cites, and the first top-level Block of the Note that cites it (#345). */
+export interface CitedDocument {
+  documentId: string;
+  blockId: string;
+}
+
+/** The Documents one Note cites (#345); none once it cites nothing. */
+export interface NoteCitations {
+  mindId: string;
+  cited: CitedDocument[];
+}
+
 export interface Mind {
   /** A random UUID generated on this device. */
   id: string;
@@ -6163,8 +6175,8 @@ export interface LinkedFolder {
   status: LinkedFolderStatus;
   /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
   noAccess?: LinkedFolderNoAccess;
-  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
-  unreadableFolders?: { first: string; count: number };
+  /** Folders inside it that couldn't be listed: the first's path in it, how many, and their error codes. */
+  unreadableFolders?: { first: string; count: number; codes: string[] };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */
@@ -12576,8 +12588,6 @@ export const ALL_SHARED_ID = "all";
  * per agent, on this device only: the agent runs on this computer.
  */
 export interface AgentPairing {
-  /** An earlier connection allowed only aggregate Tag results. */
-  tagNamesNotShared?: true;
   id: string;
   /** What the User calls it, e.g. "Claude Code". Unique among pairings, ignoring case. */
   name: string;
@@ -12625,7 +12635,6 @@ export interface ConnectAgentInput {
 }
 
 export interface UpdateAgentInput {
-  shareTagNames?: true;
   name?: string;
   folderIds?: string[];
   propose?: boolean;
@@ -14294,6 +14303,11 @@ export interface CoreApi extends VersionsApi {
   wordFonts(mindId: string): Promise<string[]>;
   /** Minds that are not deleted, most recently updated first. Editing a Mind's content updates it. */
   listMinds(): Promise<Mind[]>;
+  /**
+   * The Notes that cite a Document, each with the Documents it cites (#345), Notes in Recently
+   * deleted too: those read since the core started; `"citations.changed"` brings the rest.
+   */
+  listCitedIn(): Promise<NoteCitations[]>;
   /** Changes a Mind's title (trimmed; empty means "Untitled") and returns the Mind. */
   renameMind(mindId: string, title: string): Promise<Mind>;
   /**
@@ -15768,12 +15782,12 @@ export interface CoreApi extends VersionsApi {
    * The names of the built-in Skills the User removed, which
    * `restoreBuiltInSkills` would install again. Empty when they are all there.
    */
-  listRemovedBuiltInSkills(): Promise<string[]>;
+  listRemovedBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<string[]>;
   /**
    * Installs again, turned on, the built-in Skills the User removed (those
    * `listRemovedBuiltInSkills` names), with this version's files. Returns them.
    */
-  restoreBuiltInSkills(): Promise<Skill[]>;
+  restoreBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<Skill[]>;
 
   /**
    * What `exportMind` will write with these options: the file name, and how
@@ -16636,6 +16650,8 @@ export interface CoreEvents {
   "versions.changed": { target: VersionTarget };
   /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
   "mind.reframed": { mindId: string };
+  /** What these Notes cite changed, or they were read for the first time (#345). */
+  "citations.changed": { notes: NoteCitations[] };
   /**
    * A Document was added or restored, or its processing status (or embedding
    * progress) changed, or its creation date, title or reference record was read
@@ -16911,6 +16927,7 @@ const methods: Record<CoreApiMethod, true> = {
   showSkippedFile: true,
   wordFonts: true,
   listMinds: true,
+  listCitedIn: true,
   renameMind: true,
   deleteMind: true,
   openMind: true,

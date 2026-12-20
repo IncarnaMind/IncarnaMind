@@ -3725,7 +3725,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
     };
     const turnProblemOf = (failure: OwnAiFailure): NoteTurnProblem =>
-      lostConnection(failure, options.runner)
+      !signal.aborted && lostConnection(failure, options.runner)
         ? "offline"
         : failure === "lost-conversation"
           ? "failed"

@@ -1348,7 +1348,7 @@ export async function acceptPlainTextKeys(window: Page, form?: Locator): Promise
 }
 
 /** The pages in Settings' list. */
-export type SettingsPage = "general" | "ai" | "meetings" | "connectors" | "skills" | "privacy";
+export type SettingsPage = "general" | "ai" | "meetings" | "privacy";
 
 /** Opens Settings from the sidebar, then one of the pages in its list. Returns the dialog. */
 export async function openSettings(window: Page, page: SettingsPage): Promise<Locator> {
