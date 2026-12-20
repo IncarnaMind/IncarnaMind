@@ -71,6 +71,7 @@ interface DraftPluginState {
   pendingLandings: ReadonlyMap<string, PendingLanding>;
   decorations: DecorationSet;
   hidden: readonly HiddenRange[];
+  hasWidget: boolean;
 }
 
 type DraftMeta =
@@ -134,10 +135,15 @@ function wordLookKeyFor(
 function buildDraftView(
   doc: ProseMirrorNode,
   entries: ReadonlyMap<string, WidgetEntry>,
-): { decorations: DecorationSet; hidden: readonly HiddenRange[] } {
-  if (entries.size === 0) return { decorations: DecorationSet.empty, hidden: [] };
+): { decorations: DecorationSet; hidden: readonly HiddenRange[]; hasWidget: boolean } {
+  if (entries.size === 0) return { decorations: DecorationSet.empty, hidden: [], hasWidget: false };
   const decos: Decoration[] = [];
   const hidden: HiddenRange[] = [];
+  let hasWidget = false;
+  const pushWidget = (at: number, side: -1 | 1, dom: IncrementalDraftDom, key: string) => {
+    hasWidget = true;
+    decos.push(Decoration.widget(at, () => dom.root, { side, key, ignoreSelection: true }));
+  };
   const sorted = [...entries.values()].sort((a, b) =>
     a.draftId === b.draftId ? a.partIndex - b.partIndex : a.draftId.localeCompare(b.draftId),
   );
@@ -159,14 +165,7 @@ function buildDraftView(
           }),
         );
         if (!remove && dom) {
-          const at = topBlockEnd(doc, found.pos, found.node.nodeSize);
-          decos.push(
-            Decoration.widget(at, () => dom.root, {
-              side: 1,
-              key,
-              ignoreSelection: true,
-            }),
-          );
+          pushWidget(topBlockEnd(doc, found.pos, found.node.nodeSize), 1, dom, key);
         }
         continue;
       }
@@ -193,54 +192,29 @@ function buildDraftView(
           "data-testid": "streamed-draft-replaced",
         }),
       );
-      const at = topBlockEnd(doc, found.pos, found.node.nodeSize);
-      decos.push(
-        Decoration.widget(at, () => dom.root, {
-          side: 1,
-          key,
-          ignoreSelection: true,
-        }),
-      );
+      pushWidget(topBlockEnd(doc, found.pos, found.node.nodeSize), 1, dom, key);
       continue;
     }
 
     if (remove || !dom) continue;
 
     if (anchor.kind === "top") {
-      decos.push(
-        Decoration.widget(topPos, () => dom.root, {
-          side: -1,
-          key,
-          ignoreSelection: true,
-        }),
-      );
+      pushWidget(topPos, -1, dom, key);
       continue;
     }
 
     if (anchor.kind === "after") {
       const found = blockAt(doc, anchor.blockId);
       const at = found ? topBlockEnd(doc, found.pos, found.node.nodeSize) : doc.content.size;
-      decos.push(
-        Decoration.widget(at, () => dom.root, {
-          side: 1,
-          key,
-          ignoreSelection: true,
-        }),
-      );
+      pushWidget(at, 1, dom, key);
       continue;
     }
 
     // end
-    decos.push(
-      Decoration.widget(doc.content.size, () => dom.root, {
-        side: 1,
-        key,
-        ignoreSelection: true,
-      }),
-    );
+    pushWidget(doc.content.size, 1, dom, key);
   }
   hidden.sort((a, b) => a.from - b.from);
-  return { decorations: DecorationSet.create(doc, decos), hidden };
+  return { decorations: DecorationSet.create(doc, decos), hidden, hasWidget };
 }
 
 function mapHiddenRanges(hidden: readonly HiddenRange[], tr: Transaction): readonly HiddenRange[] {
@@ -497,6 +471,7 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
             pendingLandings: new Map(),
             decorations: DecorationSet.empty,
             hidden: [],
+            hasWidget: false,
           }),
           apply: (tr, prev, _oldState, newState) => {
             const meta = tr.getMeta(streamedDraftKey) as DraftMeta | undefined;
@@ -796,8 +771,25 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
               pendingLandings.set(draftId, { draftId, requestId, timer });
             }
           }
+          const syncDraftAttr = (active: boolean) => {
+            const dom = editorView.dom;
+            const frame = dom.closest<HTMLElement>(".mind-editor-frame");
+            if (active) {
+              if (dom.dataset.streamedDraft !== "true") dom.dataset.streamedDraft = "true";
+              if (frame && frame.dataset.streamedDraft !== "true") {
+                frame.dataset.streamedDraft = "true";
+              }
+            } else {
+              if (dom.dataset.streamedDraft !== undefined) delete dom.dataset.streamedDraft;
+              if (frame && frame.dataset.streamedDraft !== undefined) {
+                delete frame.dataset.streamedDraft;
+              }
+            }
+          };
+
           if (hydrated) {
             syncPlugin();
+            syncDraftAttr(streamedDraftKey.getState(editorView.state)?.hasWidget ?? false);
             if (lastElement) reportDraftGrowth(mindId, lastElement);
           }
 
@@ -876,6 +868,7 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
             update: (view) => {
               // Keep our closure maps synced if `state.apply` atomically dropped a landed draft.
               const pluginState = streamedDraftKey.getState(view.state);
+              syncDraftAttr(pluginState?.hasWidget ?? false);
               if (!pluginState) return;
               const liveDraftIds = new Set(draftsForMind(mindId).map((d) => d.draftId));
               for (const [key, entry] of [...entries]) {
@@ -893,6 +886,7 @@ export const StreamedDraft = Extension.create<StreamedDraftOptions>({
             },
             destroy: () => {
               unsubscribe();
+              syncDraftAttr(false);
               for (const pending of pendingLandings.values()) {
                 if (pending.timer) clearTimeout(pending.timer);
               }

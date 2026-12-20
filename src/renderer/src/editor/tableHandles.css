@@ -137,19 +137,34 @@
   z-index: 2;
   background: var(--color-accent);
   opacity: 0.55;
-  pointer-events: none;
+  pointer-events: auto;
 
+  &::before {
+    content: "";
+    position: absolute;
+  }
   &[data-dragging="true"] {
     opacity: 1;
+    pointer-events: none;
   }
 }
 .table-resize-guide--col {
   width: 2px;
   translate: -1px 0;
+  cursor: col-resize;
+
+  &::before {
+    inset: 0 -4px;
+  }
 }
 .table-resize-guide--row {
   height: 2px;
   translate: 0 -1px;
+  cursor: row-resize;
+
+  &::before {
+    inset: -4px 0;
+  }
 }
 
 .table-resize-badge {
@@ -169,12 +184,8 @@
   pointer-events: none;
 }
 
-.ProseMirror[data-table-resize-cursor="col"] {
-  cursor: col-resize;
-}
-.ProseMirror[data-table-resize-cursor="row"] {
-  cursor: row-resize;
-}
+/* Hover resize cursors live on .table-resize-guide rather than .ProseMirror so toggling
+ * data-table-resize-cursor does not recalculate inherited cursor across every table cell (#1741). */
 body[data-table-resizing]::after {
   content: "";
   position: fixed;

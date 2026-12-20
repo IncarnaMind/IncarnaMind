@@ -17,15 +17,35 @@ export function TableResizeGuideLayer({
     };
   }, [editor]);
   if (!guide) return null;
-  return <ResizeGuideOverlay guide={guide} containerRef={containerRef} />;
+  return (
+    <ResizeGuideOverlay
+      guide={guide}
+      containerRef={containerRef}
+      onPointerDown={(event) => {
+        if (!guide.dragging) editor.storage.tableResize.startHoverDrag?.(event);
+      }}
+      onDoubleClick={(event) => {
+        if (!guide.dragging) editor.storage.tableResize.autoFitHover?.(event);
+      }}
+      onPointerLeave={() => {
+        if (!guide.dragging) editor.storage.tableResize.leaveHover?.();
+      }}
+    />
+  );
 }
 
 export function ResizeGuideOverlay({
   guide,
   containerRef,
+  onPointerDown,
+  onDoubleClick,
+  onPointerLeave,
 }: {
   guide: TableResizeGuide;
   containerRef: RefObject<HTMLDivElement | null>;
+  onPointerDown?: (event: PointerEvent) => void;
+  onDoubleClick?: (event: MouseEvent) => void;
+  onPointerLeave?: () => void;
 }) {
   const frame = containerRef.current?.parentElement;
   if (!frame) return null;
@@ -35,10 +55,14 @@ export function ResizeGuideOverlay({
   const top = guide.y - origin.top;
   return (
     <>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: pointer-only edge resize guide; keyboard resize lives in the Table Size menu (#4045). */}
       <div
         data-testid="table-resize-guide"
         data-dragging={guide.dragging ? "true" : undefined}
         className={`table-resize-guide table-resize-guide--${isHorizontal ? "row" : "col"}`}
+        onPointerDown={onPointerDown ? (e) => onPointerDown(e.nativeEvent) : undefined}
+        onDoubleClick={onDoubleClick ? (e) => onDoubleClick(e.nativeEvent) : undefined}
+        onPointerLeave={onPointerLeave}
         style={
           isHorizontal
             ? { left: `${left}px`, top: `${top}px`, width: `${guide.length}px` }

@@ -91,8 +91,11 @@ function attachDrag({ mode, tableEl, event, cb, axis, paint, commit, revert }: D
     cb.setDragging(false);
     delete tableEl.dataset.tableDragging;
     delete document.body.dataset.tableResizing;
-    cb.setCursor("");
-    cb.emitGuide(null);
+    // Keep the hover guide across a sub-threshold click so click 2 of a double-click stays on it.
+    if (dragStarted || !shouldCommit || mode === "corner") {
+      cb.setCursor("");
+      cb.emitGuide(null);
+    }
     if (shouldCommit && commit()) return;
     if (!dragStarted) return;
     revert();
