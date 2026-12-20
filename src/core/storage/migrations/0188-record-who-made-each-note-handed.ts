@@ -1,11 +1,9 @@
-import type { Migration } from "./migrations";
+import type { Migration } from "./types";
 
-/** Migrations added for unified item version provenance (#4171). */
-export const versionMigrations: readonly Migration[] = [
-  {
-    version: 188,
-    description: "Record who made each Note, handed-file and deck version (#4171)",
-    sql: `
+export const migration: Migration = {
+  version: 188,
+  description: "Record who made each Note, handed-file and deck version (#4171)",
+  sql: `
       ALTER TABLE mind_checkpoints ADD COLUMN actor_kind TEXT;
       ALTER TABLE mind_checkpoints ADD COLUMN agent TEXT;
       ALTER TABLE mind_checkpoints ADD COLUMN pairing_id TEXT;
@@ -33,5 +31,4 @@ export const versionMigrations: readonly Migration[] = [
         ON deck_version_actors (document_id, created_at DESC)
         WHERE deleted_at IS NULL;
     `,
-  },
-];
+};
