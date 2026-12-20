@@ -1,6 +1,6 @@
-import type { ComparisonHandle } from "./comparisonColumnState";
+import type { ComparisonTableHandle } from "./comparisonTableState";
 
-export interface ComparisonCellTarget extends ComparisonHandle {
+export interface ComparisonCellTarget extends ComparisonTableHandle {
   documentId: string;
   questionId: string;
 }

@@ -4,9 +4,9 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import {
   documentsInAll,
+  expectDocumentAdded,
   expectDocumentCount,
   expectDocumentStatus,
-  expectDocumentTagging,
   expectNoteCount,
   openAll,
 } from "./all";
@@ -122,8 +122,9 @@ test("a first run's example, opened from its row, is the credit paper with no mo
     "Draft: credit committee paper",
   );
   // One line above the foot says it is an example, with its one wrong figure (#3791).
-  await expect(window.getByTestId("example-line")).toContainText(
-    "An example with one figure that doesn’t match its source.",
+  await expect(window.getByTestId("example-line")).toContainText("An example.");
+  await expect(window.getByTestId("example-show-mismatch")).toHaveText(
+    "Show the figure that doesn’t match",
   );
   await expectReadyDocuments(window, 2);
   // No model needed: no setup over it, and no "set up a chat model" notice in it.
@@ -248,14 +249,12 @@ test("with no model and no AI connected, the footer never asks for a model to ta
   await leaveFirstOpen(window);
   const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
 
-  // Background tagging is off while Tags are frozen (#4169): no model is asked for.
-  await expectDocumentTagging(window, "Northwind Retail", "off", {
-    timeout: 30_000,
-  });
+  // No Document is tagged by itself (#4169): no model is asked for.
+  await expectDocumentAdded(window, "Northwind Retail", { timeout: 30_000 });
   await expect(notice).toHaveCount(0);
 
   await window.getByTestId("add-documents-input").setInputFiles([own]);
-  await expectDocumentTagging(window, "Harbour notes", "off");
+  await expectDocumentAdded(window, "Harbour notes");
   await expect(notice).toHaveCount(0);
 
   // A Tag of the User's own: the notice comes.

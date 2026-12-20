@@ -17,7 +17,7 @@ import {
   type WorkbookRowCell,
   workbookCellSpans,
 } from "../../../shared/workbookTable";
-import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
+import { BLOCK_ID_ATTRIBUTE } from "../../api";
 
 export { isTyped } from "./workbookHeaderRow";
 
@@ -36,12 +36,6 @@ import type { Scalar } from "../../workbooks/values";
 import { workedText } from "../../workbooks/worked";
 import type { NodeJSON } from "../blocks";
 import { findHeaderRowIndex, isTyped } from "./workbookHeaderRow";
-
-/** The most typed-in numbers (plus text rows) one workbook check takes: a bigger range is chosen smaller. */
-export const MOST_TYPED_NUMBERS = 1_000;
-
-/** The most checkable cell items one workbook check takes across all chosen sheets (#3920). */
-export const MOST_WORKBOOK_ITEMS = 4_000;
 
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
@@ -126,19 +120,6 @@ export function workbookOf(
 ): WorkbookModel | null {
   const model = workbookModel(documentId, contentHash, units);
   return model && model.sheets.length > 0 ? model : null;
-}
-
-export function sheetChoices(model: WorkbookModel): WorkbookSheetChoice[] {
-  return model.sheets.map((sheet) => {
-    const counts = sheetCounts(sheet, null);
-    return {
-      name: sheet.name,
-      rows: sheet.rows.length,
-      typed: counts.typed,
-      formulas: counts.formulas,
-      ...(counts.textRows > 0 && { textRows: counts.textRows }),
-    };
-  });
 }
 
 /** "B2:M40" as a range, or null when it isn't one. */

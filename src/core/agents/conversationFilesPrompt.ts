@@ -7,7 +7,11 @@ import {
   rewriteInlineQuoteTags,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
-import type { AgentNoteSearchScope, OwnAiLiveMeeting } from "./noteRequestPrompt";
+import {
+  type AgentNoteSearchScope,
+  noteLanguage,
+  type OwnAiLiveMeeting,
+} from "./noteRequestPrompt";
 import {
   CHECK_DATA_TAG,
   CHECK_IN_CONVERSATION,
@@ -17,14 +21,13 @@ import {
 } from "./preloadedRequest";
 import { writeNotesLines } from "./writeNotesLines";
 
-/** The six reading Tools withheld in a Note's conversation when Documents arrive as files (#4392). */
+/** The five reading Tools withheld in a Note's conversation when Documents arrive as files (#4392). */
 export const CONVERSATION_FILES_OMITTED_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "search",
   "read_passages",
   "cite",
   "check_citations",
   "list_minds",
-  "ask",
 ]);
 
 /** One plain refusal line pointing to the mirrored Library files when a withheld Tool is called (#4392). */
@@ -250,6 +253,7 @@ export function conversationFilesPromptOf(
         : CHECK_IN_CONVERSATION;
   return [
     `${where}, the User's request: ${request}`,
+    noteLanguage(request),
     unavailable
       ? "IncarnaMind could not lay out the User's Documents and other Notes into this conversation's folder for this request; tell the User so instead of guessing from memory."
       : `Reachable Documents and other Notes are in \`${dir}/\` (listed in \`${indexRel}\`).`,

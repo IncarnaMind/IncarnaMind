@@ -641,6 +641,14 @@ async function act(mode, prompt) {
       codexErrorInfo: "usageLimitExceeded",
     });
     return false;
+  } else if (mode === "conv-no-connection" || mode === "conv-server-error") {
+    ended("failed", {
+      message: "stream disconnected before completion: error sending request",
+      codexErrorInfo: {
+        httpConnectionFailed: { httpStatusCode: mode === "conv-no-connection" ? null : 502 },
+      },
+    });
+    return false;
   } else if (mode === "conv-too-long") {
     ended("failed", {
       message:

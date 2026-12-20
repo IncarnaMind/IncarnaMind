@@ -296,28 +296,6 @@ async function within(
   }
 }
 
-/** A claim's check with the time limit, recorded, its result as it came: no pause, no stop. */
-export async function checkOnce(
-  check: ClaimCheck,
-  request: ClaimCheckRequest,
-  run: CheckRun,
-): Promise<ClaimCheckResult> {
-  let read = false;
-  let result: ClaimCheckResult | null = null;
-  try {
-    result = await within(check, request, run, () => {
-      read = true;
-    });
-    return result;
-  } catch (error) {
-    if (!(error instanceof TimedOut)) throw error;
-    result = resultOf(timedOut(run));
-    return result;
-  } finally {
-    if (read) recordCheck(run.record, run.model, result);
-  }
-}
-
 /** A Not checked result for the failure, or the check's own. */
 export function resultOf(outcome: CheckOutcome): ClaimCheckResult {
   if ("result" in outcome) return outcome.result;

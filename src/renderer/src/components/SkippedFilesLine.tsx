@@ -5,56 +5,7 @@ import { showFileLabelKey } from "../fileInfo";
 import { useT } from "../i18n";
 import { type SkippedFileInfo, useAppStore } from "../store";
 import { actionParts, MetaLine } from "./MetaLine";
-import { LineAction, ProblemLine } from "./ProblemLine";
-
-/**
- * What the files an add skipped need: each with its plain next step (#762) —
- * save an old Office file as .docx in Word, export a Pages document as PDF —
- * and Show in Finder. A file whose kind LibreOffice converts offers Convert
- * with LibreOffice where this computer has one: the copy is added, and the
- * original is never changed. Nothing when no add skipped a file.
- */
-export function SkippedFilesLine({
-  files,
-  testId = "skipped-files",
-  className = "",
-}: {
-  files: readonly SkippedFileInfo[];
-  testId?: string;
-  className?: string;
-}) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const converter = useOfficeConverter(
-    files.some(
-      (file) => file.path !== null && skippedStep(file.name, file.reason).convert !== null,
-    ),
-  );
-  if (files.length === 0) return null;
-  // One file: its next step and what to do about it show without a click.
-  if (files.length === 1 && files[0]) {
-    return (
-      <div data-testid={testId} className={className}>
-        <SkippedFilesList files={files} converter={converter} />
-      </div>
-    );
-  }
-  return (
-    <div data-testid={testId} className={className}>
-      <ProblemLine
-        role="status"
-        action={{
-          label: open ? t("unread.hide") : t("unread.show"),
-          testId: `${testId}-show`,
-          onClick: () => setOpen((now) => !now),
-        }}
-      >
-        {t("skipped.count.other", { count: files.length })}
-      </ProblemLine>
-      {open && <SkippedFilesList files={files} converter={converter} />}
-    </div>
-  );
-}
+import { LineAction } from "./ProblemLine";
 
 /**
  * The same, as a footer status's details: Show in the line, the files and

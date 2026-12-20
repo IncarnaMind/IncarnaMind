@@ -510,5 +510,3 @@ export function createPlainCalculator(options: CalculationSessionOptions) {
     },
   };
 }
-
-export type PlainCalculator = ReturnType<typeof createPlainCalculator>;

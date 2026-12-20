@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type {
   ChatProvider,
+  CheckDecisionStatus,
   EmbeddingProvider,
   RerankSettings,
   TranscriptionServiceStatus,
@@ -19,12 +20,11 @@ const name = (entry: ServiceEntry) =>
   entry.kind === "plan" ? entry.plan : (entryName(entry, "en") ?? "");
 
 describe("Add an account or key: the directory (#2835)", () => {
-  test("its groups, in order: plans, popular keys, meetings only, Organize only, more, this computer last (#3296)", () => {
+  test("its groups, in order: plans, popular keys, meetings only, more, this computer last (#3296)", () => {
     expect(serviceDirectory("en", { name }).map((each) => each.group)).toEqual([
       "plans",
       "popular",
       "meetings",
-      "organize",
       "more",
       "local",
     ]);
@@ -42,8 +42,6 @@ describe("Add an account or key: the directory (#2835)", () => {
       expect.arrayContaining(["transcription:soniox", "transcription:deepgram"]),
     );
     expect(keys("meetings")).not.toContain("transcription:openai");
-    expect(keys("organize")).toEqual(expect.arrayContaining(["decision:perplexity", "jev"]));
-    expect(keys("organize")).not.toContain("decision:openrouter");
     expect(keys("more")).toEqual(expect.arrayContaining(["provider:cohere", "rerank:voyage"]));
     expect(keys("more")).not.toContain("rerank:cohere");
   });
@@ -65,11 +63,10 @@ describe("Add an account or key: the directory (#2835)", () => {
       const found = entry(key);
       return found ? jobsOf(found) : [];
     };
-    expect(jobs("provider:openai")).toEqual(["answers", "transcription", "search", "organize"]);
+    expect(jobs("provider:openai")).toEqual(["answers", "transcription", "search"]);
     expect(jobs("provider:anthropic")).toEqual(["answers"]);
-    expect(jobs("provider:ollama")).toEqual(["answers", "search", "organize"]);
+    expect(jobs("provider:ollama")).toEqual(["answers", "search"]);
     expect(jobs("transcription:soniox")).toEqual(["transcription"]);
-    expect(jobs("jev")).toEqual(["organize", "hints"]);
     expect(jobs("provider:cohere")).toEqual(["answers", "search"]);
     expect(jobs("rerank:voyage")).toEqual(["search"]);
   });
@@ -153,6 +150,17 @@ const rerankOf = (kind: RerankSettings["kind"]): RerankSettings => ({
   runsOn: null,
 });
 
+const checksWith = (
+  host: CheckDecisionStatus["model"]["host"],
+  reads: CheckDecisionStatus["reads"],
+): CheckDecisionStatus => ({
+  model: { host, modelId: "decider-v1.2", name: "Decider" },
+  hostName: { en: host, zh: host },
+  maker: null,
+  reads,
+  blocked: reads === null ? "no-key" : null,
+});
+
 describe("Accounts and keys: what each row is used for (#2835)", () => {
   const openai = provider("p-openai", "openai");
   const plan = provider("p-plan", "chatgpt");
@@ -162,7 +170,7 @@ describe("Accounts and keys: what each row is used for (#2835)", () => {
     providers,
     chatModel: null,
     roles: null,
-    sorting: null,
+    checkDecision: null,
     transcriptionRoute: null,
     services: [],
     embedding: null,
@@ -198,25 +206,32 @@ describe("Accounts and keys: what each row is used for (#2835)", () => {
       services: [service("soniox", "own", null)],
       embedding: embeddingOf("built-in"),
       rerank: rerankOf("cohere"),
-      sorting: { kind: "decision", host: "perplexity", modelId: "decider-v1.2" },
+      checkDecision: checksWith("perplexity", "chosen"),
     });
     expect(uses.get("transcription:soniox")).toEqual(["transcription"]);
     expect(uses.get("rerank:cohere")).toEqual(["rerank"]);
-    expect(uses.get("sorting:perplexity")).toEqual(["organize", "hints"]);
+    expect(uses.get("decision:perplexity")).toEqual(["checks"]);
     expect(uses.get("built-in")).toEqual(["search"]);
   });
 
-  test("a decision host on a company's key is that company's row; a local model is Ollama's", () => {
+  test("the decision model for checks on a company's key is that company's row while it reads; a local model is Ollama's", () => {
     const openrouter = provider("p-or", "openrouter");
     const uses = accountUses({
       ...none,
       providers: [...providers, openrouter],
-      sorting: { kind: "decision", host: "openrouter", modelId: "decider-v1.2" },
+      checkDecision: checksWith("openrouter", "default"),
       transcriptionRoute: "local",
       embedding: embeddingOf("ollama"),
       rerank: rerankOf("built-in"),
     });
-    expect(uses.get(`provider:${openrouter.id}`)).toEqual(["organize", "hints"]);
+    expect(uses.get(`provider:${openrouter.id}`)).toEqual(["checks"]);
+    expect(
+      accountUses({
+        ...none,
+        providers: [...providers, openrouter],
+        checkDecision: checksWith("openrouter", null),
+      }).has(`provider:${openrouter.id}`),
+    ).toBe(false);
     expect(uses.get(`provider:${ollama.id}`)).toEqual(["search"]);
     expect(uses.get("built-in")).toEqual(["transcription", "rerank"]);
   });

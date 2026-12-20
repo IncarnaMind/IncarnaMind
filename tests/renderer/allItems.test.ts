@@ -337,7 +337,6 @@ describe("All's filters and sort", () => {
     filter: "all",
     folderIds: new Set(),
     kinds: new Set(),
-    tagIds: new Set(),
     search: "",
   };
 
@@ -350,6 +349,9 @@ describe("All's filters and sort", () => {
     expect(meetingKeys).toEqual(["mind:m"]);
     expect([...addedKeys, ...aiKeys, ...meetingKeys].sort()).toEqual(keys(items));
     expect(shownItems(items, query)).toHaveLength(items.length);
+    expect(keys(shownItems(items, { ...query, batchIds: new Set(["a", "edited"]) }))).toEqual([
+      "document:a",
+    ]);
   });
 
   test("the format filter shows only items matching the chosen formats", () => {
@@ -586,7 +588,6 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER]),
       kinds: new Set(),
-      tagIds: new Set(),
       search: "",
     });
     expect(onlyLoose.map((each) => each.name).sort()).toEqual(["Loose", "Loose note"]);
@@ -595,7 +596,6 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER, "sub"]),
       kinds: new Set(),
-      tagIds: new Set(),
       search: "",
     });
     expect(looseOrSub.map((each) => each.name).sort()).toEqual(["Filed", "Loose", "Loose note"]);

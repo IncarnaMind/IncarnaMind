@@ -109,11 +109,6 @@ export function failureExtension(
 
 const REASONS = Object.keys(UNREAD_REASON_KEYS) as UnreadReason[];
 
-/** "3 files couldn't be read": the line beside an Answer, a check, and in what an export keeps. */
-export function unreadCountText(files: readonly UnreadFile[], t: Translate): string {
-  return t(files.length === 1 ? "unread.count.one" : "unread.count", { count: files.length });
-}
-
 const withThousandSeparators = (number: number) =>
   String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 

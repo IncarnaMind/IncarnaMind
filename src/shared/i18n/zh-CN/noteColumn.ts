@@ -5,7 +5,6 @@ export const messages = {
   "noteColumn.analysis.stillStarting": "Python 仍在启动中",
   "noteColumn.changed.one": "修改了 1 个段落",
   "noteColumn.changed.other": "修改了 {count} 个段落",
-  "noteColumn.citation": "引用 {number}",
   "noteColumn.close": "隐藏对话",
   "noteColumn.command.closed": "未运行命令：回答前 IncarnaMind 已关闭",
   "noteColumn.command.closedWith": "未运行，回答前 IncarnaMind 已关闭：{purpose}",

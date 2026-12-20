@@ -9,9 +9,9 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
-import { GROUP_MIN_WIDTH } from "../../assistantPlace";
 import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
+import { GROUP_MIN_WIDTH } from "../../groupWidths";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
 import { useShareDialog } from "../../shareDialog";

@@ -7,23 +7,20 @@ import {
 import type { RunGrant } from "../../src/core/agents/askedChecks";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
 import { createAgentWorkings } from "../../src/core/agents/workings";
-import type { OutsideAnswer } from "../../src/core/answers";
 import { translate } from "../../src/shared/i18n";
 
 const AT = "2026-11-01T00:00:00.000Z";
 
 /**
  * The core interface outside agents use, over a Library of nothing but what `overrides` gives:
- * a pairing named Codex that reaches the Folder "coast", and IncarnaMind's Answer `outcome`.
+ * a pairing named Codex that reaches the Folder "coast".
  */
-export function accessAnswering(
-  outcome: OutsideAnswer,
+export function agentAccessWith(
   overrides: Partial<AgentAccessDeps> = {},
   grant?: RunGrant,
   askedIn: string | null = null,
 ) {
   const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
     admit: (pairingId) => ({
       id: pairingId,
       name: "Codex",
@@ -104,7 +101,6 @@ export function accessAnswering(
       throw new Error("Not called.");
     },
     notesWrittenSince: () => 0,
-    answer: async () => outcome,
     checkNote: () => {
       throw new Error("Not called.");
     },

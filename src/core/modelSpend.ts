@@ -212,8 +212,6 @@ function weekFields(
   };
 }
 
-export type ModelSpend = ReturnType<typeof createModelSpend>;
-
 export function createModelSpend(options: {
   db: Database;
   settings: SettingsStore;

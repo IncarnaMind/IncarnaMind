@@ -106,23 +106,6 @@ Each bar of the Results below is about a mark or a verdict, and needs a sort a c
 
 These results were made before #2964: their checks reused their run's one sort, so each stands on as many samples of the sort as it had runs, not one a check. The first gate on fresh sorts gives `main`'s numbers on them.
 
-## Check against a Document, read whole
-
-`npm run eval:whole-read` checks sentences against invented residential leases of about 40,000 or 120,000 tokens, read whole in ordered windows rather than ranked by search (#1554). English and Chinese clauses sit early, in the middle and late, with paraphrase, near-miss, wrong-figure and absent sentences. The report records every actual verdict, the Citation quote, pages read, requests' seconds and spend, and whether a search would have handed the clause to the model.
-
-Use the same chat variables as above, plus:
-
-- `INCARNAMIND_EVAL_WHOLE_READ_CASES`: only `en-40`, `en-120`, `zh-40` or `zh-120`.
-- `INCARNAMIND_EVAL_WHOLE_READ_SENTENCES`: only these sentence keys, such as `pet,rent,deposit`.
-- `INCARNAMIND_EVAL_WHOLE_READ_SEARCHED=1`: also run the ordinary ranked-search check for comparison.
-- `INCARNAMIND_EVAL_WHOLE_READ_BUDGET`: stop after the check that takes total spend past this many dollars (1).
-
-Setting the variables is consent to send the sentences and the whole lease to the model. The generated PDFs and all other run data stay in temporary folders; the report goes into `eval/results/<start time>-whole-read/`.
-
-**Cost and time:** ten checks of the first four Minds take about 5 minutes and $0.10 on Claude Haiku 5.5, and about 9 minutes and $2.20 on Claude Sonnet 5.5. The two conflict Minds add about 9 minutes and $0.25 on Haiku 5.5, and roughly $4 on Sonnet 5.5 (from the other sets' ratio, not measured), so run them there with fewer checks.
-
-**The conflicts:** a change to a verdict's instructions or to a judgement is measured against the conflicts it loses, not only the near misses it fixes. The report gives "Genuine conflicts Contradicted: n of m", and counts a conflict Supported as a false Supported. A sentence the check misses today is marked with its issue (`knownMiss` in `cases.ts`), stays in its set, and is listed with its counts under a heading of its own, "Known misses (#…)", outside every other count; take the mark off once the issue is fixed. Marked today: near misses about another person or role that the check's first verdict calls contradicted (#1718), the figures for a year the Documents don't cover, which should say "I didn’t find this" (#1765), and the Chinese wrong 2026 price, shown as "says something different" about half the time (#1708).
-
 ## Sentences that say something is absent
 
 `npm run eval:absence` checks sentences that say something is absent from a Document they name (#1443), with `core.checkClaim` on a real chat model: a lease, a supply agreement and an annual report in English and in Chinese, invented for it (`absenceCases.ts`). Six true absences in each language name something their Document never mentions ("The Brightline supply agreement has no exclusivity provision.", "鸦岭科技在 2026 年年报中没有披露股份回购。"); six false ones name a clause or disclosure it has ("Corvid Labs never disclosed its loan to the chief executive."); two plain facts are controls. None is the check prompt's own example. Each is checked over its Document alone, which a whole read fits, and over the whole Library, which the six filings of the everyday evaluation make too long to read whole.

@@ -21,8 +21,6 @@ import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
-import { analysisCommands } from "./analysis";
-import { answerTableCommands } from "./answerTables";
 import { appearanceCommands } from "./appearance";
 import { askYourAiCommands } from "./askYourAi";
 import { assistantCommands } from "./assistant";
@@ -70,7 +68,6 @@ import {
   linkedFolderCommands,
   mindCommands,
   mixedSelectionCommands,
-  tagCommands,
 } from "./objects";
 import { pageCommands } from "./page";
 import { pageBreakCommands } from "./pageBreaks";
@@ -78,7 +75,6 @@ import { paletteCommands } from "./palette";
 import { peekCommands } from "./peek";
 import { pictureCommands } from "./pictures";
 import { proposalCommands } from "./proposals";
-import { researchCommands } from "./research";
 import { reviewCommands } from "./review";
 import "./objectMenus";
 import { annotationCommands } from "./annotations";
@@ -90,9 +86,7 @@ import { settingsPageCommands } from "./settings";
 import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
-import { taggingCommands } from "./tagging";
 import { mindLiveShown, onlyOne } from "./targets";
-import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
 import { webPageCommands } from "./webPages";
 import { wordLookCommands } from "./wordLook";
@@ -182,9 +176,7 @@ const appCommands: readonly Command[] = [
   ...peekCommands,
   ...folderCommands,
   ...mixedSelectionCommands,
-  ...taggingCommands,
   ...newFolderCommands,
-  ...tagCommands,
   ...linkedFolderCommands,
   ...deletedCommands,
   ...libraryCommands,
@@ -209,10 +201,7 @@ const appCommands: readonly Command[] = [
   ...mindSourceCommands,
   ...comparisonCommands,
   ...commentCommands,
-  ...researchCommands,
-  ...analysisCommands,
   ...exportCommands,
-  ...taskCommands,
   ...wordLookCommands,
   ...pageCommands,
   ...styleCommands,
@@ -241,7 +230,6 @@ const appCommands: readonly Command[] = [
     run: () => useFindSources.getState().show(),
   },
   ...assistantCommands,
-  ...answerTableCommands,
   {
     id: "citation.open",
     label: "command.citation.open",

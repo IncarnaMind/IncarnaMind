@@ -1,6 +1,5 @@
 import { messages as gettingStartedMessages } from "./gettingStarted";
 import { messages as healthMessages } from "./health";
-import { messages as historyMessages } from "./history";
 import { messages as homeMessages } from "./home";
 import { messages as infoMessages } from "./info";
 import { messages as jevMessages } from "./jev";
@@ -35,7 +34,6 @@ import { messages as numberingMessages } from "./numbering";
 import { messages as objectMessages } from "./object";
 import { messages as offersMessages } from "./offers";
 import { messages as opinionsMessages } from "./opinions";
-import { messages as organizeReviewMessages } from "./organizeReview";
 import { messages as originMessages } from "./origin";
 import { messages as outputLocationMessages } from "./outputLocation";
 import { messages as ownAskMessages } from "./ownAsk";
@@ -53,7 +51,6 @@ import { messages as providersMessages } from "./providers";
 export const messages = {
   ...gettingStartedMessages,
   ...healthMessages,
-  ...historyMessages,
   ...homeMessages,
   ...infoMessages,
   ...jevMessages,
@@ -88,7 +85,6 @@ export const messages = {
   ...objectMessages,
   ...offersMessages,
   ...opinionsMessages,
-  ...organizeReviewMessages,
   ...originMessages,
   ...outputLocationMessages,
   ...ownAskMessages,

@@ -27,7 +27,6 @@ describe("what was being done", () => {
     ["addDocumentTag", "adding Tags", "添加标签"],
     ["exportMind", "exporting notes", "导出笔记"],
     ["testChatConnection", "testing AI models", "测试 AI 模型"],
-    ["moveComparisonColumn", "moving comparison tables", "移动对比表"],
     ["setMindCitationStyle", "changing the citation style", "更改引用格式"],
   ])("%s is %s, in Chinese %s", (call, english, chinese) => {
     expect(errorDoing(wordsIn("en"), "en", call)).toBe(english);

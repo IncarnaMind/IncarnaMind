@@ -55,7 +55,6 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { citingModel } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -64,7 +63,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -430,30 +429,26 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     let verified = false;
     let flipTo: boolean | null = true;
     const oversizedCalls: { tool: string; size: Measured }[] = [];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["doc-1", "doc-2"],
-        documentsNamed: (ids) =>
-          ids.map((id) => ({
-            id,
-            name: id === "doc-1" ? "First log" : "Second log",
-            kind: "markdown" as const,
-          })),
-        passagesBetween: (documentId, from, to) =>
-          (byDoc.get(documentId) ?? []).slice(from, to + 1),
-        refreshLiveTranscripts: () => {
-          if (flipTo === null) return undefined;
-          const next = flipTo;
-          flipTo = null;
-          return Promise.resolve().then(() => {
-            verified = next;
-            return undefined;
-          });
-        },
-        partBound: () => partBoundFor("codex", true, null, verified),
+    const access = agentAccessWith({
+      documentsIn: () => ["doc-1", "doc-2"],
+      documentsNamed: (ids) =>
+        ids.map((id) => ({
+          id,
+          name: id === "doc-1" ? "First log" : "Second log",
+          kind: "markdown" as const,
+        })),
+      passagesBetween: (documentId, from, to) => (byDoc.get(documentId) ?? []).slice(from, to + 1),
+      refreshLiveTranscripts: () => {
+        if (flipTo === null) return undefined;
+        const next = flipTo;
+        flipTo = null;
+        return Promise.resolve().then(() => {
+          verified = next;
+          return undefined;
+        });
       },
-    );
+      partBound: () => partBoundFor("codex", true, null, verified),
+    });
 
     const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
       oversizedCalls.push({ tool, size });
@@ -893,21 +888,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(shown.shown).toBe(true);
       if (shown.location) expect(shown.location.length).toBeLessThanOrEqual(200);
 
-      // 3. list_sorting & propose_sorting
-      const sortingBatch = structured<{
-        documents: { id: string; version: string }[];
-        next: string | null;
-      }>(await call("list_sorting", {}));
-      expect(sortingBatch.documents.length).toBeGreaterThan(0);
-      await call("propose_sorting", {
-        proposals: sortingBatch.documents.slice(0, 2).map((doc) => ({
-          documentId: doc.id,
-          version: doc.version,
-          folderId: folder.id,
-        })),
-      });
-
-      // 4. check_citations (chat draft 300 cites, wrong citation fixability, unknown written id)
+      // 3. check_citations (chat draft 300 cites, wrong citation fixability, unknown written id)
       const tokens = await citeTokens(agent, mdIds, 300);
       expect(tokens.length).toBe(300);
       const draft = noteText(language, tokens);
@@ -946,7 +927,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(wrongMade.citations[0]?.check).toBe("not-found");
       expect((wrongMade.citations[0]?.text ?? "").length).toBeGreaterThan(30);
 
-      // 5. create_mind, propose_changes (0/1-in-3/all bad + waiting + size refusals), save_as_word
+      // 4. create_mind, propose_changes (0/1-in-3/all bad + waiting + size refusals), save_as_word
       for (const badEvery of [0, 3, 1]) {
         const markdown = noteText(language, tokens, badEvery);
         const made = structured<Told & { mindId: string }>(
@@ -1052,7 +1033,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       );
       expect(refTooLongSplit).toContain("version");
 
-      // 6. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
+      // 5. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
       const sentence =
         language === "en"
           ? "The depot figures moved as recorded in the minutes of the weekly meeting. "
@@ -1102,7 +1083,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         );
       }
 
-      // 7. check_mind_yourself & report_check (200-sentence Note, report each page before drawing next)
+      // 6. check_mind_yourself & report_check (200-sentence Note, report each page before drawing next)
       const twoHundred = Array.from({ length: 200 }, (_, i) =>
         language === "en"
           ? `Claim ${i + 1}: northern depot shipped ${4_800 + i} cartons in quarter three.`
@@ -1151,7 +1132,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(seenTexts.size).toBe(200);
       expect(unconfirmedCount).toBeGreaterThan(0);
 
-      // 8. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
+      // 7. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
       const firstRun = structured<{
         id: string | null;
         report: string;
@@ -1188,7 +1169,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(fullReport).toContain("Summary 12");
       expect(fullReport.length).toBeGreaterThan(25_000);
 
-      // 9. publish_canvas, update_canvas, read_canvas (minted tokens + 1,200 unknown + 60 refused)
+      // 8. publish_canvas, update_canvas, read_canvas (minted tokens + 1,200 unknown + 60 refused)
       const mintedForCanvas = Array.from({ length: 300 }, () => mintedToken);
       const canvasHtml = `<!doctype html><title>Page</title><body>${mintedForCanvas
         .map((token, i) => `<p>${language === "en" ? "Point" : "要点"} ${i} ${token}</p>`)
@@ -1261,7 +1242,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       );
       expect(canvasRest).toHaveLength(1_200);
 
-      // 10. hand_over_file (normal deck + >1,000 typed-in numbers workbook)
+      // 9. hand_over_file (normal deck + >1,000 typed-in numbers workbook)
       const handOverDir = await createTempDataFolder();
       const smallDeckPath = join(handOverDir, "Small.pptx");
       await writeFile(smallDeckPath, numberedDeck(3, language, 2));
@@ -1308,7 +1289,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(brokenHand.formulas).toBeNull();
       expect(brokenHand.why).toBeTruthy();
 
-      // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
+      // 10. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
       let remainingSlides: number[] | undefined;
       let totalSlidesRead = 0;
       let deckPages = 0;
@@ -1399,7 +1380,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(ovProposed.status).toBe("waiting");
       expect(ovProposed.left).toBeTruthy();
 
-      // 12. read_request (20,000-char selection: whole in EN, paged to last char in ZH)
+      // 11. read_request (20,000-char selection: whole in EN, paged to last char in ZH)
       const hugeSelection = `${sentence.repeat(Math.ceil(19_980 / sentence.length)).slice(0, 19_980)}END_MARK`;
       await core.askAgent({
         pairingId: pairing.id,
@@ -1463,7 +1444,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(reqDoc.request).toContain(hugeSelection);
       }
 
-      // 13. list_minds (300 Notes + Documents -> newest first, paged with after)
+      // 12. list_minds (300 Notes + Documents -> newest first, paged with after)
       const title =
         language === "en"
           ? "Weekly operations review for the northern depot and the southern yard"
@@ -1491,8 +1472,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     });
   }
 
-  // protects=ask, check_mind, and a 480-slide read_deck stay within the bound and tell what didn't fit; fails_when=a huge Answer, 60-claim check_mind, or 480-slide deck crosses 32 kB / 8k tokens or omits left
-  it("bounds ask (50k Answer), check_mind (60 claims), and read_deck (480 slides)", {
+  // protects=check_mind and a 480-slide read_deck stay within the bound and tell what didn't fit; fails_when=a 60-claim check_mind or 480-slide deck crosses 32 kB / 8k tokens or omits left
+  it("bounds check_mind (60 claims) and read_deck (480 slides)", {
     timeout: 300_000,
   }, async () => {
     const sources = await createSourceFolder();
@@ -1500,48 +1481,26 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const deck480Path = join(sources, "Deck480.pptx");
     await writeFile(deck480Path, numberedDeck(480, "en", 3));
 
-    // ask: 50,000-char Answer with 60 Citations
-    const hugeAnswer = Array.from(
-      { length: 60 },
-      (_, i) =>
-        `Section ${i + 1}: ${"The northern depot shipped 4,812 cartons in the third quarter, up from 3,960 a year earlier. ".repeat(9)} [^${i + 1}].`,
-    ).join("\n\n");
-    const askModel = citingModel({
-      query: "depot cartons",
-      records: (passages) =>
-        Array.from({ length: 60 }, (_, i) => ({
-          marker: i + 1,
-          passage: passages[0]?.id,
-          quote: "The northern depot shipped 4,812 cartons in the third quarter",
-        })),
-      answer: hugeAnswer,
+    const deckStarted = await startAgentsCore(replyingModel("ok"), {
+      deckFiles: createNodeDeckFiles(),
     });
-    const askStarted = await startAgentsCore(askModel, { deckFiles: createNodeDeckFiles() });
-    const askDocs = await addAndProcess(askStarted.core, [docPath, deck480Path]);
-    const askFolder = await askStarted.core.createLibraryGroup({ name: "Ops", description: "Ops" });
-    for (const d of askDocs) await askStarted.core.assignDocumentGroup(d.id, askFolder.id);
-    await askStarted.core.setAgentsEnabled(true);
-    const { launch: askLaunch } = await askStarted.core.connectAgent({
+    const deckDocs = await addAndProcess(deckStarted.core, [docPath, deck480Path]);
+    const deckFolder = await deckStarted.core.createLibraryGroup({
+      name: "Ops",
+      description: "Ops",
+    });
+    for (const d of deckDocs) await deckStarted.core.assignDocumentGroup(d.id, deckFolder.id);
+    await deckStarted.core.setAgentsEnabled(true);
+    const { launch: deckLaunch } = await deckStarted.core.connectAgent({
       name: "Claude Code",
-      folderIds: [askFolder.id],
+      folderIds: [deckFolder.id],
       propose: true,
     });
-    const askAgent = await connectLegacyAgent(askLaunch);
-    const answered = await askAgent.callTool({
-      name: "ask",
-      arguments: { question: "Summarize all 60 sections of depot cartons." },
-    });
-    expectWithinBound(answered, "en:ask(50k+60cites)");
-    const askOut = structured<{ answer: string; citations: { cite: string }[]; left?: string }>(
-      answered,
-    );
-    expect(askOut.left).toBeTruthy();
-    for (const c of askOut.citations) expect(askOut.answer).toContain(c.cite);
-
+    const deckAgent = await connectLegacyAgent(deckLaunch);
     // read_deck on 480 slides: bounded with nextSlides & left naming 480
-    const deck480 = askDocs.find((d) => d.name.startsWith("Deck480"));
+    const deck480 = deckDocs.find((d) => d.name.startsWith("Deck480"));
     if (!deck480) throw new Error("Deck480 missing");
-    const d480 = await askAgent.callTool({
+    const d480 = await deckAgent.callTool({
       name: "read_deck",
       arguments: { documentId: deck480.id },
     });
@@ -1550,10 +1509,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(d480Out.truncated).toBe(true);
     expect(d480Out.nextSlides?.length).toBeGreaterThan(400);
     expect(d480Out.left).toContain("480");
-    expect(askStarted.log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual(
+    expect(deckStarted.log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual(
       [],
     );
-    await askAgent.close();
+    await deckAgent.close();
 
     // check_mind: 60 contradicted claims with long explanations
     const checkDocPath = await writeSourceFile(
@@ -3059,7 +3018,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // Ruling A: no Tool ever returns over the bound, whatever its fixed part (40,000-byte fixed fields on every Tool shape + live oversized Folders/Tags in list_sorting and oversized Note/Doc/Deck names).
+  // Ruling A: no Tool ever returns over the bound, whatever its fixed part (40,000-byte fixed fields on every Tool shape + live oversized Folders in list_minds and oversized Note/Doc/Deck names).
   it("never returns over the bound for any Tool when its fixed part exceeds the bound", {
     timeout: 120_000,
   }, async () => {
@@ -3163,7 +3122,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedReport.next).toContain("Shortened");
     expect(boundedReport.next).toContain("sheets");
 
-    // 2. Live list_sorting and list_minds with 100 long-named Chinese Folders (>35KB) and 220 Tags never overflow bound.
+    // 2. Live list_minds with 100 long-named Chinese Folders (>35KB) never overflows the bound.
     const sources = await createSourceFolder();
     const docPath = await writeSourceFile(sources, "Note.md", "Harbour cargo log.");
     const { core } = await startAgentsCore(replyingModel("ok"));
@@ -3174,9 +3133,6 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         description: "Ops",
       });
     }
-    for (let i = 0; i < 220; i++) {
-      await core.createTag({ name: `超长标签名称${String(i).padStart(3, "0")}${"乙".repeat(60)}` });
-    }
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
       name: "Claude Code",
@@ -3184,12 +3140,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       propose: true,
     });
     const agent = await connectLegacyAgent(launch);
-    const sortingRes = await agent.callTool({ name: "list_sorting", arguments: {} });
-    expectWithinBound(sortingRes, "rulingA:list_sorting(220folders+220tags)");
-    const sortingData = structured<{ left?: string }>(sortingRes);
-    expect(sortingData.left).toContain("Shortened");
     const listMindsRes = await agent.callTool({ name: "list_minds", arguments: {} });
-    expectWithinBound(listMindsRes, "rulingA:list_minds(220folders)");
+    expectWithinBound(listMindsRes, "rulingA:list_minds(100folders)");
     await agent.close();
   });
 

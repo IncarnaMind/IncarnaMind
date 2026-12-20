@@ -22,8 +22,7 @@ import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
  * speech with its verified Transcript Citation quote drawn under it, the Meeting's conversation
  * shown oldest first with its earlier items one line each, "/" prompts in Ask, and a panel that
  * stays under 60% of the screen and scrolls inside with zero layout shift while hovered.
- * Built-in streaming re-ask lives in `meetingInAppModel.spec.ts` and Open in assistant lives in
- * `meetingOldPanel.spec.ts`.
+ * Built-in streaming re-ask lives in `meetingInAppModel.spec.ts`.
  */
 const LINUX = process.platform === "linux";
 const NO_FIELD = "On Linux the panel has no field (#2925), so no typed question.";

@@ -200,12 +200,10 @@ describe("a provider's error", () => {
   test("says its wording in the interface language, and its message when the core gave none", () => {
     const worded = {
       kind: "unknown",
-      message: "Cloud tagging paused: “Keep everything on this computer” is on.",
-      wording: { key: "error.tagging.cloudPaused" },
+      message: "Enter a model name.",
+      wording: { key: "error.provider.modelMissing" },
     } as const;
-    expect(providerErrorText(worded, words("zh-CN"))).toBe(
-      "云端打标签已暂停：已开启“所有内容都留在这台电脑上”。",
-    );
+    expect(providerErrorText(worded, words("zh-CN"))).toBe("输入模型名称。");
     expect(providerErrorText(worded, english)).toBe(worded.message);
     const plain = { kind: "rate-limit", message: "Too many requests" } as const;
     expect(providerErrorText(plain, words("zh-CN"))).toBe("Too many requests");

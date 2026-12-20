@@ -740,16 +740,3 @@ export function sentencesToCheck(
   );
   return places;
 }
-
-/**
- * The whole sentences a check still has to make in this Note, as ranges to
- * check (#1909); `within` keeps only those a write's Blocks hold.
- */
-export function toCheckRanges(
-  state: EditorState,
-  skipped: ReadonlySet<string> = new Set(),
-  within?: (place: SentencePlace) => boolean,
-  omitted: readonly KeptMark[] = [],
-): { from: number; to: number }[] {
-  return sentencesToCheck(state, skipped, within, omitted).map(({ from, to }) => ({ from, to }));
-}

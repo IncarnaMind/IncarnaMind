@@ -284,17 +284,6 @@ async function singles(window: Page, label: string, times: number, folders: read
     await window.keyboard.press("Space");
     const peek = window.getByTestId("peek");
     await expect(peek).toBeVisible();
-    await peek.getByTestId("peek-tags").getByTestId("document-tags-menu").click();
-    const input = peek.getByTestId("tag-picker-input");
-    await expect(input).toBeFocused();
-    const tag = `Seen ${label}${turn}`;
-    await input.fill(tag);
-    await timed(window, `${label}tag`, () => window.keyboard.press("Enter"), {
-      selector: '[data-testid="peek"] [data-testid="tag-chip"]',
-      count: "some",
-      text: tag,
-    });
-    await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
     await expect(peek).toHaveCount(0);
 
@@ -416,19 +405,8 @@ async function scrolls(window: Page, label: string) {
   await phase(window, `${label}idle`);
 }
 
-async function filters(window: Page, label: string, tag: string, folder: string) {
+async function filters(window: Page, label: string, folder: string) {
   for (let turn = 0; turn < 3; turn++) {
-    await window.getByTestId("all-filter-button").click();
-    const menu = window.getByTestId("all-filter-menu");
-    await expect(menu).toBeVisible();
-    await phase(window, `${label}filter by Tag`);
-    await menu.getByTestId("all-filter-tag").filter({ hasText: tag }).first().click();
-    await window.keyboard.press("Escape");
-    await window.getByTestId("all-filter-button").click();
-    await phase(window, `${label}filter cleared`);
-    await menu.getByTestId("all-filter-tag").filter({ hasText: tag }).first().click();
-    await window.keyboard.press("Escape");
-
     const row = window.getByTestId("sidebar-folder").filter({
       has: window.getByTestId("sidebar-folder-open").getByText(folder, { exact: true }),
     });
@@ -481,26 +459,16 @@ async function fillLibrary(window: Page, root: string) {
   await readAll(window, paths.length - 5, 25 * 60_000);
   const readingMs = Date.now() - started;
   const folders = ["Coastal", "Policy", "Tea", "Models", "Contracts", "Archive"];
-  const tagName = "Field season";
-  await (await coreOf(window)).evaluate(
-    async (core, { folders, tagName }) => {
-      const made = [];
-      for (const name of folders)
-        made.push(await core.createLibraryGroup({ name, description: "" }));
-      const tag = await core.createTag({ name: tagName });
-      const documents = await core.listDocuments();
-      for (const [index, group] of made.entries()) {
-        const ids = documents.filter((_, at) => at % folders.length === index).map((d) => d.id);
-        await core.moveToFolder({ documentIds: ids.slice(0, 150), folderId: group.id });
-      }
-      await core.addTagToDocuments(
-        documents.filter((_, at) => at % 5 === 0).map((each) => each.id),
-        tag.id,
-      );
-    },
-    { folders, tagName },
-  );
-  return { paths, readingMs, folders, tagName };
+  await (await coreOf(window)).evaluate(async (core, folders) => {
+    const made = [];
+    for (const name of folders) made.push(await core.createLibraryGroup({ name, description: "" }));
+    const documents = await core.listDocuments();
+    for (const [index, group] of made.entries()) {
+      const ids = documents.filter((_, at) => at % folders.length === index).map((d) => d.id);
+      await core.moveToFolder({ documentIds: ids.slice(0, 150), folderId: group.id });
+    }
+  }, folders);
+  return { paths, readingMs, folders };
 }
 
 test("the Library at 2,000 Documents and 300 Notes", async () => {
@@ -510,7 +478,7 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    const { paths, readingMs, folders, tagName } = await fillLibrary(window, root);
+    const { paths, readingMs, folders } = await fillLibrary(window, root);
     await record(window);
     await openAll(window);
     await showAllAs(window, "list");
@@ -518,7 +486,7 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
 
     await searches(window, "");
     await scrolls(window, "");
-    await filters(window, "", tagName, folders[0] as string);
+    await filters(window, "", folders[0] as string);
     await singles(window, "", SINGLE, folders);
     await fifties(window, folders);
 
@@ -540,7 +508,7 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
     }, newPaths);
     await searches(window, "while reading: ");
     await scrolls(window, "while reading: ");
-    await filters(window, "while reading: ", tagName, folders[0] as string);
+    await filters(window, "while reading: ", folders[0] as string);
     await singles(window, "while reading: ", 4, folders);
     const stillReading = await (await bridge(window)).evaluate(
       async (core) =>

@@ -18,7 +18,6 @@ const itemOf = (
   folderId: null,
   linkedFolderId: null,
   placeId: null,
-  tagIds: [],
   madeBy: null,
   added: over.ref.kind === "document",
   contentHash: over.ref.kind === "document" ? `hash-${over.ref.id}` : null,
@@ -203,14 +202,6 @@ async function mountAllItems(grid: boolean, language: "en" | "zh-CN") {
       ],
       assignments: [],
       deletedGroups: [],
-      settings: {
-        classifier: { kind: "automatic" },
-        organizeWith: null,
-        automatic: false,
-        taggingStopped: [],
-      },
-      asksFor: [],
-      reviewCount: 0,
     },
     folders: [],
     documents: [

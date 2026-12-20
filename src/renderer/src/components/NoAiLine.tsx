@@ -6,6 +6,10 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ProblemLine } from "./ProblemLine";
 
+/** No way to ask in the example: no AI app connected (once that is read). */
+export const noAiFor = (connected: readonly unknown[] | null): boolean =>
+  connected !== null && connected.length === 0;
+
 const decisionFromSettings = (agents: AgentSettings | null): NoneNoticeDecision | null => {
   if (!agents) return null;
   return decideNoneNotice(

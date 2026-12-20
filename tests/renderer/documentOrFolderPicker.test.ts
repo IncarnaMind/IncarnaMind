@@ -53,8 +53,6 @@ const doc = (id: string, name: string, status: DocumentStatus = "ready"): Docume
   convertedFrom: null,
   folderId: null,
   tags: [],
-  tagging: "off",
-  taggingError: null,
   creationDate: null,
   modifiedAt: null,
   fileCreatedAt: null,
@@ -91,17 +89,11 @@ const library: ScopeLibrary = {
       groupId: finance.id,
       documentId: lease.id,
       source: "user",
-      status: "classified",
-      error: null,
-      model: null,
     },
     {
       groupId: chinese.id,
       documentId: rental.id,
       source: "user",
-      status: "classified",
-      error: null,
-      model: null,
     },
   ],
 };
@@ -127,9 +119,6 @@ describe("Document-or-Folder choices", () => {
       groupId,
       documentId,
       source,
-      status: "classified" as const,
-      error: null,
-      model: null,
     });
     const matter = { ...group("g-matter", "Matter"), keepInside: true };
     const zhMatter = { ...group("g-zh-matter", "案件"), keepInside: true };

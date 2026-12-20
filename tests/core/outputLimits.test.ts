@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type { Core, SaveChatProviderInput } from "../../src/core";
+import type { Core } from "../../src/core";
 import { type AnswerTools, createAiSdkAnswerEngine } from "../../src/core/answers/engine";
 import {
   LONGEST_OUTPUT,
@@ -22,19 +22,8 @@ import { ANSWER_PROBLEMS } from "../../src/renderer/src/problems";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
 import { answerEnded, askAndFinish, askNew, setUpWithDocuments } from "../helpers/citations";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { note, question, writeMind } from "../helpers/minds";
-import {
-  type ModelCall,
-  questionOf,
-  type ScriptedReply,
-  scriptedModel,
-  scriptedModels,
-} from "../helpers/models";
-import { taggingModel, waitForTagging } from "../helpers/tags";
-
-enableBackgroundTaggingForTests();
+import { type ModelCall, questionOf, type ScriptedReply, scriptedModel } from "../helpers/models";
 
 const ROOT = join(__dirname, "../..");
 
@@ -54,8 +43,6 @@ const KINDS: readonly [RegExp, readonly ModelCallKind[]][] = [
   [/^You check one sentence/, ["check-step"]],
   [/^You turn a Question from the User's notebook/, ["search-query"]],
   [/^You translate a query/, ["search-query"]],
-  [/^You tag a User's Documents/, ["tags", "tag-batch"]],
-  [/^You propose Folders/, ["folders"]],
 ];
 
 /** What a request of `kind` may be limited to: its own most, or its share for 1 to 10 items. */
@@ -156,25 +143,6 @@ function withoutTools({ cutQuery = false } = {}) {
   );
 }
 
-const LOCAL: SaveChatProviderInput = { kind: "ollama", modelId: "local-model" };
-
-async function tagged(model: MockLanguageModelV4) {
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(model).createChatModel,
-  });
-  await core.saveChatProvider(LOCAL);
-  const [document] = await addAndProcess(core, [
-    await writeSourceFile(await createTempDataFolder(), "Attention.md", "Attention. A paper."),
-  ]);
-  if (!document) throw new Error("Nothing was added.");
-  const [done] = await waitForTagging(
-    core,
-    [document.id],
-    (each) => each.tagging === "tagged" || each.tagging === "failed",
-  );
-  return { core, document: done };
-}
-
 /** The words of `key` in both languages, as the interface shows them. */
 const inBoth = (key: MessageKey) => [translate("en", key), translate("zh-CN", key)];
 
@@ -255,7 +223,7 @@ describe("Every model call's output limit", () => {
         }
       }
     }
-    expect(found.length).toBeGreaterThan(20);
+    expect(found.length).toBeGreaterThan(5);
     expect(missing).toEqual([]);
   });
 
@@ -356,17 +324,6 @@ describe("Every model call's output limit", () => {
 
     expect(unlimited(model)).toEqual([]);
   });
-
-  test("tag classification", async () => {
-    const tagging = taggingModel(["Paper"]);
-
-    const { document } = await tagged(tagging.model);
-
-    expect(document?.tagging).toBe("tagged");
-    expect(tagging.model.doGenerateCalls.map((call) => call.maxOutputTokens)).toEqual([
-      outputTokens("tags"),
-    ]);
-  });
 });
 
 describe("A kind with its own room", () => {
@@ -462,21 +419,6 @@ describe("A reply cut at its limit", () => {
     }
     for (const words of inBoth("claim.reason.cut-short")) {
       expect(words).not.toBe("claim.reason.cut-short");
-    }
-  });
-
-  test("tags nothing, and says so in English and Chinese", async () => {
-    const tagging = taggingModel(["Paper"]);
-    const cutOff = scriptedModel(() => ({ text: "" }), {
-      generate: () => ({ text: '{"tags":["Pa', cutOff: true }),
-    });
-
-    expect((await tagged(tagging.model)).document?.tagging).toBe("tagged");
-    const { document } = await tagged(cutOff);
-
-    expect(document).toMatchObject({ tagging: "failed", taggingError: { kind: "cut-short" } });
-    for (const words of inBoth("tagging.problem.cut-short")) {
-      expect(words).not.toBe("tagging.problem.cut-short");
     }
   });
 

@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { DecisionHostStatus } from "../../core/api";
 import { core } from "./core";
 
+export const hostName = (host: Pick<DecisionHostStatus, "name">, language: string) =>
+  host.name[language === "zh-CN" ? "zh" : "en"];
+
 /**
  * The decision model hosts (#1907) as the core last said, read when a view mounts and kept live:
  * a key kept or forgotten anywhere updates every view. Null until the first answer; none when the

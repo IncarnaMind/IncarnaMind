@@ -20,14 +20,12 @@ import {
 } from "../comparisonCellState";
 import {
   comparisonCellLocation,
-  comparisonCellsSelected,
   comparisonCellText,
   copyComparisonCells,
   editComparisonCell,
   invalidateComparisonCellEdit,
   startComparisonCellEdit,
 } from "../comparisonCells";
-import { staleAnswerKey, useComparisonColumns } from "../comparisonColumnState";
 import {
   comparisonCellAt,
   comparisonCellFilters,
@@ -35,12 +33,10 @@ import {
   comparisonCellNext,
   comparisonCellsSelectable,
 } from "../comparisonSelection";
-import { useComparisons } from "../comparisons";
 import { type RowProblem, useComparisonTables } from "../comparisonTableState";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useLanguage, useT } from "../i18n";
 import { ComparisonCellCard } from "./ComparisonCellCard";
-import { ComparisonRefillEstimate } from "./ComparisonRefillEstimate";
 import { resolveDocPos } from "./docPos";
 import { useMindId } from "./mindContext";
 import { signOffWords } from "./SignOff";
@@ -126,7 +122,6 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
   const menu = useObjectMenu(target);
   const signOff = useComparisonCellSignOff(tableId, documentId, questionId, node);
   const cell = { ...comparisonCellOf(node.attrs), reviewed: signOff?.state === "checked" };
-  const filling = useComparisons((state) => state.filling.has(tableId));
   const problemFilters = useComparisonTables(
     (state) => state.filters.get(tableId) ?? EMPTY_PROBLEMS,
   );
@@ -147,9 +142,6 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
   const editing = useComparisonCells((state) => state.editing);
   const checking = useComparisonCells((state) => state.checking[key] === true);
   const checkProblem = useComparisonCells((state) => state.checkProblems[key]);
-  const stale = useComparisonColumns(
-    (state) => state.stale[staleAnswerKey(tableId, documentId, questionId)],
-  );
   const isCard =
     card?.tableId === tableId && card.documentId === documentId && card.questionId === questionId;
   const isEditing =
@@ -328,11 +320,6 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
   };
 
   const hasWords = node.content.size > 2;
-  const showStale =
-    !isEditing &&
-    stale !== undefined &&
-    !hasWords &&
-    (cell.status === "waiting" || cell.status === "writing");
   const problem = cell.problem ? cellProblemMessage(cell.problem, cell.message) : null;
   return (
     <NodeViewWrapper
@@ -347,10 +334,7 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
       data-question-id={cell.questionId}
       data-problem={cell.problem ?? undefined}
       data-selected={selected || undefined}
-      data-stale={showStale || undefined}
-      data-streaming={(cell.status === "writing" && hasWords) || undefined}
       aria-selected={selected}
-      aria-busy={cell.status === "writing" || undefined}
       {...menu.rowProps}
       onMouseDownCapture={onMouseDown}
       onClick={onClick}
@@ -367,22 +351,10 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
         hidden={isEditing}
       />
       {isEditing && <CellEditor handle={handle} first={editing.first} />}
-      {showStale && (
-        <div className="comparison-cell-stale" contentEditable={false}>
-          {stale}
-        </div>
-      )}
-      {!isEditing && cell.status === "waiting" && (
-        <span
-          className={filling ? "comparison-cell-running" : "comparison-cell-stopped"}
-          contentEditable={false}
-        >
-          {filling ? t("comparison.cell.waitingText") : t("comparison.cell.stopped")}
-        </span>
-      )}
-      {cell.status === "writing" && !hasWords && (
-        <span className="comparison-cell-reading" contentEditable={false}>
-          {t("comparison.cell.readingText")}
+      {/* A fill an earlier version left unfinished: its cells say they stopped. */}
+      {!isEditing && !hasWords && (cell.status === "waiting" || cell.status === "writing") && (
+        <span className="comparison-cell-stopped" contentEditable={false}>
+          {t("comparison.cell.stopped")}
         </span>
       )}
       {!isEditing && cell.status === "failed" && (
@@ -441,16 +413,9 @@ function ComparisonCell({ node, editor, getPos }: ReactNodeViewProps) {
           label={t("comparison.cell.more")}
           tabIndex={-1}
           className="comparison-cell-menu"
-          foot={
-            <ComparisonRefillEstimate
-              handle={handle}
-              mode="refill"
-              requested={comparisonCellsSelected(handle)}
-            />
-          }
         />
       )}
-      {isCard && <ComparisonCellCard handle={handle} replace={card.replace === true} />}
+      {isCard && <ComparisonCellCard handle={handle} />}
     </NodeViewWrapper>
   );
 }

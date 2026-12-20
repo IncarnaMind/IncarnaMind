@@ -172,11 +172,11 @@ export class ChatNotReadyError extends Error {
 }
 
 /**
- * Thrown when automatic tagging's model can't be used yet, e.g. Jev is set up
- * but its key can't be read on this device. Documents wait until it can.
+ * Thrown while a decision model's host can't take a request: its key or its account details
+ * are missing, or the model's name isn't one a host serves.
  */
-export class TaggingNotReadyError extends TranslatableError {
-  override name = "TaggingNotReadyError";
+export class DecisionHostNotReadyError extends TranslatableError {
+  override name = "DecisionHostNotReadyError";
 }
 
 /**

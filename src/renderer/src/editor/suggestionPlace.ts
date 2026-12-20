@@ -39,16 +39,6 @@ export function suggestionPlace(state: EditorState): SuggestionPlace | null {
   return { pos: $at.pos, text };
 }
 
-/** Where a sentence ends, in English or Chinese: a Chinese full stop, or a Latin one before a space. */
-const SENTENCE_END = /[。！？]|[.!?](?=\s|$|["'”’)）])/gu;
-
-/** How many sentences a paragraph has: those it finished, and the one being written. */
-export function sentencesIn(text: string): number {
-  const finished = text.match(SENTENCE_END)?.length ?? 0;
-  const rest = text.split(SENTENCE_END).at(-1) ?? "";
-  return finished + (/[\p{L}\p{N}]/u.test(rest) ? 1 : 0);
-}
-
 const LATIN_END = /[\p{Script=Latin}\p{N}.,;:!?%)\]"'”’]$/u;
 const LATIN_START = /^[\p{Script=Latin}\p{N}(["'“‘]/u;
 

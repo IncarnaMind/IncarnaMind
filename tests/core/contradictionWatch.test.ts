@@ -1148,6 +1148,43 @@ describe("A Folder's contents changed", { timeout: 30_000 }, () => {
     );
   });
 
+  // protects=the line a background watch leaves says what its requests cost on a model billed per token; fails_when=a priced watch records no cost, or one of zero; no_claim=the amount itself, which the cost tests hold to the prices.
+  test("a background watch on a model billed per token records what its requests cost", async () => {
+    const calls: ModelCall[] = [];
+    const core = startCore(await createTempDataFolder(), {
+      createChatModel: () => checkingModel(PLANS, calls),
+      contradictionWatch: { delayMs: 0 },
+    });
+    core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
+    const provider = await core.saveChatProvider({
+      kind: "anthropic",
+      modelId: "claude-haiku-5-5",
+      apiKey: "sk-test",
+    });
+    if (!provider.service) throw new Error("Anthropic is a service.");
+    await core.allowDataFlow("checks", provider.service.id);
+    const sources = await createTempDataFolder();
+    const [tides, office] = (await addAndProcess(core, [
+      await writeSourceFile(sources, TIDES.name, TIDES.contents),
+      await writeSourceFile(sources, OFFICE.name, QUIET_OFFICE),
+    ])) as [Document, Document];
+    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
+    const { client } = await mindCiting(core, tides, folder.id);
+
+    await writeFile(office.path, OFFICE.contents);
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [office.id]);
+
+    await vi.waitFor(
+      () => expect(contradictionWatchOf(client.doc)).toMatchObject({ checked: 2, stop: null }),
+      { timeout: 10_000 },
+    );
+    const cost = contradictionWatchOf(client.doc)?.cost;
+    expect(cost?.currency).toBe("USD");
+    expect(cost?.amount).toBeGreaterThan(0);
+  });
+
   test("a full watch the User stops records that it ended early, never the complete record before it", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {

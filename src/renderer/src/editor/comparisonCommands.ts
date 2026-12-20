@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { COMPARISON_CELL_NODE, COMPARISON_TABLE_NODE } from "../../../core/api";
+import { COMPARISON_TABLE_NODE } from "../../../core/api";
 
 /** Where a comparison table is in the editor, by its id; null when it isn't there. */
 export function comparisonTableAt(editor: Editor, tableId: string): number | null {
@@ -40,12 +40,4 @@ export function comparisonCellInRow(
     offset += child.nodeSize;
   }
   return null;
-}
-
-export function comparisonCellNode(editor: Editor, questionId: string, fillId?: string) {
-  const { schema } = editor.state;
-  return schema.nodes[COMPARISON_CELL_NODE]?.create(
-    { questionId, status: "waiting", ...(fillId && { fillId }) },
-    schema.nodes.paragraph?.create(),
-  );
 }

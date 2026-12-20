@@ -1,7 +1,7 @@
 import { rename, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core, CoreAdapters, Document, Folder, SearchScope } from "../../src/core";
 import {
   answerEnded,
@@ -13,7 +13,6 @@ import {
 } from "../helpers/citations";
 import { startCore } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
-import { proposedFor } from "../helpers/library";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import {
   answerIn,
@@ -187,32 +186,6 @@ describe("Resolving a Search scope", { timeout: 30_000 }, () => {
     const before = searches.length;
     await askScoped(core, client, mind.id, { folderIds: [folder.id] });
     expect(searches).toHaveLength(before);
-  });
-
-  test("a Document proposed for a Folder joins its scope only once the User confirms it (#1569)", async () => {
-    let suggested = "";
-    const { core, client, mind, searches, id } = await setUpLibrary(
-      searchingModel(() => ({ text: JSON.stringify({ groupId: suggested, tags: [] }) })),
-    );
-    const folder = await core.createLibraryGroup({
-      name: "Research",
-      description: "Ocean science",
-    });
-    suggested = folder.id;
-    const [provider] = await core.listChatProviders();
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider?.id ?? "", modelId: "local" } },
-      automatic: false,
-    });
-    await core.classifyDocuments([id("Moon")]);
-    await vi.waitFor(async () => expect(await proposedFor(core, id("Moon"))).toBe(folder.id));
-
-    await askScoped(core, client, mind.id, { folderIds: [folder.id] });
-    expect(searches).toEqual([]);
-    const { items } = await core.getOrganizeReview();
-    await core.confirmOrganizeReview(items.map((item) => item.id));
-    await askScoped(core, client, mind.id, { folderIds: [folder.id] });
-    expect(searches).toEqual([["Moon"]]);
   });
 
   test("a Folder covers its Documents and those of its sub-Folders, at any depth", async () => {

@@ -6,7 +6,6 @@ import { ProblemLine, ProblemMark } from "../components/ProblemLine";
 import { stopEdit, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { useNoteAskShown } from "../ownAiInNote";
-import { useOwnAiOnly } from "../ownAiPanel";
 import { isComposing } from "./composing";
 import { EditProblemLine } from "./EditStatus";
 import { holdSelection } from "./heldSelection";
@@ -35,9 +34,8 @@ export function EditField({
   const language = useLanguage();
   const limitId = useId();
   const problem = useEdits((state) => state.problems[edit.mindId]);
-  const ownAiOnly = useOwnAiOnly() === true;
   const noteAskShown = useNoteAskShown(edit.mindId);
-  const inNoteAsk = ownAiOnly && noteAskShown;
+  const inNoteAsk = noteAskShown;
   const trimmedLength = field.text.trim().length;
   const tooLong = inNoteAsk && trimmedLength > MAX_NOTE_ASK_CHARS;
 

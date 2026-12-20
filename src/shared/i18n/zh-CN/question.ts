@@ -5,7 +5,6 @@ export const messages = {
   "question.fold": "收起回答",
 
   "question.label": "问题：",
-  "question.placeholder": "提一个问题…（输入 @ 选择搜索范围）",
   "question.setUp": "去设置",
   "question.unfold": "展开回答",
 } satisfies Record<keyof typeof english, string>;

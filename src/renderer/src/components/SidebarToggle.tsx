@@ -3,7 +3,6 @@ import { shortcutLabel } from "../commands/keymap";
 import { files } from "../core";
 import { withKeys } from "../editor/withShortcut";
 import { useT } from "../i18n";
-import { useTaggingAlert } from "../taggingAlert";
 import { SidebarLineIcon } from "./icons";
 import { iconButtonClass } from "./ui";
 
@@ -31,7 +30,6 @@ export function SidebarToggle({ place }: { place: "header" | "band" }) {
   const control = useContext(SidebarControlContext);
   const button = useRef<HTMLButtonElement>(null);
   const takeRefocus = control?.takeRefocus;
-  const taggingNeedsYou = useTaggingAlert((state) => state.needsYou);
   const inHeader =
     files.titleBar === "inset" && control !== null && (!control.hidden || control.peeking);
   const here = place === "header" ? inHeader : !inHeader;
@@ -45,10 +43,7 @@ export function SidebarToggle({ place }: { place: "header" | "band" }) {
   });
 
   if (!control || !here) return null;
-  const alert = control.hidden && taggingNeedsYou;
-  const label = control.hidden
-    ? t(alert ? "sidebar.show.taggingNeedsYou" : "sidebar.show")
-    : t("sidebar.hide");
+  const label = control.hidden ? t("sidebar.show") : t("sidebar.hide");
   return (
     <button
       ref={button}
@@ -59,17 +54,9 @@ export function SidebarToggle({ place }: { place: "header" | "band" }) {
       aria-controls="sidebar"
       title={withKeys(t, label, shortcutLabel("sidebar.toggle"))}
       onClick={control.toggle}
-      data-needs-you={alert || undefined}
       className={`${iconButtonClass} sidebar-toggle relative text-ink-secondary`}
     >
       <SidebarLineIcon />
-      {alert && (
-        <span
-          aria-hidden="true"
-          data-testid="sidebar-toggle-dot"
-          className="absolute top-[3px] right-[3px] size-1.5 rounded-full bg-attention"
-        />
-      )}
     </button>
   );
 }

@@ -295,10 +295,6 @@ body {
   margin-left: -8px;
 }
 
-.panel-actions-end {
-  margin-left: auto;
-}
-
 /* The Meeting's thread (#2925): it scrolls inside the panel, whose height is capped, and its earlier items are one line each. */
 .panel-thread {
   flex-shrink: 1;

@@ -67,7 +67,7 @@ import { type LiveDocument, shownDocumentName } from "../../shared/citations";
 import { type CitedSentence, citedSentences } from "../../shared/citedSentences";
 import { sameWords, yoursLine } from "../../shared/commands";
 import { messageOf } from "../../shared/errorMessage";
-import { FIGURE_MARKER, withFigures, withFigureText } from "../../shared/figureMarkers";
+import { FIGURE_MARKER, withFigures } from "../../shared/figureMarkers";
 import { figureRunsOfAnswer, installFigureRuns } from "../../shared/figureRuns";
 import { readFigures } from "../../shared/figures";
 import { helpLayout, helpReplyRead } from "../../shared/helpReplyRead";
@@ -80,7 +80,6 @@ import {
 } from "../../shared/locations";
 import { holdsNothing, madeByAnswer } from "../../shared/madeMind";
 import { linkTableSources } from "../../shared/markdownTables";
-import { escapeMarkdownText } from "../../shared/markdownText";
 import { type CallHelpKind, HELP_SHAPE, type MeetingHelpKind } from "../../shared/meetingHelp";
 import {
   MISSING_NUMBER_REFUSED,
@@ -247,11 +246,9 @@ import {
 import { askTool } from "../tools/asks";
 import type { Findable } from "../tools/commands/find";
 import type { CommandWindow } from "../tools/commands/offered";
-import { proposedText } from "../tools/commands/organize";
 import { type CommandRename, renamesIn } from "../tools/commands/policy";
 import type { CommandsHost } from "../tools/commands/run";
 import type { CommandSteps } from "../tools/commands/steps";
-import { proposedTagsText } from "../tools/commands/tagWithAi";
 import { commandTools } from "../tools/commands/tools";
 import {
   type MindsForTools,
@@ -306,7 +303,6 @@ import { holdBack } from "./claimStream";
 import {
   type AskedPicture,
   askedText,
-  conversationContext,
   conversationContextOf,
   estimateTokens,
   MIND_TOKEN_LIMIT,
@@ -437,9 +433,6 @@ export { createAiSdkAnswerEngine } from "./engine";
  */
 const ANSWER_WRITE_INTERVAL_MS = 50;
 
-/** The commands that only propose, whose reply the app writes (#1569, #2339). */
-const PROPOSES: ReadonlySet<string> = new Set(["documents.organize", "documents.tagWithAi"]);
-
 /** The Tools an Answer calls to work a figure out: once it calls one, its later steps think harder (#3462). */
 const WORKING_TOOLS: ReadonlySet<string> = new Set([
   DOCUMENT_TOOLS.calculate,
@@ -455,7 +448,7 @@ interface Generation {
   model: ChatModelChoice;
   /** Writes what has arrived with the final status, now. Later calls do nothing. */
   finish(outcome: Outcome): void;
-  /** A Task's work (a comparison table's cell): its Task, not the Answer, holds background work back. */
+  /** Written in the background: it doesn't hold background work back as an Answer does. */
   task: boolean;
 }
 
@@ -586,28 +579,7 @@ export interface AnswerConversations {
 /** Why a Question wasn't asked, before anything was kept or sent. */
 type NotAsked = Extract<AskResult, { reason: "not-ready" | "skill-unavailable" }>;
 
-/**
- * An Answer written for an outside agent (see `answerOutside`): its Markdown
- * with Citation markers and its Citations, each checked; or why it wasn't
- * asked: the default chat model isn't ready, Local mode keeps the Question
- * from a model off this computer, or the User has yet to allow the model.
- */
-export type OutsideAnswer =
-  | { asked: false; reason: "not-ready" | "consent-needed" | "local-mode" }
-  | {
-      asked: true;
-      status: "done" | "stopped" | "failed";
-      /** With its calculated figures written in as their shown text. */
-      markdown: string;
-      citations: MarkedCitation[];
-      /** Each Document its model was given anything of, by id, cited or not. */
-      read: string[];
-      error: ProviderError | null;
-      /** Where the Question went: the chat model's service; null for a model on this computer. */
-      service: ExternalService | null;
-    };
-
-/** A comparison table's cell as written (see `answerCell`). */
+/** A Meeting's notes as filled in (see `answerMeetingFill`). */
 export interface CellAnswer {
   status: "done" | "stopped" | "failed";
   markdown: string;
@@ -885,9 +857,8 @@ export interface AnswersOptions {
   scripts: AnswerScripts;
   /**
    * Hears whether any Answer is being written, each time that changes: from
-   * when the first one starts until none is left. Background model work and
-   * Tasks give way to Answers (see ../backgroundQueue, ../runs/tasks); a
-   * Task's own cells don't count.
+   * when the first one starts until none is left. Background model work
+   * gives way to Answers (see ../backgroundQueue).
    */
   onWritingChange?(writing: boolean): void;
   reportError(error: unknown): void;
@@ -1622,14 +1593,10 @@ export function createAnswers(options: AnswersOptions) {
      * Tools only.
      */
     help?: CallHelpKind;
-    /** Written for a Task (#126), which gives way to Answers itself (see ../runs/tasks). */
+    /** Written in the background of the User's work, as a Meeting's notes are filled in. */
     task?: boolean;
-    /** Offers web search's Tools whatever the Question says: a Research Task's Web source (#130). */
-    web?: boolean;
     /** "Analyse data…" was chosen (#447): `run_analysis` is offered whatever the Search scope holds. */
     analyse?: boolean;
-    /** Hears each Tool call as it starts and as it ends, a call the Answer's end cut short too. */
-    onCall?(call: AnswerToolCall): void;
     /**
      * An Answer in the assistant (#202): the Mind it was asked from and the
      * Blocks the User selected there, where a Mind it makes goes, and what
@@ -2319,7 +2286,6 @@ export function createAnswers(options: AnswersOptions) {
             typeof value === "string" ? withoutWrittenIds(value, ids) : value,
           ]),
         );
-        if (cut) input.onCall?.({ ...call });
       }
       settle(outcome.status);
       const judging = judgesItsSentences() && outcome.status !== "failed";
@@ -2427,7 +2393,6 @@ export function createAnswers(options: AnswersOptions) {
       }
       toolCalls.push(call);
       announce("answer.toolCallStarted", { ...place, answerId, call: { ...call } });
-      input.onCall?.({ ...call });
       writeSoon();
     };
     const callFinished = (
@@ -2465,7 +2430,6 @@ export function createAnswers(options: AnswersOptions) {
       if (found.commandProblem) call.commandProblem = found.commandProblem;
       if (found.asked) call.asked = found.asked;
       announce("answer.toolCallFinished", { ...place, answerId, call: { ...call } });
-      input.onCall?.({ ...call });
       writeSoon();
     };
     const setApproval = (id: string, approval: ToolCallApproval) => {
@@ -2483,10 +2447,6 @@ export function createAnswers(options: AnswersOptions) {
     const analysisCalls = new Map<string, AnalysisCall>();
     const commandsFound = new Map<string, CommandsFound>();
     const commandsDone = new Map<string, CommandDone>();
-    /** What else the User asked for beside an Organize or a Tag with AI that ran, as its call named it. */
-    const organizedAndAsked = () =>
-      [...commandsDone.values()].find((done) => PROPOSES.has(done.command) && done.alsoAsked)
-        ?.alsoAsked ?? null;
     const commandProblems = new Map<string, CommandProblem>();
     /** A command's approval as it first asked, for asking again when its files changed (#2514). */
     const commandApprovals = new Map<string, Extract<ToolCallToApprove, { tool: "run_command" }>>();
@@ -3224,9 +3184,9 @@ export function createAnswers(options: AnswersOptions) {
         callFinished(id, false, null);
       }
       // Web search's Tools, with a model whose provider searches it, while the User has it on (#128).
-      const web = outside && !input.web ? undefined : options.web;
+      const web = outside ? undefined : options.web;
       let webService: ExternalService | null = null;
-      if (web && (input.web || roomForOutside)) {
+      if (web && roomForOutside) {
         try {
           webService = await web.service(model);
         } catch (error) {
@@ -3959,18 +3919,6 @@ export function createAnswers(options: AnswersOptions) {
           },
         },
         {
-          // The Organize call said the User asked for more: an empty reply is asked once for it.
-          name: "organize-rest",
-          check: (text) => {
-            const asked = organizedAndAsked();
-            if (text.trim() !== "" || asked === null) return null;
-            return {
-              claims: [],
-              note: `Your reply is empty. The User also asked, as the call put it: “${asked}”. Answer that now, in the User's language, leaving organizing and tagging out.`,
-            };
-          },
-        },
-        {
           name: "claimed-fixes",
           check: (text) => {
             const unmade = minds
@@ -4269,44 +4217,9 @@ export function createAnswers(options: AnswersOptions) {
           const says = (line: string) => holds(line, false);
           const saysName = (name: string) => holds(name, true);
           // What a command did, in the app's own words, so the reply and the card agree
-          // (#2252): the Folders Organize proposed for the Documents, which the app alone says
-          // (#1569), and the Tags merged.
+          // (#2252): the Tags merged.
           const resultLines: ((each: Language) => string)[] = [];
           for (const done of commandsDone.values()) {
-            const folders = done.folders;
-            if (done.command === "documents.organize" && folders && folders.length > 0)
-              resultLines.push((each) => proposedText(each, folders));
-            const tags = done.tags;
-            const tagged = done.items.length;
-            if (done.command === "documents.tagWithAi" && tags && tags.length > 0)
-              resultLines.push((each) => proposedTagsText(each, tagged, tags));
-            if (done.command === "documents.organize" && done.untouched) {
-              const count = done.untouched;
-              resultLines.push((each) =>
-                translate(
-                  each,
-                  count === 1 ? "answer.commands.untouched.one" : "answer.commands.untouched",
-                  { count },
-                ),
-              );
-            }
-            if (done.command === "documents.organize" && done.unsorted) {
-              const count = done.unsorted;
-              resultLines.push((each) =>
-                translate(
-                  each,
-                  count === 1 ? "answer.commands.unsorted.one" : "answer.commands.unsorted",
-                  { count },
-                ),
-              );
-            }
-            // Asked again and still nothing: the reply says what wasn't done, never nothing.
-            if (PROPOSES.has(done.command) && done.alsoAsked && reply.trim() === "") {
-              const asked = done.alsoAsked;
-              resultLines.push((each) =>
-                translate(each, "answer.commands.notDone", { asked: escapeMarkdownText(asked) }),
-              );
-            }
             const merges = done.merges;
             if (
               done.command === "tag.merge" &&
@@ -5576,127 +5489,7 @@ export function createAnswers(options: AnswersOptions) {
     },
 
     /**
-     * Answers a Question for an outside agent (#351) from these Documents, on
-     * the default chat model, as the assistant would but kept nowhere: the
-     * Answer comes back once written, its Citations checked. Asks nothing of
-     * the User: if the chat model isn't ready, or its data flow not allowed
-     * yet, it says so instead. `signal` stops it, keeping what was written.
-     */
-    async answerOutside(
-      question: string,
-      documentIds: string[],
-      signal: AbortSignal,
-    ): Promise<OutsideAnswer> {
-      const readiness = await options.readiness(undefined);
-      if (!readiness.ready) {
-        return {
-          asked: false,
-          reason: readiness.reason === "local-mode" ? "local-mode" : "not-ready",
-        };
-      }
-      if (readiness.consent === "needed") return { asked: false, reason: "consent-needed" };
-      const model = { providerId: readiness.provider.id, modelId: readiness.modelId };
-      const { service } = readiness.provider;
-      const answerId = randomUUID();
-      return new Promise<OutsideAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: null },
-            write(answer, outcome) {
-              if (outcome) {
-                const shown = new Map(answer.figures().map((figure) => [figure.marker, figure]));
-                resolve({
-                  asked: true,
-                  status: outcome.status,
-                  markdown: withFigureText(answer.markdown, (marker) => shown.get(marker) ?? null),
-                  citations: answer.citations(),
-                  read: answer.documentsRead(),
-                  error: outcome.status === "failed" ? outcome.error : null,
-                  service,
-                });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model,
-          context: conversationContext([], question),
-          // The agent's Question is untrusted too, but nothing here can write or send (ADR-0013).
-          contextReasons: [],
-          documentIds,
-          emptyScope: options.documents.searchableCount(documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (signal.aborted) stop();
-        else signal.addEventListener("abort", stop, { once: true });
-      });
-    },
-
-    /**
-     * Writes one cell of a comparison table (#98) from `documentIds` alone
-     * (its row's Document: a one-Document Search scope), as a check Run,
-     * offered the Documents' search and `cite` only, and kept nowhere: it
-     * comes back once written, its Citations checked, as the Blocks a Mind
-     * holds. The model is ready and allowed already. `signal` stops it.
-     * `onText` hears the words as they stream, before the Citations are checked.
-     */
-    answerCell(input: {
-      context: QuestionContext;
-      documentIds: string[];
-      model: ChatModelChoice;
-      signal: AbortSignal;
-      onText?(streamed: Pick<CellAnswer, "markdown" | "blocks">): void;
-      /** How much it thinks first, when not as a comparison cell does. */
-      thinking?: "summary";
-    }): Promise<CellAnswer> {
-      const answerId = randomUUID();
-      return new Promise<CellAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: null },
-            write(answer, outcome) {
-              if (outcome) {
-                resolve({
-                  status: outcome.status,
-                  markdown: answer.markdown,
-                  blocks: answer.blocks(),
-                  citations: answer.citations(),
-                  changedScale: outcome.status === "done" ? answer.changedScale() : null,
-                  error: outcome.status === "failed" ? outcome.error : null,
-                });
-              } else if (answer.markdown !== "") {
-                input.onText?.({ markdown: answer.markdown, blocks: answer.blocks() });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model: input.model,
-          context: input.context,
-          contextReasons: [],
-          documentIds: input.documentIds,
-          emptyScope: options.documents.searchableCount(input.documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-          toolSet: "check",
-          checkScales: true,
-          task: true,
-          ...(input.thinking && { thinking: input.thinking }),
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (input.signal.aborted) stop();
-        else input.signal.addEventListener("abort", stop, { once: true });
-      });
-    },
-
-    /**
-     * Fills a Meeting's notes in (#142) as a check Run kept nowhere, as a cell is: from the
+     * Fills a Meeting's notes in (#142) as a check Run kept nowhere: from the
      * Transcript's `passages`, shown with the Question, its Search scope `documentIds`. Its
      * Citations are checked as any Answer's. The model is ready and allowed already.
      */
@@ -5741,67 +5534,6 @@ export function createAnswers(options: AnswersOptions) {
           thinking: "answer",
           task: true,
           transcript: input.passages,
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (input.signal.aborted) stop();
-        else input.signal.addEventListener("abort", stop, { once: true });
-      });
-    },
-
-    /**
-     * Does one step of a Research Task (#130) as an Answer kept nowhere, as a
-     * cell is: from the Documents of `documentIds` (null: every Document)
-     * and, with `web`, the web, whatever the step's words; a page it reads is
-     * saved into the Folder of `mindId`. It uses no Connector and no Skill
-     * script, so nothing it does waits for the User. The model is ready and
-     * allowed already. `onCall` hears each Tool call as it starts and as it ends.
-     */
-    answerResearch(input: {
-      mindId: string;
-      context: QuestionContext;
-      documentIds: string[] | null;
-      web: boolean;
-      model: ChatModelChoice;
-      signal: AbortSignal;
-      onCall(call: AnswerToolCall): void;
-    }): Promise<CellAnswer> {
-      const answerId = randomUUID();
-      return new Promise<CellAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: input.mindId },
-            write(answer, outcome) {
-              if (outcome) {
-                resolve({
-                  status: outcome.status,
-                  markdown: answer.markdown,
-                  blocks: answer.blocks(),
-                  citations: answer.citations(),
-                  changedScale: null,
-                  error: outcome.status === "failed" ? outcome.error : null,
-                });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model: input.model,
-          context: input.context,
-          contextReasons: [],
-          documentIds: input.documentIds,
-          emptyScope:
-            !input.web &&
-            input.documentIds !== null &&
-            options.documents.searchableCount(input.documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-          task: true,
-          // A Research step keeps its provider's default effort: no quality set measures it yet (#1631).
-          thinking: "summary",
-          web: input.web,
-          onCall: input.onCall,
         });
         const stop = () => active.get(answerId)?.finish({ status: "stopped" });
         if (input.signal.aborted) stop();

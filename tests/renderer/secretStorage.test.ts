@@ -159,22 +159,6 @@ test.each(["en", "zh-CN"] as const)(
     useCalendars.setState({ calendars: { services: ["google"], accounts: [], signingIn: null } });
     const cases: [string, string, Record<string, unknown>][] = [
       [
-        "../../src/renderer/src/components/providers/DecisionKeyForm.tsx",
-        "DecisionKeyForm",
-        {
-          host: {
-            host: "example",
-            name: { en: "Example", zh: "示例" },
-            key: "own",
-            account: null,
-            hasKey: false,
-            keyUrl: "https://example.test",
-          },
-          onSaved: () => undefined,
-          onCancel: () => undefined,
-        },
-      ],
-      [
         "../../src/renderer/src/viewer/LockedPdf.tsx",
         "LockedPdf",
         { documentId: "example", onUnlocked: () => undefined },

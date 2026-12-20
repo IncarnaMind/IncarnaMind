@@ -97,6 +97,10 @@ function failureOf(error: unknown): OwnAiFailure | null {
   if (info === "unauthorized") return "signed-out";
   if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
   if (info === "contextWindowExceeded") return "too-long";
+  // Codex retried and never reached its service: no status means no answer came back at all.
+  const failed = object(info);
+  const connection = failed.httpConnectionFailed ?? failed.responseStreamConnectionFailed;
+  if (connection !== undefined && object(connection).httpStatusCode == null) return "offline";
   return null;
 }
 

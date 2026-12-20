@@ -423,6 +423,21 @@ async function run(message) {
     setInterval(() => say({ type: "keep_alive" }), 500);
     await new Promise(() => {});
   }
+  // As Claude Code ends a request whose model it couldn't reach: no category of its own.
+  if (mode === "offline") {
+    say({
+      type: "assistant",
+      isApiErrorMessage: true,
+      message: { content: [{ type: "text", text: "API Error: Connection error." }] },
+    });
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: true,
+      result: "API Error: Connection error.",
+    });
+    return;
+  }
   if (mode === "signed-out") {
     say({
       type: "assistant",

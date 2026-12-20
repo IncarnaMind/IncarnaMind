@@ -96,6 +96,7 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         configPath,
         JSON.stringify({
           mode: "normal",
+          referenceLines: paper.referenceLines,
           holdBeforeReport: true,
           holdFile: holdPath,
           logFile: logPath,
@@ -165,14 +166,14 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
           .toBe(true);
         await expect(checkBtn).toHaveAttribute("data-state", "checking");
 
-        // Ruling 1b: References row is already present WHILE claim sentences are still being checked,
-        // and STILL zero requests have reached the stub lookup servers!
-        if (!(await window.getByTestId("file-check-card").isVisible())) {
+        // The model hasn't yet said which paragraphs are entries (#4382).
+        const card = window.getByTestId("file-check-card");
+        if (!(await card.isVisible())) {
           await pointAndClick(window, checkBtn);
         }
+        await expect(card).toBeVisible();
         const line = window.getByTestId("references-line");
-        await expect(line).toBeVisible();
-        await expect(line.getByTestId("references-sends")).toContainText("80 references");
+        await expect(line).toHaveCount(0);
         expect(services.requests).toHaveLength(0);
 
         // Release claim check hold and let it finish; still zero lookup requests before pressing Check references
@@ -182,11 +183,25 @@ test.describe("Check stress suite: Reference Check, Export, Word Round-Trip & Sh
         });
         expect(services.requests).toHaveLength(0);
 
-        if (!(await window.getByTestId("file-check-card").isVisible())) {
+        if (!(await card.isVisible())) {
           await pointAndClick(window, checkBtn);
         }
+        await expect(card.getByTestId("file-check-references-left-out")).toContainText(
+          "80 reference entries",
+        );
         await expect(line).toBeVisible();
         await expect(line.getByTestId("references-sends")).toContainText("80 references");
+
+        await window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.setLocalOnly(true);
+        });
+        const local = card.getByTestId("references-local-mode");
+        await expect(local).toBeVisible();
+        await expect(line).toHaveCount(0);
+        await pointAndClick(window, local.getByTestId("references-local-mode-off"));
+        await expect(line.getByTestId("references-sends")).toContainText("80 references");
+        expect(services.requests).toHaveLength(0);
 
         const startMs = Date.now();
         await pointAndClick(window, line.getByTestId("references-check"));

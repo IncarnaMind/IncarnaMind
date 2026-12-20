@@ -88,7 +88,6 @@ async function recordedFill(language: Language, result: Result) {
     now: clock.now,
     notifications: { show },
   });
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   await core.updateSettings({
     user: { language },
     device: { meetingNoticeAccepted: true },

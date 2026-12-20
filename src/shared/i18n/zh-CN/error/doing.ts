@@ -24,7 +24,6 @@ export const messages = {
   "error.doing.noun.settings": "设置",
   "error.doing.noun.skills": "技能",
   "error.doing.noun.tags": "标签",
-  "error.doing.noun.tasks": "任务",
   "error.doing.noun.webPages": "网页",
   "error.doing.verb.add": "添加",
   "error.doing.verb.ask": "提问",

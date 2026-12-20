@@ -10,6 +10,7 @@
  *     - batchDelayMs?: number (delay before each report_check)
  *     - holdFile?: string (wait while this file exists after batch 1)
  *     - logFile?: string (JSONL log of every MCP call & sentence judged)
+ *     - referenceLines?: string[] (the reference entries in the test paper)
  *     - truth?: Array<{ match: string, verdict: string, sourceQuote?: string, wrongFragment?: string, rightFragment?: string }>
  */
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
@@ -303,10 +304,16 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
         }
       }
 
+      const references =
+        latestCfg.referenceLines &&
+        batch.references
+          ?.filter(({ text }) => latestCfg.referenceLines.includes(text))
+          .map(({ b }) => b);
       const next = await callTool("report_check", {
         mindId,
         task: batch.task,
         results,
+        ...(references && { references }),
       });
 
       logEvent(cfg, {

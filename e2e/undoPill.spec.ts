@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
@@ -188,10 +188,6 @@ for (const language of ["en", "zh-CN"] as const) {
         const card = await boxOf(window.getByTestId("card"));
         expect(Math.round(box.x)).toBe(16);
         expect(Math.round(box.y + box.height)).toBe(Math.round(card.y + card.height - 8));
-        const composer = window.getByTestId("assistant-composer");
-        if (await composer.isVisible()) {
-          expect(overlaps(box, await boxOf(composer))).toBe(false);
-        }
         // Below the Mind's last line: the card keeps that line clear of its foot.
         const lastLine = await lastLineBoxOf(
           window.getByTestId("mind-editor").locator(":scope > *").last(),

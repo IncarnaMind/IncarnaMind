@@ -421,7 +421,7 @@ test("a contradicted Citation's words are outlined in red on the page, never was
   expect(look.shadow).toContain("rgb(180, 35, 24)");
   const mark = window.getByTestId("viewer-quote-mark");
   await expect(mark).toHaveAttribute("data-check", "contradicted");
-  await expect(mark).toHaveAttribute("aria-label", /contradicted/);
+  await expect(mark).toHaveAttribute("aria-label", /contradicts the sentence/);
   await app.close();
 });
 

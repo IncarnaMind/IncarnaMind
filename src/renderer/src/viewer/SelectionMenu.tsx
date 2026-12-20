@@ -18,7 +18,6 @@ import { useAnnotations } from "../annotations";
 import { type CitationPick, citeChosenWords, usePickIn } from "../citationPick";
 import { paletteOpen, useViewerHandle } from "../commands/handles";
 import { keysHere, shortcutLabel } from "../commands/keymap";
-import { AddToMindPicker } from "../components/assistant/AddToMindPicker";
 import {
   ChatLineIcon,
   CopyLineIcon,
@@ -30,6 +29,7 @@ import { holdsQuote, useComposer } from "../composer";
 import { Popover } from "../editor/Popover";
 import { useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
+import { AddToMindPicker } from "./AddToMindPicker";
 import { type SelectionReader, selectionEnd } from "./selectedText";
 import {
   addRangeToNote,

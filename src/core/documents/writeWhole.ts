@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, open, rename, rm, stat, utimes } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, toNamespacedPath } from "node:path";
 import { hashBytes } from "./files";
 
 export interface WrittenFile {
@@ -47,7 +47,13 @@ export async function writeWholeFile(
   // power cut isn't counted as kept until they are.
   if (options.durable) {
     const folders = [dirname(path)];
-    for (let folder = dirname(path); made && folder !== dirname(made); folder = dirname(folder)) {
+    // Node on Windows names the folder it made `\\?\C:\…` though `path` reads `C:\…`.
+    const above = made === undefined ? undefined : toNamespacedPath(dirname(made));
+    for (
+      let folder = dirname(path);
+      above !== undefined && toNamespacedPath(folder) !== above && dirname(folder) !== folder;
+      folder = dirname(folder)
+    ) {
       folders.push(dirname(folder));
     }
     for (const folder of folders) {

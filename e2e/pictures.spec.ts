@@ -147,6 +147,9 @@ test("a screenshot pasted becomes a picture; its description is written in place
 test("typing after a picture inserted above another keeps both pictures", async () => {
   const { app, window, editor } = await startNote("en", 900);
   try {
+    // Asked for beside the Enter that opens it, the chooser can lose to the key: a system dialog
+    // opens instead, with no one to answer it (#1741). Asked for first, it is in place by then.
+    const chooser = window.waitForEvent("filechooser", { timeout: 20000 }).catch(() => null);
     const png = writePicture("picture.png", gradientPng());
     await loadFiles(window, [png]);
     await paste(window);
@@ -154,10 +157,12 @@ test("typing after a picture inserted above another keeps both pictures", async 
 
     await pointAndClick(window, editor.locator("p").first());
     await window.keyboard.type("/picture");
-    await expect(window.getByTestId("slash-item-picture")).toBeVisible();
-    const chooser = window.waitForEvent("filechooser");
+    // Enter runs the item the menu shows as chosen, and Picture is in sight from the first "/".
+    await expect(window.getByTestId("slash-item-picture")).toHaveAttribute("aria-selected", "true");
     await window.keyboard.press("Enter");
-    await (await chooser).setFiles(png);
+    const opened = await chooser;
+    if (!opened) throw new Error("The Picture item opened no file chooser.");
+    await opened.setFiles(png);
     await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
     await window.keyboard.type("Between pictures.");
     await expect(editor.getByTestId("mind-picture")).toHaveCount(2);

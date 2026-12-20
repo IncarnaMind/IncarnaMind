@@ -44,7 +44,6 @@ export const messages = {
   "connectors.directory.subscription": "需要你自己的 {product} 订阅",
   "connectors.directory.tool.changes": "可能修改内容",
   "connectors.directory.tool.reads": "只读",
-  "connectors.directory.try": "在助手里试试",
   "connectors.directory.what": "它能做什么",
   "connectors.directory.what.before": "连接后，它的工具会显示在这里。",
   "connectors.directory.what.listed": "IncarnaMind 审核过的工具。",

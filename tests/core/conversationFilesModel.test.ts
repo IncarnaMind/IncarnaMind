@@ -79,6 +79,35 @@ const OVERLAP: Op[] = [
   { k: "overlapLayouts", note: 0, prog: 0, doc: 1 },
 ];
 
+/**
+ * The person's own files in a conversation's folder (#4553): beside the copies they stay; in the
+ * library the app's record names they go at the next layout, as its index says; in a library only
+ * a manifest names, after a restore, they stay through every layout, clear and quit.
+ */
+const FOREIGN: Op[] = [
+  { k: "addDoc", folder: 0, name: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "foreign", conv: 0, where: 0 },
+  { k: "foreign", conv: 0, where: 1 },
+  { k: "foreign", conv: 0, where: 2 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "foreign", conv: 0, where: 2 },
+  { k: "foreign", conv: 0, where: 3 },
+  { k: "lostRecord" },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "foreign", conv: 0, where: 3 },
+  { k: "lostRecord" },
+  { k: "local", on: true },
+  { k: "local", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "foreign", conv: 0, where: 2 },
+  { k: "lostRecord" },
+  { k: "quitLayout", note: 0, prog: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "foreign", conv: 0, where: 3 },
+  { k: "local", on: true },
+];
+
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
 const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4338);
@@ -112,6 +141,16 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
     expect(result.error).toBeNull();
     expect(result.violations).toEqual([]);
     expect(result.outcomes.get("overlapping layouts")).toBe(2);
+  }, 120_000);
+
+  it("keeps the person's own files, and takes one added to the live library at the next layout", async () => {
+    await buildAgentShim();
+    const result = await runSequence(FOREIGN);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect(result.outcomes.get("foreign beside the copies")).toBe(2);
+    expect(result.outcomes.get("foreign in the live library")).toBe(5);
+    expect(result.outcomes.get("foreign kept once the record was lost")).toBe(4);
   }, 120_000);
 
   it(

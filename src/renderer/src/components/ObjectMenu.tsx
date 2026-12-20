@@ -53,15 +53,12 @@ const TEST_ID_PREFIX: Record<ObjectKind, string> = {
   canvas: "canvas",
   annotation: "annotation",
   folder: "folder",
-  tag: "tag",
   linkedFolder: "linked-folder",
   deleted: "deleted",
   citation: "citation",
   chart: "chart",
-  comparisonColumn: "comparison-column",
   comparisonCell: "comparison-cell",
   comparisonTable: "comparison-table",
-  comparisonRow: "comparison-row",
   answer: "answer",
   check: "check",
   block: "block",
@@ -145,19 +142,6 @@ export function useObjectMenu(
       },
     },
   };
-}
-
-/** "Tags…" opens the Tag picker the Document's row or header already has, once the menu has closed. */
-function tagsHere(
-  target: ObjectRef,
-  from: HTMLElement | null,
-  selection: readonly ObjectRef[],
-): CommandContext["here"] {
-  if (target.kind !== "document" || selection.length > 1) return {};
-  const picker = from
-    ?.closest(ROW)
-    ?.querySelector<HTMLButtonElement>('[data-testid="document-tags-menu"]');
-  return picker ? { "document.tags": () => requestAnimationFrame(() => picker.click()) } : {};
 }
 
 const surfaceOf = (element: Element | null): Surface => {
@@ -244,7 +228,7 @@ export function ObjectMenu({
   foot?: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const t = useT();
-  const { kind, id } = target;
+  const { kind } = target;
   const without = menuLeavesOut(kind, leftOut, only);
   // The first item, though a switch at its foot is checked.
   const menu = usePopoverMenu({ focus: "first", ...(align && { align }) });
@@ -265,9 +249,8 @@ export function ObjectMenu({
   useEffect(() => {
     const element = button.current;
     if (!element) return;
-    const alone: ObjectRef = { kind, id };
-    return showPlace(element, () => ({ ...tagsHere(alone, element, []), ...hereNow.current }));
-  }, [button, kind, id]);
+    return showPlace(element, () => ({ ...hereNow.current }));
+  }, [button]);
   // Selected, the menu is for the whole selection; else for this one alone.
   const held = useSelection((state) => (state.keys.has(keyOf(target)) ? state : null));
 
@@ -279,7 +262,7 @@ export function ObjectMenu({
       : [],
     focus: target,
     surface,
-    here: { ...tagsHere(target, button.current, chosen), ...here },
+    here,
     ...(note && { note }),
     ...(tabId && { tabId }),
   };
@@ -291,9 +274,7 @@ export function ObjectMenu({
       : buildMenu(target.kind, forSelection, without);
   // Kinds mixed in the selection that share no command: the menu is this row's own.
   const alone = menu.open && forSelection.selection.length > 0 && selectionEntries.length === 0;
-  const ctx: CommandContext = alone
-    ? { ...forSelection, selection: [], here: { ...tagsHere(target, button.current, []), ...here } }
-    : forSelection;
+  const ctx: CommandContext = alone ? { ...forSelection, selection: [], here } : forSelection;
   const entries = alone ? buildMenu(target.kind, ctx, without) : selectionEntries;
 
   const run = (item: MenuItem) => {

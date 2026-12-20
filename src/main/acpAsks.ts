@@ -272,6 +272,23 @@ export function actionOfAcpTool(
   const filePath = explicitFilePathOf(toolCall, input);
   const hasEdit = hasFileEditFields(toolCall, input);
 
+  // agy 1.6.1 wraps MCP requests in an execute call with no command line.
+  if (forCard && name === "call_mcp_tool" && kind === "execute" && !filePath && !hasEdit) {
+    const serverName = text(input.ServerName).trim();
+    const tool = text(input.ToolName).trim();
+    const args = input.Arguments;
+    if (
+      serverName &&
+      tool &&
+      args !== null &&
+      typeof args === "object" &&
+      !Array.isArray(args) &&
+      Object.keys(input).length === 3
+    ) {
+      return mcpCardOf({ server: serverName, tool }, name, title, object(args), toolCall);
+    }
+  }
+
   if (name === "exec") {
     const code = text(input.source) || text(input.code) || explicitCommand;
     if (code !== "") {

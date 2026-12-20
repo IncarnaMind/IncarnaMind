@@ -396,7 +396,6 @@ test("finds every kind by name, a Chinese name by its pinyin, and a name with a 
   await window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await core.createLibraryGroup({ name: "财务", description: "" });
-    await core.createTag({ name: "Logistics" });
   });
   await writeMind(window, ["Contract checklist"]);
 
@@ -407,11 +406,10 @@ test("finds every kind by name, a Chinese name by its pinyin, and a name with a 
     await window.keyboard.press("Escape");
     await expect(palette(window)).toBeHidden();
   };
-  await finds("caiwu", "foldersAndTags", "财务");
-  await finds("cw", "foldersAndTags", "财务");
+  await finds("caiwu", "folders", "财务");
+  await finds("cw", "folders", "财务");
   await finds("hetong", "documents", "合同");
   await finds("contarct", "minds", "Contract checklist");
-  await finds("logist", "foldersAndTags", "Logistics");
   await finds("rate card", "documents", "Rate card");
   await app.close();
 });
@@ -642,7 +640,7 @@ test("Add Documents… and Link a folder… are found by name, and an empty ⌘K
   await app.close();
 });
 
-test("Rename, Move to… and Tags… run from ⌘K on the Mind or Document in front, and on a row in focus", async () => {
+test("Rename and Move to… run from ⌘K on the Mind or Document in front, and on a row in focus", async () => {
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -681,17 +679,9 @@ test("Rename, Move to… and Tags… run from ⌘K on the Mind or Document in fr
   await expect(picker).toBeHidden();
   await expect(window.getByTestId("undo-message")).toContainText("Finance");
 
-  // A Document in front: Tags… opens its picker and Move to… the Folder picker.
+  // A Document in front: Move to… opens the Folder picker.
   await openDocumentFromAll(window, /./);
   await expect(window.getByTestId("viewer-header")).toBeVisible();
-  await openPalette(window);
-  await window.keyboard.type("tags");
-  await expect(
-    group(window, "actions").locator('[data-key="command:document.tags"]'),
-  ).toBeVisible();
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("document-tags-popover").first()).toBeVisible();
-  await window.keyboard.press("Escape");
   await openPalette(window);
   await window.keyboard.type("move to");
   await window.keyboard.press("Enter");

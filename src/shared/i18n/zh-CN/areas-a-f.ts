@@ -42,7 +42,6 @@ import { messages as contradictionsMessages } from "./contradictions";
 import { messages as conversationMessages } from "./conversation";
 import { messages as copilotMessages } from "./copilot";
 import { messages as costMessages } from "./cost";
-import { messages as coverageMessages } from "./coverage";
 import { messages as dateMessages } from "./date";
 import { messages as decisionsMessages } from "./decisions";
 import { messages as deletedMessages } from "./deleted";
@@ -114,7 +113,6 @@ export const messages = {
   ...conversationMessages,
   ...copilotMessages,
   ...costMessages,
-  ...coverageMessages,
   ...dateMessages,
   ...decisionsMessages,
   ...deletedMessages,

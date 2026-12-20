@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
-import type { CheckSentencesResult, ClaimCheckFailure } from "../../../core/api";
+import type { ClaimCheckFailure } from "../../../core/api";
 import { runnerName, useAskedAgent } from "../askedAgent";
 import { askAgent } from "../askYourAi";
 import { openClaudeCodeSignIn } from "../claudeCodeInstall";
@@ -8,8 +8,6 @@ import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { setOwnAiClaimProblem, useOwnAiClaimProblems } from "./followClaimCheck";
-
-export type OwnAiNarrowProblem = Extract<CheckSentencesResult, { kind: "own-ai-problem" }>;
 
 /**
  * Keeps a multi-part card's height steady while its rows settle (#2313), lets a whole-sentence

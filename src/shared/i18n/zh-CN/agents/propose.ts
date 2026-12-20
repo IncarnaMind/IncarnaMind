@@ -26,8 +26,6 @@ export const messages = {
     "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
   "agents.propose.citationHandleChangedNamed":
     "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
-  "agents.propose.citationHandleOutOfReach":
-    "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationInParagraph": "在 {where} 中：{text}",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的 [:…] 句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的 [cite:…] 引用标识。",
@@ -63,6 +61,8 @@ export const messages = {
   "agents.propose.elsewhere.agent":
     "你读取这篇笔记后，另一个 AI 修改了其他部分；如需用到，请重新读取。",
   "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",
+  "agents.propose.keptTyping":
+    "你上一次修改从这篇笔记删去的一段又回来了：用户当时正在其中输入。不要告诉用户它已删除。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":

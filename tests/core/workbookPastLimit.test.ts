@@ -401,16 +401,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(docs.find((d) => d.id === csvDoc.id)?.notRead).toContain("20,001");
       expect(docs.find((d) => d.id === smallDoc.id)?.notRead).toBeUndefined();
 
-      // 2. list_sorting carries notRead for cut workbook, omits for small workbook.
-      const sorting = structured<{
-        documents: { id: string; notRead?: string }[];
-      }>(await client.callTool({ name: "list_sorting", arguments: {} }));
-      expect(sorting.documents.find((d) => d.id === bigDoc.id)?.notRead).toContain(
-        "not read for search",
-      );
-      expect(sorting.documents.find((d) => d.id === smallDoc.id)?.notRead).toBeUndefined();
-
-      // 3. read_passages carries notRead for cut workbook, omits for small workbook.
+      // 2. read_passages carries notRead for cut workbook, omits for small workbook.
       const readBig = structured<{ notRead?: string; passages: { passageId: string }[] }>(
         await client.callTool({
           name: "read_passages",
@@ -426,7 +417,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       );
       expect(readSmall.notRead).toBeUndefined();
 
-      // 4. search carries notRead even on a 0-hit query for an unindexed sheet name!
+      // 3. search carries notRead even on a 0-hit query for an unindexed sheet name!
       const zeroHit = structured<{ passages: unknown[]; notRead?: string }>(
         await client.callTool({
           name: "search",
@@ -437,7 +428,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(zeroHit.notRead).toContain("Read in part:");
       expect(zeroHit.notRead).toContain(bigDoc.name);
 
-      // 5. check_mind_yourself carries notRead when a Document in scope was read in part.
+      // 4. check_mind_yourself carries notRead when a Document in scope was read in part.
       const { mindId } = structured<{ mindId: string }>(
         await client.callTool({
           name: "create_mind",
@@ -452,7 +443,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       );
       expect(checkTask.notRead).toContain(bigDoc.name);
 
-      // 6. run_analysis on Sheet_08 (past the 20k index cut) reads ALL 3,000 rows!
+      // 5. run_analysis on Sheet_08 (past the 20k index cut) reads ALL 3,000 rows!
       const sheet8 = structured<{ id: string | null; report: string }>(
         await client.callTool({
           name: "run_analysis",
@@ -470,7 +461,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(sheet8.report).toContain('"Sheet_08"');
       expect(sheet8.report).not.toContain("has no sheet");
 
-      // 7. run_analysis on single sheet > 20,000 rows reads ALL 21,000 rows!
+      // 6. run_analysis on single sheet > 20,000 rows reads ALL 21,000 rows!
       const longRun = structured<{ id: string | null; report: string }>(
         await client.callTool({
           name: "run_analysis",
@@ -486,7 +477,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(longRun.report).toContain("220,510,500");
       expect(longRun.report).not.toContain("cut:");
 
-      // 8. run_analysis on long CSV (> 20,000 rows) reads ALL 20,050 rows!
+      // 7. run_analysis on long CSV (> 20,000 rows) reads ALL 20,050 rows!
       const csvRun = structured<{ id: string | null; report: string }>(
         await client.callTool({
           name: "run_analysis",
@@ -501,7 +492,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(csvRun.report).toContain("20,050 rows");
       expect(csvRun.report).not.toContain("cut:");
 
-      // 9. run_analysis on a hidden sheet names it as hidden, never "has no sheet", and reads it
+      // 8. run_analysis on a hidden sheet names it as hidden, never "has no sheet", and reads it
       // once the User turns on readHiddenSheets.
       const hiddenRun = structured<{ id: string | null; report: string }>(
         await client.callTool({
@@ -532,7 +523,7 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
       expect(hiddenAllowed.id).not.toBeNull();
       expect(hiddenAllowed.report).toContain("99");
 
-      // 10. Modifying a file on disk without re-indexing refuses cleanly (hash verified), and
+      // 9. Modifying a file on disk without re-indexing refuses cleanly (hash verified), and
       // re-indexing drops the cached whole-table copy and reads the new content.
       const changedCsvPath = await writeSourceFile(
         dataDir,

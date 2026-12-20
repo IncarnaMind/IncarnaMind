@@ -125,7 +125,7 @@ import {
 import { onTakenOut, takeOutOfHistory } from "./editor/takenOut";
 import { blockAt } from "./editor/writingPlace";
 import { translateNow as t } from "./i18n";
-import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
+import { asOneMindUpdate, EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "./mindCopies";
 import { rememberNamed, rememberTurnBlocks } from "./namedChanges";
 import { useAppStore } from "./store";
 import { pageUndoPlace, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -1204,7 +1204,6 @@ export function applyArrived(
         });
       }
       planned = planChanges(editor.state, requests);
-      let resolved: ReturnType<typeof writeAccepted> = [];
       const tracked = new AcceptingEdit();
       const recorded = new RecordingAccept();
       if (onRollback) {
@@ -1243,16 +1242,12 @@ export function applyArrived(
         requests,
       ));
       if (foldInto) edit.steps.push(...liveStepsOf(foldInto.edit));
-      asEditStep(edit, editor, () => {
-        resolved = writeAccepted(
-          edit.doc,
-          requests,
-          new SettingAside(),
-          tracked,
-          editor.schema,
-          recorded,
-        );
-      });
+      const aside = new SettingAside();
+      const resolved = asEditStep(edit, editor, () =>
+        asOneMindUpdate(edit.doc, [aside, tracked, recorded], () =>
+          writeAccepted(edit.doc, requests, aside, tracked, editor.schema, recorded),
+        ),
+      );
       if (foldInto) foldSteps(edit, editor);
       afterBlocks = snapshotFragment(contentBlocks);
       revert = diffFragmentSnapshots(beforeBlocks, afterBlocks);
@@ -1462,7 +1457,11 @@ export function applyArrivedInHistory(
   else history.stopCapturing();
   const before = history.undoStack.at(-1);
   try {
-    resolved = writeAccepted(doc, requests, new SettingAside(), new AcceptingEdit(), schema);
+    const aside = new SettingAside();
+    const tracked = new AcceptingEdit();
+    resolved = asOneMindUpdate(doc, [aside, tracked], () =>
+      writeAccepted(doc, requests, aside, tracked, schema),
+    );
   } finally {
     const after = history.undoStack.at(-1);
     if (after && after !== before) edit.steps.push(after);

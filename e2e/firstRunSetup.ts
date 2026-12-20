@@ -31,3 +31,10 @@ export async function skipFirstRunSetup(window: Page): Promise<void> {
   }
   await app.waitFor({ timeout: 60_000 });
 }
+
+export async function chooseMeetings(window: Page) {
+  const panel = window.getByTestId("setup-panel");
+  await panel.locator('[data-testid="setup-work"][data-value="meetings"] input').check();
+  const local = panel.getByTestId("setup-work-dont-send");
+  await ((await local.isVisible()) ? local : panel.getByTestId("setup-next")).click();
+}

@@ -675,5 +675,3 @@ export function createSources(options: SourcesOptions) {
     },
   };
 }
-
-export type Sources = ReturnType<typeof createSources>;

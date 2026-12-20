@@ -65,7 +65,6 @@ let root: Root | null = null;
 let container: HTMLElement;
 let Consent: ComponentType<{ read: ServicesView }>;
 let Line: ComponentType<{ read: ServicesView }>;
-let Choice: ComponentType;
 let Words: ComponentType<{ services: ServicesView }>;
 let PrivacyMeetings: ComponentType<{ services: ServicesView }>;
 let SetUp: ComponentType<{ service: TranscriptionServiceStatus; onDone(): void }>;
@@ -133,8 +132,6 @@ beforeEach(async () => {
   } = await import(settingsPath);
   Consent = settings.TranscriptionRouteConsent;
   Line = settings.TranscriptionRouteLine;
-  const choicePath = "../../src/renderer/src/components/meetings/TranscriptionRouteChoice.tsx";
-  ({ TranscriptionRouteChoice: Choice } = await import(choicePath));
   const wordsPath = "../../src/renderer/src/components/meetings/WordsToKnow.tsx";
   ({ WordsToKnow: Words } = await import(wordsPath));
   const privacyPath = "../../src/renderer/src/components/PrivacySettings.tsx";
@@ -513,101 +510,18 @@ describe.each(["en", "zh-CN"] as const)(
 );
 
 const SHEET = {
-  en: {
-    here: "Transcribe on this computer",
-    hereLine: "Private and free",
-    cloud: "Transcribe with Soniox",
-    price: "About $0.12 an hour",
-  },
-  "zh-CN": {
-    here: "在这台电脑上转写",
-    hereLine: "私密、免费",
-    cloud: "用 Soniox 转写",
-    price: "约每小时 $0.12",
-  },
+  en: { price: "About $0.12 an hour" },
+  "zh-CN": { price: "约每小时 $0.12" },
 } as const;
 
-// In the first recording's sheet and the set-up panel the line is the consent: choosing the
-// service there is what lets the audio go. Local mode offers neither a way to choose one.
-const withUse = soniox({
-  dataUse: {
-    summary: { en: "It keeps no audio.", zh: "它不保留音频。" },
-    url: { en: "https://example.test/en", zh: "https://example.test/zh" },
-  },
-});
+// In the set-up panel the line is the consent: choosing the service there is what lets the
+// audio go. Local mode offers no way to choose one.
 const byTestId = (id: string) => container.querySelector(`[data-testid="${id}"]`);
 const press = (element: Element | null) =>
   act(() => {
     element?.dispatchEvent(new window.Event("click", { bubbles: true }));
   });
 const mount = (element: ReturnType<typeof createElement>) => act(async () => root?.render(element));
-const mountChoice = async () => {
-  await mount(createElement(Choice));
-  await vi.waitFor(() => expect(useServices.getState().services).not.toBeNull());
-  await act(async () => undefined);
-};
-
-describe.each(["en", "zh-CN"] as const)("The first recording's sheet (%s)", (language) => {
-  const said = SENDS[language];
-  const sheet = SHEET[language];
-
-  // protects=a cloud service chosen with Local mode off is named, with where the audio goes, and its way back; fails_when=the sheet stops saying where the audio goes; no_claim=the choice's own button, which the smoke spec presses.
-  test("with Soniox chosen and Local mode off, names it and says where the audio goes", async () => {
-    served = [soniox()];
-    setUp(language, "soniox", false);
-    await mountChoice();
-    const line = byTestId("meeting-route");
-    expect(line?.getAttribute("data-route")).toBe("soniox");
-    expect(line?.textContent).toContain(sheet.cloud);
-    expect(line?.textContent).toContain(said.full);
-  });
-
-  // protects=Local mode with Soniox chosen earlier shows this computer alone, and never says where the audio goes or that it is paused; fails_when=CloudLine shows in Local mode here, or Soniox is offered; no_claim=Settings, which says it is paused.
-  test("with Soniox chosen earlier and Local mode on, shows this computer alone", async () => {
-    served = [soniox()];
-    setUp(language, "soniox", true);
-    await mountChoice();
-    const line = byTestId("meeting-route");
-    expect(line?.getAttribute("data-route")).toBe("local");
-    expect(line?.textContent).toBe(`${sheet.here}${sheet.hereLine}`);
-    expect(byTestId("meeting-route-other")).toBeNull();
-    expect(byTestId("meeting-route-here")).toBeNull();
-  });
-
-  // protects=each service under Other ways… says where its audio would go before it is chosen; fails_when=the list names no destination or its Use button is missing; no_claim=what pressing Use does.
-  test("with nothing chosen and Local mode off, the list says where each service's audio goes, with a Use button", async () => {
-    served = [withUse];
-    setUp(language, null, false);
-    await mountChoice();
-    await press(byTestId("meeting-route-other"));
-    expect(byTestId("meeting-route-ways")?.textContent).toContain(said.full);
-    expect(byTestId("meeting-route-use-soniox")).not.toBeNull();
-  });
-
-  // protects=Local mode with a key saved offers no cloud service here: no Other ways…, no list, no Use button; fails_when=a service can be chosen from the sheet in Local mode; no_claim=the core's own refusal, which the core tests cover.
-  test("with nothing chosen and Local mode on, offers no service to choose", async () => {
-    served = [withUse];
-    setUp(language, null, true);
-    await mountChoice();
-    expect(byTestId("meeting-route")?.textContent).toBe(`${sheet.here}${sheet.hereLine}`);
-    expect(byTestId("meeting-route-other")).toBeNull();
-    expect(byTestId("meeting-route-ways")).toBeNull();
-    expect(byTestId("meeting-route-use-soniox")).toBeNull();
-  });
-
-  // protects=Local mode turned on while the list is open takes the list, its destinations and its Use buttons away; fails_when=the open list stays; no_claim=turning it off again.
-  test("closes the list of services when Local mode comes on while it is open", async () => {
-    served = [withUse];
-    setUp(language, null, false);
-    await mountChoice();
-    await press(byTestId("meeting-route-other"));
-    expect(byTestId("meeting-route-use-soniox")).not.toBeNull();
-    await act(() => useAppStore.setState({ embedding: { localOnly: true } as never } as never));
-    expect(byTestId("meeting-route-ways")).toBeNull();
-    expect(byTestId("meeting-route-use-soniox")).toBeNull();
-    expect(container.textContent).not.toContain("Soniox");
-  });
-});
 
 describe.each(["en", "zh-CN"] as const)("Setting up a transcription service (%s)", (language) => {
   const said = SENDS[language];

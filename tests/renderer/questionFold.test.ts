@@ -5,7 +5,6 @@ import { describe, expect, test } from "vitest";
 import { ANSWER_BLOCK, QUESTION_BLOCK } from "../../src/core";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { foldToggled, questionFoldPlugin } from "../../src/renderer/src/editor/questionFold";
-import { sentencesEnd, spokenText } from "../../src/renderer/src/editor/spokenText";
 
 const schema = getSchema(noteExtensions());
 
@@ -55,31 +54,5 @@ describe("folding a Question", () => {
     toggled(stateOf("mind-2"), "q1");
     expect(folded(stateOf("mind-2"))).toHaveLength(2);
     expect(folded(stateOf("mind-3"))).toEqual([]);
-  });
-});
-
-describe("what a streaming Answer reads out", () => {
-  test("its whole sentences so far, Latin and Chinese", () => {
-    expect(sentencesEnd("Spring tides come twice. They are", 0)).toBe(24);
-    expect(sentencesEnd("It is 2.5 m high", 0)).toBe(0);
-    expect(sentencesEnd("大潮每月两次。小潮", 0)).toBe(7);
-    expect(sentencesEnd("One. Two. Three", 5)).toBe(9);
-  });
-
-  test("words, without Citation markers, code, formulas or Markdown marks", () => {
-    expect(
-      spokenText(
-        "Your Documents answer this [^1].\n\n- It **streams** in\n- Math: $E = mc^2$\n\n```js\nlog();\n```\n\nThat is all.",
-      ),
-    ).toBe("Your Documents answer this. It streams in Math: That is all.");
-  });
-
-  // protects=a Citation's id the model wrote as text isn't read aloud while the Answer streams (#1800); fails_when=the screen reader says "C1"; no_claim=none beyond protects.
-  test("a Citation's id written as text is not read out", () => {
-    expect(
-      spokenText(
-        "It drops recurrence [Attention, p. 1 · C1]. 它不用循环【Attention, p. 1 · C2】。",
-      ),
-    ).toBe("It drops recurrence. 它不用循环。");
   });
 });

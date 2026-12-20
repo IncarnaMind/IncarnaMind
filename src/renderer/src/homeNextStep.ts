@@ -1,13 +1,6 @@
-import type { CheckItemState, ConversationAnswer, ConversationMessage, Mind } from "../../core/api";
-import { answerBlocks, hasText } from "../../shared/answerBlocks";
+import type { CheckItemState, Mind } from "../../core/api";
 import type { NoteHealth } from "./editor/healthCounts";
 import type { NoteState } from "./noteState";
-
-export interface HomeAnswer {
-  id: string;
-  conversationId: string;
-  updatedAt: string;
-}
 
 export interface HomeNote {
   mind: Mind;
@@ -35,59 +28,10 @@ export interface HomeSavedWord {
 
 export type HomeNextStep =
   | { kind: "add" | "ask" }
-  | { kind: "write"; answer: HomeAnswer }
   | { kind: "check" | "look" | "export"; note: HomeNote; count: number }
   | { kind: "check" | "look"; file: HomeFile; count: number }
   | { kind: "exported"; saved: HomeSavedWord };
 
-export const isExampleAnswer = (
-  answer: Pick<ConversationAnswer, "id" | "steps">,
-  examples: ReadonlySet<string>,
-): boolean => answer.steps?.example === true || examples.has(answer.id);
-
-export const ownAnswer = (
-  answer: Pick<ConversationAnswer, "id" | "status" | "steps">,
-  examples: ReadonlySet<string>,
-): boolean => answer.status === "done" && !isExampleAnswer(answer, examples);
-
-/**
- * The Answer Home may offer to write: the User's newest own one with text that no note holds, in
- * the conversation the assistant shows. None while the assistant is folded, or while a newer
- * Answer is on its way, when "the Answer" would mean an older one. Home never writes an Answer the
- * User can't read first (#2291), such as one from before a relaunch, which opens on a new chat.
- */
-export function shownAnswer(
-  messages: readonly ConversationMessage[],
-  {
-    folded,
-    onItsWay,
-    examples,
-    filed,
-  }: {
-    folded: boolean;
-    onItsWay: boolean;
-    examples: ReadonlySet<string>;
-    filed: ReadonlySet<string>;
-  },
-): HomeAnswer | null {
-  if (folded || onItsWay) return null;
-  const answers = messages.filter(
-    (each): each is ConversationAnswer =>
-      each.kind === "answer" && ownAnswer(each, examples) && !filed.has(each.id),
-  );
-  // Newest first, so the text of only the one offered is read, not every Answer on each token.
-  answers.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const answer = answers.find((each) => hasText(answerBlocks(each)));
-  return answer
-    ? { id: answer.id, conversationId: answer.conversationId, updatedAt: answer.updatedAt }
-    : null;
-}
-
-/**
- * The one step Home offers, from the newer of the User's latest unfiled Answer and their most
- * recently updated note. After the first export of a note of their own, only the note's check
- * states show, and an export this session stands in until it is opened.
- */
 /** A handed-over file's step: Check it, or look at what its check found; none while it runs. */
 function fileStepOf(file: HomeFile): HomeNextStep | null {
   const { state } = file;
@@ -96,16 +40,19 @@ function fileStepOf(file: HomeFile): HomeNextStep | null {
   return null;
 }
 
+/**
+ * The one step Home offers, from the User's most recently updated note and the file their AI
+ * handed over last. After the first export of a note of their own, only the note's check
+ * states show, and an export this session stands in until it is opened.
+ */
 export function chooseHomeNextStep({
   hasDocuments,
-  answers,
   note,
   file = null,
   exported,
   saved,
 }: {
   hasDocuments: boolean;
-  answers: readonly HomeAnswer[];
   note: HomeNote | null;
   /** The file the User's AI handed over last, when there is one. */
   file?: HomeFile | null;
@@ -114,19 +61,6 @@ export function chooseHomeNextStep({
 }): HomeNextStep | null {
   if (saved) return { kind: "exported", saved };
   const fileStep = file && fileStepOf(file);
-  if (!exported) {
-    const answer = answers.reduce<HomeAnswer | null>(
-      (latest, each) => (!latest || each.updatedAt > latest.updatedAt ? each : latest),
-      null,
-    );
-    if (
-      answer &&
-      (!note || answer.updatedAt > note.mind.updatedAt) &&
-      (!fileStep || !file || answer.updatedAt > file.at)
-    ) {
-      return { kind: "write", answer };
-    }
-  }
   if (fileStep && file && (!note || file.at > note.mind.updatedAt)) return fileStep;
   if (!exported && !note) return { kind: hasDocuments ? "ask" : "add" };
   if (!note) return null;

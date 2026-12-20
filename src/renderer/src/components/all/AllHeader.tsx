@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type { Tag } from "../../../../core/api";
 import { ALL_FILTERS, type AllFilter, type AllKind } from "../../allItems";
 import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
@@ -133,12 +132,10 @@ export function AllHeader({
   folders,
   hasUnfiled,
   kinds,
-  tags,
 }: {
   folders: readonly FilterFolder[];
   hasUnfiled: boolean;
   kinds: readonly AllKind[];
-  tags: readonly Pick<Tag, "id" | "name">[];
 }) {
   const t = useT();
   const filter = useAllView((state) => state.filter);
@@ -163,7 +160,7 @@ export function AllHeader({
               aria-selected={filter === each}
               data-testid="all-filter"
               data-value={each}
-              onClick={() => useAllView.setState({ filter: each })}
+              onClick={() => useAllView.setState({ filter: each, batchIds: null })}
               className={`-mb-px border-b-2 pb-1.5 text-ui whitespace-nowrap ${
                 filter === each
                   ? "border-ink text-ink"
@@ -176,7 +173,7 @@ export function AllHeader({
         </div>
         <div className="ml-auto flex items-center gap-1 pb-1">
           <SearchField />
-          <AllFilterMenu folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} tags={tags} />
+          <AllFilterMenu folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
           <button
             type="button"
             data-testid="all-view-toggle"

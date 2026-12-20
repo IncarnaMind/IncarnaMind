@@ -9,7 +9,7 @@ import {
 import type { CommandId } from "../../../shared/commands";
 import type { MessageKey } from "../../../shared/i18n";
 import { useApprovals } from "../approvals";
-import { organizeAskWhy, readTextLine } from "../commandFacts";
+import { readTextLine } from "../commandFacts";
 import { commands, labelOf } from "../commands/registry";
 import { FORMAT_LABELS } from "../exports";
 import { useGap, useT } from "../i18n";
@@ -39,7 +39,6 @@ const CHANGE: Readonly<Partial<Record<CommandId, [MessageKey, MessageKey]>>> = {
   "mind.delete": ["commands.ask.change.mind.delete", "commands.ask.change.mind.delete.one"],
   "folder.delete": ["commands.ask.change.folder.delete", "commands.ask.change.folder.delete.one"],
   "tag.delete": ["commands.ask.change.tag.delete", "commands.ask.change.tag.delete.one"],
-  "documents.organize": ["commands.ask.change.organize", "commands.ask.change.organize.one"],
   "tag.merge": ["commands.ask.change.tag.merge", "commands.ask.change.tag.merge.one"],
 };
 
@@ -54,7 +53,6 @@ function whyOf(t: Translate, ask: Change, gap: (before: string, after: string) =
       days: RECENTLY_DELETED_DAYS,
     });
   }
-  if (ask.reason === "organize") return organizeAskWhy(t, gap, ask);
   if (ask.reason === "merge") {
     return ask.merges && ask.merges.length > 1
       ? t("commands.ask.why.merge.groups")

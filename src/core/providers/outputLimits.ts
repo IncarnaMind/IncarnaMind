@@ -31,17 +31,6 @@ export const OUTPUT_LIMITS = {
   "meeting-brief": { most: 1536 },
   "meeting-summary": { most: 4_096 },
   "search-query": { most: 256 },
-  tags: { most: 768 },
-  // Several Documents tagged in one request, as Organize's run and Re-tag send them (#2339).
-  "tag-batch": { most: 3_600, each: 260 },
-  organize: { most: 512 },
-  folders: { most: 1_024 },
-  // Organize's plan at any size (../library/plan): a sample sorted, a batch placed, subfolders named.
-  // A sort lists its Folders, each named and described, before its Documents: Claude Haiku 5.5
-  // wrote about 270 tokens and 18 a Document, so a sort of 15 ran past 40 a Document (#2737).
-  "folder-plan": { most: 4_000, each: 40, base: 600 },
-  placements: { most: 2_048, each: 40 },
-  subfolders: { most: 4_000, each: 80 },
   "find-claims": { most: 4_000 },
   "claimed-changes": { most: 2_048 },
   // One word, after the thinking of a model that thinks first, as "quick-check" has room for.
@@ -61,9 +50,6 @@ export const OUTPUT_LIMITS = {
   // aside beside the batches still to come under the Answer's limit or the monthly cap, a batch has
   // this and an equal part of what those limits leave (#2962).
   "sentence-batch-records": { most: 2_400, each: 300 },
-  // Room for a model that thinks whatever it is asked, before its plan.
-  "research-plan": { most: 4_096 },
-  "research-tags": { most: 1_024 },
   "web-search": { most: 2_048 },
   suggestion: { most: 400 },
   "skill-draft": { most: 900 },

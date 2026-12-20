@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { CLAIM_CHECK_MARK, COMPARISON_TABLE_NODE, MIND_CONTENT_FIELD } from "../../src/core";
 import { createElement, type NodeJSON, nodeOf } from "../../src/core/answers/blocks";
@@ -25,7 +25,6 @@ import {
   comparisonCellTarget,
   signOffsOf,
 } from "../../src/shared/signOffs";
-import { setUpWithDocuments } from "../helpers/citations";
 import {
   copiedHtml,
   cutBlock,
@@ -34,14 +33,7 @@ import {
   noteEditor,
   pasteHtml,
 } from "../helpers/clipboard";
-import {
-  ACME_REPORT,
-  BRANDT_REPORT,
-  cellModel,
-  compare,
-  compareReports,
-  fillEnded,
-} from "../helpers/comparisons";
+import { compareReports } from "../helpers/comparisons";
 import { boundEditorTo } from "../helpers/editor";
 
 installDom();
@@ -566,15 +558,17 @@ describe("a Block dropped with the copy key", () => {
 });
 
 describe("a comparison table and a chart copied into one Note", () => {
-  const exportedHeading = async (path: string) => {
+  /** Every cell of the exported workbook's first sheet, as it shows. */
+  const exportedWords = async (path: string) => {
     const { sheets } = await readWorkbook(new Uint8Array(await readFile(path)), undefined, {});
     const sheet = sheets[0];
-    const cell = sheet?.cells.find((each) => each.row === 1 && each.column === 1);
-    return sheet?.layout?.shown.get(cellIndex(1, 1))?.text ?? cell?.value;
+    return (sheet?.cells ?? []).map((cell) =>
+      String(sheet?.layout?.shown.get(cellIndex(cell.row, cell.column))?.text ?? cell.value),
+    );
   };
 
-  // protects=a pasted table and a pasted chart are used on their own: a column changed, the table filled and exported, and the chart changed leave the other as it was; fails_when=the core, the export or a chart's id finds the original instead of the copy; no_claim=none beyond protects.
-  test("stay independent when one is changed, filled and exported", async () => {
+  // protects=a pasted table and a pasted chart are used on their own: a cell edited, the table exported, and the chart changed leave the other as it was; fails_when=the core, the export or a chart's id finds the original instead of the copy; no_claim=none beyond protects.
+  test("stay independent when one is changed and exported", async () => {
     const { core, client, mind, tableId } = await compareReports();
     client.doc.transact(() => {
       client.blocks.push([createElement(CHART), createElement(paragraph(""))]);
@@ -600,23 +594,7 @@ describe("a comparison table and a chart copied into one Note", () => {
     };
     const copy = copyOf(editor, "comparisonTable", tableId);
     const copyId = String(copy.node.attrs.id);
-    const snapshot = JSON.stringify(nodeOf(tableElement(tableId)));
     const chartBefore = JSON.stringify(blockWith(editor, "chart", "chart-1").node.toJSON());
-
-    const column = comparisonQuestionsOf(copy.node.attrs)[0];
-    if (!column) throw new Error("The copy has no column.");
-    await core.editComparisonColumn({
-      mindId: mind.id,
-      tableId: copyId,
-      clientId: "window-1",
-      questionId: column.id,
-      text: column.text,
-      label: "Sales",
-    });
-    await vi.waitFor(() =>
-      expect(comparisonQuestionsOf(tableElement(copyId).getAttributes())[0]?.label).toBe("Sales"),
-    );
-    expect(JSON.stringify(nodeOf(tableElement(tableId)))).toBe(snapshot);
 
     const writeFirstCell = (id: string, words: string) => {
       const found = blockWith(editor, "comparisonTable", id);
@@ -637,26 +615,18 @@ describe("a comparison table and a chart copied into one Note", () => {
     await client.settled();
     const editedOriginal = JSON.stringify(nodeOf(tableElement(tableId)));
 
-    const ended = fillEnded(core, copyId);
-    await core.fillComparisonTable({ mindId: mind.id, tableId: copyId, mode: "refill-all" });
-    await ended;
-    await client.settled();
-    expect(JSON.stringify(nodeOf(tableElement(tableId)))).toBe(editedOriginal);
-    expect(blockWith(editor, "comparisonTable", tableId).node.textContent).toContain(
-      "ORIGINAL EDIT",
-    );
-    await vi.waitFor(() =>
-      expect(blockWith(editor, "comparisonTable", copyId).node.textContent).not.toContain(
-        "COPY EDIT",
-      ),
-    );
+    expect(JSON.stringify(nodeOf(tableElement(copyId)))).not.toBe(editedOriginal);
 
     const savedCopy = await core.saveComparisonExport({ mindId: mind.id, tableId: copyId });
     if (savedCopy.status !== "saved") throw new Error(`Not saved: ${savedCopy.status}`);
-    expect(await exportedHeading(savedCopy.file.path)).toBe("Sales");
+    const copyWords = await exportedWords(savedCopy.file.path);
+    expect(copyWords).toContain("COPY EDIT");
+    expect(copyWords).not.toContain("ORIGINAL EDIT");
     const savedOriginal = await core.saveComparisonExport({ mindId: mind.id, tableId });
     if (savedOriginal.status !== "saved") throw new Error(`Not saved: ${savedOriginal.status}`);
-    expect(await exportedHeading(savedOriginal.file.path)).toBe("Revenue");
+    const originalWords = await exportedWords(savedOriginal.file.path);
+    expect(originalWords).toContain("ORIGINAL EDIT");
+    expect(originalWords).not.toContain("COPY EDIT");
 
     const second = copyOf(editor, "chart", "chart-1");
     const found = findBlock(editor.state.doc, String(second.node.attrs.id));
@@ -880,27 +850,13 @@ describe("a table cut and pasted inside its Note", () => {
       null,
     )?.state ?? null;
 
-  // protects=a comparison table cut and pasted lower in its own Note is the same table: its cells' marks still show, and a refill of its column leaves the checked cell alone; fails_when=the pasted table has a table id or Question ids the marks are not kept under, so the cell reads as never checked and the refill rewrites it; no_claim=a real clipboard or the app's refill button.
-  test("keeps the marks on its cells, and a refill leaves the checked cell alone", async () => {
-    const asked: string[] = [];
-    const { core, client, mind, documents } = await setUpWithDocuments(
-      cellModel((_call, cell) => {
-        asked.push(cell.document);
-        return null;
-      }),
-      [
-        { name: "Acme.txt", contents: ACME_REPORT },
-        { name: "Brandt.txt", contents: BRANDT_REPORT },
-      ],
-    );
-    const tableId = await compare(core, client, {
-      mindId: mind.id,
-      documentIds: documents.map((document) => document.id),
-      questions: ["Revenue"],
-    });
-    const [acme, brandt] = documents;
-    const column = comparisonQuestionsOf(tableIn(client.doc, tableId).getAttributes())[0];
-    if (!acme || !brandt || !column) throw new Error("The table is not what the test needs.");
+  // protects=a comparison table cut and pasted lower in its own Note is the same table: its cells' marks still show; fails_when=the pasted table has a table id or Question ids the marks are not kept under, so the cell reads as never checked; no_claim=a real clipboard.
+  test("keeps the marks on its cells", async () => {
+    const { client, documents, tableId } = await compareReports();
+    const [acme] = documents;
+    const columns = comparisonQuestionsOf(tableIn(client.doc, tableId).getAttributes());
+    const column = columns[0];
+    if (!acme || !column) throw new Error("The table is not what the test needs.");
     client.doc.transact(() => {
       client.blocks.push([createElement(paragraph("Below")), createElement(paragraph(""))]);
     });
@@ -916,28 +872,7 @@ describe("a table cut and pasted inside its Note", () => {
 
     const { node: pasted } = blocksOf(editor, "comparisonTable")[0] ?? {};
     expect(pasted?.attrs.id).toBe(tableId);
-    expect(pasted && questionIdsOf(pasted)).toEqual([column.id]);
-    expect(markOn(client.doc, tableId, acme.id, column.id)).toBe("checked");
-
-    client.doc.transact(() => {
-      for (const { id } of documents)
-        cellOf(tableIn(client.doc, tableId), id).setAttribute("fillId", "pass-column");
-    });
-    const checkedCell = cellOf(tableIn(client.doc, tableId), acme.id).toString();
-    asked.length = 0;
-    const ended = fillEnded(core, tableId);
-    const result = await core.fillComparisonTable({
-      mindId: mind.id,
-      tableId,
-      questionIds: [column.id],
-      mode: "refill",
-      pass: "pass-column",
-    });
-    if (!result.started) throw new Error(`The refill did not start: ${JSON.stringify(result)}`);
-    await ended;
-    await client.settled();
-    expect([...new Set(asked)]).toEqual(["Brandt"]);
-    expect(cellOf(tableIn(client.doc, tableId), acme.id).toString()).toBe(checkedCell);
+    expect(pasted && questionIdsOf(pasted)).toEqual(columns.map((each) => each.id));
     expect(markOn(client.doc, tableId, acme.id, column.id)).toBe("checked");
   }, 120_000);
 

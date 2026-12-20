@@ -206,7 +206,6 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
       loaded: async () => null,
       running: async () => false,
     },
-    localModels: async () => [],
     embedder: createFakeEmbedder(),
     embeddingModelSource: NO_MODEL_FILES,
     crossEncoder: createFakeCrossEncoder(),

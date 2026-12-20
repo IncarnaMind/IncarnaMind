@@ -410,8 +410,8 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
     expect(caught).toEqual([]);
   });
 
-  // protects=CitationView with an open card and a stale out-of-range getPos never throws in answerAround (#1741); fails_when=answerAround calls editor.state.doc.resolve(pos) unchecked
-  test("CitationView handles stale getPos past doc.content.size when its card is open (answerAround)", async () => {
+  // protects=CitationView with an open card and a stale out-of-range getPos never throws (#1741); fails_when=the open card resolves the position unchecked
+  test("CitationView handles stale getPos past doc.content.size when its card is open", async () => {
     const view = mountDom();
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({

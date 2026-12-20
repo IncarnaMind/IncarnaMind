@@ -5,7 +5,6 @@ import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { askAssistant } from "../helpers/assistant";
 import { answerEnded, recordSearches } from "../helpers/citations";
-import { compare } from "../helpers/comparisons";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -33,7 +32,6 @@ const WORDS = {
     outsideText: "Termination notice: 60 days.",
     claim: "The termination notice is 90 days.",
     ask: "What is the termination notice in my lease?",
-    compare: "What is the termination notice?",
     assistant: "Read Client B note and tell me its termination notice.",
     followUp: "What notice did you just tell me about, in days?",
     quoted: "What does this quote say about the notice?",
@@ -55,7 +53,6 @@ const WORDS = {
     outsideText: "终止通知期限：60天。",
     claim: "终止通知期限是90天。",
     ask: "我的租约终止通知期限是多久？",
-    compare: "终止通知期限是多久？",
     assistant: "读取客户乙笔记，告诉我终止通知期限。",
     followUp: "你刚才说的通知期限是多少天？",
     quoted: "这段引文说通知期限是多久？",
@@ -155,13 +152,6 @@ async function runMatterWall(language: Language, run: number) {
   expect(searches.length).toBeGreaterThan(0);
   for (const found of searches) expect(found).not.toContain(other.name);
 
-  await compare(core, client, {
-    mindId: mind.id,
-    documentIds: [own.id, other.id],
-    questions: [words.compare],
-  });
-  for (const found of searches) expect(found).not.toContain(other.name);
-
   const answer = await askAssistant(core, { text: words.assistant, mindId: mind.id });
   const refusal = translate(language, "folder.wall.refusal");
   const assistantEvidence = JSON.stringify({ calls: answer.toolCalls, text: answer.text });
@@ -194,12 +184,6 @@ async function runMatterWall(language: Language, run: number) {
     expect(span.check.evidence?.documentId).not.toBe(own.id);
     expect(span.check.evidence?.documentId).not.toBe(other.id);
   }
-  await compare(core, outsideClient, {
-    mindId: outsideMind.id,
-    documentIds: [own.id, other.id, outsideDocument.id],
-    questions: [words.compare],
-  });
-  expect(outsideSearched()).toEqual([outsideDocument.name]);
   const outsideAnswer = await askAssistant(core, { text: words.assistant, mindId: outsideMind.id });
   expect(
     JSON.stringify({ calls: outsideAnswer.toolCalls, text: outsideAnswer.text }),

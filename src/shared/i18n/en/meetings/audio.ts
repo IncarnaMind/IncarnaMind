@@ -18,7 +18,6 @@ export const messages = {
   "meetings.audio.keptLine": "Keeping this meeting’s audio",
   "meetings.audio.keptToDelete": "Stays on this computer until you delete it.",
   "meetings.audio.keptToDeleteCloud": "The recording stays on this computer until you delete it.",
-  "meetings.audio.keptUntil": "Audio stays on this computer until {time}",
   "meetings.audio.keptUntilShort": "Audio kept until {time}",
   "meetings.audio.keptUntilToday": "Audio kept until {time} today",
   "meetings.audio.keptUntilTomorrow": "Audio kept until {time} tomorrow",

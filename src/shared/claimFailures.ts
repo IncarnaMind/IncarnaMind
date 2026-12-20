@@ -71,6 +71,3 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
 export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(
   (key): key is ClaimCheckFailure => Object.hasOwn(FAILURES, key),
 );
-
-export const isClaimCheckFailure = (value: unknown): value is ClaimCheckFailure =>
-  typeof value === "string" && Object.hasOwn(FAILURES, value);

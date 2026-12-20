@@ -9,9 +9,7 @@ const holds = (draft: Draft): boolean =>
   (draft.quotes?.length ?? 0) > 0 ||
   draft.scope !== null ||
   draft.skill !== null ||
-  draft.research === true ||
-  draft.analyse === true ||
-  draft.tell !== undefined;
+  draft.analyse === true;
 
 /** The Notes this window has words waiting for in a box: closing their tab keeps them (#1337). */
 export function notesInUse(
