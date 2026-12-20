@@ -8,7 +8,25 @@ function stagedHashesOf(db: Database, documentId: string, contentHash?: string):
       [documentId],
     )
     .map((row) => row.content_hash);
-  if (fromPassages.length > 0) return fromPassages;
+  // Live Pages with no fingerprint or retained-version record belong to an unfinished staging
+  // (e.g. a prior crash that stopped after retiring staged Passages), never a published version.
+  const unpublishedPages = db
+    .all<{ content_hash: string }>(
+      `SELECT DISTINCT dp.content_hash FROM document_pages dp
+       WHERE dp.document_id = ? AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM text_fingerprints f
+           WHERE f.document_id = dp.document_id AND f.content_hash = dp.content_hash AND f.deleted_at IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM retained_versions rv
+           WHERE rv.document_id = dp.document_id AND rv.content_hash = dp.content_hash AND rv.deleted_at IS NULL
+         )`,
+      [documentId],
+    )
+    .map((row) => row.content_hash);
+  const found = [...new Set([...fromPassages, ...unpublishedPages])];
+  if (found.length > 0) return found;
   const current = db.get<{ content_hash: string | null }>(
     "SELECT content_hash FROM documents WHERE id = ? AND content_hash IS NOT NULL",
     [documentId],
@@ -44,7 +62,7 @@ export function softDeleteStaged(
   return hashes;
 }
 
-/** Soft-deletes any staged rows for `documentId`, drops staged fingerprints, and clears its `processing_version = 0` marker. */
+/** Soft-deletes any staged rows for `documentId`, drops staged fingerprints, and clears its `processing_version = 0` marker atomically. */
 export function clearStaged(
   db: Database,
   now: () => string,
@@ -52,17 +70,20 @@ export function clearStaged(
   forget?: (version: { documentId: string; contentHash: string }) => void,
   contentHash?: string,
 ): void {
-  const hashes = softDeleteStaged(db, now, documentId, contentHash);
-  for (const hash of hashes) {
-    db.run("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?", [
+  const hashes = db.transaction(() => {
+    const retired = softDeleteStaged(db, now, documentId, contentHash);
+    for (const hash of retired) {
+      db.run("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?", [
+        documentId,
+        hash,
+      ]);
+    }
+    db.run("UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0", [
       documentId,
-      hash,
     ]);
-    forget?.({ documentId, contentHash: hash });
-  }
-  db.run("UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0", [
-    documentId,
-  ]);
+    return retired;
+  });
+  for (const hash of hashes) forget?.({ documentId, contentHash: hash });
 }
 
 /** Handles a chunked-staging error: cleans up only while staging still owns the Document, otherwise logs post-commit context. */

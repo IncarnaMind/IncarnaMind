@@ -1033,3 +1033,113 @@ test("cancelling staging clears staged rows before queuing (4992996136), staged 
     await core.close();
   }
 });
+
+test("clearStaged runs in one transaction and retires orphan staged Pages left without Passages", async () => {
+  const { clearStaged } = await import("../../src/core/documents/chunkedRecord");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Atomic clearStaged.txt",
+    "Published version one text at berth twelve.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [v1] = await addAndProcess(core, [filePath]);
+    expect(v1).toBeDefined();
+    if (!v1?.contentHash) return;
+    const v1Hash = v1.contentHash;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const at = new Date().toISOString();
+      // 1. Throw between the Passages update and the Pages update: both must roll back atomically.
+      db.run(
+        "UPDATE passages SET deleted_at = ?, updated_at = ? WHERE document_id = ? AND deleted_at IS NULL",
+        [at, at, v1.id],
+      );
+      db.run(
+        "UPDATE documents SET status = 'extracting', content_hash = 'v2-empty', processing_version = 0, updated_at = ? WHERE id = ?",
+        [at, v1.id],
+      );
+      db.run(
+        `INSERT INTO passages (id, document_id, content_hash, position, page_from, page_to, window_from, window_to, text, created_at, updated_at)
+         VALUES ('p-atomic-v3', ?, 'v3-atomic-hash', 0, 1, 1, 0, 0, 'Staged V3 passage', ?, ?)`,
+        [v1.id, at, at],
+      );
+      db.run(
+        `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, text, version_at, created_at, updated_at)
+         VALUES ('dp-atomic-v3', ?, 'v3-atomic-hash', 1, 'page', NULL, '[]', 'Staged V3 page', ?, ?, ?)`,
+        [v1.id, at, at, at],
+      );
+
+      const origRun = StatementSync.prototype.run;
+      const runSpy = vi.spyOn(StatementSync.prototype, "run").mockImplementation(function (
+        this: StatementSync,
+        ...args: Parameters<typeof origRun>
+      ) {
+        if (/UPDATE document_pages\b/i.test(this.sourceSQL)) {
+          throw new Error("simulated crash between passages and document_pages updates");
+        }
+        return origRun.apply(this, args);
+      });
+      try {
+        expect(() => clearStaged(db, () => new Date().toISOString(), v1.id)).toThrow(
+          "simulated crash",
+        );
+      } finally {
+        runSpy.mockRestore();
+      }
+
+      // Passages update must have rolled back and processing_version must still be 0.
+      const passagesAfterThrow = Number(
+        db.get<{ n: number }>(
+          "SELECT count(*) AS n FROM passages WHERE document_id = ? AND content_hash = 'v3-atomic-hash' AND deleted_at IS NULL",
+          [v1.id],
+        )?.n ?? 0,
+      );
+      const pvAfterThrow = db.get<{ processing_version: number }>(
+        "SELECT processing_version FROM documents WHERE id = ?",
+        [v1.id],
+      )?.processing_version;
+      expect(passagesAfterThrow).toBe(1);
+      expect(pvAfterThrow).toBe(0);
+
+      // 2. Database already left with staged Pages ('v3-orphan-hash') and 0 staged Passages:
+      //    clearStaged must retire the orphan staged Pages, clear processing_version, and preserve V1.
+      db.run(
+        "UPDATE passages SET deleted_at = ?, updated_at = ? WHERE document_id = ? AND deleted_at IS NULL",
+        [at, at, v1.id],
+      );
+      db.run("UPDATE document_pages SET content_hash = 'v3-orphan-hash' WHERE id = 'dp-atomic-v3'");
+
+      clearStaged(db, () => new Date().toISOString(), v1.id);
+
+      const pvAfterClean = db.get<{ processing_version: number }>(
+        "SELECT processing_version FROM documents WHERE id = ?",
+        [v1.id],
+      )?.processing_version;
+      expect(pvAfterClean).toBe(1);
+      expect(
+        await core.readVersionText({
+          documentId: v1.id,
+          contentHash: "v3-orphan-hash",
+          pageFrom: 1,
+          pageTo: 1,
+        }),
+      ).toBeNull();
+      const v1Text = await core.readVersionText({
+        documentId: v1.id,
+        contentHash: v1Hash,
+        pageFrom: 1,
+        pageTo: 1,
+      });
+      expect(v1Text?.pages[0]?.text).toContain("berth twelve");
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});
