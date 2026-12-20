@@ -1,3 +1,14 @@
+/**
+ * The core's public interface: the only API the UI uses.
+ *
+ * The preload script exposes it to the renderer over IPC, and the tests drive it
+ * directly. Everything that crosses it is plain data, so it survives IPC.
+ *
+ * This file must stay free of imports with side effects: the preload script and
+ * the renderer import it.
+ * The modules under `src/core/api/` take type-only imports for the same reason.
+ */
+
 export type { CommandTarget, OfferedCommand, Yours } from "../shared/commands";
 export type {
   CallHelpKind,
