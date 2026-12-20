@@ -45,7 +45,7 @@ import {
 } from "../helpers/agents";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { handOver } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -1471,37 +1471,33 @@ describe("short Citation handles (#4065)", () => {
           newId: () => `row-${++idSeq}`,
         },
       });
-      const access = accessAnswering(
-        { asked: false, reason: "not-ready" },
-        {
-          documentsIn: () => [docId],
-          documentsNamed: (ids) =>
-            ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
-          liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
-          passage: (id) => (id === current.passageId ? current : null),
-          passagesBetween: (id, from, to) =>
-            id === docId && from <= 0 && to >= 0 ? [current] : [],
-          citing: {
-            citeQuote: (passageId, quote) => {
-              if (passageId !== current.passageId || !current.text.includes(quote)) return null;
-              return {
-                passageId: current.passageId,
-                documentId: docId,
-                documentName: docName,
-                contentHash: current.contentHash,
-                pageFrom: 1,
-                pageTo: 1,
-                location: current.location,
-                quote,
-                check: "found",
-                checkReason: null,
-              };
-            },
-            locate: () => null,
+      const access = agentAccessWith({
+        documentsIn: () => [docId],
+        documentsNamed: (ids) =>
+          ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
+        liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
+        passage: (id) => (id === current.passageId ? current : null),
+        passagesBetween: (id, from, to) => (id === docId && from <= 0 && to >= 0 ? [current] : []),
+        citing: {
+          citeQuote: (passageId, quote) => {
+            if (passageId !== current.passageId || !current.text.includes(quote)) return null;
+            return {
+              passageId: current.passageId,
+              documentId: docId,
+              documentName: docName,
+              contentHash: current.contentHash,
+              pageFrom: 1,
+              pageTo: 1,
+              location: current.location,
+              quote,
+              check: "found",
+              checkReason: null,
+            };
           },
-          passageCites: registry,
+          locate: () => null,
         },
-      );
+        passageCites: registry,
+      });
       return { registry, access };
     };
 
@@ -1891,37 +1887,34 @@ describe("short Citation handles (#4065)", () => {
         newId: () => `row-${++idSeq}`,
       },
     });
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => inScopeIds,
-        documentsNamed: (ids) =>
-          ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
-        liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
-        notCited: () => markedNotCited,
-        passage: (id) => (id === current.passageId ? current : null),
-        passagesBetween: (id, from, to) => (id === docId && from <= 0 && to >= 0 ? [current] : []),
-        citing: {
-          citeQuote: (passageId, quote) => {
-            if (passageId !== current.passageId || !current.text.includes(quote)) return null;
-            return {
-              passageId: current.passageId,
-              documentId: docId,
-              documentName: docName,
-              contentHash: current.contentHash,
-              pageFrom: 1,
-              pageTo: 1,
-              location: current.location,
-              quote,
-              check: "found",
-              checkReason: null,
-            };
-          },
-          locate: () => null,
+    const access = agentAccessWith({
+      documentsIn: () => inScopeIds,
+      documentsNamed: (ids) =>
+        ids.includes(docId) ? [{ id: docId, name: docName, kind: "transcript" }] : [],
+      liveDocuments: () => [{ id: docId, name: docName, contentHash: current.contentHash }],
+      notCited: () => markedNotCited,
+      passage: (id) => (id === current.passageId ? current : null),
+      passagesBetween: (id, from, to) => (id === docId && from <= 0 && to >= 0 ? [current] : []),
+      citing: {
+        citeQuote: (passageId, quote) => {
+          if (passageId !== current.passageId || !current.text.includes(quote)) return null;
+          return {
+            passageId: current.passageId,
+            documentId: docId,
+            documentName: docName,
+            contentHash: current.contentHash,
+            pageFrom: 1,
+            pageTo: 1,
+            location: current.location,
+            quote,
+            check: "found",
+            checkReason: null,
+          };
         },
-        passageCites: registry,
+        locate: () => null,
       },
-    );
+      passageCites: registry,
+    });
 
     const generic = translate("en", "agents.propose.citationUnknownHandle");
     const hitOf = (

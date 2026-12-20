@@ -49,7 +49,7 @@ import {
   recordedTarget,
   resolveProposals,
 } from "../../src/shared/proposals";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { ORIGINAL, proposedTwoSpans, REWRITTEN, wordsOf } from "../helpers/staleCitationRewrite";
 
 const schema = getSchema(noteExtensions());
@@ -1371,8 +1371,7 @@ describe("call()-site update-citation scope enforcement through createAgentAcces
       publishCanvas: vi.fn(),
       search: vi.fn(async () => []),
     };
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         createMind: spies.createMind as never,
         saveWordFile: spies.saveWordFile as never,

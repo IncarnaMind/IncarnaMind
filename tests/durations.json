@@ -755,7 +755,6 @@
   "tests/helpers/testBuild.test.ts": 0,
   "tests/helpers/updateFailureSignals.test.ts": 0,
   "tests/live/addedOrChanged.live.test.ts": 0,
-  "tests/live/agents.live.test.ts": 0,
   "tests/live/analysisFigureWords.live.test.ts": 0,
   "tests/live/analysisNaming.live.test.ts": 0,
   "tests/live/analysisTables.live.test.ts": 0,

@@ -1,7 +1,6 @@
 import type { messages as english } from "../../en/agents/problem";
 
 export const messages = {
-  "agents.problem.answer-failed": "IncarnaMind 无法回答：{message}",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
   "agents.problem.callMarkup":
     "{argument} 里有调用本身的标记 {markup}，不是笔记的文字：没有写入。请重新调用，每个参数各放在自己的字段里。",
@@ -12,10 +11,6 @@ export const messages = {
     "你读取这篇笔记后，用户修改了它。用 named 重新读取，再做你的修改。",
   "agents.problem.changedByYou":
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
-  "agents.problem.chat-consent":
-    "IncarnaMind 的 AI 模型尚未获得允许。在 IncarnaMind 中提一个问题即可允许。",
-  "agents.problem.chat-not-ready":
-    "IncarnaMind 还没有可用的 AI 模型。在“设置 › AI”中设置一个，或改为搜索并引用。",
   "agents.problem.checkRun":
     "这次核对只能核对它自己的笔记，只能用 check_mind_yourself、search、read_passages、cite、run_analysis 和 report_check。",
   "agents.problem.checkRunPath":

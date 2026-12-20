@@ -17,7 +17,6 @@ import {
   resultText,
   startAgentsCore,
 } from "../helpers/agents";
-import { citingModel } from "../helpers/citations";
 import { createTempDataFolder, startCore, type TestAdapters } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -606,7 +605,7 @@ describe("outside agents", () => {
 
     await core.setLocalOnly(true);
     expect((await core.getAgents()).paused).toBe("local-mode");
-    // Every Tool, `ask` too: nothing is read, and no Question goes to any model.
+    // Every Tool: nothing is read.
     const calls: Record<string, Record<string, unknown>> = {
       search: { query: "tides" },
       read_passages: { documentId: "any" },
@@ -615,7 +614,6 @@ describe("outside agents", () => {
       show_citation: { cite: "[cite:abcdefgh]" },
       list_minds: {},
       read_mind: { mindId: "any" },
-      ask: { question: "When are spring tides?" },
     };
     for (const [name, args] of Object.entries(calls)) {
       const paused = await agent.callTool({ name, arguments: args });
@@ -661,7 +659,6 @@ describe("outside agents", () => {
     for (const agent of [legacy, modern]) {
       const tools = await agent.listTools();
       expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
-        "ask",
         "check_citations",
         "check_mind",
         "check_mind_yourself",
@@ -762,50 +759,11 @@ describe("outside agents", () => {
     }
     // read_request too: the User's one-line request names nothing a search for Tools would find (#3419).
     const alwaysLoaded = tools.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true);
-    expect(alwaysLoaded.map((tool) => tool.name).sort()).toEqual(["ask", "read_request", "search"]);
+    expect(alwaysLoaded.map((tool) => tool.name).sort()).toEqual(["read_request", "search"]);
     // Where a client loads every Tool at once, as a Note's conversation does, a new Note stays
     // behind its tool search: asked to write a page in a Note, the AI made a new one (#3753).
     const searchedFor = tools.filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === false);
     expect(searchedFor.map((tool) => tool.name)).toEqual(["create_mind"]);
-  });
-
-  it("ask: IncarnaMind's own Answer, its Citations checked and given as tokens", async () => {
-    const model = citingModel({
-      query: "spring tides",
-      records: (passages) => [{ marker: 1, passage: passages[0]?.id, quote: SPRING }],
-      answer: "Spring tides come twice a month, at new and full moon [^1].",
-    });
-    const { core, launch, pairing } = await pairedToCoast(model);
-    const agent = await connectLegacyAgent(launch);
-
-    const answered = structured<{
-      status: string;
-      answer: string;
-      citations: { cite: string; document: string; quote: string }[];
-      unchecked: number;
-    }>(await agent.callTool({ name: "ask", arguments: { question: "When are spring tides?" } }));
-    expect(answered.status).toBe("done");
-    expect(answered.unchecked).toBe(0);
-    expect(answered.citations).toEqual([
-      expect.objectContaining({
-        document: "Tides",
-        quote: `${SPRING}, when the sun and the moon pull in line.`,
-      }),
-    ]);
-    const token = answered.citations[0]?.cite ?? "";
-    expect(answered.answer).toBe(`Spring tides come twice a month, at new and full moon ${token}.`);
-
-    const checked = structured<{ citations: { check: string }[] }>(
-      await agent.callTool({ name: "check_citations", arguments: { text: answered.answer } }),
-    );
-    expect(checked.citations).toEqual([expect.objectContaining({ check: "found" })]);
-    // Nothing of it reached a window: it is in no Mind and no conversation.
-    expect(await core.listConversations()).toEqual([]);
-    expect((await core.listAgentActivity(pairing.id))[1]).toMatchObject({
-      tool: "ask",
-      outcome: "done",
-      count: 1,
-    });
   });
 
   it("read the Minds of their Folders, with Citations as tokens, and no other Mind", async () => {
