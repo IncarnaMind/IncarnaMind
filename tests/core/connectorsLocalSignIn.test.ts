@@ -105,6 +105,7 @@ describe("A Connector on this computer with its sign-in on another, in Local mod
     setup.core.close();
     setup.clock.advance(2 * 3600_000);
     const core = await setup.start();
+    await core.restartConnector(setup.id);
     await waitForState(core, setup.id, "needs-sign-in");
     const heard = heardByAuthorizationServer(fake).length;
     const opened = fake.authorizeRequests.length;

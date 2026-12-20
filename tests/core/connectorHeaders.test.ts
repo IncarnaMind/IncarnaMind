@@ -331,6 +331,8 @@ describe("Remote Connector keys and older connections", () => {
     });
     expect(server.requests).toHaveLength(count);
     await core.allowDataFlow("connectors", new URL(server.url).origin);
+    expect(server.requests).toHaveLength(count);
+    await core.restartConnector(added.id);
     await waitForState(core, added.id, "ready");
     await core.setConnectorHeaders(added.id, {});
     await vi.waitFor(() => expect(server.activeStreams).toBe(0));
@@ -338,7 +340,7 @@ describe("Remote Connector keys and older connections", () => {
     await core.close();
   });
 
-  test("reopening without consent waits without requests or prompts, then resumes when allowed", async () => {
+  test("reopening without consent waits without requests or prompts, and allowing does not auto-start it", async () => {
     const value = planted();
     const { core, server, keychain, dataDir } = await setup({
       legacy: true,
@@ -364,6 +366,8 @@ describe("Remote Connector keys and older connections", () => {
     expect(await restarted.listConsentRequests()).toEqual([]);
     expect(server.requests).toHaveLength(count);
     await restarted.allowDataFlow("connectors", new URL(server.url).origin);
+    expect(server.requests).toHaveLength(count);
+    await restarted.restartConnector(added.id);
     await waitForState(restarted, added.id, "ready");
     expect(server.activeStreams).toBe(1);
   });
@@ -563,7 +567,7 @@ describe("Remote Connector keys and older connections", () => {
     await waitForState(restarted, connector.id, "ready");
   });
 
-  test("Local mode sends zero requests, including when restarted, then resumes and stops an open stream", async () => {
+  test("Local mode sends zero requests, including when restarted, does not auto-resume when turned off, and stops an open stream", async () => {
     const value = planted();
     const server = await startHeaderMcp({ legacy: true, header: "X-Key", value });
     onTestFinished(() => server.close());
@@ -587,6 +591,8 @@ describe("Remote Connector keys and older connections", () => {
     await core.restartConnector(added.id);
     expect(server.requests).toEqual([]);
     await core.setLocalOnly(false);
+    expect(server.requests).toEqual([]);
+    await core.restartConnector(added.id);
     await waitForState(core, added.id, "ready");
     await core.setLocalOnly(true);
     await vi.waitFor(() => expect(server.activeStreams).toBe(0));
