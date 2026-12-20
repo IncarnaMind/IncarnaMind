@@ -309,6 +309,73 @@ test("hidden sheets on: whole new hidden sheet is searched; damaged version keep
   }
 });
 
+test("hidden sheets on -> refused damaged reading keeps last good version -> turning hidden sheets off withdraws hidden text at once", {
+  timeout: 120_000,
+}, async () => {
+  const core = startCore(await createTempDataFolder());
+  try {
+    const library = await createSourceFolder();
+    const withHidden = withParts(dcf, { "xl/workbook.xml": sheetsHidden(["Assumptions"]) });
+    const path = await writeSourceFile(library, "withdraw-same-session.xlsx", withHidden);
+    const [initial] = await linkAndProcess(core, library);
+    if (!initial) throw new Error("Nothing was linked.");
+
+    // Hidden sheets on: hidden sheet Assumptions is indexed and searchable.
+    await core.readHiddenSheets(initial.id, true);
+    const [indexedOn] = await waitForProcessing(core, [initial.id]);
+    expect(indexedOn).toMatchObject({
+      status: "ready",
+      readHiddenSheets: true,
+      contentHash: sha256(withHidden),
+    });
+    expect(await hasHit(core, initial.id, "Shares outstanding")).toBe(true);
+    expect(await hasHit(core, initial.id, "EBITDA")).toBe(true);
+
+    // File changes and DCF is damaged: new reading is refused, last good version stays searched.
+    const damaged1 = withParts(withHidden, { [SHEET2]: brokenRow(4) });
+    await writeFile(path, damaged1);
+    await core.reconcileDocuments();
+    const [refused1] = await waitForProcessing(core, [initial.id]);
+    expect(refused1).toMatchObject({
+      status: "failed",
+      failure: { reason: "unreadable", message: "Sheets that couldn't be read whole: DCF." },
+      contentHash: sha256(withHidden),
+    });
+    expect(await hasHit(core, initial.id, "Shares outstanding")).toBe(true);
+    expect(await hasHit(core, initial.id, "EBITDA")).toBe(true);
+
+    // A second refused damaged reading while hidden sheets stay on still keeps the last good version.
+    const damaged2 = withParts(withHidden, { [SHEET2]: brokenRow(5) });
+    await writeFile(path, damaged2);
+    await core.reconcileDocuments();
+    const [refused2] = await waitForProcessing(core, [initial.id]);
+    expect(refused2).toMatchObject({
+      status: "failed",
+      failure: { reason: "unreadable", message: "Sheets that couldn't be read whole: DCF." },
+      contentHash: sha256(withHidden),
+    });
+    expect(await hasHit(core, initial.id, "Shares outstanding")).toBe(true);
+
+    // User turns hidden sheets off: the withdrawn hidden sheet's text leaves search at once.
+    await core.readHiddenSheets(initial.id, false);
+    const [withdrawn] = await waitForProcessing(core, [initial.id]);
+    expect(withdrawn).toMatchObject({
+      status: "ready",
+      failure: null,
+      readHiddenSheets: false,
+      contentHash: sha256(damaged2),
+      unreadParts: expect.objectContaining({
+        hiddenSheets: ["Assumptions"],
+        damagedSheets: ["DCF"],
+      }),
+    });
+    expect(await hasHit(core, initial.id, "Shares outstanding")).toBe(false);
+    expect(await hasHit(core, initial.id, "EBITDA")).toBe(false);
+  } finally {
+    core.close();
+  }
+});
+
 test("turning hidden sheets off withdraws indexed hidden text even across a restart, but keeps V1 when V1 had no hidden sheets left", {
   timeout: 120_000,
 }, async () => {
