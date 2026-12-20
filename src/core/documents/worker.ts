@@ -22,7 +22,12 @@ const send = (response: WorkerResponse) => {
       ? [response.picture.pixels.buffer as ArrayBuffer]
       : "file" in response
         ? [response.file.buffer as ArrayBuffer]
-        : [];
+        : "result" in response &&
+            "outcome" in response.result &&
+            response.result.outcome === "ready" &&
+            response.result.shingles
+          ? [response.result.shingles.buffer as ArrayBuffer]
+          : [];
   port.postMessage(response, transfer);
 };
 

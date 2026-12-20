@@ -40,7 +40,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, name, title, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, name, title, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
 const DENSE_LOOKUP_FLOOR = 500_000;
 const DENSE_LOOKUP_FACTOR = 4;
 
@@ -104,6 +104,25 @@ function ensureWatchTriggers(db: Database): void {
 }
 
 /**
+ * Pauses the per-row `_sdv_ins_passages` TEMP trigger during a bulk Passage insert so thousands of
+ * inserted rows do not execute thousands of `_search_doc_ver` updates, then restores the trigger
+ * and bumps `_search_doc_ver` once (#231).
+ */
+export function withBulkPassageInsert<T>(db: Database, run: () => T): T {
+  if (!watchedDbs.has(db)) return run();
+  db.exec("DROP TRIGGER IF EXISTS temp._sdv_ins_passages;");
+  try {
+    return run();
+  } finally {
+    db.exec(
+      `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_ins_passages AFTER INSERT ON main.passages
+       BEGIN UPDATE _search_doc_ver SET v = v + 1; END;
+       UPDATE temp._search_doc_ver SET v = v + 1;`,
+    );
+  }
+}
+
+/**
  * Changes whenever any Document, Passage, Folder, Wall or Transcript table changes on `db`,
  * or another connection commits (`PRAGMA data_version`). Unrelated writes such as agent activity
  * or usage events do not advance it (#3989).
@@ -147,7 +166,7 @@ function buildCatalog(db: Database): PassageCatalog {
     text_encoding: string | null;
   }>(
     `SELECT id, content_hash, read_hidden_sheets, text_encoding FROM documents
-     WHERE deleted_at IS NULL
+     WHERE deleted_at IS NULL AND NOT (status = 'extracting' AND processing_version = 0)
      ORDER BY file_status <> 'available', created_at, rowid`,
   );
   const docCount = docRows.length;

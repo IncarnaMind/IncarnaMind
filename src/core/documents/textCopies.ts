@@ -198,9 +198,13 @@ export function createTextCopies(db: Database, now: () => string) {
     return found;
   };
 
-  function record(version: TextVersion, units: readonly { text: string }[]): Fingerprint {
+  function record(
+    version: TextVersion,
+    units: readonly { text: string }[],
+    precomputed?: Uint32Array,
+  ): Fingerprint {
     answers.clear();
-    const shingles = keep(version, shinglesOf(units));
+    const shingles = keep(version, precomputed ?? shinglesOf(units));
     const sample = sampleOf(shingles);
     const at = now();
     db.run(

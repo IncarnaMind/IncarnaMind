@@ -85,6 +85,14 @@ import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
+import {
+  BULK_PASSAGE_CHUNK,
+  cleanupStagedOnClose,
+  createChunkedRecorder,
+  insertPagesFast,
+  insertPassagesFast,
+  softDeleteStaged,
+} from "./chunkedRecord";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper } from "./documentMapper";
@@ -1063,28 +1071,7 @@ export function createDocuments(options: DocumentsOptions) {
     pages: readonly PageText[],
     versionAt: string,
   ): void {
-    const at = now();
-    for (const { page, text, kind, label, anchors, scaleMarker } of pages) {
-      db.run(
-        `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors,
-           scale_marker, text, created_at, updated_at, version_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          documentId,
-          contentHash,
-          page === null ? null : BigInt(page),
-          kind ?? "page",
-          label ? JSON.stringify(label) : null,
-          anchors && anchors.length > 0 ? JSON.stringify(anchors) : null,
-          scaleMarker ?? "",
-          text,
-          at,
-          at,
-          versionAt,
-        ],
-      );
-    }
+    insertPagesFast(db, now, documentId, contentHash, pages, versionAt);
   }
 
   /** Stores a version's Passages and indexes them. Run in a transaction. */
@@ -1093,30 +1080,7 @@ export function createDocuments(options: DocumentsOptions) {
     contentHash: string,
     passages: ProcessedPassage[],
   ): void {
-    const at = now();
-    for (const passage of passages) {
-      const stored = db.get<{ seq: number }>(
-        `INSERT INTO passages (id, document_id, content_hash, position, page_from, page_to,
-           window_from, window_to, text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         RETURNING seq`,
-        [
-          randomUUID(),
-          documentId,
-          contentHash,
-          BigInt(passage.position),
-          passage.pageFrom === null ? null : BigInt(passage.pageFrom),
-          passage.pageTo === null ? null : BigInt(passage.pageTo),
-          BigInt(passage.windowFrom),
-          BigInt(passage.windowTo),
-          passage.text,
-          at,
-          at,
-        ],
-      );
-      if (!stored) throw new Error("The Passage wasn't saved.");
-      index(stored.seq, passage.keywords, passage.ownKeywords);
-    }
+    insertPassagesFast(db, index, now, documentId, contentHash, passages);
   }
 
   /** Whether a Document's live Passages are exactly these, in order. */
@@ -1231,6 +1195,7 @@ export function createDocuments(options: DocumentsOptions) {
    * embedding. Null if no version has Passages indexed.
    */
   function indexedStatus(row: DocumentRow): DocumentStatus | null {
+    if (row.status === "extracting" && row.processing_version === 0) return null;
     const counts = db.get<{ total: number; embedded: number }>(
       `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
@@ -1293,7 +1258,11 @@ export function createDocuments(options: DocumentsOptions) {
    * indexed fails outright. Nothing is written if the Document was deleted
    * or queued again meanwhile. Returns what it wrote, if it did.
    */
-  function record(job: ProcessingJob, read: ProcessingResult): Recorded | undefined {
+  function record(
+    job: ProcessingJob,
+    read: ProcessingResult,
+    staged = false,
+  ): Recorded | undefined {
     if (read.outcome === "stopped") return undefined;
     let taken: ProcessingResult = read;
     const recorded = db.transaction((): Recorded | undefined => {
@@ -1454,13 +1423,15 @@ export function createDocuments(options: DocumentsOptions) {
           reindexPassages(row.id);
         }
       }
-      if (!unchanged) {
+      if (!unchanged && !staged) {
         reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
+      } else if (staged) {
+        reembedding.delete(job.documentId);
       }
       if (result.outcome === "crashed") {
         db.run(
@@ -1470,20 +1441,24 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status: "failed", replaced: true };
       }
-      db.run(
-        `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-        [at, at, job.documentId, result.contentHash],
-      );
+      if (!staged) {
+        db.run(
+          `UPDATE document_pages SET deleted_at = ?, updated_at = ?
+           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+          [at, at, job.documentId, result.contentHash],
+        );
+      }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
-        if (!unchanged) {
+        if (!unchanged && !staged) {
           insertPassages(job.documentId, result.contentHash, result.passages);
         }
-        insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
-        textCopies.record(version, result.pages);
+        if (!staged) {
+          insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
+        }
+        textCopies.record(version, result.pages, result.shingles);
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
@@ -1920,9 +1895,30 @@ export function createDocuments(options: DocumentsOptions) {
    * Writes a job's result, `early` when it is the version as it can be used while its scanned pages
    * are still read (#3289), and does what the version stored asks: embedding, a read again.
    */
-  function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
+  const chunkedRecorder = createChunkedRecorder({
+    db,
+    now,
+    index,
+    isClosed: () => closed,
+    isStillStaging: (id) => {
+      const row = find(id);
+      return row !== undefined && row.status === "extracting" && !stillReading.early(row);
+    },
+    versionAt: (id) => {
+      const row = find(id);
+      return row ? versionMomentOf(row, now()) : now();
+    },
+    onError: reportError,
+  });
+
+  function finishSettle(
+    job: ProcessingJob,
+    result: ProcessingResult,
+    early: boolean,
+    staged: boolean,
+  ): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    const recorded = record(job, result);
+    const recorded = record(job, result, staged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     const { status, replaced } = recorded;
     // Any vectors from an earlier processing went with the old Passages.
@@ -1960,6 +1956,26 @@ export function createDocuments(options: DocumentsOptions) {
       announce(job.documentId);
     }
     if (status === "waiting-for-model") model.ensure();
+  }
+
+  function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
+    const large =
+      !early &&
+      result.outcome === "ready" &&
+      (result.passages.length > BULK_PASSAGE_CHUNK || result.pages.length > BULK_PASSAGE_CHUNK);
+    if (large) {
+      const row = find(job.documentId);
+      if (
+        row &&
+        row.status === "extracting" &&
+        !stillReading.early(row) &&
+        indexedStatus(row) === null
+      ) {
+        chunkedRecorder.start(job, result, () => finishSettle(job, result, false, true));
+        return;
+      }
+    }
+    finishSettle(job, result, early, false);
   }
 
   const observedVersions = createObservedVersionTracker({
@@ -2034,6 +2050,7 @@ export function createDocuments(options: DocumentsOptions) {
     const row = find(id);
     if (!row) return;
     if (!keepObserved) observedVersions.forget(id);
+    chunkedRecorder.cancel(id);
     processor.cancel(id);
     stillReading.forget(id);
     if (row.status !== "queued" || row.failure_reason !== null) {
@@ -2233,6 +2250,7 @@ export function createDocuments(options: DocumentsOptions) {
     });
     for (const id of ids) {
       vectors.removeDocument(id);
+      chunkedRecorder.cancel(id);
       processor.cancel(id);
       reading.forget(id);
       wholeTables.drop(id);
@@ -2322,8 +2340,12 @@ export function createDocuments(options: DocumentsOptions) {
         for (const row of rows) {
           const early = stillReading.early(row);
           if (paused) {
+            chunkedRecorder.cancel(row.id);
             processor.cancel(row.id);
-            if (row.status === "extracting") setStatus(row.id, "queued"); // its result is dropped
+            if (row.status === "extracting") {
+              if (row.processing_version === 0) softDeleteStaged(db, now, row.id);
+              setStatus(row.id, "queued"); // its result is dropped
+            }
             if (row.status === "extracting" || early) announce(row.id);
           } else if (row.status === "embedding" && !early) {
             embedding.enqueue(row.id);
@@ -2483,6 +2505,7 @@ export function createDocuments(options: DocumentsOptions) {
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
+    if (row.processing_version === 0) softDeleteStaged(db, now, row.id);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
         // Read again by itself, what stopped the app could stop it again, at every start.
@@ -2769,6 +2792,7 @@ export function createDocuments(options: DocumentsOptions) {
   function searchable(documentIds: readonly string[] | undefined) {
     return {
       where: `d.deleted_at IS NULL AND d.file_status <> 'missing' AND ${isSource("d")}
+        AND NOT (d.status = 'extracting' AND d.processing_version = 0)
         AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
         ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
       params: documentIds ? [JSON.stringify(documentIds)] : [],
@@ -3867,7 +3891,10 @@ export function createDocuments(options: DocumentsOptions) {
              THEN 1 ELSE 0 END) AS unreadable
          FROM documents d
          WHERE d.deleted_at IS NULL AND ${isSource("d")}
-           AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+           AND (
+             (d.status = 'extracting' AND d.processing_version = 0)
+             OR NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+           )
            ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
         documentIds ? [JSON.stringify(documentIds)] : [],
       );
@@ -4530,6 +4557,7 @@ export function createDocuments(options: DocumentsOptions) {
 
     close(): void {
       closed = true;
+      chunkedRecorder.cancelAll();
       wholeTables.clear();
       for (const resolve of tableReads.values()) {
         resolve({ ok: false, reason: "unreadable", message: "Stopped." });
@@ -4543,6 +4571,7 @@ export function createDocuments(options: DocumentsOptions) {
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).
+      cleanupStagedOnClose(db, now);
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND status = 'extracting'`,

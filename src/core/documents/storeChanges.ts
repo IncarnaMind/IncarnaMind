@@ -64,7 +64,7 @@ export function storeChanges(input: {
   const passages = storeChangedPassages(deps, documentId, result.passages);
   const version = { documentId, contentHash };
   input.textCopies.forget(version);
-  input.textCopies.record(version, result.pages);
+  input.textCopies.record(version, result.pages, result.shingles);
   input.stillReading.stored(documentId, contentHash, result.pages);
   const status = input.status();
   const { unread } = result;
