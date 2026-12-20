@@ -1,7 +1,6 @@
 import type { messages as english } from "../en/editor";
 
 export const messages = {
-  "editor.ai.addDocumentsToCheck": "添加文档后才能核对",
   "editor.ai.checkAgainstDocuments": "对照文档核对",
   "editor.ai.checkAgainstDocuments.keywords": "核对 查找出处",
   "editor.ai.edit": "用 AI 编辑…",

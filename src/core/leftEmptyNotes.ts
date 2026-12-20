@@ -191,5 +191,3 @@ export function createLeftEmptyNotes(
     },
   };
 }
-
-export type LeftEmptyNotes = ReturnType<typeof createLeftEmptyNotes>;

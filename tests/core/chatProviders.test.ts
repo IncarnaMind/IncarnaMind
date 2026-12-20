@@ -359,43 +359,49 @@ describe("Chat providers", () => {
     ).toBe(OPENAI_KEY);
   });
 
-  test("an Answer whose key becomes unreadable before it starts says the key can't be read", async () => {
-    const dataDir = await createTempDataFolder();
-    const secretsFile = join(dataDir, SECRETS_FILE);
-    const before = startCore(dataDir, {
-      keychain: createFileKeychain(secretsFile, createFakeCipher()),
-    });
-    await before.saveChatProvider({
-      kind: "openai",
-      apiKey: OPENAI_KEY,
-      modelId: "gpt-5.4-mini",
-    });
-    before.close();
+  test.each([
+    ["after the Question is taken", 1],
+    ["after the model is found ready", 2],
+  ])(
+    "an Answer whose key becomes unreadable %s says the key can't be read",
+    async (_when, readable) => {
+      const dataDir = await createTempDataFolder();
+      const secretsFile = join(dataDir, SECRETS_FILE);
+      const before = startCore(dataDir, {
+        keychain: createFileKeychain(secretsFile, createFakeCipher()),
+      });
+      await before.saveChatProvider({
+        kind: "openai",
+        apiKey: OPENAI_KEY,
+        modelId: "gpt-5.4-mini",
+      });
+      before.close();
 
-    // Readable for the Question's readiness check, then the keyring changes before the model is prepared.
-    let reads = 0;
-    const working = createFakeCipher();
-    const keychain = createFileKeychain(secretsFile, {
-      ...working,
-      decrypt: async (bytes) => {
-        reads += 1;
-        if (reads > 2) throw new Error("The keyring changed.");
-        return working.decrypt(bytes);
-      },
-    });
-    const core = startCore(dataDir, { keychain });
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question("What is the tide?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!result.asked) throw new Error("The Question wasn't asked.");
-    const ended = await answerEnded(core, result.answerId);
-    expect(ended.event).toBe("failed");
-    if (ended.event !== "failed") throw new Error("The Answer didn't fail.");
-    expect(ended.payload.error.kind).toBe("api-key-unreadable");
-  });
+      // Read once as the Question is taken, once as the model is found ready, once for the model.
+      let reads = 0;
+      const working = createFakeCipher();
+      const keychain = createFileKeychain(secretsFile, {
+        ...working,
+        decrypt: async (bytes) => {
+          reads += 1;
+          if (reads > readable) throw new Error("The keyring changed.");
+          return working.decrypt(bytes);
+        },
+      });
+      const core = startCore(dataDir, { keychain });
+      const mind = await core.createMind({ title: "Tides" });
+      const client = await connectToMind(core, mind.id);
+      const asked = question("What is the tide?");
+      writeMind(client, [asked]);
+      await client.settled();
+      const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
+      if (!result.asked) throw new Error("The Question wasn't asked.");
+      const ended = await answerEnded(core, result.answerId);
+      expect(ended.event).toBe("failed");
+      if (ended.event !== "failed") throw new Error("The Answer didn't fail.");
+      expect(ended.payload.error.kind).toBe("api-key-unreadable");
+    },
+  );
 });
 
 describe("Test connection", () => {

@@ -726,8 +726,6 @@ for (const [language, request, reply] of [
       expect(before).toBeUndefined();
       await settleFirstFill(window);
       if (screenshots) {
-        const fold = window.getByTestId("assistant-fold");
-        if (await fold.isVisible()) await pointAndClick(window, fold);
         await motionSettled(window);
         await window.screenshot({
           animations: "disabled",

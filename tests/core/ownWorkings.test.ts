@@ -208,22 +208,6 @@ describe("A Document the User keeps as their own workings", () => {
       excluded: [],
     });
   });
-
-  test("isn't compared: its row is left out, and a table of nothing else isn't made", async () => {
-    const { core, documents, mind } = await setUpWithDocuments(citesEverything(), [
-      REPORT,
-      WORKINGS,
-    ]);
-    const { workings } = named(documents);
-    await core.setNotCited(workings.id, true);
-    await expect(
-      core.compareDocuments({
-        mindId: mind.id,
-        documentIds: [workings.id],
-        questions: ["Revenue 2025"],
-      }),
-    ).rejects.toThrow(InvalidInputError);
-  });
 });
 
 test("a check's mark keeps the working file it names, as the Mind stores it", () => {

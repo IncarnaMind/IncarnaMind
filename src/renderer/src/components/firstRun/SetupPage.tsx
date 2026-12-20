@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import appIcon from "../../../../../build/icon/png/128x128.png";
-import type { FirstRunStep, WorkKind } from "../../../../core/api";
+import { FIRST_RUN_STEPS, type FirstRunStep, type WorkKind } from "../../../../core/api";
 import { useAgentClients, useAgentPairings } from "../../agentNote";
 import { core } from "../../core";
 import { useLanguage } from "../../i18n";
@@ -11,24 +11,22 @@ import { ErrorNotices } from "../ErrorNotices";
 import { PanelBoundary } from "../PanelBoundary";
 import { ChatGptWelcomeDialog } from "../providers/ChatGptSignIn";
 import { RequestedDialogs } from "../RequestedDialogs";
-import type { SetupStep, StepPlace } from "./SetupPanel";
+import type { StepPlace } from "./SetupPanel";
 import { TranscriptionStep } from "./TranscriptionStep";
 import { WorkStep } from "./WorkStep";
 import { YourAiStep } from "./YourAiStep";
 import { connectedAiStepLabel } from "./yourAiList";
 
-const FIRST_RUN: readonly SetupStep[] = ["work", "ai", "meetings"];
+const WITHOUT_MEETINGS = FIRST_RUN_STEPS.filter((step) => step !== "meetings");
 
 /**
  * The setup's steps one at a time (#3296). `onEnd` follows the last step's press or skip, with
  * the picks of the first step.
  */
 function SetupSteps({
-  steps,
   first,
   onEnd,
 }: {
-  steps: readonly SetupStep[];
   /** The first step's order, whether this install sent its picks, and any kept progress (#3819). */
   first: {
     workOrder: readonly WorkKind[];
@@ -38,9 +36,12 @@ function SetupSteps({
   };
   onEnd(work: readonly WorkKind[]): void;
 }) {
-  const initialIndex = Math.max(0, steps.indexOf(first.step));
-  const [at, setAt] = useState(initialIndex);
   const [work, setWork] = useState<WorkKind[]>(() => [...first.work]);
+  const steps = work.includes("meetings") ? FIRST_RUN_STEPS : WITHOUT_MEETINGS;
+  // An earlier install could be on Meetings without having picked it.
+  const [at, setAt] = useState(() =>
+    Math.min(FIRST_RUN_STEPS.indexOf(first.step), steps.length - 1),
+  );
   const workRef = useRef<WorkKind[]>(work);
   workRef.current = work;
   const [sent, setSent] = useState(first.picksSent);
@@ -106,7 +107,7 @@ function SetupSteps({
 
 /**
  * The first run's setup (#3296), the window's only page while it shows: what the User works on,
- * then their AI and meeting transcription, one short step each, every one skippable.
+ * then their AI and, for Meetings, transcription, one short step each, every one skippable.
  * The dialogs a step can raise (a consent, a local model's download, a problem) draw over it as
  * they do over the app.
  */
@@ -129,13 +130,12 @@ export function SetupPage({
     >
       {/* The window's top moves it, as the app's band does. */}
       <div aria-hidden="true" className="title-bar absolute inset-x-0 top-0 h-11" />
-      <main className="flex flex-1 flex-col items-center gap-6 px-4 pt-[clamp(3rem,9vh,6.5rem)] pb-10">
+      <main className="flex flex-1 flex-col items-center gap-6 px-4 pt-[clamp(3rem,9vh,6.5rem)] pb-10 [@media(max-height:620px)]:gap-3 [@media(max-height:620px)]:pt-12 [@media(max-height:620px)]:pb-2">
         <p className="flex items-center gap-2.5 text-ui leading-6 text-ink">
           <img src={appIcon} alt="" className="size-9" />
           IncarnaMind
         </p>
         <SetupSteps
-          steps={FIRST_RUN}
           first={{ workOrder, picksSent, step: initialStep, work: initialWork }}
           onEnd={(work) => void finishSetup(work)}
         />

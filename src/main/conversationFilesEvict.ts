@@ -169,6 +169,12 @@ export async function clearOneConversationFolder(
         anyRemoved = true;
       }
     }
+    if ((recordedSkipped || ownSkipped) && options?.shouldAbort?.()) {
+      // A quit or a request stopped the removal, not a check of the folder: its record stays, so
+      // the copies left are removed later rather than kept with nothing naming them (#4510).
+      await deps.state.set(key, recorded);
+      return "skipped";
+    }
     if (recordedSkipped) {
       const dirCheck = await verifySafeConversationDir(recorded.folder, root);
       const settled = await settleUnsafeRecordedSkip(deps, {

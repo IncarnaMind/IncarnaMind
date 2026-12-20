@@ -4,13 +4,10 @@
  * wasn't found never does, and the Questions and cells sets read it through that measure. A
  * scripted judge flags a sentence holding a number its quotes don't.
  */
-import { getSchema } from "@tiptap/core";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import { measuredAnswer, measuredCell } from "../../eval/speed/paired";
+import { measuredAnswer } from "../../eval/speed/paired";
 import { type CitedSentence, falseSupportedIn, unstatedSentences } from "../../eval/speed/unstated";
-import { COMPARISON_CELL_NODE } from "../../src/core";
-import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 /**
  * A judge that lists each sentence holding a number none of its quotes holds; `reply` replaces
@@ -66,8 +63,8 @@ const STATED: CitedSentence = {
   found: true,
 };
 
-describe("False Supported in an Answer or a cell", () => {
-  test("a cell whose found quote doesn't state its value counts one; one whose quote states it counts none", async () => {
+describe("False Supported in an Answer", () => {
+  test("a sentence whose found quote doesn't state its value counts one; one whose quote states it counts none", async () => {
     expect(await falseSupportedIn(judging().model, [UNSTATED])).toBe(1);
     expect(await falseSupportedIn(judging().model, [STATED])).toBe(0);
     expect(
@@ -143,7 +140,7 @@ describe("False Supported in an Answer or a cell", () => {
 
 const grade = async (): Promise<"right"> => "right";
 
-describe("The Questions and cells sets read false Supported through the measure", () => {
+describe("The Questions sets read false Supported through the measure", () => {
   test("a Question's Answer whose found quote doesn't state its sentence counts one", async () => {
     const citation = (sentence: string, quote: string, sentenceIndex = 0) => ({
       sentence,
@@ -179,60 +176,7 @@ describe("The Questions and cells sets read false Supported through the measure"
     expect((await measuredAnswer(stated, expected, grade, judging().model)).falseSupported).toBe(0);
   });
 
-  test("a cell whose found quote doesn't state its value counts one", async () => {
-    const schema = getSchema(noteExtensions());
-    const cell = (value: string, quote: string) =>
-      schema.nodeFromJSON({
-        type: COMPARISON_CELL_NODE,
-        attrs: { questionId: "q1", status: "done" },
-        content: [
-          {
-            type: "paragraph",
-            content: [
-              { type: "text", text: `${value} ` },
-              {
-                type: "citation",
-                attrs: {
-                  passageId: "p1",
-                  documentId: "d1",
-                  documentName: "Corvane Agreement",
-                  contentHash: null,
-                  pageFrom: 1,
-                  pageTo: 1,
-                  location: null,
-                  quote,
-                  check: "found",
-                  checkReason: null,
-                },
-              },
-            ],
-          },
-        ],
-      });
-    const needed = [{ document: "corvane", pages: [1, 1] as [number, number], quote: "Notice" }];
-
-    const unstated = await measuredCell(
-      cell("120 days", "Termination notice"),
-      "Corvane Agreement",
-      "Termination notice",
-      needed,
-      grade,
-      judging().model,
-    );
-    expect(unstated.falseSupported).toBe(1);
-    expect(unstated.found).toBe(1);
-    const stated = await measuredCell(
-      cell("90 days", "Termination notice: 90 days."),
-      "Corvane Agreement",
-      "Termination notice",
-      needed,
-      grade,
-      judging().model,
-    );
-    expect(stated.falseSupported).toBe(0);
-  });
-
-  test("each sentence reaches the judge from its own place, in an Answer and in a cell", async () => {
+  test("each sentence of an Answer reaches the judge from its own place", async () => {
     const citation = (sentence: string, quote: string, sentenceIndex: number) => ({
       sentence,
       sentenceIndex,
@@ -263,39 +207,5 @@ describe("The Questions and cells sets read false Supported through the measure"
 
     expect((await measuredAnswer(answer, expected, grade, model)).falseSupported).toBe(1);
     expect(prompts[0]?.match(/Sentence:/g)).toHaveLength(2);
-
-    const schema = getSchema(noteExtensions());
-    const cited = (text: string, quote: string) => [
-      { type: "text", text: `${text} ` },
-      {
-        type: "citation",
-        attrs: {
-          passageId: "p1",
-          documentId: "d1",
-          documentName: "Corvane Agreement",
-          contentHash: null,
-          pageFrom: 1,
-          pageTo: 1,
-          location: null,
-          quote,
-          check: "found",
-          checkReason: null,
-        },
-      },
-    ];
-    const cell = schema.nodeFromJSON({
-      type: COMPARISON_CELL_NODE,
-      attrs: { questionId: "q1", status: "done" },
-      content: [
-        { type: "paragraph", content: cited("120 days notice", "Termination notice") },
-        { type: "paragraph", content: cited("90 dollars a year", "Fee: 90 dollars a year.") },
-      ],
-    });
-    const needed = [{ document: "corvane", pages: [1, 1] as [number, number], quote: "Notice" }];
-    const lines = judging();
-
-    const read = await measuredCell(cell, "Corvane Agreement", "Terms", needed, grade, lines.model);
-    expect(read.falseSupported).toBe(1);
-    expect(lines.prompts[0]?.match(/Sentence:/g)).toHaveLength(2);
   });
 });

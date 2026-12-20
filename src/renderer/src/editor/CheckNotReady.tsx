@@ -8,7 +8,7 @@ import {
   useClaudeCodeInstallAvailability,
 } from "../claudeCodeInstall";
 import { AskAgentLine } from "../components/AskAgentLine";
-import { NoteCantReadLine } from "../components/assistant/NoteCantReadLine";
+import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { ProblemLine } from "../components/ProblemLine";
 import {
   ReadinessExplanation,

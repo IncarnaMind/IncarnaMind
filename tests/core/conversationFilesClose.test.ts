@@ -556,6 +556,6 @@ describe("a conversation's folder looked up as the store closes (#1741)", () => 
     for (let closedAfter = 0; closedAfter < all; closedAfter++) {
       expect(await steps(closedAfter)).toBeNull();
     }
-    expect(all).toBe(5);
+    expect(all).toBe(6);
   });
 });

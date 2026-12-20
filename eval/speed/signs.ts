@@ -50,8 +50,6 @@ export const SIGNS: readonly CoreEventName[] = [
   "answer.citationAdded",
   "mind.writing",
   "mind.update",
-  "comparison.filling",
-  "task.changed",
   "mindCheck.early",
 ];
 const WORDS: ReadonlySet<CoreEventName> = new Set(["answer.delta", "mind.update"]);

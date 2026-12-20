@@ -45,7 +45,6 @@ const PAGES = [
     sections: [
       "agents-settings",
       "ai-jobs",
-      "model-default-row-sorting",
       "ai-document-search",
       "rerank-settings",
       "web-search-settings",

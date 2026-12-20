@@ -135,6 +135,7 @@ export const messages = {
     "Read on this computer. Nothing from the screen is kept after the meeting.",
   "citation.screen.picture": "The shared screen at {time}",
   "citation.screen.window": "{window} window",
+  "citation.standsAlone": "This Citation stands alone, so there’s no sentence to update.",
   "citation.steps.count": "Quote {at} of {total}",
   "citation.steps.label": "Quotes of Citation {number}",
   "citation.steps.next": "Next quote",

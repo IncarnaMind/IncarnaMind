@@ -1,83 +1,29 @@
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ComparisonQuestion, RunStop } from "../../../core/api";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import {
-  cellStop,
-  cellToFill,
-  comparisonCellOf,
   comparisonQuestionsOf,
   comparisonTitleOf,
-  MAX_COMPARISON_QUESTIONS,
-  MAX_COMPARISON_TITLE,
   visibleComparisonQuestions,
 } from "../../../shared/comparisons";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { cancelCellCardOpen, useComparisonCells } from "../comparisonCellState";
-import { addColumn, moveColumn, resizeColumn } from "../comparisonColumns";
-import { fittedColumnWidth } from "../comparisonColumnWidth";
-import {
-  expandComparisonTable,
-  fillComparisonTable,
-  loadFillingComparisons,
-  stopComparisonTable,
-  useComparisons,
-} from "../comparisons";
-import { changeComparisonTitle, endTableRename, startTableRename } from "../comparisonTableName";
+import { expandComparisonTable, useComparisons } from "../comparisons";
 import {
   comparisonTableHandles,
   type RowProblem,
   useComparisonTables,
 } from "../comparisonTableState";
-import { ComparisonAddDocuments } from "../components/ComparisonAddDocuments";
-import {
-  CollapseIcon,
-  ExpandIcon,
-  ExportLineIcon,
-  PlusLineIcon,
-  TableLineIcon,
-} from "../components/icons";
+import { CollapseIcon, ExpandIcon, ExportLineIcon, TableLineIcon } from "../components/icons";
 import { useObjectMenu } from "../components/ObjectMenu";
-import { ProblemLine } from "../components/ProblemLine";
-import { ReadinessLine } from "../components/providers/ChatReadinessNotice";
-import { runStopParts } from "../cost";
 import { resolveProposalsIn } from "../editWithAi";
 import { dialogOrMenuOpen } from "../escapeDismiss";
 import { exportComparison, exportComparisonCsv } from "../exports";
-import { useLanguage, useT } from "../i18n";
-import { useAppStore } from "../store";
-import { tableTask, useTasks } from "../tasks";
+import { useT } from "../i18n";
 import { typesText } from "../undo";
-import {
-  type ColumnDrop,
-  ColumnQuestionField,
-  ComparisonColumnHeading,
-} from "./ComparisonColumnHeading";
+import { ComparisonColumnHeading } from "./ComparisonColumnHeading";
 import { ComparisonTableMenu } from "./ComparisonTableMenu";
 import { problemCounts, shownDocumentIds, shownRowCount } from "./comparisonRowCounts";
 import { useMindId } from "./mindContext";
-
-/**
- * The table's cells: how many, how many have their outcome, how many filling
- * again would write, and the monthly cap or plan's limit that stopped a fill.
- */
-function cellCounts(node: ReactNodeViewProps["node"], hidden: ReadonlySet<string>) {
-  let total = 0;
-  let settled = 0;
-  let toFill = 0;
-  let stop: RunStop | null = null;
-  node.forEach((row) => {
-    row.forEach((cell) => {
-      // A hidden column is out of the work, as the core's fill leaves it: not counted or stopped on.
-      if (hidden.has(String(cell.attrs.questionId ?? ""))) return;
-      const state = comparisonCellOf(cell.attrs);
-      total++;
-      if (state.status === "done" || state.status === "failed") settled++;
-      if (cellToFill(state)) toFill++;
-      stop ??= cellStop(state);
-    });
-  });
-  return { total, settled, toFill, stop: stop as RunStop | null };
-}
 
 const typingFocused = (): boolean => {
   const active = document.activeElement;
@@ -94,46 +40,6 @@ const typingFocused = (): boolean => {
 };
 
 const NO_PROBLEMS: ReadonlySet<RowProblem> = new Set();
-
-/** The table's name, typed in place: Enter or leaving it saves, Esc keeps the old name. */
-function TableNameField({ name, onDone }: { name: string; onDone(next: string | null): void }) {
-  const t = useT();
-  const [value, setValue] = useState(name);
-  const field = useRef<HTMLInputElement>(null);
-  const ended = useRef(false);
-  useEffect(() => {
-    field.current?.focus();
-    field.current?.select();
-  }, []);
-  const end = (save: boolean) => {
-    if (ended.current) return;
-    ended.current = true;
-    onDone(save ? value : null);
-  };
-  return (
-    <input
-      ref={field}
-      data-testid="comparison-name-field"
-      className="comparison-name-field"
-      aria-label={t("comparison.table.nameField")}
-      placeholder={t("comparison.title")}
-      maxLength={MAX_COMPARISON_TITLE}
-      value={value}
-      onChange={(event) => setValue(event.target.value)}
-      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        event.stopPropagation();
-        if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          end(true);
-        } else if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-          event.preventDefault();
-          end(false);
-        }
-      }}
-      onBlur={() => end(true)}
-    />
-  );
-}
 
 /**
  * Expand (DESIGN.md, Comparison table): the table fills the Mind's card
@@ -208,12 +114,12 @@ function useExpandInPlace(
 }
 
 /**
- * A comparison table (#98; DESIGN.md, Comparison table; the canvas boards
- * Final-07-Compare and Final-07-Compare-Expanded): "Comparison table · N
- * Documents × M Questions", what it is doing (filling, with Stop; cells to
- * fill, with Fill), Accept all · Reject all while it waits as a change, and
- * Expand. Then the table: the Document column sticky as it scrolls
- * sideways, a heading row of its Questions, "+ Question" beside it.
+ * A comparison table from an earlier version (#98; DESIGN.md, Comparison table): "Comparison
+ * table · N Documents × M Questions", the counts of its cells that found nothing or failed,
+ * Accept all · Reject all while it waits as a change, and Expand. Then the table as it was
+ * written: the Document column sticky as it scrolls sideways, and a heading row of its
+ * Questions. Its rows and columns stay as they are; turned into a plain table, it is edited
+ * as one.
  */
 export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
   const t = useT();
@@ -223,33 +129,11 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
   const questions = visibleComparisonQuestions(columns);
   const hidden = columns.filter((column) => column.hidden === true);
   const proposal = readProposalAttribute(node.attrs.proposal);
-  const filling = useComparisons((state) => state.filling.has(tableId));
-  // Paused, its Task still holds its cells: they wait rather than stopped.
-  const waiting = useTasks((state) => tableTask(state, tableId) !== null);
   const expanded = useComparisons((state) => state.expanded === tableId);
-  const problem = useComparisons((state) => state.problems[tableId]);
-  const addingDocuments = useComparisonTables((state) => state.adding === tableId);
-  const renaming = useComparisonTables((state) => state.renaming === tableId);
   const filters = useComparisonTables((state) => state.filters.get(tableId) ?? NO_PROBLEMS);
   const tableMenu = useObjectMenu({ kind: "comparisonTable", id: tableId });
-  const rowDocuments = (() => {
-    const ids: string[] = [];
-    node.forEach((row) => {
-      ids.push(String(row.attrs.documentId ?? ""));
-    });
-    return ids;
-  })();
-  const tableModel =
-    typeof node.attrs.providerId === "string" && typeof node.attrs.modelId === "string"
-      ? { providerId: node.attrs.providerId, modelId: node.attrs.modelId }
-      : null;
   const wrapper = useRef<HTMLDivElement>(null);
-  const head = useRef<HTMLDivElement>(null);
-  const [adding, setAdding] = useState(false);
-  const [resizing, setResizing] = useState<{ questionId: string; width: number } | null>(null);
-  const [drag, setDrag] = useState<{ questionId: string; slot: number | null } | null>(null);
   const hiddenIds = new Set(hidden.map((column) => column.id));
-  const { total, settled, toFill, stop } = cellCounts(node, hiddenIds);
   const counts = problemCounts(node, hiddenIds);
   const hasProblems = counts.nothing > 0 || counts.failed > 0;
   const shown = shownRowCount(node, hiddenIds, filters);
@@ -294,15 +178,12 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
       .setHiddenColumns(tableId, hiddenKey === "" ? [] : hiddenKey.split("\n"));
   }, [tableId, hiddenKey]);
   // A filter left on with nothing to show would hide every row and leave no count to
-  // press to bring them back, so it clears once no problem cell is left and no fill runs.
+  // press to bring them back, so it clears once no problem cell is left.
   useEffect(() => {
-    if (filling || hasProblems || filters.size === 0) return;
+    if (hasProblems || filters.size === 0) return;
     useComparisonTables.getState().clearFilter(tableId);
-  }, [tableId, filling, hasProblems, filters.size]);
-  const language = useLanguage();
-  const openSettings = useAppStore((state) => state.openSettings);
+  }, [tableId, hasProblems, filters.size]);
   const editable = editor.isEditable;
-  const ref = { mindId, tableId };
   const handle = { editor, mindId, tableId };
 
   useEffect(() => {
@@ -314,117 +195,42 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
   }, [tableId, editor, mindId]);
 
   useExpandInPlace(wrapper, tableId, expanded, () => expandComparisonTable(null));
-  useEffect(loadFillingComparisons, []);
 
   const resolve = (outcome: "accept" | "reject") => {
     if (proposal) resolveProposalsIn(editor, mindId, [proposal.id], outcome);
   };
 
-  const addQuestion = (text: string) => {
-    setAdding(false);
-    void addColumn(handle, text);
-  };
-
-  const moveTo = (questionId: string, slot: number) => {
-    const landing = questions[slot];
-    const to = landing
-      ? columns.findIndex((column) => column.id === landing.id)
-      : columns.length - 1;
-    if (to >= 0) void moveColumn(handle, questionId, to);
-  };
-
-  const fit = (questionId: string) => {
-    const table = wrapper.current;
-    const width = table ? fittedColumnWidth(table, questionId) : null;
-    if (width !== null) void resizeColumn(handle, questionId, width);
-  };
-
-  const dropOf = (index: number): ColumnDrop => {
-    if (!drag || drag.slot === null) return null;
-    if (drag.slot === index) return "before";
-    return drag.slot === questions.length && index === questions.length - 1 ? "after" : null;
-  };
-
-  const widthOf = (question: ComparisonQuestion) =>
-    resizing?.questionId === question.id ? resizing.width : question.width;
   const gridTemplateColumns = [
     "minmax(132px, 168px)",
-    ...questions.map((question) => {
-      const width = widthOf(question);
-      return width ? `${Math.round(width)}px` : "minmax(156px, 1fr)";
-    }),
-    ...(adding ? ["minmax(156px, 1fr)"] : []),
+    ...questions.map((question) =>
+      question.width ? `${Math.round(question.width)}px` : "minmax(156px, 1fr)",
+    ),
   ].join(" ");
-
-  const canAdd = editable && columns.length < MAX_COMPARISON_QUESTIONS;
-  /** "+ Question", in the title line or beside the heading row: styles.css shows the one that fits. */
-  const addButton = (place: "head" | "side") =>
-    canAdd &&
-    !adding && (
-      <button
-        type="button"
-        data-testid="comparison-add-question"
-        data-comparison-ui
-        className={`comparison-add-question comparison-add-question--${place}`}
-        onClick={() => setAdding(true)}
-      >
-        <PlusLineIcon />
-        {t("comparison.addQuestion")}
-      </button>
-    );
 
   return (
     <NodeViewWrapper
       ref={wrapper}
       data-testid="comparison-table"
       data-comparison-table={tableId}
-      data-filling={filling || undefined}
-      data-waiting={(!filling && waiting) || undefined}
       data-expanded={expanded || undefined}
       data-pending={proposal ? "true" : undefined}
       data-no-columns={questions.length === 0 ? "true" : undefined}
       className="comparison-table"
     >
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: the table's title line takes F2, which renames it; the name field inside takes the keys while it is open. */}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the table's title line takes the keys that open its menu. */}
       <div
-        ref={head}
         contentEditable={false}
         data-comparison-ui
         data-testid="comparison-head"
         tabIndex={editable ? 0 : undefined}
         {...(editable ? tableMenu.rowProps : {})}
-        onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {
-          if (!editable) return;
-          tableMenu.rowProps.onKeyDown(event);
-          if (event.defaultPrevented || renaming) return;
-          if (event.key === "F2") {
-            event.preventDefault();
-            startTableRename(tableId);
-          }
-        }}
         className="comparison-head"
       >
         {expanded && <TableLineIcon className="shrink-0 text-ink-meta" />}
         <span data-testid="comparison-title" className="comparison-title" title={title}>
-          {renaming ? (
-            <TableNameField
-              name={comparisonTitleOf(node.attrs)}
-              onDone={(next) => {
-                endTableRename();
-                if (next !== null) changeComparisonTitle(editor, tableId, next);
-              }}
-            />
-          ) : (
-            // biome-ignore lint/a11y/noStaticElementInteractions: a double-click renames it, as F2 on the title line does.
-            <span
-              className="comparison-name"
-              data-testid="comparison-name"
-              title={t("comparison.table.renameTip")}
-              onDoubleClick={() => editable && useComparisonTables.getState().startRename(tableId)}
-            >
-              {name}
-            </span>
-          )}
+          <span className="comparison-name" data-testid="comparison-name">
+            {name}
+          </span>
           <span className="comparison-meta" data-testid="comparison-meta">{` · ${meta}`}</span>
         </span>
         <span className="comparison-status">
@@ -481,33 +287,6 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
             </>
           )}
         </span>
-        {filling ? (
-          <span className="comparison-progress" role="status" data-testid="comparison-progress">
-            {t("comparison.filling", { done: settled, total })}
-            {editable && (
-              <button
-                type="button"
-                data-testid="comparison-stop"
-                className="comparison-action"
-                onClick={() => stopComparisonTable(ref)}
-              >
-                {t("comparison.stop")}
-              </button>
-            )}
-          </span>
-        ) : (
-          editable &&
-          toFill > 0 && (
-            <button
-              type="button"
-              data-testid="comparison-fill"
-              className="comparison-action"
-              onClick={() => void fillComparisonTable(ref)}
-            >
-              {t(toFill === 1 ? "comparison.fill.one" : "comparison.fill.other", { count: toFill })}
-            </button>
-          )
-        )}
         {editable && proposal && (
           <span className="comparison-proposal">
             <button
@@ -530,7 +309,6 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
         )}
         <span className="comparison-head-end">
           {editable && <ComparisonTableMenu handle={handle} hidden={hidden} />}
-          {addButton("head")}
           {expanded && (
             <>
               <button
@@ -584,49 +362,6 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
           )}
         </span>
       </div>
-      {editable && addingDocuments && (
-        <ComparisonAddDocuments
-          handle={handle}
-          anchor={head.current ?? wrapper.current ?? document.body}
-          documentIds={rowDocuments}
-          questions={questions.length}
-          model={tableModel}
-          onClose={() => useComparisonTables.getState().closeAddDocuments()}
-        />
-      )}
-      {problem && (
-        <div contentEditable={false} data-comparison-ui className="comparison-problem">
-          {problem.reason === "not-ready" ? (
-            <ReadinessLine
-              readiness={problem.readiness}
-              testId="comparison-not-ready"
-              setUpLabel={t("question.setUp")}
-            />
-          ) : (
-            <ProblemLine testId="comparison-not-sent">
-              {t("answer.error.consent-declined")}
-            </ProblemLine>
-          )}
-        </div>
-      )}
-      {!problem && !filling && stop && (
-        <div contentEditable={false} data-comparison-ui className="comparison-problem">
-          <ProblemLine
-            testId="comparison-stopped"
-            details={runStopParts(stop, t, language).slice(1)}
-            action={
-              stop.reason === "cost-cap"
-                ? {
-                    label: t("answer.error.changeCap"),
-                    onClick: () => openSettings("ai", "spending-cap"),
-                  }
-                : undefined
-            }
-          >
-            {runStopParts(stop, t, language)[0]}
-          </ProblemLine>
-        </div>
-      )}
       <div className="comparison-frame">
         {/* biome-ignore lint/a11y/useSemanticElements: a grid whose rows step aside (display: contents), so its first column can stick; the editor draws its rows. */}
         <div
@@ -635,7 +370,7 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
           aria-label={title}
           style={{ gridTemplateColumns } as React.CSSProperties}
         >
-          {/* biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: the table's heading row, as its grid needs it; nothing in it takes the focus but "+ Question"'s field. */}
+          {/* biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: the table's heading row, as its grid needs it; nothing in it takes the focus. */}
           <div
             className="comparison-head-row"
             role="row"
@@ -646,44 +381,16 @@ export function ComparisonTableView({ node, editor }: ReactNodeViewProps) {
             <div className="comparison-corner" role="columnheader">
               {t("comparison.document")}
             </div>
-            {questions.map((question, index) => (
+            {questions.map((question) => (
               <ComparisonColumnHeading
                 key={question.id}
-                editor={editor}
-                mindId={mindId}
-                tableId={tableId}
                 question={question}
-                count={columns.length}
-                editable={editable}
-                width={widthOf(question)}
                 lastShown={question.id === lastShown}
-                dragging={drag?.questionId === question.id}
-                drop={dropOf(index)}
-                onWidthPreview={(questionId, width) =>
-                  setResizing(width === null ? null : { questionId, width })
-                }
-                onWidthCommit={(questionId, width) => void resizeColumn(handle, questionId, width)}
-                onFit={fit}
-                onDragStart={(questionId) => setDrag({ questionId, slot: null })}
-                onDragOver={(slot) => setDrag((state) => (state ? { ...state, slot } : state))}
-                onDragEnd={() => setDrag(null)}
-                onMoveTo={moveTo}
               />
             ))}
-            {adding && (
-              // biome-ignore lint/a11y/useSemanticElements lint/a11y/useFocusableInteractive: a heading cell of the table's grid; its field takes the focus.
-              <div className="comparison-question comparison-question--new" role="columnheader">
-                <ColumnQuestionField
-                  testId="comparison-new-question"
-                  onDone={addQuestion}
-                  onCancel={() => setAdding(false)}
-                />
-              </div>
-            )}
           </div>
           <NodeViewContent className="comparison-rows" />
         </div>
-        {!expanded && addButton("side")}
       </div>
     </NodeViewWrapper>
   );

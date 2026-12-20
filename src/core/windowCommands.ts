@@ -150,5 +150,3 @@ export function createWindowCommands(events: ReturnType<typeof createEventHub>) 
     },
   };
 }
-
-export type WindowCommands = ReturnType<typeof createWindowCommands>;

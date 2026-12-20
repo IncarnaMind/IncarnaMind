@@ -354,13 +354,20 @@ describe("Linking a folder", { timeout: 30_000 }, () => {
 
     expect(documentAt(documents, old).modifiedAt).toBe(early.toISOString());
     expect(documentAt(documents, recent).modifiedAt).toBe(late.toISOString());
-    // Touched without a change to what it says: the time follows the file.
+    // Touched without a change to what it says: the time follows the file, and the window, which
+    // shows the day a cited Document changed, hears of it.
+    const heard: Document[] = [];
+    core.on("document.status", (document) => heard.push(document));
     const touched = new Date(Date.UTC(2026, 8, 1, 12, 0));
     await utimes(old, touched, touched);
     await core.reconcileDocuments();
-    await waitForDocuments(core, (current) => {
-      expect(documentAt(current, old).modifiedAt).toBe(touched.toISOString());
+    const current = await waitForDocuments(core, (listed) => {
+      expect(documentAt(listed, old).modifiedAt).toBe(touched.toISOString());
     });
+    expect(heard.map((each) => [each.path, each.modifiedAt, each.contentHash])).toEqual([
+      [old, touched.toISOString(), documentAt(documents, old).contentHash],
+    ]);
+    expect(documentAt(current, old).status).toBe("ready");
     core.close();
   });
 

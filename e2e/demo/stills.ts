@@ -5,23 +5,13 @@
  * recording import, so the table, the recorder and the tests that check the written files share
  * these numbers.
  */
-/** In the order the README's cards show them: Sort, Ask, Write, Analyse, Check, Compare, Export, Meet. */
-export const FEATURES = [
-  "sort",
-  "ask",
-  "write",
-  "analyse",
-  "check",
-  "compare",
-  "export",
-  "meet",
-] as const;
+/** In the order the README's cards show them: Ask, Write, Analyse, Check, Compare, Export, Meet. */
+export const FEATURES = ["ask", "write", "analyse", "check", "compare", "export", "meet"] as const;
 
 export type Feature = (typeof FEATURES)[number];
 
 /** What each picture shows, in one sentence: the alt text of its card. */
 export const FEATURE_ALT: Readonly<Record<Feature, string>> = {
-  sort: "The workbook and the interview guide in their Folder in the Library, after Organize.",
   ask: "A Citation's card: Quote found on p. 1, with the quote lit up where the Document holds it.",
   write: "An Answer added to a Note: its grey AI text, and the Undo line under it.",
   analyse: "A bar's card on a chart of the workbook: its value, its source cell, its Document.",

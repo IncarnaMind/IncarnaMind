@@ -6,7 +6,6 @@ import type {
 } from "../../core/api";
 import { citationState, citedSpeakers, quoteStanding } from "../../shared/citations";
 import { citationLocation, formatLocation } from "../../shared/locations";
-import { citationPageOpened } from "./assistantYields";
 import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
@@ -27,12 +26,6 @@ function sourceIsUsable(source: CitedSource, state: AppState): boolean {
       group.tabs.some((tab) => tab.item.kind === "mind" && tab.item.mindId === source.mindId),
     ) ?? false
   );
-}
-
-/** The Citation's originating Note while its cited Document is the front tab. */
-export function useCitedSource(): CitedSource | null {
-  const source = useComposer((state) => state.citedSource);
-  return useAppStore((state) => (source !== null && sourceIsUsable(source, state) ? source : null));
 }
 
 /**
@@ -110,10 +103,7 @@ export function openCited(
   );
   useComposer.setState({ citedSource: source });
   void Promise.resolve(opened).then((layout) => {
-    if (layout) {
-      closeOldConversationIf(openSheetId);
-      citationPageOpened(layout, how.origin);
-    }
+    if (layout) closeOldConversationIf(openSheetId);
   });
 }
 

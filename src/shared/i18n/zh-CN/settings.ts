@@ -48,8 +48,6 @@ export const messages = {
   "settings.openAtLogin.openSettings": "打开系统设置",
   "settings.pages.ai": "AI",
   "settings.pages.meetings": "会议",
-  "settings.taskNotifications": "任务通知",
-  "settings.taskNotifications.tip": "任务需要你处理或完成时通知你；笔记正在屏幕上时不通知。",
 
   "settings.title": "设置",
 } satisfies Record<keyof typeof english, string>;

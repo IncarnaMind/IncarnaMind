@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import type { Tag } from "../../../../core/api";
 import { ALL_SORTS, type AllKind, type AllSort, NO_FOLDER_FILTER } from "../../allItems";
 import type { FilterFolder } from "../../allPlaces";
 import { useAllView } from "../../allView";
@@ -60,25 +59,23 @@ function Choice({
 }
 
 /**
- * Filter and sort: which Folders (the User's own and Linked folders, a Linked folder marked), which
- * Tags and which formats to show, and the order, by when each was last opened (the default), changed or
+ * Filter and sort: which Folders (the User's own and Linked folders, a Linked folder marked) and
+ * which formats to show, and the order, by when each was last opened (the default), changed or
  * added, or by name. It stays open as choices are made.
  */
 export function AllFilterMenu({
   folders,
   hasUnfiled,
   kinds,
-  tags,
 }: {
   folders: readonly FilterFolder[];
   hasUnfiled: boolean;
   kinds: readonly AllKind[];
-  tags: readonly Pick<Tag, "id" | "name">[];
 }) {
   const t = useT();
   const view = useAllView();
   const menu = usePopoverMenu({ focus: "first", align: "end" });
-  const active = view.folderIds.size + view.kinds.size + view.tagIds.size;
+  const active = view.folderIds.size + view.kinds.size;
   const label = active > 0 ? `${t("all.filterSort")} (${active})` : t("all.filterSort");
   return (
     <>
@@ -154,29 +151,6 @@ export function AllFilterMenu({
                       {t("library.unsorted")}
                     </Choice>
                   )}
-                </div>
-              </>
-            )}
-            {tags.length > 0 && (
-              <>
-                <div className={menuRuleClass} />
-                <p className={menuTitleClass}>{t("all.filterSort.tag")}</p>
-                <div
-                  data-testid="all-filter-tags"
-                  className="thin-scrollbar max-h-[min(200px,28vh)] overflow-y-auto"
-                >
-                  {tags.map((tag) => (
-                    <Choice
-                      key={tag.id}
-                      role="menuitemcheckbox"
-                      testId="all-filter-tag"
-                      value={tag.id}
-                      checked={view.tagIds.has(tag.id)}
-                      onChoose={() => view.toggleTag(tag.id)}
-                    >
-                      {tag.name}
-                    </Choice>
-                  ))}
                 </div>
               </>
             )}

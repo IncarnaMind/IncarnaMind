@@ -37,6 +37,7 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import { outsideAgentRequestOf } from "./outsideAgentRequest";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import {
   deepestFirst,
@@ -969,23 +970,6 @@ export function waitingChanges(
   return pendingProposals(blocks).filter(belongs).length;
 }
 
-/**
- * What an applied row still says waits: the changes a Mind counts as waiting, less the ones its
- * apply took, and whether the Mind's copy has the apply yet — it counts the taken ones as waiting
- * until the update that applied them arrives (#1325, #1358).
- */
-export function appliedWaiting(
-  pending: readonly string[],
-  accepted: readonly string[] | undefined,
-): { count: number; settled: boolean } {
-  if (!accepted) return { count: pending.length, settled: true };
-  const taken = new Set(accepted);
-  return {
-    count: pending.filter((id) => !taken.has(id)).length,
-    settled: !pending.some((id) => taken.has(id)),
-  };
-}
-
 export const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
 
 /** A paragraph or heading with nothing in it: an empty line, which no count takes for a paragraph. */
@@ -1285,23 +1269,7 @@ export function proposalRequestOf(doc: Y.Doc, request: string): ProposalRequest 
       author: isText(record.author) ? record.author : null,
       date: isText(record.date) ? record.date : null,
     };
-  if (source === "outside-agent") {
-    return isText(record.agent) && isText(record.pairingId) && isText(createdAt)
-      ? {
-          source,
-          agent: record.agent,
-          pairingId: record.pairingId,
-          ...(isText(modelId) && { modelId }),
-          createdAt,
-          ...(record.requested === "edit" && { requested: "edit" as const }),
-          ...(record.requested === "edit" &&
-            isText(record.instruction) && { instruction: record.instruction }),
-          ...(record.held === true && { held: true as const }),
-          ...(record.staging === true && { staging: true as const }),
-          ...(record.fixAsk === true && { fixAsk: true as const }),
-        }
-      : null;
-  }
+  if (source === "outside-agent") return outsideAgentRequestOf(record);
   if (!isText(providerId) || !isText(modelId) || !isText(createdAt)) return null;
   const made = { providerId, modelId, createdAt };
   if (source === "answer") {

@@ -1452,5 +1452,3 @@ export function createHandOver(deps: HandOverDeps) {
     ofMind: store.ofMind,
   };
 }
-
-export type HandOver = ReturnType<typeof createHandOver>;

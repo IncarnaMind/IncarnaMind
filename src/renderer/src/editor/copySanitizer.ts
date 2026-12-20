@@ -96,16 +96,6 @@ import { parseLocation, type Translate } from "../../../shared/locations";
 import type { SourceDocument } from "../../../shared/sources";
 
 /**
- * Explicit allowlist of User-authored free-text node attributes that may survive on mixed/walled
- * tables (#4059).
- */
-export const USER_AUTHORED_NODE_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  blockMath: ["latex"],
-  inlineMath: ["latex"],
-  [COMPARISON_TABLE_NODE]: ["title", "instruction", "questions"],
-};
-
-/**
  * Known Note prose, layout, math, and User/Word-imported nodes that never originate from a walled
  * Library Passage and therefore keep their exact attributes under an unrelated wall (#4059).
  */

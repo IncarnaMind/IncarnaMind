@@ -81,7 +81,6 @@ const NOT_MEASURED = [
   "- Call help and the meeting notes after Stop: each needs a Meeting heard live in a Library of its own, so the paired runner's `call-help` and `meeting-notes` sets time them (README › Paired runs).",
   "- Check this Mind on 10 sentences, with its first verdict: `INCARNAMIND_EVAL_SPEED_CHECK_TIMES=note` (README › Where a check's time goes).",
   "- Transcription on this computer: `npm run eval:transcription`.",
-  "- Tagging and Organize as Documents are added run in the background: their requests made during a run show under `tagging` and `classification` in the requests table. The `tags`, `organize` and `library-grouping` flows time them pressed.",
   "- The first sign of the flows that aren't Answers is the first one the core sends; the window's own pending state, shown at once, isn't seen here.",
 ];
 

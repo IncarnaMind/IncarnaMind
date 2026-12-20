@@ -23,7 +23,7 @@ import {
   textLength,
   withoutIds,
 } from "../shared/noteBlocks";
-import { pendingProposals, proposalRequestOf, recordProposalRequest } from "../shared/proposals";
+import { proposalRequestOf, recordProposalRequest } from "../shared/proposals";
 import {
   contentHash,
   createElement,
@@ -37,7 +37,6 @@ import {
   type BlockOrigin,
   type ChatModelChoice,
   PROPOSAL_ATTRIBUTE,
-  type ProposalRequest,
   type RecheckCitationInput,
   type RecheckResult,
   type RecordAiUseInput,
@@ -119,14 +118,6 @@ function parseBlockIds(value: unknown): string[] {
   return value;
 }
 
-/** A request's changes still waiting in a note: null when it hasn't proposed there. */
-function proposalsOf(note: Y.XmlFragment, request: string) {
-  const doc = note.doc;
-  if (!doc || proposalRequestOf(doc, request) === null) return null;
-  const mine = pendingProposals(note).filter((each) => each.request === request);
-  return { proposalId: mine[0]?.id ?? "", changes: mine.length };
-}
-
 export function createNoteAdding(options: NoteAddingOptions) {
   const { content } = options;
   // Undo is offered only while the app runs: what an add brought, by its first Block, stays here.
@@ -200,32 +191,6 @@ export function createNoteAdding(options: NoteAddingOptions) {
     },
 
     /**
-     * Puts a Task's cited Blocks at the Mind's end as changes to accept, one
-     * a Block, under `request`, their Citations checked again. Once only: a
-     * Task that goes on after a quit finds them there and adds nothing.
-     * Returns the first change's id and how many there are.
-     */
-    async propose(
-      mindId: string,
-      given: readonly NodeJSON[],
-      request: string,
-      made: ProposalRequest,
-    ): Promise<{ proposalId: string; changes: number }> {
-      const blocks = asGenerated(
-        await recheckCitations(citedTables(withoutIds(given)), (each) =>
-          options.recheck({ ...each, mindId }),
-        ),
-      );
-      return content.edit(mindId, (note) => {
-        const earlier = proposalsOf(note, request);
-        if (earlier) return earlier;
-        insertBlocks(note, blocks, { request });
-        if (note.doc) recordProposalRequest(note.doc, request, made);
-        return proposalsOf(note, request) ?? { proposalId: "", changes: 0 };
-      });
-    },
-
-    /**
      * The User's own lines at the end of a Mind's note (#2925), one paragraph each, the first
      * taking the Meeting's time `atMs` (null: none). They go after the last line that holds
      * anything, so a blank line at the end, where an open copy's cursor may be typing, is neither
@@ -250,11 +215,6 @@ export function createNoteAdding(options: NoteAddingOptions) {
         return ids;
       });
       return { mindId: id, blockIds };
-    },
-
-    /** A request's changes in a Mind, once it has proposed there; null before. */
-    proposed(mindId: string, request: string): { proposalId: string; changes: number } | null {
-      return content.read(mindId, (note) => proposalsOf(note, request));
     },
 
     undo(input: unknown): { kept: number } {

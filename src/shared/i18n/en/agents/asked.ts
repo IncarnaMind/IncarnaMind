@@ -23,6 +23,5 @@ export const messages = {
   "agents.asked.short.unkept": "Partly checked",
   "agents.asked.short.working": "{agent} is checking",
   // A check run on the User's own command-line AI in the background (#3606).
-  "agents.asked.stop": "Stop",
   "agents.asked.tryAgain": "Try again",
 } as const satisfies Record<string, string>;

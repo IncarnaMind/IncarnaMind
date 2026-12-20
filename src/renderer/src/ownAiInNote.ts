@@ -69,7 +69,7 @@ import {
 } from "./noteConversations";
 import { useNotices } from "./notices";
 import { createBlankSendTracker } from "./ownAiBlankSend";
-import { hiddenForOwnAiNow, runsInBackground, useHiddenForOwnAi } from "./ownAiPanel";
+import { runsInBackground } from "./ownAiPanel";
 import * as stopState from "./ownAiStopState";
 import {
   applyDiscardedTurn,
@@ -443,19 +443,16 @@ function drawHeard(event: NoteTurnEvent): void {
 
 /** The background-runnable connected AI that can read `mindId`, or null. */
 export function useBackgroundAgent(mindId: string): AgentPairing | null {
-  const hidden = useHiddenForOwnAi();
   const agents = useNoteAgents(mindId);
   const preferredId = useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? "");
-  return hidden ? missingProgram.preferredAgentFor(agents, preferredId) : null;
+  return missingProgram.preferredAgentFor(agents, preferredId);
 }
 
 export const backgroundAgentNow = (mindId: string): AgentPairing | null =>
-  hiddenForOwnAiNow()
-    ? missingProgram.preferredAgentFor(
-        noteAgentsNow(mindId),
-        useNoteColumns.getState().selectedPairingByMind[mindId] ?? "",
-      )
-    : null;
+  missingProgram.preferredAgentFor(
+    noteAgentsNow(mindId),
+    useNoteColumns.getState().selectedPairingByMind[mindId] ?? "",
+  );
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export const useNoteAgentName = (mindId: string): string =>
@@ -467,11 +464,10 @@ export const useNoteAgentName = (mindId: string): string =>
 
 /** Whether the Note shows its input: only the User's own AI asks, and one of its agents can run so. */
 export const useNoteAskShown = (mindId: string): boolean =>
-  missingProgram.useNoteAskShownFor(mindId, useHiddenForOwnAi(), useBackgroundAgent(mindId));
+  missingProgram.useNoteAskShownFor(mindId, true, useBackgroundAgent(mindId));
 
 export const noteAskShownNow = (mindId: string): boolean =>
-  backgroundAgentNow(mindId) !== null ||
-  (hiddenForOwnAiNow() && missingProgram.missingPairingNow(mindId) !== null);
+  backgroundAgentNow(mindId) !== null || missingProgram.missingPairingNow(mindId) !== null;
 
 /** Active conversation id and live ask state for `mindId`'s background agent. */
 export const useActiveConversation = (mindId: string) =>
@@ -591,13 +587,12 @@ export function consumeRestoredDraft(mindId: string, currentDraft: string): bool
  */
 export function useComposerShownNoteIds(): ReadonlySet<string> {
   const layout = useAppStore((state) => state.layout);
-  const hidden = useHiddenForOwnAi();
   const runsHere = useOwnAiRunsHere();
   const byMind = useAgentsByMind();
   const activeByPairing = useNoteColumns((state) => state.activeByPairing);
   const byConversation = useNoteAsks((state) => state.byConversation);
   const unseenTurns = useNoteAsks((state) => state.unseenTurns);
-  if (!hidden || !layout) return EMPTY_NOTE_IDS;
+  if (!layout) return EMPTY_NOTE_IDS;
   let shown: Set<string> | null = null;
   let hasOpenComposer = false;
   const collect = (

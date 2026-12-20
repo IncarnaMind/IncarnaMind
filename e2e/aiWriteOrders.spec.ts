@@ -528,7 +528,7 @@ test("multi-turn Send again, two Notes, concurrent turns, and held-change review
       expect(await undoToTarget(window, preA)).toBe(1);
     }
 
-    // 3. Two concurrent turns on two Notes: 1 accept version on Note A and 1 on Note B.
+    // 3. Two concurrent turns on two Notes: 1 accept version on Note A, none yet on Note B.
     {
       const noteA = await prepareNote(window, folderId, "Order Concurrent A");
       const preA = await editorText(window);
@@ -565,15 +565,11 @@ test("multi-turn Send again, two Notes, concurrent turns, and held-change review
           },
         )
         .toBe(1);
-      await expect
-        .poll(
-          async () =>
-            (await checkpointsOf(window, noteB)).filter((c) => c.reason === "accept").length,
-          {
-            timeout: 15_000,
-          },
-        )
-        .toBe(1);
+      // Note B's request didn't come from its box, so its change waits as Proposals, and a change
+      // that isn't applied yet saves no version (#4209).
+      expect(
+        (await checkpointsOf(window, noteB)).filter((c) => c.reason === "accept"),
+      ).toHaveLength(0);
       await openKestrelNote(window, noteA);
       expect(await undoToTarget(window, preA)).toBe(1);
     }

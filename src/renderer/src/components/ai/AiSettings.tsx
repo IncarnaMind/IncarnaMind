@@ -32,7 +32,6 @@ import { LocalModeUnavailable } from "../providers/LocalModeUnavailable";
 import { ProviderLogo } from "../providers/ProviderLogo";
 import { ProviderPage, type RemovedProvider } from "../providers/ProviderPage";
 import { RerankKeyForm, useRerank } from "../providers/RerankSettings";
-import { useSorting } from "../providers/SortingChoice";
 import {
   catalogIdOf,
   MODELS_UNDO_PLACE,
@@ -49,6 +48,7 @@ import { noticeClass } from "../ui";
 import { AccountsSection } from "./AccountsSection";
 import { AddSheet, useEntryName, usePlansOffered } from "./AddSheet";
 import { JobsSection } from "./JobsSection";
+import { hostKept, jevKept } from "./keptFromSorting";
 import { LimitsSection } from "./LimitsSection";
 import type { ServiceEntry } from "./serviceDirectory";
 
@@ -96,7 +96,6 @@ export function AiSettings() {
   const [hosts, setHosts] = useDecisionHosts();
   const [jev, setJev] = useJevSettings();
   const { rerank, setRerank, answered: rerankAnswered } = useRerank();
-  const sorting = useSorting();
   const checkDecision = useCheckDecision();
   // Read with the rest, so Your AI, at the top, lays out with them.
   const agents = useAgentsRead();
@@ -105,13 +104,10 @@ export function AiSettings() {
   const services = useTranscriptionServicesRead();
   const [servicesAnswered, setServicesAnswered] = useState(false);
   if (!servicesAnswered && services.state !== "loading") setServicesAnswered(true);
-  const [sortingAnswered, setSortingAnswered] = useState(false);
-  if (!sortingAnswered && sorting.read.state !== "loading") setSortingAnswered(true);
   const laidOut =
     providers !== null &&
     hosts !== null &&
     rerankAnswered &&
-    sortingAnswered &&
     checkDecision !== undefined &&
     (agents.settings !== null || agents.failed) &&
     agents.clients !== null &&
@@ -203,10 +199,11 @@ export function AiSettings() {
   const groupOf = (providerId: string): ChatModelGroup | undefined =>
     groups?.find((each) => each.provider.id === providerId);
 
-  // A key kept for one job (transcription, sorting, search) is listed with no model set up too.
+  // A key kept for one job (transcription, search), or kept from sorting, is listed with no
+  // model set up too.
   const keysKept =
-    hosts.some((each) => each.ready) ||
-    jev?.hasApiKey === true ||
+    hosts.some((each) => each.ready || hostKept(each)) ||
+    jevKept(jev) ||
     rerank?.hasApiKey === true ||
     (services.state === "ready" && services.data.some((each) => each.key === "own" && each.hasKey));
 
@@ -234,10 +231,6 @@ export function AiSettings() {
         return services.state === "ready"
           ? services.data.some((each) => each.route === entry.route && each.hasKey)
           : false;
-      case "decision":
-        return hosts.some((each) => each.host === entry.host && each.ready);
-      case "jev":
-        return jev?.enabled === true && jev.hasApiKey;
       case "rerank":
         return rerank?.kind === entry.service && rerank.hasApiKey;
     }
@@ -330,7 +323,6 @@ export function AiSettings() {
             groups={groups ?? []}
             providers={providers}
             services={services}
-            sorting={sorting}
             rerank={rerank}
             onRerank={setRerank}
             checkDecision={checkDecision ?? null}
@@ -344,9 +336,7 @@ export function AiSettings() {
               services={services.state === "ready" ? services.data : []}
               jev={jev}
               rerank={rerank}
-              sorting={
-                sorting.current && !sorting.current.unresolved ? sorting.current.classifier : null
-              }
+              checkDecision={checkDecision ?? null}
               onHosts={setHosts}
               onJev={setJev}
               onRerank={setRerank}
@@ -404,11 +394,9 @@ function EntryPage({
         : entry.plan === "claude-account"
           ? "anthropic"
           : "copilot"
-      : entry.kind === "decision"
-        ? entry.host
-        : entry.kind === "rerank"
-          ? entry.service
-          : null;
+      : entry.kind === "rerank"
+        ? entry.service
+        : null;
   let content: ReactNode = null;
   if (entry.kind === "plan") {
     content = (

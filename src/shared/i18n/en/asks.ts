@@ -5,12 +5,4 @@ export const messages = {
   "asks.call.skippedNone": "Skipped",
   "asks.call.waiting": "Waiting for your answer below",
   "asks.call.wrote": "“{words}”",
-  "asks.continue": "Continue",
-  "asks.hint.many": "Press numbers to tick",
-  "asks.hint.one": "Press a number to choose",
-  "asks.less": "Less",
-  "asks.more": "More",
-  "asks.other": "Other…",
-  "asks.recommended": "Recommended",
-  "asks.skip": "Skip",
 } as const satisfies Record<string, string>;

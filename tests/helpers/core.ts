@@ -161,7 +161,6 @@ export type TestAdapters = Omit<Partial<CoreAdapters>, "paths"> & { paths?: Part
 
 const unwatched: WatchFolder = () => ({ close() {} });
 let watching = false;
-let backgroundTagging = false;
 
 /**
  * For a test file about what changes on disk by itself: its cores watch their folders for real.
@@ -170,14 +169,6 @@ let backgroundTagging = false;
  */
 export function watchFoldersForReal(): void {
   watching = true;
-}
-
-/**
- * For a test file of the kept background-tagging engine, which is off by default while Tags are
- * frozen (#4169).
- */
-export function enableBackgroundTaggingForTests(): void {
-  backgroundTagging = true;
 }
 
 /**
@@ -196,7 +187,6 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
   }
   const core = createCore({
     build: "tests",
-    ...(backgroundTagging && { backgroundTagging: true }),
     systemLanguages: () => ["en-US"],
     systemUserName: () => "Priya Raman",
     keychain: createMemoryKeychain(),
@@ -216,13 +206,11 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     // Nothing asks the LM Studio or Unsloth Studio on this computer: neither runs.
     localServers: scriptedLocalServers(),
     // Nothing asks the Ollama on this computer: it runs, and its models get the default settings.
-    // Automatic tagging finds no local decision models unless a test gives some.
     ollamaModels: {
       describe: async () => null,
       loaded: async () => null,
       running: async () => true,
     },
-    localModels: async () => [],
     embedder: createFakeEmbedder(),
     embeddingModelSource: NO_MODEL_FILES,
     crossEncoder: createFakeCrossEncoder(),
@@ -396,13 +384,4 @@ export async function saveProviderUnasked(
     for (const flow of CHOSEN_PROVIDER_FLOWS) await core.revokeConsent(flow, service.id);
   }
   return provider;
-}
-
-/**
- * Turns on tagging and sorting new Documents by themselves, which a cloud model starts without
- * (#1617), as the switch in Settings does: where a line says what goes, that is the consent too.
- */
-export async function turnOnAutomaticTagging(core: Core): Promise<void> {
-  const { settings } = await core.getLibrary();
-  await core.saveLibrarySettings({ ...settings, automatic: true, turnOn: true });
 }

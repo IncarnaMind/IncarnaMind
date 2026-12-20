@@ -152,7 +152,6 @@ describe("setting an agent up", () => {
     expect(written.startsWith(theirs.trimEnd())).toBe(true);
     const token = (await core.getAgentLaunch(pairing.id)).env[TOKEN_ENV] ?? "";
     expect(written).toContain(`INCARNAMIND_AGENT_TOKEN = "${token}"`);
-    // `ask` can run close to Codex's default 60 s Tool timeout.
     expect(written).toContain("tool_timeout_sec = 120");
     await searchesThrough(core, await core.getAgentLaunch(pairing.id));
 
@@ -1183,14 +1182,7 @@ describe("the Skill that installs with an agent's connection", () => {
 
   it("teaches the workflow in English and Chinese, and the server's instructions lead with search", () => {
     expect(SKILL_MARKDOWN).toMatch(/^---\nname: incarnamind\ndescription: .*根据我的/);
-    for (const word of [
-      "search",
-      "read_passages",
-      "cite",
-      "check_citations",
-      "ask",
-      "show_citation",
-    ]) {
+    for (const word of ["search", "read_passages", "cite", "check_citations", "show_citation"]) {
       expect(SKILL_MARKDOWN).toContain(`\`${word}\``);
     }
     expect(SKILL_MARKDOWN).toMatch(/from memory/);
@@ -1202,7 +1194,7 @@ describe("the Skill that installs with an agent's connection", () => {
     expect(SERVER_INSTRUCTIONS).toContain("name any unread");
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeGreaterThan(-1);
     expect(SERVER_INSTRUCTIONS.indexOf("`search`")).toBeLessThan(
-      SERVER_INSTRUCTIONS.indexOf("`ask`"),
+      SERVER_INSTRUCTIONS.indexOf("`read_request`"),
     );
   });
 

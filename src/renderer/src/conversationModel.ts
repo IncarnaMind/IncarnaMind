@@ -33,13 +33,6 @@ export const conversationModel = (state: ConversationModelState): ChatModelChoic
     ? state.pick.choice
     : (state.lastQuestion?.model ?? null);
 
-/** A model picked for the conversation shown: its next Question is asked with it, and keeps it. */
-export function pickForConversation(choice: ChatModelChoice): void {
-  useConversationModel.setState((state) => ({
-    pick: { choice, openId: state.openId, after: state.lastQuestion?.id ?? null },
-  }));
-}
-
 /** The assistant shows another conversation, or the same one has a new last Question. */
 export function showConversationModel(
   openId: string | null,

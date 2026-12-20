@@ -126,12 +126,6 @@ export function clientProofLine(proof: string): string {
   return `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, proof })}\n`;
 }
 
-/** The token in a legacy v1 opening line, or null when the line isn't one. */
-export function parseHandshake(line: string): string | null {
-  const parsed = parseOpeningLine(line);
-  return parsed?.version === AGENT_HANDSHAKE_VERSION ? parsed.token : null;
-}
-
 /** Parses line 1 from the shim: either a v2 challenge nonce + keyId or a legacy v1 token. */
 export function parseOpeningLine(line: string): AgentOpening | null {
   try {

@@ -27,7 +27,6 @@ import {
   cellIndex,
   type SheetDrawing,
   type SheetLayout,
-  type TextRun,
   type WorkbookLayout,
 } from "../../../core/documents/formats/sheetLayout";
 import { noSheetRead, readWorkbook } from "../../../core/documents/formats/xlsx";
@@ -57,19 +56,23 @@ import {
   useQuoteSteps,
 } from "./quoteSteps";
 import { citeRangeAction, SheetSelectionMenu } from "./SelectionMenu";
+import { CellText } from "./SheetCellText";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
 import { autoFitUnstatedColumns, csvWidths, fullFont } from "./sheetAutoFit";
+import { useSheetFind } from "./sheetFind";
 import {
   Axis,
   borderCss,
   borderWidth,
   cellEdges,
+  cellsInView,
   type Edge,
   fontCss,
   rowHeightFor,
   scrollToShow,
 } from "./sheetGeometry";
 import { type MarkPlace, markGutter, placeSheetMark, scrollAcross } from "./sheetMark";
+import type { SheetMatch } from "./sheetMatches";
 import { cellsOn, withRowNames } from "./sheetRowNames";
 import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
@@ -181,8 +184,11 @@ function findCells(
   };
 }
 
-/** The cited cells to scroll to: their first and last rows and columns. */
+/** The cells to scroll to on a sheet: their first and last rows and columns. */
 interface ScrollRequest {
+  sheet: string;
+  /** Only if they are out of view, as Find brings a match into view. */
+  soft?: boolean;
   top: number;
   bottom: number;
   left: number;
@@ -260,6 +266,7 @@ function Sheets({
     const rows = refs.map((ref) => ref?.row ?? 1);
     const columns = refs.map((ref) => ref?.column ?? 0);
     setScrollTo({
+      sheet: citedSheet ?? "",
       top: Math.min(...rows),
       bottom: Math.max(...rows),
       left: Math.min(...columns),
@@ -354,6 +361,7 @@ function Sheets({
         .flatMap((ref) => parseCellRef(ref) ?? []);
       if (refs.length === 0) return;
       setScrollTo({
+        sheet: found.sheet,
         top: Math.min(...refs.map((ref) => ref.row)),
         bottom: Math.max(...refs.map((ref) => ref.row)),
         left: Math.min(...refs.map((ref) => ref.column)),
@@ -370,17 +378,35 @@ function Sheets({
     found: foundQuotes,
     reach: reachQuote,
   });
+  const showMatch = useCallback(
+    ({ sheet: index, row, column }: SheetMatch) => {
+      setActive(index);
+      const sheet = sheets[index]?.name ?? "";
+      setScrollTo({
+        sheet,
+        soft: true,
+        top: row,
+        bottom: row,
+        left: column,
+        right: column,
+        request: -1,
+      });
+    },
+    [sheets],
+  );
+  const find = useSheetFind({ sheets, active, box, show: showMatch });
 
   return (
     <QuoteStepContext.Provider value={step}>
-      <ViewerHeader placeGone={citedPlaceGone(target, units.length)} />
+      <ViewerHeader placeGone={citedPlaceGone(target, units.length)} find={find} />
       <QuoteStepsLine stepper={stepper} />
       <div
         ref={box}
         data-testid="viewer-sheet"
         data-quote-tone={quoteTone(target.citation)}
-        className="viewer-sheet flex min-h-0 flex-1 flex-col"
+        className="viewer-sheet relative flex min-h-0 flex-1 flex-col"
       >
+        {find.bar}
         {sheet && hasContent ? (
           <Grid
             key={active}
@@ -392,7 +418,7 @@ function Sheets({
             highlighted={found?.sheet === sheet.name ? found.cells : null}
             quoteOf={found?.quoteOf ?? null}
             mark={found?.sheet === sheet.name ? mark : null}
-            scrollTo={sheet.name === (citedSheet ?? "") ? scrollTo : null}
+            scrollTo={scrollTo?.sheet === sheet.name ? scrollTo : null}
           />
         ) : (
           <ProblemLine
@@ -851,6 +877,9 @@ function Grid({
     applied.current = scrollTo;
     const frozenHeight = rows.start(model.frozen.rows + 1);
     const body = element.clientHeight - HEADER_HEIGHT - frozenHeight;
+    const headers = { height: HEADER_HEIGHT, width: ROW_HEADER_WIDTH };
+    if (scrollTo.soft && cellsInView(element, scrollTo, { rows, columns }, model.frozen, headers))
+      return;
     element.scrollTop = Math.max(0, rows.start(scrollTo.top) - frozenHeight - body / 3);
     let right = scrollTo.right;
     for (let row = scrollTo.top; row <= scrollTo.bottom; row++) {
@@ -1509,58 +1538,6 @@ function Grid({
         />
       )}
     </>
-  );
-}
-
-/** A cell's text: in runs of their own fonts, around a fill, or turned. */
-function CellText({
-  text,
-  fill,
-  runs,
-  rotation,
-  font,
-}: {
-  text: string;
-  fill: number | undefined;
-  runs: TextRun[] | undefined;
-  rotation: number | undefined;
-  font: FontStyle;
-}) {
-  let content: ReactNode = text;
-  if (runs) {
-    content = runs.map((run, index) => {
-      const style = run.font ? fontCss({ ...run.font, size: run.font.size ?? font.size }) : {};
-      return (
-        // biome-ignore lint/suspicious/noArrayIndexKey: runs never reorder
-        <span key={index} style={style}>
-          {run.text}
-        </span>
-      );
-    });
-  } else if (fill !== undefined) {
-    return (
-      <span className="viewer-cell-fill">
-        <span>{text.slice(0, fill)}</span>
-        <span>{text.slice(fill)}</span>
-      </span>
-    );
-  }
-  if (!rotation) return <span className="viewer-cell-text">{content}</span>;
-  const turned: CSSProperties =
-    rotation === 255
-      ? { writingMode: "vertical-rl", textOrientation: "upright" }
-      : rotation === 90
-        ? { writingMode: "vertical-rl", transform: "rotate(180deg)" }
-        : rotation === 180
-          ? { writingMode: "vertical-rl" }
-          : {
-              display: "inline-block",
-              transform: `rotate(${rotation <= 90 ? -rotation : rotation - 90}deg)`,
-            };
-  return (
-    <span className="viewer-cell-text" style={turned}>
-      {content}
-    </span>
   );
 }
 

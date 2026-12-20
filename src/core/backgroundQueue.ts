@@ -1,8 +1,7 @@
 /**
  * The background model queue (docs/designs/library-structure-view.md, R4, R8
- * and O7): background work that calls a model, automatic tagging and
- * Organize's classification, runs here, one job at a time, in the order
- * queued, whatever its kind.
+ * and O7): background work that calls a model runs here, one job at a time,
+ * in the order queued, whatever its kind.
  *
  * Answers come first:
  * - While any Answer is being written, no job starts. Jobs queued meanwhile
@@ -17,17 +16,13 @@
  * audio is captured no job starts, and a local call in flight gives way, so
  * the computer's attention stays on the live capture. Jobs go on once the
  * recording pauses or stops.
- *
- * Tasks come first too (#126): while a Task's step runs, no job starts, and a
- * local call in flight gives way. Tasks themselves give way to Answers and
- * recordings (see ./runs/tasks).
  */
 
 import { outsideFlows } from "./timing/flows";
 
 /** One piece of background work: as a rule, one model call. */
 export interface BackgroundJob {
-  /** What kind of work it is, e.g. "tagging" or "classification". */
+  /** What kind of work it is, e.g. "cited-page". */
   readonly kind: string;
   /**
    * Does the work. A job that fails is reported, and the queue goes on.
@@ -64,8 +59,6 @@ export interface BackgroundQueue {
   setAnswering(answering: boolean): void;
   /** Whether a Meeting's audio is being captured, each time that changes: held back in the same way. */
   setRecording(recording: boolean): void;
-  /** Whether a Task's step is running, each time that changes: held back in the same way. */
-  setTasksRunning(running: boolean): void;
   /** Stops for good: the job in flight is aborted, and those waiting are dropped. */
   close(): void;
 }
@@ -85,9 +78,8 @@ export function createBackgroundQueue(options: {
   let running: Running | null = null;
   let answering = false;
   let recording = false;
-  let tasksRunning = false;
   let closed = false;
-  const held = () => answering || recording || tasksRunning;
+  const held = () => answering || recording;
 
   const giveWay = (run: Running) => {
     if (run.gaveWay) return;
@@ -157,12 +149,6 @@ export function createBackgroundQueue(options: {
     setRecording(value) {
       if (closed || value === recording) return;
       recording = value;
-      changedHold();
-    },
-
-    setTasksRunning(value) {
-      if (closed || value === tasksRunning) return;
-      tasksRunning = value;
       changedHold();
     },
 

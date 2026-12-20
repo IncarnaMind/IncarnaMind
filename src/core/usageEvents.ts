@@ -181,9 +181,6 @@ const CONNECTOR_ERRORS = [
   "failed",
 ] as const;
 
-/** Organize's model, by kind only: never which model, server or provider. */
-const ORGANIZE_MODELS = ["chat", "jev", "decision", "auto", "ollama"] as const;
-
 /** A week's model spend in US dollars, as the cost cap's estimate counts it (#1993). */
 export const SPEND_RANGES = ["0", "under_1", "1_5", "5_20", "20_50", "over_50"] as const;
 
@@ -363,8 +360,6 @@ export const USAGE_EVENTS = {
   },
   /** The User linked a folder. */
   folder_linked: {},
-  /** The User ran Organize: on how many Documents, whether on all of them, and the kind of model. */
-  organize_run: { documents: count, all: flag, model: oneOf(ORGANIZE_MODELS) },
   /** The User exported a Mind or their own AI saved a Word file (`save_as_word`): the format, and whether Questions were included. */
   mind_exported: { format: oneOf(EXPORT_FORMATS), questions: flag },
   /**

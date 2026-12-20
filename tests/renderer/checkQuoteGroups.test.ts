@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { CitationAttributes } from "../../src/core/api";
-import { quoteGroups } from "../../src/renderer/src/editor/quoteGroups";
+import { evidenceCheck, quoteGroups } from "../../src/renderer/src/editor/quoteGroups";
 
 const quote = (words: string): CitationAttributes => ({
   passageId: `passage-${words.length}`,
@@ -57,5 +57,75 @@ describe("a check card's groups of quotes (#3715)", () => {
       quoteGroups({ otherwise: [SPRING.quote ?? ""] }, "supported", [PONTOON, SPRING]),
     ).toEqual([{ role: null, quotes: [PONTOON, SPRING] }]);
     expect(quoteGroups({}, "supported", [])).toEqual([]);
+  });
+});
+
+describe("the Document opened from a checked sentence", () => {
+  const shown = { state: "contradicted" };
+  const part = {
+    verdict: "contradicted" as const,
+    restsOnEveryQuote: true as const,
+    evidence: [PONTOON, SPRING],
+  };
+  const reads = { evidence: SPRING, parts: [part], otherwise: [SPRING.quote ?? ""] };
+  const claim = { shown, reads };
+
+  // protects=only the quote that says otherwise in this sentence is outlined as a contradiction; fails_when=the whole sentence, a duplicate in another place, or an earlier version gets the outline
+  it("distinguishes the opposing quote from supporting quotes at the same place", () => {
+    expect(evidenceCheck(claim, { ...SPRING }, "found")).toBe("contradicted");
+    for (const citation of [
+      PONTOON,
+      { ...SPRING, contentHash: "v2" },
+      { ...SPRING, documentId: "another" },
+      { ...SPRING, passageId: "another" },
+    ]) {
+      expect(evidenceCheck(claim, citation, "found")).toBe("found");
+    }
+    const unnamed = { shown, reads: { evidence: SPRING, parts: [part] } };
+    expect(evidenceCheck(unnamed, SPRING, "found")).toBe("found");
+  });
+
+  // protects=one exception to an “all” claim can be the only evidence against it; fails_when=the exception opens green or the rest of the group is marked as contradictory
+  it("marks just the contradicting member when a group is checked one by one", () => {
+    const coverage = {
+      quantifier: "all" as const,
+      unit: "projects",
+      complete: true,
+      domainEvidence: [PROMISE],
+      members: [
+        { label: "Pontoon", verdict: "supported" as const, evidence: [PONTOON] },
+        { label: "Spring", verdict: "contradicted" as const, evidence: [SPRING] },
+      ],
+    };
+    const parts = [{ verdict: "contradicted" as const, evidence: [], coverage }];
+    const grouped = { shown, reads: { evidence: SPRING, parts } };
+    expect(evidenceCheck(grouped, SPRING, "found")).toBe("contradicted");
+    expect(evidenceCheck(grouped, PONTOON, "found")).toBe("found");
+    expect(evidenceCheck(grouped, PROMISE, "found")).toBe("found");
+    expect(evidenceCheck(grouped, SPRING, "not-found")).toBe("not-found");
+  });
+
+  // protects=the current check decides the opening, and a missing or uncertain quote keeps its warning; fails_when=an old contradiction overrides a recheck or a warning
+  it("keeps the Citation's own check when the verdict no longer applies", () => {
+    for (const state of ["needs-recheck", "checking", "supported", "unsupported"]) {
+      expect(evidenceCheck({ shown: { state }, reads }, SPRING, "found")).toBe("found");
+    }
+    expect(evidenceCheck(undefined, SPRING, "found")).toBe("found");
+    expect(evidenceCheck(claim, SPRING, "not-found")).toBe("not-found");
+    expect(evidenceCheck(claim, SPRING, "cant-check")).toBe("cant-check");
+  });
+
+  // protects=the deciding quote can stand alone or belong to a contradicted part; fails_when=a supporting part takes the verdict of a neighbouring part or an unrelated quote is picked
+  it("carries a single contradiction or the deciding quote of a part", () => {
+    const single = { shown, reads: { evidence: SPRING } };
+    expect(evidenceCheck(single, SPRING, "found")).toBe("contradicted");
+    const parts = [
+      { verdict: "supported" as const, evidence: [PONTOON] },
+      { verdict: "contradicted" as const, evidence: [PROMISE, SPRING], decidingEvidence: 1 },
+    ];
+    const divided = { shown, reads: { evidence: null, parts } };
+    expect(evidenceCheck(divided, PONTOON, "found")).toBe("found");
+    expect(evidenceCheck(divided, PROMISE, "found")).toBe("found");
+    expect(evidenceCheck(divided, SPRING, "found")).toBe("contradicted");
   });
 });

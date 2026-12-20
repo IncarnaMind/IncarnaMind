@@ -1,7 +1,7 @@
 /**
  * Places in a note: where Add to note puts an Answer (#201), at the cursor or
- * at the end of the Mind when the cursor isn't in it; and, for a Question
- * asked again in the note (Enter in it), where its Answer is and the line under it.
+ * at the end of the Mind when the cursor isn't in it; and the line under a
+ * Question and its Answer, where Enter in the Question goes.
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -59,27 +59,6 @@ export function notePlace(
   return { from: after, to: after };
 }
 
-/**
- * Resolves once the Answer is in the editor's document (true), or after
- * `timeoutMs` if it never comes (false). The core writes it as it asks, but
- * its change can reach the editor a moment after the reply to the ask.
- */
-export function whenAnswerShown(editor: Editor, answerId: string, timeoutMs = 3_000) {
-  if (findBlock(editor.state.doc, answerId)) return Promise.resolve(true);
-  return new Promise<boolean>((resolve) => {
-    const check = () => {
-      if (findBlock(editor.state.doc, answerId)) done(true);
-    };
-    const timer = setTimeout(() => done(false), timeoutMs);
-    function done(found: boolean) {
-      clearTimeout(timer);
-      editor.off("update", check);
-      resolve(found);
-    }
-    editor.on("update", check);
-  });
-}
-
 /** Puts the cursor at the start of a Block's text, scrolled into view, with the focus in the note. */
 export function cursorAtBlock(editor: Editor, blockId: string): boolean {
   const block = findBlock(editor.state.doc, blockId);
@@ -93,15 +72,15 @@ export function cursorAtBlock(editor: Editor, blockId: string): boolean {
 }
 
 /**
- * Puts the Mind's cursor on an empty line right after an Answer, adding the
- * line unless one is there already, so what is typed next goes under it. The
- * focus stays where it is.
+ * Puts the Mind's cursor on an empty line under the Question it is in, after
+ * that Question's Answer when it has one, adding the line unless one is there
+ * already, so what is typed next goes under them. The focus stays where it is.
  */
-export function cursorBelowAnswer(editor: Editor, answerId: string): boolean {
-  const answer = findBlock(editor.state.doc, answerId);
-  if (!answer) return false;
-  const after = answer.pos + answer.node.nodeSize;
-  const next = editor.state.doc.nodeAt(after);
+export function cursorBelowQuestion(editor: Editor): boolean {
+  const { doc, selection } = editor.state;
+  if (selection.$from.parent.type.name !== QUESTION_BLOCK) return false;
+  const after = notePlace(doc, selection).from;
+  const next = doc.nodeAt(after);
   return editor.commands.command(({ tr, state }) => {
     if (!isEmptyLine(next)) {
       const paragraph = state.schema.nodes.paragraph?.create();

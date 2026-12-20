@@ -50,8 +50,6 @@ export const messages = {
   "embeddingProviders.settings.kindAt": "{kind} ({server})",
   "embeddingProviders.settings.off": "Off",
   "embeddingProviders.settings.retry": "Try again",
-  "embeddingProviders.settings.sendsTo":
-    "The text of your Documents, each passage with its Document’s name, and your searches, are sent to {service}.",
 
   "embeddingProviders.settings.stateSent": "Sent to {service}",
   "embeddingProviders.settings.turnOn": "Turn on…",

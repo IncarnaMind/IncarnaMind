@@ -27,7 +27,6 @@ export type SettingsTarget =
   | "web-search"
   | "chat-model"
   | "add-provider"
-  | "tagging"
   | "meeting-templates"
   | "meeting-words"
   | "call-help-model"

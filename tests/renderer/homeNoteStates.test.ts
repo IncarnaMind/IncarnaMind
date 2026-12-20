@@ -494,7 +494,6 @@ describe("createHomeNoteStateReader (#3822)", () => {
       const asyncReading = await decoded.read(ctx);
       expect(asyncReading.health).toEqual(syncReading.health);
       expect(asyncReading.state).toEqual(syncReading.state);
-      expect([...asyncReading.filedAnswers]).toEqual([...syncReading.filedAnswers]);
 
       // Verify the state line carries all categories accurately (1 supported, 1 unchecked paragraph + table cells, 1 skipped and 1 opinion omitted from checkable).
       expect(asyncReading.health.supported).toBe(1);

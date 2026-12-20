@@ -15,7 +15,6 @@ import {
 import type { Effect } from "../../api";
 import { InvalidInputError } from "../../errors";
 import { FOLDER_CHECKERS } from "./folders";
-import { organizeChecker } from "./organize";
 import { restoreChecker } from "./restore";
 import {
   type CheckedCommand,
@@ -32,7 +31,6 @@ import {
 } from "./run";
 import { SETTINGS_TAKEN, settingsChecker } from "./settings";
 import { STYLE_CHECKERS, STYLE_EXAMPLES } from "./styles";
-import { tagWithAiChecker } from "./tagWithAi";
 import { type WindowRun, windowChecked, yoursChecked } from "./window";
 
 /** What a command the core runs acts on and does, its arguments as the model reads them, and its check. */
@@ -65,8 +63,7 @@ export const CORE_COMMANDS = {
   "document.moveTo": {
     on: "document",
     does: "app",
-    takes:
-      "ids; folder: a Folder's name, made if there is none. Only for a move the User asks for by naming the Documents and the Folder: organizing, sorting or putting Documents together by what they say is documents.organize",
+    takes: "ids; folder: a Folder's name, made if there is none",
     check: LIBRARY_CHECKERS["document.moveTo"],
   },
   "document.tags": {
@@ -75,26 +72,12 @@ export const CORE_COMMANDS = {
     takes: "ids; tag: a Tag's name, made if there is none",
     check: LIBRARY_CHECKERS["document.tags"],
   },
-  "documents.tagWithAi": {
-    on: "document",
-    does: "app",
-    takes:
-      "ids, or none for every Document; alsoAsked. Proposes Tags the User confirms with Review; IncarnaMind writes the reply",
-    check: tagWithAiChecker,
-  },
   "document.delete": {
     deletes: true,
     on: "document",
     does: "app",
     takes: `ids: ${RECENTLY_DELETED}`,
     check: LIBRARY_CHECKERS["document.delete"],
-  },
-  "documents.organize": {
-    on: "document",
-    does: "app",
-    takes:
-      "ids: the Documents to sort, or none for those in no Folder; folder: the Folder the request is about, proposed if there is none, or none; about: what belongs in it, in the User's words; alsoAsked: what else the request asks for, or empty. It reads each and proposes the Folder that fits; nothing moves until the User confirms them with Review, and IncarnaMind writes the reply about it. The User allows it once, and Undo takes the proposals back",
-    check: organizeChecker,
   },
   "mind.rename": {
     on: "mind",
@@ -137,7 +120,7 @@ export const CORE_COMMANDS = {
   "folder.new": {
     on: "library",
     does: "app",
-    takes: "name: the Folder's name; about: what belongs in it, which Organize reads",
+    takes: "name: the Folder's name; about: what belongs in it",
     check: FOLDER_CHECKERS["folder.new"],
   },
   "folder.rename": {

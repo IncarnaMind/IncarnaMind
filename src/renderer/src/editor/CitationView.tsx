@@ -13,14 +13,12 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  ANSWER_BLOCK,
-  BLOCK_ID_ATTRIBUTE,
-  type CitationAttributes,
-  type CitationCheck,
-  type CitationRecheck,
-  type SignOffNow,
-  type StyledRun,
+import type {
+  CitationAttributes,
+  CitationCheck,
+  CitationRecheck,
+  SignOffNow,
+  StyledRun,
 } from "../../../core/api";
 import {
   badgeMessage,
@@ -55,7 +53,6 @@ import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { applyCitationWording, citationWordingFix } from "../citationWording";
 import { citationHandle } from "../commands/handles";
 import { type CommandContext, commands } from "../commands/registry";
-import { CheckTheRest } from "../components/assistant/CheckTheRest";
 import { CheckMarkIcon, CheckStateIcon, ClaimMarkIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useTabPlace } from "../components/tabs/tabItems";
@@ -82,8 +79,9 @@ import { recordUsage, useAppStore } from "../store";
 import { useKeptInside } from "../turnWall";
 import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
+import { CheckTheRest } from "./CheckTheRest";
 import { CitationGroupCard } from "./CitationGroupCard";
-import { ChangedWords, CitationQuotedWords } from "./CitationQuotedWords";
+import { ChangedWords, CitationQuotedWords, StandsAlone } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
 import { citationCardActions } from "./citationCardActions";
@@ -97,6 +95,7 @@ import {
 } from "./citationLooks";
 import { ClusterRuns, chipHidden, noteOf, styledMarker, workAt } from "./citationMarker";
 import { citationGroupOf, citationNumberOf } from "./citationNumbers";
+import { citationOpening } from "./citationOpening";
 import {
   QuoteWithUnsureWords,
   ScanLine,
@@ -107,7 +106,6 @@ import {
 } from "./citationScan";
 import { citedWordsOf, drawnRange, pressesWords, underlineFocused } from "./citedWords";
 import { badgeCorner, citedRangeAnchor, claimCardPlace } from "./claimCardPlace";
-import { resolveDocPos } from "./docPos";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -171,25 +169,6 @@ const checkKeyOf = (attributes: Partial<CitationAttributes>) =>
     attributes.pageTo ?? "",
     attributes.quote ?? "",
   ].join("\u0000");
-
-/** The Answer a Citation sits in, if it does (it may have been copied into a Note). */
-function answerAround(
-  editor: ReactNodeViewProps["editor"],
-  pos: number | undefined,
-): { answerId: string; questionId: string } | null {
-  const resolved = resolveDocPos(editor.state.doc, pos);
-  if (!resolved) return null;
-  for (let depth = resolved.depth; depth > 0; depth--) {
-    const node = resolved.node(depth);
-    if (node.type.name !== ANSWER_BLOCK) continue;
-    const answerId = node.attrs[BLOCK_ID_ATTRIBUTE];
-    const questionId = node.attrs.questionId;
-    return typeof answerId === "string" && typeof questionId === "string"
-      ? { answerId, questionId }
-      : null;
-  }
-  return null;
-}
 
 /**
  * A Citation in the text: in the Mind's citation style (#289), a chip in the
@@ -406,19 +385,15 @@ export function CitationView({
     });
   };
 
-  /** Where a chip standing for several Citations opens: at `at`'s quote or the first's, over all their Units. */
-  const groupPlaceOf = (at: CitationLook | null) => {
-    // One place may run over several Units (a long section's parts): open over all of them.
-    const froms = groupLooks.flatMap((member) => member.pageFrom ?? []);
-    const tos = groupLooks.flatMap((member) => member.pageTo ?? member.pageFrom ?? []);
-    return {
-      quote: at?.quote ?? groupLooks[0]?.quote ?? attributes.quote,
-      pages:
-        froms.length > 0
-          ? { pageFrom: Math.min(...froms), pageTo: Math.max(...tos) }
-          : { pageFrom: attributes.pageFrom, pageTo: attributes.pageTo },
-    };
-  };
+  const opening = (at: CitationLook | null = null) =>
+    citationOpening(
+      editor.state,
+      mindId === null ? undefined : getPos(),
+      attributes,
+      shownCheck,
+      groupLooks,
+      at,
+    );
 
   /**
    * Opens the cited place, or the Document; amber when opened anyway after "not found".
@@ -428,13 +403,14 @@ export function CitationView({
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: state.check } });
-    if (openedByReply(documentId, attributes.quote, attributes, state.check)) return;
+    const { check } = opening();
+    if (openedByReply(documentId, attributes.quote, attributes, check)) return;
     // The version it was made from, at its own place (#2159); the bar's action opens the current one.
     openCitedPlace(
       { ...attributes, documentId },
       {
         origin,
-        check: state.check,
+        check,
         ...(state.reason && { checkReason: state.reason }),
         withQuote,
         number,
@@ -446,22 +422,21 @@ export function CitationView({
   };
 
   /**
-   * Opens the cited place with the quotes of every Citation its chip stands for marked, at the
-   * first of them or at `at`, whose quote the viewer starts on.
+   * Opens a grouped chip at the quote pressed in its card, or the first one.
    */
   const openGroup = (keep: boolean, at: CitationLook | null = null) => {
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
-    const { quote, pages } = groupPlaceOf(at);
-    if (openedByReply(documentId, quote, pages, shownCheck)) return;
+    const { quote, pages, quotes, check } = opening(at);
+    if (openedByReply(documentId, quote, pages, check)) return;
     openCitedPlace(
       { ...attributes, documentId, quote, ...pages },
       {
         origin,
-        check: shownCheck,
+        check,
         withQuote: true,
-        quotes: groupLooks.map((member) => member.quote),
+        quotes,
         number,
         label: where,
         from: place?.groupId,
@@ -521,15 +496,9 @@ export function CitationView({
       const documentId = state.documentId ?? attributes.documentId;
       const opens =
         many || showsQuote || state.reason === "document-removed" || state.check !== "not-found";
-      const shown = many ? groupPlaceOf(null) : { quote: attributes.quote, pages: attributes };
-      const check = many ? shownCheck : state.check;
-      if (
-        documentId &&
-        !onScreen &&
-        opens &&
-        openedByReply(documentId, shown.quote, shown.pages, check)
-      )
-        recordUsage({ event: "citation_opened", fields: { check } });
+      const { quote, pages, check } = opening();
+      if (documentId && !onScreen && opens && openedByReply(documentId, quote, pages, check))
+        recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
       return;
     }
     if (many) openGroup(false);
@@ -655,6 +624,8 @@ export function CitationView({
         ? updateSentence
         : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
+    alone:
+      recheckAsked && citationUpdate.citationStandsAlone(editor, mindId, citationAt, wordsChanged),
     pageChecked: pageCheck,
     useDocumentWording,
   };
@@ -693,9 +664,7 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
-  const canRegenerate =
-    state.check === "not-found" &&
-    (regenerateHere !== null || (mindId !== null && answerAround(editor, getPos()) !== null));
+  const canRegenerate = state.check === "not-found" && regenerateHere !== null;
   const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
     ...(canOpen && {
@@ -710,10 +679,7 @@ export function CitationView({
     ...(canRegenerate && {
       "answer.regenerate": () => {
         dismiss();
-        if (regenerateHere) return regenerateHere();
-        const answer = answerAround(editor, getPos());
-        if (answer && mindId)
-          void useAnswers.getState().regenerate(mindId, answer.answerId, answer.questionId);
+        regenerateHere();
       },
     }),
     ...(webDocument && {
@@ -1116,6 +1082,7 @@ export function CitationView({
                 onOpen={openFromCard}
                 onUpdate={choices.update}
                 onKeep={choices.keepOld}
+                alone={choices.alone}
                 onPageChecked={choices.pageChecked}
                 onUseDocumentWording={choices.useDocumentWording}
                 otherCall={otherCall}
@@ -1166,6 +1133,7 @@ function CitationCard({
   onOpen,
   onUpdate,
   onKeep,
+  alone,
   onPageChecked,
   onUseDocumentWording,
   otherCall,
@@ -1202,6 +1170,8 @@ function CitationCard({
   /** Null where it isn't offered; with either, the card offers them in place of Open. */
   onUpdate: (() => void) | null;
   onKeep: (() => void) | null;
+  /** Its paragraph holds no sentence to update, said in place of Update the sentence. */
+  alone: boolean;
   /** Matches the page: null where the User can't check it, such as an Answer in the assistant (#535). */
   onPageChecked: (() => void) | null;
   /** Use the Document's wording: null where the quote differs in more than its marks, or can't be changed. */
@@ -1440,6 +1410,7 @@ function CitationCard({
               )}
             </>
           )}
+          {alone && <StandsAlone />}
         </div>
       )}
       {attributes.verdict && (

@@ -61,13 +61,6 @@ export const InReplyContext = createContext<boolean>(false);
 export const PictureSurfaceContext = createContext<"answer" | null>(null);
 
 /**
- * Where a Mind's composer is drawn: the assistant's composer slot, given only
- * to the Mind the assistant reads (see `MindTab`, `assistantTabOf`). Null for
- * every other Mind on screen, and until the slot is there.
- */
-export const ComposerDockContext = createContext<HTMLElement | null>(null);
-
-/**
  * The places on a Mind's page outside its text (#908, see `MindTab`): `top`,
  * above the text, for what is happening now and needs the User, as a Word
  * import's progress; `menu`, in the tab strip that shows it, for its check, comments and Show
@@ -90,6 +83,7 @@ export const PageSlotsContext = createContext<{
   reviewShown: ReviewShown;
   outlineButton: HTMLElement | null;
   outline: HTMLElement | null;
+  example?: HTMLElement | null;
   ask: HTMLElement | null;
   /** True while the tab hides this editor behind a read-only historical version view. */
   suspended?: boolean;
@@ -117,12 +111,6 @@ export const WordPageContext = createContext<(onPaper: boolean) => void>(() => {
 
 /** Where a Mind's reviewing pane is: beside the page, over its right edge, folded to its button, or closed. */
 export type ReviewShown = "beside" | "over" | "folded" | "closed";
-
-/**
- * Where a Mind's Compare Documents sheet is drawn: at the foot of its tab,
- * below the note, which scrolls above it (see `MindTab`). Null until it is there.
- */
-export const CompareSheetSlotContext = createContext<HTMLElement | null>(null);
 
 /**
  * The footnote a node view is drawn in (`FootnoteText`), by its id, where a

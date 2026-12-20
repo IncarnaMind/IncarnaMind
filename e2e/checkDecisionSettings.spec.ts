@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { translate } from "../src/shared/i18n";
 import {
   acceptPlainTextKeys,
   capture,
@@ -188,12 +189,19 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(row.getByTestId("check-decision-sends")).toHaveText(words.sendsByDefault);
     await expect(row.getByTestId("check-decision-blocked")).toHaveCount(0);
     expect(await chosen(window)).toBeNull();
+    // Accounts and keys says the OpenRouter key checks sentences, while it does.
+    const account = page
+      .getByTestId("provider-row")
+      .filter({ hasText: "OpenRouter" })
+      .getByTestId("provider-row-status");
+    await expect(account).toContainText(translate(language, "ai.uses.checks"));
     await holds(page, row);
     await picture(window, `checks-row-on-by-default-${language}-900`);
 
     await pointAndClick(window, toggle);
     await expect(toggle).not.toBeChecked();
     await expect(row).toHaveAttribute("data-reads", "off");
+    await expect(account).not.toContainText(translate(language, "ai.uses.checks"));
     await expect(row.getByTestId("check-decision-sends")).toHaveText(words.sends);
     expect(await chosen(window)).toBe("off");
     await picture(window, `checks-row-off-${language}-900`);

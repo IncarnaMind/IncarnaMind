@@ -30,12 +30,12 @@ describe("groupByService", () => {
   test("gives each service one group, in the order the services first appear", () => {
     const groups = groupByService([
       flow("chat", status("chat", OPENAI)),
-      flow("tagging", status("tagging", LOCAL_SERVER), status("tagging", OPENAI)),
+      flow("checks", status("checks", LOCAL_SERVER), status("checks", OPENAI)),
       flow("edits", status("edits", OPENAI)),
     ]);
     expect(groups.map((group) => group.service.name)).toEqual(["OpenAI", "llm.example.com"]);
-    expect(groups[0]?.uses.map((use) => use.flow)).toEqual(["chat", "tagging", "edits"]);
-    expect(groups[1]?.uses.map((use) => use.flow)).toEqual(["tagging"]);
+    expect(groups[0]?.uses.map((use) => use.flow)).toEqual(["chat", "checks", "edits"]);
+    expect(groups[1]?.uses.map((use) => use.flow)).toEqual(["checks"]);
   });
 
   test("leaves out a flow that goes nowhere", () => {
@@ -71,7 +71,7 @@ describe("decisionOf", () => {
       decisionOf(
         uses(
           status("chat", OPENAI, { decidedAt: "2026-10-19T10:00:00.000Z" }),
-          status("tagging", OPENAI, { decidedAt: "2026-10-12T10:00:00.000Z", chosen: false }),
+          status("checks", OPENAI, { decidedAt: "2026-10-12T10:00:00.000Z", chosen: false }),
         ),
       ),
     ).toEqual({ kind: "accepted", chosen: false, at: "2026-10-12T10:00:00.000Z" });
@@ -95,7 +95,7 @@ describe("decisionOf", () => {
       decisionOf(
         uses(
           status("chat", OPENAI),
-          status("tagging", OPENAI, { consent: "not-asked", decidedAt: null, chosen: false }),
+          status("checks", OPENAI, { consent: "not-asked", decidedAt: null, chosen: false }),
         ),
       ),
     ).toEqual({ kind: "partly" });
@@ -104,7 +104,7 @@ describe("decisionOf", () => {
   test("one with nothing allowed says the worst of its uses", () => {
     const notAsked = status("chat", OPENAI, { consent: "not-asked", decidedAt: null });
     const sendsMore = status("edits", OPENAI, { consent: "not-asked" });
-    const declined = status("tagging", OPENAI, {
+    const declined = status("checks", OPENAI, {
       consent: "declined",
       decidedAt: "2026-10-18T10:00:00.000Z",
     });

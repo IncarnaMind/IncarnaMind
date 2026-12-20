@@ -135,7 +135,7 @@ const sizeOf = (picture: Buffer) => ({
 });
 
 /**
- * Lays every picture of the take on its card and writes the eight into
+ * Lays every picture of the take on its card and writes the seven into
  * `<output>/features/<language>/`, under the name the README uses. A missing picture, a crop that
  * is not the card's shape, or one over the size limit stops the take: the pictures come out with
  * the film or not at all. `staging` holds the framed PNGs until they are copied.

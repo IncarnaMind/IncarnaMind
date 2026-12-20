@@ -5,22 +5,12 @@ import { openDatabase } from "../../src/core/storage";
 import { type Migration, migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
 import { askAndFinish, citationsIn, citingModel } from "../helpers/citations";
-import { createTempDataFolder, enableBackgroundTaggingForTests } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel, proposedFor } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
-import { proposedTagNamesOf, taggingModel, tagNamesOf, waitForTagging } from "../helpers/tags";
-import {
-  recordedMeeting,
-  stoppedMeeting,
-  transcribingCore,
-  transcriptRead,
-  until,
-} from "../helpers/transcription";
-
-enableBackgroundTaggingForTests();
+import { recordedMeeting, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
 
 /*
  * One meeting is one item (#2528): a Meeting's Transcript belongs to its Note. It has no Folder,
@@ -174,9 +164,8 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     },
   );
 
-  test("a move, a drag's filing, Tags and Organize leave it with its Note; another Document files as before", async () => {
-    const fake = classifierModel();
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, () => fake.model);
+  test("a move, a drag's filing and Tags leave it with its Note; another Document files as before", async () => {
+    const { core, dataDir, meeting } = await recordedMeeting("en");
     const { document } = await stoppedMeeting(core, dataDir, meeting.id);
     const [own] = await addAndProcess(core, [
       await writeSourceFile(await createTempDataFolder(), "tide-tables.txt", "High water at noon."),
@@ -206,46 +195,6 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     expect((await filedTranscripts(core, own.id)).map((each) => each.groupId)).toEqual([
       harbour.id,
     ]);
-
-    // Organize proposes a Folder for the User's Documents and leaves the Transcript where its Note is.
-    const loose = await addAndProcess(core, [
-      await writeSourceFile(await createTempDataFolder(), "pier-survey.txt", "The pier survey."),
-    ]);
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "small" } },
-      automatic: true,
-    });
-    await core.classifyDocuments();
-    await vi.waitFor(async () =>
-      expect(await proposedFor(core, loose[0]?.id ?? "")).toBe(harbour.id),
-    );
-    await core.classifyDocuments([document.id]);
-    expect(await filedTranscripts(core, document.id)).toEqual([]);
-    expect(await proposedFor(core, document.id)).toBeNull();
-  });
-});
-
-describe("A meeting's Transcript has no Tags of its own", { timeout: 60_000 }, () => {
-  test("automatic tagging proposes Tags for the User's new Document and none for the Transcript, read before it", async () => {
-    const tagging = taggingModel(["Pier"]);
-    const models = scriptedModels(tagging.model);
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, models.createChatModel);
-    await core.createTag({ name: "Pier", description: "Work on the pier." });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await core.stopMeeting(meeting.id);
-    const { documentId } = await until(core, meeting.id, (each) => each.state === "saved");
-    const transcript = await transcriptRead(core, dataDir, meeting.id, documentId as string);
-
-    const [own] = await addAndProcess(core, [
-      await writeSourceFile(await createTempDataFolder(), "pier-minutes.txt", "Pier minutes."),
-    ]);
-    if (!own) throw new Error("No Document added.");
-    await waitForTagging(core, [own.id]);
-
-    expect(await proposedTagNamesOf(core, own.id)).toEqual(["Pier"]);
-    expect(await proposedTagNamesOf(core, transcript.id)).toEqual([]);
-    expect(await tagNamesOf(core, transcript.id)).toEqual([]);
   });
 });
 

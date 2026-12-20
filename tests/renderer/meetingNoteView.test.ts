@@ -123,10 +123,6 @@ vi.mock("../../src/renderer/src/dragDrop", () => ({
   useDropTarget: () => ({ over: false, props: {} }),
 }));
 vi.mock("../../src/renderer/src/mindStyles", () => ({ useWritingProperties: () => ({}) }));
-vi.mock("../../src/renderer/src/quietAssistant", () => ({
-  useQuietAssistant: () => null,
-  useAskPillShown: () => false,
-}));
 vi.mock("../../src/renderer/src/reviewPane", () => ({
   useRoomBeside: () => true,
   useReviewPanes: (select: (state: { panes: Record<string, { over: boolean }> }) => unknown) =>
@@ -188,7 +184,6 @@ vi.mock("../../src/renderer/src/components/ObjectMenu", () => ({
 vi.mock("../../src/renderer/src/components/DocumentLabels", () => ({
   YourNoteLabel: () => null,
 }));
-vi.mock("../../src/renderer/src/components/TagChips", () => ({ DocumentTagChips: () => null }));
 vi.mock("../../src/renderer/src/useRename", () => ({
   useRename: () => ({ renaming: false, nameProps: {} }),
 }));

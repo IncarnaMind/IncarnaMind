@@ -75,6 +75,7 @@ const LANGUAGES = {
     changedOn: (date: string) => `This Document changed on ${date}.`,
     words: "The cited words changed in the new version:",
     update: "Update the sentence",
+    standsAlone: "This Citation stands alone, so there’s no sentence to update.",
     updated: "Now citing the new version",
     notUpdated: "The sentence wasn’t updated.",
     gone: "Its quote is no longer in the new version.",
@@ -90,6 +91,7 @@ const LANGUAGES = {
     changedOn: (date: string) => `此文档已于 ${date} 更新。`,
     words: "引文在新版本中有改动：",
     update: "更新这句话",
+    standsAlone: "这条引用单独成段，没有可更新的句子。",
     updated: "已改为引用新版本",
     notUpdated: "未能更新这句话。",
     gone: "新版本中已找不到这条引文。",
@@ -379,6 +381,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(changed.locator("ins")).toHaveText("forty-five (45)");
       await expect(card.getByTestId("citation-update")).toHaveText(words.update);
       await expect(card.getByTestId("citation-keep-old")).toHaveText(words.keep);
+      await expect(card.getByTestId("citation-stands-alone")).toHaveCount(0);
       await screenshot(window, `3-card-${language}`);
       await test.info().attach(`citation-changed-1440-${language}`, {
         body: await window.screenshot(),
@@ -468,6 +471,36 @@ for (const language of ["en", "zh-CN"] as const) {
         keptOver: null,
       });
       await screenshot(window, `7-updated-undone-${language}`);
+
+      // A Citation alone in its paragraph offers no Update and says why, beside Keep old (#4637).
+      await editor.evaluate((dom) => {
+        const ed = (dom as unknown as { editor: Editor }).editor;
+        const found: Record<string, unknown>[] = [];
+        ed.state.doc.descendants((node) => {
+          if (node.type.name === "citation" && found.length === 0) found.push({ ...node.attrs });
+        });
+        const [attrs] = found;
+        if (!attrs) throw new Error("Missing stale Citation.");
+        ed.commands.insertContentAt(0, {
+          type: "paragraph",
+          content: [{ type: "citation", attrs: { ...attrs, id: "c-stands-alone" } }],
+        });
+        const first = ed.state.doc.firstChild;
+        if (
+          first?.type.name !== "paragraph" ||
+          first.textContent !== "" ||
+          first.childCount !== 1
+        ) {
+          throw new Error(`Expected standalone Citation paragraph, got ${first?.toString()}`);
+        }
+      });
+      await expect(editor.getByTestId("citation-chip")).toHaveCount(2);
+      const aloneChip = editor.getByTestId("citation-chip").first();
+      await expect(aloneChip).toHaveAttribute("data-recheck", "true");
+      const aloneCard = await showCitationCard(window, aloneChip);
+      await expect(aloneCard.getByTestId("citation-update")).toHaveCount(0);
+      await expect(aloneCard.getByTestId("citation-keep-old")).toHaveText(words.keep);
+      await expect(aloneCard.getByTestId("citation-stands-alone")).toHaveText(words.standsAlone);
     } finally {
       await app.close();
     }

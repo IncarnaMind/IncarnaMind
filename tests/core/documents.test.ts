@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
-import { readFile, stat } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { type Document, InvalidInputError, NotFoundError } from "../../src/core";
 import { createTempDataFolder, queryDatabase, startCore, tickingClock } from "../helpers/core";
 import {
@@ -118,8 +118,6 @@ describe("Documents", { timeout: 30_000 }, () => {
         readHiddenSheets: false,
         folderId: null,
         tags: [],
-        tagging: "pending",
-        taggingError: null,
         // Read while it's processed.
         creationDate: null,
         modifiedAt: new Date((await stat(path)).mtimeMs).toISOString(),
@@ -530,5 +528,99 @@ describe("Documents", { timeout: 30_000 }, () => {
 
     expect(finished?.status).toBe("ready");
     expect(await after.searchPassages("Transformer")).toHaveLength(1);
+  });
+
+  test("openDocumentFile, readVersionText, and setTranscriptSpeakers reject missing Documents, bad version inputs, and unheld splits (#4689)", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const core = startCore(dataDir);
+    try {
+      const [doc, vtt] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Notes.md", ENGLISH_NOTES),
+        await writeSourceFile(
+          sources,
+          "Call.vtt",
+          [
+            "WEBVTT",
+            "",
+            "00:00:02.000 --> 00:00:06.000",
+            "<v Alice>First part and second part</v>",
+            "",
+            "00:00:05.999 --> 00:00:08.000",
+            "<v Alice>Next line</v>",
+          ].join("\n"),
+        ),
+      ]);
+      if (!doc?.contentHash || !vtt) throw new Error("Documents weren't added.");
+
+      // openablePath: unknown Document id, and a Linked-folder file removed from disk right before opening
+      await expect(core.openDocumentFile("no-such-document")).rejects.toThrow(NotFoundError);
+      const linkedDir = await createSourceFolder();
+      const gonePath = await writeSourceFile(linkedDir, "Vanished.md", "Gone from disk.");
+      await core.addLinkedFolder(linkedDir);
+      await vi.waitFor(async () => {
+        const found = (await core.listDocuments()).find(
+          (each) => each.name === "Vanished" && each.status === "ready",
+        );
+        expect(found).toBeDefined();
+      });
+      const linkedDoc = (await core.listDocuments()).find((each) => each.name === "Vanished");
+      if (!linkedDoc) throw new Error("Linked document wasn't indexed.");
+      await rm(gonePath);
+      await expect(core.openDocumentFile(linkedDoc.id)).rejects.toThrow(NotFoundError);
+
+      // readVersionText: missing doc, empty contentHash, invalid page range, unknown hash
+      await expect(
+        core.readVersionText({
+          documentId: "no-such-document",
+          contentHash: doc.contentHash,
+          pageFrom: null,
+          pageTo: null,
+        }),
+      ).rejects.toThrow(NotFoundError);
+      await expect(
+        core.readVersionText({
+          documentId: doc.id,
+          contentHash: "",
+          pageFrom: null,
+          pageTo: null,
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      await expect(
+        core.readVersionText({
+          documentId: doc.id,
+          contentHash: doc.contentHash,
+          pageFrom: 3,
+          pageTo: 1,
+        }),
+      ).rejects.toThrow(InvalidInputError);
+      expect(
+        await core.readVersionText({
+          documentId: doc.id,
+          contentHash: "0".repeat(64),
+          pageFrom: 1,
+          pageTo: 1,
+        }),
+      ).toBeNull();
+
+      // setSpeakers: split timestamp outside the cue or colliding with the next cue is refused
+      await expect(
+        core.setTranscriptSpeakers({
+          documentId: vtt.id,
+          speakers: {
+            labels: {},
+            lines: {},
+            splits: {
+              "2000 Alice": {
+                text: "First part and second part",
+                parts: [{ at: 10, ms: 6500 }],
+              },
+            },
+          },
+        }),
+      ).rejects.toMatchObject({ wording: { key: "error.transcript.speakersUnheld" } });
+    } finally {
+      core.close();
+    }
   });
 });

@@ -107,10 +107,7 @@ export class SignInRouteError extends Error {
   }
 }
 
-/**
- * A Claude account's plan limit, which tagging waits out (../library/planPace).
- * Copilot's is a monthly allowance, so its tagging fails instead.
- */
+/** A Claude account's plan limit. */
 export class ClaudePlanLimitError extends SignInRouteError {
   constructor(message: string, resetsAt: number | null) {
     super("plan-limit", message, resetsAt);

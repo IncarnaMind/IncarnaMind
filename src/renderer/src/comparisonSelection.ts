@@ -31,14 +31,11 @@ export function comparisonRowMatches(
 
 export function comparisonCellsInTable(
   handle: Pick<ComparisonCellHandle, "editor" | "tableId">,
-  includeHidden = false,
   filters: readonly ComparisonProblemFilter[] = [],
 ): ComparisonCellRef[] {
   const found = comparisonTableIn(handle.editor, handle.tableId);
   if (!found) return [];
-  const questions = comparisonQuestionsOf(found.table.attrs).filter(
-    (question) => includeHidden || !question.hidden,
-  );
+  const questions = comparisonQuestionsOf(found.table.attrs).filter((question) => !question.hidden);
   const cells: ComparisonCellRef[] = [];
   found.table.forEach((row) => {
     if (!comparisonRowMatches(row, filters)) return;
@@ -53,7 +50,7 @@ export function comparisonCellsSelectable(
   handle: ComparisonCellHandle,
   filters: readonly ComparisonProblemFilter[] = currentFilters(handle.tableId),
 ): ComparisonCellRef[] {
-  return comparisonCellsInTable(handle, false, filters);
+  return comparisonCellsInTable(handle, filters);
 }
 
 export function comparisonCellFirst(

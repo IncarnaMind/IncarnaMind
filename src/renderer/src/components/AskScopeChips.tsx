@@ -35,7 +35,7 @@ function removeFromScope(scope: SearchScope, kind: ScopeKind, id: string): Searc
   return hasSearchScope(next) ? next : null;
 }
 
-function useResolvedScopeItems(
+export function useResolvedScopeItems(
   scope: SearchScope,
   walledFolderId: string | null = null,
 ): ScopeChipItem[] {
@@ -46,6 +46,7 @@ function useResolvedScopeItems(
   const tags = useAppStore((state) => state.tags);
   const documents = useAppStore((state) => state.documents);
   const assignments = useAppStore((state) => state.library?.assignments);
+  if (!hasSearchScope(scope)) return [];
   const folderByDocument = folderByDocumentMap(assignments);
 
   const items: ScopeChipItem[] = [];
@@ -137,17 +138,16 @@ export function AskScopeChips({
   scope,
   onChange,
   testIdPrefix,
-  walledFolderId = null,
+  items,
 }: {
   scope: SearchScope;
   onChange(next: SearchScope | null): void;
   testIdPrefix: "home-ask-scope" | "note-ask-scope";
-  walledFolderId?: string | null;
+  items: readonly ScopeChipItem[];
 }) {
   const t = useT();
   const language = useLanguage();
   const [expanded, setExpanded] = useState(false);
-  const items = useResolvedScopeItems(scope, walledFolderId);
 
   if (items.length === 0) return null;
   const hiddenCount = Math.max(0, items.length - MAX_VISIBLE_CHIPS);

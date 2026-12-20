@@ -2,42 +2,12 @@
  * What the assistant's commands did (#1110, #1421), in the words of their rows, their card and
  * the undo line: from what each call returned, never from the reply. Only data and words.
  */
-import type {
-  AnswerToolCall,
-  ApprovalReadText,
-  CommandDone,
-  CommandsFound,
-  ConversationAnswer,
-} from "../../core/api";
-import { LANGUAGES } from "../../core/language";
-import {
-  type CommandId,
-  isCommandId,
-  sameWords,
-  type Yours,
-  yoursLine,
-  yoursWordsOf,
-} from "../../shared/commands";
+import type { AnswerToolCall, ApprovalReadText, CommandDone, CommandsFound } from "../../core/api";
+import { type CommandId, isCommandId, yoursWordsOf } from "../../shared/commands";
 import { isMessageKey, type MessageKey, type MessageParams } from "../../shared/i18n";
 import { commands, labelOf } from "./commands/registry";
 import { folderName } from "./linkedFolders";
 import type { Translate } from "./objects";
-
-/** What an Organize asks, and what its Allow sends: the line the Library's Organize card gives. */
-export function organizeAskWhy(
-  t: Translate,
-  gap: (before: string, after: string) => string,
-  ask: { service?: string | undefined; declined?: boolean | undefined },
-): string {
-  const why = t("commands.ask.why.organize");
-  if (!ask.service) return why;
-  const lines = [
-    why,
-    t("library.organize.consent.sends", { service: ask.service }),
-    ...(ask.declined ? [t("commands.ask.organize.declined")] : []),
-  ];
-  return lines.reduce((line, part) => `${line}${gap(line, part)}${part}`);
-}
 
 /** The core's commands' words once done: for one thing, then for several. */
 const DONE: Readonly<Partial<Record<CommandId, [MessageKey, MessageKey]>>> = {
@@ -80,51 +50,8 @@ const RUNNING: Readonly<Partial<Record<CommandId, MessageKey>>> = {
   "tag.delete": "commands.running.delete",
   "mind.export": "commands.running.export",
   "documents.addFromFolder": "commands.running.add",
-  "documents.organize": "commands.running.organize",
-  "documents.tagWithAi": "commands.running.tagWithAi",
   "deleted.restore": "commands.running.restore",
 };
-
-/** What an Answer asked for that is the User's alone, each once, in the order asked. */
-export function refusalsOf(
-  answer: Pick<ConversationAnswer, "toolCalls">,
-): { what: Yours; folder: CommandDone["folder"] }[] {
-  return [
-    ...new Map(
-      answer.toolCalls.flatMap((call) => {
-        const done = call.command;
-        return done?.yours
-          ? [[`${done.yours} ${done.folder?.id ?? ""}`, { what: done.yours, folder: done.folder }]]
-          : [];
-      }),
-    ).values(),
-  ];
-}
-
-/**
- * Whether the reply already says this refusal's sentence, in either language, as the core writes
- * it after the reply (#2252): the card then shows only its button. A copy with straight quotes
- * counts (#2252).
- */
-export const saidInReply = (text: string, what: Yours, folder: CommandDone["folder"]): boolean =>
-  LANGUAGES.some((language) =>
-    sameWords(text).includes(sameWords(yoursLine(language, what, folder))),
-  );
-
-/** Whether the reply is only its refusals' sentences: nothing in it to keep in a note. */
-export function repliesOnlyRefusals(
-  answer: Pick<ConversationAnswer, "text" | "toolCalls">,
-): boolean {
-  const lines = refusalsOf(answer).flatMap(({ what, folder }) =>
-    LANGUAGES.map((language) => yoursLine(language, what, folder)),
-  );
-  if (lines.length === 0) return false;
-  const rest = lines.reduce(
-    (text, line) => text.split(sameWords(line)).join(""),
-    sameWords(answer.text),
-  );
-  return rest.trim() === "";
-}
 
 /** How a window's command didn't do what it was asked, each said as the whole line, not "Didn't run: …". */
 const WHOLE_LINES = new Set<MessageKey>([
@@ -207,7 +134,6 @@ function joined(t: Translate, gap: Gap, parts: readonly string[]): string {
 const SETTING_NAMES: Readonly<Record<string, MessageKey>> = {
   language: "settings.language",
   motion: "settings.motion",
-  taskNotifications: "settings.taskNotifications",
   authorName: "settings.authorName",
   newNoteFont: "commands.setting.newNoteFont",
   newNoteTextSize: "commands.setting.newNoteTextSize",
@@ -350,31 +276,6 @@ export function doneText(
   const [one, many] = words;
   return t(count === 1 ? one : many, params);
 }
-
-/** The commands an Answer ran, by the Run they were part of: one step of Undo each. */
-export function commandRuns(
-  answer: Pick<ConversationAnswer, "toolCalls">,
-): { run: string; done: CommandDone[] }[] {
-  const runs = new Map<string, CommandDone[]>();
-  for (const call of answer.toolCalls) {
-    if (!call.command) continue;
-    runs.set(call.command.run, [...(runs.get(call.command.run) ?? []), call.command]);
-  }
-  return [...runs].map(([run, done]) => ({ run, done }));
-}
-
-/** Whether a Check of this Run is waiting on its Note's question: its line says so until the answer. */
-export const checkWaiting = (
-  done: readonly CommandDone[],
-  asking: Readonly<Record<string, unknown>>,
-): boolean =>
-  done.some(
-    (each) =>
-      each.command === "mind.check" &&
-      each.window?.running === true &&
-      each.mindId !== undefined &&
-      asking[each.mindId] !== undefined,
-  );
 
 /** Whether Undo takes anything back: a file saved stays saved, and what only showed changes nothing. */
 export const undoable = (done: readonly CommandDone[]): boolean =>

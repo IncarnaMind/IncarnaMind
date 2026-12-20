@@ -20,7 +20,6 @@ import {
   newMind,
   openDocumentMenu,
   openExample,
-  openManageTags,
   pointAndClick,
   removeDataFolder,
 } from "./app";
@@ -204,7 +203,7 @@ test("Minds and Folders: renamed, moved and deleted, each back with ⌘Z and aga
   await expect.poll(() => mindTitles(window)).toEqual([]);
 });
 
-test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and again with ⇧⌘Z", async () => {
+test("Documents: renamed, moved and deleted, each back with ⌘Z and again with ⇧⌘Z", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   await writeFile(join(sources, "Ferries.txt"), "The ferry leaves at noon.\n");
@@ -271,7 +270,7 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await expect.poll(folderOf).toBe(finance);
   await leaveText(window);
   await undo(window);
-  // Back to Not in a Folder: with a Folder, Organize keeps an assignment with none while it waits for a model.
+  // Back to Not in a Folder.
   await expect.poll(folderOf).toBeFalsy();
   await redo(window);
   await expect.poll(folderOf).toBe(finance);
@@ -294,96 +293,6 @@ test("Documents: renamed, moved, tagged and deleted, each back with ⌘Z and aga
   await expect(ferries).toBeVisible();
   await redo(window);
   await expect.poll(names).toEqual(["Tide tables"]);
-});
-
-test("Tags: renamed, recoloured, merged and deleted in Manage Tags, each back with ⌘Z and again with ⇧⌘Z", async () => {
-  test.setTimeout(120_000);
-  await writeFile(join(sources, "Lab notes.txt"), "Notes from the lab.\n");
-  const { app, window } = await launchApp(dataDir);
-  await dismissChatSetup(window);
-  await assertNoBuiltInChatModel(window);
-  await addDocuments(window, [join(sources, "Lab notes.txt")]);
-  const ids = await read(window, async (core) => {
-    const tags = await core.listTags();
-    const id = (name: string) => tags.find((tag) => tag.name === name)?.id ?? "";
-    const [lab] = await core.listDocuments();
-    if (lab) await core.addTagToDocuments([lab.id], id("Report"));
-    return { notes: id("Meeting notes"), report: id("Report") };
-  });
-  const tags = () =>
-    read(window, async (core) =>
-      (await core.listTags())
-        .filter((tag) => tag.name !== "Paper" && tag.name !== "Book")
-        .map((tag) => `${tag.name}:${tag.colour}`)
-        .sort(),
-    );
-  const labTags = () =>
-    read(window, async (core) => (await core.listDocuments())[0]?.tags.map((link) => link.tagId));
-  const dialog = window.getByTestId("tags-dialog");
-  const row = (id: string) => dialog.locator(`[data-testid="tag-row"][data-tag-id="${id}"]`);
-  // Manage Tags, from ⌘K.
-  const manage = () => openManageTags(window);
-  const done = async () => {
-    await pointAndClick(window, dialog.getByRole("button", { name: "Done" }));
-    await expect(dialog).toBeHidden();
-    await leaveText(window);
-  };
-  const before = await tags();
-
-  // Renamed and recoloured in one edit.
-  await manage();
-  await pointAndClick(window, row(ids.report).getByTestId("edit-tag"));
-  const name = row(ids.report).getByTestId("tag-name-input");
-  await name.fill("Reports");
-  // The Edit menu's Undo in a dialog's field is the field's own.
-  await clickEditItem(app, "edit.undo");
-  await expect(name).toHaveValue("Report");
-  await name.fill("Reports");
-  await pointAndClick(window, row(ids.report).locator('label:has([data-colour="teal"])'));
-  await pointAndClick(window, row(ids.report).getByTestId("save-tag"));
-  await expect(row(ids.report).getByTestId("tag-row-name")).toHaveText("Reports");
-  await done();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Renamed to “Reports”");
-  const edited = await tags();
-  expect(edited).toContain("Reports:teal");
-  await undo(window);
-  await expect.poll(tags).toEqual(before);
-  await redo(window);
-  await expect.poll(tags).toEqual(edited);
-
-  // Merged into Meeting notes: the Document carries Meeting notes instead, until ⌘Z.
-  await manage();
-  await pointAndClick(window, row(ids.report).getByTestId("merge-tag"));
-  await row(ids.report).getByTestId("merge-target").selectOption({ label: "Meeting notes" });
-  await pointAndClick(window, row(ids.report).getByTestId("confirm-merge-tag"));
-  await expect(row(ids.report)).toHaveCount(0);
-  await done();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Merged “Reports” into Meeting notes",
-  );
-  await expect.poll(labTags).toEqual([ids.notes]);
-  await undo(window);
-  await expect.poll(labTags).toEqual([ids.report]);
-  await expect.poll(tags).toEqual(edited);
-  await redo(window);
-  await expect.poll(labTags).toEqual([ids.notes]);
-  await undo(window);
-  await expect.poll(labTags).toEqual([ids.report]);
-
-  // Deleted (asking nothing): back with its link.
-  await manage();
-  await pointAndClick(window, row(ids.report).getByTestId("delete-tag"));
-  await expect(row(ids.report)).toHaveCount(0);
-  await done();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Moved “Reports” to Recently deleted",
-  );
-  await expect.poll(labTags).toEqual([]);
-  await undo(window);
-  await expect.poll(labTags).toEqual([ids.report]);
-  await expect.poll(tags).toEqual(edited);
-  await redo(window);
-  await expect.poll(labTags).toEqual([]);
 });
 
 test("Remove the examples: made again by ⌘Z, removed again by ⇧⌘Z", async () => {

@@ -30,7 +30,6 @@ const settings = (leaveOutOwnFiles: boolean): Pick<Settings, "user"> => ({
     webSearch: false,
     keepWebPageLook: false,
     citationNumbers: false,
-    taskNotifications: true,
     recentCitationStyles: [],
     newMindStyle: { font: "default", size: "default" },
     meetingWords: [],
@@ -54,9 +53,6 @@ const filed: DocumentGroupAssignment = {
   documentId: "export",
   groupId: "drafts",
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 };
 
 const exported = (counted = false): { id: string; ownFile: OwnFile } => ({

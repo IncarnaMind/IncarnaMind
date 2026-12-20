@@ -4,15 +4,12 @@
  */
 import {
   ALL_SHARED_ID,
-  CITATION_NODE,
   type DocumentGroupAssignment,
   type DocumentWall,
   type LibraryGroup,
   NOT_IN_A_FOLDER_ID,
-  type SearchScope,
 } from "../../core/api";
 import { createWallGate, type WallGate } from "../../core/checkRecord/wallGate";
-import type { NodeJSON } from "../../shared/blockJson";
 import type { SourceDocument } from "../../shared/sources";
 import { folderPathLabel, folderWallOf } from "./folders";
 import type { Translate } from "./objects";
@@ -195,44 +192,4 @@ export function rendererAgentReach(
     }
   }
   return reach;
-}
-
-const citedIn = (node: NodeJSON): string[] => [
-  ...(node.type === CITATION_NODE && typeof node.attrs?.documentId === "string"
-    ? [node.attrs.documentId]
-    : []),
-  ...(node.content ?? []).flatMap(citedIn),
-];
-
-/** The walled Folder copying `blocks` into a Note in `folderId` takes Citations out of; null for none. */
-export function copiedOutOf(
-  library: Walls,
-  blocks: readonly NodeJSON[],
-  folderId: string | null,
-): string | null {
-  for (const documentId of blocks.flatMap(citedIn)) {
-    const name = keptInsideName(library, documentId, folderId);
-    if (name !== null) return name;
-  }
-  return null;
-}
-
-/**
- * An Answer's Search scope as a Note in `folderId` may keep it: one outside a wall never takes a
- * walled Folder or Document into its scope (#1934), as the core does for a Note not open.
- */
-export function scopeOutsideWalls(
-  library: Walls,
-  scope: SearchScope | null,
-  folderId: string | null,
-): SearchScope | null {
-  if (scope === null || library === null) return scope;
-  const groups = library.groups;
-  if (folderId !== null && folderWallOf(groups, folderId) !== null) return scope;
-  const walled = documentWalls(library);
-  return {
-    ...scope,
-    folderIds: scope.folderIds.filter((id) => folderWallOf(groups, id) === null),
-    documentIds: scope.documentIds.filter((id) => !walled.has(id)),
-  };
 }

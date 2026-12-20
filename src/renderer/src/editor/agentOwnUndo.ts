@@ -22,8 +22,9 @@ import {
 import { originMaps } from "../../../shared/blockOrigins";
 import { showCapturedAgentLine } from "../appliedEdits";
 import { core } from "../core";
+import { putsBack } from "../keptTyping";
 import type { WordsInLine } from "../lineNames";
-import { EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "../mindCopies";
+import { applyOwnWrite, EDIT_FROM_CORE, FROM_CORE, takeEditUpdates } from "../mindCopies";
 import {
   followStepsInHistory,
   type NoteSteps,
@@ -137,7 +138,8 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
       if (inNote.length === 0) continue;
       if (
         stepsWrittenIn(events, inNote, () => true).size > 0 ||
-        textTouchedByStep(events, inNote)
+        textTouchedByStep(events, inNote) ||
+        putsBack(events, transaction, inNote)
       ) {
         toDrop.add(item.entry.steps);
       }
@@ -154,7 +156,7 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
 
   const stopTaking = takeEditUpdates(agentOwnChangeRequestId(mindId), doc, (update, cause) => {
     if (electOwner(mindId, cause.request) !== copy) {
-      Y.applyUpdate(doc, update, FROM_CORE);
+      applyOwnWrite(doc, update, FROM_CORE);
       return;
     }
     history.addTrackedOrigin(EDIT_FROM_CORE);
@@ -167,7 +169,7 @@ export function takeAgentOwnChanges(mindId: string, doc: Y.Doc, history: UndoSta
     const before = history.undoStack.at(-1);
     const beforeBlocks = snapshotFragment(note);
     try {
-      Y.applyUpdate(doc, update, EDIT_FROM_CORE);
+      applyOwnWrite(doc, update, EDIT_FROM_CORE);
     } finally {
       history.stopCapturing();
     }

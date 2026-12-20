@@ -61,10 +61,8 @@ const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const MINTED_TOKEN_INNER = /^[a-z0-9]{8}$/;
 export const SENTENCE_REF_INNER = /^([a-z2-9]{5,6})\.([1-9]\d{0,4})$/;
 export const SENTENCE_REF_TAG = /^\[cite:([a-z2-9]{5,6})\.([1-9]\d{0,4})\]$/;
-export const SENTENCE_REF_GLOBAL = /\[cite:([a-z2-9]{5,6})\.([1-9]\d{0,4})\]/g;
 export const SHORT_SENTENCE_REF_INNER = /^([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})$/;
 export const SHORT_SENTENCE_REF_TAG = /^\[:([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})\]$/;
-export const SHORT_SENTENCE_REF_GLOBAL = /\[:([1-9]\d{0,8})\.([1-9]\d{0,4})([a-z]{2})\]/g;
 export const CITATION_OR_HANDLE_TAG =
   /\[(?:cite:([a-z0-9]{1,32}|[a-z2-9]{5,6}\.[1-9]\d{0,4})|:([1-9]\d{0,8}\.[1-9]\d{0,4}[a-z]{2}))\]/g;
 export const CITATION_OR_HANDLE_EXACT =

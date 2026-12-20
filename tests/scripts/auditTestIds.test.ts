@@ -112,7 +112,7 @@ describe("the UI audit's test ids", () => {
     // biome-ignore lint/suspicious/noTemplateCurlyInString: an id as a script writes it.
     expect(inTheApp("settings-nav-${page}")).toBe(true);
     expect(inTheApp("document-tab")).toBe(true);
-    expect(inTheApp("document.tags")).toBe(true);
+    expect(inTheApp("document.rename")).toBe(true);
     expect(inTheApp("document.noSuchCommand")).toBe(false);
     expect(inTheApp("no-such-test-id-anywhere")).toBe(false);
   });

@@ -8,8 +8,8 @@ import type {
   WindowLayout,
 } from "../../core/api";
 import { revealExistingTab } from "../../shared/layoutReveal";
-import { groupsMergedAt } from "./assistantPlace";
 import { core, files } from "./core";
+import { groupsMergedAt } from "./groupWidths";
 
 /*
  * The window's tabs and groups, as the core keeps them (see src/core/layout.ts):

@@ -25,7 +25,7 @@ import { decideProposals, pendingProposals, resolveProposals } from "../../src/s
 import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { createMemoryKeychain, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { structured } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, readMind, writeMind } from "../helpers/minds";
@@ -1436,39 +1436,36 @@ describe("F1–F5 regressions (#4033)", () => {
     };
     const reportError = vi.fn();
     let seq = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        minds: () => [mind],
-        mindBlocks: (_id, look) => look(fragment),
-        editOwnMind: (_id, change) => ({ value: change(fragment), step: "step-1" }),
-        recordAiUse: () => {
-          throw new Error("ai_use disk error");
-        },
-        noteChanged: () => {
-          throw new Error("listener error");
-        },
-        checkTask: () => {
-          throw new Error("checkTask error");
-        },
-        newId: () => `id-${++seq}`,
-        reportError,
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      minds: () => [mind],
+      mindBlocks: (_id, look) => look(fragment),
+      editOwnMind: (_id, change) => ({ value: change(fragment), step: "step-1" }),
+      recordAiUse: () => {
+        throw new Error("ai_use disk error");
       },
-    );
+      noteChanged: () => {
+        throw new Error("listener error");
+      },
+      checkTask: () => {
+        throw new Error("checkTask error");
+      },
+      newId: () => `id-${++seq}`,
+      reportError,
+    });
     const read = await access.readMind({ mindId: "m-1", named: true });
     const res = await access.proposeChanges({
       mindId: "m-1",
@@ -1494,40 +1491,37 @@ describe("F1–F5 regressions (#4033)", () => {
     const createdDoc = new Y.Doc();
     const createdFrag = createdDoc.getXmlFragment(MIND_CONTENT_FIELD);
     const createdMind = { ...mind, id: "m-created" };
-    const createAccess = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        minds: () => [createdMind],
-        createMind: () => createdMind,
-        mindBlocks: (_id, look) => look(createdFrag),
-        editMind: (_id, change) => change(createdFrag),
-        noteChanged: () => {
-          throw new Error("noteChanged boom");
-        },
-        opened: () => {
-          throw new Error("opened boom");
-        },
-        checkTask: () => {
-          throw new Error("checkTask boom");
-        },
-        newId: () => `cid-${++seq}`,
-        reportError,
+    const createAccess = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      minds: () => [createdMind],
+      createMind: () => createdMind,
+      mindBlocks: (_id, look) => look(createdFrag),
+      editMind: (_id, change) => change(createdFrag),
+      noteChanged: () => {
+        throw new Error("noteChanged boom");
       },
-    );
+      opened: () => {
+        throw new Error("opened boom");
+      },
+      checkTask: () => {
+        throw new Error("checkTask boom");
+      },
+      newId: () => `cid-${++seq}`,
+      reportError,
+    });
     const made = await createAccess.createMind({
       title: "New Draft",
       folderId: "coast",
@@ -2165,8 +2159,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       updatedAt: "2026-11-01T00:00:00.000Z",
     };
     let seq = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         admit: (pairingId) => ({
           id: pairingId,
@@ -2332,8 +2325,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
     };
     const versions = new Map<string, ToldVersionsState>();
     let seq = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         admit: (pairingId) => ({
           id: pairingId,
@@ -3091,8 +3083,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
       versions,
       newId: nextId,
     };
-    const agent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps);
-    const waitingAgent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps, {
+    const agent = agentAccessWith(sharedDeps);
+    const waitingAgent = agentAccessWith(sharedDeps, {
       kind: "conversation",
       tools: ["read_mind", "propose_changes"],
       front: { mindId: "other-front", words: "edit", selection: null, folder: "coast" },
@@ -3240,9 +3232,8 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
           newId: nextId,
         };
 
-        const makeAccess = (pairingId: string, grant?: Parameters<typeof accessAnswering>[2]) =>
-          accessAnswering(
-            { asked: false, reason: "not-ready" },
+        const makeAccess = (pairingId: string, grant?: Parameters<typeof agentAccessWith>[1]) =>
+          agentAccessWith(
             {
               ...sharedDeps,
               admit: () => ({
@@ -4062,8 +4053,7 @@ describe("delta review F1–F8 and 500-sequence invariant (#4033)", () => {
         updatedAt: "2026-11-01T00:00:00.000Z",
       };
 
-      const access = accessAnswering(
-        { asked: false, reason: "not-ready" },
+      const access = agentAccessWith(
         {
           admit: (pairingId) => ({
             id: pairingId,
@@ -4767,42 +4757,39 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       ],
     ]);
 
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["doc-in"],
-        liveDocuments: () => [
-          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
-          {
-            id: "doc-walled",
-            name: "Secret",
-            contentHash: "h2",
-            folderId: "walled",
-            kind: "markdown",
-          },
-        ],
-        recheck: (input) => ({
-          check: "found",
-          checkReason: null,
-          contentHash: input.documentId === "doc-in" ? "h1" : "h2",
-          passageId: input.quote === inScopeQuote1 ? "p-1" : "p-2",
-          pageFrom: input.pageFrom,
-          pageTo: input.pageTo,
-          location: input.location ?? null,
-        }),
-        citations: {
-          documentsOf: () => new Set(["doc-in"]),
-          find: (_pairingId, token) => keptByToken.get(token) ?? null,
-          near: (_pairingId, token) =>
-            [...keptByToken.values()].filter(
-              (each) => each.token !== token && each.token.slice(0, 7) === token.slice(0, 7),
-            ),
-          mint: () => {
-            throw new Error("unused");
-          },
+    const access = agentAccessWith({
+      documentsIn: () => ["doc-in"],
+      liveDocuments: () => [
+        { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+        {
+          id: "doc-walled",
+          name: "Secret",
+          contentHash: "h2",
+          folderId: "walled",
+          kind: "markdown",
+        },
+      ],
+      recheck: (input) => ({
+        check: "found",
+        checkReason: null,
+        contentHash: input.documentId === "doc-in" ? "h1" : "h2",
+        passageId: input.quote === inScopeQuote1 ? "p-1" : "p-2",
+        pageFrom: input.pageFrom,
+        pageTo: input.pageTo,
+        location: input.location ?? null,
+      }),
+      citations: {
+        documentsOf: () => new Set(["doc-in"]),
+        find: (_pairingId, token) => keptByToken.get(token) ?? null,
+        near: (_pairingId, token) =>
+          [...keptByToken.values()].filter(
+            (each) => each.token !== token && each.token.slice(0, 7) === token.slice(0, 7),
+          ),
+        mint: () => {
+          throw new Error("unused");
         },
       },
-    );
+    });
 
     // 2 in-scope candidates (`ab23cd4e` and `ab23cd4f`) at distance 1 from `ab23cd4h`: suggest NEITHER.
     const ambiguous = await access.checkCitations({ text: "Ambiguous [cite:ab23cd4h]." });
@@ -4880,58 +4867,54 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       },
     ];
     const byId = new Map(passages.map((each) => [each.passageId, each]));
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["doc-harbour", "doc-solo"],
-        documentsNamed: (ids) =>
-          passages
-            .filter((each) => ids.includes(each.documentId))
-            .map((each) => ({ id: each.documentId, name: each.documentName, kind: "markdown" })),
-        liveDocuments: () => [
-          {
-            id: "doc-harbour",
-            name: "Harbour",
-            contentHash: "h-harbour",
-            folderId: "coast",
-            kind: "markdown",
-          },
-          {
-            id: "doc-solo",
-            name: "Solo",
-            contentHash: "h-solo",
-            folderId: "coast",
-            kind: "markdown",
-          },
-        ],
-        passage: (id) => byId.get(id) ?? null,
-        passagesBetween: (documentId, from, to) =>
-          passages.filter(
-            (each) =>
-              each.documentId === documentId && each.position >= from && each.position <= to,
-          ),
-        citing: {
-          citeQuote: (passageId, quote) => {
-            const p = byId.get(passageId);
-            if (!p?.text.includes(quote)) return null;
-            return {
-              passageId: p.passageId,
-              documentId: p.documentId,
-              documentName: p.documentName,
-              contentHash: p.contentHash,
-              pageFrom: p.pageFrom,
-              pageTo: p.pageTo,
-              location: p.location,
-              quote,
-              check: "found",
-              checkReason: null,
-            };
-          },
-          locate: () => null,
+    const access = agentAccessWith({
+      documentsIn: () => ["doc-harbour", "doc-solo"],
+      documentsNamed: (ids) =>
+        passages
+          .filter((each) => ids.includes(each.documentId))
+          .map((each) => ({ id: each.documentId, name: each.documentName, kind: "markdown" })),
+      liveDocuments: () => [
+        {
+          id: "doc-harbour",
+          name: "Harbour",
+          contentHash: "h-harbour",
+          folderId: "coast",
+          kind: "markdown",
         },
-        passageCites: createPassageCiteRegistry(),
+        {
+          id: "doc-solo",
+          name: "Solo",
+          contentHash: "h-solo",
+          folderId: "coast",
+          kind: "markdown",
+        },
+      ],
+      passage: (id) => byId.get(id) ?? null,
+      passagesBetween: (documentId, from, to) =>
+        passages.filter(
+          (each) => each.documentId === documentId && each.position >= from && each.position <= to,
+        ),
+      citing: {
+        citeQuote: (passageId, quote) => {
+          const p = byId.get(passageId);
+          if (!p?.text.includes(quote)) return null;
+          return {
+            passageId: p.passageId,
+            documentId: p.documentId,
+            documentName: p.documentName,
+            contentHash: p.contentHash,
+            pageFrom: p.pageFrom,
+            pageTo: p.pageTo,
+            location: p.location,
+            quote,
+            check: "found",
+            checkReason: null,
+          };
+        },
+        locate: () => null,
       },
-    );
+      passageCites: createPassageCiteRegistry(),
+    });
 
     const harbourRead = await access.readPassages({ documentId: "doc-harbour", cited: true });
     const soloRead = await access.readPassages({ documentId: "doc-solo", cited: true });
@@ -4995,91 +4978,88 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       updatedAt: "2026-11-01T00:00:00.000Z",
     };
     const fragOf = (id: string) => (id === createdRow.id ? createdFragment : fragment);
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        documentsIn: () => ["doc-in"],
-        citedOutside: (documentId) => documentId === "doc-outside",
-        citedFiles: () => ["doc-outside"],
-        liveDocuments: () => [
-          { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
-          {
-            id: "doc-outside",
-            name: "Secret",
-            contentHash: "h-secret",
-            folderId: null,
-            kind: "markdown",
-          },
-        ],
-        recheck: () => ({
-          check: "found",
-          checkReason: null,
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      documentsIn: () => ["doc-in"],
+      citedOutside: (documentId) => documentId === "doc-outside",
+      citedFiles: () => ["doc-outside"],
+      liveDocuments: () => [
+        { id: "doc-in", name: "Port A", contentHash: "h1", folderId: "coast", kind: "markdown" },
+        {
+          id: "doc-outside",
+          name: "Secret",
           contentHash: "h-secret",
-          passageId: "p-secret",
-          pageFrom: 1,
-          pageTo: 1,
-          location: null,
-        }),
-        citations: {
-          documentsOf: () => new Set(["doc-outside"]),
-          find: (_pairingId, token) => (token === outsideKept.token ? outsideKept : null),
-          near: (_pairingId, token) =>
-            token === "ab23cd4f" || token === "ab23cd4" ? [outsideKept] : [],
-          mint: () => {
-            throw new Error("unused");
-          },
+          folderId: null,
+          kind: "markdown",
         },
-        minds: () => [noteRow, createdRow],
-        mindBlocks: (id, look) => look(fragOf(id)),
-        editMind: (id, change) => change(fragOf(id)),
-        editOwnMind: (id, change) => ({ value: change(fragOf(id)), step: nextId() }),
-        createMind: () => createdRow,
-        newId: nextId,
-        wordFile: async () => ({
-          kind: "made",
-          data: new Uint8Array([1, 2, 3]),
-          fileName: "Draft.docx",
-          unreached: () => null,
-        }),
-        saveWordFile: async () => ({
-          kind: "saved",
-          file: { path: "/output/Draft.docx", name: "Draft.docx" },
-        }),
-        handOver: async () => ({
-          file: {
-            id: "word-1",
-            pairingId: "pairing",
-            agent: "Codex",
-            title: "Draft",
-            kind: "docx",
-            folderId: "coast",
-            documentId: null,
-            version: 1,
-            createdAt: "2026-11-01T09:00:00.000Z",
-            updatedAt: "2026-11-01T09:00:00.000Z",
-          },
-          version: 1,
-          mindId: null,
-          unread: null,
-          undo: async () => undefined,
-          settle: () => undefined,
-        }),
+      ],
+      recheck: () => ({
+        check: "found",
+        checkReason: null,
+        contentHash: "h-secret",
+        passageId: "p-secret",
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+      }),
+      citations: {
+        documentsOf: () => new Set(["doc-outside"]),
+        find: (_pairingId, token) => (token === outsideKept.token ? outsideKept : null),
+        near: (_pairingId, token) =>
+          token === "ab23cd4f" || token === "ab23cd4" ? [outsideKept] : [],
+        mint: () => {
+          throw new Error("unused");
+        },
       },
-    );
+      minds: () => [noteRow, createdRow],
+      mindBlocks: (id, look) => look(fragOf(id)),
+      editMind: (id, change) => change(fragOf(id)),
+      editOwnMind: (id, change) => ({ value: change(fragOf(id)), step: nextId() }),
+      createMind: () => createdRow,
+      newId: nextId,
+      wordFile: async () => ({
+        kind: "made",
+        data: new Uint8Array([1, 2, 3]),
+        fileName: "Draft.docx",
+        unreached: () => null,
+      }),
+      saveWordFile: async () => ({
+        kind: "saved",
+        file: { path: "/output/Draft.docx", name: "Draft.docx" },
+      }),
+      handOver: async () => ({
+        file: {
+          id: "word-1",
+          pairingId: "pairing",
+          agent: "Codex",
+          title: "Draft",
+          kind: "docx",
+          folderId: "coast",
+          documentId: null,
+          version: 1,
+          createdAt: "2026-11-01T09:00:00.000Z",
+          updatedAt: "2026-11-01T09:00:00.000Z",
+        },
+        version: 1,
+        mindId: null,
+        unread: null,
+        undo: async () => undefined,
+        settle: () => undefined,
+      }),
+    });
 
     const assertNoSecretLeak = (
       label: string,
@@ -5139,84 +5119,81 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       location: null,
       quote: "Confidential brief salary is four hundred thousand.",
     };
-    const revokeAccess = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        documentsIn: () => scopeNow,
-        liveDocuments: () => [
-          {
-            id: "doc-revoked",
-            name: "Confidential Brief",
-            contentHash: "h-revoked",
-            folderId: "coast",
-            kind: "markdown",
-          },
-        ],
-        recheck: () => ({
-          check: "found",
-          checkReason: null,
+    const revokeAccess = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      documentsIn: () => scopeNow,
+      liveDocuments: () => [
+        {
+          id: "doc-revoked",
+          name: "Confidential Brief",
           contentHash: "h-revoked",
-          passageId: "p-revoked",
-          pageFrom: 1,
-          pageTo: 1,
-          location: null,
-        }),
-        citations: {
-          documentsOf: () => new Set(["doc-revoked"]),
-          find: (_pairingId, token) => (token === revokedKept.token ? revokedKept : null),
-          near: (_pairingId, token) => (token === "cd45ef6b" ? [revokedKept] : []),
-          mint: () => {
-            throw new Error("unused");
-          },
+          folderId: "coast",
+          kind: "markdown",
         },
-        wordFile: async () => ({
-          kind: "made",
-          data: new Uint8Array([1, 2, 3]),
-          fileName: "Revoked.docx",
-          unreached: () => null,
-        }),
-        saveWordFile: async () => {
-          scopeNow = [];
-          return {
-            kind: "saved",
-            file: { path: "/output/Revoked.docx", name: "Revoked.docx" },
-          };
+      ],
+      recheck: () => ({
+        check: "found",
+        checkReason: null,
+        contentHash: "h-revoked",
+        passageId: "p-revoked",
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+      }),
+      citations: {
+        documentsOf: () => new Set(["doc-revoked"]),
+        find: (_pairingId, token) => (token === revokedKept.token ? revokedKept : null),
+        near: (_pairingId, token) => (token === "cd45ef6b" ? [revokedKept] : []),
+        mint: () => {
+          throw new Error("unused");
         },
-        handOver: async () => ({
-          file: {
-            id: "word-2",
-            pairingId: "pairing",
-            agent: "Codex",
-            title: "Revoked",
-            kind: "docx",
-            folderId: "coast",
-            documentId: null,
-            version: 1,
-            createdAt: "2026-11-01T09:00:00.000Z",
-            updatedAt: "2026-11-01T09:00:00.000Z",
-          },
-          version: 1,
-          mindId: null,
-          unread: null,
-          undo: async () => undefined,
-          settle: () => undefined,
-        }),
       },
-    );
+      wordFile: async () => ({
+        kind: "made",
+        data: new Uint8Array([1, 2, 3]),
+        fileName: "Revoked.docx",
+        unreached: () => null,
+      }),
+      saveWordFile: async () => {
+        scopeNow = [];
+        return {
+          kind: "saved",
+          file: { path: "/output/Revoked.docx", name: "Revoked.docx" },
+        };
+      },
+      handOver: async () => ({
+        file: {
+          id: "word-2",
+          pairingId: "pairing",
+          agent: "Codex",
+          title: "Revoked",
+          kind: "docx",
+          folderId: "coast",
+          documentId: null,
+          version: 1,
+          createdAt: "2026-11-01T09:00:00.000Z",
+          updatedAt: "2026-11-01T09:00:00.000Z",
+        },
+        version: 1,
+        mindId: null,
+        unread: null,
+        undo: async () => undefined,
+        settle: () => undefined,
+      }),
+    });
     const revokedWord = await revokeAccess.saveAsWord({
       title: "Revoked",
       markdown: "Claim [cite:cd45ef6b].",
@@ -5267,8 +5244,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       const nearCalls: boolean[] = [];
       const sessions = createConversationSessions();
       sessions.begin("conv-save", false);
-      const access = accessAnswering(
-        { asked: false, reason: "not-ready" },
+      const access = agentAccessWith(
         {
           admit: (pairingId) => ({
             id: pairingId,
@@ -5477,8 +5453,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     handleSessions.begin("conv-handle", false);
     let handleScope = ["doc-solo"];
     try {
-      const handleAccess = accessAnswering(
-        { asked: false, reason: "not-ready" },
+      const handleAccess = agentAccessWith(
         {
           admit: (pairingId) => ({
             id: pairingId,
@@ -5716,77 +5691,74 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       updatedAt: "2026-11-01T00:00:00.000Z",
     };
 
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        reachOf: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: "2026-11-01T00:00:00.000Z",
-          propose: true,
-        }),
-        documentsIn: () => inScopeIds,
-        liveDocuments: () => [
-          {
-            id: "doc-solo",
-            name: "Solo.md",
-            contentHash: "h-solo",
-            folderId: "coast",
-            kind: "markdown",
-          },
-          {
-            id: "doc-multi",
-            name: "Harbour.md",
-            contentHash: "h-multi",
-            folderId: "coast",
-            kind: "markdown",
-          },
-          {
-            id: "doc-long",
-            name: "Long.md",
-            contentHash: "h-long",
-            folderId: "coast",
-            kind: "markdown",
-          },
-        ],
-        passage: (id) => passagesById.get(id) ?? null,
-        passagesBetween: (docId) =>
-          [...passagesById.values()].filter((each) => each.documentId === docId),
-        passageCites,
-        minds: () => [noteRow],
-        mindBlocks: (_id, look) => look(fragment),
-        editMind: (_id, change) => change(fragment),
-        editOwnMind: (_id, change) => ({ value: change(fragment), step: `step-${++seq}` }),
-        newId: () => `oor-${++seq}`,
-        citing: {
-          citeQuote: (passageId, quote) => {
-            const p = passagesById.get(passageId);
-            if (!p?.text.includes(quote)) return null;
-            return {
-              passageId: p.passageId,
-              documentId: p.documentId,
-              documentName: p.documentName,
-              contentHash: p.contentHash,
-              pageFrom: p.pageFrom,
-              pageTo: p.pageTo,
-              location: p.location,
-              quote,
-              check: "found",
-              checkReason: null,
-            };
-          },
-          locate: () => null,
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      reachOf: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: "2026-11-01T00:00:00.000Z",
+        propose: true,
+      }),
+      documentsIn: () => inScopeIds,
+      liveDocuments: () => [
+        {
+          id: "doc-solo",
+          name: "Solo.md",
+          contentHash: "h-solo",
+          folderId: "coast",
+          kind: "markdown",
         },
+        {
+          id: "doc-multi",
+          name: "Harbour.md",
+          contentHash: "h-multi",
+          folderId: "coast",
+          kind: "markdown",
+        },
+        {
+          id: "doc-long",
+          name: "Long.md",
+          contentHash: "h-long",
+          folderId: "coast",
+          kind: "markdown",
+        },
+      ],
+      passage: (id) => passagesById.get(id) ?? null,
+      passagesBetween: (docId) =>
+        [...passagesById.values()].filter((each) => each.documentId === docId),
+      passageCites,
+      minds: () => [noteRow],
+      mindBlocks: (_id, look) => look(fragment),
+      editMind: (_id, change) => change(fragment),
+      editOwnMind: (_id, change) => ({ value: change(fragment), step: `step-${++seq}` }),
+      newId: () => `oor-${++seq}`,
+      citing: {
+        citeQuote: (passageId, quote) => {
+          const p = passagesById.get(passageId);
+          if (!p?.text.includes(quote)) return null;
+          return {
+            passageId: p.passageId,
+            documentId: p.documentId,
+            documentName: p.documentName,
+            contentHash: p.contentHash,
+            pageFrom: p.pageFrom,
+            pageTo: p.pageTo,
+            location: p.location,
+            quote,
+            check: "found",
+            checkReason: null,
+          };
+        },
+        locate: () => null,
       },
-    );
+    });
 
     try {
       // The handles were given in an earlier session, never in this connection, so no sentence of
@@ -6437,7 +6409,7 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
       versions,
       newId: nextId,
     };
-    const waitingAgent = accessAnswering({ asked: false, reason: "not-ready" }, sharedDeps, {
+    const waitingAgent = agentAccessWith(sharedDeps, {
       kind: "conversation",
       tools: ["read_mind", "propose_changes"],
       front: { mindId: "other-note", words: "edit", selection: null, folder: "coast" },
@@ -6463,28 +6435,25 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
     const raceEmpty = new Y.XmlElement("paragraph");
     raceEmpty.setAttribute(BLOCK_ID_ATTRIBUTE, "race-empty");
     raceFragment.push([raceEmpty]);
-    const raceAgent = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        ...sharedDeps,
-        mindBlocks: (_id, look) => look(raceFragment),
-        editMind: (_id, change) => change(raceFragment),
-        editOwnMind: (_id, change) => ({ value: change(raceFragment), step: nextId() }),
-        versions: new Map(),
-        openNoteEditor: {
-          prepareWrite: async () => {
-            raceDoc.transact(() => {
-              const userP = new Y.XmlElement("paragraph");
-              userP.setAttribute(BLOCK_ID_ATTRIBUTE, "user-race");
-              userP.insert(0, [new Y.XmlText("User typed this right before write.")]);
-              raceFragment.push([userP]);
-            });
-            return { open: true, busy: false, token: "race-tok" };
-          },
-          acceptInEditor: async () => "applied",
+    const raceAgent = agentAccessWith({
+      ...sharedDeps,
+      mindBlocks: (_id, look) => look(raceFragment),
+      editMind: (_id, change) => change(raceFragment),
+      editOwnMind: (_id, change) => ({ value: change(raceFragment), step: nextId() }),
+      versions: new Map(),
+      openNoteEditor: {
+        prepareWrite: async () => {
+          raceDoc.transact(() => {
+            const userP = new Y.XmlElement("paragraph");
+            userP.setAttribute(BLOCK_ID_ATTRIBUTE, "user-race");
+            userP.insert(0, [new Y.XmlText("User typed this right before write.")]);
+            raceFragment.push([userP]);
+          });
+          return { open: true, busy: false, token: "race-tok" };
         },
+        acceptInEditor: async () => "applied",
       },
-    );
+    });
     await expect(
       raceAgent.proposeChanges({
         mindId: mind.id,

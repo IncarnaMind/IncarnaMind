@@ -13,8 +13,13 @@ import {
   type InlineRef,
   normalizeWords,
   readBlock,
-  stripBracketJoiners,
 } from "./updateCitationBlockRead";
+import {
+  citationBelongsToSpan,
+  hasAffixes,
+  namedWordsAffixes,
+  sentenceAffixes,
+} from "./updateCitationSpan";
 
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
 
@@ -40,75 +45,6 @@ function sameInlineList(
       );
     })
   );
-}
-
-const hasAffixes = (prose: string, before: string, after: string): boolean =>
-  prose.startsWith(before) && prose.endsWith(after) && prose.length >= before.length + after.length;
-
-export function citationBelongsToSpan(
-  cite: CitationInfo,
-  start: number,
-  end: number,
-  leadingStart: boolean,
-): boolean {
-  return (leadingStart ? cite.offset >= start : cite.offset > start) && cite.offset <= end;
-}
-
-export function resolveCurrentAffixes(
-  beforeState: BlockRead,
-  guard: UpdateCitationTarget,
-): { before: string; after: string } | null {
-  const expectedBefore = stripBracketJoiners(guard.before);
-  const expectedSentence = stripBracketJoiners(guard.sentence);
-  const expectedAfter = stripBracketJoiners(guard.after);
-  if (
-    !guard.beforeClipped &&
-    !guard.afterClipped &&
-    hasAffixes(beforeState.prose, expectedBefore, expectedAfter)
-  ) {
-    return { before: expectedBefore, after: expectedAfter };
-  }
-  if (expectedSentence === "") return null;
-  const allMatches: number[] = [];
-  const anchored: number[] = [];
-  let from = 0;
-  while (from <= beforeState.prose.length - expectedSentence.length) {
-    const idx = beforeState.prose.indexOf(expectedSentence, from);
-    if (idx === -1) break;
-    allMatches.push(idx);
-    const beforeOk =
-      !guard.beforeClipped || beforeState.prose.slice(0, idx).endsWith(expectedBefore);
-    const afterOk =
-      !guard.afterClipped ||
-      beforeState.prose.slice(idx + expectedSentence.length).startsWith(expectedAfter);
-    if (beforeOk && afterOk) anchored.push(idx);
-    from = idx + 1;
-  }
-  // Always validate that the matched sentence still carries the original target Citation
-  // (even when only one text match remains, so deleting the cited copy can't redirect to another).
-  const byIdentity = (list: readonly number[]) =>
-    list.filter((idx) => {
-      const leading = idx === 0 || beforeState.prose[idx - 1] === "\n";
-      const end = idx + expectedSentence.length;
-      return beforeState.citations.some(
-        (cite) =>
-          citationBelongsToSpan(cite, idx, end, leading) &&
-          (guard.citationId
-            ? cite.id === guard.citationId
-            : cite.documentId === guard.documentId && cite.contentHash !== guard.newContentHash),
-      );
-    });
-  let matched = byIdentity(anchored);
-  if (matched.length === 0 && (guard.beforeClipped || guard.afterClipped) && guard.citationId) {
-    matched = byIdentity(allMatches);
-  }
-  if (matched.length !== 1) return null;
-  const idx = matched[0];
-  if (idx === undefined) return null;
-  return {
-    before: beforeState.prose.slice(0, idx),
-    after: beforeState.prose.slice(idx + expectedSentence.length),
-  };
 }
 
 function checkLegacyWithoutTarget(
@@ -170,11 +106,41 @@ export function checkUpdateCitation(
   rawGuard: UpdateCitationGuard,
   cannotCite = false,
 ): UpdateCitationRefusal | null {
+  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite).refusal;
+}
+
+type Affixes = { before: string; after: string };
+
+interface UpdateCitationJudgement {
+  refusal: UpdateCitationRefusal | null;
+  /** The cited Block's prose kept around the rewrite it accepted. */
+  affixes: Affixes | null;
+  /** Accepted only within the words the program named, which reach past the app's own sentence. */
+  byNamedWords: boolean;
+}
+
+const refused = (refusal: UpdateCitationRefusal | null): UpdateCitationJudgement => ({
+  refusal,
+  affixes: null,
+  byNamedWords: false,
+});
+
+/**
+ * A rewrite within the app's own sentence is accepted; one that fits only the words the program
+ * named (a sentence the app split at an abbreviation, #4637) is accepted too, but
+ * `updateCitationWaits` then holds it for the User, as those words may reach other sentences.
+ */
+function judgeUpdateCitation(
+  afterBlocks: Y.XmlFragment,
+  request: string,
+  rawGuard: UpdateCitationGuard,
+  cannotCite: boolean,
+): UpdateCitationJudgement {
   const guard = resolveGuard(rawGuard);
-  if (guard === null) return null;
-  if (guard === true) return checkLegacyWithoutTarget(afterBlocks, request);
+  if (guard === null) return refused(null);
+  if (guard === true) return refused(checkLegacyWithoutTarget(afterBlocks, request));
   const found = findBlockById(afterBlocks, guard.blockId);
-  if (!found) return "agents.propose.updateCitationTargetGone";
+  if (!found) return refused("agents.propose.updateCitationTargetGone");
   const { element: targetEl, parent, index } = found;
 
   const targetAttr = readProposalAttribute(targetEl.getAttribute(PROPOSAL_ATTRIBUTE));
@@ -182,37 +148,57 @@ export function checkUpdateCitation(
   const allowed = new Set<Y.XmlElement>([targetEl]);
 
   if (targetAttr?.request === request) {
-    if (targetAttr.kind !== "delete") return "agents.propose.updateCitationOutside";
+    if (targetAttr.kind !== "delete") return refused("agents.propose.updateCitationOutside");
     const next = parent.toArray()[index + 1];
-    if (!(next instanceof Y.XmlElement)) return "agents.propose.updateCitationEmpty";
+    if (!(next instanceof Y.XmlElement)) return refused("agents.propose.updateCitationEmpty");
     const nextAttr = readProposalAttribute(next.getAttribute(PROPOSAL_ATTRIBUTE));
     if (nextAttr?.request !== request || nextAttr.kind !== "insert") {
-      return "agents.propose.updateCitationEmpty";
+      return refused("agents.propose.updateCitationEmpty");
     }
-    if (next.nodeName !== targetEl.nodeName) return "agents.propose.updateCitationOutside";
+    if (next.nodeName !== targetEl.nodeName) return refused("agents.propose.updateCitationOutside");
     if (
       targetEl.nodeName === "heading" &&
       targetEl.getAttribute("level") !== next.getAttribute("level")
     ) {
-      return "agents.propose.updateCitationOutside";
+      return refused("agents.propose.updateCitationOutside");
     }
     afterEl = next;
     allowed.add(next);
   }
 
   if (hasOtherRequestProposal(afterBlocks, request, allowed)) {
-    return "agents.propose.updateCitationOutside";
+    return refused("agents.propose.updateCitationOutside");
   }
 
   const beforeState = readBlock(targetEl, request, "before");
   const afterState = readBlock(afterEl, request, "after");
   if (afterEl === targetEl && !beforeState.hasRequestProposal && !afterState.hasRequestProposal) {
-    return "agents.propose.updateCitationUnchanged";
+    return refused("agents.propose.updateCitationUnchanged");
   }
 
+  const own = sentenceAffixes(beforeState, guard);
+  const judge = (affixes: Affixes) =>
+    checkSpan(beforeState, afterState, guard, affixes, cannotCite);
+  const ownRefusal = own ? judge(own) : "agents.propose.updateCitationTargetGone";
+  if (own && ownRefusal === null) return { refusal: null, affixes: own, byNamedWords: false };
+  const named = namedWordsAffixes(beforeState, guard);
+  if (named) {
+    const namedRefusal = judge(named);
+    if (namedRefusal === null) return { refusal: null, affixes: named, byNamedWords: true };
+    if (ownRefusal === "agents.propose.updateCitationOutside") return refused(namedRefusal);
+  }
+  return refused(ownRefusal);
+}
+
+/** Checks the rewrite against the cited Block's prose kept around it, `affixes`. */
+function checkSpan(
+  beforeState: BlockRead,
+  afterState: BlockRead,
+  guard: UpdateCitationTarget,
+  affixes: Affixes,
+  cannotCite: boolean,
+): UpdateCitationRefusal | null {
   // (b) Exact prefix and suffix byte-equality on the cited Block against its current text.
-  const affixes = resolveCurrentAffixes(beforeState, guard);
-  if (!affixes) return "agents.propose.updateCitationTargetGone";
   const { before: actualBefore, after: actualAfter } = affixes;
   if (!hasAffixes(afterState.prose, actualBefore, actualAfter)) {
     const afterNorm = normalizeWords(afterState.prose);
@@ -288,12 +274,25 @@ export function checkUpdateCitation(
   return null;
 }
 
-export function acceptsUpdateCitation(
+/** Whether an accepted Update rewrote only within the program's named words, so it waits for the User. */
+export function updateCitationWaits(
   afterBlocks: Y.XmlFragment,
   request: string,
   rawGuard: UpdateCitationGuard,
+  cannotCite = false,
 ): boolean {
-  return checkUpdateCitation(afterBlocks, request, rawGuard) === null;
+  const judged = judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite);
+  return judged.refusal === null && judged.byNamedWords;
+}
+
+/** The cited Block's prose kept around an accepted Update, or null when there is none. */
+export function updateCitationAffixes(
+  afterBlocks: Y.XmlFragment,
+  request: string,
+  rawGuard: UpdateCitationGuard,
+  cannotCite = false,
+): Affixes | null {
+  return judgeUpdateCitation(afterBlocks, request, rawGuard, cannotCite).affixes;
 }
 
 /** Refuses any write outside the pressed Note while the conversation runs an Update-the-sentence turn. */

@@ -195,7 +195,7 @@ const CLIENT_DEFINITIONS = [
   {
     // One entry for both: https://learn.chatgpt.com/docs/extend/mcp says "The ChatGPT desktop app,
     // Codex CLI, and IDE extension share this configuration". A file, not `codex mcp add`, which
-    // can't give the two minutes `ask` needs (`tool_timeout_sec`, see codexTable).
+    // can't give IncarnaMind's Tools their two minutes (`tool_timeout_sec`, see codexTable).
     id: "codex",
     name: "ChatGPT",
     otherNames: ["ChatGPT", "Codex", "OpenAI"],

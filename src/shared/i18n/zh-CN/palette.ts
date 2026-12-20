@@ -1,9 +1,6 @@
 import type { messages as english } from "../en/palette";
 
 export const messages = {
-  "palette.ask": "就“{text}”提问",
-  "palette.ask.in": "在“{conversation}”里",
-  "palette.askRow": "提问“{text}”",
   "palette.empty": "名称和内容中都没有匹配项",
   "palette.empty.actions": "没有匹配的操作",
   "palette.group.actions": "操作",
@@ -13,7 +10,7 @@ export const messages = {
   "palette.group.conversations": "对话",
   "palette.group.documentText": "文档内容",
   "palette.group.documents": "文档",
-  "palette.group.foldersAndTags": "文件夹和标签",
+  "palette.group.folders": "文件夹",
   "palette.group.meetingText": "会议中说过的",
   "palette.group.minds": "笔记",
   "palette.group.noteTabs": "标签页",
@@ -30,11 +27,8 @@ export const messages = {
   "palette.kind.folder": "文件夹",
   "palette.kind.mind": "笔记",
   "palette.kind.noteTab": "标签页",
-  "palette.kind.tag": "标签",
   "palette.label": "搜索",
-  "palette.placeholder": "搜索笔记、对话、文档、文件夹、标签和操作…",
+  "palette.placeholder": "搜索笔记、对话、文档、文件夹和操作…",
   "palette.results": "搜索结果",
   "palette.searching": "正在搜索你写的内容和文档…",
-  "palette.tag.count": "{count} 个文档",
-  "palette.tag.count.one": "1 个文档",
 } satisfies Record<keyof typeof english, string>;

@@ -538,6 +538,22 @@ describe("the module", () => {
     expect(counted).toEqual([COUNTED, COUNTED]);
   });
 
+  test("a judge call made while an interrupted Answer stream winds down still counts its tokens", async () => {
+    const counted: TokenUsage[] = [];
+    async function* events() {
+      try {
+        yield "started";
+        yield "more";
+      } finally {
+        await (await ask("quick-check", { text: "Yes." })).judged;
+      }
+    }
+    for await (const event of countingJudges(events(), (usage) => counted.push(usage))) {
+      if (event === "started") break;
+    }
+    expect(counted).toEqual([COUNTED]);
+  });
+
   test("data can't open or close the question's tags, and its attributes stay on one line", () => {
     const prompt = judgePrompt(
       [

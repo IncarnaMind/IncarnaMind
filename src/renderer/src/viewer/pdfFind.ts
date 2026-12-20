@@ -1,3 +1,5 @@
+import { findNeedle, foldForFind, spansOf } from "./findText";
+
 export interface PageTextItem {
   str: string;
   hasEOL?: boolean;
@@ -23,11 +25,6 @@ export interface PdfFindRun extends PdfFindSpan {
   matchIndex: number;
 }
 
-function foldChar(char: string): string {
-  const folded = char.normalize("NFKC").toLocaleLowerCase();
-  return folded.length === 1 ? folded : char.toLocaleLowerCase();
-}
-
 /**
  * Finds every case- and width-insensitive occurrence of `query` on a PDF page's text runs,
  * including phrases split across adjacent runs or line breaks.
@@ -38,7 +35,7 @@ export function findInPageText(
   query: string,
   startIndex: number,
 ): PdfFindMatch[] {
-  const needle = query.trim().normalize("NFKC").toLocaleLowerCase();
+  const needle = findNeedle(query);
   if (needle === "") return [];
 
   const chars: string[] = [];
@@ -49,7 +46,7 @@ export function findInPageText(
     if (!entry) continue;
     const text = entry.str;
     for (let offset = 0; offset < text.length; offset++) {
-      chars.push(foldChar(text[offset] ?? ""));
+      chars.push(foldForFind(text[offset] ?? ""));
       origins.push({ item, offset });
     }
     if (entry.hasEOL && text.length > 0 && !/\s$/.test(text)) {
@@ -61,13 +58,8 @@ export function findInPageText(
     }
   }
 
-  const haystack = chars.join("");
   const matches: PdfFindMatch[] = [];
-  let from = 0;
-  while (from <= haystack.length - needle.length) {
-    const at = haystack.indexOf(needle, from);
-    if (at === -1) break;
-    const end = at + needle.length;
+  for (const { start: at, end } of spansOf(chars.join(""), needle)) {
     const runs: PdfFindSpan[] = [];
     for (let pos = at; pos < end; pos++) {
       const origin = origins[pos];
@@ -82,7 +74,6 @@ export function findInPageText(
     if (runs.length > 0) {
       matches.push({ page, index: startIndex + matches.length, runs });
     }
-    from = at + Math.max(1, needle.length);
   }
   return matches;
 }

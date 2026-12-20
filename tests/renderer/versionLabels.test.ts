@@ -7,7 +7,7 @@ import {
   versionChipLabel,
   versionDayHeading,
   versionMoment,
-  versionRowMeta,
+  versionRowMetaParts,
   versionTitle,
 } from "../../src/renderer/src/components/versions/versionLabels";
 import { formatDateTime } from "../../src/shared/dates";
@@ -161,7 +161,10 @@ describe("One version list labels (EN & zh-CN)", () => {
     expect(versionActorLabel(webRefetched, 2, "zh-CN", zh)).toBe("重新抓取");
 
     const pdfList = makeList({ storeKind: "document", numbered: false, readOnlyHistory: true });
-    expect(versionRowMeta(pdfCited, pdfList, "en", en, NOW)).toBe("Cited in 3 places");
+    expect(versionRowMetaParts(pdfCited, pdfList, "en", en, NOW)).toEqual({
+      actor: "Cited in 3 places",
+      time: "",
+    });
   });
 
   test("check badges map Checked, N to look at, and Not checked with semantic tones", () => {

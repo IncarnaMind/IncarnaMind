@@ -9,20 +9,18 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type * as Y from "yjs";
 import { create } from "zustand";
-import {
-  ANSWER_BLOCK,
-  type ChangeRefusalKind,
-  type ChatModelChoice,
-  type ChatReadiness,
-  type EditAction,
-  type EditPart,
-  type EditWithAiResult,
-  type ProviderError,
-  type RunEstimate,
-  type SelectionAction,
+import type {
+  ChangeRefusalKind,
+  ChatModelChoice,
+  ChatReadiness,
+  EditAction,
+  EditPart,
+  EditWithAiResult,
+  ProviderError,
+  RunEstimate,
+  SelectionAction,
 } from "../../core/api";
 import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
-import { useAnswers } from "./answers";
 import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
 import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
@@ -30,7 +28,6 @@ import { offerEditorUndo } from "./editor/editorUndo";
 import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
-  editTarget,
   outsideAgentOf,
   type PendingProposal,
   pendingIn,
@@ -49,7 +46,7 @@ import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
 import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
-import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
+import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 /** The languages Translate… offers: each in its own name, and as the model is told it. */
@@ -211,7 +208,6 @@ export const noteBusy = (mindId: string, menu?: MenuEdit) =>
  */
 export function needsAnAi(mindId: string, selection: EditSelection, from?: "menu"): void {
   const readiness = ownAiNotReady(useAppStore.getState().chatReadiness);
-  if (!readiness) return;
   set("problems", mindId, {
     kind: "not-ready",
     readiness,
@@ -317,8 +313,7 @@ export async function requestEdit(
   again?: () => Promise<unknown>,
 ): Promise<boolean> {
   const ownAi = OWN_AI_ACTIONS[action];
-  // By the User's setup, not by whether the panel shows: one read in it still edits through their AI.
-  if (ownAi && ownAiOnlyNow()) {
+  if (ownAi) {
     // An agent that runs in the background changes the Note in place, from its input (#3627).
     if (noteAskShownNow(mindId) && !range) {
       const { words, composed } = selectionEditRequest(ownAi, instruction, languageNow());
@@ -482,8 +477,7 @@ async function arrived(
  * Regenerate on a change out of date (#94): a change from Edit with AI is
  * asked for again, as it was, from its text as it is now, and the new
  * changes take its place (the text is marked, and the composer says so with
- * Stop, as for any request); one from an Answer's Regenerate writes that
- * Answer again, which comes back as changes over the User's version.
+ * Stop, as for any request).
  */
 export async function regenerateChange(
   editor: Editor,
@@ -493,13 +487,7 @@ export async function regenerateChange(
 ): Promise<void> {
   if (editor.isDestroyed || useEdits.getState().pending[mindId]) return;
   const made = proposalRequestOf(doc, proposal.request);
-  if (made?.source === "answer") {
-    const questionId = questionOfAnswer(editor, made.answerId);
-    if (questionId) await useAnswers.getState().regenerate(mindId, made.answerId, questionId);
-    else set("problems", mindId, { kind: "cant-regenerate" });
-    return;
-  }
-  // An Answer added from the assistant (#201) isn't asked for again here, nor are changes from before #94.
+  // A change that came of an Answer isn't asked for again here, nor are changes from before #94.
   if (made?.source !== "edit-with-ai" || !made.action) {
     set("problems", mindId, { kind: "cant-regenerate" });
     return;
@@ -533,20 +521,6 @@ export async function regenerateChange(
   });
 }
 
-/** The Question an Answer in the note answers, by the Answer's id. */
-function questionOfAnswer(editor: Editor, answerId: string): string | null {
-  let questionId: string | null = null;
-  editor.state.doc.descendants((node) => {
-    if (questionId !== null) return false;
-    if (node.type.name === ANSWER_BLOCK && node.attrs.id === answerId) {
-      questionId = typeof node.attrs.questionId === "string" ? node.attrs.questionId : null;
-      return false;
-    }
-    return node.isBlock;
-  });
-  return questionId;
-}
-
 /** Stops the request the AI is working on in a Mind; the text stays as it was. */
 export function stopEdit(mindId: string): void {
   const pending = useEdits.getState().pending[mindId];
@@ -574,28 +548,6 @@ export function stopEditing(editor: Editor, mindId: string): void {
   if (!useEdits.getState().editing[mindId]) return;
   set("editing", mindId, null);
   if (!useEdits.getState().pending[mindId]) setEditTarget(editor, null);
-}
-
-/** What the User said to change, from the composer, for the text it is editing. */
-export function editFromComposer(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  instruction: string,
-): boolean {
-  if (editor.isDestroyed || !editor.isEditable) return false;
-  if (useEdits.getState().pending[mindId]) {
-    noteBusy(mindId);
-    return false;
-  }
-  const target = editTarget(editor.state);
-  set("editing", mindId, null);
-  if (!target || instruction.trim() === "") {
-    setEditTarget(editor, null);
-    return false;
-  }
-  void requestEdit(editor, mindId, doc, "instruction", instruction.trim(), target);
-  return true;
 }
 
 /**

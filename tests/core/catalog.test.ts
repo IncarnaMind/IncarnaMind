@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { RECOMMENDED_OLLAMA_MODEL } from "../../src/core";
 import { type ChatProviderKind, chatProviderKinds } from "../../src/core/api";
-import { automaticTagging } from "../../src/core/library/tagging";
 import {
   calculates,
   checkCalculates,
@@ -54,7 +53,6 @@ import {
   requiresApiKey,
   serviceFor,
 } from "../../src/core/providers/kinds";
-import { OLLAMA_CLOUD } from "../../src/core/providers/ollamaCloud";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 
@@ -823,25 +821,11 @@ describe("The providers of #178", () => {
   });
 });
 
-describe("Tagging models", () => {
-  test("a provider tags with its quick-tasks model, except Mistral, whose tagging model is Mistral Small 4", () => {
-    const tagging = CATALOG_PROVIDERS.filter((each) => each.roles.tagging !== undefined);
-    expect(tagging.map((each) => [each.id, each.roles.tagging])).toEqual([
-      ["mistral", "mistral-small-2603"],
-    ]);
-    // Same input price as Ministral 8B, which is nearly all of what tagging costs.
-    expect(catalogModel("mistral", "mistral-small-2603")?.price?.input).toBe(
-      catalogModel("mistral", "ministral-8b-2512")?.price?.input,
-    );
-    expect(
-      catalogRoleModel({ kind: "anthropic", catalogId: "anthropic" }, "tagging"),
-    ).toBeUndefined();
+describe("Quick-tasks models", () => {
+  test("a provider's small calls go to its quick-tasks model", () => {
     expect(catalogRoleModel({ kind: "anthropic", catalogId: "anthropic" }, "quickTasks")).toBe(
       "claude-haiku-5-5",
     );
-  });
-
-  test("a preset tags with its own quick-tasks model", () => {
     expect(catalogRoleModel({ kind: "openai-compatible", catalogId: "groq" }, "quickTasks")).toBe(
       "openai/gpt-oss-20b",
     );
@@ -850,32 +834,9 @@ describe("Tagging models", () => {
     ).toBeUndefined();
   });
 
-  test("the ChatGPT plan tags with GPT-6 Luna", () => {
-    expect(catalogRoleModel({ kind: "chatgpt", catalogId: null }, "tagging")).toBe("gpt-6-luna");
+  test("the ChatGPT plan's small calls go to GPT-6 Luna, and it names no model for images", () => {
     expect(catalogRoleModel({ kind: "chatgpt", catalogId: null }, "quickTasks")).toBe("gpt-6-luna");
     expect(catalogRoleModel({ kind: "chatgpt", catalogId: null }, "images")).toBeUndefined();
-  });
-
-  test("Ollama's cloud models get no tagging default: Automatic passes them by", () => {
-    expect(catalogRoleModel({ kind: "ollama", catalogId: "ollama" }, "tagging")).toBeUndefined();
-    const cloud = {
-      choice: { providerId: "ollama", modelId: "gpt-oss:20b-cloud" },
-      kind: "ollama" as const,
-      catalogId: "ollama",
-      service: OLLAMA_CLOUD,
-      ollamaCloud: true,
-      readsImages: false,
-      name: "gpt-oss:20b-cloud",
-      price: undefined,
-    };
-    const picked = automaticTagging({
-      localOnly: false,
-      jev: { enabled: false, local: false },
-      chat: { model: cloud, tagging: cloud, reason: "answers-model" },
-      decision: null,
-      localChat: null,
-    });
-    expect(picked).toBeNull();
   });
 });
 

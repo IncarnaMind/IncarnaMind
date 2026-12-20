@@ -8,16 +8,12 @@ import {
   DocumentLineIcon,
   MindLineIcon,
   NoteLineIcon,
-  SparkLineIcon,
 } from "./icons";
 import { Marked } from "./Marked";
+import { keyCapClass } from "./ui";
 
 export function Key({ children }: { children: ReactNode }) {
-  return (
-    <kbd className="shrink-0 rounded-sm border border-rule px-1 font-sans text-small leading-4 text-ink-meta">
-      {children}
-    </kbd>
-  );
+  return <kbd className={keyCapClass}>{children}</kbd>;
 }
 
 function ItemIcon({ item }: { item: PaletteItem }) {
@@ -37,8 +33,6 @@ function ItemIcon({ item }: { item: PaletteItem }) {
       return <NoteLineIcon className={className} />;
     case "said":
       return <ConversationLineIcon className={className} />;
-    case "ask":
-      return <SparkLineIcon className={className} />;
     case "command": {
       const command = commands.get(item.id);
       const Icon = command && commandIcon(command);
@@ -102,7 +96,10 @@ export function PaletteOption({
             <Marked text={item.name} ranges={ranges} />
           </span>
           {item.meta && (
-            <span className="min-w-0 shrink truncate text-small text-ink-meta" title={item.meta}>
+            <span
+              className="ml-auto max-w-[40%] shrink-0 truncate text-small text-ink-meta"
+              title={item.meta}
+            >
               {item.meta}
             </span>
           )}
@@ -125,11 +122,12 @@ export function PaletteOption({
       {item.kind === "command" && item.checked && (
         <CheckLineIcon data-testid="palette-checked" className="shrink-0 text-ink-meta" />
       )}
-      {item.kind === "command" && item.shortcut && (
-        <span className="shrink-0 text-small text-ink-meta">{item.shortcut}</span>
-      )}
-      {active && item.kind !== "command" && (
-        <span className={`flex shrink-0 ${words ? "pt-0.5" : ""}`}>
+      {item.kind === "command" && item.shortcut && <Key>{item.shortcut}</Key>}
+      {item.kind !== "command" && (
+        <span
+          aria-hidden="true"
+          className={`flex shrink-0 ${twoLines ? "pt-0.5" : ""} ${active ? "" : "invisible"}`}
+        >
           <Key>↵</Key>
         </span>
       )}

@@ -24,7 +24,6 @@ import {
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import { liveVersions, tableShownIn } from "../../shared/analysisTables";
-import { allOrigins } from "../../shared/blockOrigins";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
@@ -36,7 +35,7 @@ import { checkUnreadOf } from "../../shared/unreadFiles";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
-import { BLOCK_ID_ATTRIBUTE, noteExtensions } from "./editor/noteSchema";
+import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { keptInsideName } from "./walls";
 
@@ -441,7 +440,6 @@ interface ParsedNote {
   unchecked: ReadonlySet<string>;
   uncheckedBlocks: ReadonlySet<string>;
   omitted: ReturnType<typeof opinionSentenceRanges>;
-  filedAnswers: ReadonlySet<string>;
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
   verification: Verification | null;
@@ -455,15 +453,6 @@ function parseNote(
   footing: readonly FigureFootingNow[],
   judged: NoteSnapshot["judged"],
 ): ParsedNote {
-  const origins = allOrigins(doc);
-  const filedAnswers = new Set<string>();
-  root.forEach((block) => {
-    const id = block.attrs[BLOCK_ID_ATTRIBUTE];
-    const reference = typeof id === "string" ? origins.get(id)?.from : undefined;
-    if (reference?.artifactKind === "conversation" && reference.anchor.kind === "message") {
-      filedAnswers.add(reference.anchor.messageId);
-    }
-  });
   const checked = mindCheckOf(doc);
   return {
     doc,
@@ -473,7 +462,6 @@ function parseNote(
     unchecked: new Set(checked?.unchecked ?? []),
     uncheckedBlocks: new Set(checked?.uncheckedBlocks ?? []),
     omitted: opinionSentenceRanges(root, doc),
-    filedAnswers,
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
     verification: verificationOf(doc),
@@ -517,7 +505,7 @@ function readingFromClaims(
   return {
     health,
     state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-    filedAnswers: parsed.filedAnswers,
+    ...(parsed.verification && { checkComments: parsed.verification.comments }),
   };
 }
 
@@ -578,7 +566,7 @@ export function readNoteState({
   folderId: string | null;
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
-}): { health: NoteHealth; state: NoteState | null; filedAnswers: ReadonlySet<string> } {
+}): { health: NoteHealth; state: NoteState | null; checkComments?: boolean } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
   return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {

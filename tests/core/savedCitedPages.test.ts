@@ -1,0 +1,279 @@
+/**
+ * Cited pages saved when a live call Answer cites a Document (#133): row areas on sheets,
+ * rejecting files changed before or during drawing, waiting when a file is moved away, collecting
+ * unreferenced pages at start-up while keeping cited/checkpointed ones, and sweeping half-written
+ * files.
+ */
+import { readdirSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { MockLanguageModelV4 } from "ai/test";
+import { describe, expect, test, vi } from "vitest";
+import {
+  type CapturePage,
+  CITED_PAGES_FOLDER,
+  type Core,
+  type LogFields,
+  type MarkedCitation,
+  type PageCaptureRequest,
+} from "../../src/core";
+import { answerEnded, citingModel } from "../helpers/citations";
+import { PNG, savedPage } from "../helpers/citedPages";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { addAndProcess, sha256, writeSourceFile } from "../helpers/documents";
+import { transcribingCore } from "../helpers/transcription";
+
+const SPRING = "Spring tides happen at new moon and at full moon.";
+const CSV = "Item,Amount\nRevenue,1200\nCost,800\n";
+
+function fakeViewer() {
+  const asked: PageCaptureRequest[] = [];
+  const steps: string[] = [];
+  let held: { promise: Promise<void>; release: () => void } | null = null;
+  let failing = 0;
+  const capturePage: CapturePage = async (request, signal) => {
+    asked.push(request);
+    steps.push("drawing");
+    if (failing > 0) {
+      failing--;
+      steps.push("failed");
+      throw new Error("UnknownVizError");
+    }
+    if (held) {
+      const { promise } = held;
+      await new Promise<void>((resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          steps.push("gave way");
+          reject(signal.reason);
+        });
+        void promise.then(resolve);
+      });
+    }
+    steps.push("drawn");
+    return {
+      data: PNG,
+      type: "image/png",
+      width: 1,
+      height: 1,
+      text: [{ text: request.document.name, box: { x: 0, y: 0, width: 1, height: 1 } }],
+    };
+  };
+  return {
+    asked,
+    steps,
+    capturePage,
+    hold() {
+      let release = () => {};
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      held = { promise, release };
+    },
+    release() {
+      held?.release();
+      held = null;
+    },
+    fail(count: number) {
+      failing = count;
+    },
+  };
+}
+
+function keptLog() {
+  const lines: { event: string; fields?: LogFields }[] = [];
+  const keep = (event: string, fields?: LogFields) => {
+    lines.push({ event, fields });
+  };
+  return {
+    lines,
+    log: { info: keep, warn: keep, error: keep },
+    of: (prefix: string) => lines.filter((line) => line.event.startsWith(prefix)),
+  };
+}
+
+const liveRows = (dataDir: string) =>
+  queryDatabase<{ id: string; image_type: string | null; content_hash: string; tries: number }>(
+    dataDir,
+    "SELECT id, image_type, content_hash, tries FROM cited_pages WHERE deleted_at IS NULL ORDER BY created_at",
+  );
+
+const pictures = (dataDir: string) => {
+  try {
+    return readdirSync(join(dataDir, CITED_PAGES_FOLDER)).sort();
+  } catch {
+    return [];
+  }
+};
+
+async function askInCall(
+  core: Core,
+  meetingId: string,
+  text: string,
+): Promise<{
+  conversationId: string;
+  citations: MarkedCitation[];
+}> {
+  const result = await core.askMeetingQuestion({ meetingId, text });
+  if (!result.asked) throw new Error("Not asked.");
+  expect((await answerEnded(core, result.answerId)).event).toBe("finished");
+  await core.stopMeeting(meetingId);
+  const { messages } = await core.getConversation(result.conversation.id);
+  const answer = messages.find((m) => m.id === result.answerId);
+  if (answer?.kind !== "answer") throw new Error("No Answer.");
+  return { conversationId: result.conversation.id, citations: answer.citations };
+}
+
+async function setUp(
+  model: MockLanguageModelV4,
+  files: readonly { name: string; contents: string }[],
+  adapters: { capturePage?: CapturePage; log?: ReturnType<typeof keptLog>["log"] } = {},
+) {
+  const dataDir = await createTempDataFolder();
+  const sources = await createTempDataFolder();
+  const { core } = await transcribingCore(dataDir, { model, adapters });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  const paths = await Promise.all(
+    files.map((file) => writeSourceFile(sources, file.name, file.contents)),
+  );
+  const documents = await addAndProcess(core, paths);
+  const meeting = await core.createMeeting();
+  await core.startMeeting({ meetingId: meeting.id });
+  return { core, dataDir, documents, meeting };
+}
+
+describe("Saved cited pages", { timeout: 60_000 }, () => {
+  test("row areas parse and draw, collector drops unreferenced pages on restart while keeping cited ones, and sweep removes orphan files", async () => {
+    const viewer = fakeViewer();
+    const model = citingModel({
+      query: "Revenue 1200",
+      records: (passages) => [
+        {
+          marker: 1,
+          passage: passages[0]?.id ?? "none",
+          quote: "Revenue\t1200",
+        },
+      ],
+      answer: "Revenue was 1200 [^1].",
+    });
+    const { core, dataDir, meeting } = await setUp(
+      model,
+      [{ name: "Numbers.csv", contents: CSV }],
+      { capturePage: viewer.capturePage },
+    );
+
+    const { conversationId, citations } = await askInCall(core, meeting.id, "What was revenue?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    expect(cited.check).toBe("found");
+    const saved = await savedPage(core, cited);
+    expect(saved.type).toBe("image/png");
+    expect(viewer.asked[0]?.area).toEqual({ kind: "rows", sheet: null, from: 2, to: 2 });
+
+    const folder = join(dataDir, CITED_PAGES_FOLDER);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "orphan.png.7f3a.writing"), "half a picture");
+    core.close();
+
+    // Still referenced by the conversation: kept by collector, while orphan is swept.
+    const kept = startCore(dataDir, { capturePage: viewer.capturePage });
+    expect(await kept.citedPageImage(cited)).toEqual(saved);
+    expect(pictures(dataDir)).toEqual([`${liveRows(dataDir)[0]?.id}.png`]);
+
+    // Remove the conversation permanently: collector soft-deletes the unreferenced page on restart.
+    await kept.deleteConversation(conversationId);
+    await kept.deletePermanently([{ kind: "conversation", id: conversationId }]);
+    kept.close();
+
+    const cleaned = startCore(dataDir, { capturePage: viewer.capturePage });
+    expect(liveRows(dataDir)).toEqual([]);
+    expect(await cleaned.citedPageImage(cited)).toBeNull();
+    expect(pictures(dataDir)).toEqual([]);
+    cleaned.close();
+  });
+
+  test("a file changed while drawn or before drawing is rejected without counting as a failure", async () => {
+    const viewer = fakeViewer();
+    const logged = keptLog();
+    const v1 = `# Tides\n\n${SPRING}\n`;
+    const v2 = `# Tides\n\n${SPRING} Neap tides fall between them.\n`;
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    const { core, dataDir, documents, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: v1 }],
+      { capturePage: viewer.capturePage, log: logged.log },
+    );
+    const [document] = documents;
+    if (!document?.path) throw new Error("Missing document.");
+
+    // Changed while held in capturePage: rejected with "while its page was drawn".
+    viewer.hold();
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() => expect(viewer.steps).toEqual(["drawing"]));
+    await writeFile(document.path, v2);
+    viewer.release();
+    await vi.waitFor(() => expect(logged.of("citedPage.notSaved")).toHaveLength(1));
+    expect(logged.of("citedPage.notSaved")[0]?.fields).toMatchObject({
+      documentId: document.id,
+      reason: "The Document changed while its page was drawn.",
+      tries: 0,
+      lasting: false,
+    });
+    expect(liveRows(dataDir)).toMatchObject([
+      { image_type: null, content_hash: sha256(v1), tries: 0 },
+    ]);
+
+    // Asked again while file on disk still holds v2: rejected with "since it was cited".
+    expect(await core.citedPageImage(cited)).toBeNull();
+    await vi.waitFor(() => expect(logged.of("citedPage.notSaved")).toHaveLength(2));
+    expect(logged.of("citedPage.notSaved")[1]?.fields).toMatchObject({
+      documentId: document.id,
+      reason: "The Document changed since it was cited.",
+      tries: 0,
+      lasting: false,
+    });
+    core.close();
+  });
+
+  test("a file moved away before drawing waits without counting a failure", async () => {
+    const viewer = fakeViewer();
+    const logged = keptLog();
+    const model = citingModel({
+      query: "spring tides",
+      records: (passages) => [
+        { marker: 1, passage: passages[0]?.id ?? "none", location: "§ Tides", quote: SPRING },
+      ],
+      answer: "Spring tides happen at new and full moon [^1].",
+    });
+    viewer.fail(1);
+    const { core, dataDir, documents, meeting } = await setUp(
+      model,
+      [{ name: "Notes.md", contents: `# Tides\n\n${SPRING}\n` }],
+      { capturePage: viewer.capturePage, log: logged.log },
+    );
+    const [document] = documents;
+    if (!document?.path) throw new Error("Missing document.");
+    const { citations } = await askInCall(core, meeting.id, "When are spring tides?");
+    const [cited] = citations;
+    if (!cited) throw new Error("Nothing was cited.");
+    await vi.waitFor(() => expect(liveRows(dataDir)).toMatchObject([{ tries: 1 }]));
+
+    const moved = `${document.path}.moved`;
+    await rename(document.path, moved);
+    expect(await core.citedPageImage(cited)).toBeNull();
+    await vi.waitFor(() => expect(logged.of("citedPage.notSaved")).toHaveLength(2));
+    expect(logged.of("citedPage.notSaved").at(-1)?.fields).toMatchObject({
+      reason: "The Document's file isn't there.",
+      tries: 1,
+      lasting: false,
+    });
+    core.close();
+  });
+});

@@ -19,7 +19,6 @@ import {
   compareReports,
   copyRows,
   REPORT_QUESTIONS as QUESTIONS,
-  rescalingModel,
 } from "../helpers/comparisons";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess } from "../helpers/documents";
@@ -139,7 +138,7 @@ describe("A comparison table exported to Excel", () => {
 
   // protects=a cell whose amount changed scale exports as what its Document gives, with no Citation on the Sources sheet, so the sheets agree (#1798); fails_when=the wrong amount, or a Source for it, reaches the workbook; no_claim=none beyond protects.
   test("writes a cell whose amount changed scale as what its Document gives, with no Source for it", async () => {
-    const { core, mind, tableId } = await compareCedar(rescalingModel(() => false));
+    const { core, mind, tableId } = await compareCedar();
     const saved = await core.saveComparisonExport({ mindId: mind.id, tableId });
     if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
     const [table, sources] = (await shownWorkbook(saved.file.path)).sheets;

@@ -35,7 +35,7 @@ export const messages = {
   "evidence.ownFile": "这个文件由 IncarnaMind 导出，核对时不计为依据",
   "evidence.settings.body": "导出的文件不计为依据。",
   "evidence.settings.body.details":
-    "核对你写的内容或对比文档时，IncarnaMind 保存的导出文件和原文包不计为依据。单个文件夹或文档仍可将它们计入。正在核对的文档的副本始终不计入。转写稿和保存的网页照常计为依据。",
+    "核对你写的内容时，IncarnaMind 保存的导出文件和原文包不计为依据。单个文件夹或文档仍可将它们计入。正在核对的文档的副本始终不计入。转写稿和保存的网页照常计为依据。",
   "evidence.settings.switch": "不把 IncarnaMind 导出的文件计为依据",
   "evidence.settings.title": "核对",
 } satisfies Record<keyof typeof english, string>;

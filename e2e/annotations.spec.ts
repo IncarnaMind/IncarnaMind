@@ -23,6 +23,7 @@ import {
   useLocalChatModel,
   wordsBox,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /**
  * Highlights and comments on a Document (#327): made from the viewer's selection
@@ -102,7 +103,7 @@ async function openMarkdown(
 ) {
   const path = join(sources, name);
   await writeFile(path, text);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   if (language !== "en") await setLanguage(window, language);
@@ -373,7 +374,7 @@ test("a PDF highlight selected across a page break is drawn on both pages", asyn
       { lines: ["of the year, as Table 3 shows."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -436,11 +437,11 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
-  await useLocalChatModel(window);
+  // An AI of the User's, so the toolbar keeps the area pick: with none it offers no Ask (#3764).
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [path]);
   await expectReadyDocuments(window, 1);
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
@@ -527,7 +528,7 @@ test("on a turned page and a page Fit width drew smaller, a highlight lands on i
       },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -632,7 +633,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
       },
     ]);
   await writeFile(path, pdf("Grocers studied across the eleven chains."));
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -700,7 +701,7 @@ test("a PDF's own highlights and notes are shown, marked From the file, and a ne
 test("a plain-text Document draws its highlight and its comment mark", async () => {
   const path = join(sources, "Notes.txt");
   await writeFile(path, "First line of the note.\nSecond line of it.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -724,7 +725,7 @@ test("a plain-text Document draws its highlight and its comment mark", async () 
 test("a PDF zoom closes a selection's menu with its words", async () => {
   const path = join(sources, "Zoom.pdf");
   await writeFile(path, buildPdf([{ lines: ["The recovery peaks in the second quarter."] }]));
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -941,13 +942,24 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await expect(right.getByTestId("annotations-panel")).toBeVisible();
     await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
-    await pointAndClick(window, window.getByTestId("annotations-close"));
+    // Move to the other viewer before the next frame, while the old list is returning focus.
+    const menu = left.getByTestId("document-file-menu").first();
+    await right.getByTestId("annotations-close").evaluate(
+      (close: HTMLButtonElement, target) => {
+        close.click();
+        target.focus();
+        return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      },
+      await menu.elementHandle(),
+    );
     await expect(window.getByTestId("annotations-panel")).toHaveCount(0);
+    await expect(menu).toBeFocused();
     await openPanel(window, left);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("annotations-close"));
+    await expect(menu).toBeFocused();
 
     // A narrow copy never disables or closes the wide viewer's list.
     await viewerWidth(window, 405);

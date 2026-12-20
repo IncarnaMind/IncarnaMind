@@ -76,8 +76,6 @@ const RETIRED_NOTE: readonly RetiredNote[] = [
  * note word and Chinese says 笔记, wherever in the string they sit.
  */
 const NOTE_FOR_MIND: readonly MessageKey[] = [
-  "answer.add",
-  "command.answer.addToNote",
   "command.viewer.selection.addToNote",
   "comparison.back",
   "consent.data.live-transcript",
@@ -117,7 +115,6 @@ const CHINESE_ONLY: readonly MessageKey[] = [
   // The line the User sends their own AI names the Note by its title in English (#3419).
   "agents.ask.line.fix",
   "agents.ask.line.fixAll",
-  "history.reason.enhance",
   // The English says meeting, the Chinese names the meeting's Note and Transcript (#2528).
   "meetings.leftApart.one",
   "meetings.leftApart.other",
@@ -357,7 +354,6 @@ describe("the rules the finished wording keeps", () => {
     expect(zhCN["home.minds"]).toBe("{count} 篇笔记");
     expect(zhCN["home.minds.one"]).toBe("1 篇笔记");
     expect(zhCN["mind.count"]).toBe("笔记（{count}）");
-    expect(zhCN["mindChanges.minds"]).toBe("修改过的笔记（{count}）");
   });
 
   test("inside a sentence the word is note, never Note", () => {

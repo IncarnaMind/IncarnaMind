@@ -79,22 +79,6 @@ export function askOf(checked: CheckedCommand, context: CommandContext): Command
       changed: context.changed,
     };
   }
-  // Organize proposes, which moves nothing: it asks only before a cloud service first reads the
-  // Documents for it, its card's cloud line (#1569, #2252).
-  if (checked.confirm === "organize") {
-    if (!checked.cloud) return null;
-    return {
-      kind: "change",
-      command,
-      reason: "organize",
-      count: checked.items.length,
-      items: items(),
-      into: checked.into,
-      changed: context.changed,
-      ...(checked.cloud && { service: checked.cloud.name }),
-      ...(checked.cloudDeclined && { declined: true }),
-    };
-  }
   const reason = checked.deletes
     ? "delete"
     : checked.changes && context.changed + checked.items.length > COMMAND_AT_ONCE

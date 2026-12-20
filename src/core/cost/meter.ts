@@ -1,7 +1,7 @@
 /**
  * The one counter every cloud chat model request goes through (#83): Answers
- * and their Runs, the calls that don't write the Answer, tagging,
- * classification, suggestions and Edit with AI. `Chat.prepareModel` wraps
+ * and their Runs, the calls that don't write the Answer, suggestions and
+ * Edit with AI. `Chat.prepareModel` wraps
  * each model it hands out, so nothing above it needs to know.
  *
  * - A request billed per token (catalog/billing) with a known price is first
@@ -810,17 +810,17 @@ export function createMeter(options: {
     },
 
     /**
-     * What a Task's settled model requests billed per token have cost, in the
+     * What a Run's settled model requests billed per token have cost, in the
      * currency of most of it (the other at the fixed rate); null when none was priced.
      */
-    taskCost(taskId: string): Money | null {
+    runCost(runId: string): Money | null {
       const rows = db.all<{ currency: Currency; amount: number }>(
         `SELECT currency, sum(cost) AS amount
          FROM model_requests
          WHERE run_id = ? AND deleted_at IS NULL AND billing = 'per-token'
            AND currency IS NOT NULL AND status <> 'reserved'
          GROUP BY currency ORDER BY amount DESC`,
-        [taskId],
+        [runId],
       );
       const [main] = rows;
       if (!main) return null;

@@ -506,5 +506,3 @@ export async function courtDecisions(
     }),
   };
 }
-
-export type CourtDecisions = Awaited<ReturnType<typeof courtDecisions>>;

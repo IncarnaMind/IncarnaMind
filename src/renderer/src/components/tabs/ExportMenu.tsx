@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect } from "react";
-import type { DocumentKind, ExportFormat } from "../../../../core/api";
+import type { ExportFormat } from "../../../../core/api";
 import type { CommandId } from "../../../../shared/commands";
 import { useAskedAgent } from "../../askedAgent";
 import { useChecks } from "../../checks";
@@ -14,10 +14,10 @@ import { useLanguage, useT } from "../../i18n";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { exportStateLine } from "../../noteState";
 import { useAppStore } from "../../store";
+import { FormatIcon } from "../ExportSheet";
 import {
   ChevronRightLineIcon,
   ClaimMarkIcon,
-  DocumentLineIcon,
   ExportLineIcon,
   LinkLineIcon,
   MoreLineIcon,
@@ -36,30 +36,19 @@ function exportChoices(last: ExportFormat): { shown: ExportFormat[]; more: Expor
   return { shown, more: EXPORT_OPTIONS_FORMATS.filter((format) => !shown.includes(format)) };
 }
 
-const ICON_KIND: Readonly<Record<ExportFormat, DocumentKind>> = {
-  docx: "docx",
-  pdf: "pdf",
-  "source-pack": "pdf",
-  html: "web",
-  "share-page": "web",
-  markdown: "markdown",
-};
-
-function FormatIcon({ format }: { format: ExportFormat }) {
-  return <DocumentLineIcon kind={ICON_KIND[format]} className="shrink-0" />;
-}
-
 function Item({
   testId,
   icon,
   label,
   hint,
+  detail,
   onClick,
 }: {
   testId: string;
   icon: ReactNode;
   label: string;
   hint?: string;
+  detail?: string | null;
   onClick(): void;
 }) {
   return (
@@ -72,7 +61,10 @@ function Item({
       className={`${tallMenuItemClass} pl-2`}
     >
       {icon}
-      <span className="flex-1 whitespace-nowrap">{label}</span>
+      <span className="flex-1 whitespace-nowrap">
+        {label}
+        {detail && <span className="block text-small leading-4 text-ink-secondary">{detail}</span>}
+      </span>
       {hint && (
         <span className="max-w-56 min-w-0 pl-4 text-right text-small break-keep text-ink-meta">
           {hint}
@@ -99,9 +91,22 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
   // Where the note stands (D266), read only while its menu is open.
   const mind = useAppStore((state) => state.minds.find((each) => each.id === mindId) ?? null);
   const states = useMindNoteStates(menu.open && mind ? [mind] : []);
-  const noteState = mind ? (states.get(mind.id)?.state ?? null) : null;
+  const reading = states.get(mindId);
+  const noteState = reading?.state ?? null;
+  const comments = useAppStore(
+    (state) => state.settings?.user.exportOptions.docx?.commentFailedChecks ?? true,
+  );
+  const health = reading?.health;
+  const issues =
+    health && (health.contradicted.length || health.unsupported.length || health.recheck.length);
+  const detailFor = (format: ExportFormat) => {
+    if (!issues || format === "source-pack") return null;
+    return format === "docx" && (reading?.checkComments ?? comments)
+      ? t("export.checkComments.included")
+      : t("export.checkComments.unmarked");
+  };
   // The count the badge's card shows, so a note edited since its check says how many are still to check.
-  const toCheck = mind ? (states.get(mind.id)?.health.toCheck.length ?? 0) : 0;
+  const toCheck = health?.toCheck.length ?? 0;
   const askedCheck = useAskedAgent({ kind: "check", mindId });
   const running =
     useChecks((state) => state.running[mindId] !== undefined) ||
@@ -163,6 +168,7 @@ export function ExportMenu({ mindId, groupId }: { mindId: string; groupId?: stri
       testId={`export-as-${format}`}
       icon={<FormatIcon format={format} />}
       label={t(FORMAT_LABELS[format])}
+      detail={detailFor(format)}
       {...(hint && { hint })}
       onClick={() => exportAs(format)}
     />
