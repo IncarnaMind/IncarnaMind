@@ -575,6 +575,7 @@ function readCell(
   let sharedIndex: number | undefined;
   let date: true | undefined;
   if (type === "s") {
+    if (!v || raw.trim() === "") return null;
     sharedIndex = Number(raw);
     value = shared[sharedIndex] ?? "";
   } else if (type === "inlineStr") value = stringItem(child(c, "is") ?? c);

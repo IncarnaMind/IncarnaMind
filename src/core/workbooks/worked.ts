@@ -32,14 +32,14 @@ export function workedText(value: Scalar, format: string | undefined, date1904: 
  */
 export async function putWorkedValues(
   units: UnitText[],
-  workbook: Pick<Workbook, "hiddenSheets" | "stringsCut">,
+  workbook: Pick<Workbook, "hiddenSheets" | "stringsCut"> & Partial<Reading>,
   readAll: () => Promise<Reading>,
   ms = WORKED_MS,
 ): Promise<void> {
   if (!units.some((unit) => unsavedRefs(unit).length > 0)) return;
   const worked = workbook.stringsCut
     ? null
-    : await workOut(units, workbook.hiddenSheets, readAll, ms).catch((error: unknown) => {
+    : await workOut(units, workbook, readAll, ms).catch((error: unknown) => {
         // The workbook's text is read already: a value that can't be worked out shows as none.
         console.warn("workbook: formula values couldn't be worked out", {
           name: error instanceof Error ? error.name : typeof error,
@@ -93,12 +93,12 @@ interface Worked {
   from: string[];
 }
 
-/** Calculation-only Units for hidden sheets that have no stored cells for `gridUnits` to emit. */
-function bareHiddenUnits(all: Reading, hidden: readonly string[]): UnitText[] {
-  const unread = new Set([...(all.sheetsNotRead ?? []), ...(all.damagedSheets ?? [])]);
+/** Calculation-only Units for sheets that have no stored cells for `gridUnits` to emit. */
+function bareSheetUnits(reading: Partial<Reading>, only?: readonly string[]): UnitText[] {
+  const unread = new Set([...(reading.sheetsNotRead ?? []), ...(reading.damagedSheets ?? [])]);
   const units: UnitText[] = [];
-  for (const sheet of all.sheets) {
-    if (!hidden.includes(sheet.name) || sheet.cells.length > 0) continue;
+  for (const sheet of reading.sheets ?? []) {
+    if ((only && !only.includes(sheet.name)) || sheet.cells.length > 0) continue;
     const hasFormulas = (sheet.formulas?.size ?? 0) > 0;
     if (!hasFormulas && unread.has(sheet.name)) continue;
     units.push({
@@ -123,21 +123,25 @@ function bareHiddenUnits(all: Reading, hidden: readonly string[]): UnitText[] {
 
 async function workOut(
   units: UnitText[],
-  hidden: readonly string[],
+  workbook: Pick<Workbook, "hiddenSheets"> & Partial<Reading>,
   readAll: () => Promise<Reading>,
   ms: number,
 ): Promise<Worked[]> {
+  const hidden = workbook.hiddenSheets;
   const all = hidden.length === 0 ? null : await readAll();
-  const hiddenUnits = all
-    ? [
-        ...gridUnits(
-          all.sheets.filter((sheet) => hidden.includes(sheet.name)),
-          true,
-        ),
-        ...bareHiddenUnits(all, hidden),
-      ]
-    : [];
-  const model = workbookModel("", "", [...units, ...hiddenUnits]);
+  const extraUnits = [
+    ...bareSheetUnits(workbook),
+    ...(all
+      ? [
+          ...gridUnits(
+            all.sheets.filter((sheet) => hidden.includes(sheet.name)),
+            true,
+          ),
+          ...bareSheetUnits(all, hidden),
+        ]
+      : []),
+  ];
+  const model = workbookModel("", "", [...units, ...extraUnits]);
   if (!model) return [];
   const hiddenNames = new Set(hidden.map((name) => name.toUpperCase()));
   // A hidden sheet cut short or damaged in the second reading ends a formula reading past it.

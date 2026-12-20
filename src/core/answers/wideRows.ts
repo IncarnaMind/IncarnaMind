@@ -136,8 +136,10 @@ export function sheetRowsGivenOut(
   start: number,
   focus?: number,
 ): string {
+  const firstShown = shown.replace(PREFIX, "")[0] ?? "";
+  const trimmed = firstShown !== "" && !/\s/.test(firstShown);
   const worked = workedValuesIn(shown, text, units, start);
-  const given = labelledAndMarked(worked.shown, text, units, start, focus);
+  const given = labelledAndMarked(worked.shown, text, units, start, focus, trimmed);
   return worked.lead ? `${worked.lead}\n${given}` : given;
 }
 
@@ -146,15 +148,15 @@ function labelledAndMarked(
   text: string,
   units: readonly UnitText[],
   start: number,
-  focus?: number,
+  focus: number | undefined,
+  trimmed: boolean,
 ): string {
   const wide = wideLines(units);
   const laid = wide.size > 0 ? laidOut(units) : "";
   const place = wide.size > 0 ? laid.indexOf(text) : -1;
   if (place < 0) return withSheetRowMarks(shown, text, units, start);
   let at = start;
-  const firstShown = shown.replace(PREFIX, "")[0] ?? "";
-  if (firstShown !== "" && !/\s/.test(firstShown)) {
+  if (trimmed) {
     while (at < text.length && /\s/.test(text[at] ?? "")) at++;
   }
   const firstLine = laid.slice(0, place + at).split("\n").length - 1;

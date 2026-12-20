@@ -25,8 +25,9 @@ export interface SheetWorked {
  */
 export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
   const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
-  const { id, kind, status } = document;
+  const { id, kind, status, readHiddenSheets } = document;
   const contentHash = useVersionContentHash() ?? document.contentHash;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-read worked values when hidden-sheet reading toggles
   useEffect(() => {
     setWorked(kind === "xlsx" ? null : NONE);
     if (kind !== "xlsx" || status === "queued" || status === "extracting") return;
@@ -43,7 +44,7 @@ export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWo
     return () => {
       current = false;
     };
-  }, [id, kind, contentHash, status]);
+  }, [id, kind, contentHash, status, readHiddenSheets]);
   return worked;
 }
 

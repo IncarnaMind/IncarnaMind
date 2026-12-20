@@ -231,3 +231,149 @@ test("decoded and unlabelled quotes with worked-out values are found as stored",
   };
   expect(quoteAsIn([wideUnit], "[Item] Total [Amount] 20", { lostLigatures: false })).toBe("Total");
 });
+
+test("stripping worked-out values never cites an earlier row with the same label", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "PL",
+        xml: sheetData(
+          row(1, text("A1", "Item"), text("B1", "Amount")),
+          row(2, text("A2", "Sales"), number("B2", 100)),
+          row(3, text("A3", "Total"), formula("B3", "B2")),
+          row(4, text("A4", "Other"), number("B4", 500)),
+          row(5, text("A5", "Total"), formula("B5", "B4")),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const pages = units.map((unit) => ({ ...unit, page: unit.page ?? 1 }));
+  expect(quoteAsIn(pages, "Total\t500", { lostLigatures: false })).toBe("Total\t500");
+  expect(quoteAsIn(pages, "Other\t500\nTotal\t500", { lostLigatures: false })).toBe(
+    "Other\t500\nTotal",
+  );
+  expect(quoteAsIn(pages, "Total\t100", { lostLigatures: false })).toBe("Total");
+});
+
+test("ellipsis quotes with worked-out values keep the ellipsis and reject worked-only parts", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Summary",
+        xml: sheetData(
+          row(1, text("A1", "Line"), text("B1", "Q1"), text("C1", "Q2")),
+          row(2, text("A2", "North Harbour"), number("B2", 100), formula("C2", "B2*2")),
+          row(3, text("A3", "Confidential Adjustment"), number("B3", -50)),
+          row(4, text("A4", "South Harbour"), number("B4", 500), formula("C4", "B4*2")),
+          row(5, formula("B5", "50000"), formula("C5", "60000")),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const pages = units.map((unit) => ({ ...unit, page: unit.page ?? 1 }));
+  const kept = quoteAsIn(pages, "North Harbour\t100\t200 … South Harbour\t500\t1000", {
+    lostLigatures: false,
+  });
+  expect(kept).toBe("North Harbour\t100 … South Harbour\t500");
+  expect(kept).not.toContain("Confidential Adjustment");
+
+  const halfWorked = "North Harbour\t100\t200 … 50000\t60000";
+  expect(quoteAsIn(pages, halfWorked, { lostLigatures: false })).toBe(halfWorked);
+  const joined = joinUnits(pages);
+  const resolved = runSteps(
+    findQuoteOnceInWindows(
+      joined.text,
+      halfWorked,
+      { lostLigatures: false, numbers: numbersIn(pages) },
+      [],
+      pages,
+    ),
+  );
+  expect(resolved).toBeNull();
+});
+
+test("brackets split across cells do not shift worked-out columns", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Draft",
+        xml: sheetData(
+          row(1, text("A1", "Tag"), text("B1", "Val"), text("C1", "Label"), text("D1", "Net")),
+          row(
+            2,
+            text("A2", "[Draft"),
+            formula("B2", "100"),
+            text("C2", "v2] Revenue"),
+            formula("D2", "200"),
+          ),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const sheet = ofSheet(units, "Draft");
+  const passage = laidOut(sheet);
+  const given = sheetRowsGivenOut(passage, passage, sheet, 0);
+  expect(given).toContain("[Draft\t100\tv2] Revenue\t200");
+});
+
+test("wide-row continuation starting on a blank worked-out cell keeps its column labels", () => {
+  const wideUnit: UnitText = {
+    page: 1,
+    kind: "rows",
+    text: "Item\tJan\tFeb\tMar\nRow2\t\t200\t300",
+    label: {
+      sheet: "Wide",
+      from: 2,
+      to: 2,
+      rows: [1, 2],
+      column: 0,
+      header: true,
+      worked: { B2: "100" },
+    },
+  };
+  const passage = laidOut([wideUnit]);
+  const start = passage.indexOf("\t\t200") + 1;
+  const given = sheetRowsGivenOut(passage.slice(start), passage, [wideUnit], start);
+  expect(given.split("\n")[1]).toBe("[Jan] 100 [Feb] 200 [Mar] 300");
+});
+
+test("a worked-out cell in a trimmed leading blank of row 1 still appears in workedValuesIn", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Lead",
+        xml: sheetData(
+          row(1, formula("A1", "7"), text("B1", "Header")),
+          row(2, text("A2", "Row"), number("B2", 10)),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const sheet = ofSheet(units, "Lead");
+  const passage = laidOut(sheet);
+  const given = sheetRowsGivenOut(passage, passage, sheet, 0);
+  expect(given.split("\n")[0]).toContain("A1 = 7");
+});
+
+test("a formula-only hidden sheet still feeds visible formulas when hidden sheets are read", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Totals",
+        xml: sheetData(row(1, text("A1", "Total"), formula("B1", "Calc!A1*10"))),
+      },
+      {
+        name: "Calc",
+        xml: sheetData(row(1, formula("A1", "2+3"))),
+        state: "hidden",
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes, true);
+  const label = units.find((unit) => unit.label?.formulas?.B1 !== undefined)?.label;
+  expect(label?.worked?.B1).toBe("50");
+});

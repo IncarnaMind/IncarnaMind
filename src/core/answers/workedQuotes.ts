@@ -50,25 +50,35 @@ export function filledJoined(units: readonly UnitText[]): FilledText | null {
   return { text, stored };
 }
 
+function trimRange(stored: string, start: number, end: number): TextRange {
+  let s = start;
+  let e = end;
+  while (s < e && /\s/.test(stored[s] ?? "")) s++;
+  while (e > s && /\s/.test(stored[e - 1] ?? "")) e--;
+  return { start: s, end: e };
+}
+
+const sameRanges = (a: readonly TextRange[], b: readonly TextRange[]) =>
+  a.length === b.length &&
+  a.every((range, index) => range.start === b[index]?.start && range.end === b[index]?.end);
+
 /**
  * Where a quote found in the filled text of `units` (`ranges`, in `filled.text`) is in their text
  * as stored, and that text: a quote copied with the values IncarnaMind filled in read as the file
- * holds it. Null when each part of it is only filled values.
+ * holds it. Null when any part of it is only filled values; multi-part quotes keep their ellipsis.
  */
 export function storedReading(
   filled: FilledText,
   stored: string,
   ranges: readonly { start: number; end: number }[],
 ): { quote: string; ranges: { start: number; end: number }[] } | null {
-  const mapped = ranges.map((range) => ({
-    start: filled.stored(range.start),
-    end: filled.stored(range.end),
-  }));
-  // Parts joined by "…" each made only of filled values hold none of the file's text between them.
-  if (mapped.every((range) => stored.slice(range.start, range.end).trim() === "")) return null;
-  const start = mapped[0]?.start ?? 0;
-  const end = mapped.at(-1)?.end ?? start;
-  return { quote: stored.slice(start, end).trim(), ranges: mapped };
+  const mapped = ranges.map((range) =>
+    trimRange(stored, filled.stored(range.start), filled.stored(range.end)),
+  );
+  const parts = mapped.map((range) => stored.slice(range.start, range.end));
+  // Any part made only of filled values holds none of the file's text.
+  if (parts.length === 0 || parts.some((part) => part === "")) return null;
+  return { quote: parts.join(" … "), ranges: mapped };
 }
 
 /** `quote` as `units` hold it when it was copied with the values they fill; null when it wasn't. */
@@ -79,8 +89,15 @@ export function quoteWithoutWorkedValues(
 ): string | null {
   const filled = filledJoined(units);
   if (!filled) return null;
-  const ranges = findQuote(filled.text, quote, { ...options, numbers: numbersIn(units) });
-  return ranges ? (storedReading(filled, joinUnits(units).text, ranges)?.quote ?? null) : null;
+  const matchOpts = { ...options, numbers: numbersIn(units) };
+  const ranges = findQuote(filled.text, quote, matchOpts);
+  if (!ranges) return null;
+  const stored = joinUnits(units).text;
+  const reading = storedReading(filled, stored, ranges);
+  if (!reading) return null;
+  // Stripping worked-out values must still resolve to the same place, never an earlier row.
+  const resolved = findQuote(stored, reading.quote, matchOpts);
+  return resolved && sameRanges(resolved, reading.ranges) ? reading.quote : null;
 }
 
 /**

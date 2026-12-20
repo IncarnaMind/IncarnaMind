@@ -95,3 +95,19 @@ test("a blank t='s' cell without a shared strings table does not mark the sheet 
   expect(unreadPartsOf(read.workbook)?.damagedSheets).toBeUndefined();
   expect(read.units[0]?.label?.worked?.C1).toBe("6");
 });
+
+test("an unsaved t='s' formula or blank t='s' cell with shared strings is not damaged or mapped to shared[0]", async () => {
+  const bytes = xlsxPackage({
+    sharedStrings: ["FirstString"],
+    sheets: [
+      {
+        name: "Totals",
+        xml: '<sheetData><row r="1"><c r="A1" t="s"/><c r="B1"><v>5</v></c><c r="C1" t="s"><f>IF(B1&gt;0,"Yes","No")</f></c></row></sheetData>',
+      },
+    ],
+  });
+  const read = await extractXlsx(bytes);
+  expect(unreadPartsOf(read.workbook)?.damagedSheets).toBeUndefined();
+  expect(read.units[0]?.text).not.toContain("FirstString");
+  expect(read.units[0]?.label?.worked?.C1).toBe("Yes");
+});

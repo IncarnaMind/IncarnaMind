@@ -135,7 +135,9 @@ export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
 export function wordsKept(row: XmlElement, shared: readonly string[]): void {
   const lost = elements(row).some((c) => {
     if (c.attrs.t !== "s") return false;
-    const raw = textOf(child(c, "v") ?? c).trim();
+    const v = child(c, "v");
+    if (!v) return false;
+    const raw = textOf(v).trim();
     if (raw === "") return false;
     const index = Number(raw);
     return !Number.isInteger(index) || index < 0 || index >= shared.length;

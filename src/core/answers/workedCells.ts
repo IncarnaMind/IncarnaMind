@@ -6,7 +6,7 @@
  * line shows. The values are the reading's, never a quote's: a quote copied with them is found
  * where the file holds the cell blank (see `workedQuotes.ts`).
  */
-import { parseCellRef, type UnitText } from "../../shared/units";
+import { columnName, parseCellRef, type UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 
 /** What a cell IncarnaMind couldn't work out holds as given out. */
@@ -233,11 +233,24 @@ function laidRows(units: readonly UnitText[]): LaidRow[] {
     const leading = before.slice(before.lastIndexOf("\n") + 1).split("\t").length - 1;
     const fills = fillsOf(unit);
     trimmed.split("\n").forEach((line, index) => {
+      const lineFills = fills?.inLines.get(skipped + index);
+      const first = index === 0 ? leading : 0;
+      const hiddenLead: Outside[] = [];
+      if (first > 0 && lineFills) {
+        const base = unit.label?.column ?? 0;
+        const row = unit.label?.rows?.[skipped + index];
+        if (row !== undefined) {
+          for (const [col, fill] of lineFills) {
+            if (col < first) hiddenLead.push({ ref: `${columnName(base + col)}${row}`, fill });
+          }
+        }
+      }
+      const lineOutside = fills?.outside.get(skipped + index);
       lines.push({
-        fills: fills?.inLines.get(skipped + index),
-        outside: fills?.outside.get(skipped + index),
+        fills: lineFills,
+        outside: hiddenLead.length > 0 ? [...hiddenLead, ...(lineOutside ?? [])] : lineOutside,
         at,
-        first: index === 0 ? leading : 0,
+        first,
       });
       at += line.length + 1;
     });
@@ -245,7 +258,7 @@ function laidRows(units: readonly UnitText[]): LaidRow[] {
   return lines;
 }
 
-const MARKS = /^(…?(?:\[[^\]\n]*\] +)*)/;
+const MARKS = /^(…?(?:\[[^\]\n\t]*\] +)*)/;
 
 /**
  * `shown`, a part of a sheet's Passage `text` from `start` on as an agent reads it, line for line,
