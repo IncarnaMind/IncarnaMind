@@ -486,16 +486,19 @@ test("column BZ saved page highlights the quote, stays within byte budget vs col
         {
           docId: wideId,
           quoteMatch: "Ballast: tonnage of twelve barges",
+          citeQuote: "Ballast: tonnage of twelve barges",
           text: "Ballast tonnage {{H}}.",
         },
         {
           docId: wideId,
           quoteMatch: "Osprey",
+          citeQuote: "Osprey",
           text: "Control vessel {{H}}.",
         },
         {
           docId: frozenId,
           quoteMatch: "Ballast: tonnage of twelve barges",
+          citeQuote: "Ballast: tonnage of twelve barges",
           text: "Frozen ballast {{H}}.",
         },
       ],
