@@ -55,6 +55,7 @@ import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { canvasOf, loadCanvases } from "./canvases";
 import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
+import { describeDocumentDelete, loadCitedIn, withCitedInSelection } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
@@ -1148,6 +1149,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           documentUpdates.flush();
           set({ documents });
         });
+        loadCitedIn();
         const [
           minds,
           settings,
@@ -1574,19 +1576,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       const ids = (kind: ObjectRef["kind"]) =>
         items.flatMap((each) => (each.kind === kind ? [each.id] : []));
       const count = items.length;
+      const said = withCitedInSelection((t) => t("object.deleted.items", { count }), items);
       // A Folder last: what was in it is put back into it once it is back.
-      return asOneStep(
-        {
-          said: (t) => t("object.deleted.items", { count }),
-          name: (t) => t("selection.delete", { count }),
-        },
-        async () => {
-          for (const id of ids("mind")) await get().deleteMind(id);
-          for (const id of ids("canvas")) await get().deleteCanvas(id);
-          if (ids("document").length > 0) await get().deleteDocuments(ids("document"));
-          for (const id of ids("folder")) await get().deleteFolder(id);
-        },
-      );
+      return asOneStep({ said, name: (t) => t("selection.delete", { count }) }, async () => {
+        for (const id of ids("mind")) await get().deleteMind(id);
+        for (const id of ids("canvas")) await get().deleteCanvas(id);
+        if (ids("document").length > 0) await get().deleteDocuments(ids("document"));
+        for (const id of ids("folder")) await get().deleteFolder(id);
+      });
     },
 
     openExamples: () =>
@@ -1999,10 +1996,12 @@ export const useAppStore = create<AppState>()((set, get) => {
           );
           // A Linked folder's file stays where it is: the line says so (ADR-0010, #3613).
           const onDisk = get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
-          if (live.length === 1 && onDisk) {
-            const folder = linkedFolderName(onDisk.path);
-            change.said = (t) => t("object.removed.keepsFile", { name: shown, folder });
-          }
+          describeDocumentDelete(
+            change,
+            live,
+            shown,
+            onDisk ? linkedFolderName(onDisk.path) : null,
+          );
           push(change);
         }),
       ),

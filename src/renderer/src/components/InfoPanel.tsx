@@ -1,12 +1,4 @@
-import {
-  type ReactNode,
-  type Ref,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document, LibraryGroup, LinkedFolder } from "../../../core/api";
 import { formatBytes } from "../../../shared/bytes";
 import { formatShortDate, formatTime } from "../../../shared/dates";
@@ -29,7 +21,9 @@ import { type Box, enterFrom, useExitToward } from "../motion";
 import { useNotices } from "../notices";
 import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
+import { CitedInRow } from "./CitedInRow";
 import { DocumentStatusLines } from "./DocumentStatusLines";
+import { Row, Rows } from "./InfoRows";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
 import { buttonClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
@@ -48,7 +42,8 @@ const rowOf = (from: HTMLElement | null) => from?.closest<HTMLElement>("[data-ob
  * a short window); in the middle of the window when nothing shows the object.
  */
 function place(panel: HTMLElement, row: HTMLElement | null): Box {
-  const { width, height } = panel.getBoundingClientRect();
+  const width = panel.offsetWidth;
+  const height = panel.offsetHeight;
   const around = row?.getBoundingClientRect();
   const clamp = (value: number, size: number, limit: number) =>
     Math.max(EDGE_PX, Math.min(value, limit - size - EDGE_PX));
@@ -112,6 +107,26 @@ function Panel() {
     element.focus();
   }, [focus]);
 
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    let last = { width: element.offsetWidth, height: element.offsetHeight };
+    const keepInView = () => {
+      last = { width: element.offsetWidth, height: element.offsetHeight };
+      place(element, row);
+    };
+    const observed = new ResizeObserver(() => {
+      if (element.offsetWidth === last.width && element.offsetHeight === last.height) return;
+      keepInView();
+    });
+    observed.observe(element);
+    window.addEventListener("resize", keepInView);
+    return () => {
+      observed.disconnect();
+      window.removeEventListener("resize", keepInView);
+    };
+  }, [row]);
+
   // What it was about is gone (deleted, unlinked): nothing left to show.
   const gone = !item && !linked && !group;
   useEffect(() => {
@@ -166,40 +181,6 @@ function Header({ icon, name, line }: { icon: ReactNode; name: string; line: str
         </p>
       </div>
     </div>
-  );
-}
-
-function Rows({ children }: { children: ReactNode }) {
-  return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 px-4 py-3 text-ui leading-5 select-text">
-      {children}
-    </dl>
-  );
-}
-
-function Row({
-  label,
-  testId,
-  focusRef,
-  children,
-}: {
-  label: string;
-  testId: string;
-  focusRef?: Ref<HTMLElement>;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <dt className="text-ink-meta">{label}</dt>
-      <dd
-        ref={focusRef}
-        tabIndex={focusRef ? -1 : undefined}
-        data-testid={testId}
-        className="min-w-0 break-words text-ink [overflow-wrap:anywhere]"
-      >
-        {children}
-      </dd>
-    </>
   );
 }
 
@@ -355,6 +336,7 @@ function DocumentInfo({ document }: { document: Document }) {
         <Row label={t("info.folder")} testId="info-folder">
           {folder?.name ?? t("library.unsorted")}
         </Row>
+        <CitedInRow documentId={document.id} />
         {importedAs && (
           <Row label={t("info.mind")} testId="info-imported-as">
             <span className="block">{t("info.importedAs")}</span>

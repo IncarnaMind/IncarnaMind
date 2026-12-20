@@ -274,6 +274,7 @@ import { createCheckRecord } from "./checkRecord";
 import { markReadSet } from "./checkRecord/markReadSet";
 import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
+import { createCitedIn } from "./citedIn";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { createConnectors } from "./connectors";
 import { connectorDirectory } from "./connectors/directory";
@@ -1171,6 +1172,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   let noteReadAgain: ((mindId: string) => void) | undefined;
+  const citedIn = createCitedIn(db, content, (notes) =>
+    events.emit("citations.changed", { notes }),
+  );
   const mindIndex = createMindIndex({
     db,
     now,
@@ -1180,6 +1184,7 @@ export function createCore(adapters: CoreAdapters): Core {
         noteReadAgain?.(mindId);
       } finally {
         reframed.keep(mindId);
+        citedIn.read(mindId);
       }
     },
     reportError: (error) => console.error(error),
@@ -4410,6 +4415,7 @@ export function createCore(adapters: CoreAdapters): Core {
     forgotten: (ids) => {
       layouts.forgetClosed(ids);
       aiUse.forget(ids);
+      citedIn.forget(ids);
     },
     foldersRestored: (folderIds) => {
       const live = library.folders();
@@ -7786,6 +7792,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  citedIn.start();
   leftEmptyNotes.purge();
 
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
@@ -7906,6 +7913,7 @@ export function createCore(adapters: CoreAdapters): Core {
       });
     },
     listMinds: async () => listedMinds(),
+    listCitedIn: async () => citedIn.list(),
     renameMind: async (mindId, title) => {
       const mind = minds.rename(mindId, title);
       mindsChanged();
@@ -10312,6 +10320,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      citedIn.close();
       reframed.close();
       events.clear();
       content.closeAll();
