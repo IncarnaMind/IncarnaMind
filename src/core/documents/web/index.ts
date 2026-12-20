@@ -16,7 +16,7 @@ import { access, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path";
 import { normaliseAddress } from "../../../shared/webAddresses";
 import type { PageLook } from "../../adapters";
-import type { Document, SaveWebPageInput, WebPageOrigin, WebPageResult } from "../../api";
+import type { Document, WebPageOrigin, WebPageResult } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import type { Database } from "../../storage";
 import { hashBytes } from "../files";
@@ -24,6 +24,7 @@ import { writeWholeFile } from "../writeWhole";
 import { WebPageError } from "./errors";
 import { type FetchLimits, fetchPage, type PageFetch } from "./fetch";
 import { type FetchedPicture, fetchPictures, type PictureLimits } from "./pictures";
+import { type PageReuse, parseSaveInput, pictureName } from "./saveInput";
 import type { ShownPicture, Snapshot } from "./snapshot";
 import {
   claimForUser,
@@ -42,6 +43,7 @@ import {
 } from "./store";
 
 export { WebPageError } from "./errors";
+export { type PageReuse, wallKey } from "./saveInput";
 
 export interface SnapshotFile {
   path: string;
@@ -56,7 +58,14 @@ export interface WebPagesOptions {
   now: () => string;
   documents: {
     get(id: string): Document;
-    addSnapshot(id: string, name: string, file: SnapshotFile, record: () => void): Document;
+    addSnapshot(
+      id: string,
+      name: string,
+      file: SnapshotFile,
+      record: () => void,
+      kind?: "web" | "transcript",
+      onAdded?: (documentId: string) => void,
+    ): Document;
     check(path: string): Promise<void>;
     announce(id: string): void;
   };
@@ -77,18 +86,6 @@ export interface WebPagesOptions {
   signal: AbortSignal;
   reportError?: (error: unknown) => void;
 }
-
-/** Where a picture's file is, as the snapshot names it beside itself. */
-const pictureName = (picture: { pictureHash: string; mediaType: string }) =>
-  `${picture.pictureHash}.${PICTURE_EXTENSIONS[picture.mediaType] ?? "bin"}`;
-
-const PICTURE_EXTENSIONS: Readonly<Record<string, string>> = {
-  "image/png": "png",
-  "image/jpeg": "jpg",
-  "image/gif": "gif",
-  "image/webp": "webp",
-  "image/avif": "avif",
-};
 
 /** A page ready to write: its snapshot with its pictures in place, and the pictures it shows. */
 interface PageToWrite {
@@ -114,48 +111,6 @@ async function writeOnce(path: string, bytes: Uint8Array): Promise<void> {
     throw error;
   }
 }
-
-function parseSaveInput(input: unknown): SaveWebPageInput {
-  if (!isRecord(input) || typeof input.address !== "string") {
-    throw new InvalidInputError("saveWebPage expects an address.");
-  }
-  const { address, html, folderId, keepLook, localModeOnce } = input;
-  if (keepLook !== undefined && typeof keepLook !== "boolean") {
-    throw new InvalidInputError({ key: "error.webPage.keepLookNotBoolean" });
-  }
-  if (localModeOnce !== undefined && typeof localModeOnce !== "boolean") {
-    throw new InvalidInputError({ key: "error.webPage.localModeOnceNotBoolean" });
-  }
-  if (html !== undefined && typeof html !== "string") {
-    throw new InvalidInputError("A web page's HTML must be text.");
-  }
-  if (folderId !== undefined && folderId !== null && typeof folderId !== "string") {
-    throw new InvalidInputError("A Folder id must be text, or null.");
-  }
-  return {
-    address,
-    ...(html === undefined ? {} : { html }),
-    folderId: folderId ?? null,
-    ...(keepLook === undefined ? {} : { keepLook }),
-    ...(localModeOnce === undefined ? {} : { localModeOnce }),
-  };
-}
-
-/**
- * Which page saved already a save may give back: only those `reusable` takes, any when it is left
- * out. A save under way is shared only with saves of the same `key`.
- */
-export interface PageReuse {
-  key: string;
-  reusable?(documentId: string): boolean;
-}
-
-/**
- * The key of a save for one side of the Folder wall (`wallId`, null: outside every wall): a page
- * under way is shared only on that side, so whoever joins it never takes, or files, a page across
- * the wall (#2243).
- */
-export const wallKey = (wallId: string | null): string => `wall:${wallId ?? "none"}`;
 
 export function createWebPages(options: WebPagesOptions) {
   const { db, now, documents, signal } = options;
@@ -434,8 +389,9 @@ export function createWebPages(options: WebPagesOptions) {
     },
 
     /**
-     * See `CoreApi.saveWebPage`; the caller files it in its Folder. `added`
-     * hears a new Document's id as it is stored, before it is processed.
+     * See `CoreApi.saveWebPage`; `beforeAnnounce` files a new Document in its Folder after its
+     * row commits and before its first status is announced (#1741). `added` hears a new
+     * Document's id inside the same transaction, before it is processed.
      * `fetch` fetches the page instead of the configured one: web search's (#128). `origin` says who
      * saves it; the User saving an address a search saved makes it theirs. `reuse` limits which
      * page saved already is given back; without it, any is.
@@ -446,6 +402,7 @@ export function createWebPages(options: WebPagesOptions) {
       fetch?: PageFetch,
       origin: WebPageOrigin = "user",
       reuse?: PageReuse,
+      beforeAnnounce?: (documentId: string) => void,
     ): Promise<WebPageResult> {
       const { address: typed, html, keepLook, localModeOnce } = parseSaveInput(input);
       const address = normaliseAddress(typed);
@@ -477,10 +434,17 @@ export function createWebPages(options: WebPagesOptions) {
             if (meanwhile) return saved(meanwhile);
             const id = randomUUID();
             const file = await write(join(folder, `${id}.html`), page.xhtml);
-            const document = documents.addSnapshot(id, page.snapshot.title, file, () => {
-              record(id, file, address, page, origin);
-              added?.(id);
-            });
+            const document = documents.addSnapshot(
+              id,
+              page.snapshot.title,
+              file,
+              () => {
+                record(id, file, address, page, origin);
+                added?.(id);
+              },
+              "web",
+              beforeAnnounce,
+            );
             if (html === undefined && (keepLook ?? options.keepLookByDefault())) {
               startLook(id, file.contentHash, address);
             }

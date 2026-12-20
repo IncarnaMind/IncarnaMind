@@ -79,9 +79,22 @@ export function setupSources(ctx: Stage5) {
     },
     async savePage(address, folderId, added) {
       // A found source's copy is the text the User asked for, not how its page looks.
-      const result = await webPages.save({ address, keepLook: false }, added);
+      let made = false;
+      const result = await webPages.save(
+        { address, keepLook: false },
+        (documentId) => {
+          made = true;
+          added(documentId);
+        },
+        undefined,
+        "user",
+        undefined,
+        folderId === null ? undefined : (documentId) => late.library.assign(documentId, folderId),
+      );
       if (result.outcome === "failed") return null;
-      if (!result.existing && folderId !== null) late.library.assign(result.document.id, folderId);
+      if (!result.existing && !made && folderId !== null) {
+        late.library.assign(result.document.id, folderId);
+      }
       return { document: documents.get(result.document.id), existing: result.existing };
     },
     document: (id) => documents.get(id),
