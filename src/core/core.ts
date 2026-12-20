@@ -339,7 +339,6 @@ import {
 } from "./errors";
 import { type AnyEventListener, createEventHub } from "./events";
 import { createExamples } from "./examples";
-import { createLocalExecutor } from "./execution";
 import { createExports, ExportChangedError, type ExportsDependencies } from "./exports";
 import { createAgentWordFiles, type NoteReader } from "./exports/agentWordFiles";
 import { withholdWalledTextFigures } from "./exports/citations";
@@ -1893,30 +1892,6 @@ export function createCore(adapters: CoreAdapters): Core {
       modelFacts: (provider, modelId) => adapters.modelFacts?.(provider, modelId),
     }),
   });
-
-  // The programs Tools start go through one Executor (#61): by default the local one, at
-  // sandbox level "none".
-  const executor =
-    adapters.executor ??
-    createLocalExecutor({
-      processes: adapters.processes,
-      tempDir: adapters.paths.tempDir ?? tmpdir(),
-      reportError: (error) => console.error(error),
-    });
-  // Code on whole Documents, in the OS sandbox only (ADR-0025): Python is IncarnaMind's own,
-  // downloaded the first time code needs it.
-  const codeHost =
-    executor.level === "os"
-      ? adapters.codeRuntime?.start({
-          executor,
-          dataDir,
-          tempDir: adapters.paths.tempDir ?? tmpdir(),
-          fetch: adapters.modelDownloads?.fetch ?? fetch,
-          emitStatus: (status) => events.emit("pythonRuntime.status", status),
-          ...(adapters.log && { log: adapters.log }),
-        })
-      : undefined;
-  const pythonRuntime = codeHost?.python ?? null;
 
   // Requests to one service kept apart, as its operator asks: Look up and Find sources share them.
   const paceTimers = adapters.paceTimers ?? realTimers;
@@ -4128,16 +4103,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listed: () => transcriber !== undefined && transcriptionSource.files.length > 0,
   });
-  if (pythonRuntime) {
-    const pythonHost = new URL(pythonRuntime.manifest.url);
-    privacy.traffic.register({
-      id: "python-runtime",
-      service: {
-        id: pythonHost.origin,
-        name: pythonHost.host === "github.com" ? "GitHub" : pythonHost.host,
-      },
-    });
-  }
   // Any built-in model may come from these instead, and the probe asks hf-mirror.com until our
   // ModelScope copy exists (#1578).
   const modelScopeCopy = modelCopyUrl(modelCopies.modelscope);
@@ -8110,7 +8075,6 @@ export function createCore(adapters: CoreAdapters): Core {
     downloadEmbeddingModel: async () => embeddingModel.retry(),
     getTextRecognitionModel: async () =>
       textRecognitionModel?.status() ?? textRecognitionUnavailable,
-    getPythonRuntime: async () => pythonRuntime?.status() ?? null,
     downloadTextRecognitionModel: async () =>
       textRecognitionModel?.retry() ?? textRecognitionUnavailable,
 
@@ -9684,7 +9648,6 @@ export function createCore(adapters: CoreAdapters): Core {
       edits.stopAll();
       checks.stopAll();
       adapters.analysisRuntime?.close();
-      pythonRuntime?.close();
       batches.close();
       skills.close();
       modelSpend.close();

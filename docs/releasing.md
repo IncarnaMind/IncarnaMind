@@ -17,8 +17,7 @@ npm run dist         # the installers for the current system; never published
    - for macOS, a dmg and a zip for Apple silicon. Intel Macs aren't supported (#2199): onnxruntime-node has no Intel macOS library, and the package check fails on any Intel app, installer or update file;
    - for Windows, an NSIS installer, signed once SignPath is set up (see Windows signing);
    - for Linux, an AppImage and a .deb. The .deb is the one that runs with Chromium's sandbox on Ubuntu 24.04 and later. It can't update itself: like the unsigned macOS build, it tells the user a new version is out;
-   - the `latest*.yml` files that auto-update reads;
-   - for macOS and Linux, IncarnaMind's own Python for analyses of whole files (ADR-0025), `python-runtime-darwin-arm64.tar.zst` and `python-runtime-linux-x64.tar.zst`, built on the same runner from `scripts/pythonNative/lock.txt`. Its size and SHA-256 go into that build's app, which downloads it from this release the first time an analysis runs Python. Until the release is published, a tester's copy of the draft can't download it and runs its analyses in the app's own sandbox instead.
+   - the `latest*.yml` files that auto-update reads.
 
    Before its upload, each build runs the packaged app's engine check ([checks.md](agents/checks.md#the-packaged-apps-engine-check)): a module that doesn't load fails that build, which uploads nothing. On macOS the app also transcribes a meeting with its real speech engine. A failure on one system leaves the other systems' uploads as they are. Never publish a draft without the files of all three: an engine that fails on one system is most likely broken on the others too.
 4. Review the draft, edit its notes (ending with the code signing policy line, below), try the installers, and click **Publish release**. Installed apps see an update only once its release is published.

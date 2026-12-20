@@ -74,7 +74,6 @@
     "nightly:real-model": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/nightlyRealModel.ts",
     "catalog:update": "node --import ./scripts/tsResolve.mjs scripts/catalogModels.ts",
     "styles:pack": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/citationStylePack.ts",
-    "python:native": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/pythonNative.ts",
     "dist": "electron-vite build && electron-builder --publish never",
     "dist:dir": "electron-vite build && electron-builder --dir --publish never",
     "check:package": "node scripts/check-package.mjs",

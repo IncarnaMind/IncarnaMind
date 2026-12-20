@@ -59,7 +59,7 @@ jobs:
       - name: The sweep and the OS sandbox (macOS)
         id: sandbox
         if: ${{ !cancelled() }}
-        run: npx vitest run tests/main/runLeftovers.test.ts tests/main/runCodeLeftBehind.test.ts tests/main/sandbox.test.ts tests/main/runCode.test.ts
+        run: npx vitest run tests/main/runLeftovers.test.ts tests/main/sandbox.test.ts
         env:
           INCARNAMIND_TEST_OS_SANDBOX: required
           INCARNAMIND_TEST_ATTACH_VOLUME: "1"
@@ -181,10 +181,9 @@ jobs:
           path: test-results/
           retention-days: 7
 
-  # run_code on the Python it downloads on first use (ADR-0025), built as the release builds it,
-  # in the OS sandbox.
-  run-code-linux:
-    name: run_code with its real Python (Linux)
+  # The OS sandbox's own tests and the app's bundled Python/pandas checks (Linux).
+  sandbox-and-python-linux:
+    name: OS sandbox and bundled Python (Linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -200,17 +199,6 @@ jobs:
         with:
           packages: bubblewrap socat ripgrep
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # The uv scripts/pythonNative/pins.ts names: the build stops on any other.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          version: "0.13.6"
-          enable-cache: false
-      - uses: actions/cache@v5
-        with:
-          path: ${{ runner.temp }}/python-native-cache
-          key: python-native-${{ runner.os }}-${{ hashFiles('scripts/pythonNative/lock.txt', 'scripts/pythonNative/pins.ts') }}
-      - run: npm run python:native -- --out "$RUNNER_TEMP/python-native" --url http://127.0.0.1/ --cache "$RUNNER_TEMP/python-native-cache"
-      - run: INCARNAMIND_TEST_PYTHON_RUNTIME="$RUNNER_TEMP/python-native" npx vitest run tests/main/runCode
       # The sandbox's own tests, here because the unit shards run on a newer image where the
       # sandbox doesn't start and they are skipped (#2350, #2351). The tmpfs is the volume a script
       # mustn't read: a test can't mount one without root.
@@ -263,7 +251,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, run-code-linux, acp-real-macos]
+    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
