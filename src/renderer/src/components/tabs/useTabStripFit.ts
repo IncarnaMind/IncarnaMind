@@ -80,7 +80,12 @@ export function useTabStripFit(
       // User's wheel is still moving it, which fits it as it stops.
       stopWaiting?.();
       stopWaiting = afterMotion(() => {
-        if (wheelTimer === undefined) placeLater(true);
+        if (wheelTimer !== undefined) return;
+        if (frame !== undefined) {
+          cancelAnimationFrame(frame);
+          frame = undefined;
+        }
+        place(following, false, -1, true);
       });
     };
 

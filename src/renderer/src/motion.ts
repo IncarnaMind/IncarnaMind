@@ -21,7 +21,10 @@
 import { type AnimationOptions, type AnimationPlaybackControlsWithThen, animate } from "motion";
 import { type RefObject, useLayoutEffect, useRef } from "react";
 import type { MotionPreference } from "../../core/api";
+import { type Box, boxedChildren, boxOf, differ, frameAt } from "./motionFrames";
 import { typesText } from "./undo";
+
+export { type Box, frameAt };
 
 // Tokens (DESIGN.md, Motion, Tokens) ------------------------------------------
 
@@ -240,13 +243,6 @@ export function staggerDelays(count: number, step = 0.015, max = 12): (number | 
 
 // Geometry ----------------------------------------------------------------------
 
-export interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 /** Which way to `source` from `box`, as the edge that faces it. */
 export interface Toward {
   /** The point on that edge nearest the source, as a CSS transform-origin. */
@@ -287,21 +283,6 @@ export function towardSource(box: Box, source: Box | null): Toward {
     origin: `${px(centreX)} ${below ? "0px" : px(box.height)}`,
     x: 0,
     y: below ? -SOURCE_SHIFT : SOURCE_SHIFT,
-  };
-}
-
-/**
- * A panel's box at `progress` of its move from `from` to `to`, as a transform
- * of the box laid out at `to` (origin top left): moved by x and y, scaled by
- * scaleX and scaleY. Its content takes the inverse scale, so it keeps its size.
- */
-export function frameAt(from: Box, to: Box, progress: number) {
-  const along = (a: number, b: number) => a + (b - a) * progress;
-  return {
-    x: along(from.left, to.left) - to.left,
-    y: along(from.top, to.top) - to.top,
-    scaleX: Math.max(0.02, along(from.width, to.width) / to.width),
-    scaleY: Math.max(0.02, along(from.height, to.height) / to.height),
   };
 }
 
@@ -416,12 +397,21 @@ function tidy(element: HTMLElement): void {
  * Counts `controls` as running until it settles, or until its end in
  * `running` is called (a newer animation replaced it); then `done` runs, once.
  */
-function track(controls: AnimationPlaybackControlsWithThen, done: () => void): void {
+function track(
+  controls: AnimationPlaybackControlsWithThen,
+  done: () => void,
+  stopOnResize = false,
+): void {
   controls.speed = speed;
   let ended = false;
+  const onResize = () => {
+    controls.stop();
+    end();
+  };
   const end = () => {
     if (ended) return;
     ended = true;
+    if (stopOnResize) window.removeEventListener("resize", onResize);
     running.delete(controls);
     done();
     if (running.size > 0) return;
@@ -431,6 +421,7 @@ function track(controls: AnimationPlaybackControlsWithThen, done: () => void): v
     }
   };
   running.set(controls, end);
+  if (stopOnResize) window.addEventListener("resize", onResize, { once: true });
   // An animation stopped by a newer one may never settle its promise: the ceiling ends it then.
   controls.finished.then(end, end);
   window.setTimeout(end, CEILING_MS / Math.min(1, speed));
@@ -482,13 +473,6 @@ function run(element: HTMLElement, plan: Plan, origin?: string, done?: () => voi
     report(error);
   }
 }
-
-const boxOf = (rect: DOMRectReadOnly | Box): Box => ({
-  left: rect.left,
-  top: rect.top,
-  width: rect.width,
-  height: rect.height,
-});
 
 /** What a source is, as a box: an element's (if it's still on screen), or the box given. */
 function sourceBox(source: Element | Box | null | undefined): Box | null {
@@ -877,22 +861,6 @@ interface Moving {
   to: Box;
 }
 
-const differ = (a: Box, b: Box) =>
-  Math.max(
-    Math.abs(a.left - b.left),
-    Math.abs(a.top - b.top),
-    Math.abs(a.width - b.width),
-    Math.abs(a.height - b.height),
-  ) >= 0.5;
-
-// A transform on an element with no box of its own (display: contents) does nothing: its children take it.
-function boxedChildren(parent: Element): HTMLElement[] {
-  return Array.from(parent.children).flatMap((child) => {
-    if (!(child instanceof HTMLElement)) return [];
-    return getComputedStyle(child).display === "contents" ? boxedChildren(child) : [child];
-  });
-}
-
 /**
  * Boxes moving on one spring, each from its old box to its new one; one that
  * changes size has its children counter-scaled. `velocity` is the first box's.
@@ -942,10 +910,9 @@ function moveFrames(
   const dx = first ? first.to.left - first.from.left : 0;
   const dy = first ? first.to.top - first.from.top : 0;
   const distance = dx * dx + dy * dy;
-  const velocity = options.velocity;
   const progressVelocity =
-    velocity && distance >= 1
-      ? clamp((velocity.x * dx + velocity.y * dy) / distance, -12, 12)
+    options.velocity && distance >= 1
+      ? clamp((options.velocity.x * dx + options.velocity.y * dy) / distance, -12, 12)
       : undefined;
   const all = frames.flatMap(({ element, children }) => [
     element,
@@ -959,12 +926,16 @@ function moveFrames(
       onUpdate: apply,
     });
     for (const { element } of frames) latest.set(element, controls);
-    track(controls, () => {
-      for (const { element } of frames) {
-        if (latest.get(element) === controls) latest.delete(element);
-      }
-      unstyle(all, false);
-    });
+    // Resizing the window invalidates the captured frame boxes; clear stale transforms at once (#1741).
+    track(
+      controls,
+      () => {
+        for (const { element } of frames)
+          if (latest.get(element) === controls) latest.delete(element);
+        unstyle(all, false);
+      },
+      true,
+    );
   } catch (error) {
     unstyle(all, false);
     report(error);
