@@ -48,7 +48,7 @@ const WORDS = {
     chat: "This note’s chat",
     startGuide: "Start in three steps",
     answerGuide: "add the Answer to your note with one click.",
-    connectApp: "Connect an app…",
+    addDocuments: "Add Documents…",
   },
   "zh-CN": {
     note: "港口笔记",
@@ -64,7 +64,7 @@ const WORDS = {
     chat: "这篇笔记的对话",
     startGuide: "三步开始",
     answerGuide: "一键把回答加入笔记。",
-    connectApp: "连接应用…",
+    addDocuments: "添加文档…",
   },
 } as const;
 const LANGUAGES = ["en", "zh-CN"] as const;
@@ -133,7 +133,7 @@ for (const language of LANGUAGES) {
       await expect(guide).toBeVisible();
       await expect(guide).toContainText(w.startGuide);
       await expect(guide).toContainText(w.answerGuide);
-      await expect(guide).toContainText(w.connectApp);
+      await expect(guide).toContainText(w.addDocuments);
       await openExample(window);
       await expect(window.getByTestId("example-line")).toBeVisible();
       await pointAndClick(

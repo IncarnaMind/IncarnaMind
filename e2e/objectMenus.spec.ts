@@ -618,7 +618,6 @@ test("each item shows its shortcut as the system writes it, and the labels are i
   await expect(more.getByRole("menuitem")).toHaveText([
     "核对矛盾",
     "作为来源使用",
-    "做成技能",
     /^新建文件夹并放入此笔记(⌃⌘N)?$/,
   ]);
   await screenshot(window, "menu-mind-zh-more-narrow");
