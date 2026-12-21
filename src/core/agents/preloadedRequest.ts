@@ -28,9 +28,20 @@ export type PreloadedNotePrompt =
       readonly json: string;
     };
 
-/** `json` between its tags, with any closing tag inside it escaped so it can't end the data early. */
+const DATA_TAGS: readonly string[] = [
+  TRANSCRIPT_DATA_TAG,
+  CHECK_DATA_TAG,
+  NOTE_DATA_TAG,
+  CLOSEST_PLACES_DATA_TAG,
+];
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** `json` between its tags, with any closing data tag inside it escaped so it can't end any data block early. */
 export function taggedData(tag: string, json: string): string[] {
-  return [`<${tag}>`, json.replace(new RegExp(`</(${tag})`, "gi"), "<\\/$1"), `</${tag}>`];
+  const tags = DATA_TAGS.includes(tag) ? DATA_TAGS : [...DATA_TAGS, tag];
+  const pattern = new RegExp(`</(${tags.map(escapeRegExp).join("|")})`, "gi");
+  return [`<${tag}>`, json.replace(pattern, "<\\/$1"), `</${tag}>`];
 }
 
 /** Prompt lines carrying the Note's named text strictly as data (#4852). */

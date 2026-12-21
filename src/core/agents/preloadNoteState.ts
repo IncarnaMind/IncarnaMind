@@ -139,8 +139,12 @@ export function createPreloadNoteState(deps: {
           if (!refreshed) return null;
           live =
             refreshed.note.version === current.note.version &&
+            refreshed.settled.version === current.settled.version &&
             refreshed.prompt.kind === current.prompt.kind &&
-            refreshed.hasKept === current.hasKept
+            refreshed.prompt.json === current.prompt.json &&
+            refreshed.hasKept === current.hasKept &&
+            refreshed.cited.length === current.cited.length &&
+            refreshed.cited.every((id, i) => id === current.cited[i])
               ? current
               : refreshed;
           if (live !== current) prepared = live;

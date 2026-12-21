@@ -1,10 +1,40 @@
 import type { TableAlign } from "../../shared/markdownTables";
-import type { Block } from "../mindText";
+import type { Block, Inline } from "../mindText";
 
 /** 1-based inclusive line span of a top-level Block inside rendered Markdown (#4854). */
 export interface MarkdownBlockRange {
   readonly startLine: number;
   readonly endLine: number;
+}
+
+/** 1-based start line and plain text of a rendered top-level heading Block (#4915). */
+export interface MarkdownHeadingEntry {
+  readonly startLine: number;
+  readonly text: string;
+}
+
+/** Nearest heading at or above `startLine` in rendered Markdown, or "" when none precedes it. */
+export function headingAboveLine(
+  headings: readonly MarkdownHeadingEntry[],
+  startLine: number,
+): string {
+  let heading = "";
+  for (const entry of headings) {
+    if (entry.startLine > startLine) break;
+    heading = entry.text;
+  }
+  return heading;
+}
+
+function headingPlainText(inlines: readonly Inline[]): string {
+  let out = "";
+  for (const inline of inlines) {
+    if (inline.kind === "text") out += inline.text;
+    else if (inline.kind === "math") out += inline.latex;
+    else if (inline.kind === "figure") out += inline.figure.shown;
+    else if (inline.kind === "break") out += "\n";
+  }
+  return out.split("\n")[0]?.trim() ?? "";
 }
 
 function countLines(text: string): number {
@@ -22,8 +52,13 @@ export function renderTopBlocksWithRanges(
   blocks: readonly Block[],
   renderBlock: (block: Block) => string,
   titlePart: string | null,
-): { body: string; blockRanges: Map<string, MarkdownBlockRange> } {
+): {
+  body: string;
+  blockRanges: Map<string, MarkdownBlockRange>;
+  headings: MarkdownHeadingEntry[];
+} {
   const blockRanges = new Map<string, MarkdownBlockRange>();
+  const headings: MarkdownHeadingEntry[] = [];
   const rendered: string[] = [];
   let line = titlePart !== null ? 1 + countLines(titlePart) + 2 : 1;
   for (const block of blocks) {
@@ -35,10 +70,14 @@ export function renderTopBlocksWithRanges(
     if (block.blockId) {
       const prev = blockRanges.get(block.blockId);
       blockRanges.set(block.blockId, { startLine: prev ? prev.startLine : startLine, endLine });
+      if (block.kind === "heading") {
+        const headingText = headingPlainText(block.content);
+        if (headingText !== "") headings.push({ startLine, text: headingText });
+      }
     }
     line = endLine + 2;
   }
-  return { body: rendered.join("\n\n"), blockRanges };
+  return { body: rendered.join("\n\n"), blockRanges, headings };
 }
 
 /** A column's cell in a table's delimiter row, which says how the column is aligned. */

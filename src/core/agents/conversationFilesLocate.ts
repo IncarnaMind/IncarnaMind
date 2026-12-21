@@ -5,6 +5,7 @@
  */
 import { targetHash } from "../../shared/proposals";
 import { wideRowLabels } from "../answers/wideRows";
+import { countMatchedTerms } from "../documents/closestCloseness";
 import { groupOf } from "../documents/passages";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import { readTranscriptKey } from "./conversationFilesMeeting";
@@ -120,6 +121,43 @@ const stripBrackets = (label: string | null): string | undefined => {
   return trimmed;
 };
 
+/** Best-matching line inside a multi-line Passage for `queryTerms`; returns line 0 when single-line or tied. */
+function bestLineInPassage(
+  passageText: string,
+  queryTerms: readonly string[] | undefined,
+): { readonly lineOffset: number; readonly fromOffset: number } {
+  if (
+    !queryTerms ||
+    queryTerms.length === 0 ||
+    passageText.length <= MAX_PLACE_EXCERPT_CHARS ||
+    !passageText.includes("\n")
+  ) {
+    return { lineOffset: 0, fromOffset: 0 };
+  }
+  let bestScore = 0;
+  let bestLine = 0;
+  let bestOffset = 0;
+  let lineIndex = 0;
+  let pos = 0;
+  while (pos <= passageText.length) {
+    const nl = passageText.indexOf("\n", pos);
+    const end = nl === -1 ? passageText.length : nl;
+    const line = passageText.slice(pos, end);
+    if (line.trim() !== "") {
+      const score = countMatchedTerms(queryTerms, line);
+      if (score > bestScore) {
+        bestScore = score;
+        bestLine = lineIndex;
+        bestOffset = pos;
+      }
+    }
+    if (nl === -1) break;
+    pos = nl + 1;
+    lineIndex += 1;
+  }
+  return { lineOffset: bestLine, fromOffset: bestOffset };
+}
+
 /**
  * Exact 1-based line and location label of a Passage inside a Document's laid-out copy, derived
  * from `formatDocumentUnitBlocks` / `formatFallbackPassageBlocks`. Returns null when the Passage
@@ -133,14 +171,21 @@ export function locatePassageInBlocks(
     readonly pageTo: number | null;
     readonly position?: number;
   },
-): { readonly line: number; readonly location?: string } | null {
+  queryTerms?: readonly string[],
+): { readonly line: number; readonly location?: string; readonly excerptText?: string } | null {
   if (blocks.length === 0 || passage.text.trim() === "") return null;
+  const best = bestLineInPassage(passage.text, queryTerms);
+  const excerptText = best.lineOffset > 0 ? passage.text.slice(best.fromOffset) : undefined;
   const isFallback = blocks[0]?.fallback !== undefined;
   if (isFallback) {
     const pos = passage.position;
     if (pos !== undefined && blocks[pos]?.fallback?.text === passage.text) {
       const location = stripBrackets(blocks[pos]?.label ?? null);
-      return { line: blocks[pos].bodyStartLine, ...(location && { location }) };
+      return {
+        line: blocks[pos].bodyStartLine + best.lineOffset,
+        ...(location && { location }),
+        ...(excerptText && { excerptText }),
+      };
     }
     const exact =
       blocks.find(
@@ -150,7 +195,11 @@ export function locatePassageInBlocks(
       ) ?? blocks.find((each) => each.fallback?.text === passage.text);
     if (!exact) return null;
     const location = stripBrackets(exact.label);
-    return { line: exact.bodyStartLine, ...(location && { location }) };
+    return {
+      line: exact.bodyStartLine + best.lineOffset,
+      ...(location && { location }),
+      ...(excerptText && { excerptText }),
+    };
   }
 
   const ordered: number[] = [];
@@ -175,32 +224,62 @@ export function locatePassageInBlocks(
   }
   for (let i = 0; i < blocks.length; i += 1) add(i);
 
-  const combinedFrom = (startIdx: number): string => {
+  interface CombinedSpan {
+    readonly start: number;
+    readonly end: number;
+    readonly blockIndex: number;
+    readonly leadingTrim: number;
+  }
+
+  const combinedFrom = (startIdx: number): { text: string; spans: CombinedSpan[] } => {
     const unit = blocks[startIdx]?.unit;
-    if (!unit) return "";
+    if (!unit) return { text: "", spans: [] };
     const grp = groupOf(unit);
     let text = unit.text.trimEnd();
+    const spans: CombinedSpan[] = [
+      { start: 0, end: text.length, blockIndex: startIdx, leadingTrim: 0 },
+    ];
     const needed = unit.text.length + passage.text.length;
     for (let j = startIdx + 1; j < blocks.length && text.length < needed; j += 1) {
       const next = blocks[j]?.unit;
       if (!next || groupOf(next) !== grp) break;
       const trimmed = next.text.trim();
-      if (trimmed !== "") text += `\n\n${trimmed}`;
+      if (trimmed !== "") {
+        const leadingTrim = next.text.length - next.text.trimStart().length;
+        const start = text.length + 2;
+        text += `\n\n${trimmed}`;
+        spans.push({ start, end: text.length, blockIndex: j, leadingTrim });
+      }
     }
-    return text;
+    return { text, spans };
   };
 
   for (const i of ordered) {
     const block = blocks[i];
     const unit = block?.unit;
     if (!block || !unit || unit.text.trim() === "") continue;
-    const combined = combinedFrom(i);
+    const { text: combined, spans } = combinedFrom(i);
     const idx = combined.indexOf(passage.text);
     if (idx < 0 || idx >= unit.text.length) continue;
     const wide = unit.kind === "rows" && wideRowLabels(unit) !== null;
-    const lineOffset = wide ? 0 : countNewlines(unit.text.slice(0, idx));
-    const location = stripBrackets(block.label);
-    return { line: block.bodyStartLine + lineOffset, ...(location && { location }) };
+    if (wide || best.fromOffset === 0) {
+      const lineOffset = wide ? 0 : countNewlines(unit.text.slice(0, idx));
+      const location = stripBrackets(block.label);
+      return { line: block.bodyStartLine + lineOffset, ...(location && { location }) };
+    }
+    const matchChar = idx + best.fromOffset;
+    const span = spans.find((each) => matchChar >= each.start && matchChar <= each.end) ?? spans[0];
+    const targetBlock = span ? blocks[span.blockIndex] : block;
+    const targetUnit = targetBlock?.unit;
+    if (!targetBlock || !targetUnit || !span) continue;
+    const offsetInUnit = Math.max(0, matchChar - span.start + span.leadingTrim);
+    const lineOffset = countNewlines(targetUnit.text.slice(0, offsetInUnit));
+    const location = stripBrackets(targetBlock.label);
+    return {
+      line: targetBlock.bodyStartLine + lineOffset,
+      ...(location && { location }),
+      ...(excerptText && { excerptText }),
+    };
   }
 
   const pLines = passage.text
@@ -209,6 +288,8 @@ export function locatePassageInBlocks(
     .filter((each) => each !== "");
   const first = pLines[0];
   if (!first) return null;
+  const bestLineText =
+    best.lineOffset > 0 ? (passage.text.slice(best.fromOffset).split("\n")[0]?.trim() ?? "") : "";
   for (const i of ordered) {
     const block = blocks[i];
     const unit = block?.unit;
@@ -218,7 +299,18 @@ export function locatePassageInBlocks(
     if (matchIdx < 0) continue;
     const wide = unit.kind === "rows" && wideRowLabels(unit) !== null;
     const location = stripBrackets(block.label);
-    return { line: block.bodyStartLine + (wide ? 0 : matchIdx), ...(location && { location }) };
+    if (wide || bestLineText === "") {
+      return { line: block.bodyStartLine + (wide ? 0 : matchIdx), ...(location && { location }) };
+    }
+    const subOffset = lines
+      .slice(matchIdx)
+      .findIndex((each) => each.trim() === bestLineText || each.includes(bestLineText));
+    const resolvedIdx = subOffset >= 0 ? matchIdx + subOffset : matchIdx;
+    return {
+      line: block.bodyStartLine + resolvedIdx,
+      ...(location && { location }),
+      ...(subOffset > 0 && excerptText && { excerptText }),
+    };
   }
   return null;
 }
