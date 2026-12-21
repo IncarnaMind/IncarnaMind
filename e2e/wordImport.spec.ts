@@ -668,7 +668,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   const tick = dialog.getByTestId("word-import-add-original");
   await expect(tick).toBeChecked();
   await expect(tick.locator("xpath=..")).toHaveText(
-    "Also add the original to the Library, so Answers can cite it",
+    "Also add the original to the Library, so checks and your AI can cite it",
   );
   await expect(dialog.getByTestId("word-import-new-version")).toHaveCount(0);
   await screenshot(dialog, "word-import-original");
@@ -767,7 +767,7 @@ test("an original the Library can't take is said at the top of the page, and Add
 
   const problem = window.getByTestId("mind-word-not-added");
   await expect(problem).toHaveText(
-    "“Supply agreement.docx” couldn’t be added to the Library, so Answers can’t cite it. · Add to Library",
+    "“Supply agreement.docx” couldn’t be added to the Library, so checks and your AI can’t cite it. · Add to Library",
   );
   await motionSettled(window);
   await screenshot(window.getByTestId("mind-pane"), "word-original-not-added");

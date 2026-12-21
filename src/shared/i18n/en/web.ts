@@ -11,6 +11,4 @@ export const messages = {
   "web.settings.keepLook": "Keep pages as they look",
   "web.settings.localMode": "Unavailable: “Keep everything on this computer” is on.",
   "web.settings.pages.title": "Saved web pages",
-  "web.settings.supported": "{model} searches the web through {provider}.",
-  "web.settings.unsupported": "{provider} has no web search; {model} won’t search.",
 } as const satisfies Record<string, string>;

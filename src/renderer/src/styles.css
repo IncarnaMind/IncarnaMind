@@ -10435,23 +10435,6 @@
       color: var(--color-ink-placeholder);
     }
   }
-  .selection-edit-handoff {
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    outline: none;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
   .selection-problem {
     padding: 4px 4px 0;
   }

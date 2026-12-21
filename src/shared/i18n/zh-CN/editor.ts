@@ -28,8 +28,6 @@ export const messages = {
   "editor.cite.searches": "搜索 {scope}",
   "editor.code.auto": "自动",
   "editor.code.language": "代码语言",
-  "editor.edit.handOff": "在助手中继续",
-  "editor.edit.handOff.tip": "在助手中继续，适合较长的要求",
   "editor.endnote.label": "尾注 {number}",
   "editor.endnote.labelWithText": "尾注 {number}：{text}",
   "editor.endnote.placeholder": "写下尾注内容",
@@ -74,7 +72,7 @@ export const messages = {
   "editor.hint.afterAnswer.ask": "按 {shortcut} 继续提问",
   // Onboarding: the example note and the "Get started" checklist.
   "editor.hint.empty": "开始写作，或{ask}",
-  "editor.hint.empty.ask": "按 {shortcut} 提问…",
+  "editor.hint.empty.ask": "按 {shortcut} 向你的 AI 提问…",
   "editor.hint.empty.plain": "开始写作…",
   "editor.hint.first": "笔记：在这里写作、向文档提问，每条引文都会核对。{ask}",
   "editor.hint.first.ask": "按 {shortcut} 提问。",

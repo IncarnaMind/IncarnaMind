@@ -14,6 +14,6 @@ export const messages = {
   "claudePlan.signIn": "Sign in with Claude",
   "claudePlan.signOut": "Sign out",
   "claudePlan.signedIn": "Signed in as {account}",
-  "claudePlan.usage": "Answers count toward your Claude Pro, Max or Team limits.",
+  "claudePlan.usage": "Usage counts toward your Claude Pro, Max or Team limits.",
   "claudePlan.waiting": "Sign in to Claude, then paste the code it shows.",
 } as const satisfies Record<string, string>;
