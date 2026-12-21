@@ -6697,7 +6697,7 @@ export function createAgentAccess(
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const { otherwise, replaced, cited, outcomes, workingOutcomes } =
+            const { otherwise, replaced, replacedUnconfirmed, cited, outcomes, workingOutcomes } =
               resolveReportResultCites(each, resolveReportCite);
             const change = givenChange(each.change);
             const working = isRecord(each.working)
@@ -6757,6 +6757,7 @@ export function createAgentAccess(
                     : null,
                 otherwise,
                 ...(replaced.length > 0 && { replaced }),
+                ...(replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
                 ...(rowsApply && { rowsApply }),
               },
@@ -6925,6 +6926,7 @@ export function createAgentAccess(
             changed,
             unknownCites = [],
             changedCites = [],
+            replacedNotKept = [],
             changesNotKept,
             explainIn,
             evidenceUnkept,
@@ -7169,6 +7171,7 @@ export function createAgentAccess(
               : []),
             // The page a report's result hands on says these by its own numbers (#4040).
             ...(sayAgain ? citeLines(changedOf(changedCites), unknownCites, moved.removed()) : []),
+            ...readPartsMod.replacedLines(replacedNotKept),
             ...(again && sayAgain
               ? [
                   share

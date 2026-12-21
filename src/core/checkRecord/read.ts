@@ -812,8 +812,8 @@ export function readRecord(sources: RecordSources): {
         hasWalled ||
         hasOutsideReach ||
         hasGoneUnderWall ||
-        unproven ||
-        gatedReplaced.blocked
+        gatedReplaced.blocked ||
+        (unproven && (result !== "supported" || sources.reach != null))
       ) {
         says =
           result === "contradicted" && !resolved.candidatesBlocked && resolved.judgedOn !== null

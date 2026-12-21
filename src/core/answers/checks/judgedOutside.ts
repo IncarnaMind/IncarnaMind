@@ -103,7 +103,7 @@ import {
   type VerifiedStanding,
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
-import { attachOutsideMarkExtras, changeOf } from "./outsideReplaced";
+import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry } from "./referenceEntries";
@@ -188,6 +188,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   otherwise?: readonly Citation[];
   /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
   replaced?: readonly Citation[];
+  /** True when any `replaced` entry on this result failed cite lookup (#4376). */
+  replacedUnconfirmed?: boolean;
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
   /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
@@ -418,6 +420,8 @@ export interface LandedCheck {
   unknownCites?: number[];
   /** Sentences left unmarked because a handle's Passage changed since it was read (#4040). */
   changedCites?: number[];
+  /** Supported sentences whose `replaced` quote could not be confirmed or kept (#4376). */
+  replacedNotKept?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
   /** Sentences reported that another run of a shared check holds, which that run marks (#4249). */
@@ -2089,6 +2093,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const changed: number[] = [...missingNumbers];
           const unknownCitesSet = new Set<number>();
           const changedCitesSet = new Set<number>();
+          const replacedNotKeptSet = new Set<number>();
           const unknownSet = new Set<number>();
           const heldElsewhere = new Set<number>();
           const explainAgain: number[] = [];
@@ -2214,36 +2219,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             evidenceUnkept.push({ n, cite, reason, ended: true });
           };
 
-          type PlannedAction =
-            | {
-                kind: "unmark";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-              }
-            | {
-                kind: "unkept";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-                mark: ClaimCheckAttributes;
-                workbookItem: { sentenceIndex: number } | undefined;
-                cite: EvidenceUnkeptResult["cite"];
-                reason: string;
-              }
-            | {
-                kind: "mark";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-                mark: ClaimCheckAttributes;
-                fullMark: ClaimCheckAttributes;
-                result: ClaimCheckResult;
-                workbookItem: { sentenceIndex: number } | undefined;
-                givenChangeVal: ReturnType<typeof changeOf>;
-                versions: RetainVersion[];
-              };
-          const planned: PlannedAction[] = [];
+          const planned: OutsidePlannedAction<Line>[] = [];
 
           for (const each of judged) {
             const index = numbers.indexOf(each.n);
@@ -2307,21 +2283,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-            const { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result } =
-              resolveOutsideSentenceResult({
-                item: decision.entry,
-                otherwise: each.otherwise,
-                replaced: each.replaced,
-                worked,
-                scopeDocumentIds: scope.documentIds,
-                scopeAllDocumentIds: scope.scopeAllDocumentIds,
-                citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
-                citedOutside: options.citedOutside,
-                length: sentence.said.length,
-                sentence: sentence.said,
-                values,
-                libraryVersions,
-              });
+            const resolved = resolveOutsideSentenceResult({
+              item: decision.entry,
+              otherwise: each.otherwise,
+              replaced: each.replaced,
+              worked,
+              scopeDocumentIds: scope.documentIds,
+              scopeAllDocumentIds: scope.scopeAllDocumentIds,
+              citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
+              citedOutside: options.citedOutside,
+              length: sentence.said.length,
+              sentence: sentence.said,
+              values,
+              libraryVersions,
+            });
+            const { result } = resolved;
             const workbookItem =
               sentence.inWorkbookCell && handoutEval
                 ? handoutEval.items.get(
@@ -2362,18 +2338,23 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   }
                 : { framing: framing(sentence.element) },
             });
-            const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
-            const change =
-              givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
-            const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said, givenAt, reach),
-              result,
-              change,
-              confirmedOtherwise,
-              candidateReplaced,
-              evidence,
+            const { fullMark, givenChangeVal, replacedNotKept } = finishOutsideMark({
+              ...resolved,
+              base: options.withResult(
+                mark,
+                result,
+                at,
+                blocks,
+                mindId,
+                sentence.said,
+                givenAt,
+                reach,
+              ),
+              sentenceText: sentence.text,
+              chart: values !== null,
               worked,
-            );
+              priorReplacedDropped: each.replacedUnconfirmed === true || resolved.replacedDropped,
+            });
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = rawEvidenceProblem(fullMark);
             if (badEvidence) {
@@ -2439,6 +2420,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               mark,
               fullMark,
               result,
+              replacedNotKept,
               workbookItem,
               givenChangeVal,
               versions: retainedEvidenceOf(fullMark),
@@ -2567,6 +2549,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 text: heldTextOf(item.sentence),
               });
             }
+            if (item.replacedNotKept) replacedNotKeptSet.add(item.each.n);
             if (item.workbookItem)
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
             // A line judged as a sentence is no longer left out with its Block (#4244).
@@ -2607,6 +2590,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const unknown = [...unknownSet].sort((a, b) => a - b);
           const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
           const changedCites = [...changedCitesSet].sort((a, b) => a - b);
+          const replacedNotKept = [...replacedNotKeptSet].sort((a, b) => a - b);
           const notStanding = new Set<number>([
             ...unconfirmed,
             ...changed,
@@ -2661,6 +2645,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               changed,
               ...(unknownCites.length > 0 && { unknownCites }),
               ...(changedCites.length > 0 && { changedCites }),
+              ...(replacedNotKept.length > 0 && { replacedNotKept }),
               unknown,
               ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,

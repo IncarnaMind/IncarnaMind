@@ -2400,7 +2400,6 @@ export function ClaimCard({
 
   const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
   const replaced = useVisibleReplaced(
-    doc,
     check,
     state === "supported" && !partsShown,
     soleRow?.part.says,

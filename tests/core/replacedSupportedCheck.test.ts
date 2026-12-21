@@ -229,7 +229,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           return hit.n;
         };
 
-        const reportRes = structured<{ marked: number; unconfirmed: number[] }>(
+        const reportRes = structured<{
+          marked: number;
+          unconfirmed: number[];
+          next: string | null;
+        }>(
           await agent.callTool({
             name: "report_check",
             arguments: {
@@ -269,6 +273,9 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         );
         expect(reportRes.marked).toBe(4);
         expect(reportRes.unconfirmed).toEqual([]);
+        expect(reportRes.next).toContain(String(nOf(sSameDocReplaced)));
+        expect(reportRes.next).toContain(String(nOf(sBadReplaced)));
+        expect(reportRes.next).not.toContain(String(nOf(sReplaced)));
 
         const opened = await core.openMind(mind.id);
         const inspectDoc = new Y.Doc();
@@ -375,11 +382,22 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(walledCsv).not.toContain("£2.4 million");
         expect(walledCsv).not.toContain(reason);
         expect(walledRows.filter((r) => r.Result === "Replaced")).toHaveLength(0);
+        // ADR-0012 / #4376 item 4: keeps the "Passage | | Kept inside Secret" row matching Contradicted.
+        expect(
+          walledRows.some(
+            (r) =>
+              r.Kind === "Passage" &&
+              r.Sentence === sReplaced &&
+              r.Result === "" &&
+              r.Document === "Kept inside Secret",
+          ),
+        ).toBe(true);
 
         const walledHtml = printed.at(-1)?.body ?? "";
         expect(walledHtml).not.toContain("2025-Estimate");
         expect(walledHtml).not.toContain("£2.4 million");
         expect(walledHtml).not.toContain(reason);
+        expect(walledHtml).toContain("Kept inside Secret");
 
         // 5. Out-of-reach replaced Document via check_mind (agent only given amendDoc's folder).
         const mindCheck = structured<{
@@ -394,6 +412,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         expect(serialized).not.toContain("2025-Estimate");
         expect(serialized).not.toContain("£2.4 million");
         expect(serialized).not.toContain(reason);
+        expect(serialized).not.toContain("Kept inside Secret");
       } finally {
         client.doc.destroy();
       }
@@ -634,6 +653,345 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(sentenceRow(sCitesOnly)?.["What it says"]).toBe("");
       expect(sentenceRow(sSoleCite)?.["What it says"]).toBe("");
       expect(rows.filter((r) => r.Result === "Replaced")).toHaveLength(1);
+    } finally {
+      await agent.close();
+      core.close();
+    }
+  }, 60_000);
+
+  // protects=unrelated or empty kept-inside Folders never hide a Supported mark's explanation in the check record, while a walled supporting Document keeps "Kept inside {Folder}" with blank quote/file/says and a deleted replaced Document keeps Supported and its explanation (#4376 items 1, 5, 6); fails_when=an unrelated wall hides Supported explanation, a deleted replaced Document turns Supported stale or drops explanation, or a walled supporting Document leaks its quote/says
+  test("keeps explanation under unrelated walls, handles deleted replaced and walled supporting Documents (#4376)", async () => {
+    const out = await createSourceFolder();
+    const printed: { title: string; body: string }[] = [];
+    const { core } = await startAgentsCore(replyingModel("OK"), {
+      printer: {
+        async print(doc) {
+          printed.push({ title: doc.title, body: doc.body });
+          return new Uint8Array([37, 80, 68, 70]);
+        },
+      },
+    });
+    await core.setOutputLocation(out);
+    const sources = await createSourceFolder();
+    const oldFile = await writeSourceFile(
+      sources,
+      "2025-Estimate.md",
+      "# 2025 Estimate\n\nThe 2025 estimate put Berth 4 upgrade costs at £2.4 million.\n",
+    );
+    const amendFile = await writeSourceFile(
+      sources,
+      "June-2026-Amendment.md",
+      "# June 2026 Amendment\n\nBerth 4 upgrade budget is revised to £2.8 million, superseding the 2025 estimate.\n",
+    );
+    const unrelatedFile = await writeSourceFile(
+      sources,
+      "Private-HR.md",
+      "# Private HR\n\nAnnual staff review schedule.\n",
+    );
+    const [oldDoc, amendDoc, unrelatedDoc] = await addAndProcess(core, [
+      oldFile,
+      amendFile,
+      unrelatedFile,
+    ]);
+    if (!oldDoc || !amendDoc || !unrelatedDoc) throw new Error("Missing Documents");
+
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.assignDocumentGroup(oldDoc.id, harbour.id);
+    await core.assignDocumentGroup(amendDoc.id, harbour.id);
+    // An empty kept-inside Folder and an unrelated kept-inside Folder holding an unrelated Document.
+    await core.createLibraryGroup({ name: "Empty Vault", description: "", keepInside: true });
+    const unrelatedVault = await core.createLibraryGroup({
+      name: "HR Vault",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(unrelatedDoc.id, unrelatedVault.id);
+
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const sentence = "The Berth 4 upgrade budget is £2.8 million.";
+    const reason = "The June 2026 amendment replaces the 2025 estimate of £2.4 million.";
+    try {
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Wall Scope Cases",
+            folderId: harbour.id,
+            markdown: sentence,
+          },
+        }),
+      );
+      const readOld = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: oldDoc.id, cited: true },
+        }),
+      );
+      const readAmend = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: amendDoc.id, cited: true },
+        }),
+      );
+      const oldHandle = extractHandles(readOld.passages.map((p) => p.text).join("\n")).at(-1);
+      const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
+      if (!oldHandle || !amendHandle) throw new Error("Missing handles");
+
+      const taskRes = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const reported = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: taskRes.task,
+            results: [
+              {
+                n: taskRes.sentences[0]?.n ?? 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [oldHandle],
+                explanation: reason,
+              },
+            ],
+          },
+        }),
+      );
+      expect(reported.marked).toBe(1);
+      expect(reported.unconfirmed).toEqual([]);
+      // Clean confirmed replaced produces no replaced-not-kept warning.
+      expect(reported.next ?? "").not.toContain("replaced");
+
+      // Item 1: Unrelated / empty kept-inside Folders must NOT hide Supported explanation or Replaced row.
+      const savedUnrelated = await core.saveCheckRecord(created.mindId);
+      expect(savedUnrelated.status).toBe("saved");
+      const unrelatedRows = parseCsvRows(
+        readFileSync(join(out, "Check record – Wall Scope Cases.csv"), "utf8"),
+      );
+      const unrelatedSentence = unrelatedRows.find(
+        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
+      );
+      expect(unrelatedSentence?.Result).toBe("Supported");
+      expect(unrelatedSentence?.["What it says"]).toBe(reason);
+      expect(
+        unrelatedRows.some(
+          (r) =>
+            r.Kind === "Passage" &&
+            r.Sentence === sentence &&
+            r.Result === "Replaced" &&
+            r.Document?.includes("2025-Estimate"),
+        ),
+      ).toBe(true);
+      expect(printed.at(-1)?.body ?? "").toContain(reason);
+
+      // Item 6: Supporting Document kept inside Secret, replaced Document open.
+      const secret = await core.createLibraryGroup({
+        name: "Secret",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(amendDoc.id, secret.id);
+      const walledSupOut = await createSourceFolder();
+      await core.setOutputLocation(walledSupOut);
+      const savedWalledSup = await core.saveCheckRecord(created.mindId);
+      expect(savedWalledSup.status).toBe("saved");
+      const walledSupCsv = readFileSync(
+        join(walledSupOut, "Check record – Wall Scope Cases.csv"),
+        "utf8",
+      );
+      const walledSupRows = parseCsvRows(walledSupCsv);
+      const walledSupSentence = walledSupRows.find(
+        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
+      );
+      expect(walledSupSentence?.Result).toBe("Supported");
+      expect(walledSupSentence?.Document).toBe("Kept inside Secret");
+      expect(walledSupSentence?.Quote).toBe("");
+      expect(walledSupSentence?.["What it says"]).toBe("");
+      expect(walledSupCsv).not.toContain("June-2026-Amendment");
+      expect(walledSupCsv).not.toContain(reason);
+
+      // Item 5: Restore supporting Document open, remove walls, delete replaced Document -> Supported & explanation stay.
+      await core.assignDocumentGroup(amendDoc.id, harbour.id);
+      for (const group of (await core.getLibrary()).groups) {
+        if (group.keepInside) {
+          await core.updateLibraryGroup(group.id, {
+            name: group.name,
+            description: group.description,
+            keepInside: false,
+          });
+        }
+      }
+      await core.deleteDocument(oldDoc.id);
+      const deletedOut = await createSourceFolder();
+      await core.setOutputLocation(deletedOut);
+      const savedDeleted = await core.saveCheckRecord(created.mindId);
+      expect(savedDeleted.status).toBe("saved");
+      const deletedRows = parseCsvRows(
+        readFileSync(join(deletedOut, "Check record – Wall Scope Cases.csv"), "utf8"),
+      );
+      const deletedSentence = deletedRows.find(
+        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
+      );
+      expect(deletedSentence?.Result).toBe("Supported");
+      expect(deletedSentence?.["What it says"]).toBe(reason);
+      const deletedReplaced = deletedRows.find(
+        (r) => r.Kind === "Passage" && r.Sentence === sentence && r.Result === "Replaced",
+      );
+      expect(deletedReplaced?.Document).toContain("2025-Estimate");
+      expect(deletedReplaced?.Quote).toContain("£2.4 million");
+    } finally {
+      await agent.close();
+      core.close();
+    }
+  }, 60_000);
+
+  // protects=report_check tells the agent in EN and ZH whenever a replaced quote is dropped (made-up handle, out-of-scope Document, or altered quote) without failing the mark (#4376 item 2); fails_when=dropped replaced quotes fail silently
+  test("reports dropped replaced quotes in report_check reply for out-of-scope, bad-handle, and same-doc entries in EN and ZH", async () => {
+    const { core } = await startAgentsCore(replyingModel("OK"));
+    const sources = await createSourceFolder();
+    const amendFile = await writeSourceFile(
+      sources,
+      "June-2026-Amendment.md",
+      "# June 2026 Amendment\n\nBerth 4 upgrade budget is revised to £2.8 million.\n",
+    );
+    const otherFile = await writeSourceFile(
+      sources,
+      "Outside-Scope.md",
+      "# Outside Scope\n\nEarlier note put Berth 4 costs at £2.1 million.\n",
+    );
+    const [amendDoc, otherDoc] = await addAndProcess(core, [amendFile, otherFile]);
+    if (!amendDoc || !otherDoc) throw new Error("Missing Documents");
+
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
+    await core.assignDocumentGroup(amendDoc.id, harbour.id);
+    await core.assignDocumentGroup(otherDoc.id, otherFolder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [harbour.id, otherFolder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const sOutOfScope = "The Berth 4 upgrade budget is £2.8 million.";
+      const sBadHandle = "Berth 4 upgrade spending is capped at £2.8 million.";
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback",
+            folderId: harbour.id,
+            markdown: [sOutOfScope, sBadHandle].join("\n\n"),
+          },
+        }),
+      );
+      const readAmend = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: amendDoc.id, cited: true },
+        }),
+      );
+      const readOther = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: otherDoc.id, cited: true },
+        }),
+      );
+      const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
+      const otherHandle = extractHandles(readOther.passages.map((p) => p.text).join("\n")).at(-1);
+      if (!amendHandle || !otherHandle) throw new Error("Missing handles");
+
+      // English: two sentences dropped -> plural wording naming both sentence numbers.
+      const taskEn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: created.mindId },
+        }),
+      );
+      const enReport = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: created.mindId,
+            task: taskEn.task,
+            results: [
+              {
+                n: taskEn.sentences[0]?.n ?? 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: taskEn.sentences[1]?.n ?? 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: ["[:999.99zz]"],
+                explanation: "Made-up replaced handle.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(enReport.marked).toBe(2);
+      expect(enReport.unconfirmed).toEqual([]);
+      expect(enReport.next).toContain("replaced");
+      expect(enReport.next).toContain("1");
+      expect(enReport.next).toContain("2");
+
+      // Simplified Chinese: single sentence dropped -> singular Chinese wording.
+      await core.updateSettings({ user: { language: "zh-CN" } });
+      const createdZh = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback ZH",
+            folderId: harbour.id,
+            markdown: sOutOfScope,
+          },
+        }),
+      );
+      const taskZh = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: createdZh.mindId },
+        }),
+      );
+      const zhReport = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: createdZh.mindId,
+            task: taskZh.task,
+            results: [
+              {
+                n: taskZh.sentences[0]?.n ?? 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(zhReport.marked).toBe(1);
+      expect(zhReport.unconfirmed).toEqual([]);
+      expect(zhReport.next).toContain("替代引文未保留");
+      expect(zhReport.next).toContain("第 1 句");
     } finally {
       await agent.close();
       core.close();

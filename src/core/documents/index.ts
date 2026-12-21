@@ -149,6 +149,7 @@ import {
   type WorkerResult,
 } from "./processing";
 import { createProcessor } from "./processor";
+import { createReadableQuoteReader } from "./readableQuoteReader";
 import { createReadingMeter, type ReadingMeterOptions } from "./readingSpeed";
 import { type TextRecognitionModel, TextRecognitionUnavailableError } from "./scan";
 import { unsureSpansIn } from "./scan/layout";
@@ -3399,6 +3400,10 @@ export function createDocuments(options: DocumentsOptions) {
             markdown: row.kind === "markdown",
           })
         : null;
+    },
+
+    readableQuoteReader() {
+      return createReadableQuoteReader({ find, parseId, pageTexts, ownLines: OWN_LINES });
     },
 
     /** A Citation's quote read from a scan (see `CoreApi.readScannedQuote`). */

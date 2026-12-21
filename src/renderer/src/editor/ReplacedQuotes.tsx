@@ -1,17 +1,13 @@
-import { useContext, useMemo } from "react";
-import type * as Y from "yjs";
+import { useMemo } from "react";
 import type { CitationAttributes, ClaimCheckAttributes } from "../../../core/api";
-import { gateReplacedQuotes } from "../../../core/checkRecord/replacedWall";
-import { evaluateSentenceMarkWall } from "../../../core/checkRecord/wallGate";
-import { citationState, citedSpeakers } from "../../../shared/citations";
+import { citationState, citedSpeakers, liveDocumentOf } from "../../../shared/citations";
 import { citationLocation, formatLocation, openKind } from "../../../shared/locations";
 import { useLanguage, useT } from "../i18n";
 import { openCited, quoteSaysSo } from "../openCited";
 import { useAppStore } from "../store";
-import { useWalls } from "../turnWall";
-import { rendererWallGate } from "../walls";
+import { useKeptInsideOf } from "../turnWall";
 import { useReadableQuote } from "./citationScan";
-import { MindIdContext, useCitedOrigin } from "./mindContext";
+import { useCitedOrigin } from "./mindContext";
 import { QuoteSource } from "./QuoteSource";
 
 const EMPTY: readonly CitationAttributes[] = [];
@@ -22,48 +18,46 @@ export interface VisibleReplaced {
 }
 
 /**
- * Gates a supported mark's confirmed `replaced` quotes against the Note's walls the same way
- * `checkRecord/read.ts` does (#4376): a replaced quote behind a wall is omitted and withholds the
- * mark's explanation.
+ * Confirmed `replaced` quotes and explanation shown on a supported card (#4376): the card is the
+ * User's own view in the app, so replaced quotes and their explanation stay readable even once a
+ * replaced or supporting Document is kept inside another Folder or deleted (ADR-0012).
  */
 export function useVisibleReplaced(
-  doc: Y.Doc | null | undefined,
   check: ClaimCheckAttributes,
   enabled: boolean,
   partSays?: string | null,
 ): VisibleReplaced {
-  const mindId = useContext(MindIdContext);
-  const library = useWalls();
-  const documents = useAppStore((store) => store.documents);
-  const folderId = useAppStore((store) =>
-    mindId !== null ? (store.minds.find((mind) => mind.id === mindId)?.folderId ?? null) : null,
-  );
   return useMemo(() => {
     if (!enabled || !check.replaced?.length) return { quotes: EMPTY, explanation: null };
-    const gate = rendererWallGate(library, documents, folderId);
-    const gated = gateReplacedQuotes(check.replaced, gate);
-    if (gated.visible.length === 0) return { quotes: EMPTY, explanation: null };
-    const markWall = evaluateSentenceMarkWall(doc, check, gate);
     const raw = (partSays ?? check.says)?.trim() ?? "";
     return {
-      quotes: gated.visible,
-      explanation: !gated.blocked && !markWall.withholdReason && raw !== "" ? raw : null,
+      quotes: check.replaced,
+      explanation: raw !== "" ? raw : null,
     };
-  }, [doc, check, enabled, partSays, library, documents, folderId]);
+  }, [check, enabled, partSays]);
 }
 
 function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; onOpen(): void }) {
   const origin = useCitedOrigin();
   const t = useT();
-  const documents = useAppStore((store) => store.documents);
+  const documents = useAppStore((store) =>
+    store.status.kind === "loading" && store.documents.length === 0 ? null : store.documents,
+  );
   const kept = useAppStore((store) => store.keptCitationTexts);
-  const state = citationState(citation, documents, kept);
+  const keptInsideOf = useKeptInsideOf();
+  const live = documents ? liveDocumentOf(citation, documents) : undefined;
+  const keptInside =
+    keptInsideOf(live?.id ?? citation.documentId ?? null) ??
+    (citation.documentId ? keptInsideOf(citation.documentId) : null);
+  const state = citationState(citation, documents, kept, keptInside);
+  const deleted = state.check === "cant-check" && state.reason === "document-removed";
   const quote = useReadableQuote(citation);
   const location = citationLocation(citation);
   const speakers = citedSpeakers(citation, documents);
   const where = location ? formatLocation(location, t, { speakers, quote: citation.quote }) : null;
+  const canOpen = Boolean(citation.documentId) && !deleted;
   const open = () => {
-    if (!citation.documentId) return;
+    if (!canOpen || !citation.documentId) return;
     void openCited(
       { ...citation, documentId: state.documentId ?? citation.documentId },
       { origin, check: state.check, withQuote: quoteSaysSo(state.check), label: where },
@@ -73,7 +67,7 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
   return (
     <div data-testid="claim-replaced-receipt" className="claim-quote">
       {citation.quote &&
-        (citation.documentId ? (
+        (canOpen ? (
           <button
             type="button"
             className="claim-part-citation"
@@ -103,6 +97,11 @@ function ReplacedQuoteRow({ citation, onOpen }: { citation: CitationAttributes; 
         testId="claim-replaced-source"
         lineTestId="claim-replaced-where"
       />
+      {deleted && (
+        <p data-testid="claim-replaced-deleted" className="claim-quote-where">
+          {t("citation.reason.document-removed")}
+        </p>
+      )}
     </div>
   );
 }

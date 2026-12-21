@@ -88,6 +88,7 @@ export const reportCheckInputSchemaForFiles = (libraryDir?: string) =>
 export interface ResolvedReportCites {
   otherwise: Citation[];
   replaced: Citation[];
+  replacedUnconfirmed: boolean;
   cited: Citation[];
   outcomes: ReportCiteOutcome[];
   workingOutcomes: { outcome: ReportCiteOutcome; isHandle: boolean }[];
@@ -135,9 +136,13 @@ export function resolveReportResultCites(
   const namedOutcomes = rawReportCites(each.cites).map(resolveCite);
   const otherwise = otherwiseOutcomes.flatMap(foundCitationsOf);
   const named = namedOutcomes.flatMap(foundCitationsOf);
-  const replaced = rawReportCites(each.replaced).flatMap((cite) =>
-    foundCitationsOf(resolveCite(cite)),
-  );
+  const rawReplaced = Array.isArray(each.replaced) ? each.replaced : [];
+  const parsedReplaced = rawReportCites(each.replaced);
+  const replacedOutcomes = parsedReplaced.map(resolveCite);
+  const replaced = replacedOutcomes.flatMap(foundCitationsOf);
+  const replacedUnconfirmed =
+    rawReplaced.length > parsedReplaced.length ||
+    replacedOutcomes.some((outcome) => outcome.kind !== "found");
   const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
   const working = each.working;
   const workingOutcomes =
@@ -160,6 +165,7 @@ export function resolveReportResultCites(
   return {
     otherwise,
     replaced,
+    replacedUnconfirmed,
     cited,
     outcomes: [...namedOutcomes, ...otherwiseOutcomes],
     workingOutcomes,

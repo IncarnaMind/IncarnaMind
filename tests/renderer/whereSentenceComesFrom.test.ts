@@ -161,6 +161,7 @@ beforeEach(() => {
   Object.defineProperty(document, "styleSheets", { value: [] });
   const window = document.defaultView;
   const lists = new Set([
+    "listConversations",
     "listUserQuestions",
     "listApprovalRequests",
     "listConsentRequests",
@@ -501,21 +502,43 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
         status: "ready",
       },
     ];
-    const seedLibrary = (walled: boolean) => {
-      useAppStore.setState({
-        documents: openDocs,
-        library: walled
-          ? {
-              groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
-              documentWalls: { "old-2025": { wallId: "wall-1", byUser: true } },
-              assignments: [{ documentId: "old-2025", groupId: "wall-1" }],
-            }
-          : { groups: [], documentWalls: {}, assignments: [] },
-      } as never);
+    const seedLibrary = async (
+      mode:
+        | "open"
+        | "unrelated-wall"
+        | "replaced-walled"
+        | "supporting-walled"
+        | "replaced-deleted",
+    ) => {
+      const docs =
+        mode === "replaced-deleted" ? openDocs.filter((doc) => doc.id !== "old-2025") : openDocs;
+      const library =
+        mode === "open" || mode === "replaced-deleted"
+          ? { groups: [], documentWalls: {}, assignments: [] }
+          : mode === "unrelated-wall"
+            ? {
+                groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                documentWalls: {},
+                assignments: [],
+              }
+            : mode === "replaced-walled"
+              ? {
+                  groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                  documentWalls: { "old-2025": { wallId: "wall-1", byUser: true } },
+                  assignments: [{ documentId: "old-2025", groupId: "wall-1" }],
+                }
+              : {
+                  groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                  documentWalls: { review: { wallId: "wall-1", byUser: true } },
+                  assignments: [{ documentId: "review", groupId: "wall-1" }],
+                };
+      await act(() => {
+        useAppStore.setState({ documents: docs, library } as never);
+      });
     };
 
     // 1. Open replaced Document: explanation above supporting quote, muted Replaced row below, clickable.
-    seedLibrary(false);
+    await seedLibrary("open");
     opened.length = 0;
     await card(language, sentence, singleBase, { state: "supported" });
     expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
@@ -524,6 +547,7 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
     expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
     expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(texts("claim-kept-inside")).toEqual([]);
     expect(order(["claim-says", "claim-quote", "claim-replaced-group"])).toEqual([
       "claim-says",
       "claim-quote",
@@ -545,15 +569,86 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(texts("claim-replaced-group")).toEqual([]);
     expect(texts("claim-quote")).toEqual([newerQuote]);
 
-    // 3. Walled replaced Document: hides Replaced row, replaced Document name, replaced quote, and explanation.
-    seedLibrary(true);
+    // 3. Unrelated / empty kept-inside Folder (#4376 item 1): explanation and Replaced row stay visible with no wall notice.
+    await seedLibrary("unrelated-wall");
+    await card(language, sentence, { ...singleBase, outside: true }, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-kept-inside")).toEqual([]);
+
+    // 4. Replaced Document kept inside Secret (#4376 item 4, ADR-0012): card stays readable & openable with "Kept inside Secret".
+    await seedLibrary("replaced-walled");
+    opened.length = 0;
     await card(language, sentence, singleBase, { state: "supported" });
-    expect(texts("claim-says")).toEqual([]);
-    expect(texts("claim-replaced-group")).toEqual([]);
-    expect(container.textContent).not.toContain(olderQuote);
-    expect(container.textContent).not.toContain(olderCitation.documentName ?? "");
-    expect(container.textContent).not.toContain(replacedSays);
+    expect(texts("claim-says")).toEqual([replacedSays]);
     expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledReplaced = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-replaced-open-quote"]',
+    );
+    expect(openWalledReplaced).not.toBeNull();
+    await act(() => {
+      openWalledReplaced?.click();
+    });
+    expect(opened).toEqual([{ quote: olderQuote }]);
+
+    // 5. Replaced Document deleted, supporting live (#4376 item 5): Supported & explanation stay; Replaced quote stays non-openable with deleted notice.
+    await seedLibrary("replaced-deleted");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(container.querySelector('[data-testid="claim-replaced-open-quote"]')).toBeNull();
+    expect(texts("claim-replaced-deleted")).toEqual([t("citation.reason.document-removed")]);
+
+    // 6. Supporting Document kept inside Secret, replaced open (#4376 item 6): both Supported and Contradicted cards show quote, name, open button, and "Kept inside Secret".
+    await seedLibrary("supporting-walled");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledSupporting = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-open-quote"]',
+    );
+    expect(openWalledSupporting).not.toBeNull();
+    await act(() => {
+      openWalledSupporting?.click();
+    });
+    expect(opened).toEqual([{ quote: newerQuote }]);
+
+    opened.length = 0;
+    const contradictedWalled: ClaimCheckAttributes = {
+      ...withoutReplaced,
+      id: "check-contradicted-walled",
+      state: "contradicted",
+      says: replacedSays,
+    };
+    await card(language, sentence, contradictedWalled, { state: "contradicted" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.contradicted")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledContradicted = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-open-quote"]',
+    );
+    expect(openWalledContradicted).not.toBeNull();
+    await act(() => {
+      openWalledContradicted?.click();
+    });
+    expect(opened).toEqual([{ quote: newerQuote }]);
+    await seedLibrary("open");
   });
 
   // protects=where the AI named which quotes say otherwise, the card groups them first and the rest under Says so, each group showing its first quote and a count that opens the rest (#3715); fails_when=a quote it named as saying otherwise shows under Says so, or the groups come in the other order

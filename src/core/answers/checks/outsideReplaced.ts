@@ -8,8 +8,40 @@ import type {
   ClaimCheckAttributes,
   ClaimCheckResult,
 } from "../../api";
-import type { ChangeNotKept, JudgedSentence, JudgedVerdict, Worked } from "./judgedOutside";
+import type { RetainVersion } from "../../documents/retention";
+import type {
+  ChangeNotKept,
+  EvidenceUnkeptResult,
+  JudgedSentence,
+  JudgedVerdict,
+  Worked,
+} from "./judgedOutside";
 import { otherwiseQuotesOf } from "./outsideResult";
+
+export type OutsidePlannedAction<TLine> = {
+  each: JudgedSentence;
+  sentence: TLine;
+  id: string;
+} & (
+  | { kind: "unmark" }
+  | {
+      kind: "unkept";
+      mark: ClaimCheckAttributes;
+      workbookItem: { sentenceIndex: number } | undefined;
+      cite: EvidenceUnkeptResult["cite"];
+      reason: string;
+    }
+  | {
+      kind: "mark";
+      mark: ClaimCheckAttributes;
+      fullMark: ClaimCheckAttributes;
+      result: ClaimCheckResult;
+      replacedNotKept: boolean;
+      workbookItem: { sentenceIndex: number } | undefined;
+      givenChangeVal: ReturnType<typeof changeOf>;
+      versions: RetainVersion[];
+    }
+);
 
 /** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
 const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
@@ -57,19 +89,19 @@ export function separateReplacedFromEvidence(
   verdict: JudgedVerdict,
   evidence: readonly Citation[],
   replaced: readonly Citation[] | undefined,
-): { evidence: Citation[]; replaced: readonly Citation[] | undefined } {
+): { evidence: Citation[]; replaced: readonly Citation[] | undefined; droppedReplaced: boolean } {
   if (verdict !== "supported" || !replaced?.length) {
-    return { evidence: [...evidence], replaced };
+    return { evidence: [...evidence], replaced, droppedReplaced: false };
   }
   const replacedKeys = new Set(replaced.map(citationIdentityKey));
   const remaining = evidence.filter((citation) => !replacedKeys.has(citationIdentityKey(citation)));
   if (remaining.length === evidence.length) {
-    return { evidence: [...evidence], replaced };
+    return { evidence: [...evidence], replaced, droppedReplaced: false };
   }
   if (remaining.length === 0) {
-    return { evidence: [...evidence], replaced: undefined };
+    return { evidence: [...evidence], replaced: undefined, droppedReplaced: true };
   }
-  return { evidence: remaining, replaced };
+  return { evidence: remaining, replaced, droppedReplaced: false };
 }
 
 /**
@@ -81,8 +113,8 @@ export function confirmedReplacedOf(
   result: ClaimCheckResult,
   replaced: readonly Citation[] | undefined,
   supporting: readonly Citation[],
-): CitationAttributes[] {
-  if (result.verdict !== "supported" || !replaced?.length) return [];
+): { kept: CitationAttributes[]; dropped: boolean } {
+  if (result.verdict !== "supported" || !replaced?.length) return { kept: [], dropped: false };
   const supportingDocs = new Set<string>();
   for (const cite of supporting) {
     if (cite.documentId) supportingDocs.add(cite.documentId);
@@ -95,9 +127,16 @@ export function confirmedReplacedOf(
   }
   const seen = new Set<string>();
   const kept: CitationAttributes[] = [];
+  let dropped = false;
   for (const citation of replaced) {
-    if (!citation.documentId || isLibraryCitation(citation)) continue;
-    if (supportingDocs.has(citation.documentId)) continue;
+    if (!citation.documentId || isLibraryCitation(citation)) {
+      dropped = true;
+      continue;
+    }
+    if (supportingDocs.has(citation.documentId)) {
+      dropped = true;
+      continue;
+    }
     const key = citationIdentityKey(citation);
     if (seen.has(key)) continue;
     seen.add(key);
@@ -115,7 +154,7 @@ export function confirmedReplacedOf(
       checkReason: citation.checkReason,
     });
   }
-  return kept;
+  return { kept, dropped };
 }
 
 export function attachOutsideMarkExtras(
@@ -126,16 +165,52 @@ export function attachOutsideMarkExtras(
   scopedReplaced: readonly Citation[] | undefined,
   evidence: readonly Citation[],
   worked: Worked | null | undefined,
-): ClaimCheckAttributes {
+  priorReplacedDropped = false,
+): { mark: ClaimCheckAttributes; replacedNotKept: boolean } {
   const otherwise = otherwiseQuotesOf(result, confirmedOtherwise);
-  const replaced = confirmedReplacedOf(result, scopedReplaced, [
+  const { kept: replaced, dropped: droppedReplaced } = confirmedReplacedOf(result, scopedReplaced, [
     ...evidence,
     ...(worked?.ok ? worked.backing.evidence : []),
   ]);
   return {
-    ...base,
-    ...(change && { change }),
-    ...(otherwise.length > 0 && { otherwise }),
-    ...(replaced.length > 0 && { replaced }),
+    mark: {
+      ...base,
+      ...(change && { change }),
+      ...(otherwise.length > 0 && { otherwise }),
+      ...(replaced.length > 0 && { replaced }),
+    },
+    replacedNotKept: result.verdict === "supported" && (priorReplacedDropped || droppedReplaced),
   };
+}
+
+export function finishOutsideMark(input: {
+  base: ClaimCheckAttributes;
+  confirmedItem: JudgedSentence;
+  result: ClaimCheckResult;
+  sentenceText: string;
+  chart: boolean;
+  confirmedOtherwise: readonly Citation[];
+  candidateReplaced: readonly Citation[] | undefined;
+  evidence: readonly Citation[];
+  worked: Worked | null | undefined;
+  priorReplacedDropped: boolean;
+}) {
+  const givenChangeVal = changeOf(
+    input.confirmedItem,
+    input.result,
+    input.sentenceText,
+    input.chart,
+  );
+  const change = givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
+  const { mark, replacedNotKept } = attachOutsideMarkExtras(
+    input.base,
+    input.result,
+    change,
+    input.confirmedOtherwise,
+    input.candidateReplaced,
+    input.evidence,
+    input.worked,
+    input.priorReplacedDropped,
+  );
+  return { fullMark: mark, givenChangeVal, replacedNotKept };
 }
