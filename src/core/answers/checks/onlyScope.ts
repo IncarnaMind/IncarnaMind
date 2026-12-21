@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { NarrowCheckTarget, SingleSentenceCheckScope } from "../../agents/askedChecks";
+import { findNarrowTarget } from "./narrowCheck";
 
-const CITATION_MARKS = /\[(?:kept:\d+|cite:[^\]]+|:[a-zA-Z0-9_-]+(?:\.\d+(?:[-–]\d+)?)?|\^\d+)\]/g;
+const CITATION_MARKS =
+  /\[(?:kept:\d+|note:\d+|cite:[^\]]+|:[a-zA-Z0-9_-]+(?:\.\d+(?:[-–]\d+)?)?|\^\d+)\]/g;
+const FIGURE_HANDLES = /\[figure:\d+\s+([^\]]+)\]/g;
 
-/** Keeps only Unicode letters and digits (NFKC, lowercased) after stripping citation marks. */
+/** Keeps only Unicode letters and digits (NFKC, lowercased) after normalizing inline handles. */
 export function normalizeOnlyText(text: string): string {
   return text
+    .replace(FIGURE_HANDLES, "$1")
     .replace(CITATION_MARKS, "")
     .normalize("NFKC")
     .toLowerCase()
@@ -34,8 +38,12 @@ export function matchOnlyLines<
   perCellWorkbook: boolean,
   allDocuments: boolean,
   idOf: (line: L) => string,
+  grantNarrow?: SingleSentenceCheckScope,
 ): MatchOnlyOutcome {
-  const normalizedLines = lines.map((line) => {
+  const allowedLines = grantNarrow
+    ? lines.filter((line) => findNarrowTarget(line, grantNarrow) !== undefined)
+    : lines;
+  const normalizedLines = allowedLines.map((line) => {
     const primary = normalizeOnlyText(perCellWorkbook ? line.text : line.said);
     if (perCellWorkbook || line.said === line.text) return [primary];
     const secondary = normalizeOnlyText(line.text);
@@ -62,23 +70,39 @@ export function matchOnlyLines<
   if (unmatched.length > 0) return { ok: false, unmatched };
   const targets: NarrowCheckTarget[] = [];
   const ids: string[] = [];
-  for (let index = 0; index < lines.length; index += 1) {
+  for (let index = 0; index < allowedLines.length; index += 1) {
     if (!matchedIndexes.has(index)) continue;
-    const line = lines[index];
+    const line = allowedLines[index];
     if (!line) continue;
-    targets.push({
-      blockId: line.blockId,
-      occurrence: line.occurrence,
-      text: line.text,
-      pendingId: randomUUID(),
-    });
+    const existing = grantNarrow ? findNarrowTarget(line, grantNarrow) : undefined;
+    targets.push(
+      existing ?? {
+        blockId: line.blockId,
+        occurrence: line.occurrence,
+        text: line.text,
+        pendingId: randomUUID(),
+      },
+    );
     ids.push(idOf(line));
   }
-  return { ok: true, narrow: { targets, allDocuments }, ids };
+  return {
+    ok: true,
+    narrow: {
+      targets,
+      ...(grantNarrow?.part && { part: grantNarrow.part }),
+      allDocuments: allDocuments || grantNarrow?.allDocuments === true,
+    },
+    ids,
+  };
 }
 
 export interface OnlyCheckApi {
-  matchOnly(mindId: string, queries: readonly string[], allDocuments: boolean): MatchOnlyOutcome;
+  matchOnly(
+    mindId: string,
+    queries: readonly string[],
+    allDocuments: boolean,
+    grantNarrow?: SingleSentenceCheckScope,
+  ): MatchOnlyOutcome;
   isTaskFresh(task: string, mindId: string, sheetsKey?: string): boolean;
 }
 
@@ -123,7 +147,7 @@ export function createOnlyCheck<
   }): string;
 }): OnlyCheckApi {
   return {
-    matchOnly(mindId, queries, allDocuments) {
+    matchOnly(mindId, queries, allDocuments, grantNarrow) {
       deps.requireMind(mindId);
       const note = deps.readNote(mindId);
       return matchOnlyLines(
@@ -132,6 +156,7 @@ export function createOnlyCheck<
         deps.isPerCellWorkbook(note.verification),
         allDocuments,
         deps.idOf,
+        grantNarrow,
       );
     },
     isTaskFresh(task, mindId, sheetsKey) {

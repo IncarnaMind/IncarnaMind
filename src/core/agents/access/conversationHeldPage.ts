@@ -35,11 +35,10 @@ export function createConversationHeldPages() {
     rememberRulesOnly: (task: string, queries: readonly string[]) => {
       onlyByRulesTask.set(task, queries);
     },
-    takeRulesOnly: (task: string | undefined): readonly string[] | undefined => {
-      if (task === undefined) return undefined;
-      const found = onlyByRulesTask.get(task);
-      if (found !== undefined) onlyByRulesTask.delete(task);
-      return found;
+    peekRulesOnly: (task: string | undefined): readonly string[] | undefined =>
+      task === undefined ? undefined : onlyByRulesTask.get(task),
+    deleteRulesOnly: (task: string | undefined) => {
+      if (task !== undefined) onlyByRulesTask.delete(task);
     },
     /** Whether `held` is still the active, unreported page on `share` for `mindId`. */
     isActive: (

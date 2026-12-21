@@ -6001,6 +6001,7 @@ export function createAgentAccess(
             let onlyNarrow: SingleSentenceCheckScope | undefined;
             let onlyMatchedIds: readonly string[] | undefined;
             if (isConversation && !silentPreload) {
+              const rulesOnly = input?.only === undefined;
               if (input?.only !== undefined) {
                 if (
                   !Array.isArray(input.only) ||
@@ -6011,13 +6012,14 @@ export function createAgentAccess(
                 }
                 onlyQueries = input.only;
               } else {
-                onlyQueries = conversationHeld.takeRulesOnly(carried);
+                onlyQueries = conversationHeld.peekRulesOnly(carried);
               }
               if (onlyQueries !== undefined && deps.onlyCheck) {
                 const matched = deps.onlyCheck.matchOnly(
                   mind.id,
                   onlyQueries,
                   allDocumentsOfGrant(grant),
+                  narrowCheck.narrowOf(grant),
                 );
                 if (!matched.ok) {
                   const texts = matched.unmatched.map((each) => JSON.stringify(each)).join(", ");
@@ -6031,6 +6033,7 @@ export function createAgentAccess(
                     ),
                   );
                 }
+                if (rulesOnly) conversationHeld.deleteRulesOnly(carried);
                 onlyNarrow = matched.narrow;
                 onlyMatchedIds = matched.ids;
               }
@@ -6677,7 +6680,7 @@ export function createAgentAccess(
                   share,
                   reportRunKey,
                   reportedReadIds,
-                  narrowCheck.narrowOf(grant) ?? onlyNarrow,
+                  onlyNarrow ?? narrowCheck.narrowOf(grant),
                   grant?.reportedModel?.() ?? null,
                   allDocumentsOfGrant(grant),
                 );

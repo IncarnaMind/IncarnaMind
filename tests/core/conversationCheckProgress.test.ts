@@ -431,13 +431,15 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
       const afterTwo = await reportAllSupported(agent, mindId, twoMatch.task, twoMatch.sentences);
       twoMatchHandedAfter = afterTwo.sentences?.length;
 
-      // 4. Chinese sentence matched with extra spacing, bold marks, and citation marks.
+      // 4. Chinese sentence matched with extra spacing, bold marks, figure/note handles, and citation marks.
       const zhMatch = structured<DrawnTaskResult>(
         await agent.callTool({
           name: "check_mind_yourself",
           arguments: {
             mindId,
-            only: ["**港口航线 第17班** 在 2025年 运送了 10,017 名乘客 [kept:1][^2]。"],
+            only: [
+              "**港口航线 第17班** 在 2025年 运送了 [figure:1 10,017] 名乘客 [kept:1][note:1][^2]。",
+            ],
           },
         }),
       );
