@@ -1983,22 +1983,6 @@
     [data-state="rejected"] & {
       color: var(--color-ink-meta);
     }
-    [data-redline] & del {
-      color: var(--color-danger);
-      text-decoration: line-through 1px var(--color-danger);
-    }
-    [data-redline] & ins {
-      color: var(--color-accent-strong);
-      text-decoration: underline 1px var(--color-accent-strong);
-      text-underline-offset: 2px;
-    }
-    [data-redline] [data-state="accepted"] & del,
-    [data-redline] [data-state="accepted"] & ins,
-    [data-redline] [data-state="rejected"] & del,
-    [data-redline] [data-state="rejected"] & ins {
-      color: var(--color-ink-meta);
-      text-decoration-color: var(--color-ink-meta);
-    }
   }
   .review-card-actions {
     display: flex;
@@ -7726,19 +7710,6 @@
   .mind-editor ins.proposal-insert.proposal-theirs,
   .mind-editor .proposal-node--insert.proposal-theirs:not(.citation-marker) {
     color: var(--color-ink);
-  }
-  /* Word version redline (#1259): deleted words struck in danger ink, inserted words underlined in accent ink. */
-  [data-redline] .mind-editor del.proposal-delete,
-  [data-redline] .mind-editor .proposal-node--delete:not(.citation-marker) {
-    color: var(--color-danger);
-    text-decoration: line-through 1px var(--color-danger);
-  }
-  [data-redline] .mind-editor ins.proposal-insert,
-  [data-redline] .mind-editor .proposal-node--insert:not(.citation-marker) {
-    color: var(--color-accent-strong);
-    text-decoration: underline 1px var(--color-accent-strong);
-    text-decoration-skip-ink: none;
-    text-underline-offset: 4px;
   }
   /* A Citation a change adds or removes: its marker underlined, or struck and faded. */
   .mind-editor .proposal-node--insert .citation-marker,

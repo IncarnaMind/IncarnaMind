@@ -123,17 +123,17 @@ export function createRedlineChecker(deps: RedlineCheckerDeps) {
 
     async checkRedlineChanges(input: unknown): Promise<CheckRedlineResult> {
       if (!isRecord(input) || typeof input.requestId !== "string" || input.requestId === "") {
-        throw new InvalidInputError("checkRedlineChanges expects a requestId.");
+        throw new InvalidInputError({ key: "error.redline.requestId" });
       }
       const { requestId } = input;
       const mindId = parseMindId(input.mindId);
       deps.requireMind(mindId);
       if (running.has(requestId)) {
-        throw new InvalidInputError(`The check ${requestId} is already running.`);
+        throw new InvalidInputError({ key: "error.redline.alreadyRunning" });
       }
       const model = isRecord(input.model) ? (input.model as unknown as ChatModelChoice) : undefined;
       const info = deps.content.readSettings(mindId, redlineInSettings);
-      if (!info) throw new InvalidInputError("This Note is not a Word version redline.");
+      if (!info) throw new InvalidInputError({ key: "error.redline.notRedline" });
 
       const ownFolder = deps.mindFolder(mindId);
       const chosen = deps.content.readSettings(mindId, mindScopeIn);

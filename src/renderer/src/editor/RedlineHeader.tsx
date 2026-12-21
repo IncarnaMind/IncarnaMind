@@ -4,6 +4,7 @@ import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import { observeRedline, redlineOf } from "../../../shared/redline";
 import { useLanguage, useT } from "../i18n";
+import { namesList } from "./theirChanges";
 
 export function theirChangesSummary(
   doc: Y.Doc,
@@ -13,8 +14,9 @@ export function theirChangesSummary(
   t: ReturnType<typeof useT>,
 ): string {
   if (redlineOf(doc)) return t("redline.left", { count });
-  const names = new Intl.ListFormat(language, { type: "conjunction" }).format(
+  const names = namesList(
     authors.map((author) => author ?? t("proposal.unknownAuthor")),
+    language,
   );
   return t(count === 1 ? "review.line.one" : "review.line", { count, names });
 }

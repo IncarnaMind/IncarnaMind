@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { HANDED_FOLDER } from "../agentFiles/handOver";
@@ -72,6 +72,16 @@ export interface DocxRowSummary {
   created_at: string;
 }
 
+const BULK_ALL_THRESHOLD = 500;
+
+function readPackageSet(dataDir: string): ReadonlySet<string> | null {
+  try {
+    return new Set(readdirSync(join(dataDir, WORD_PACKAGES_FOLDER)));
+  } catch {
+    return new Set();
+  }
+}
+
 /**
  * Computes `Document.earlierWordVersion` in bulk for a list of `.docx` Documents without changing
  * version retention: an earlier version is offered only when its Word package or stored text can
@@ -84,9 +94,12 @@ export function earlierWordVersionsOfDocuments(
 ): Map<string, EarlierWordVersion> {
   const result = new Map<string, EarlierWordVersion>();
   if (rows.length === 0) return result;
-  const idsJson = JSON.stringify(rows.map((row) => row.id));
+  const bulkAll = rows.length > BULK_ALL_THRESHOLD;
+  const idsJson = bulkAll ? null : JSON.stringify(rows.map((row) => row.id));
+  const wantedIds = bulkAll ? new Set(rows.map((row) => row.id)) : null;
   const byDoc = new Map<string, Map<string, string>>();
   const record = (docId: string, hash: string, at: string) => {
+    if (wantedIds && !wantedIds.has(docId)) return;
     let map = byDoc.get(docId);
     if (!map) {
       map = new Map();
@@ -95,47 +108,73 @@ export function earlierWordVersionsOfDocuments(
     addEarliest(map, hash, at);
   };
 
-  const pkgRows = db.all<{ document_id: string; sha256: string; at: string }>(
-    `SELECT document_id, sha256, MIN(created_at) AS at
-     FROM word_packages
-     WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
-     GROUP BY document_id, sha256`,
-    [idsJson],
-  );
-  for (const row of pkgRows) {
-    const file = packageFile(dataDir, row.sha256);
-    if (file && existsSync(file)) record(row.document_id, row.sha256, row.at);
+  const pkgRows = bulkAll
+    ? db.all<{ document_id: string; sha256: string; at: string }>(
+        `SELECT document_id, sha256, MIN(created_at) AS at
+         FROM word_packages
+         WHERE document_id IS NOT NULL AND deleted_at IS NULL
+         GROUP BY document_id, sha256`,
+      )
+    : db.all<{ document_id: string; sha256: string; at: string }>(
+        `SELECT document_id, sha256, MIN(created_at) AS at
+         FROM word_packages
+         WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
+         GROUP BY document_id, sha256`,
+        [idsJson],
+      );
+  if (pkgRows.length > 0) {
+    // One directory read replaces per-row stat() calls when listing many Word Documents (#1259).
+    const keptFiles = pkgRows.length > 1 ? readPackageSet(dataDir) : null;
+    for (const row of pkgRows) {
+      if (!SHA256_RE.test(row.sha256)) continue;
+      const present = keptFiles
+        ? keptFiles.has(`${row.sha256}.docx`)
+        : existsSync(join(dataDir, WORD_PACKAGES_FOLDER, `${row.sha256}.docx`));
+      if (present) record(row.document_id, row.sha256, row.at);
+    }
   }
 
-  const handedRows = db.all<{
-    document_id: string;
-    content_hash: string;
-    file: string;
-    at: string;
-  }>(
-    `SELECT af.document_id, afv.content_hash, afv.file, MIN(afv.created_at) AS at
-     FROM agent_files af
-     JOIN agent_file_versions afv ON afv.file_id = af.id
-     WHERE af.document_id IN (SELECT value FROM json_each(?))
-       AND af.deleted_at IS NULL AND afv.deleted_at IS NULL
-     GROUP BY af.document_id, afv.content_hash`,
-    [idsJson],
-  );
+  const handedRows = bulkAll
+    ? db.all<{ document_id: string; content_hash: string; file: string; at: string }>(
+        `SELECT af.document_id, afv.content_hash, afv.file, MIN(afv.created_at) AS at
+         FROM agent_files af
+         JOIN agent_file_versions afv ON afv.file_id = af.id
+         WHERE af.document_id IS NOT NULL AND af.deleted_at IS NULL AND afv.deleted_at IS NULL
+         GROUP BY af.document_id, afv.content_hash`,
+      )
+    : db.all<{ document_id: string; content_hash: string; file: string; at: string }>(
+        `SELECT af.document_id, afv.content_hash, afv.file, MIN(afv.created_at) AS at
+         FROM agent_files af
+         JOIN agent_file_versions afv ON afv.file_id = af.id
+         WHERE af.document_id IN (SELECT value FROM json_each(?))
+           AND af.deleted_at IS NULL AND afv.deleted_at IS NULL
+         GROUP BY af.document_id, afv.content_hash`,
+        [idsJson],
+      );
   for (const row of handedRows) {
     if (existsSync(handedFile(dataDir, row.file))) {
       record(row.document_id, row.content_hash, row.at);
     }
   }
 
-  const pageRows = db.all<{ document_id: string; content_hash: string; at: string }>(
-    `SELECT dp.document_id, dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS at
-     FROM document_pages dp
-     JOIN documents d ON d.id = dp.document_id
-     WHERE dp.document_id IN (SELECT value FROM json_each(?))
-       AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL AND d.processing_version != 0
-     GROUP BY dp.document_id, dp.content_hash`,
-    [idsJson],
-  );
+  const pageRows = bulkAll
+    ? db.all<{ document_id: string; content_hash: string; at: string }>(
+        `SELECT dp.document_id, dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS at
+         FROM document_pages dp
+         JOIN documents d ON d.id = dp.document_id
+         WHERE d.kind = 'docx' AND d.deleted_at IS NULL AND d.processing_version != 0
+           AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL
+         GROUP BY dp.document_id, dp.content_hash`,
+      )
+    : db.all<{ document_id: string; content_hash: string; at: string }>(
+        `SELECT dp.document_id, dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS at
+         FROM document_pages dp
+         JOIN documents d ON d.id = dp.document_id
+         WHERE dp.document_id IN (SELECT value FROM json_each(?))
+           AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL AND d.processing_version != 0
+         GROUP BY dp.document_id, dp.content_hash`,
+        [idsJson],
+      );
   for (const row of pageRows) record(row.document_id, row.content_hash, row.at);
 
   for (const row of rows) {

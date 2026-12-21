@@ -168,7 +168,7 @@ export function createWordRedlines(options: WordRedlinesOptions) {
   return {
     async compareWordVersions(documentId: unknown): Promise<CompareWordVersionsResult> {
       if (typeof documentId !== "string" || documentId === "") {
-        throw new InvalidInputError("A Document id must be a non-empty string.");
+        throw new InvalidInputError({ key: "error.redline.documentId" });
       }
       const doc = options.document(documentId);
       if (doc.kind !== "docx" || !doc.earlierWordVersion) {

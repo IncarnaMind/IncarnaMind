@@ -1,6 +1,10 @@
 export const messages = {
   "error.history.gone": "That version is no longer kept.",
   "error.redline.noEarlierVersion": "No earlier version of this Word file is kept to compare.",
+  "error.redline.documentId": "A Document id must be a non-empty string.",
+  "error.redline.requestId": "The check request is missing an id.",
+  "error.redline.alreadyRunning": "That check is already running.",
+  "error.redline.notRedline": "This Note is not a Word version comparison.",
   "error.versions.unknownTarget": "That item’s version list couldn’t be opened.",
   "error.versions.unknownVersion": "That version wasn’t found.",
   "error.versions.noCompare": "This item doesn’t support word-by-word comparison.",
