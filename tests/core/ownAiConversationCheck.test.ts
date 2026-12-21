@@ -1,8 +1,8 @@
 /**
  * A check asked in a Note's conversation shares the Note's active `CheckShare` so
- * `check_mind_yourself` and `report_check` size each page to at most 90 sentences within 32,000
- * bytes (with no pre-loaded Passages on conversation pages), number sentences across the whole
- * check, chain through `report_check`, and never inject app carry-on messages (#4057).
+ * `check_mind_yourself` and `report_check` size each prose page to at most 10 sentences within
+ * 32,000 bytes (with no pre-loaded Passages on conversation pages), number sentences across the
+ * whole check, chain through `report_check`, and never inject app carry-on messages (#4057, #4036).
  */
 
 import { existsSync } from "node:fs";
@@ -484,8 +484,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
             sentences = reported.sentences ?? [];
             passages = reported.passages;
           }
-          expect(secondBatchLength).toBeGreaterThan(70);
-          expect(secondBatchLength).toBeLessThan(260);
+          expect(secondBatchLength).toBe(CONVERSATION_CHECK_PAGE_SENTENCES);
           return { kind: "finished", reply: "All 260 sentences are supported." };
         });
         const { core, mindId, turns, ended, counts, cleanup } = await setupNote(adapter, {
@@ -667,8 +666,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         );
         const page2Sentences = afterFirst.sentences ?? [];
         const page2Task = afterFirst.task ?? "";
-        expect(page2Sentences.length).toBeGreaterThanOrEqual(16);
-        const partialCount = 8;
+        expect(page2Sentences.length).toBe(CONVERSATION_CHECK_PAGE_SENTENCES);
+        const partialCount = 6;
         const skipped = page2Sentences.slice(partialCount);
         const reported1 = await reportBatch(
           agent,
@@ -1108,7 +1107,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 
     it.each(NOTE_CONVERSATION_CLIENTS)("checks edits between hand-overs (%s)", async (client) => {
       const editedSentence = "Harbour crossing 2 carried 99,999 passengers in 2025.";
-      const editedHeldSentence = "Harbour crossing 20 carried 99,020 passengers in 2025.";
+      const editedHeldSentence = "Harbour crossing 10 carried 99,010 passengers in 2025.";
       const addedSentence = "Harbour crossing 999 carried 10,999 passengers in 2025.";
       const afterFirstBatch = gate();
       const edited = gate();
@@ -1135,7 +1134,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           cites,
         );
         const heldEdits = firstReported.sentences?.filter(
-          ({ text }) => text === sentenceFor(20) || text === sentenceFor(21),
+          ({ text }) => text === sentenceFor(10) || text === sentenceFor(11),
         );
         expect(heldEdits).toHaveLength(2);
         afterFirstBatch.reached();
@@ -1171,7 +1170,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           const fragment = mindClient.doc.getXmlFragment(MIND_CONTENT_FIELD);
           for (const [index, sentence] of [
             [1, editedSentence],
-            [19, editedHeldSentence],
+            [9, editedHeldSentence],
           ] as const) {
             const block = fragment.get(index);
             const content = block instanceof Y.XmlElement ? block.get(0) : undefined;
@@ -1179,7 +1178,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
             content.delete(0, content.length);
             content.insert(0, sentence);
           }
-          fragment.delete(20, 1);
+          fragment.delete(10, 1);
           const extra = new Y.XmlElement("paragraph");
           extra.setAttribute("id", "added-between-handovers");
           extra.insert(0, [new Y.XmlText(addedSentence)]);
@@ -1339,9 +1338,8 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         await core.askInNote({ mindId, words: "Check this Note." });
         const final = await ended(1, 45_000);
         expect(final?.state).toBe("landed");
-        // 500 short sentences: page 1 draws 3, then 90 per page -> 7 pages (3, 90, 90, 90, 90, 90, 47).
-        expect(batches.length).toBeGreaterThanOrEqual(6);
-        expect(batches.length).toBeLessThanOrEqual(8);
+        // 500 short sentences: page 1 draws 3, then 10 per page -> 51 pages (3, 49×10, 7).
+        expect(batches.length).toBe(51);
         expect(batches[0]?.sentences.length).toBe(DEFAULT_CHECK_FIRST_DRAW);
         expect(batches[1]?.sentences.length).toBe(CONVERSATION_CHECK_PAGE_SENTENCES);
         expect(batches.every((b) => b.sentences.length <= CONVERSATION_CHECK_PAGE_SENTENCES)).toBe(
@@ -1486,24 +1484,19 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
         if (turnNumber === 1) {
-          const rep1 = await reportBatch(
-            agent,
-            mindId,
-            first.task,
-            first.sentences,
-            first.passages,
-            cites,
-          );
-          expect(rep1.sentences?.length).toBe(90);
-          const rep2 = await reportBatch(
-            agent,
-            mindId,
-            rep1.task ?? "",
-            rep1.sentences ?? [],
-            rep1.passages,
-            cites,
-          );
-          expect(rep2.sentences?.length).toBe(27);
+          let task = first.task;
+          let sentences = first.sentences;
+          let passages = first.passages;
+          let landed = 0;
+          while (landed < 93 && sentences.length > 0) {
+            const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+            landed += next.marked;
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+            passages = next.passages;
+          }
+          expect(landed).toBe(93);
+          expect(sentences.length).toBe(CONVERSATION_CHECK_PAGE_SENTENCES);
           return { kind: "finished", reply: "Checked the first section." };
         }
         let task = first.task;
@@ -1608,9 +1601,11 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         );
         const taskB = repA.task ?? "";
         const sentencesB = repA.sentences ?? [];
-        expect(sentencesB).toHaveLength(90);
+        expect(sentencesB).toHaveLength(CONVERSATION_CHECK_PAGE_SENTENCES);
         expect(sentencesB[0]?.n).toBe(DEFAULT_CHECK_FIRST_DRAW + 1);
-        expect(sentencesB.at(-1)?.n).toBe(DEFAULT_CHECK_FIRST_DRAW + 90);
+        expect(sentencesB.at(-1)?.n).toBe(
+          DEFAULT_CHECK_FIRST_DRAW + CONVERSATION_CHECK_PAGE_SENTENCES,
+        );
 
         const probe1 = (await agent.callTool({
           name: "report_check",
@@ -1736,16 +1731,16 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
     });
 
     // Conversation page 1 draws DEFAULT_CHECK_FIRST_DRAW (3) and later pages cap at
-    // CONVERSATION_CHECK_PAGE_SENTENCES (90) as well as 32,000 bytes: 300 short sentences draw 3 on
-    // page 1 then 90 per page; boundary checks 3+90 (2 pages, page 2 left: 0) vs 3+91 (3 pages, page
+    // CONVERSATION_CHECK_PAGE_SENTENCES (10) as well as 32,000 bytes: 50 short sentences draw 3 on
+    // page 1 then 10 per page; boundary checks 3+10 (2 pages, page 2 left: 0) vs 3+11 (3 pages, page
     // 2 left: 1); and the progress line never counts down through a give-back or "nothing to check".
-    it("caps conversation pages at 90 sentences (with boundary 90 vs 91) and keeps the progress line monotonic through a give-back", async () => {
+    it("caps conversation pages at 10 sentences (with boundary 10 vs 11) and keeps the progress line monotonic through a give-back", async () => {
       const pageSummary: Record<
         number,
         { firstCount: number; secondCount: number; secondLeft: number; pages: number }
       > = {};
       for (const totalSentences of [
-        300,
+        50,
         DEFAULT_CHECK_FIRST_DRAW + CONVERSATION_CHECK_PAGE_SENTENCES,
         DEFAULT_CHECK_FIRST_DRAW + CONVERSATION_CHECK_PAGE_SENTENCES + 1,
       ]) {
@@ -1793,14 +1788,14 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           cleanup();
         }
       }
-      expect(pageSummary[300]).toEqual({
+      expect(pageSummary[50]).toEqual({
         firstCount: 3,
-        secondCount: 90,
-        secondLeft: 207,
-        pages: 5,
+        secondCount: 10,
+        secondLeft: 37,
+        pages: 6,
       });
-      expect(pageSummary[93]).toEqual({ firstCount: 3, secondCount: 90, secondLeft: 0, pages: 2 });
-      expect(pageSummary[94]).toEqual({ firstCount: 3, secondCount: 90, secondLeft: 1, pages: 3 });
+      expect(pageSummary[13]).toEqual({ firstCount: 3, secondCount: 10, secondLeft: 0, pages: 2 });
+      expect(pageSummary[14]).toEqual({ firstCount: 3, secondCount: 10, secondLeft: 1, pages: 3 });
 
       const seenProgress: { done: number; total: number }[] = [];
       const { adapter } = runner(async (agent, request) => {
@@ -2037,16 +2032,15 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         const cites = new Map<string, CiteValue>();
         if (phase === "pre") {
           const first = structured<DrawnTaskResult>(
-            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: {
+                mindId,
+                only: Array.from({ length: 4 }, (_, i) => sentenceFor(i + 1)),
+              },
+            }),
           );
-          await reportBatch(
-            agent,
-            mindId,
-            first.task,
-            first.sentences.slice(0, 4),
-            first.passages,
-            cites,
-          );
+          await reportBatch(agent, mindId, first.task, first.sentences, first.passages, cites);
           return { kind: "finished", reply: "Pre-checked 4." };
         }
         if (isCheckButton) {
@@ -2568,38 +2562,32 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           const s1 = first.sentences[0];
           if (!s1) throw new Error("Expected sentence 1");
           cite1 = await citeForSentence(agent, s1, first.passages, cites);
-          const page2 = await reportBatch(
-            agent,
-            mindId,
-            first.task,
-            first.sentences,
-            first.passages,
-            cites,
-          );
-          const page2Sentences = page2.sentences ?? [];
-          expect(page2Sentences).toHaveLength(90);
-          for (const s of page2Sentences) recordNumber(s.n, s.text);
-          const c61 = page2Sentences.find((s) => s.text === sentenceFor(61));
+          let task = first.task;
+          let sentences = first.sentences;
+          let passages = first.passages;
+          let landed = 0;
+          while (landed < 53 && sentences.length > 0) {
+            const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+            landed += next.marked;
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+            passages = next.passages;
+            for (const s of sentences) recordNumber(s.n, s.text);
+          }
+          // Page 7 holds sentences 54..63; report 54..60 so 61..63 already carry turn-1 numbers.
+          expect(sentences).toHaveLength(10);
+          const c61 = sentences.find((s) => s.text === sentenceFor(61));
           crossing61Turn1N = c61?.n ?? -1;
           expect(crossing61Turn1N).toBe(61);
-          await reportBatch(
-            agent,
-            mindId,
-            page2.task ?? "",
-            page2Sentences.slice(0, 60 - DEFAULT_CHECK_FIRST_DRAW),
-            page2.passages,
-            cites,
-          );
+          await reportBatch(agent, mindId, task, sentences.slice(0, 7), passages, cites);
           return { kind: "finished", reply: "Reported first 60." };
         }
 
-        expect(first.sentences).toHaveLength(60);
+        expect(first.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
         expect(first.sentences[0]?.text).toBe(sentenceFor(61));
         crossing61Turn2N = first.sentences[0]?.n ?? -1;
         expect(crossing61Turn2N).toBe(61);
-        expect(first.sentences.map((s) => s.n)).toEqual(
-          Array.from({ length: 60 }, (_, idx) => 61 + idx),
-        );
+        expect(first.sentences.map((s) => s.n)).toEqual([61, 62, 63]);
 
         // Submitting n=1 with crossing 1's Citation under turn 2's task must be refused and never land on 61.
         const staleReport = (await agent.callTool({
@@ -2614,15 +2602,19 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         staleRefused.reached();
         await continueTurn2.shut;
 
-        const rep2 = await reportBatch(
-          agent,
-          mindId,
-          first.task,
-          first.sentences,
-          first.passages,
-          cites,
-        );
-        expect(rep2.marked).toBe(60);
+        let task = first.task;
+        let sentences = first.sentences;
+        let passages = first.passages;
+        let totalTurn2 = 0;
+        while (sentences.length > 0) {
+          for (const s of sentences) recordNumber(s.n, s.text);
+          const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+          totalTurn2 += next.marked;
+          task = next.task ?? "";
+          sentences = next.sentences ?? [];
+          passages = next.passages;
+        }
+        expect(totalTurn2).toBe(60);
         return { kind: "finished", reply: "Reported remaining 60." };
       });
 
@@ -2720,46 +2712,70 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 
         if (turnNumber === 1) {
           expect(first.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
-          const page2 = await reportBatch(
-            agent,
-            mindId,
-            first.task,
-            first.sentences,
-            first.passages,
-            cites,
-          );
-          const page2Sentences = page2.sentences ?? [];
-          expect(page2Sentences).toHaveLength(90);
-          for (const s of page2Sentences) recordNumber(s.n, s.text);
+          let task = first.task;
+          let sentences = first.sentences;
+          let passages = first.passages;
+          let landed = 0;
+          while (landed < 53 && sentences.length > 0) {
+            const next = await reportBatch(agent, mindId, task, sentences, passages, cites);
+            landed += next.marked;
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+            passages = next.passages;
+            for (const s of sentences) recordNumber(s.n, s.text);
+          }
+          // Report page 7 (54..63), then draw page 8 (64..73) and report only 64 so 65..73 keep turn-1 numbers.
+          expect(sentences).toHaveLength(10);
+          const after7 = await reportBatch(agent, mindId, task, sentences, passages, cites);
+          const page8 = after7.sentences ?? [];
+          expect(page8).toHaveLength(10);
+          for (const s of page8) recordNumber(s.n, s.text);
+          // Report sentence 64 only, leaving 65..73 already numbered from turn 1.
           await reportBatch(
             agent,
             mindId,
-            page2.task ?? "",
-            page2Sentences.slice(0, 60 - DEFAULT_CHECK_FIRST_DRAW),
-            page2.passages,
+            after7.task ?? "",
+            page8.slice(0, 1),
+            after7.passages,
             cites,
           );
-          return { kind: "finished", reply: "Turn 1 reported 60." };
+          return { kind: "finished", reply: "Turn 1 reported 64." };
         }
 
         if (turnNumber === 2) {
-          // Sentences 61..64 and 66..93 kept their turn-1 numbers; edited sentence 65 got a new number >= 94.
-          const byText = new Map(first.sentences.map((s) => [s.text, s.n]));
-          for (const idx of [61, 62, 63, 64, 66, 67, 89, 90]) {
+          // Collect all remaining sentences across pages of turn 2 except the last 5.
+          const byText = new Map<string, number>();
+          let task = first.task;
+          let sentences = first.sentences;
+          let passages = first.passages;
+          let reported = 0;
+          const targetReport = 31; // 100 - 64 - 5 = 31
+          while (sentences.length > 0 && reported < targetReport) {
+            for (const s of sentences) {
+              recordNumber(s.n, s.text);
+              byText.set(s.text, s.n);
+            }
+            const take = Math.min(sentences.length, targetReport - reported);
+            const next = await reportBatch(
+              agent,
+              mindId,
+              task,
+              sentences.slice(0, take),
+              passages,
+              cites,
+            );
+            reported += next.marked;
+            task = next.task ?? "";
+            sentences = next.sentences ?? [];
+            passages = next.passages;
+          }
+          // Untouched sentences 66..73 kept their turn-1 numbers; edited sentence 65 got a new number >= 74.
+          for (const idx of [66, 67, 68, 69, 70, 71, 72, 73]) {
             expect(byText.get(sentenceFor(idx))).toBe(idx);
           }
           editedN = byText.get(edited65) ?? -1;
-          expect(editedN).toBeGreaterThanOrEqual(94);
+          expect(editedN).toBeGreaterThanOrEqual(74);
           expect(editedN).not.toBe(65);
-          // Report everything except the last 5 so turn 3 can join an active Check button share.
-          await reportBatch(
-            agent,
-            mindId,
-            first.task,
-            first.sentences.slice(0, first.sentences.length - 5),
-            first.passages,
-            cites,
-          );
           return { kind: "finished", reply: "Turn 2 reported most." };
         }
 
@@ -2805,7 +2821,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
 
         await core.askInNote({ mindId, conversationId: convOf(start), words: "continue" });
         await ended(2);
-        expect(editedN).toBeGreaterThanOrEqual(91);
+        expect(editedN).toBeGreaterThanOrEqual(74);
 
         // Now Check button starts first on the 5 remaining sentences (draws 3 as 1..3), then turn 3 joins.
         const btnStart = await core.checkWithOwnAi(mindId);
@@ -2845,7 +2861,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
         );
         expect(page1.sentences).toHaveLength(DEFAULT_CHECK_FIRST_DRAW);
-        const rep0 = await reportBatch(
+        let rep1: ReportResult = await reportBatch(
           agent,
           mindId,
           page1.task,
@@ -2853,15 +2869,20 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           page1.passages,
           cites,
         );
-        expect(rep0.sentences).toHaveLength(90);
-        const rep1 = await reportBatch(
-          agent,
-          mindId,
-          rep0.task ?? "",
-          rep0.sentences ?? [],
-          rep0.passages,
-          cites,
-        );
+        expect(rep1.sentences).toHaveLength(CONVERSATION_CHECK_PAGE_SENTENCES);
+        let landed = page1.sentences.length;
+        while (landed < 93 && (rep1.sentences?.length ?? 0) > 0) {
+          rep1 = await reportBatch(
+            agent,
+            mindId,
+            rep1.task ?? "",
+            rep1.sentences ?? [],
+            rep1.passages,
+            cites,
+          );
+          landed += rep1.marked;
+        }
+        expect(landed).toBe(93);
         page1Reported.reached();
         await marksRemoved5.shut;
 
@@ -3291,10 +3312,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
       nextConvLease.end();
     });
 
-    // Too-long sentence first met on page 2 inside `report_check` (#4057): page 1 carries 3 normal
-    // sentences without touching sentence 4; `report_check` encounters sentence 4 (too-long) when
-    // drawing page 2, marks it `too-long`, hands out the remaining 88 normal sentences, and includes
-    // the too-long verdict in `check_run`'s `not_checked` count.
+    // Too-long sentence first met on page 2 inside `report_check` (#4057, #4036): page 1 carries 3
+    // normal sentences without touching sentence 4; `report_check` encounters sentence 4 (too-long)
+    // when drawing page 2, marks it `too-long`, hands out the next 10 normal sentences (then the
+    // rest in pages of 10), and includes the too-long verdict in `check_run`'s `not_checked` count.
     it("counts a too-long sentence first met on page 2 inside report_check in check_run", async () => {
       const tooLongSentence = `Harbour dossier note ${"detailed berth inspection log ".repeat(2_200)}ended.`;
       expect(tooLongSentence.length).toBeGreaterThan(60_000);
@@ -3316,18 +3337,21 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           cites,
         );
         page2Texts = (rep1.sentences ?? []).map((s) => s.text);
-        expect(page2Texts).toHaveLength(88);
+        expect(page2Texts).toHaveLength(CONVERSATION_CHECK_PAGE_SENTENCES);
         expect(page2Texts[0]).toBe(sentenceFor(5));
-        expect(page2Texts.at(-1)).toBe(sentenceFor(92));
-        const rep2 = await reportBatch(
-          agent,
-          mindId,
-          rep1.task ?? "",
-          rep1.sentences ?? [],
-          rep1.passages,
-          cites,
-        );
-        expect(rep2.marked).toBe(88);
+        expect(page2Texts.at(-1)).toBe(sentenceFor(14));
+        let task = rep1.task ?? "";
+        let sentences = rep1.sentences ?? [];
+        let passages = rep1.passages;
+        let restMarked = 0;
+        while (sentences.length > 0) {
+          const rep = await reportBatch(agent, mindId, task, sentences, passages, cites);
+          restMarked += rep.marked;
+          task = rep.task ?? "";
+          sentences = rep.sentences ?? [];
+          passages = rep.passages;
+        }
+        expect(restMarked).toBe(88);
         return { kind: "finished", reply: "Checked 91 normal and skipped 1 too-long on page 2." };
       });
 
@@ -3346,7 +3370,7 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         await core.askInNote({ mindId, words: "Check this Note." });
         const end = await ended(1);
         expect(end?.state).toBe("landed");
-        expect(page2Texts).toHaveLength(88);
+        expect(page2Texts).toHaveLength(CONVERSATION_CHECK_PAGE_SENTENCES);
 
         const noteView = await noteCheckView(core, mindId);
         try {

@@ -163,6 +163,12 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.onlyInvalid":
+    "only must be a non-empty list of sentence texts copied from the note.",
+  "agents.check.onlyNoMatch.one":
+    "No sentence in this note matched only: {texts}. No page was given and nothing changed.",
+  "agents.check.onlyNoMatch.other":
+    "No sentences in this note matched these entries in only: {texts}. No page was given and nothing changed.",
   "agents.check.quotedRemoved":
     "The Document at {files} was removed; {index} lists the files there now, so quote the one that holds these words instead.",
   "agents.check.readSheetPartsFirst":
@@ -197,6 +203,8 @@ export const messages = {
     "This report was shortened ({count} more items not listed): call check_mind_yourself for any remaining sentences.",
   "agents.check.reportNothingLeft":
     "Nothing is left to check in this note: every sentence that needs a result has one. Answer the User.",
+  "agents.check.reportPageFirst":
+    "Report these sentences with report_check first (its result gives the next page), or pass only if the User asked about particular sentences.",
   "agents.check.results": "Give results: one result for each sentence, {max} at most.",
   "agents.check.rowsNotAnswered":
     "Not read in rows: {rows}. Give each row one answer, “all” or a list of the figures it applies to; until then, each counts for every figure.",

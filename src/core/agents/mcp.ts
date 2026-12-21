@@ -903,6 +903,10 @@ export function createAgentServer(
           .describe("Re-judge every sentence when asked to check again."),
         sheetsFrom: z.number().int().min(0).optional().describe("Next workbook sheetsNext offset."),
         task: z.string().optional().describe("Task id."),
+        only: z
+          .array(z.string())
+          .optional()
+          .describe("Sentence texts when asked about specific ones."),
       }),
       outputSchema: z.object({
         mindId: z.string(),

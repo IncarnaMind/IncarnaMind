@@ -3434,6 +3434,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           peekShare: (targetMindId) => of.turnChecks.peekShare(targetMindId),
           checkNumbering: (targetMindId) => of.turnChecks.numbering(targetMindId),
           onShareTask: (targetMindId, task) => of.turnChecks.claim(targetMindId, task),
+          changedMind: (targetMindId) =>
+            of.applied.some((each) => each.mindId === targetMindId) ||
+            of.noteChanges.has(targetMindId) ||
+            [...of.waiting.values()].some((each) => each.mindId === targetMindId) ||
+            of.made.some((each) => each.mindId === targetMindId),
           onCheckRepeated: (targetMindId, detail) => of.turnChecks.repeated(targetMindId, detail),
           landingDraft: (targetMindId, requestId, callId) => {
             drafts.landing(conversation.id, targetMindId, requestId, callId);
