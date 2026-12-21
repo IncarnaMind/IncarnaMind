@@ -1,6 +1,7 @@
 import {
   Component,
   type FocusEvent,
+  Fragment,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -19,7 +20,6 @@ import { answerInNote, focusNoteAsk } from "../../ownAiInNote";
 import { visible, visibleExactly } from "../../visibleText";
 import { TipPopover } from "../TipPopover";
 import { useTip } from "../useTip";
-import { answersPlace, answersWait } from "./answersWait";
 import { noteLineAt, noteScrollerOf } from "./noteAskBox";
 import {
   defaultOfferedAnswer,
@@ -30,6 +30,7 @@ import {
   offeredToolbarTabIndex,
   PlainAskButtons,
 } from "./OfferedAskButtons";
+import { useMeasured, useWide, Whole } from "./OwnAskWhole";
 import { useLiveOurToolAction } from "./OwnStepText";
 import {
   allLinesOf,
@@ -55,200 +56,23 @@ import {
   steersWords,
 } from "./ownAskWords";
 import { firstLine, shownOf, titleText } from "./ownToolCardWords";
+import {
+  AllowReadyAnnouncement,
+  commandNeedsMore,
+  primaryAllowAnswerOf,
+  primaryAllowOptionOf,
+  SHOW_REST_ANSWER,
+  ShowRestButton,
+  type ToolbarFocusTarget,
+  useAnswersWait,
+  useFirstPress,
+  useShowRest,
+} from "./ShowRestButton";
 
 export { OwnStepText, WaitingLine } from "./OwnStepText";
 export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
-
-/**
- * Calls `measure` now, and again whenever `element` changes size or a font finishes loading: a
- * narrower window or a late font wraps text into more lines.
- */
-function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void, key: unknown) {
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again for each value.
-  useLayoutEffect(() => {
-    const target = element.current;
-    if (!target) return;
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(target);
-    let current = true;
-    void document.fonts?.ready.then(() => {
-      if (current) measure();
-    });
-    return () => {
-      current = false;
-      observer.disconnect();
-    };
-  }, [key]);
-}
-
-/**
- * A character of the thing, or a backslash with the one it escapes (#3988): a line never ends between
- * those two. A newline is never escaped: the shell reads a backslash before one as going on to the
- * next line, and the line ends there.
- */
-interface Unit {
-  text: string;
-  escape: boolean;
-}
-
-function unitsOf(text: string): Unit[] {
-  const chars = [...text];
-  const units: Unit[] = [];
-  for (let at = 0; at < chars.length; at++) {
-    const char = chars[at] ?? "";
-    const next = chars[at + 1];
-    if (char === "\\" && next !== undefined && next !== "\n") {
-      units.push({ text: char + next, escape: true });
-      at++;
-    } else units.push({ text: char, escape: false });
-  }
-  return units;
-}
-
-/** An escaped space: a line ending after one would read as ending in "\" (#3988). */
-const escapedSpace = (unit: Unit) => unit.escape && /\s/.test(unit.text.slice(1));
-
-/**
- * Text with each run of what isn't space kept whole on its line where it fits (#3988): a line never
- * ends inside one, as after its "-", nor inside a backslash's escape. A run in `wide`, wider than
- * the box, breaks between its pieces instead (`piecesOf`), each kept whole where it fits, and a
- * piece wider still breaks anywhere but inside an escape. By layout alone: what is read, selected or
- * copied is the text, character for character.
- */
-function Whole({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
-  const parts: { text: string; run: boolean }[] = [];
-  for (const unit of unitsOf(text)) {
-    const run = unit.escape || !/\s/.test(unit.text);
-    const last = parts.at(-1);
-    if (last?.run === run) last.text += unit.text;
-    else parts.push({ text: unit.text, run });
-  }
-  return parts.map((part, at) =>
-    part.run ? (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one text, which never move.
-      <Kept key={at} text={part.text} wide={wide} />
-    ) : (
-      part.text
-    ),
-  );
-}
-
-function Kept({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
-  if (!wide.has(text)) {
-    return (
-      <span data-kept="" className="own-ask-whole">
-        {text}
-      </span>
-    );
-  }
-  const pieces = piecesOf(text);
-  return (
-    <span data-kept="">
-      {pieces.length > 1
-        ? // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one run, which never move.
-          pieces.map((piece, at) => <Kept key={at} text={piece} wide={wide} />)
-        : escapesKept(text)}
-    </span>
-  );
-}
-
-/**
- * A run wider than the box in the pieces a line may end between, the first way that gives more than
- * one (#3988): after each "/"; else before each backslash, but not after an escaped space.
- */
-function piecesOf(text: string): string[] {
-  const slashes = text.split(/(?<=\/)(?!$)/);
-  if (slashes.length > 1) return slashes;
-  const pieces: string[] = [];
-  let before: Unit | undefined;
-  for (const unit of unitsOf(text)) {
-    const last = pieces.length - 1;
-    if (last >= 0 && !(unit.escape && before && !escapedSpace(before))) pieces[last] += unit.text;
-    else pieces.push(unit.text);
-    before = unit;
-  }
-  return pieces;
-}
-
-/**
- * A piece wider than the box, which a line may end anywhere in but inside a backslash's escape, nor
- * between an escaped space and what it is joined to (#3988).
- */
-function escapesKept(text: string): ReactNode[] {
-  const parts: ReactNode[] = [];
-  let plain = "";
-  const units = unitsOf(text);
-  for (let at = 0; at < units.length; at++) {
-    const unit = units[at];
-    if (!unit) continue;
-    if (!unit.escape) {
-      plain += unit.text;
-      continue;
-    }
-    const next = units[at + 1];
-    const joined = escapedSpace(unit) && next !== undefined && !escapedSpace(next);
-    if (plain !== "") parts.push(plain);
-    plain = "";
-    parts.push(
-      <span key={at} className="own-ask-escaped">
-        {joined ? unit.text + next.text : unit.text}
-      </span>,
-    );
-    if (joined) at++;
-  }
-  if (plain !== "") parts.push(plain);
-  return parts;
-}
-
-/**
- * The runs and pieces `Whole` draws in `element` that are wider than its box. Kept whole, such a run
- * would take the whole width for its last line too, and push what follows it to a line of its own.
- */
-function useWide(element: RefObject<HTMLElement | null>, text: string): ReadonlySet<string> {
-  const [wide, setWide] = useState<ReadonlySet<string>>(() => new Set());
-  // Where a scrollbar takes room, drawing a run in pieces can take away the scrollbar that made it
-  // too wide (#3988): while the text and the width of the box it scrolls in stay, a run once wide
-  // stays wide, so the two can't undo each other.
-  const found = useRef({ text: "", width: 0, wide: new Set<string>() });
-  useMeasured(
-    element,
-    () => {
-      const box = element.current;
-      if (!box?.clientWidth) return;
-      const edges = getComputedStyle(box);
-      const room =
-        box.clientWidth -
-        Number.parseFloat(edges.paddingLeft) -
-        Number.parseFloat(edges.paddingRight);
-      const outer = (box.parentElement ?? box).offsetWidth;
-      if (found.current.text !== text || found.current.width !== outer) {
-        found.current = { text, width: outer, wide: new Set() };
-      }
-      const range = document.createRange();
-      const next = new Set<string>(found.current.wide);
-      for (const kept of box.querySelectorAll("[data-kept]")) {
-        let width = 0;
-        // Its text alone: a piece drawn in it has a box of its own, counted again by its range.
-        const texts = document.createTreeWalker(kept, NodeFilter.SHOW_TEXT);
-        for (let each = texts.nextNode(); each; each = texts.nextNode()) {
-          range.selectNodeContents(each);
-          for (const line of range.getClientRects()) width += line.width;
-        }
-        if (width > room + 0.5) next.add(kept.textContent ?? "");
-      }
-      found.current.wide = next;
-      setWide((was) =>
-        was.size === next.size && [...next].every((each) => was.has(each)) ? was : next,
-      );
-    },
-    // Measured again once it draws a wide run's pieces.
-    `${text}\u0000${[...wide].join("\u0000")}`,
-  );
-  return wide;
-}
 
 /** `text` before its last word, and its last word with what follows it. */
 function lastWord(text: string, language: string): [string, string] {
@@ -300,14 +124,31 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
       if (!(row instanceof HTMLElement)) return;
       delete row.dataset.stacked;
       delete row.dataset.split;
+      const slot = element.style.getPropertyValue("--own-ask-allow-slot");
+      const slotPx = Number.parseFloat(slot) || 0;
       row.style.cssText = "position: absolute; inset: 0 0 auto; visibility: hidden";
+      if (slot) row.style.setProperty("--own-ask-allow-slot", slot);
       element.parentElement.append(row);
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-      const buttons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")];
+      const allButtons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")];
+      const replacedWidth =
+        allButtons
+          .find((each) => each.hasAttribute("data-replaced-by-show-rest"))
+          ?.getBoundingClientRect().width ?? 0;
+      const buttons = allButtons.filter((each) => !each.hasAttribute("data-replaced-by-show-rest"));
       for (const each of buttons) each.hidden = false;
+      const widthOf = (each: HTMLButtonElement) => {
+        const natural = each.getBoundingClientRect().width;
+        if (each.dataset.testid === "own-ask-show-rest") {
+          return Math.max(Math.ceil(natural), Math.ceil(replacedWidth), slotPx);
+        }
+        if (each.hasAttribute("data-allow-slot")) {
+          return Math.max(Math.ceil(natural), slotPx);
+        }
+        return natural;
+      };
       const needed = (some: HTMLButtonElement[]) =>
-        some.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
-        gap * Math.max(0, some.length - 1);
+        some.reduce((sum, each) => sum + widthOf(each), 0) + gap * Math.max(0, some.length - 1);
       const next = {
         whole: needed(buttons) > element.clientWidth + 0.5,
         short: needed(buttons.filter((each) => !each.dataset.lasting)) > element.clientWidth + 0.5,
@@ -759,58 +600,6 @@ function lookAt(
         : false,
     layout: "",
   };
-}
-
-/**
- * Whether a card's answers take no press yet (`answersWait`), watched after each change of the card
- * and as it or the window changes size.
- */
-function useAnswersWait(
-  question: string,
-  card: RefObject<HTMLElement | null>,
-  toolbar: RefObject<HTMLElement | null>,
-  allowShown = true,
-) {
-  // Just come into view, or drawn anywhere new on it, its answers take no press, nor the focus a
-  // press gives: one meant for what was there before never answers.
-  const [waiting, setWaiting] = useState(true);
-  const wait = useRef<ReturnType<typeof answersWait> | null>(null);
-  wait.current ??= answersWait(setWaiting);
-  const settledUnseen = useRef({ question: "", unseen: false });
-  if (settledUnseen.current.question !== question) {
-    settledUnseen.current = { question, unseen: false };
-  }
-  if (!waiting && !allowShown) settledUnseen.current.unseen = true;
-  const watch = useRef(() => {});
-  watch.current = () => {
-    const element = card.current;
-    const row = toolbar.current;
-    if (element && row) {
-      wait.current?.seen(
-        answersPlace(
-          `${question}\u0000${settledUnseen.current.unseen && allowShown ? 1 : 0}`,
-          element,
-          row.children,
-        ),
-      );
-    }
-  };
-  useLayoutEffect(() => watch.current());
-  useLayoutEffect(() => {
-    const element = card.current;
-    if (!element) return;
-    const moved = () => watch.current();
-    const observer = new ResizeObserver(moved);
-    observer.observe(element);
-    // A zoom changes no size the card measures in, only how large it is drawn.
-    window.addEventListener("resize", moved);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", moved);
-      wait.current?.dispose();
-    };
-  }, [card]);
-  return waiting;
 }
 
 /** How far, in CSS pixels, the pointer may move from where it pressed and still be on that spot. */
@@ -1446,6 +1235,7 @@ function useFit(
       if (
         target instanceof HTMLElement &&
         element.contains(target) &&
+        !target.hasAttribute("data-focus-without-scroll") &&
         target.matches(".own-ask-shown, [data-testid='own-ask-facts']") &&
         target.matches(":focus-visible")
       ) {
@@ -1548,6 +1338,7 @@ function useFit(
   return {
     ...fit,
     ...seen,
+    inView: seen.shown,
     shown: read && seen.shown,
     reachable: read && seen.reachable,
     said,
@@ -1630,10 +1421,13 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
   const facts = factsWords(t, language, action, agent);
   const card = useRef<HTMLFieldSetElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLPreElement>(null);
   const named = useRef<HTMLParagraphElement>(null);
   const toolbar = useRef<HTMLDivElement>(null);
+  const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
+  const cut = useCut(box, question.id);
   const read = useDrawnOnce(question.id, card, () =>
     lookAt(
       card.current,
@@ -1643,11 +1437,33 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
       named.current,
     ),
   );
-  const waiting = useAnswersWait(question.id, card, toolbar, read);
+  const primaryAllow = primaryAllowAnswerOf(question.options, question.answers);
+  const showRest = useShowRest({
+    questionId: question.id,
+    language,
+    command: action.kind === "command",
+    allowShown: read,
+    needsMore:
+      action.kind === "command" &&
+      !read &&
+      commandNeedsMore(card.current, body.current, box.current, cut.below, true),
+    primaryAllow,
+    card,
+    body,
+    shownBox: box,
+    actions,
+    toolbar,
+    allowButton: () => (primaryAllow ? buttons.current.get(primaryAllow) : undefined),
+    afterScroll: () => cut.measure(),
+  });
+  const allowOpt = primaryAllowOptionOf(question.options);
+  const allowLabel = allowOpt ? offeredOptionLabel(t, allowOpt) : t("ownAsk.answer.once");
+  const waiting = useAnswersWait(question.id, card, toolbar, read, showRest.ever);
   // As on the fitted card: a press, or a key held, that began while the answers took none never
   // answers when it ends after, nor does a key that brought an answer into view.
   const early = useRef({ pointer: false, key: false });
   const liveAction = useLiveOurToolAction(action);
+  const unmatchedRepeat = useFirstPress();
   return (
     <fieldset
       ref={card}
@@ -1682,7 +1498,12 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           )}
         </div>
         {(shown !== null || content !== "") && (
-          <div ref={box} className="own-ask-shown">
+          <div
+            ref={box}
+            tabIndex={cut.above || cut.below || showRest.ever ? 0 : undefined}
+            onScroll={cut.measure}
+            className="own-ask-shown"
+          >
             {shown !== null && (
               <pre ref={text} data-testid="own-ask-value" className="own-ask-value own-ask-text">
                 {shown}
@@ -1699,7 +1520,16 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           </div>
         )}
       </div>
-      <div data-unseen={!read || undefined} className="approval-actions own-ask-actions">
+      <div
+        ref={actions}
+        data-unseen={!read || undefined}
+        className="approval-actions own-ask-actions"
+      >
+        <AllowReadyAnnouncement
+          questionId={question.id}
+          ready={showRest.announced && !waiting}
+          allowLabel={allowLabel}
+        />
         <div
           ref={toolbar}
           role="toolbar"
@@ -1728,8 +1558,19 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
             answers={question.answers}
             read={read}
             waiting={waiting}
+            showRest={showRest.showRest}
+            everShowRest={showRest.ever}
+            showRestRef={showRest.setButtonRef}
+            onShowRest={(event) => {
+              if (waiting || early.current[clickedBy(event)] || unmatchedRepeat(event)) return;
+              showRest.press(event);
+            }}
+            register={(answerId, element) => {
+              if (element) buttons.current.set(answerId, element);
+              else buttons.current.delete(answerId);
+            }}
             onAnswer={(chosen, event) => {
-              if (waiting || early.current[clickedBy(event)]) return;
+              if (waiting || early.current[clickedBy(event)] || unmatchedRepeat(event)) return;
               if (
                 !isRejectNoteAnswer(chosen, question.options) &&
                 !read &&
@@ -1791,14 +1632,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   const toolbar = useRef<HTMLDivElement>(null);
   const offered = question.options && question.options.length > 0 ? question.options : null;
   const offeredHasWarning = Boolean(offered?.some((each) => each.warning));
-  const stackedAt = useStacked(
-    toolbar,
-    `${question.id}\u0000${language}\u0000${
-      offered
-        ? offered.map((each) => `${each.id}:${each.label || each.kind}`).join("\u0000")
-        : `${lasting.label}\u0000${untilEnd.label}`
-    }`,
-  );
+  const primaryAllow = primaryAllowAnswerOf(offered, question.answers);
   const read = useDrawnOnce(question.id, card, () =>
     lookAt(
       card.current,
@@ -1809,6 +1643,15 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ),
   );
   const settledCut = useRef(() => {});
+  const [stackedKeyExtra, setStackedKeyExtra] = useState("");
+  const stackedAt = useStacked(
+    toolbar,
+    `${question.id}\u0000${language}\u0000${stackedKeyExtra}\u0000${
+      offered
+        ? offered.map((each) => `${each.id}:${each.label || each.kind}`).join("\u0000")
+        : `${lasting.label}\u0000${untilEnd.label}`
+    }`,
+  );
   const fit = useFit(
     read,
     command,
@@ -1825,9 +1668,42 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     `${stackedAt.whole ? 1 : 0}${stackedAt.short ? 1 : 0}:${wide.size}`,
     settledCut,
   );
-  const waiting = useAnswersWait(question.id, card, toolbar, fit.shown);
+  const cut = useCut(shownBox, `${question.id}\u0000${open}`);
+  const bodyCut = useCut(
+    body,
+    `${question.id}\u0000${open}\u0000${change}\u0000${detailed.suggested}\u0000${detailed.request}\u0000${language}\u0000${fit.tight}\u0000${fit.room}\u0000${fit.bodyMax}\u0000${fit.landingScroll}`,
+  );
+  settledCut.current = () => {
+    cut.measure();
+    bodyCut.measure();
+  };
+  const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
+  const defaultAt: NoteAnswer | null = offered ? defaultOfferedAnswer(offered) : "deny";
+  const [chosenAt, setAt] = useState<ToolbarFocusTarget | null>(defaultAt);
+  const showRest = useShowRest({
+    questionId: question.id,
+    language,
+    command,
+    allowShown: fit.shown,
+    needsMore:
+      command &&
+      !fit.shown &&
+      commandNeedsMore(card.current, body.current, shownBox.current, cut.below, fit.inView),
+    primaryAllow,
+    card,
+    body,
+    shownBox,
+    actions,
+    toolbar,
+    allowButton: () => (primaryAllow ? buttons.current.get(primaryAllow) : undefined),
+    afterScroll: () => settledCut.current(),
+  });
+  const nextStackedExtra = `${showRest.showRest ? 1 : 0}${showRest.ever ? 1 : 0}`;
+  if (nextStackedExtra !== stackedKeyExtra) setStackedKeyExtra(nextStackedExtra);
+  const waiting = useAnswersWait(question.id, card, toolbar, fit.shown, showRest.ever);
   const lastingGone = offered === null && fit.tight >= 2;
-  const isLasting = (kind: NoteAnswer) => kind === "suggested" || kind === "request";
+  const isLasting = (kind: ToolbarFocusTarget): kind is Lasting =>
+    kind === "suggested" || kind === "request";
   // Too wide for one row: Deny and Allow once share a row where they fit, each lasting answer under
   // it, as wide as the card (#3988); else every answer stands one under another. Never for Details
   // opened: Details stays where it was pressed.
@@ -1859,15 +1735,6 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     },
     [mindId],
   );
-  const cut = useCut(shownBox, `${question.id}\u0000${open}`);
-  const bodyCut = useCut(
-    body,
-    `${question.id}\u0000${open}\u0000${change}\u0000${detailed.suggested}\u0000${detailed.request}\u0000${language}\u0000${fit.tight}\u0000${fit.room}\u0000${fit.bodyMax}\u0000${fit.landingScroll}`,
-  );
-  settledCut.current = () => {
-    cut.measure();
-    bodyCut.measure();
-  };
   const isCut = open && (cut.above || cut.below);
   const linesId = useId();
   // On one row Deny comes first and Allow once last, as the app's approval cards put them; one under
@@ -1883,15 +1750,32 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
             ...question.answers.filter(isLasting).reverse(),
           ]
         : question.answers;
-  const defaultAt: NoteAnswer | null = offered ? defaultOfferedAnswer(offered) : "deny";
-  const drawn = answers.filter(
-    (kind) =>
+  const drawn: ToolbarFocusTarget[] = answers.flatMap((kind): ToolbarFocusTarget[] => {
+    if (showRest.showRest && kind === primaryAllow) return [SHOW_REST_ANSWER];
+    if (
       !(lastingGone && isLasting(kind)) &&
-      (isRejectNoteAnswer(kind, offered ?? undefined) || fit.shown),
-  );
-  const [chosenAt, setAt] = useState<NoteAnswer | null>(defaultAt);
-  const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : defaultAt;
-  const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
+      (isRejectNoteAnswer(kind, offered ?? undefined) || fit.shown)
+    ) {
+      return [kind];
+    }
+    return [];
+  });
+  const fallbackAt: ToolbarFocusTarget | null =
+    defaultAt !== null && drawn.includes(defaultAt)
+      ? defaultAt
+      : drawn[0] === SHOW_REST_ANSWER
+        ? SHOW_REST_ANSWER
+        : defaultAt;
+  const at: ToolbarFocusTarget | null =
+    chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
+  const allowOpt = primaryAllowOptionOf(offered);
+  const allowLabel = allowOpt
+    ? offeredOptionLabel(t, allowOpt)
+    : primaryAllow === "suggested"
+      ? lasting.label
+      : primaryAllow === "request"
+        ? untilEnd.label
+        : t("ownAsk.answer.once");
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -1910,21 +1794,13 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     if (!next) return;
     event.preventDefault();
     setAt(next);
-    focusInPlace(buttons.current.get(next));
+    focusInPlace(next === SHOW_REST_ANSWER ? showRest.buttonEl.current : buttons.current.get(next));
   };
   // A press, or a key held, that began while the answers took none never answers when it ends
   // after: it was on its way before the card could be read.
   const early = useRef({ pointer: false, key: false });
   const [spot] = useState(sameSpot);
-  // The first press of a double-click: its second press answers only where the first was.
-  const firstPress = useRef<EventTarget | null>(null);
-  useEffect(() => {
-    const pressed = (event: globalThis.MouseEvent) => {
-      if (event.detail <= 1) firstPress.current = event.target;
-    };
-    document.addEventListener("mousedown", pressed, true);
-    return () => document.removeEventListener("mousedown", pressed, true);
-  }, []);
+  const unmatchedRepeat = useFirstPress();
   const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
     if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
     if (
@@ -1934,8 +1810,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ) {
       return;
     }
-    const first = firstPress.current;
-    if (event.detail > 1 && !(first instanceof Node && event.currentTarget.contains(first))) return;
+    if (unmatchedRepeat(event)) return;
     focusNoteAsk(mindId, card.current);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
   };
@@ -2272,7 +2147,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                     id={shownId}
                     // Where it can't show with the answers, Shift+Tab from the Note's input reaches it
                     // first, and Tab goes on from it to them (#3988).
-                    tabIndex={isCut || fit.short ? 0 : undefined}
+                    tabIndex={isCut || fit.short || showRest.ever ? 0 : undefined}
                     aria-describedby={isCut && lineCount > 1 ? linesId : undefined}
                     onScroll={(event) => {
                       cut.measure();
@@ -2324,11 +2199,23 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         data-unseen={!fit.shown || undefined}
         className="approval-actions own-ask-actions"
       >
+        <AllowReadyAnnouncement
+          questionId={question.id}
+          ready={showRest.announced && !waiting}
+          allowLabel={allowLabel}
+        />
         {coversBlocks}
         <div
           ref={toolbar}
           role="toolbar"
-          tabIndex={offeredToolbarTabIndex(offered, drawn.length, at, fit.shown, fit.reachable)}
+          tabIndex={offeredToolbarTabIndex(
+            offered,
+            drawn.length,
+            at,
+            fit.shown,
+            fit.reachable,
+            showRest.showRest,
+          )}
           aria-label={t("ownAsk.answers", { agent })}
           aria-orientation={stacked ? "vertical" : "horizontal"}
           data-split={split || undefined}
@@ -2342,7 +2229,10 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           }}
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
-            const pressed = [...buttons.current.values()].find((each) => each === event.target);
+            const pressed =
+              event.target === showRest.buttonEl.current
+                ? showRest.buttonEl.current
+                : [...buttons.current.values()].find((each) => each === event.target);
             if (pressed) early.current.key = keyHeldBack(event, pressed, waiting);
           }}
           onKeyDown={move}
@@ -2361,6 +2251,24 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
               shown={fit.shown}
               reachable={fit.reachable}
               waiting={waiting}
+              showRest={showRest.showRest}
+              everShowRest={showRest.ever}
+              showRestRef={showRest.setButtonRef}
+              onFocusShowRest={(event) => {
+                setAt(SHOW_REST_ANSWER);
+                if (!refocusing.current) keyedInPlace(event);
+              }}
+              onShowRest={(event) => {
+                if (
+                  waiting ||
+                  early.current[clickedBy(event)] ||
+                  spot.holds(event) ||
+                  unmatchedRepeat(event)
+                ) {
+                  return;
+                }
+                showRest.press(event);
+              }}
               register={(answerId, element) => {
                 if (element) buttons.current.set(answerId, element);
                 else buttons.current.delete(answerId);
@@ -2374,59 +2282,86 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           ) : (
             answers.map((kind) => {
               const allowHidden = kind !== "deny" && !fit.shown;
+              const isAllowSlot = kind === primaryAllow;
+              const replaced = showRest.showRest && isAllowSlot;
               return (
-                <button
-                  key={kind}
-                  ref={(element) => {
-                    if (element) buttons.current.set(kind, element);
-                    else buttons.current.delete(kind);
-                  }}
-                  type="button"
-                  hidden={lastingGone && isLasting(kind)}
-                  data-lasting={isLasting(kind) || undefined}
-                  tabIndex={
-                    kind === "deny"
-                      ? kind === at
-                        ? 0
-                        : -1
-                      : fit.reachable && fit.shown && kind === at
-                        ? 0
-                        : -1
-                  }
-                  aria-hidden={allowHidden || undefined}
-                  data-testid={`own-ask-${kind}`}
-                  aria-describedby={
-                    grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
-                  }
-                  onFocus={(event) => {
-                    setAt(kind);
-                    if (isLasting(kind)) refocus.current = { kind, role: "button" };
-                    if (!refocusing.current) keyedInPlace(event);
-                  }}
-                  onBlur={(event) => {
-                    if (isLasting(kind) && event.relatedTarget !== null) refocus.current = null;
-                  }}
-                  aria-disabled={waiting || undefined}
-                  onMouseDown={(event) => {
-                    if (waiting) event.preventDefault();
-                  }}
-                  onClick={(event) => answer(kind, event)}
-                  className={`approval-button ${
-                    kind === "once"
-                      ? "approval-button--primary"
-                      : kind === "deny"
-                        ? "approval-button--ghost"
-                        : ""
-                  }`}
-                >
-                  {kind === "suggested"
-                    ? lasting.label
-                    : kind === "request"
-                      ? untilEnd.label
-                      : kind === "once"
-                        ? t("ownAsk.answer.once")
-                        : t("ownAsk.answer.deny")}
-                </button>
+                <Fragment key={kind}>
+                  {replaced && (
+                    <ShowRestButton
+                      buttonRef={showRest.setButtonRef}
+                      tabIndex={at === SHOW_REST_ANSWER ? 0 : -1}
+                      waiting={waiting}
+                      onFocus={(event) => {
+                        setAt(SHOW_REST_ANSWER);
+                        if (!refocusing.current) keyedInPlace(event);
+                      }}
+                      onPress={(event) => {
+                        if (
+                          waiting ||
+                          early.current[clickedBy(event)] ||
+                          spot.holds(event) ||
+                          unmatchedRepeat(event)
+                        ) {
+                          return;
+                        }
+                        showRest.press(event);
+                      }}
+                    />
+                  )}
+                  <button
+                    ref={(element) => {
+                      if (element) buttons.current.set(kind, element);
+                      else buttons.current.delete(kind);
+                    }}
+                    type="button"
+                    hidden={lastingGone && isLasting(kind)}
+                    data-lasting={isLasting(kind) || undefined}
+                    data-replaced-by-show-rest={replaced || undefined}
+                    data-allow-slot={(!replaced && isAllowSlot && showRest.ever) || undefined}
+                    tabIndex={
+                      kind === "deny"
+                        ? kind === at
+                          ? 0
+                          : -1
+                        : fit.reachable && fit.shown && kind === at
+                          ? 0
+                          : -1
+                    }
+                    aria-hidden={allowHidden || undefined}
+                    data-testid={`own-ask-${kind}`}
+                    aria-describedby={
+                      grantsOf(kind).words && !lastingGone ? grantsOf(kind).id : undefined
+                    }
+                    onFocus={(event) => {
+                      setAt(kind);
+                      if (isLasting(kind)) refocus.current = { kind, role: "button" };
+                      if (!refocusing.current) keyedInPlace(event);
+                    }}
+                    onBlur={(event) => {
+                      if (isLasting(kind) && event.relatedTarget !== null) refocus.current = null;
+                    }}
+                    aria-disabled={waiting || undefined}
+                    onMouseDown={(event) => {
+                      if (waiting) event.preventDefault();
+                    }}
+                    onClick={(event) => answer(kind, event)}
+                    className={`approval-button ${
+                      kind === "once"
+                        ? "approval-button--primary"
+                        : kind === "deny"
+                          ? "approval-button--ghost"
+                          : ""
+                    }`}
+                  >
+                    {kind === "suggested"
+                      ? lasting.label
+                      : kind === "request"
+                        ? untilEnd.label
+                        : kind === "once"
+                          ? t("ownAsk.answer.once")
+                          : t("ownAsk.answer.deny")}
+                  </button>
+                </Fragment>
               );
             })
           )}

@@ -1,4 +1,5 @@
 export const messages = {
+  "ownAsk.allowReady": "{answer} is now available.",
   "ownAsk.announce": "{agent} asks: {title}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.announce.our": "{heading}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.answer.deny": "Deny",
@@ -254,6 +255,7 @@ export const messages = {
   "ownAsk.scope.session-memory": "Until this request ends.",
   "ownAsk.showChange": "Show the change",
   "ownAsk.showDetails": "Show details",
+  "ownAsk.showRest": "Show the rest",
   "ownAsk.steers": "This file changes how {agent} behaves from now on.",
   "ownAsk.steers.geminiShared": "Antigravity and Gemini CLI",
   "ownAsk.title.change": "Change a file",
