@@ -1,4 +1,6 @@
 import type { Logger, OwnAiPrompt } from "../adapters";
+import type { ClosestPlacesResult } from "./closestPlaces";
+import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
 import type { PreloadedNotePrompt } from "./preloadedRequest";
 import type { PreloadedNoteDelivery } from "./preloadNoteState";
@@ -15,6 +17,8 @@ export interface SentRequest {
   composed?: { kind: string };
   /** Quote-gating record kept after editing a held Fix or reading a damaged/legacy row (#822). */
   quoteCheck?: unknown;
+  /** Non-blocking closest-places search started beside file layout (#4854). */
+  closestTurn?: ClosestPlacesTurnHandle;
 }
 
 type DeliverCheck = (drawn: string, record?: boolean) => string | null;
@@ -37,7 +41,12 @@ type SentPrepared =
   | ((checkTask: string | undefined) => string)
   | {
       note: PreloadedNotePrompt | undefined;
-      build: (checkTask: string | undefined, note: PreloadedNotePrompt | undefined) => string;
+      places?: ClosestPlacesTurnHandle;
+      build: (
+        checkTask: string | undefined,
+        note: PreloadedNotePrompt | undefined,
+        places: ClosestPlacesResult | null,
+      ) => string;
     };
 
 function sentPrompt<E extends SentRequest>(
@@ -53,32 +62,49 @@ function sentPrompt<E extends SentRequest>(
     const raw = prepare(entry);
     const ready =
       typeof raw === "function"
-        ? { note: undefined, build: (checkTask: string | undefined) => raw(checkTask) }
+        ? {
+            note: undefined,
+            places: undefined,
+            build: (checkTask: string | undefined) => raw(checkTask),
+          }
         : raw;
+    const placesReady = Boolean(ready.places?.peekIfReady());
     const prepared = {
       note: Boolean(ready.note),
       transcript: false,
       offer: Boolean(entry.checkTask),
+      places: placesReady,
     };
     const request = (preloads: RequestPreloads, record?: boolean) => {
       const note =
         preloads.note && ready.note
           ? (deliverNote()?.(record, entry.turnId)?.prompt ?? undefined)
           : undefined;
+      const places = preloads.places
+        ? ((record === true ? ready.places?.takeIfReady() : ready.places?.peekIfReady()) ?? null)
+        : null;
       return {
         prompt: ready.build(
           preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
           note,
+          places,
         ),
+        placesUsed: Boolean(preloads.places),
       };
     };
     // Sent into the running session: no instructions are wrapped into it.
-    return fittingRequest(client, "", prepared, request, true, undefined).prompt;
+    const sent = fittingRequest(client, "", prepared, request, true, undefined);
+    if (ready.places) {
+      if (!placesReady) ready.places.takeIfReady();
+      else if (!sent.placesUsed) ready.places.cancel();
+    }
+    return sent.prompt;
   };
   return entry.fix ||
     entry.composed?.kind === "update-citation" ||
     entry.quoteCheck ||
     entry.checkTask ||
+    entry.closestTurn ||
     deliverNote() !== undefined
     ? build
     : build();
@@ -220,6 +246,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
         throw error;
       }
       deps.sent.splice(deps.sent.indexOf(entry), 1);
+      entry.closestTurn?.cancel();
       told();
       return recorded;
     },

@@ -64,11 +64,12 @@ export function setupOutputFiles(ctx: Stage13) {
     log: adapters.log ?? silentLogger,
   });
   const exportLedger = createExportLedger({ outputs, folderOf: folderOfNote });
-  /** A Note as read_mind gives it to an agent, its Citations as `footnote` writes them. */
-  const agentMarkdown = (
+  /** A Note as read_mind gives it to an agent, optionally with top-level Block line ranges (#4854). */
+  const renderAgentMarkdown = (
     mindId: string,
     footnote: (attributes: Record<string, unknown>) => Footnote,
-  ): string => {
+    withRanges: boolean,
+  ) => {
     const mind = checkTargets.mind(mindId) ?? minds.get(mindId);
     const { language } = settings.get();
     const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -110,6 +111,7 @@ export function setupOutputFiles(ctx: Stage13) {
             withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
           }),
           trimBeforeCitation: true,
+          ...(withRanges && { blockIds: true }),
           ...(fragment.doc && wordFileOf(fragment.doc)
             ? { review: theirChangesReading(fragment.doc) }
             : {}),
@@ -129,7 +131,19 @@ export function setupOutputFiles(ctx: Stage13) {
     }
     return renderMarkdown(inTab ? "" : title, parts, exportLabels(language), {
       agent: true,
-    }).text;
+      ...(withRanges && { blockRanges: true }),
+    });
+  };
+  const agentMarkdown = (
+    mindId: string,
+    footnote: (attributes: Record<string, unknown>) => Footnote,
+  ): string => renderAgentMarkdown(mindId, footnote, false).text;
+  const agentMarkdownCopy = (
+    mindId: string,
+    footnote: (attributes: Record<string, unknown>) => Footnote,
+  ) => {
+    const rendered = renderAgentMarkdown(mindId, footnote, true);
+    return { text: rendered.text, blockRanges: rendered.blockRanges ?? new Map() };
   };
   const agentWordFiles = createAgentWordFiles({
     mind: (mindId) => minds.get(mindId),
@@ -254,6 +268,7 @@ export function setupOutputFiles(ctx: Stage13) {
   };
   return {
     agentMarkdown,
+    agentMarkdownCopy,
     agentWordFiles,
     exportLedger,
     outputs,
