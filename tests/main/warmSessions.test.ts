@@ -12,7 +12,17 @@
  *   reuses the server with fresh session/new; idle timeout reaps the server and deletes any 0o600
  *   scratch token directory; abort kills and evicts.
  */
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +40,7 @@ interface LogEvent {
   method?: string;
   subtype?: string;
   cwd?: string;
+  text?: string;
   sessionId?: string;
   threadId?: string;
 }
@@ -122,7 +133,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         console.log(JSON.stringify({ loggedIn: true }));
         process.exit(0);
       }
-      log({ event: "spawn" });
+      log({ event: "spawn", cwd: process.cwd() });
       const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
       let inited = false;
       const rl = createInterface({ input: process.stdin });
@@ -168,7 +179,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         }
         if (msg.type === "user") {
           const text = typeof msg.message?.content === "string" ? msg.message.content : "";
-          log({ event: "user" });
+          log({ event: "user", text });
           if (text.includes("SILENT_START")) return;
           if (!inited) {
             inited = true;
@@ -216,7 +227,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         console.log("Logged in");
         process.exit(0);
       }
-      log({ event: "spawn" });
+      log({ event: "spawn", cwd: process.cwd() });
       const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
       let threadSeq = 0;
       let turnSeq = 0;
@@ -294,7 +305,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         console.log("openai");
         process.exit(0);
       }
-      log({ event: "spawn" });
+      log({ event: "spawn", cwd: process.cwd() });
       const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
       let sessSeq = 0;
       const rl = createInterface({ input: process.stdin });
@@ -1284,6 +1295,129 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     } finally {
       stop.abort();
       await run.catch(() => undefined);
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=a throwing deliverPrompt on both warm and cold Claude Code falls back cleanly to deliverPrompt.plain without rejecting or leaking preloaded data (#4253 item 2); fails_when=deliverPrompt throwing rejects the run or sends stale preloaded text
+  it("falls back to deliverPrompt.plain when deliverPrompt throws on warm and cold Claude Code (#4253)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const runner = createOwnAi({ command: claudeCmd, conversations, warmIdleMs: 5_000 });
+    try {
+      const plain = "Plain request without preloads.";
+      const withPreload = `${plain}\n<preloaded-check-data>{"stale":"secret"}</preloaded-check-data>`;
+      const throwingDeliver = Object.assign(
+        () => {
+          throw new Error("pairing revoked during delivery");
+        },
+        { plain },
+      );
+
+      const warmEnd = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: withPreload,
+        deliverPrompt: throwingDeliver,
+        conversation: {
+          key: "claude-throw-warm",
+          sessionId: "55555555-5555-4555-8555-555555555555",
+          resume: false,
+        },
+        leaseKey: "lease-claude-throw-warm",
+        signal: new AbortController().signal,
+      });
+      expect(warmEnd).toMatchObject({ kind: "finished", reply: "Claude warm reply." });
+
+      const coldEnd = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: withPreload,
+        deliverPrompt: throwingDeliver,
+        conversation: {
+          key: "claude-throw-cold",
+          sessionId: "66666666-6666-4666-8666-666666666666",
+          resume: false,
+        },
+        signal: new AbortController().signal,
+      });
+      expect(coldEnd).toMatchObject({ kind: "finished", reply: "Claude warm reply." });
+
+      const users = (await readEvents()).filter(
+        (e) => e.program === "claude-code" && e.event === "user",
+      );
+      expect(users).toHaveLength(2);
+      for (const each of users) {
+        expect(each.text).toBe(plain);
+        expect(each.text).not.toContain("preloaded-check-data");
+      }
+    } finally {
+      warnSpy.mockRestore();
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=symlinked conversation roots resolve to canonical realpath cwds across Claude Code, Codex, and ACP programs (#4253 item 4); fails_when=a non-Antigravity program receives an uncanonical symlink path
+  it("resolves symlinked conversation folders to canonical realpaths for Claude Code, Codex, and ACP (#4253)", async () => {
+    if (process.platform === "win32") return;
+    const linkConversations = join(root, "conversations-link");
+    await mkdir(conversations, { recursive: true });
+    await symlink(conversations, linkConversations);
+    const expectedRoot = await realpath(conversations);
+
+    const runner = createOwnAi({
+      command: claudeCmd,
+      codexCommand: codexCmd,
+      opencodeCommand: opencodeCmd,
+      conversations: linkConversations,
+      acpScratchRoot,
+      warmIdleMs: 5_000,
+    });
+    try {
+      const folder = await runner.folder?.("sym-conv-1");
+      expect(folder).toBe(join(expectedRoot, "sym-conv-1"));
+
+      const claudeEnd = await runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Hi",
+        conversation: {
+          key: "sym-claude",
+          sessionId: "77777777-7777-4777-8777-777777777777",
+          resume: false,
+        },
+        leaseKey: "lease-sym-claude",
+        signal: new AbortController().signal,
+      });
+      expect(claudeEnd).toMatchObject({ kind: "finished" });
+
+      const codexEnd = await runner.run({
+        client: "codex",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Hi",
+        conversation: { key: "sym-codex", sessionId: "s-sym", resume: false },
+        leaseKey: "lease-sym-codex",
+        signal: new AbortController().signal,
+      });
+      expect(codexEnd).toMatchObject({ kind: "finished" });
+
+      const events = await readEvents();
+      const claudeSpawn = events.find((e) => e.program === "claude-code" && e.event === "spawn");
+      expect(claudeSpawn?.cwd).toBe(join(expectedRoot, "sym-claude"));
+      const codexStart = events.find((e) => e.program === "codex" && e.method === "thread/start");
+      expect(codexStart?.cwd).toBe(join(expectedRoot, "sym-codex"));
+    } finally {
       await runner.closeWarm?.();
     }
   });

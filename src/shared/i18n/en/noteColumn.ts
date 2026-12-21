@@ -58,6 +58,7 @@ export const messages = {
   "noteColumn.failed.search": "Couldn’t search for “{summary}”",
   "noteColumn.failed.search.any": "Couldn’t search your Documents",
   "noteColumn.failed.step": "Couldn’t complete a step",
+  "noteColumn.failed.update_canvas": "Couldn’t change the page",
   "noteColumn.history": "History",
   "noteColumn.historyClose": "Close history",
   "noteColumn.historyCommand": "Conversation history",

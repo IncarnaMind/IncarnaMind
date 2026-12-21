@@ -306,7 +306,7 @@ export function createAcpSharedServerPool(
             leaseKey: request.leaseKey,
             client: request.client,
             path: request.path,
-            spawnCwd: (await poolCwdOf(request.client, request.cwd)) || tmpdir(),
+            spawnCwd: (await poolCwdOf(request.cwd)) || tmpdir(),
             args,
             env,
             ...(preparedOwned !== undefined && { prepared: preparedOwned }),
@@ -416,7 +416,7 @@ export function createAcpSharedServerPool(
       let replacementPending: PendingAcpStart | null = null;
       if (entry) {
         if (entry.busy) {
-          return runAcpConversation(program, await poolRequestWithCwd(client, request));
+          return runAcpConversation(program, await poolRequestWithCwd(request));
         }
         const warmMutated =
           request.modes?.start === undefined &&
@@ -540,8 +540,7 @@ export function createAcpSharedServerPool(
         const end = await runAcpConversation(
           program,
           {
-            ...request,
-            ...(client === "antigravity" && { cwd: await poolCwdOf(client, request.cwd) }),
+            ...(await poolRequestWithCwd(request)),
             ...(spawnedFresh && waitTools && { waitForToolsListed: (sig) => waitTools(sig, true) }),
             stopGraceMs: request.stopGraceMs ?? stopGraceMs,
           },

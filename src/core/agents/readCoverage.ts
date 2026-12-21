@@ -195,6 +195,7 @@ const STATE_ORDER: Record<NoteReadDocument["state"], number> = {
  * whose events reliably name opened mirrored files (#4392). All other clients report `"unknown"`.
  */
 export const FILE_READ_EVENT_CLIENTS: ReadonlySet<string> = new Set([
+  "antigravity",
   "claude-code",
   "codex",
   "opencode",
@@ -220,10 +221,7 @@ export interface FinalizeReadingInput {
   opaqueActivity?: boolean;
 }
 
-const EMPTY_EARLIER: EarlierReadingState = {
-  full: new Map(),
-  codeSheets: new Map(),
-};
+const EMPTY_EARLIER: EarlierReadingState = { full: new Map(), codeSheets: new Map() };
 
 /** Builds an `EarlierReadingState` from prior uncompacted turns' persisted `read_versions`. */
 export function earlierReadingFrom(

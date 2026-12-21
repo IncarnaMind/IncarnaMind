@@ -1193,7 +1193,7 @@ describe("a change made while the request runs (#3885)", () => {
     },
   );
 
-  test("holds landed writes until turn end while allowing Accept/Reject/typing/queuing during the closing turn (#4272)", async () => {
+  test("holds landed writes until turn end while allowing Accept/Reject/typing/queuing during the turn (#4272, #4253)", async () => {
     bridge.start = { kind: "started", pairing: claude, conversationId: "c-land", turnId: "t-land" };
     const { doc, editor } = openNote();
     const unregister = registerMindEditor("m1", editor);
@@ -1202,7 +1202,7 @@ describe("a change made while the request runs (#3885)", () => {
       const working = { conversationId: "c-land", turnId: "t-land" };
       tell(event({ ...working }));
 
-      // 1) Landed write during the closing turn waits for turn end while early apply is off (#4272).
+      // 1) Landed write during working waits for turn end (#4272, #4253).
       proposed(doc, "r-landed");
       const applied = [{ mindId: "m1", request: "r-landed", changed: 0, added: 1, tables: 0 }];
       tell(event({ ...working, doing: { kind: "landed", what: "written" }, applied }));

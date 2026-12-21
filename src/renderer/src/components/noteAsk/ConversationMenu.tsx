@@ -142,7 +142,7 @@ export function ConversationMenu({
               PlusLineIcon,
               t("noteColumn.new"),
               () => {
-                if (pairingId) startNewConversation(pairingId);
+                if (pairingId) startNewConversation(pairingId, mindId);
               },
               !pairingId || thisNoteRunning,
             )}
@@ -175,7 +175,7 @@ export function ConversationMenu({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
           if (whyNotNew !== null) return;
-          startNewConversation(pairingId);
+          startNewConversation(pairingId, mindId);
           back();
         }}
         className="note-column-icon note-conversation-new-button"

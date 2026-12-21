@@ -71,6 +71,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   fileOf?(conversationId: string, documentId: string): string | null;
   /** Every Document the conversation has had laid out (#4392). */
   documentsLaidOut?(conversationId: string): readonly { documentId: string; name: string }[];
+  /** Laid-out text of a Document version in the conversation's current plan, or null when unavailable (#4883). */
+  documentText?(conversationId: string, documentId: string, contentHash: string): string | null;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 

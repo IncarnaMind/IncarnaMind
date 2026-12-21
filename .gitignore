@@ -12,6 +12,8 @@ blob-report/
 coverage/
 # What Analyses run with, fetched by the build (scripts/pythonRuntime.ts)
 resources/python/
+# Licence notices for packages bundled into the app, written by the build (scripts/bundledNotices.mjs)
+resources/notices/bundled.txt
 # The Mac calendar helper built for development (npm run calendar-helper)
 native/calendar-helper/.build/
 # The macOS call watcher built for development (npm run call-watcher)

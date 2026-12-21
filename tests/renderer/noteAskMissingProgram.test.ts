@@ -527,7 +527,8 @@ describe("missing and unreachable AI programs in Note Ask and Check (#4442, #444
     await act(async () => {
       retryBtn.click();
     });
-    await flush(8);
+    for (let i = 0; i < 100 && env.run.runs.length === 0; i++) await flush(1);
+    await flush(2);
     expect(env.run.runs).toHaveLength(1);
     expect(env.run.runs[0]?.client).toBe("codex");
     expect(env.host.querySelector('[data-testid="note-ask-pill"][data-state="failed"]')).toBeNull();

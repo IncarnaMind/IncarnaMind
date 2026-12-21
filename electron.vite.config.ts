@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { defineConfig } from "electron-vite";
 import type { Plugin } from "vite";
 import { buildId } from "./scripts/buildId";
+import { createBundledNoticesCollector } from "./scripts/bundledNotices.mjs";
 import { preparePythonRuntime } from "./scripts/pythonRuntime";
 
 /** Where the renderer finds pdf.js's data files, relative to its page (see src/renderer/src/viewer/pdfjs.ts). */
@@ -128,10 +129,12 @@ function pythonRuntime(): Plugin {
 // false leaves the experimental sign-in routes out of the bundle, and their entries out of the window
 // (src/core/buildFlags.ts).
 const SIGN_IN_ROUTES = { __EXPERIMENTAL_SIGN_IN_ROUTES__: "true" };
+const bundledNotices = createBundledNoticesCollector(__dirname);
 
 export default defineConfig({
   main: {
     define: { ...SIGN_IN_ROUTES, __BUILD_ID__: JSON.stringify(buildId(__dirname)) },
+    plugins: [bundledNotices.plugin("main")],
     // Minify whitespace and syntax only (preserving identifiers and function names) because
     // Node's built-in source-map loader cannot read .map files inside Electron's app.asar (#4226).
     esbuild: {
@@ -152,6 +155,7 @@ export default defineConfig({
     },
   },
   preload: {
+    plugins: [bundledNotices.plugin("preload")],
     esbuild: {
       minifyIdentifiers: false,
       minifySyntax: true,
@@ -180,7 +184,14 @@ export default defineConfig({
         ).version,
       ),
     },
-    plugins: [react(), tailwindcss(), pdfjsData(), fontLicences(), pythonRuntime()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      pdfjsData(),
+      fontLicences(),
+      pythonRuntime(),
+      bundledNotices.plugin("renderer"),
+    ],
     server: {
       port: devServerPort(),
       strictPort: process.env.INCARNAMIND_DEV_PORT !== undefined,

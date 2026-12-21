@@ -1,4 +1,9 @@
 import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
+import {
+  type AntigravityTurnReadCache,
+  createAntigravityTurnReadCache,
+  recordAntigravityDocumentRead,
+} from "./antigravityReadCoverage";
 import { resolveLibraryLook } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
@@ -49,6 +54,7 @@ interface TurnFileReadState {
   readingUnknown: boolean;
   opaqueActivity: boolean;
   recordedDocs: Set<string>;
+  antigravity: AntigravityTurnReadCache;
 }
 
 /**
@@ -81,10 +87,47 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   const stateOf = (of: TTurn): TurnFileReadState => {
     let state = byTurn.get(of);
     if (!state) {
-      state = { readingUnknown: false, opaqueActivity: false, recordedDocs: new Set() };
+      state = {
+        readingUnknown: false,
+        opaqueActivity: false,
+        recordedDocs: new Set(),
+        antigravity: createAntigravityTurnReadCache(),
+      };
       byTurn.set(of, state);
     }
     return state;
+  };
+
+  const recordDocumentRead = (
+    of: TTurn,
+    st: TurnFileReadState,
+    target: Extract<ConversationFileLookup, { kind: "document" }>,
+    output: string | undefined,
+  ): void => {
+    if (deps.client !== "antigravity") {
+      of.tracker.recordRead({
+        documentId: target.documentId,
+        contentHash: target.contentHash,
+        totalParts: 1,
+        whole: target.incomplete !== true,
+        ...(target.incomplete === true && { incomplete: true }),
+      });
+      return;
+    }
+    const readText = deps.files?.documentText;
+    const known = recordAntigravityDocumentRead({
+      tracker: of.tracker,
+      cache: st.antigravity,
+      documentId: target.documentId,
+      contentHash: target.contentHash,
+      incomplete: target.incomplete,
+      output,
+      ...(readText && {
+        readDocumentText: () =>
+          readText(deps.conversationId, target.documentId, target.contentHash),
+      }),
+    });
+    if (!known) st.readingUnknown = true;
   };
 
   const isInFolderLook = (action: NoteAction): boolean =>
@@ -215,13 +258,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
           if (target.kind === "document") {
             entry.of.readDocIds.add(target.documentId);
             entry.of.found.add(target.documentId);
-            entry.of.tracker.recordRead({
-              documentId: target.documentId,
-              contentHash: target.contentHash,
-              totalParts: 1,
-              whole: target.incomplete !== true,
-              ...(target.incomplete === true && { incomplete: true }),
-            });
+            recordDocumentRead(entry.of, st, target, step.output);
             deps.noteRead([target.documentId]);
             if (!st.recordedDocs.has(target.documentId)) {
               st.recordedDocs.add(target.documentId);
