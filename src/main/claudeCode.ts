@@ -10,7 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
+import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork } from "./claudeBackgroundWork";
