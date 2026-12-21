@@ -14,7 +14,12 @@ import {
   setWindowSize,
   useOutputLocation,
 } from "./app";
-import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
+import {
+  assertNoBuiltInChatModel,
+  checkAndCiteInNote,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+} from "./ownAiStandIn";
 
 /*
  * A voice memo (#1568): + › Voice memo and ⌘K record at once, the first time too (#3762), the bar
@@ -117,8 +122,7 @@ async function expectNote(window: Page, title: string): Promise<void> {
   const heading = notes.locator("h1").first();
   await expect(heading).toHaveText(title, { timeout: 30_000 });
   await expect(heading.locator(".generated-text")).toHaveCount(1);
-  const chips = notes.locator("p").getByTestId("citation-chip-text");
-  await expect(chips.first()).toHaveText(/^\d{1,2}:\d{2}$/);
+  await expect(notes.locator("p").first()).not.toHaveText("");
   await expect(frontMindName(window)).toHaveText(title);
 }
 
@@ -174,6 +178,13 @@ for (const [language, width] of [
       await pointAndClick(window, undo);
       await expect(window.getByTestId("mind-editor").locator("h1")).toHaveCount(0);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toHaveCount(0);
+      // Redo and Check on the files path adds the Transcript's timestamp Citations.
+      await window.keyboard.press("ControlOrMeta+Shift+z");
+      await expectNote(window, words.title);
+      await checkAndCiteInNote(window);
+      await expect(
+        window.getByTestId("mind-editor").locator("p").getByTestId("citation-chip-text").first(),
+      ).toHaveText(/^\d{1,2}:\d{2}$/);
     } finally {
       await app.close();
     }

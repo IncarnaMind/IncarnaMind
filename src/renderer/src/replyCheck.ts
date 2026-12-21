@@ -121,25 +121,21 @@ export interface ReplyCheckViewState {
 }
 
 /**
- * Evaluates a reply's check state and CheckButton view. Returns null for non-Document replies
- * (replies with no Citations), which show no Check button or marks (#3889), except on the
- * conversation-files path, where no reply carries a Citation and any reply with words is checked
- * as a Note is (#4392).
+ * Evaluates a reply's check state and CheckButton view (#3889, #4392): any reply with words is
+ * checked as a Note is.
  */
 export function useReplyCheckView({
   turnId,
   mindId,
   reply,
-  citations,
+  citations = [],
   checkDoc,
-  filesPath,
 }: {
   turnId: string;
   mindId: string;
   reply: string;
-  citations: readonly NoteCitation[];
+  citations?: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
-  filesPath?: true | undefined;
 }): ReplyCheckViewState | null {
   const t = useT();
   const language = useLanguage();
@@ -154,7 +150,7 @@ export function useReplyCheckView({
   const run = useReplyChecks((state) => state.byTurn[turnId]);
 
   const evaluation = useMemo(() => {
-    if ((citations.length === 0 && !filesPath) || reply.trim() === "") return null;
+    if (reply.trim() === "") return null;
     return evaluateReplyCheck({
       reply,
       citations,
@@ -164,7 +160,7 @@ export function useReplyCheckView({
       folderId,
       keptInside,
     });
-  }, [reply, citations, filesPath, checkDoc, documents, keptCitationTexts, folderId, keptInside]);
+  }, [reply, citations, checkDoc, documents, keptCitationTexts, folderId, keptInside]);
 
   if (!evaluation) return null;
 
@@ -210,7 +206,7 @@ export function useReplyCheckView({
   );
 
   // A reply with nothing to check shows what a Note with nothing to check shows (#4392).
-  const shown = view ?? (filesPath ? nothingToCheckView(t, t("checkButton.nothingToCheck")) : null);
+  const shown = view ?? nothingToCheckView(t, t("checkButton.nothingToCheck"));
   if (!shown) return null;
 
   return {

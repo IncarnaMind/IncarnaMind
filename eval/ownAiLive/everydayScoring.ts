@@ -106,10 +106,6 @@ export function extractOpenedDocumentsFromSteps(
         add(docNameById.get(step.documentId) ?? step.summary);
         resolvedAny = true;
       }
-      if (!resolvedAny && step.readBatch && step.readBatch.names.length > 0) {
-        for (const name of step.readBatch.names) add(name);
-        resolvedAny = true;
-      }
       if (!resolvedAny && step.summary.trim()) {
         add(step.summary);
       }

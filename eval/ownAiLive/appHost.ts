@@ -25,7 +25,6 @@ export interface AppHostOptions {
   appHome: string;
   tapBinDir: string;
   tapCommand: string;
-  conversationFiles?: boolean;
 }
 
 interface ResolvedLaunch {
@@ -99,17 +98,10 @@ export async function openAppHost(options: AppHostOptions): Promise<LiveCoreHost
   if (spec.testEnvVar) {
     env[spec.testEnvVar] = tapCommand;
   }
-  if (options.conversationFiles) {
-    env.INCARNAMIND_CONVERSATION_FILES = "1";
-  }
 
   const app = await electron.launch({
     ...(target.executablePath ? { executablePath: target.executablePath } : {}),
-    args: [
-      "--use-mock-keychain",
-      ...(options.conversationFiles ? ["--conversation-files"] : []),
-      ...target.entryArgs,
-    ],
+    args: ["--use-mock-keychain", ...target.entryArgs],
     env,
   });
 

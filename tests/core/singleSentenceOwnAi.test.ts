@@ -783,7 +783,7 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
   });
 
   // protects=an ACP-only program (Antigravity, no sealedCheck) runs all four single-sentence actions via the narrowed preloaded check offer and lands code-confirmed marks without ever falling back to Connect your AI; fails_when=ACP programs return not-ready or receive more than the one requested sentence
-  it.each([false, true])(
+  it.each([true])(
     "runs all four single-sentence actions on an ACP-only program (Antigravity) using the narrowed preloaded offer (conversation files %s)",
     async (files) => {
       const preloadedSentenceCounts: number[] = [];

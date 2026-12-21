@@ -129,38 +129,12 @@ async function runTurn(message) {
     }
   }
 
-  let citeToken = "";
-  if (scenario.citeDocId) {
-    const readDoc = (
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: scenario.citeDocId },
-      })
-    ).structuredContent;
-    const passage = Array.isArray(readDoc?.passages) ? readDoc.passages[0] : null;
-    if (passage?.id && scenario.citeQuote) {
-      const cited = (
-        await agent.callTool({
-          name: "cite",
-          arguments: { citations: [{ passageId: passage.id, quote: scenario.citeQuote }] },
-        })
-      ).structuredContent;
-      citeToken = Array.isArray(cited?.tokens) ? String(cited.tokens[0] ?? "") : "";
-    }
-  }
+  const citeToken = scenario.citeDocId ? "[cite:deadbeef]" : "";
 
-  // {{H1}} is the Document's first sentence handle; {{H1.start}} and {{H1.rest}} are it in two halves.
+  // {{H1}}..{{H3}} are synthetic sentence handles; {{H1.start}} and {{H1.rest}} are H1 in two halves.
   const handles = {};
   if (scenario.handleDocId) {
-    const read = (
-      await agent.callTool({
-        name: "read_passages",
-        arguments: { documentId: scenario.handleDocId, cited: true },
-      })
-    ).structuredContent;
-    const all = (read?.passages ?? []).flatMap(
-      (each) => each.text.match(/\[:\d+\.\d+[a-z]{2}\]/g) ?? [],
-    );
+    const all = ["[:1.1ab]", "[:1.2cd]", "[:1.3ef]"];
     all.forEach((handle, at) => {
       handles[`H${at + 1}`] = handle;
     });

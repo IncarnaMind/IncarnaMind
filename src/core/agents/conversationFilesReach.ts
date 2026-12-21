@@ -58,8 +58,9 @@ export function computeConversationReach(
       : documentsReadBy(deps, admitted, reached);
     const noteTranscriptList = deps.noteTranscripts();
     const transcripts = new Set(noteTranscriptList.map((each) => each.documentId));
+    const liveDocs = deps.liveDocuments();
     let notSharedCount = 0;
-    for (const doc of deps.liveDocuments()) {
+    for (const doc of liveDocs) {
       if (deps.citedOutside(doc.id) || transcripts.has(doc.id)) continue;
       if (!readableAll.has(doc.id)) notSharedCount += 1;
     }
@@ -72,7 +73,8 @@ export function computeConversationReach(
         scopeNotice: null,
       };
     }
-    const currentMind = deps.minds().find((each) => each.id === input.mindId) ?? null;
+    const allMinds = deps.minds();
+    const currentMind = allMinds.find((each) => each.id === input.mindId) ?? null;
     const folderId = currentMind?.folderId ?? null;
     const walledFolderId = folderId !== null ? deps.wallOf(folderId) : null;
     const ownTranscriptId =
@@ -83,7 +85,7 @@ export function computeConversationReach(
         ? input.folderHoldsDocument(folderId)
         : (() => {
             const inFolder = new Set(deps.documentsIn(deps.foldersInside(folderId)));
-            return deps.liveDocuments().some((doc) => inFolder.has(doc.id));
+            return liveDocs.some((doc) => inFolder.has(doc.id));
           })());
     const chosen =
       input.explicitScope && hasSearchScope(input.explicitScope)
@@ -130,7 +132,7 @@ export function computeConversationReach(
       const allowedFolders = scoped
         ? new Set(effectiveScope.folderIds.flatMap((id) => deps.foldersInside(id)))
         : null;
-      for (const mind of deps.minds()) {
+      for (const mind of allMinds) {
         if (mind.id === input.mindId) continue;
         if (!pairingReaches(deps, admitted, mind, reached)) continue;
         if (
@@ -165,16 +167,13 @@ export function computeConversationReach(
   }
 }
 
-export function conversationLeaseFileOptions(enabled: boolean | undefined) {
-  return enabled === true
-    ? { conversationFiles: true as const, withheldToolRefusal: withheldConversationToolLine }
-    : {};
+export function conversationLeaseFileOptions() {
+  return { withheldToolRefusal: withheldConversationToolLine };
 }
 
 export function createConversationFilesAgentHelpers<
   TIssued extends { launch: AgentLaunch; end(): Promise<void> },
 >(deps: {
-  conversationFiles?: boolean;
   admissible(pairingId: string): AdmittedPairing;
   lendingIn(admitted: AdmittedPairing, mindId: string): AgentAccessDeps;
   record(entry: Omit<AgentActivity, "id" | "at">): void;
@@ -192,9 +191,7 @@ export function createConversationFilesAgentHelpers<
   const reportedClearFailedPaths = new Set<string>();
   return {
     toolsFor(pairingId: string): readonly AgentToolName[] {
-      return conversationToolsFor(deps.clientOf(pairingId), {
-        conversationFiles: deps.conversationFiles,
-      });
+      return conversationToolsFor(deps.clientOf(pairingId));
     },
 
     conversationReach(
@@ -257,10 +254,7 @@ export function createConversationFilesAgentHelpers<
       let partDelivery = false;
       const runGrant: ConversationRun = {
         kind: "conversation",
-        tools: conversationToolsFor(deps.clientOf(pairingId), {
-          conversationFiles: deps.conversationFiles,
-        }),
-        ...(deps.conversationFiles && { conversationFiles: true }),
+        tools: conversationToolsFor(deps.clientOf(pairingId)),
         programVersion: () => version,
         reportedModel: () => model,
         partDeliveryVerified: () => partDelivery,

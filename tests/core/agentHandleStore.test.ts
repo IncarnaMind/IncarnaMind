@@ -6,8 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { CITATION_NODE, type Core, DATABASE_FILE, type NoteTurnEvent } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import { CITATION_NODE, type Core, DATABASE_FILE } from "../../src/core";
 import {
   createPassageCiteRegistry,
   MAX_ENTRIES_PER_PAIRING,
@@ -19,13 +18,7 @@ import { migrate, openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { sentenceKey } from "../../src/shared/mindCheck";
-import {
-  agentsAdapter,
-  buildAgentShim,
-  connectLegacyAgent,
-  startAgentsCore,
-} from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
+import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -1412,141 +1405,6 @@ describe("persistent sentence Citation handles (#4040)", () => {
       await core.close();
     }
   }, 180_000);
-
-  // protects=a saved Citation for a changed Passage keeps its Document's id so a conversation shows its name only while in the connection's reach or deleted ("Document removed"), hides it while live outside reach, and never rechecks its empty quote into found (#4040); fails_when=a changed-Passage reply Citation leaks its Document's name after the Document leaves reach or flips to found
-  it("keeps documentId on a changed-Passage reply Citation and follows the connection's reach rules (conversation files switch off)", async () => {
-    const sources = await createSourceFolder();
-    const filePath = await writeSourceFile(sources, "Tides.md", TIDES);
-    let docId = "";
-    let originalHash = "";
-    let coreRef: Core | null = null;
-
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => true,
-      purge: async () => true,
-      async run(request) {
-        request.started?.();
-        const agent = await connectLegacyAgent(request.server);
-        try {
-          const found = structured<SearchOut>(
-            await agent.callTool({
-              name: "search",
-              arguments: { query: "spring tides", cited: true },
-            }),
-          );
-          const springHandle = handlesIn(found.passages[0]?.text ?? "")[0] ?? "";
-          expect(springHandle).toMatch(/^\[:\d+\.1[a-z]{2}\]$/);
-
-          // Change the Passage on disk before the reply finishes so persistence sees status "changed".
-          await writeFile(filePath, TIDES_UPDATED, "utf8");
-          if (!coreRef) throw new Error("Core not ready.");
-          await coreRef.reconcileDocuments();
-          await waitForDocuments(coreRef, (docs) => {
-            const updated = docs.find((each) => each.id === docId);
-            expect(updated?.status).toBe("ready");
-            expect(updated?.contentHash).not.toBe(originalHash);
-          });
-
-          return {
-            kind: "finished",
-            reply: `Spring tides happen twice a month ${springHandle}.`,
-          };
-        } finally {
-          await agent.close();
-        }
-      },
-    };
-
-    const { core } = await startAgentsCore(
-      checkingModel({}, []),
-      { ownAi, conversationFiles: false },
-      { modelSetUp: false },
-    );
-    coreRef = core;
-    try {
-      const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
-      const [doc] = await addAndProcess(core, [filePath]);
-      if (!doc) throw new Error("Tides wasn't added.");
-      docId = doc.id;
-      originalHash = doc.contentHash;
-      await core.assignDocumentGroup(doc.id, coast.id);
-      await core.setAgentsEnabled(true);
-      await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [coast.id],
-        propose: true,
-      });
-      const mind = await core.createMind({ title: "Coast notes", folderId: coast.id });
-
-      let ended: (() => void) | null = null;
-      const done = new Promise<void>((resolve) => {
-        ended = resolve;
-      });
-      const off = core.on("agents.noteTurn", (turn: NoteTurnEvent) => {
-        if (turn.state !== "working") ended?.();
-      });
-      const started = await core.askInNote({ mindId: mind.id, words: "What do the tides say?" });
-      if (started.kind !== "started") throw new Error(`Expected started, got ${started.kind}`);
-      await done;
-      off();
-
-      const citationsNow = async () =>
-        (await core.noteConversation(started.conversationId))[0]?.citations ?? [];
-
-      // Still in the connection's Folders: shows Document's name as not-found with its documentId.
-      expect(await citationsNow()).toEqual([
-        expect.objectContaining({
-          documentName: "Tides",
-          quote: "",
-          citation: expect.objectContaining({
-            documentId: doc.id,
-            documentName: "Tides",
-            quote: "",
-            check: "not-found",
-            checkReason: null,
-          }),
-        }),
-      ]);
-
-      // Moved outside the connection's Folders while live: hidden (no Document name leaked).
-      await core.assignDocumentGroup(doc.id, null);
-      expect(await citationsNow()).toEqual([]);
-
-      // Back in reach: shows again as not-found (never rechecked into found).
-      await core.assignDocumentGroup(doc.id, coast.id);
-      expect(await citationsNow()).toEqual([
-        expect.objectContaining({
-          documentName: "Tides",
-          quote: "",
-          citation: expect.objectContaining({
-            documentId: doc.id,
-            check: "not-found",
-            checkReason: null,
-          }),
-        }),
-      ]);
-
-      // Deleted: shows Document's name with "Document removed", matching a kept Citation.
-      await core.deleteDocument(doc.id);
-      expect(await citationsNow()).toEqual([
-        expect.objectContaining({
-          documentName: "Tides",
-          quote: "",
-          citation: expect.objectContaining({
-            documentId: doc.id,
-            documentName: "Tides",
-            check: "cant-check",
-            checkReason: "document-removed",
-          }),
-        }),
-      ]);
-    } finally {
-      await core.close();
-    }
-  });
 
   // protects=a failed handle-store flush keeps its batch queued until a later flush writes the rows, so handles survive a restart through the Tools and pending inserts/touches/deletes are preserved (#4040); fails_when=clearing the queue before the write drops handles after a transient DB error
   it("retains queued handles across a failed write so they still resolve after restart", async () => {

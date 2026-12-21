@@ -7,7 +7,7 @@
  * Note.
  */
 import { describe, expect, it } from "vitest";
-import { type AgentAsk, type AgentClientId, type AskedSentence } from "../../src/core/api";
+import type { AgentAsk, AgentClientId, AskedSentence } from "../../src/core/api";
 import { activityWords } from "../../src/renderer/src/components/agents/agentWords";
 import { translate } from "../../src/shared/i18n";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";

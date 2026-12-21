@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { type Core, type DecisionHost, type SaveChatProviderInput } from "../../src/core";
+import type { Core, DecisionHost, SaveChatProviderInput } from "../../src/core";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import { replyingModel, scriptedModels } from "../helpers/models";
 

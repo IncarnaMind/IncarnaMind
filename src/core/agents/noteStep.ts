@@ -1,10 +1,10 @@
+import type { NoteReadBatch } from "../../shared/noteRead";
 import type {
   AgentHandedFileInfo,
   AgentSavedFile,
   AgentToolName,
   NoteAction,
   NoteAnswered,
-  NoteReadBatch,
   NoteWriteProblem,
 } from "../api";
 
@@ -61,18 +61,16 @@ export type NoteStep =
       going?: true;
       stopped?: true;
       summary: string;
-      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
+      /** Bounded names and total count for persisted multi-Document or Folder read steps (#3977, #4818). */
       readBatch?: NoteReadBatch;
       /** The Document it read, for a single-Document read. */
       documentId?: string;
-      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
+      /** Unique Document ids read (#3977). */
       documentIds?: readonly string[];
-      /** How much of that Document it has read by now, in percent, when it isn't all of it. */
+      /** Persisted percentage read on an older `read_passages` step (#4818). */
       part?: number;
-      /** Continuation cursor (`read_passages` `from`) when a read stopped early or its output was cut (#3948). */
+      /** Persisted continuation cursor on an older `read_passages` step (#3948, #4818). */
       next?: string;
-      /** The part a cut part read gives again whole: a cursor would skip what was cut (#4132). */
-      replay?: NotePartRead;
       /** The Note it wrote or changed, other than the one in front. */
       mindId?: string;
       /** How many changes it left waiting there. */

@@ -158,7 +158,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     const handle = group.getByTestId("note-ask-handle-toggle");
     const panel = group.getByTestId("note-ask-panel");
 
-    // 1. Non-Document reply ("hey"): no Citations, no Check button, no Put it in the Note.
+    // 1. Non-Document greeting ("hey"): no Citations; Check and Put it in the Note are available for any landed prose reply.
     await nextRun("plain-greeting");
     let before = (await outcomesOf(window, mindId)).length;
     await pointAndClick(window, input);
@@ -170,36 +170,13 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(panel).toBeVisible();
     const greetingTurn = panel.getByTestId("note-column-turn").last();
     await expect(greetingTurn.getByTestId("citation-chip")).toHaveCount(0);
-    await expect(greetingTurn.getByTestId("reply-check")).toHaveCount(0);
-    await expect(greetingTurn.getByTestId("note-column-put-in-note")).toHaveCount(0);
     await motionSettled(window);
     await capture(window, "3889-non-doc-reply-en-1440");
     // Fold back down so the next reply shows the foot line first.
     await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
 
-    // 2. Cited reply with a not-found inline quote: never silently dropped, shows amber not-found chip.
-    await nextRun("cited-reply-bad");
-    before = (await outcomesOf(window, mindId)).length;
-    await pointAndClick(window, input);
-    await window.keyboard.type("Check Sunday crossings too");
-    await window.keyboard.press("Enter");
-    await waitTurnEnded(window, mindId, before);
-    await pointAndClick(window, handle);
-    await expect(panel).toBeVisible();
-    const badTurn = panel.getByTestId("note-column-turn").last();
-    await expect(badTurn.locator('[data-testid="citation-chip"][data-check="found"]')).toHaveCount(
-      1,
-    );
-    await expect(
-      badTurn.locator('[data-testid="citation-chip"][data-check="not-found"]'),
-    ).toHaveCount(1);
-    await motionSettled(window);
-    await capture(window, "3889-not-found-chip-en-1440");
-    await toggleConversationFromPageMenu(window, group);
-    await expect(panel).toHaveCount(0);
-
-    // 3. Cited Document reply: folded foot line shows "Check 2" (nothing checked automatically).
+    // 2. Document reply: no Citation chips, Check on press, and "Put it in the note".
     await nextRun("cited-reply");
     before = (await outcomesOf(window, mindId)).length;
     await pointAndClick(window, input);
@@ -212,13 +189,11 @@ test("English: Document reply carries Citations (including not-found), checks on
     await motionSettled(window);
     await capture(window, "3889-foot-line-check-en-1440");
 
-    // Open upward panel: shows found Citations, "Check 2", and "Put it in the Note".
+    // Open upward panel: shows no Citation chips, "Check", and "Put it in the note".
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
     const citedTurn = panel.getByTestId("note-column-turn").last();
-    await expect(
-      citedTurn.locator('[data-testid="citation-chip"][data-check="found"]'),
-    ).toHaveCount(2);
+    await expect(citedTurn.getByTestId("citation-chip")).toHaveCount(0);
     const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check");
     await expect(replyCheckBtn).toHaveAttribute("data-state", "check");
     await expect(replyCheckBtn.locator(".note-check-count")).toHaveCount(0);
@@ -227,24 +202,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     await motionSettled(window);
     await capture(window, "3889-opened-unchecked-en-1440");
 
-    // Click a found Citation chip: opens the cited Document beside the Note.
-    await pointAndClick(
-      window,
-      citedTurn.locator('[data-testid="citation-chip"][data-check="found"]').first(),
-    );
-    await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(2, { timeout: 10_000 });
-    // Close the opened Document tab so the Note's tab group is focused again and the reply stays visible.
-    await pointAndClick(
-      window,
-      window.getByTestId("document-tab").locator("..").locator('[data-testid="tab-close"]').first(),
-    );
-    await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(1);
-    if ((await panel.count()) === 0) {
-      await pointAndClick(window, handle);
-      await expect(panel).toBeVisible();
-    }
-
-    // 4. "Put it in the Note" BEFORE checking: inserts text + Citations with applied-edit line & Undo,
+    // 3. "Put it in the Note" BEFORE checking: inserts text with applied-edit line & Undo,
     //    folds the upward panel, and Note's Check counts the new sentences.
     await pointAndClick(
       window,
@@ -253,7 +211,7 @@ test("English: Document reply carries Citations (including not-found), checks on
     await expect(panel).toHaveCount(0);
     const editor = frontMind(window).locator(".ProseMirror");
     await expect(editor).toContainText("07:40 crossing leaves late most weeks");
-    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
+    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(0);
     await expect(frontMind(window).getByTestId("applied-line")).toBeVisible();
     await expect(noteCheck(group)).toHaveAttribute("data-state", "check");
     await expect(noteCheck(group).locator(".note-check-count")).toHaveCount(0);
@@ -261,7 +219,6 @@ test("English: Document reply carries Citations (including not-found), checks on
     // Press Undo on the applied-edit line: removes the inserted reply in one step.
     await pointAndClick(window, frontMind(window).getByTestId("applied-undo"));
     await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
-    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(0);
 
     // 5. Open the reply and press "Check 2" -> runs through User's own AI (NO built-in model set up!)
     //    -> lands "1 needs a look" with inline ClaimMarks and read-only ClaimCard.
@@ -307,11 +264,10 @@ test("English: Document reply carries Citations (including not-found), checks on
     await setWindowSize(app, window, 1440, 900);
     await motionSettled(window);
 
-    // 6. "Put it in the Note" AFTER checking: carries Citations AND ClaimCheck marks straight into the Note!
+    // 6. "Put it in the Note" AFTER checking: carries ClaimCheck marks straight into the Note!
     await pointAndClick(window, checkedTurn.getByTestId("note-column-put-in-note"));
     await expect(panel).toHaveCount(0);
     await expect(editor).toContainText("07:40 crossing leaves late most weeks");
-    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
     await expect(
       frontMind(window).locator('[data-testid="claim-mark"][data-check="contradicted"]'),
     ).toBeVisible({ timeout: 10_000 });
@@ -371,9 +327,7 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await pointAndClick(window, handle);
     await expect(panel).toBeVisible();
     const citedTurn = panel.getByTestId("note-column-turn").last();
-    await expect(
-      citedTurn.locator('[data-testid="citation-chip"][data-check="found"]'),
-    ).toHaveCount(2);
+    await expect(citedTurn.getByTestId("citation-chip")).toHaveCount(0);
     await expect(citedTurn.getByTestId("note-column-put-in-note")).toHaveText("放入笔记");
     await motionSettled(window);
     await capture(window, "3889-opened-unchecked-zh-1440");
@@ -416,12 +370,11 @@ test("Simplified Chinese (zh-CN): cited reply, on-press Check, read-only ClaimCa
     await setWindowSize(app, window, 1440, 900);
     await motionSettled(window);
 
-    // 4. "放入笔记" writes checked reply with Citations & ClaimCheck marks into the Note + Undo.
+    // 4. "放入笔记" writes checked reply with ClaimCheck marks into the Note + Undo.
     await pointAndClick(window, citedTurn.getByTestId("note-column-put-in-note"));
     await expect(panel).toHaveCount(0);
     const editor = frontMind(window).locator(".ProseMirror");
     await expect(editor).toContainText("07:40 班次多数工作日会晚点");
-    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
     await expect(
       frontMind(window).locator('[data-testid="claim-mark"][data-check="contradicted"]'),
     ).toBeVisible({ timeout: 10_000 });
@@ -500,7 +453,6 @@ test("a reply kept when the run's time ran out with a server still running in th
     await pointAndClick(window, kept.getByTestId("note-column-put-in-note"));
     await expect(panel).toHaveCount(0);
     await expect(editor).toContainText("07:40 crossing leaves late most weeks");
-    await expect(editor.locator('[data-testid="citation-chip"]')).toHaveCount(2);
     await pointAndClick(window, frontMind(window).getByTestId("applied-undo"));
     await expect(editor).not.toContainText("07:40 crossing leaves late most weeks");
 

@@ -501,29 +501,13 @@ async function runFullJourney(
       press();
       const conversation = window.getByTestId("note-conversation-body");
       await expect(conversation).toContainText(copy.replyContains, { timeout: 30_000 });
-      const citeChip = conversation.getByTestId("citation-chip").first();
-      await expect(citeChip).toBeVisible({ timeout: 30_000 });
-      await expect(citeChip).toHaveAttribute("data-check", "found", { timeout: 30_000 });
       await captureStill(app, window, runTag, "04a-cited-answer", width, height, captureBothWidths);
 
-      await pointAndClick(window, citeChip);
-      press();
-      await expect(window.getByTestId("viewer-title")).toHaveText(corpus.pdfName, {
-        timeout: 30_000,
-      });
-      await expect(window.getByTestId("pdf-page-number")).toHaveValue(String(corpus.pdfPageFact), {
-        timeout: 30_000,
-      });
+      // Verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
+      // rather than stalling on 146 with no highlight drawn.
       const highlight = window
         .getByTestId("viewer")
         .locator(`[data-page-number="${corpus.pdfPageFact}"] [data-quote-highlight]`);
-      await expect(highlight.first()).toBeInViewport({ timeout: 30_000 });
-
-      // Also verify a multi-page Citation range (pages 146-148, quote on 148) lands on 148
-      // rather than stalling on 146 with no highlight drawn.
-      const pdfTab = window.getByTestId("document-tab").first();
-      await pointAndClick(window, pdfTab.locator("..").getByTestId("tab-close"));
-      await expect(window.getByTestId("viewer")).toHaveCount(0);
       const pdfDocumentId = await window.evaluate(async (name) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         const docs = await bridge.listDocuments();
@@ -710,6 +694,23 @@ async function runFullJourney(
       await expect(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="unsupported"]'),
       ).toHaveCount(1);
+      // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes,
+      // then turn Citation numbers on briefly to verify the first Citation is actually visible (#4818).
+      const addAllCard = await checkCard(window, focusedGroup);
+      const addAll = addAllCard.getByTestId("found-passages-add");
+      await expect(addAll).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, addAll);
+      press();
+      await expect(addAll).toHaveCount(0, { timeout: 30_000 });
+      await window.keyboard.press("Escape");
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          user: { citationNumbers: true },
+        }),
+      );
+      const firstCitation = frontMind(window).getByTestId("citation").first();
+      await expect(firstCitation).toBeVisible({ timeout: 30_000 });
+      await expect(firstCitation.getByTestId("citation-chip")).toHaveText(/\d/);
       await captureStill(
         app,
         window,
@@ -719,7 +720,11 @@ async function runFullJourney(
         height,
         captureBothWidths,
       );
-      await window.keyboard.press("Escape");
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          user: { citationNumbers: false },
+        }),
+      );
     },
   );
 
@@ -929,11 +934,6 @@ async function runFullJourney(
     press();
     const meetingEditor = frontMind(window).getByTestId("mind-editor");
     await expect(meetingEditor).toContainText(copy.expectedMeetingText, { timeout: 60_000 });
-    await expect(meetingEditor.getByTestId("citation-chip").first()).toHaveAttribute(
-      "data-check",
-      "found",
-      { timeout: 30_000 },
-    );
 
     // Switch mode to check-meeting, press Check unconditionally, and assert the check run executed.
     const meetingCheckedStamp = `${modeFile}.meeting-checked`;

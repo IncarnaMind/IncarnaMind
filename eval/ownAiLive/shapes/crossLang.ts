@@ -46,18 +46,11 @@ export const shape: LiveShape = {
   dryRun: {
     priority: 95,
     matchNote: (promptText) => findCrossLangQuestion(promptText) !== null,
-    async handleNote({ session, promptText, emitReply, helpers }) {
-      if (!session.mcp) return;
+    async handleNote({ promptText, emitReply }) {
       const question = findCrossLangQuestion(promptText);
       if (!question) return;
 
-      await session.mcp.callTool("search", {
-        query: question.questionLangSearch,
-        cited: true,
-      });
-
-      // Question 1 per direction is a scripted miss (no second-language search); questions 2+ are
-      // scripted hits that search in the needle Document's language and cite the matching Passage.
+      // Question 1 per direction is a scripted miss; questions 2+ return the cross-language answer.
       if (question.index === 1) {
         emitReply(
           question.lang === "zh"
@@ -66,23 +59,7 @@ export const shape: LiveShape = {
         );
         return;
       }
-
-      const second = await session.mcp.callTool("search", {
-        query: question.needleLangSearch,
-        cited: true,
-      });
-      const passages = (second?.passages as Record<string, unknown>[] | undefined) ?? [];
-      const handles = helpers.extractHandles(passages);
-      const needleBase = question.needleFilename.replace(/\.md$/i, "");
-      const needleHandle =
-        handles.find(
-          (h) => h.document.includes(needleBase) || h.document === question.needleFilename,
-        )?.token ??
-        handles[0]?.token ??
-        "";
-      emitReply(
-        needleHandle ? `${question.dryRunAnswerFact} ${needleHandle}` : question.dryRunAnswerFact,
-      );
+      emitReply(question.dryRunAnswerFact);
     },
   },
 };

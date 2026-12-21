@@ -837,7 +837,7 @@ describe("Meeting templates guard & quit follow-ups (#4319 items 3, 4, 5)", () =
   });
 
   // protects=preloaded meeting Transcript (#4333) combines cleanly with #4319 items 3 and 4: an uncorrected refused rewrite on a preloaded Write notes turn ends with kept-yours, and quitting after proposing with a preloaded Citation handle then accepting on reopen moves writeupTemplateId; fails_when=preloaded Transcript delivery interferes with kept-yours turn outcome or held template tracking across quit
-  test.each([false, true])(
+  test.each([true])(
     "combined (#4333 + #4319): preloaded Transcript Write notes keeps kept-yours on uncorrected refusal and moves template control on Accept after quit, conversation files %s",
     async (files) => {
       let phase: "refuse" | "propose-and-quit" = "refuse";
@@ -1249,11 +1249,11 @@ describe("A refused meeting rewrite ends on what the turn did after it (#4319)",
   test("a kept-yours turn with an empty reply records no answer", async () => {
     const started = await meetingWithYours(refusedThen(async () => "").adapter);
     try {
-      const before = await started.core.listAiUse(started.meeting.mindId);
+      const before = await answersOf(started);
       const end = await writeNotes(started);
       expect(end.state).toBe("failed");
       expect(end.problem).toBe("kept-yours");
-      expect(await started.core.listAiUse(started.meeting.mindId)).toEqual(before);
+      expect(await answersOf(started)).toEqual(before);
     } finally {
       started.core.close();
     }

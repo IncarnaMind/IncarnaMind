@@ -9,7 +9,6 @@ import {
   checkNote,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   newMind,
   noteCheck,
   openSettings,
@@ -109,7 +108,6 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await expectCheckWritesOff(window, language);
       await addDocuments(window, [join(sources, "Annual report.md")]);
-      const reportId = await documentIdOf(window, "Annual report");
 
       await newMind(window);
       const editor = window.getByTestId("mind-editor");
@@ -124,15 +122,14 @@ for (const language of ["en", "zh-CN"] as const) {
           const quarter = index + 1;
           const end = quarter < 22 ? "\n" : "";
           return {
-            docId: reportId,
-            quoteMatch: `Revenue in Q${quarter} was`,
-            text: `| Q${quarter} | Revenue in Q${quarter} was €${quarter} million {{H}}. |${end}`,
+            text: `| Q${quarter} | Revenue in Q${quarter} was €${quarter} million. |${end}`,
           };
         }),
       ];
       await writeOwnAiScenario(scenarioDir, {
         mode: "cite-script",
         target: "note",
+        via: "files",
         join: "inline",
         entries: tableEntries,
       });
@@ -157,6 +154,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(done.getByTestId("health-table-cells")).toHaveCount(0);
       await expect(done.getByTestId("health-found")).toHaveCount(0);
       await expect(done.getByTestId("health-look")).toContainText(words.look);
+      await expect(done.getByTestId("found-passages-add")).toBeVisible({ timeout: 30_000 });
+      await done.getByTestId("found-passages-add").click();
+      await expect(done.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
       await expect(done.getByTestId("health-supported")).toContainText(words.supported);
       await expect(done.getByTestId("check-card-head")).toHaveAttribute("data-stage", "done");
       await expect(button).toHaveAttribute("title", new RegExp(`^${words.afterWords}(?: · |$)`));

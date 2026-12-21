@@ -25,7 +25,7 @@ const FOUND = [
 ];
 
 /** Called each time the test web serves the tea page. */
-let servingTea = () => {};
+const servingTea = () => {};
 
 /** A core with `model` on Anthropic, Questions allowed to go there, web search on and allowed. */
 async function setUp(

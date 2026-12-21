@@ -92,6 +92,7 @@ import { migration as m0196 } from "./0196-stop-the-tasks-an-earlier-version";
 import { migration as m0197 } from "./0197-cited-page-slices";
 import { migration as m0198 } from "./0198-file-check-updates";
 import { migration as m0199 } from "./0199-remember-if-indexed-version-read-hidden-sheets";
+import { migration as m0200 } from "./0200-renew-note-conversations-for-files-only";
 import type { Migration } from "./types";
 
 export const migrations0101To0200: readonly Migration[] = [
@@ -189,4 +190,5 @@ export const migrations0101To0200: readonly Migration[] = [
   m0197,
   m0198,
   m0199,
+  m0200,
 ];

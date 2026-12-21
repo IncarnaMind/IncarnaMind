@@ -10,6 +10,7 @@ import type { CoreBridge } from "../../src/core/api";
 import { markShownFor, noteCheck, openDocumentAt, panelOf, pointAndClick, pressHelp } from "../app";
 import {
   askNoteOwnAi,
+  checkAndCiteInNote,
   ensureReplyOpen,
   writeOwnAiCheckConfig,
   writeOwnAiScenario,
@@ -174,9 +175,9 @@ async function hook({ window, hand, script }: Take): Promise<void> {
   await hand.zoomOut();
 }
 
-/** The Question is asked in the Note's own conversation; a Citation opens its page with the quote lit up. */
+/** The Question is asked in the Note's own conversation and answered in plain text. */
 async function ask(take: Take): Promise<void> {
-  const { window, hand, film, script, scenarioDir, workspace } = take;
+  const { window, hand, film, script, scenarioDir } = take;
   await hand.cut(async () => {
     const tabs = window.getByTestId("library-tab");
     while ((await tabs.count()) > 0)
@@ -190,11 +191,9 @@ async function ask(take: Take): Promise<void> {
         target: "reply",
         entries: [
           {
-            docId: workspace.q3Id,
-            quoteMatch: "32.1%",
             text: zh
-              ? "第三季度线上毛利率由上年同期的 37.5% 降至 32.1%，主要受配送成本上升和免运费门槛下调影响 {{H}}。"
-              : "Online gross margin fell to 32.1% from 37.5% a year earlier as delivery costs rose {{H}}.",
+              ? "第三季度线上毛利率由上年同期的 37.5% 降至 32.1%，主要受配送成本上升和免运费门槛下调影响。"
+              : "Online gross margin fell to 32.1% from 37.5% a year earlier as delivery costs rose.",
           },
         ],
       });
@@ -205,31 +204,12 @@ async function ask(take: Take): Promise<void> {
   const reply = window.getByTestId("note-column-reply").last();
   await expect(reply).toBeVisible();
   const said = await reply.innerText();
+  expect(said).toContain("32.1%");
   expect(said).not.toContain("**");
   expect(said).not.toMatch(script.words.failed);
   film.mark("answer");
-  hand.caption(script.captions.click);
-  film.mark("click");
-
-  const citations = reply.getByTestId("citation");
-  await expect(citations.first()).toBeVisible({ timeout: 30_000 });
   await hand.hold(300);
-  const cards = window.getByTestId("citation-card");
-  let picked = -1;
-  for (let index = 0; index < (await citations.count()); index++) {
-    await citations.nth(index).getByTestId("citation-chip").click();
-    const card = cards.last();
-    await expect(card).toBeVisible();
-    if ((await card.innerText()).includes("32.1")) {
-      picked = index;
-      break;
-    }
-    await window.keyboard.press("Escape");
-  }
-  if (picked < 0) throw new Error("The Answer has no Citation to the online margin.");
-  await expect(highlighted(window)).toBeVisible({ timeout: 60_000 });
-  await hand.hold(300);
-  await take.still("ask", cards.last());
+  await take.still("ask", reply);
 }
 
 /** The reply from the Note's own conversation goes into the paper as grey AI text with its Undo line. */
@@ -545,6 +525,7 @@ async function call(take: Take): Promise<void> {
   await hand.click(writeNotes);
   await hand.cut(async () => {
     await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
+    await checkAndCiteInNote(window);
     await expect(window.getByTestId("mind-editor").getByTestId("citation").first()).toBeVisible({
       timeout: 60_000,
     });

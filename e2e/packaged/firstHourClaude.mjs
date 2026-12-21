@@ -190,22 +190,17 @@ async function handleUserMessage(message) {
   };
 
   if (inNote && mode.startsWith("ask-cited")) {
-    const { factPassage } = await findFactPassages(chinese);
-    const cite = await citePassage(factPassage, "412");
     await finish(
       chinese
-        ? `隼湾 07:40 早班渡轮在 2026 年第三季度日均载客 412 人，因单坡道货车装船排队，有 68% 的工作日早班延误发船。${cite ? ` ${cite}` : ""}`
-        : `The 07:40 crossing from Kestrel Bay averaged 412 passengers in Q3 2026 and departed late on 68% of weekday mornings due to single-ramp freight van loading.${cite ? ` ${cite}` : ""}`,
+        ? "隼湾 07:40 早班渡轮在 2026 年第三季度日均载客 412 人，因单坡道货车装船排队，有 68% 的工作日早班延误发船。"
+        : "The 07:40 crossing from Kestrel Bay averaged 412 passengers in Q3 2026 and departed late on 68% of weekday mornings due to single-ramp freight van loading.",
     );
     return;
   }
 
   if (inNote && mode.startsWith("write-summary")) {
     const read = await use("read_mind", { mindId, named: true });
-    const { factPassage, capPassage } = await findFactPassages(chinese);
-    const citeFact = await citePassage(factPassage, "412");
-    const citeCapital = await citePassage(capPassage, chinese ? "310万英镑" : "3.1 million");
-    const paragraphs = twoPageSummaryMarkdown(chinese, citeFact, citeCapital).split("\n\n");
+    const paragraphs = twoPageSummaryMarkdown(chinese, "", "").split("\n\n");
     const existing = [...(read?.markdown ?? "").matchAll(/^¶(\d+)\b/gm)].map((m) => Number(m[1]));
     const changes =
       existing.length >= 3
@@ -236,26 +231,18 @@ async function handleUserMessage(message) {
 
   if (inNote && mode.startsWith("meeting-fill")) {
     const read = await use("read_mind", { mindId, named: true });
-    const transcriptDocId = readOr(`${modeFile}.transcript`, "");
-    const transcriptPassages = transcriptDocId
-      ? ((await use("read_passages", { documentId: transcriptDocId }))?.passages ?? [])
-      : [];
-    const first = transcriptPassages[0];
-    const second = transcriptPassages[1] ?? first;
-    const c1 = await citePassage(first, "");
-    const c2 = await citePassage(second, "");
     const names = [...(read?.markdown ?? "").matchAll(/^¶(\d+)/gm)].map((m) => Number(m[1]));
     const target = names.length === 0 ? "¶0+" : `¶${Math.max(...names)}+`;
     const notesText = chinese
       ? [
           "## 会议纪要",
-          `与会人员在本次两分钟通话中确认了总价与周五交付节点，并核对了合同条款。${c1 ? ` ${c1}` : ""}`,
-          `团队已记录全部发言内容，待会后整理发送给相关成员。${c2 ? ` ${c2}` : ""}`,
+          "与会人员在本次两分钟通话中确认了总价与周五交付节点，并核对了合同条款。",
+          "团队已记录全部发言内容，待会后整理发送给相关成员。",
         ].join("\n\n")
       : [
           "## Meeting Summary",
-          `Speakers in this two-minute call reviewed the opening address and confirmed the Thursday morning follow-up schedule.${c1 ? ` ${c1}` : ""}`,
-          `All captured remarks from both speakers were recorded in the saved transcript for review.${c2 ? ` ${c2}` : ""}`,
+          "Speakers in this two-minute call reviewed the opening address and confirmed the Thursday morning follow-up schedule.",
+          "All captured remarks from both speakers were recorded in the saved transcript for review.",
         ].join("\n\n");
     await use("propose_changes", {
       mindId,

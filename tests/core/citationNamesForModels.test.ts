@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { type Document } from "../../src/core";
+import type { Document } from "../../src/core";
 import { setUpWithDocuments } from "../helpers/citations";
 import { writeMind } from "../helpers/minds";
 import { streamingModel } from "../helpers/models";

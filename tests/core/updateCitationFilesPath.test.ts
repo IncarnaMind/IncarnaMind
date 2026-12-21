@@ -240,4 +240,119 @@ describe("Update the sentence on the User's text where Documents are files (#439
     expect(back.citations).toEqual([{ hash: oldHash, removing: false }]);
     expect(back.verdicts.filter((each) => each.state === "supported")).toEqual([]);
   });
+
+  // fails_when=read_mind(named:true) in a Note conversation mints [cite:…] for a Citation with a live passageId, so echoing it back in propose_changes turns the token into literal text and drops the Citation
+  test("read_mind(named:true) in a Note conversation renders Citations with a live passageId as [kept:1] and keeps them when echoed back", async () => {
+    let seenMarkdown = "";
+    let proposeText = "";
+    let proposeError = false;
+    const { adapter } = makeRunner(async (agent, request) => {
+      const mindId = promptOf(request).match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const read = structured<{ markdown: string; version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
+      seenMarkdown = read.markdown;
+      const line = read.markdown.split("\n").find((each) => each.includes("07:40")) ?? "";
+      const [paragraph = "", ...rest] = line.split(" ");
+      const res = await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId,
+          version: read.version,
+          changes: [{ paragraph, text: rest.join(" ") }],
+        },
+      });
+      proposeError = res.isError === true;
+      proposeText = Array.isArray(res.content)
+        ? res.content
+            .map((part) =>
+              part && typeof part === "object" && "text" in part ? String(part.text) : "",
+            )
+            .join("\n")
+        : "";
+      return { kind: "finished", reply: "No change." };
+    });
+    const { core } = await startAgentsCore(checkingModel({}), await conversationFilesOn(adapter), {
+      modelSetUp: false,
+    });
+    cleanups.push(async () => core.close());
+    const sources = await createSourceFolder();
+    const [harbour] = await addAndProcess(core, [await writeSourceFile(sources, "Harbour.md", V1)]);
+    if (!harbour?.contentHash) throw new Error("The Harbour file was not added.");
+    const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+    await core.assignDocumentGroup(harbour.id, bay.id);
+    await core.setOwnAiProgram("antigravity", true);
+    const mind = await core.createMind({ title: "Kestrel notes", folderId: bay.id });
+    const client = await connectToMind(core, mind.id);
+    const blockId = randomUUID();
+    const [foundPassage] = await core.findPassages({
+      text: OLD,
+      scope: null,
+      mindId: mind.id,
+    });
+    if (!foundPassage) throw new Error("Expected a passage for Harbour.md.");
+    writeMind(client, [
+      {
+        type: "paragraph",
+        attrs: { id: blockId },
+        content: [
+          { type: "text", text: "The 07:40 crossing leaves from Pier 2" },
+          {
+            type: CITATION_NODE,
+            attrs: {
+              id: "c-live",
+              passageId: foundPassage.passageId,
+              documentId: harbour.id,
+              documentName: "Harbour.md",
+              contentHash: harbour.contentHash,
+              quote: OLD,
+              pageFrom: null,
+              pageTo: null,
+              check: "found",
+            },
+          },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    await client.settled();
+    await writeSourceFile(sources, "Harbour.md", V2);
+    await core.reconcileDocuments();
+    let newHash = "";
+    await waitForDocuments(core, (documents) => {
+      const now = documents.find((each) => each.id === harbour.id);
+      expect(now?.status).toBe("ready");
+      expect(now?.contentHash).not.toBe(harbour.contentHash);
+      newHash = now?.contentHash ?? "";
+    });
+    const start = await core.askInNote({
+      mindId: mind.id,
+      words: `The Document cited by this sentence in my note changed. Update only this sentence:\n\n“${OLD}”`,
+      clientId: "update-citation-live-passage",
+      fixAsk: true,
+      purpose: {
+        kind: "update-citation",
+        target: {
+          blockId,
+          before: "",
+          sentence: OLD,
+          after: "",
+          documentId: harbour.id,
+          newContentHash: newHash,
+          citationId: "c-live",
+        },
+      },
+    });
+    expect(start.kind).toBe("started");
+    await expect.poll(() => seenMarkdown !== "", SECONDS).toBe(true);
+    await expect.poll(() => proposeText !== "", SECONDS).toBe(true);
+    expect(seenMarkdown).toContain("[kept:1]");
+    expect(seenMarkdown).not.toContain("[cite:");
+    expect(proposeError).toBe(true);
+    expect(proposeText).toMatch(/cited sentence’s words didn’t change/i);
+    await client.settled();
+    const after = shown(client);
+    expect(after.text).toBe(OLD);
+    expect(after.citations).toEqual([{ hash: harbour.contentHash, removing: false }]);
+  });
 });

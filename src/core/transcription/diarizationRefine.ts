@@ -1,5 +1,8 @@
 import type { VoiceTurn } from "../adapters";
 
+/** Minimum voiceprint cosine similarity required to attribute a short or stray stretch (#3708). */
+export const MIN_PROFILE_MATCH = 0.3;
+
 /** Matches speakerPass's MIN_COVERED so span refinement never masks a broken separation. */
 const MIN_REFINE_COVERED = 0.5;
 const SLIDE_WINDOW_MS = 1500;
@@ -32,6 +35,18 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
     bb += y * y;
   }
   return aa === 0 || bb === 0 ? 0 : dot / Math.sqrt(aa * bb);
+}
+
+function bestSimilarity(
+  embedding: Float32Array,
+  prints: ReadonlyMap<number, Float32Array>,
+): number {
+  let best = -Infinity;
+  for (const print of prints.values()) {
+    const similarity = cosineSimilarity(embedding, print);
+    if (similarity > best) best = similarity;
+  }
+  return best;
 }
 
 function mergeTimeSpans(spans: readonly TimeSpan[]): TimeSpan[] {
@@ -189,7 +204,7 @@ export function refineTurnsWithSpans(
     }
     if (duration <= SLIDE_WINDOW_MS) {
       const embedding = embed(span.startMs, span.endMs);
-      if (embedding) {
+      if (embedding && bestSimilarity(embedding, prints) >= MIN_PROFILE_MATCH) {
         windows.push({
           startMs: span.startMs,
           endMs: span.endMs,

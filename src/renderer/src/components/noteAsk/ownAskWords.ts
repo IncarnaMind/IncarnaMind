@@ -12,7 +12,6 @@ import type {
   NoteSuggested,
 } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
-import { noteReadText } from "../../../../shared/noteRead";
 import { isCjk } from "../../../../shared/text";
 import type { useT } from "../../i18n";
 import { visible } from "../../visibleText";
@@ -132,7 +131,6 @@ export function doingOf(
     const started = AGENT_STARTED[doing.tool];
     return started ? t(started) : t(AGENT_DOING[doing.tool], { summary: "", agent: ask.agent });
   }
-  if (doing.kind === "quoting") return t("noteAsk.doing.cite.from", { document: doing.document });
   if (doing.kind === "checking") {
     return t("badge.checking", { done: doing.done, total: doing.total });
   }
@@ -142,16 +140,8 @@ export function doingOf(
     return t("noteAsk.doing.startingPython");
   const key = AGENT_DOING[doing.tool];
   const started = AGENT_STARTED[doing.tool];
-  if (doing.tool === "read_passages") {
-    if (doing.readBatch && doing.count <= doing.readBatch.total) {
-      return noteReadText(doing.readBatch, "doing", t);
-    }
-    if (doing.count > 1) {
-      return t("noteColumn.readingDocs", { count: doing.count });
-    }
-    if (doing.readBatch) {
-      return noteReadText(doing.readBatch, "doing", t);
-    }
+  if (doing.tool === "read_passages" && doing.count > 1) {
+    return t("noteColumn.readingDocs", { count: doing.count });
   }
   if (doing.summary === "" && started) return t(started);
   return t(key, { summary: doing.summary, agent: ask.agent });

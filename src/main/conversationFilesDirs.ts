@@ -310,11 +310,3 @@ export function prepareSyncItems(items: readonly ConversationFileSyncItem[], lib
   });
   return { wantedFiles, wantedDirs, preparedItems };
 }
-
-/** True when `--conversation-files` or `INCARNAMIND_CONVERSATION_FILES=1` enables mirrored Library files (#4392). */
-export function isConversationFilesEnabled(
-  argv: readonly string[] = process.argv,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-): boolean {
-  return argv.includes("--conversation-files") || env.INCARNAMIND_CONVERSATION_FILES === "1";
-}

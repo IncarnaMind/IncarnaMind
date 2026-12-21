@@ -1,3 +1,4 @@
+import type { NoteReadBatch } from "../../shared/noteRead";
 import { isOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import {
   AGENT_TOOLS,
@@ -7,7 +8,6 @@ import {
   type NoteAction,
   type NoteActionLibrary,
   type NoteAnswered,
-  type NoteReadBatch,
   type NoteStep,
 } from "../api";
 import { isRecord } from "../errors";
@@ -176,6 +176,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       ...(typeof step.documentId === "string" && { documentId: step.documentId }),
       ...(documentIds && documentIds.length > 0 && { documentIds }),
       ...(typeof step.part === "number" && { part: step.part }),
+      ...(typeof step.next === "string" && step.next !== "" && { next: step.next }),
       ...(typeof step.mindId === "string" && { mindId: step.mindId }),
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
@@ -255,6 +256,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           ...(typeof each.documentId === "string" && { documentId: each.documentId }),
           ...(documentIds && documentIds.length > 0 && { documentIds }),
           ...(typeof each.part === "number" && { part: each.part }),
+          ...(typeof each.next === "string" && each.next !== "" && { next: each.next }),
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),

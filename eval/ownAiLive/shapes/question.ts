@@ -78,6 +78,15 @@ export const shape: LiveShape = {
       if (!session.mcp) return;
       const indexPath = join(session.cwd, "library", "INDEX.txt");
       const userText = userRequestText(promptText);
+      if (!isClaudeCli) {
+        await helpers.requestPermission(
+          sessionId,
+          `call-perm-${helpers.nextId()}`,
+          "Run quick check command",
+          "execute",
+          { command: "echo dry-run-check" },
+        );
+      }
       if (existsSync(indexPath)) {
         const indexText = readFileSync(indexPath, "utf8");
         const readSnippets: string[] = [];
@@ -122,15 +131,6 @@ export const shape: LiveShape = {
           zh ? `已根据文件夹文档整理：${summary}。` : `Based on the folder documents: ${summary}.`,
         );
         return;
-      }
-      if (!isClaudeCli) {
-        await helpers.requestPermission(
-          sessionId,
-          `call-perm-${helpers.nextId()}`,
-          "Run quick check command",
-          "execute",
-          { command: "echo dry-run-check" },
-        );
       }
       let mindVersion: string | undefined;
       if (mindId) {

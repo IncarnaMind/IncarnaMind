@@ -170,7 +170,6 @@ export interface AcpConversationRun {
   model?: string;
   modes?: { start?: string; hear(listener: (mode: string, restore?: boolean) => void): () => void };
   listModels?: boolean;
-  filesMode?: boolean;
   progress?(step: OwnAiProgress): void;
   started?(): void;
   signal: AbortSignal;
@@ -538,7 +537,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     let denied = false;
     let replies: string[] = [];
     let reply = "";
-    const part = createStreamedPart(run.filesMode);
+    const part = createStreamedPart();
     let resetPart = false;
     const queued: { id: string; prompt: OwnAiPrompt }[] = [];
     // Each call of the request as its updates merge it, until it ends: counted as it is kept (#3955),
@@ -684,11 +683,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           finishThought();
           const stopReason = text(object(message.result).stopReason);
           const canContinueFlag = permissionState.canSendPromptWithLaunchFlag();
-          const handOnQueued =
-            !canContinueFlag &&
-            queued.length > 0 &&
-            !run.signal.aborted &&
-            !run.stopSignal?.aborted;
+          // Carry queued follow-ups to a fresh unflagged launch whenever the launch flag is
+          // retired, even if a follow-up is still preparing conversation files in `beforeSend`.
+          const handOnQueued = !canContinueFlag && !run.signal.aborted && !run.stopSignal?.aborted;
           const next = canContinueFlag ? queued.shift() : undefined;
           const error =
             message.error === undefined && stopReason === "end_turn"

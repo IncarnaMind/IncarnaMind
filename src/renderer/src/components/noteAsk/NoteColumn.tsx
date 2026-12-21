@@ -55,7 +55,6 @@ import { failedStepsOf, groupNoteSteps, liveReadRun, showInStepList } from "./gr
 import { HeldMessage } from "./HeldMessage";
 import { madeStepsOf } from "./madeSteps";
 import { EndAction, FailureLine, failureProblemText, keptLine } from "./NoteAskPill";
-import { ReadLabel } from "./NoteReadLabel";
 import { endScroll, markScrolled, roomForNewest, scrolledUpFrom } from "./noteColumnScroll";
 import { OwnStepText, QuestionCard, useAnnounce, WaitingLine } from "./OwnAsk";
 import { isUnaskingMode } from "./ownAskModes";
@@ -548,11 +547,8 @@ function Turn({
     (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const checksReply = displayCitations.length > 0 || turn.filesPath === true;
   const canCheckReply =
-    replyCheckable({ outcome: state, problem, reply: displayReply }) &&
-    checksReply &&
-    hasReplyActions;
+    replyCheckable({ outcome: state, problem, reply: displayReply }) && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -561,7 +557,6 @@ function Turn({
       reply={displayReply}
       citations={displayCitations}
       checkDoc={turn.checkDoc}
-      {...(turn.filesPath && { filesPath: true })}
       place="reply"
     />
   ) : null;
@@ -719,7 +714,7 @@ function Turn({
           {state === "working" && (
             <div
               aria-hidden="true"
-              data-has-actions={checksReply && hasReplyActions ? "" : undefined}
+              data-has-actions={hasReplyActions ? "" : undefined}
               className="note-column-reply-foot"
             />
           )}
@@ -1051,11 +1046,6 @@ function LiveSteps({
 
   const liveStepLabel = (): ReactNode => {
     if (liveRead !== null) {
-      if (liveRead.readBatch && liveRead.count <= liveRead.readBatch.total) {
-        return (
-          <ReadLabel batch={liveRead.readBatch} kind="doing" className="note-column-live-text" />
-        );
-      }
       return (
         <span className="note-column-live-text">
           {liveRead.count > 1

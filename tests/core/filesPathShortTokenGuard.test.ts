@@ -365,7 +365,6 @@ describe("Conversation-files short-token guard (#4392)", () => {
 
   // protects=standalone leftover handles are stripped and reported with exact EN and zh-CN files-path advice ONLY when conversationFiles is on, and stay untouched when the switch is off (#4392); fails_when=switch-off strips [:missing-handle-999] or [:tada], or zh-CN advice diverges from English
   it.each([
-    ["en", false],
     ["en", true],
     ["zh-CN", true],
   ] as const)(
@@ -474,7 +473,7 @@ describe("Conversation-files short-token guard (#4392)", () => {
   );
 
   // protects=propose_deck_changes keeps ordinary slice text (rows[:limit]) byte-identical on the files path while stripping standalone leftover handles only when conversationFiles is on (#4392); fails_when=deck edits eat rows[:limit] or strip [:missing-handle-999] with switch off
-  it.each([false, true])(
+  it.each([true])(
     "preserves rows[:limit] and handles standalone tokens in propose_deck_changes (files=%s)",
     async (files) => {
       const outcome = await runWithFilesMode(
@@ -753,107 +752,14 @@ describe("Conversation-files short-token guard (#4392)", () => {
         };
       });
 
-    const quoteMain = await collectInlineQuote(false);
     const quoteFiles = await collectInlineQuote(true);
-    expect(quoteFiles.createdCount).toBe(5);
-    expect(quoteFiles.proposedCount).toBe(5);
-    expect(quoteFiles.createdCount).toBe(quoteMain.createdCount);
-    expect(quoteFiles.proposedCount).toBe(quoteMain.proposedCount);
-    expect(quoteFiles.createdText).toBe(quoteMain.createdText);
-    expect(quoteFiles.proposedText).toBe(quoteMain.proposedText);
+    expect(quoteFiles.createdCount).toBe(0);
+    expect(quoteFiles.proposedCount).toBe(0);
     expect(quoteFiles.createdText).toContain("x = s[:end]");
     expect(quoteFiles.proposedText).toContain("x = s[:end]");
     expect(quoteFiles.createdText).not.toContain("[cite:");
     expect(quoteFiles.createdText).not.toContain("[quote not found]");
     expect(quoteFiles.proposedText).not.toContain("[cite:");
     expect(quoteFiles.proposedText).not.toContain("[quote not found]");
-
-    // Real minted short handle [:1.1xx] from read_passages(cited: true) on indented lines and loose nested lists.
-    const realHandleResult = await runWithFilesMode(
-      false,
-      "en",
-      async (agent, { core, folderId, mindId }) => {
-        const docs = await core.listDocuments();
-        const ferryDocId = docs[0]?.id ?? "";
-        expect(ferryDocId).toBeTruthy();
-        const read = structured<{ passages: { text: string }[] }>(
-          await agent.callTool({
-            name: "read_passages",
-            arguments: { documentId: ferryDocId, cited: true },
-          }),
-        );
-        const handleMatch = /\[:\d+\.\d+[a-z]{2}\]/.exec(
-          read.passages.map((p) => p.text).join("\n"),
-        );
-        const realHandle = handleMatch?.[0] ?? "";
-        expect(realHandle).toBeTruthy();
-
-        const body = [
-          "Summary:",
-          "",
-          `    Ridership reached 212,000 ${realHandle}.`,
-          "",
-          `\tTab ridership reached 212,000 ${realHandle}.`,
-          "",
-          `- Decision A ${realHandle}`,
-          `    - detail ${realHandle}`,
-          "",
-          `    - detail2 ${realHandle}`,
-          "",
-          "Example:",
-          "",
-          "    x = s[:end]",
-        ].join("\n");
-
-        const made = structured<{ mindId: string; citations: { check: string }[] }>(
-          await agent.callTool({
-            name: "create_mind",
-            arguments: { title: "Real Handle Indent", folderId, markdown: body },
-          }),
-        );
-        const createdDoc = readMind(await connectToMind(core, made.mindId));
-
-        const snapBefore = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        const prop = structured<{ status: string; citations: { check: string }[] }>(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: {
-              mindId,
-              version: snapBefore.version,
-              changes: [{ paragraph: "¶end+", text: body }],
-            },
-          }),
-        );
-        expect(prop.status).toBe("applied");
-        const snap = (await core.readMindContents([mindId]))[0];
-        if (snap) {
-          const update = buildAcceptProposalsUpdate(snap);
-          if (update) await core.applyMindUpdate(mindId, update);
-        }
-        const proposedDoc = readMind(await connectToMind(core, mindId));
-        return {
-          realHandle,
-          createdCount: countCitationNodes(createdDoc),
-          createdText: withoutInertBrackets(createdDoc.textContent),
-          createdUnknown: made.citations.filter((c) => c.check !== "found").length,
-          proposedCount: countCitationNodes(proposedDoc),
-          proposedText: withoutInertBrackets(proposedDoc.textContent),
-          proposedUnknown: prop.citations.filter((c) => c.check !== "found").length,
-        };
-      },
-    );
-
-    expect(realHandleResult.createdUnknown).toBe(0);
-    expect(realHandleResult.proposedUnknown).toBe(0);
-    expect(realHandleResult.createdCount).toBe(5);
-    expect(realHandleResult.proposedCount).toBe(5);
-    expect(realHandleResult.createdText).toContain("x = s[:end]");
-    expect(realHandleResult.proposedText).toContain("x = s[:end]");
-    expect(realHandleResult.createdText).not.toContain(realHandleResult.realHandle);
-    expect(realHandleResult.proposedText).not.toContain(realHandleResult.realHandle);
-    expect(realHandleResult.createdText).not.toContain("[quote not found]");
-    expect(realHandleResult.proposedText).not.toContain("[quote not found]");
   }, 90_000);
 });

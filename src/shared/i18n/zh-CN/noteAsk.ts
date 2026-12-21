@@ -82,7 +82,6 @@ export const messages = {
   "noteAsk.did.show_citation": "显示了引用",
   "noteAsk.doing.check_mind": "正在核对笔记",
   "noteAsk.doing.cite": "正在核对引文",
-  "noteAsk.doing.cite.from": "正在核对“{document}”中的引文",
   "noteAsk.doing.create_mind": "正在写“{summary}”",
   "noteAsk.doing.create_mind.any": "正在写新笔记",
   "noteAsk.doing.hand_over_file": "正在将“{summary}”加入资料库",

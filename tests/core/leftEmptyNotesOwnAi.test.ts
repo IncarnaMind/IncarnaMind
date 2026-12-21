@@ -65,7 +65,7 @@ async function ownAiCore(act: (agent: Agent, request: RunRequest) => Promise<Run
   });
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { ownAi, conversationFiles: true, conversationFilesStore },
+    { ownAi, conversationFilesStore },
     { modelSetUp: false },
   );
   onTestFinished(() => core.close());

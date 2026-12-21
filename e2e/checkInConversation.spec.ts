@@ -360,11 +360,22 @@ for (const language of ["en", "zh-CN"] as const) {
         ? "北码头有氢能加注泊位吗？"
         : "Is there a hydrogen fuel berth at the north quay?";
       const { box } = await askInNote(window, question);
+      await expect
+        .poll(
+          async () =>
+            (await bridge.evaluate((c, id) => c.noteTurnsForMind(id), second)).at(-1)?.outcome ??
+            null,
+          { timeout: 60_000 },
+        )
+        .toBe("landed");
       const panel = box.getByTestId("note-ask-panel");
       const unfold = box.getByTestId("note-ask-handle-toggle");
       await expect(panel.or(unfold).first()).toBeVisible({ timeout: 15_000 });
       if (await unfold.isVisible()) await pointAndClick(window, unfold);
-      await expect(panel.getByText(question, { exact: true })).toBeVisible({ timeout: 15_000 });
+      const questionTurn = panel
+        .getByTestId("note-column-turn")
+        .filter({ has: window.getByText(question, { exact: true }) });
+      await expect(questionTurn.getByTestId("note-column-copy")).toBeVisible({ timeout: 15_000 });
       await expect(panel.getByTestId("note-column-turn-note")).toHaveText([harbour, tide]);
       const checkTurn = panel
         .getByTestId("note-column-turn")

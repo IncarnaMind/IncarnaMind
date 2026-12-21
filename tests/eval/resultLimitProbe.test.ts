@@ -8,7 +8,7 @@ import {
   requestProbePromptFor,
   scrubMachinePaths,
 } from "../../eval/ownAiLive/resultLimitProbeCases";
-import { TRANSCRIPT_PRELOADED } from "../../src/core/agents/preloadedRequest";
+import { FILES_TRANSCRIPT_PRELOADED } from "../../src/core/agents/preloadedRequest";
 
 describe("resultLimitProbe (#4339)", () => {
   it("builds exact-sized cases for english, numbers, and chinese across text and structured formats", () => {
@@ -132,7 +132,7 @@ describe("resultLimitProbe (#4339)", () => {
       expect(middleAt / entry.payloadJson.length).toBeGreaterThan(0.45);
       expect(middleAt / entry.payloadJson.length).toBeLessThan(0.55);
       const prompt = requestProbePromptFor(entry);
-      expect(prompt).toContain(TRANSCRIPT_PRELOADED);
+      expect(prompt).toContain(FILES_TRANSCRIPT_PRELOADED);
       expect(prompt).toContain(
         `<preloaded-transcript-data>\n${entry.payloadJson}\n</preloaded-transcript-data>`,
       );

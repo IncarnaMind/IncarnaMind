@@ -36,7 +36,6 @@ import {
   clearOneConversationFolder,
   MAX_UNSAFE_RECORD_SKIPS,
 } from "../../src/main/conversationFilesEvict";
-import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { createConversationFilesState } from "../../src/main/conversationFilesState";
 import {
@@ -969,20 +968,6 @@ describe("PR #4440 review follow-ups (#4392)", () => {
       const finalState = await readStateMap(stateFile);
       expect(finalState["conv-out-link-inside"]).toBeDefined();
       expect(finalState["conv-out-link-manifest"]).toBeDefined();
-
-      // Switch OFF: an unrecorded folder holding library/INDEX.txt produces zero warnings on sweep.
-      const offLog = captureWarnings();
-      const offAdapters = createHostConversationFilesAdapters(
-        undefined,
-        () => root,
-        join(base, "state-off.json"),
-        [],
-        {},
-        offLog.log,
-      );
-      expect(offAdapters.conversationFiles).toBeUndefined();
-      await offAdapters.conversationFilesStore.evict?.({ nowMs: 999_999, idleMs: 1_000 });
-      expect(offLog.warnings).toHaveLength(0);
     });
   });
 
@@ -1055,21 +1040,6 @@ describe("PR #4440 review follow-ups (#4392)", () => {
         expect(JSON.stringify(warnings)).not.toContain(base);
       } finally {
         await env.core.close();
-      }
-
-      // Switch OFF: nothing changes — agents.filesClearLeftBehind never emits even if a leftover fails to clear.
-      const offEnv = await setupCoreEnv({
-        conversationsDir: newRoot,
-        stateFile,
-        conversationFiles: false,
-      });
-      const offLeftBehind: string[] = [];
-      offEnv.core.on("agents.filesClearLeftBehind", ({ path }) => offLeftBehind.push(path));
-      try {
-        await offEnv.core.setLocalOnly(true);
-        expect(offLeftBehind).toEqual([]);
-      } finally {
-        await offEnv.core.close();
       }
     });
 

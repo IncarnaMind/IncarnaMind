@@ -553,7 +553,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       }}
       quote={activeQuote}
       onWholeNote={() => setWhole(true)}
-      {...noteScope}
+      {...((upward || !columnOpenWindow || slot === null) && question ? {} : noteScope)}
       working={going}
       canStop={canStop}
       stopping={stopping}

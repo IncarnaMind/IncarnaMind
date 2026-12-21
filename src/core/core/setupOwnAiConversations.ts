@@ -65,7 +65,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
   } = ctx;
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
-    ...(conversationFiles && { conversationFiles }),
+    conversationFiles,
     ...(conversationFilesClear && { conversationFilesClear }),
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
     ...(adapters.traceAllOwnAiPrograms && { traceAllPrograms: true }),
@@ -85,17 +85,12 @@ export function setupOwnAiConversations(ctx: Stage34) {
     ensureReachable: () => agents.ensureReachable(),
     citationsOf: (pairingId, tokens, stored, mindId) =>
       agents.citationsOf(pairingId, tokens, stored, mindId),
-    persistReplyCitations: (pairingId, reply, mindId) =>
-      agents.persistReplyCitations(pairingId, reply, mindId),
-    previewReplyCitations: (pairingId, reply, mindId, cache) =>
-      agents.previewReplyCitations(pairingId, reply, mindId, cache),
     stopReplyChecks: (turnIds) => {
       for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
     },
     releaseReplyRetention: (turnIds) => {
       for (const turnId of turnIds) retention.release("check-result", replyTargetId(turnId));
     },
-    readNamed: (pairingId, ref) => agents.readNamed(pairingId, ref),
     askScope: resolveAskScope,
     folderDocumentIds: (pairingId, mindId, folderIds) => {
       const transcriptIds = new Set(noteTranscripts(db).map((each) => each.documentId));
@@ -110,8 +105,6 @@ export function setupOwnAiConversations(ctx: Stage34) {
       library,
       documents: (ids) => documents.getMany(ids),
     }),
-    noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
-      agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     examplesNotShared: (pairingId, mindId) => agents.examplesNotShared(pairingId, mindId),
     draftTarget: (pairingId, mindId, front, version, versionlessInsert) =>
       agents.draftTarget(pairingId, mindId, front, version, versionlessInsert),
@@ -196,9 +189,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
   bind({ replyTurns: ownAiConversations });
   const replyToCheck = (turnId: string) => {
     const turn = ownAiConversations.turnForCheck(turnId);
-    // No reply carries a Citation where the Library comes as files: its sentences are checked as a
-    // Note's are (#4392).
-    if (!turn || (turn.citations.length === 0 && !conversationFiles)) {
+    if (!turn) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     return turn;
@@ -274,7 +265,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
   });
   const convFilesLifecycle = wireCoreConversationFilesLifecycle({
     enabled: conversationFilesClear !== undefined,
-    clearOnDataFlows: conversationFiles !== undefined,
+    clearOnDataFlows: true,
     ownAiConversations,
     agents,
     consent,

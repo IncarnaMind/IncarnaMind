@@ -29,6 +29,11 @@ const silent: Script = async (request) => {
 async function setup(scripts: Script[]) {
   const dataDir = await createTempDataFolder();
   const runs: OwnAiRunRequest[] = [];
+  const runWaiters: { count: number; resolve(): void }[] = [];
+  const runEntered = (count: number) =>
+    runs.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => runWaiters.push({ count, resolve }));
   const runner: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
@@ -36,6 +41,13 @@ async function setup(scripts: Script[]) {
     purge: async () => true,
     run: async (request) => {
       runs.push(request);
+      for (let i = runWaiters.length - 1; i >= 0; i -= 1) {
+        const waiter = runWaiters[i];
+        if (waiter && runs.length >= waiter.count) {
+          runWaiters.splice(i, 1);
+          waiter.resolve();
+        }
+      }
       const script = scripts[runs.length - 1] ?? silent;
       return script(request);
     },
@@ -60,10 +72,26 @@ async function setup(scripts: Script[]) {
   await core.allowDataFlow("agents", `agent:${pairing.id}`);
   await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
   const ends = new Map<string, NoteTurnEvent>();
+  const endWaiters = new Map<string, ((event: NoteTurnEvent) => void)[]>();
   core.on("agents.noteTurn", (event) => {
-    if (event.state !== "working") ends.set(event.turnId, event);
+    if (event.state === "working") return;
+    ends.set(event.turnId, event);
+    const waiters = endWaiters.get(event.turnId);
+    if (waiters) {
+      endWaiters.delete(event.turnId);
+      for (const resolve of waiters) resolve(event);
+    }
   });
-  return { core, runner, mindId: mind.id, pairingId: pairing.id, runs, ends };
+  const ended = (turnId: string): Promise<NoteTurnEvent> => {
+    const existing = ends.get(turnId);
+    if (existing) return Promise.resolve(existing);
+    return new Promise<NoteTurnEvent>((resolve) => {
+      const list = endWaiters.get(turnId) ?? [];
+      list.push(resolve);
+      endWaiters.set(turnId, list);
+    });
+  };
+  return { core, runner, mindId: mind.id, pairingId: pairing.id, runs, runEntered, ends, ended };
 }
 
 async function started(core: Core, input: Parameters<Core["askInNote"]>[0]) {
@@ -89,11 +117,14 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
         conversationId: first.conversationId,
       });
       expect(held.kind).toBe("sent");
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS - 1_000);
       expect(env.ends.has(first.turnId)).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);
-      await vi.waitFor(() => expect(env.ends.get(first.turnId)).toBeDefined());
-      expect(env.ends.get(first.turnId)).toMatchObject({ state: "failed", problem: "no-answer" });
+      expect(await env.ended(first.turnId)).toMatchObject({
+        state: "failed",
+        problem: "no-answer",
+      });
       expect(env.runs).toHaveLength(1);
       const turns = await env.core.noteConversation(first.conversationId);
       expect(turns.map((each) => [each.request.slice(-14), each.outcome])).toEqual([
@@ -133,11 +164,11 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
     ]);
     try {
       const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS * 3);
       expect(env.ends.has(first.turnId)).toBe(false);
       finish.resolve();
-      await vi.waitFor(() => expect(env.ends.get(first.turnId)).toBeDefined());
-      expect(env.ends.get(first.turnId)).toMatchObject({ state: "landed", problem: null });
+      expect(await env.ended(first.turnId)).toMatchObject({ state: "landed", problem: null });
     } finally {
       env.core.close();
     }
@@ -149,9 +180,10 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
     const env = await setup([silent]);
     try {
       const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(1_000);
       await env.core.stopInNote(first.conversationId);
-      await vi.waitFor(() => expect(env.ends.get(first.turnId)).toBeDefined());
+      await env.ended(first.turnId);
       await vi.advanceTimersByTimeAsync(START_MS);
       expect(env.ends.get(first.turnId)).toMatchObject({ state: "stopped", problem: null });
     } finally {
@@ -162,9 +194,12 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
   // protects=a Stop pressed just before the start limit ends the request as stopped, however long the program then takes to close, and the follow-up held behind it still goes; fails_when=the start limit, still armed while the program closes, turns the stop into "didn't answer" and keeps the follow-up as never sent
   it("keeps a Stop pressed just before the limit a Stop, while the program closes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const closing = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
     const slowToClose: Script = async (request) => {
       await untilStopped(request);
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      closing.resolve();
+      await closed.promise;
       return { kind: "failed", reason: "other" };
     };
     const env = await setup([slowToClose, async () => ({ kind: "finished", reply: "Costs." })]);
@@ -175,12 +210,19 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
         words: "And the costs?",
         conversationId: first.conversationId,
       });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS - 2);
       await env.core.stopInNote(first.conversationId);
-      await vi.advanceTimersByTimeAsync(10);
-      await vi.waitFor(() => expect(env.ends.get(held.turnId)).toBeDefined());
-      expect(env.ends.get(first.turnId)).toMatchObject({ state: "stopped", problem: null });
-      expect(env.ends.get(held.turnId)).toMatchObject({ state: "landed" });
+      await closing.promise;
+      // Advance well past START_MS while the stopped program is still closing.
+      await vi.advanceTimersByTimeAsync(START_MS);
+      closed.resolve();
+      const [firstEnd, heldEnd] = await Promise.all([
+        env.ended(first.turnId),
+        env.ended(held.turnId),
+      ]);
+      expect(firstEnd).toMatchObject({ state: "stopped", problem: null });
+      expect(heldEnd).toMatchObject({ state: "landed" });
     } finally {
       env.core.close();
     }

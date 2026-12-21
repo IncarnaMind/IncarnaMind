@@ -47,7 +47,6 @@ export function setupAgents(ctx: Stage30) {
     launcher: adapters.agents?.launcher ?? { command: process.execPath, args: [] },
     isHostedDescendant: adapters.agents?.isHostedDescendant,
     version: adapters.agents?.version ?? "0.0.0",
-    ...(adapters.conversationFiles && { conversationFiles: true }),
     access: buildAgentAccess(ctx),
     skillState: (client) => skillFiles.stateFor(client),
     changed: (value) => events.emit("agents.changed", value),

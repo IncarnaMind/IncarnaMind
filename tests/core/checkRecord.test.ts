@@ -23,7 +23,11 @@ import {
   type RecordCiteResult,
 } from "../../src/core";
 import type { OwnAiProgress, OwnAiRunner } from "../../src/core/adapters";
-import { CONVERSATION_TOOLS, type ConversationRun } from "../../src/core/agents/askedChecks";
+import {
+  CHECK_RUN_TOOLS,
+  CONVERSATION_TOOLS,
+  type ConversationRun,
+} from "../../src/core/agents/askedChecks";
 import { createOwnAiConversations } from "../../src/core/agents/ownAiConversations";
 import { AgentRefusedError } from "../../src/core/agents/refusals";
 import { createConversationSessions } from "../../src/core/agents/sessionState";
@@ -7428,7 +7432,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       const shares = new Map<string, CheckShare>();
       const grant: ConversationRun = {
         kind: "conversation",
-        tools: [...CONVERSATION_TOOLS, "read_request"],
+        tools: [
+          ...CONVERSATION_TOOLS,
+          ...CHECK_RUN_TOOLS,
+          "list_minds",
+          "check_citations",
+          "read_request",
+        ],
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
         calling: () => ({
           own: new Set<string>(),
@@ -7599,8 +7609,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         folderId: "coast",
         markdown: "Claim [cite:p-b: wrong quote].",
       });
-      expect(made.citations[0]?.text).toContain("991 sailings.");
-      expect(reads()).toEqual(["doc-b"]);
+      expect(made.citations[0]?.text).toContain("Citations come from a Check");
+      expect(reads()).toEqual([]);
     }
 
     // 4b. propose_changes records Passage excerpt on not-found inline Passage quote.
@@ -7666,8 +7676,8 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         version: read.version ?? "",
         changes: [{ paragraph: "¶1", text: "Updated [cite:p-b: wrong quote]." }],
       });
-      expect(proposed.citations[0]?.text).toContain("991 sailings.");
-      expect(reads()).toEqual(["doc-b"]);
+      expect(proposed.citations[0]?.text).toContain("Citations come from a Check");
+      expect(reads()).toEqual([]);
     }
 
     // 5. read_mind (markdown mode) records unverified Citation Document ids.
@@ -8104,7 +8114,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
               },
             },
             askable: () => [pairing],
-            citationsOf: () => [],
             conversationGrant: (_pairingId, _front, hears) => ({
               launch: { command: "noop", args: [], env: {} },
               end: async () => {
@@ -9024,7 +9033,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
               },
             },
             askable: () => [pairing],
-            citationsOf: () => [],
             conversationGrant: (_pairingId, _front, hears) => {
               currentHears = hears;
               return {
@@ -9392,7 +9400,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
             db,
             runner,
             askable: () => [pairing],
-            citationsOf: () => [],
             conversationGrant: (_pairingId, _front, hears) => ({
               launch: { command: "noop", args: [], env: {} },
               end: async () => {
@@ -9479,7 +9486,13 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       sessions.begin("conv-t3", false);
       const grant: ConversationRun = {
         kind: "conversation",
-        tools: [...CONVERSATION_TOOLS, "read_request"],
+        tools: [
+          ...CONVERSATION_TOOLS,
+          ...CHECK_RUN_TOOLS,
+          "list_minds",
+          "check_citations",
+          "read_request",
+        ],
         front: { mindId: "mind-1", selection: null, words: "check", folder: "/conv" },
         noteDocumentsRead: (ids) => sessions.noteRead("conv-t3", ids),
         markReadsUnknown: () => sessions.markUnknown("conv-t3"),
@@ -10149,7 +10162,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           db,
           runner,
           askable: () => [pairing],
-          citationsOf: () => [],
           conversationGrant: (_pairingId, _front, hears) => ({
             launch: { command: "noop", args: [], env: {} },
             end: async () => {

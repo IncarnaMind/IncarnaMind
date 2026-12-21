@@ -1,5 +1,6 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { OwnAiEnd } from "../adapters";
+import type { ConversationRun } from "./askedChecks";
 import { attachInFlightLanding, createInFlightLanding } from "./replyWritingDrain";
 import type { MarkerEvent, NoteWritePlace } from "./replyWritingMarker";
 import {
@@ -46,6 +47,7 @@ export interface ReplyWritingControllerDeps<TTurn extends ReplyWritingTurn>
   enabled: boolean;
   mindId: string;
   newCallId(): string;
+  snapshotFront?(): ConversationRun["front"];
   land(
     mindId: string,
     paragraph: NoteWritePlace,
@@ -126,12 +128,14 @@ export function processMarkerEvents<TTurn extends ReplyWritingTurn>(
   state: TurnReplyWritingState,
   events: readonly MarkerEvent[],
   opts?: { partId?: string; startNewWritePart?: boolean },
-): boolean {
-  let proseUpdated = false;
+): string | null {
+  let lastProse: string | null = null;
   let newWritePart = opts?.startNewWritePart === true;
   for (const ev of events) {
     if (ev.kind === "prose") {
-      if (appendProseChunk(state, ev.text, opts?.partId)) proseUpdated = true;
+      if (appendProseChunk(state, ev.text, opts?.partId) && state.currentProseSegment !== null) {
+        lastProse = state.currentProseSegment.text;
+      }
     } else if (ev.kind === "open") {
       const current = rt.getActive();
       if (current && current.of === of) {
@@ -160,7 +164,7 @@ export function processMarkerEvents<TTurn extends ReplyWritingTurn>(
       newWritePart = false;
     }
   }
-  return proseUpdated;
+  return lastProse;
 }
 
 export function sealProsePart<TTurn extends ReplyWritingTurn>(

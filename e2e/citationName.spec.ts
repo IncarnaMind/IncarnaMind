@@ -234,11 +234,14 @@ test("in a citation style, the References and the Citations ask again and read t
     const editor = window.getByTestId("mind-editor");
     await pointAndClick(window, editor);
     await writeSpringTidesCitation(window, ferryId);
+    const chip = editor.getByTestId("citation-chip");
+    await expect(chip).toHaveCount(1);
     await clickEndOf(window, editor.locator(":scope > p").last());
     await window.keyboard.press("Enter");
     await window.keyboard.type("/biblio");
     await window.keyboard.press("Enter");
     const references = window.getByTestId("references");
+    await expect(references).toBeVisible();
     await pointAndClick(window, references.getByTestId("references-style"));
     const picker = window.getByTestId("citation-style-picker");
     await expect(picker.getByTestId("citation-style-search")).toBeFocused();
@@ -247,7 +250,6 @@ test("in a citation style, the References and the Citations ask again and read t
     await expect(picker).toBeHidden();
     await expect(references).toHaveAttribute("data-style", "harvard");
     const entry = references.getByTestId("reference-entry");
-    const chip = editor.getByTestId("citation-chip");
     await expect(entry).toContainText("Ferry.");
     await expect(chip).toHaveText("(“Ferry,” no date, p. 2)");
 

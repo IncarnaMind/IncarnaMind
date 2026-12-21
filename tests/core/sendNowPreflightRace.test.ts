@@ -56,10 +56,17 @@ const recordOf = (turn: NoteTurn) => [turn.request, turn.reply, turn.outcome] as
 
 const meanwhileOf = (request: RunRequest) => {
   const sent: { id: string; prompt: string }[] = [];
-  request.own?.meanwhile?.((id, prompt) =>
-    sent.push({ id, prompt: typeof prompt === "function" ? prompt() : prompt }),
-  );
-  return sent;
+  let notify: ((item: { id: string; prompt: string }) => void) | null = null;
+  const first = new Promise<{ id: string; prompt: string }>((resolve) => {
+    notify = resolve;
+  });
+  request.own?.meanwhile?.((id, prompt) => {
+    const item = { id, prompt: typeof prompt === "function" ? prompt() : prompt };
+    sent.push(item);
+    notify?.(item);
+    notify = null;
+  });
+  return { sent, first };
 };
 
 describe("Note conversation preflight concurrency (#4113)", () => {
@@ -129,13 +136,13 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         return { kind: "ready" };
       },
       run: async (request) => {
-        const sent = meanwhileOf(request);
+        const { sent, first } = meanwhileOf(request);
         request.progress?.({ kind: "said", text: "Starting Turn 1." });
         step.reached();
         await step.shut;
+        const next = await first;
         receivedMeanwhile.push(...sent);
-        const [next] = sent;
-        if (next) request.progress?.({ kind: "taken", id: next.id });
+        request.progress?.({ kind: "taken", id: next.id });
         return { kind: "finished", reply: "Answered Turn 2." };
       },
     });
@@ -444,7 +451,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       },
       run: async (request) => {
         const asked = askedIn(request);
-        const sent = meanwhileOf(request);
+        const { sent, first } = meanwhileOf(request);
         if (asked === "note A run") {
           noteARun.reached();
           await noteARun.shut;
@@ -452,9 +459,9 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         }
         noteBRun.reached();
         await noteBRun.shut;
+        const next = await first;
         receivedByConversation.set(asked, [...sent]);
-        const [next] = sent;
-        if (next) request.progress?.({ kind: "taken", id: next.id });
+        request.progress?.({ kind: "taken", id: next.id });
         return { kind: "finished", reply: "Done B follow-up." };
       },
     });
@@ -622,12 +629,10 @@ describe("Note conversation preflight concurrency (#4113)", () => {
         return { kind: "ready" };
       },
       run: async (request) => {
-        const sent = meanwhileOf(request);
-        const [next] = sent;
-        if (next) {
-          receivedByAsk[askedIn(request)] = next.prompt;
-          request.progress?.({ kind: "taken", id: next.id });
-        }
+        const { first } = meanwhileOf(request);
+        const next = await first;
+        receivedByAsk[askedIn(request)] = next.prompt;
+        request.progress?.({ kind: "taken", id: next.id });
         return { kind: "finished", reply: "Done." };
       },
     });
@@ -778,13 +783,14 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     const env = await setup({
       status: async () => ({ kind: "ready" }),
       run: async (request) => {
-        const runGate = runGates[offered.length];
+        const runIndex = offered.length;
+        const runGate = runGates[runIndex];
         offered.push([]);
         runGate?.reached();
         await runGate?.shut;
-        const sent = meanwhileOf(request);
+        const { sent, first } = meanwhileOf(request);
+        const next = runIndex === 1 ? await first : sent[0];
         offered[offered.length - 1] = sent.map((each) => each.id);
-        const [next] = sent;
         if (next) {
           request.progress?.({ kind: "taken", id: next.id });
           took.reached();

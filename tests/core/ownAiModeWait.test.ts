@@ -24,7 +24,6 @@ function setupConversations(runner: OwnAiRunner) {
     db,
     runner,
     askable: () => [PAIRING],
-    citationsOf: () => [],
     conversationGrant: () => ({
       launch: { command: "incarnamind", args: [], env: {} },
       end: async () => undefined,

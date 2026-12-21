@@ -14,6 +14,7 @@ import type { TestHooks } from "../../src/shared/testHooks";
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   writeOwnAiScenario,
@@ -443,48 +444,39 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
         25,
       );
       await window.keyboard.press("Enter");
-      const firstDocId = await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        return (await bridge.listDocuments()).find((d) => d.status === "ready")?.id ?? "";
-      });
       await writeOwnAiScenario(scenarioDir, {
         mode: "cite-script",
-        target: "reply",
-        entries: [{ docId: firstDocId, text: "Spring tides occur twice a month {{H}}." }],
+        target: "note",
+        via: "files",
+        entries: [{ text: "Spring tides occur twice a month." }],
       });
       const stop = await startFrames(window);
-      await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
+      await askNoteOwnAi(window, "When do spring tides happen?");
+      await checkAndCiteInNote(window);
       record("walk.ownAi.frames", await stop());
       await window.waitForTimeout(300);
       await shot(window, "A25-answer-with-citation");
       await scan(window, "A25-answer-with-citation");
     });
     await step(T, "more Questions: many Citations", [MIND], async () => {
-      const readyIds = await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        return (await bridge.listDocuments())
-          .filter((d) => d.status === "ready")
-          .slice(0, 3)
-          .map((d) => d.id);
-      });
       await writeOwnAiScenario(scenarioDir, {
         mode: "cite-script",
-        target: "reply",
-        entries: readyIds.map((docId, idx) => ({
-          docId,
-          text: `Document ${idx + 1} harbour finding {{H}}.`,
-        })),
+        target: "note",
+        via: "files",
+        entries: [
+          { text: "Spring tides happen at new moon and at full moon." },
+          { text: "Neap tides come at the first and third quarter moons." },
+        ],
       });
-      await askNoteOwnAi(window, "What does each document say about tides and the harbour?", {
-        openReply: true,
-      });
+      await askNoteOwnAi(window, "What does each document say about tides and the harbour?");
+      await checkAndCiteInNote(window);
       await window.waitForTimeout(400);
       await shot(window, "A26-answers-many-citations");
       await shot(window, "A26-answers-many-citations-full", true);
       await scan(window, "A26-answers-many-citations");
     });
     await step(T, "the Citation card and its page", [MIND], async () => {
-      const chip = window.getByTestId("note-column-reply").first().getByTestId("citation-chip");
+      const chip = window.getByTestId("mind-editor").getByTestId("citation-chip").first();
       await glide(window, chip);
       const card = window.getByTestId("citation-card");
       await expect(card).toBeVisible();

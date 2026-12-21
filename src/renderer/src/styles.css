@@ -5040,9 +5040,13 @@
       var(--shadow-popover),
       0 -32px 16px var(--color-sheet);
   }
+  .note-ask[data-upward-open] > .note-ask-box:not(:has(.own-ask-card)) {
+    max-height: calc(100vh - 48px);
+  }
   .note-ask-panel {
     position: relative;
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
     border-bottom: 1px solid var(--color-rule);

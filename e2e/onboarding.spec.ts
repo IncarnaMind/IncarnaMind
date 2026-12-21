@@ -33,6 +33,7 @@ import {
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   writeOwnAiScenario,
@@ -404,12 +405,10 @@ test("with the User's own AI connected, a first checked Citation from the User's
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
       target: "note",
+      via: "files",
       entries: [
         {
-          docId,
-          quoteMatch: "every Monday morning",
-          citeQuote: "The harbour master publishes the tide tables every Monday morning.",
-          text: "The tide tables are published every Monday morning {{H}}.",
+          text: "The tide tables are published every Monday morning.",
         },
       ],
       reply: "Added the tide-table schedule to the Note.",
@@ -422,6 +421,13 @@ test("with the User's own AI connected, a first checked Citation from the User's
       window.keyboard.type("When does the harbour master publish the tide tables?"),
     );
     await step("Enter", () => window.keyboard.press("Enter"));
+
+    await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
+      "every Monday morning",
+      { timeout: 30_000 },
+    );
+    await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
+    await checkAndCiteInNote(window);
 
     const citation = frontMind(window)
       .getByTestId("mind-editor")

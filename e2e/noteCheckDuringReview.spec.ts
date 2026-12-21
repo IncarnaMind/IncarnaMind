@@ -9,7 +9,6 @@ import {
   checkNote,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   enterContent,
   forceQuit,
   frontMindName,
@@ -236,23 +235,19 @@ for (const language of ["en", "zh-CN"] as const) {
 test("force-quitting while a Check runs on an AI-written Note keeps the text, leaves no checking mark stuck, and leaves nothing waiting", async () => {
   test.setTimeout(180_000);
   const { app, window } = await launch("en");
-  const tidesId = await documentIdOf(window, "Tides");
   await newMind(window);
   await nameMind(window, "Tide summary");
 
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
     target: "note",
+    via: "files",
     entries: [
       {
-        docId: tidesId,
-        quoteMatch: "Spring tides happen",
-        text: "Spring tides happen at new moon and at full moon, when the Sun and Moon pull together {{H}}.",
+        text: "Spring tides happen at new moon and at full moon, when the Sun and Moon pull together.",
       },
       {
-        docId: tidesId,
-        quoteMatch: "Neap tides come",
-        text: "Neap tides come at the first and third quarter moons {{H}}.",
+        text: "Neap tides come at the first and third quarter moons.",
       },
     ],
   });

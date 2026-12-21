@@ -142,7 +142,6 @@ async function setupEnv(
           createChatModel: scriptedModels(checkingModel({})).createChatModel,
           agents: await agentsAdapter(options.dataDir),
           ownAi: adapter,
-          conversationFiles: true,
           conversationFilesStore: store,
         }),
         dataDir: options.dataDir,
@@ -151,7 +150,6 @@ async function setupEnv(
         checkingModel({}),
         {
           ownAi: adapter,
-          conversationFiles: true,
           conversationFilesStore: store,
         },
         { modelSetUp: false },

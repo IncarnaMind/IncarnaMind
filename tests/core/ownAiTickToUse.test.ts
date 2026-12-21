@@ -361,7 +361,7 @@ describe("tick to use, nothing installed, and optional external setup", () => {
   });
 
   // protects=turning a program off stops active and queued turns and preserves every saved conversation, reply and Citation with zero purge calls; fails_when=unticking deletes saved conversations, drops Citations, or calls runner.purge
-  it.each([false, true])(
+  it.each([true])(
     "stops current and queued turns on untick while keeping saved conversations, replies, Citations, and zero purge calls (#4088 #2, conversation files %s)",
     async (files) => {
       const { core, note, run, waitForTurns } = await setupEnv(files);
@@ -847,8 +847,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
         if (event.state !== "working") events.push(event);
       },
       moded: () => undefined,
-      citationsOf: () => [],
-      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
     });
     try {
       const pendingAsk = convs.ask({ mindId: "mind-1", words: "Stop during socket wait" });
@@ -932,8 +930,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
         if (event.state !== "working") events.push(event);
       },
       moded: () => undefined,
-      citationsOf: () => [],
-      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
     });
     try {
       const seed = await convs.ask({ mindId: "note-a", words: "Seed conversation" });
@@ -1030,8 +1026,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
         if (event.state !== "working") events.push(event);
       },
       moded: () => undefined,
-      citationsOf: () => [],
-      persistReplyCitations: (_pairingId, reply) => ({ reply, citations: [] }),
     });
     try {
       const pendingAsk = convs.ask({ mindId: "mind-1", words: "Stop then revoke" });

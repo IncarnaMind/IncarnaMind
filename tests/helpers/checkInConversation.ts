@@ -47,36 +47,18 @@ export const offerInPrompt = (prompt: OwnAiPrompt): Offer | null => {
 export const offerIn = (request: RunRequest): Offer | null =>
   offerInPrompt(request.deliverPrompt ? request.deliverPrompt() : request.prompt);
 
-/**
- * Reports every sentence of `offer` supported, each with a Citation from the Harbour file: from its
- * text file when `request`'s conversation has its files on (#4392), else through search and cite.
- */
+/** Reports every sentence of `offer` supported, each with a Citation from the laid-out Harbour file. */
 export async function reportSupported(
   agent: Agent,
   offer: Offer,
   request?: RunRequest,
 ): Promise<void> {
   const folder = request ? filesFolderOf(request) : null;
+  if (!folder) throw new Error("No conversation folder for request.");
   const results = [];
   for (const sentence of offer.sentences) {
-    if (folder) {
-      const cite = await fileCitation(folder, sentence.text);
-      if (!cite) throw new Error(`No laid-out file holds “${sentence.text}”.`);
-      results.push({ n: sentence.n, verdict: "supported", cites: [cite] });
-      continue;
-    }
-    const { passages } = structured<{ passages: { passageId: string }[] }>(
-      await agent.callTool({ name: "search", arguments: { query: sentence.text } }),
-    );
-    const { citations } = structured<{ citations: { cite: string | null }[] }>(
-      await agent.callTool({
-        name: "cite",
-        arguments: {
-          citations: passages.map(({ passageId }) => ({ passageId, quote: sentence.text })),
-        },
-      }),
-    );
-    const cite = citations.find((each) => each.cite !== null)?.cite ?? "";
+    const cite = await fileCitation(folder, sentence.text);
+    if (!cite) throw new Error(`No laid-out file holds “${sentence.text}”.`);
     results.push({ n: sentence.n, verdict: "supported", cites: [cite] });
   }
   structured(
@@ -171,14 +153,12 @@ export async function setup(
     openLink?: (url: string) => Promise<void>;
     programs?: readonly string[];
     embedder?: Embedder;
-    /** The conversation's files on, as the app will run it (#4392). */
-    files?: boolean;
   } = {},
 ) {
   const { core, dataDir } = await startAgentsCore(
     checkingModel({}),
     {
-      ...(extra.files ? await conversationFilesOn(ownAi) : { ownAi }),
+      ...(await conversationFilesOn(ownAi)),
       ...(extra.openLink && { agents: { openLink: extra.openLink } }),
       ...(extra.embedder && { embedder: extra.embedder }),
     },

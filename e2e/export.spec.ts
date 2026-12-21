@@ -226,7 +226,7 @@ test("Export saves a .docx from its menu: the first goes to Documents › Incarn
   await window.keyboard.press("Enter");
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -236,10 +236,7 @@ test("Export saves a .docx from its menu: the first goes to Documents › Incarn
       },
     ],
   });
-  await askNoteOwnAi(window, "When do spring tides happen? Misquote it.", { openReply: true });
-  const answer = window.getByTestId("note-column-reply").last();
-  await expect(answer.getByTestId("citation")).toHaveAttribute("data-check", "not-found");
-  await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await askNoteOwnAi(window, "When do spring tides happen? Misquote it.");
   await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "not-found");
 
   // Export's first item is the last format, Word to begin with. The first save goes to IncarnaMind

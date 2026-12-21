@@ -79,7 +79,7 @@ const TOOL_TIMEOUT_SEC = 120;
  * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
  * Codex asks its model for no parallel calls.
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints what IncarnaMind's Tools return, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
@@ -127,7 +127,6 @@ export interface CodexConversation {
   };
   model?: string;
   listModels?: boolean;
-  filesMode?: boolean;
   progress?(step: OwnAiProgress): void;
   /** Reports whether the active Codex call path is verified to carry a larger part whole (#3948). */
   onPartDelivery?(verified: boolean): void;
@@ -556,12 +555,7 @@ export async function runCodexConversation(
     item: Record<string, unknown>,
     denied = false,
   ): { actions: NoteAction[]; mapped: boolean; search?: true } => {
-    if (
-      run.filesMode === true &&
-      item.type === "commandExecution" &&
-      !denied &&
-      !deniedItems.has(text(item.id))
-    ) {
+    if (item.type === "commandExecution" && !denied && !deniedItems.has(text(item.id))) {
       const mapped = codexCommandActionsOf(item, places);
       if (mapped)
         return {
@@ -588,7 +582,7 @@ export async function runCodexConversation(
     }
     if (item.type === "agentMessage") {
       previews.finishThinking();
-      written.set(id, createStreamedPart(run.filesMode, id !== "" ? id : undefined));
+      written.set(id, createStreamedPart(id !== "" ? id : undefined));
       return;
     }
     if (item.type === "reasoning") {
@@ -650,7 +644,7 @@ export async function runCodexConversation(
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
-      progress?.({ kind: "said", text: said, ...(run.filesMode && id !== "" && { partId: id }) });
+      progress?.({ kind: "said", text: said, ...(id !== "" && { partId: id }) });
       return;
     }
     if (item.type === "reasoning") {
@@ -947,8 +941,7 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
-        const part =
-          written.get(id) ?? createStreamedPart(run.filesMode, id !== "" ? id : undefined);
+        const part = written.get(id) ?? createStreamedPart(id !== "" ? id : undefined);
         if (!written.has(id)) written.set(id, part);
         const step = part.append(text(params.delta));
         kept.hold(wordsOf(id), Buffer.byteLength(part.text()));

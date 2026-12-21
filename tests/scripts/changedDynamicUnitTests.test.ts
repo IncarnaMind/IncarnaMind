@@ -128,7 +128,6 @@ describe("changed-dynamic-unit-tests", () => {
       "src/renderer/src/editor/claimCardPlace.ts",
     ]);
     expect(forClaimPlace).toContain("tests/renderer/otherCallCitation.test.ts");
-    expect(forClaimPlace).toContain("tests/renderer/replyCitations.test.ts");
 
     expect(findDynamicUnitTestsForChanges(["src/renderer/src/editor/CheckNotReady.tsx"])).toContain(
       "tests/renderer/askedCheckEnded.test.ts",
@@ -153,6 +152,5 @@ describe("changed-dynamic-unit-tests", () => {
     expect(matched.status, matched.stderr).toBe(0);
     const lines = matched.stdout.trim().split("\n");
     expect(lines).toContain("tests/renderer/otherCallCitation.test.ts");
-    expect(lines).toContain("tests/renderer/replyCitations.test.ts");
   });
 });

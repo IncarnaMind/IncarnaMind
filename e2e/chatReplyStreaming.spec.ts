@@ -131,7 +131,7 @@ async function sendMessage(window: Page, text: string): Promise<void> {
   }
 }
 
-test("streams chat replies in English and Chinese with verified-only Citation chips and zero jump on finalize", async () => {
+test("streams chat replies in English and Chinese with raw handles stripped and zero jump on finalize", async () => {
   test.setTimeout(120_000);
   const { app, window } = await launchApp(dataDir, {
     home,
@@ -265,12 +265,12 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     const bodyEn = window.getByTestId("note-conversation-body");
     const heightStage0En = await bodyEn.evaluate((el) => el.getBoundingClientRect().height);
 
-    // Stage 1: complete verified handles turn into Citation chips mid-stream; bogus handle stripped.
+    // Stage 1: raw handles (split and bogus) stay stripped mid-stream; no Citation chips appear.
     await stepTo(1);
-    await expect(replyEn.locator('[data-testid="citation-chip"]').first()).toBeVisible({
+    await expect(replyEn).toContainText("coastal humidity and summer peak tariffs", {
       timeout: 15_000,
     });
-    await expect(replyEn).toContainText("coastal humidity and summer peak tariffs");
+    await expect(replyEn.locator('[data-testid="citation-chip"]')).toHaveCount(0);
     await expect(replyEn).toHaveAttribute("data-streaming", "");
     expect(await replyEn.innerText()).not.toContain("[:");
     expect(await replyEn.innerText()).not.toContain("999.99");
@@ -358,10 +358,10 @@ test("streams chat replies in English and Chinese with verified-only Citation ch
     const heightStage0Zh = await bodyZh.evaluate((el) => el.getBoundingClientRect().height);
 
     await stepTo(1);
-    await expect(replyZh.locator('[data-testid="citation-chip"]').first()).toBeVisible({
+    await expect(replyZh).toContainText("建议优先排查压缩机冗余配置", {
       timeout: 15_000,
     });
-    await expect(replyZh).toContainText("建议优先排查压缩机冗余配置");
+    await expect(replyZh.locator('[data-testid="citation-chip"]')).toHaveCount(0);
     expect(await replyZh.innerText()).not.toContain("[:");
     expect(await replyZh.innerText()).not.toContain("888.88");
     await expect

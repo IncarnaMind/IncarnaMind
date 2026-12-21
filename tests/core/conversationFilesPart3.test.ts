@@ -162,7 +162,6 @@ async function setupEnv(
       }
     },
   };
-  const enabled = options.conversationFiles !== false;
   const baseStore = createConversationFilesStore({
     folderOf: folderFor,
     conversationsRoot: () => conversationsDir,
@@ -173,7 +172,6 @@ async function setupEnv(
     checkingModel({}),
     {
       ownAi: adapter,
-      conversationFiles: enabled,
       conversationFilesStore: store,
     },
     { modelSetUp: false },
@@ -628,18 +626,9 @@ describe("conversationFiles Part 3 (#4392)", () => {
       }
     };
 
-    const mainReach = await runSweep(false);
     const filesReach = await runSweep(true);
 
-    // Switch off: Tool path (`list_minds`) is unchanged from main across all 7 scope kinds.
-    for (const [caseName, mainTitles] of mainReach) {
-      expect(mainTitles, `main reach ${caseName}`).not.toContain("NoteWalled");
-      expect(mainTitles, `main reach ${caseName}`).not.toContain("NoteUnfiled");
-      expect(mainTitles, `main reach ${caseName}`).toContain("NoteB");
-      expect(mainTitles, `main reach ${caseName}`).toContain("NoteEmpty");
-    }
-
-    // Switch on: mirrored other Notes follow the effective scope (#4392):
+    // Mirrored other Notes follow the effective scope (#4392):
     // Folder scopes take Notes in that Folder; Documents/Tag scopes take none; All Documents takes all shared.
     expect(filesReach.get("default-nonempty-folder")).toEqual(["NoteA"]);
     expect(filesReach.get("default-empty-folder")).toEqual([

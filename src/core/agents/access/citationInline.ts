@@ -1,4 +1,3 @@
-import type { Citation } from "../../api";
 import { citeTag } from "../citations";
 import {
   findInlineQuoteTags,
@@ -143,12 +142,10 @@ export function createCitationInline(
   const codeSpanHandleOptions = (
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
-    previewCache?: Map<string, Citation | null>,
   ): InlineScanOptions => ({
     ...buildCodeSpanScanOptions({
       pairingId: pairing.id,
       inScope,
-      previewCache,
       passageCites,
       resolveHandle: (ref) => resolvePassageCite(pairing, inScope, ref, false),
       handledPassage: (looked) => handledPassage(pairing, inScope, looked),

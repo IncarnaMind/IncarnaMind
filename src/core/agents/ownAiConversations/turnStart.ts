@@ -14,7 +14,6 @@ import type {
 } from "../../api";
 import { InvalidInputError, isRecord } from "../../errors";
 import { type AiProgram, aiProgramOf } from "../../usageEvents";
-import type { AgentNoteFolderParts } from "../access";
 import type { SelectedInBlock, SingleSentenceCheckScope } from "../askedChecks";
 import type * as noteAskPurpose from "../noteAskPurpose";
 import type { OwnAiLiveMeeting } from "../noteRequestPrompt";
@@ -71,11 +70,7 @@ export interface TurnStartContext {
 export function createTurnStart(ctx: TurnStartContext) {
   const { options, chosenModes, ownModes, running, sessions, checkNumberings, askingFrom } = ctx;
 
-  const notePromptDisclosures = (
-    conversationId: string,
-    meeting: OwnAiLiveMeeting | null,
-    folder: AgentNoteFolderParts | null = null,
-  ) => {
+  const notePromptDisclosures = (conversationId: string, meeting: OwnAiLiveMeeting | null) => {
     if (meeting) {
       if (
         typeof meeting.documentId === "string" &&
@@ -89,12 +84,6 @@ export function createTurnStart(ctx: TurnStartContext) {
       ) {
         sessions.markUnknown(conversationId);
       }
-    }
-    if (folder?.unreadDocumentIds && folder.unreadDocumentIds.length > 0) {
-      sessions.noteRead(
-        conversationId,
-        folder.unreadDocumentIds.filter((id) => id !== "" && !isLibraryDocumentId(id)),
-      );
     }
   };
   const checkNumberingFor = (conversationId: string, targetMindId: string): CheckNumbering => {

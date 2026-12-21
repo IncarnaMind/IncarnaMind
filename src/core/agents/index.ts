@@ -42,7 +42,6 @@ import {
   type AgentToolName,
   ALL_SHARED_ID,
   type AskedCheckEnd,
-  type Citation,
   type ConnectedAgent,
   type DataKind,
   type Effect,
@@ -62,8 +61,6 @@ import {
   type AdmittedPairing,
   type AgentAccess,
   type AgentAccessDeps,
-  type AgentNoteFolderParts,
-  type AgentReadNamedRef,
   AgentRefusedError,
   createAgentAccess,
   createCheckRuns,
@@ -73,7 +70,6 @@ import {
   forgetTold,
   type Lent,
   lentExamples,
-  type PersistedReplyCitations,
   pairingReaches,
   reachedFolders,
 } from "./access";
@@ -100,7 +96,6 @@ import {
 import { createConversationLease } from "./conversationLease";
 import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
-import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
 import { oversizedResultLogger } from "./mcpResults";
 import { createPassageCiteRegistry } from "./passageCites";
@@ -236,8 +231,6 @@ export interface AgentsOptions {
   isHostedDescendant?: ((peer: AgentPeerProcess) => Promise<HostedDescendantResult>) | undefined;
   /** This build's version, as the server names itself to agents. */
   version: string;
-  /** Hand reachable Documents and other Notes to a Note conversation as files in `library/` (#4392). */
-  conversationFiles?: boolean;
   /** What the calls read (see ./access). */
   access: Omit<
     AgentAccessDeps,
@@ -553,7 +546,6 @@ export function createAgents(options: AgentsOptions) {
       ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
-      ...(options.conversationFiles && { conversationFiles: true as const }),
     };
   };
 
@@ -840,7 +832,6 @@ export function createAgents(options: AgentsOptions) {
     startedVersion?: string | null,
     deliveryVerified = false,
   ) => partBoundFor(findPairing(pairingId)?.client, started, startedVersion, deliveryVerified);
-  /** One access per connection for its replies' Citations, which keeps what it read (#3677). */
   const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
     ...options.access,
@@ -975,7 +966,6 @@ export function createAgents(options: AgentsOptions) {
     prepareCheckTaskOn(access, mindId, () => hasSheets(pairingId, mindId), options.log, again);
 
   const convFiles = createConversationFilesAgentHelpers({
-    conversationFiles: options.conversationFiles,
     admissible: (pairingId) => admissible(pairingId, undefined, true),
     lendingIn,
     record,
@@ -998,7 +988,7 @@ export function createAgents(options: AgentsOptions) {
         resultBound: (id) => resultBoundFor(findPairing(id)?.client),
         partBound: (id) => partBoundOf(id, true),
         tools: convFiles.toolsFor,
-        ...conversationLeaseFileOptions(options.conversationFiles),
+        ...conversationLeaseFileOptions(),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
         prepareMeetingTranscript: (access, docId) =>
@@ -1839,11 +1829,8 @@ export function createAgents(options: AgentsOptions) {
     },
 
     /**
-     * Of `tokens`, the Citations IncarnaMind gave this connection or persisted on the reply,
-     * checked against their Document as it is now within the connection's reach; none once the
-     * connection is gone. Unfound or cant-check Citations stay so they show as such (#3889).
-     * When `mindId` is an example Note, lends its example Documents without polluting the
-     * pairing's grantless cache.
+     * Read-only hydration of stored Citations on older Note replies (#3889, #4392): checks
+     * `tokens` against their live Documents within reach, falling back to `stored` if revoked.
      */
     citationsOf(
       pairingId: string,
@@ -1866,7 +1853,9 @@ export function createAgents(options: AgentsOptions) {
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
-        if (!stored) return [];
+        if (!stored || error.problem === "outside-scope" || error.problem === "no-folders") {
+          return [];
+        }
         return tokens.flatMap((token) => {
           const saved = stored.get(token);
           return saved ? [saved] : [];
@@ -1887,105 +1876,14 @@ export function createAgents(options: AgentsOptions) {
       });
     },
 
-    /**
-     * Resolves sentence handles and inline quotes in a completed Note conversation reply into
-     * durable Citation tokens before saving the reply (#3753, #3889).
-     */
-    persistReplyCitations(
-      pairingId: string,
-      reply: string,
-      mindId?: string,
-    ): PersistedReplyCitations {
-      const safe = trimIncompleteCitationTail(reply, { landed: true });
-      if (!safe.includes("[cite:") && !safe.includes("[:")) return { reply: safe, citations: [] };
-      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
-      let access = scoped
-        ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)
-        : replyCitations.get(pairingId);
-      if (!access) {
-        access = createAgentAccess(hostedAccessDeps, pairingId);
-        replyCitations.set(pairingId, access);
-      }
-      try {
-        return access.persistReplyCitations(safe);
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        if (!scoped) replyCitations.delete(pairingId);
-        return { reply: safe, citations: [] };
-      }
-    },
-
-    /**
-     * Read-only Citation preview for a streaming Note conversation reply: resolves complete
-     * verified handles without writing to SQLite and trims unfinished trailing handles.
-     */
-    previewReplyCitations(
-      pairingId: string,
-      reply: string,
-      mindId?: string,
-      cache?: Map<string, Citation | null>,
-    ): PersistedReplyCitations {
-      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
-      let access = scoped
-        ? createAgentAccess(accessDeps, pairingId, undefined, mindId)
-        : replyCitations.get(pairingId);
-      if (!access) {
-        access = createAgentAccess(accessDeps, pairingId);
-        replyCitations.set(pairingId, access);
-      }
-      try {
-        return access.previewReplyCitations(reply, cache);
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        if (!scoped) replyCitations.delete(pairingId);
-        return { reply: "", citations: [] };
-      }
-    },
-
-    /**
-     * The Folder a Note is in, with the parts its Documents' whole text is read in, for the request
-     * the Note's conversation hands the connection's AI; null for one it doesn't reach (#3970).
-     */
-    folderParts(
-      pairingId: string,
-      folderId: string,
-      startedVersion?: string | null,
-      deliveryVerified = false,
-    ): AgentNoteFolderParts | null {
-      const started = {
-        ...hostedAccessDeps,
-        partBound: (id: string) => partBoundOf(id, true, startedVersion, deliveryVerified),
-      };
-      try {
-        return createAgentAccess(started, pairingId).folderParts(folderId);
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        return null;
-      }
-    },
-
-    noteFolderParts(
-      pairingId: string,
-      mindId: string,
-      startedVersion?: string | null,
-      deliveryVerified = false,
-    ): AgentNoteFolderParts | null {
-      // Counted as the run IncarnaMind starts with this request reads them.
-      const started = {
-        ...hostedAccessDeps,
-        partBound: (id: string) => partBoundOf(id, true, startedVersion, deliveryVerified),
-      };
-      try {
-        return createAgentAccess(started, pairingId).noteFolderParts(mindId);
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        return null;
-      }
-    },
-
     /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */
     examplesNotShared(pairingId: string, mindId: string): string | null {
-      return createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId).examplesNotShared();
+      return createAgentAccess(
+        { ...hostedAccessDeps, admit: (id) => admissible(id, undefined, true) },
+        pairingId,
+        undefined,
+        mindId,
+      ).examplesNotShared();
     },
 
     draftTarget(
@@ -2009,21 +1907,6 @@ export function createAgents(options: AgentsOptions) {
         return host.draftTarget(mindId, front, version, versionlessInsert);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
-        return null;
-      }
-    },
-
-    readNamed(pairingId: string, ref: AgentReadNamedRef) {
-      let access = replyCitations.get(pairingId);
-      if (!access) {
-        access = createAgentAccess(hostedAccessDeps, pairingId);
-        replyCitations.set(pairingId, access);
-      }
-      try {
-        return access.readNamed(ref);
-      } catch (error) {
-        if (!(error instanceof AgentRefusedError)) throw error;
-        replyCitations.delete(pairingId);
         return null;
       }
     },

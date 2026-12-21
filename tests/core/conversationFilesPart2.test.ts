@@ -158,7 +158,6 @@ async function setupEnv(
     checkingModel({}),
     {
       ownAi: adapter,
-      conversationFiles: enabled,
       ...(enabled && { conversationFilesStore: store }),
     },
     { modelSetUp: options.modelSetUp ?? false },
@@ -798,52 +797,6 @@ describe("conversationFiles part 2 (#4392)", () => {
       expect(calls8b).toBe(2);
     } finally {
       await env8b.core.close();
-    }
-
-    // Switch-off parity check: with conversationFiles false, tools/list has all 6 reading Tools,
-    // search works via unmodified McpServer dispatch, no library/ or state file is created,
-    // deleteMind + restore and revokeConsent touch no mirrored files or files-clear-failed Activity.
-    let offListedTools: string[] = [];
-    let offSearchOk = false;
-    let offFolder = "";
-    const envOff = await setupEnv(
-      async (agent, _request, folder) => {
-        offFolder = folder;
-        offListedTools = (await agent.listTools()).tools.map((t) => t.name);
-        const searchRes = structured<{ passages?: unknown[] }>(
-          await agent.callTool({ name: "search", arguments: { query: "Gamma" } }),
-        );
-        offSearchOk = Array.isArray(searchRes.passages);
-        return { kind: "finished", reply: "Switch off reply." };
-      },
-      { conversationFiles: false },
-    );
-    try {
-      const f = await envOff.core.createLibraryGroup({ name: "OffFolder", description: "" });
-      const src = await createSourceFolder();
-      await addDocToFolder(envOff.core, await writeSourceFile(src, "G.md", "Gamma ray."), f.id);
-      const mind = await envOff.core.createMind({ title: "Switch Off Note", folderId: f.id });
-      const s = await envOff.core.askInNote({
-        mindId: mind.id,
-        pairingId: envOff.pairing.id,
-        words: "Search Gamma.",
-      });
-      const e = await waitTurnEnded(envOff.core, s, envOff.events);
-      expect(e.state).toBe("landed");
-      expect(offListedTools).toContain("search");
-      expect(offListedTools).toContain("read_passages");
-      expect(offListedTools).toContain("list_minds");
-      expect(offSearchOk).toBe(true);
-      expect(existsSync(join(offFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
-      expect(existsSync(envOff.stateFile)).toBe(false);
-
-      await envOff.core.deleteMind(mind.id);
-      await envOff.core.restore([{ kind: "mind", id: mind.id }]);
-      await envOff.core.revokeConsent("hosted-agents", `agent:${envOff.pairing.id}`);
-      const offActivity = await envOff.core.listAgentActivity(envOff.pairing.id);
-      expect(offActivity.filter((a) => a.problem === "files-clear-failed")).toHaveLength(0);
-    } finally {
-      await envOff.core.close();
     }
   });
 });

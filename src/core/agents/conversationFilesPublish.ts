@@ -1,6 +1,7 @@
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { SearchScope, TranscriptSpeakers } from "../api";
+import { createSliceYielder } from "../sliceYielder";
 import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import type { createKeptBindings } from "./conversationFilesBindingsKept";
@@ -12,7 +13,6 @@ import {
   documentTextOf,
   gatherConversationFiles,
 } from "./conversationFilesGather";
-import { createCoreSliceYielder } from "./conversationFilesLayout";
 import { copyTextInPages } from "./conversationFilesPagedText";
 import {
   bindingsToRecord,
@@ -157,7 +157,7 @@ export function createConversationLayOut(
       const roots = target
         ? [...new Set([target.conversationDir, target.realConversationDir].filter((p) => p !== ""))]
         : [];
-      const maybeYield = createCoreSliceYielder();
+      const maybeYield = createSliceYielder();
 
       const inputs = await gatherConversationFiles(
         deps,

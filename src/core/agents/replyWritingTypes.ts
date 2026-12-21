@@ -2,6 +2,7 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { OwnAiEnd } from "../adapters";
 import type { AgentProblem, AgentToolName, NoteDoing, NoteStep } from "../api";
 import { MindReadOnlyError } from "../errors";
+import type { ConversationRun } from "./askedChecks";
 import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { AgentRefusedError } from "./refusals";
 import {
@@ -16,6 +17,8 @@ export interface ReplyWritingLandResult {
 
 export interface ReplyWritingLandControl {
   readonly signal: AbortSignal;
+  /** Originating request's `front` snapshotted when the writing section opened (#4392). */
+  readonly front?: ConversationRun["front"];
   /**
    * Marks that this landing was handed to an open editor whose final outcome must reconcile after
    * abort. `onReconcileTimeout` resolves a silent editor wait as `"timeout"` so core rolls back

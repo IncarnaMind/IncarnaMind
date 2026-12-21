@@ -273,43 +273,29 @@ describe("cross-lang live profile shape (#4199)", () => {
       const zhHit = byId.get("zh-02");
 
       expect(enMiss?.outcome).toBe("not-found");
-      expect(enMiss?.laterSearchInOtherLanguage).toBe(false);
       expect(enMiss?.citedNeedle).toBe(false);
       expect(enMiss?.statedFact).toBe(false);
       expect(enMiss?.replyLanguage).toBe("English");
-      expect(enMiss?.searchCalls[0]?.languages).toBe("Chinese (100) and English (100)");
-      expect(enMiss?.searchCalls[0]?.note).toContain("Chinese (100) and English (100)");
 
-      expect(enHit?.outcome).toBe("found-and-cited");
-      expect(enHit?.laterSearchInOtherLanguage).toBe(true);
-      expect(enHit?.citedNeedle).toBe(true);
+      expect(enHit?.outcome).toBe("found-no-cite");
       expect(enHit?.statedFact).toBe(true);
       expect(enHit?.replyLanguage).toBe("English");
-      expect(enHit?.searchCalls).toHaveLength(2);
-      expect(enHit?.searchCalls[1]?.queryLanguage).toBe("Chinese");
 
       expect(zhMiss?.outcome).toBe("not-found");
-      expect(zhMiss?.laterSearchInOtherLanguage).toBe(false);
       expect(zhMiss?.citedNeedle).toBe(false);
       expect(zhMiss?.statedFact).toBe(false);
       expect(zhMiss?.replyLanguage).toBe("Chinese");
-      expect(zhMiss?.searchCalls[0]?.languages).toBe("Chinese (100) and English (100)");
 
-      expect(zhHit?.outcome).toBe("found-and-cited");
-      expect(zhHit?.laterSearchInOtherLanguage).toBe(true);
-      expect(zhHit?.citedNeedle).toBe(true);
+      expect(zhHit?.outcome).toBe("found-no-cite");
       expect(zhHit?.statedFact).toBe(true);
       expect(zhHit?.replyLanguage).toBe("Chinese");
-      expect(zhHit?.searchCalls).toHaveLength(2);
-      expect(zhHit?.searchCalls[1]?.queryLanguage).toBe("English");
 
       expect(report.totals).toHaveLength(2);
       for (const total of report.totals) {
         expect(total.tracedQuestions).toBe(2);
-        expect(total.foundAndCited).toBe(1);
-        expect(total.foundWithoutCitation).toBe(0);
+        expect(total.foundAndCited).toBe(0);
+        expect(total.foundWithoutCitation).toBe(1);
         expect(total.notFound).toBe(1);
-        expect(total.laterOtherLangSearch).toBe(1);
       }
       expect(report.results.every((r) => r.traceStatus === "complete")).toBe(true);
     } finally {

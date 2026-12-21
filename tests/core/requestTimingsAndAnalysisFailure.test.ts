@@ -128,7 +128,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
         expect(request.trace).toBeDefined();
         expect(request.trace?.recording).toBe(false);
         const agent = await connectLegacyAgent(request.server);
-        await agent.callTool({ name: "read_passages", arguments: { documentId: ctx.doc.id } });
+        await agent.callTool({ name: "read_mind", arguments: { mindId: ctx.mind.id } });
         // Simulate 40 streamed text chunks — must produce at most one request.firstText line.
         let said = "";
         for (let i = 0; i < 40; i += 1) {
@@ -152,7 +152,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     expect(lines.filter((line) => line.includes("request.firstText "))).toHaveLength(1);
     const toolLines = lines.filter((line) => line.includes("request.tool "));
     expect(toolLines).toHaveLength(1);
-    expect(toolLines[0]).toContain("name=read_passages");
+    expect(toolLines[0]).toContain("name=read_mind");
     expect(toolLines[0]).toMatch(/atMs=\d+/);
     expect(toolLines[0]).toMatch(/durationMs=\d+/);
     expect(toolLines[0]).toContain("outcome=ok");
@@ -206,7 +206,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
       async run(request) {
         request.started?.();
         const agent = await connectLegacyAgent(request.server);
-        await agent.callTool({ name: "read_passages", arguments: { documentId: ctx.doc.id } });
+        await agent.callTool({ name: "read_mind", arguments: { mindId: ctx.mind.id } });
         request.progress?.({
           kind: "own",
           id: "own-1",
@@ -229,7 +229,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const landed = await ctx.ended;
     const callStep = landed.steps.find(
       (step): step is Extract<NoteStep, { kind: "call" }> =>
-        step.kind === "call" && step.tool === "read_passages",
+        step.kind === "call" && step.tool === "read_mind",
     );
     const ownStep = landed.steps.find(
       (step): step is Extract<NoteStep, { kind: "own" }> => step.kind === "own",
@@ -250,8 +250,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const turns = await reopened.noteConversation(start.conversationId);
     const savedSteps = turns[0]?.steps ?? [];
     const savedCall = savedSteps.find(
-      (s): s is Extract<NoteStep, { kind: "call" }> =>
-        s.kind === "call" && s.tool === "read_passages",
+      (s): s is Extract<NoteStep, { kind: "call" }> => s.kind === "call" && s.tool === "read_mind",
     );
     const savedOwn = savedSteps.find(
       (s): s is Extract<NoteStep, { kind: "own" }> => s.kind === "own",
@@ -611,10 +610,6 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
       async run(request) {
         request.started?.();
         const agent = await connectLegacyAgent(request.server);
-        await agent.callTool({
-          name: "read_passages",
-          arguments: { documentId: ctx.doc.id },
-        });
         // Reads of our own MCP Tool description files between real steps (second preceded by a preview).
         request.progress?.({
           kind: "own",
@@ -704,7 +699,6 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
       userPrefixedFile,
     ]);
     expect(landed.steps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
-      "read_passages",
       "own",
       "own",
       "own",
@@ -719,7 +713,6 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     const turns = await ctx.core.noteConversation(start.conversationId);
     const savedSteps = turns[0]?.steps ?? [];
     expect(savedSteps.map((each) => (each.kind === "call" ? each.tool : each.kind))).toEqual([
-      "read_passages",
       "own",
       "own",
       "own",

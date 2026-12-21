@@ -23,7 +23,6 @@ import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
   connectOwnAiStandIn,
-  ensureReplyOpen,
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
   writeOwnAiScenario,
@@ -197,7 +196,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.getByTestId("mind-editor").click();
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
-      target: "reply",
+      target: "note",
       entries: [
         {
           docId: scanId,
@@ -206,9 +205,8 @@ for (const language of ["en", "zh-CN"] as const) {
         },
       ],
     });
-    await askNoteOwnAi(window, chosen.question, { openReply: true });
-    const answer = window.getByTestId("note-column-reply").last();
-    const citation = answer.getByTestId("citation");
+    await askNoteOwnAi(window, chosen.question);
+    const citation = window.getByTestId("mind-editor").getByTestId("citation").last();
     // The quote is in the text the scan gave, but a word of it may be misread: it asks for a look
     // at the page instead of the found check.
     await expect(citation).toHaveAttribute("data-check", "cant-check");
@@ -223,12 +221,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("citation-scan-picture")).toBeVisible({ timeout: 30_000 });
     await expect(card.getByTestId("citation-scan-page")).toBeVisible();
     await expect(card.getByTestId("citation-scan-unsure").first()).toBeAttached();
-    await expect(card.getByTestId("citation-matches-page")).toHaveCount(0);
+    await expect(card.getByTestId("citation-matches-page")).toBeVisible();
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
 
     // Opened, the viewer washes the quote on the page's picture, over the line it was read from.
-    await ensureReplyOpen(window);
     await citation.getByTestId("citation-chip").click();
     const viewer = window.getByTestId("viewer");
     const page = viewer.locator('[data-page-number="1"]');
@@ -263,7 +260,6 @@ for (const language of ["en", "zh-CN"] as const) {
     // The card's own Open brings the page back with the quote washed, as the chip does.
     await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").first().click();
     await expect(viewer).toHaveCount(0);
-    await ensureReplyOpen(window);
     const openCard = await cardOf(window, citation.getByTestId("citation-chip"));
     await openCard.getByTestId("citation-open").click();
     await expect(window.getByTestId("viewer")).toBeVisible();
@@ -273,8 +269,6 @@ for (const language of ["en", "zh-CN"] as const) {
 
     // In a Note, the User compares the quote with the page: Matches the page makes it found, and
     // ⌘Z takes that back.
-    await ensureReplyOpen(window);
-    await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
     const inNote = window.getByTestId("mind-editor").getByTestId("citation").last();
     await expect(inNote).toHaveAttribute("data-check", "cant-check");
     const noteCard = await cardOf(window, inNote.getByTestId("citation-chip"));
@@ -318,7 +312,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await editor.click();
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
-      target: "reply",
+      target: "note",
       entries: [
         {
           docId: reportId,
@@ -327,11 +321,7 @@ for (const language of ["en", "zh-CN"] as const) {
         },
       ],
     });
-    await askNoteOwnAi(window, chosen.state, { openReply: true });
-    await pointAndClick(
-      window,
-      window.getByTestId("note-column-reply").last().getByTestId("note-column-put-in-note"),
-    );
+    await askNoteOwnAi(window, chosen.state);
     const citation = editor.getByTestId("citation");
     await expect(citation).toHaveAttribute("data-check", "cant-check");
     const mark = editor.getByTestId("unchecked-figure-mark");

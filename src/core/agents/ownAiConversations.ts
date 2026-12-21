@@ -14,7 +14,6 @@
  */
 
 import { translate } from "../../shared/i18n";
-import { summarizeNoteRead } from "../../shared/noteRead";
 import { swallowOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import type {
   OwnAiAsk,
@@ -41,7 +40,6 @@ import {
   type NoteMode,
   type NoteQuestion,
   type NoteQuoteCheck,
-  type NoteReadBatch,
   type NoteRequestInput,
   type NoteRequestPurpose,
   type NoteRequestStart,
@@ -56,7 +54,6 @@ import { LANGUAGE_NAMES } from "../language";
 import { checkRunFields, createCheckVerdictTracker } from "../ownAiUsage";
 import { parseSearchScope } from "../scope";
 import { aiProgramOf } from "../usageEvents";
-import type { AgentReadNamedRef } from "./access";
 import type {
   ConversationHears,
   ConversationRun,
@@ -119,7 +116,6 @@ import { createForget } from "./ownAiConversations/forget";
 import { createHeldTurns } from "./ownAiConversations/heldTurns";
 import { createPairingLifecycle } from "./ownAiConversations/pairingLifecycle";
 import { serializeProblemDetail } from "./ownAiConversations/problemDetail";
-import { tokensOfReply } from "./ownAiConversations/replyCitations";
 import type {
   Held,
   Live,
@@ -1717,8 +1713,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null,
         entry.meetingTemplate,
       );
-      const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
-      notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
+      const s = resolvePromptScope(options, pairing.id, mindId);
+      notePromptDisclosures(conversation.id, meeting);
       return (checkTask: string | undefined) =>
         convFiles.conversationPrompt(
           options.conversationFiles,
@@ -1730,7 +1726,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           meeting,
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
-          null,
           options.noteEmpty?.(mindId) ?? false,
           isSealedCheckClient(client),
           checkTask,
@@ -1886,28 +1881,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       return { read: reading.read, total: reading.total };
     };
-    const passagesIn = (documentId: string) =>
-      db.get<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM passages p JOIN documents d ON d.id = p.document_id WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0",
-        [documentId],
-      )?.count ?? 0;
-    const firstPassageOf = (documentId: string) =>
-      db.get<{ id: string }>(
-        "SELECT p.id FROM passages p JOIN documents d ON d.id = p.document_id WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0 ORDER BY p.position LIMIT 1",
-        [documentId],
-      )?.id;
     const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
       const raw = of.written;
-      if (raw === of.previewInput && !options.previewReplyCitations) return of.previewResult;
-      const result = convFiles.previewTurnReply(
-        options,
-        raw,
-        pairing.id,
-        mindId,
-        of.previewCache,
-        tokensOfReply,
-        conversation.id,
-      );
+      if (raw === of.previewInput) return of.previewResult;
+      const result = convFiles.previewTurnReply(options, raw, conversation.id);
       of.previewInput = raw;
       of.previewResult = result;
       return result;
@@ -2044,11 +2021,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       input: Record<string, unknown>,
     ): {
       summary: string;
-      readBatch?: NoteReadBatch;
       documentIds?: readonly string[];
     } | null => {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
-      if (tool === "search") return one(typeof input.query === "string" ? input.query : null);
       if (tool === "create_mind") return one(typeof input.title === "string" ? input.title : null);
       if (tool === "hand_over_file" && typeof input.path === "string") {
         return one(handedTitleOf(input.path) || null);
@@ -2056,26 +2031,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (tool === "read_mind" || tool === "propose_changes") {
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
       }
-      if (tool !== "read_passages" || !options.readNamed) return null;
-      const passageId = [input.passageId, input.from].find((each) => typeof each === "string");
-      let ref: AgentReadNamedRef | null = null;
-      if (typeof passageId === "string") ref = { passageId };
-      else if (typeof input.documentId === "string") ref = { documentId: input.documentId };
-      else if (Array.isArray(input.documentIds)) {
-        const documentIds = input.documentIds.filter(
-          (id): id is string => typeof id === "string" && id !== "",
-        );
-        if (documentIds.length > 0) ref = { documentIds };
-      } else if (typeof input.folderId === "string") {
-        ref = { folderId: input.folderId };
-      }
-      if (!ref) return null;
-      const found = options.readNamed(pairing.id, ref);
-      if (!found) return null;
-      const lang = uiLanguage();
-      return summarizeNoteRead(found.items, found.folder, (key, params) =>
-        translate(lang, key, params),
-      );
+      return null;
     };
     const checkingDoing = (of: Taken): NoteDoing | null => {
       const p = of.turnChecks.current();
@@ -2150,7 +2106,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       of: Taken,
       tool: AgentToolName,
       summary: string,
-      readBatch?: NoteReadBatch,
       documentIds?: readonly string[],
       preview = false,
     ) => {
@@ -2174,7 +2129,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         summary,
         count,
         ...(documentIds && documentIds.length > 0 && { documentIds }),
-        ...(readBatch && { readBatch }),
       };
     };
     const turnProblemOf = (failure: OwnAiFailure): NoteTurnProblem =>
@@ -2534,17 +2488,23 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       pairingId: pairing.id,
       ownSteps,
       noteRead: (ids) => sessions.noteRead(conversation.id, ids),
-      doingCall: (of, tool, summary, documentIds) =>
-        doingCall(of, tool, summary, undefined, documentIds),
+      doingCall: (of, tool, summary, documentIds) => doingCall(of, tool, summary, documentIds),
       keepsDoing,
       remainingDoing: (of) => remainingDoing(of),
     });
     let activeGrant: ConversationTurnGrant | null = null;
     const replyWriting = createReplyWritingController<Taken>({
-      enabled: options.conversationFiles !== undefined,
+      enabled: true,
       conversationId: conversation.id,
       mindId: front.mindId,
       newCallId: () => `reply-write-${options.newId()}`,
+      snapshotFront: () => ({
+        ...front,
+        ...(front.selection && { selection: [...front.selection] }),
+        ...(front.reviseProposal && {
+          reviseProposal: { ...front.reviseProposal, ids: [...front.reviseProposal.ids] },
+        }),
+      }),
       drafts,
       resolveTarget: (m, v, vi) => options.draftTarget?.(pairing.id, m, front, v, vi) ?? null,
       land: (m, p, t, id, c) =>
@@ -2886,7 +2846,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ) {
           return;
         } else if (!step.input) {
-          doingCall(now, step.name, "", undefined, undefined, true);
+          doingCall(now, step.name, "", undefined, true);
         } else {
           // While the front Note already draws a live streamed draft for this call, keep the live
           // line on "Writing the change" rather than switching mid-stream (#4046).
@@ -2897,7 +2857,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ) {
             now.doing = { kind: "writing", tool: "propose_changes", text: "" };
           } else if (named !== null) {
-            doingCall(now, step.name, named.summary, named.readBatch, named.documentIds, true);
+            doingCall(now, step.name, named.summary, named.documentIds, true);
           }
         }
       } else if (step.kind === "draft") {
@@ -2944,13 +2904,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (now.doing?.kind === "call" && now.doing.tool === step.tool && now.doing.summary !== "")
           return;
         now.doing = { kind: "writing", tool: step.tool, text: "" };
-      } else if (step.kind === "quoting") {
-        // Only a Document the connection reaches: the quote is its own, from what it was given.
-        const document = options
-          .readNamed?.(pairing.id, { passageId: step.passageId })
-          ?.items[0]?.name.trim();
-        if (!document) return;
-        now.doing = { kind: "quoting", document };
       } else if (step.kind === "thinking") {
         runSteps.thought(now.steps, step);
         if (!keepsDoing(now)) now.doing = remainingDoing(now);
@@ -3347,28 +3300,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         });
       }
       recordProposeCall(of, call);
-      const ids = call.documentIds ?? [];
-      const uniqueIds = [...new Set(ids)];
-      if (call.tool === "read_passages") {
-        if (call.outcome === "done") {
-          for (const id of uniqueIds) of.readDocIds.add(id);
-        }
-      } else if (call.summary !== "") {
+      if (call.summary !== "") {
         const seen = of.named.get(call.tool) ?? new Set<string>();
         seen.add(call.summary);
         of.named.set(call.tool, seen);
       }
       of.calledSince = true;
-      if (call.outcome === "done" && (call.tool === "search" || call.tool === "read_passages")) {
-        for (const id of uniqueIds) of.found.add(id);
-      }
-      const read =
-        call.tool === "read_passages" &&
-        call.outcome === "done" &&
-        !call.readBatch &&
-        uniqueIds.length === 1
-          ? uniqueIds[0]
-          : undefined;
       const mind = call.effects.find(({ scope }) => scope.kind === "mind")?.scope;
       const other = mind?.kind === "mind" && mind.mindId !== mindId ? mind.mindId : undefined;
       if (call.outcome === "done") {
@@ -3376,15 +3313,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           for (const readItem of call.reads) of.tracker.recordRead(readItem);
         }
         if (call.declared) of.tracker.recordDeclared(call.declared);
-        if (call.tool === "search") {
-          of.tracker.recordSearchCall(uniqueIds);
-        } else if (call.tool === "list_minds") {
-          if (call.touchedDocuments) of.tracker.recordListedDocuments();
-        } else if (
-          call.tool === "read_passages" ||
+        if (
           call.tool === "read_deck" ||
-          call.tool === "cite" ||
-          call.tool === "check_citations" ||
           call.tool === "show_citation" ||
           (call.tool === "run_analysis" && call.touchedDocuments)
         ) {
@@ -3404,73 +3334,30 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           );
         }
       }
-      if (read) {
-        const priorRead = of.readOf.get(read) ?? 0;
-        const sofar = priorRead + (call.count ?? 0);
-        of.readOf.set(read, sofar);
-        const total = passagesIn(read);
-        const part = total > 0 && sofar < total ? Math.round((sofar / total) * 100) : undefined;
-        const step: Extract<NoteStep, { kind: "call" }> = {
-          kind: "call",
-          tool: call.tool,
-          summary: call.summary,
-          documentId: read,
-          ...(typeof call.durationMs === "number" && { durationMs: call.durationMs }),
-          ...(part !== undefined && { part }),
-          ...(part !== undefined && call.readCursor?.next && { next: call.readCursor.next }),
-        };
-        const row = runSteps.recordedCall(of.steps, step, started);
-        of.unconfirmedReads.push({
-          step: row,
-          documentId: read,
-          priorRead,
-          total,
-          ...(call.readCursor?.restart !== undefined && {
-            continuation: call.readCursor.restart,
-          }),
-          ...(call.readCursor?.replay && { replay: call.readCursor.replay }),
-        });
-      } else {
-        const step: Extract<NoteStep, { kind: "call" }> = {
-          kind: "call",
-          tool: call.tool,
-          summary: call.summary,
-          done: call.outcome === "done",
-          ...(typeof call.durationMs === "number" && { durationMs: call.durationMs }),
-          ...(call.writeProblem && { writeProblem: call.writeProblem }),
-          ...(call.tool === "read_passages" &&
-            call.outcome === "done" && { documentIds: uniqueIds }),
-          ...(call.readBatch && { readBatch: call.readBatch }),
-          ...(other && call.outcome === "done" && { mindId: other }),
-          ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
-          ...(other &&
-            call.tool === "propose_changes" &&
-            call.changeRequest && { requests: [call.changeRequest] }),
-          ...(other &&
-            call.tool === "propose_changes" &&
-            call.blockIds &&
-            call.blockIds.length > 0 && { blockIds: call.blockIds }),
-          ...(call.saved && call.outcome === "done" && { file: call.saved }),
-          ...(call.handed && call.outcome === "done" && { handed: call.handed }),
-          ...(call.canvasId && call.outcome === "done" && { canvasId: call.canvasId }),
-          ...(call.canvasVersion &&
-            call.outcome === "done" && { canvasVersion: call.canvasVersion }),
-          ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
-          ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
-        };
-        const row = runSteps.recordedCall(of.steps, step, started);
-        if (call.tool === "read_passages" && call.outcome === "done") {
-          of.unconfirmedReads.push({
-            step: row,
-            priorRead: 0,
-            total: 0,
-            ...(call.readCursor?.restart !== undefined && {
-              continuation: call.readCursor.restart,
-            }),
-            ...(call.readCursor?.replay && { replay: call.readCursor.replay }),
-          });
-        }
-      }
+      const step: Extract<NoteStep, { kind: "call" }> = {
+        kind: "call",
+        tool: call.tool,
+        summary: call.summary,
+        done: call.outcome === "done",
+        ...(typeof call.durationMs === "number" && { durationMs: call.durationMs }),
+        ...(call.writeProblem && { writeProblem: call.writeProblem }),
+        ...(other && call.outcome === "done" && { mindId: other }),
+        ...(other && call.tool === "propose_changes" && call.count && { waiting: call.count }),
+        ...(other &&
+          call.tool === "propose_changes" &&
+          call.changeRequest && { requests: [call.changeRequest] }),
+        ...(other &&
+          call.tool === "propose_changes" &&
+          call.blockIds &&
+          call.blockIds.length > 0 && { blockIds: call.blockIds }),
+        ...(call.saved && call.outcome === "done" && { file: call.saved }),
+        ...(call.handed && call.outcome === "done" && { handed: call.handed }),
+        ...(call.canvasId && call.outcome === "done" && { canvasId: call.canvasId }),
+        ...(call.canvasVersion && call.outcome === "done" && { canvasVersion: call.canvasVersion }),
+        ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
+        ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
+      };
+      runSteps.recordedCall(of.steps, step, started);
       const targetMindId = mind?.kind === "mind" ? mind.mindId : null;
       if (applyCallLandedUpdate(of, call, targetMindId, mindId) && current === of) {
         if (pending !== null) {
@@ -3508,7 +3395,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         const active: ActiveCall = {
           tool,
           summary: starting?.summary ?? "",
-          ...(starting?.readBatch && { readBatch: starting.readBatch }),
           ...(starting?.documentIds && { documentIds: starting.documentIds }),
         };
         const started = runSteps.startedCall(of.steps, tool);
@@ -3517,7 +3403,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         of.calls += 1;
         of.activeCalls.push(active);
         heard();
-        doingCall(of, tool, active.summary, active.readBatch, active.documentIds);
+        doingCall(of, tool, active.summary, active.documentIds);
         tellWorking();
         return {
           own: of.own,
@@ -3707,8 +3593,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.liveMeeting?.(mindId, isMeetingNotes) ?? null,
         resolvedMeetingTemplate,
       );
-      const ok = !resume && !fallbackPartBound.has(conversation.id);
-      const s = resolvePromptScope(options, pairing.id, mindId, grant, ok, !filesHooks);
+      const s = resolvePromptScope(options, pairing.id, mindId);
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
@@ -3727,7 +3612,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           meeting,
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
-          s.folderParts,
           options.noteEmpty?.(mindId) ?? false,
           sealedCheck,
           preloads.offer
@@ -3748,7 +3632,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         recordDelivery,
         only,
       );
-      notePromptDisclosures(conversation.id, sent.meeting, s.disclosureParts);
+      notePromptDisclosures(conversation.id, sent.meeting);
       return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
@@ -3841,7 +3725,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(grant.waitForToolsListed && { waitForToolsListed: grant.waitForToolsListed }),
               ...(grant.toolsAlive && { toolsAlive: grant.toolsAlive }),
               tools: "all",
-              ...(options.conversationFiles && { conversationFiles: true }),
               own: { ask: trace ? traceQuestion(trace, ask) : ask, meanwhile },
               ...(trace && { trace }),
               instructions: turnFiles.instructions(),
@@ -3858,65 +3741,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 grant.setProgramVersion?.(fallbackPartBound.has(conversation.id) ? null : reported),
               onPartDelivery: (verified) =>
                 grant.setPartDelivery?.(!fallbackPartBound.has(conversation.id) && verified),
-              onDeliverySettled: () => {
-                (current ?? latest)?.unconfirmedReads.splice(0);
-              },
-              onOutputTruncated: (keptFraction) => {
+              onOutputTruncated: () => {
                 fallbackPartBound.add(conversation.id);
                 grant.setProgramVersion?.(null);
                 grant.setPartDelivery?.(false);
                 sessions.markUnknown(conversation.id);
                 current?.tracker.markOutputTruncated();
-                const of = current ?? latest;
-                if (!of) return;
-                const cut = of.unconfirmedReads.splice(0);
-                const rewound = new Set<string>();
-                for (const entry of cut) {
-                  if (entry.documentId !== undefined && !rewound.has(entry.documentId)) {
-                    rewound.add(entry.documentId);
-                    if (entry.priorRead > 0) of.readOf.set(entry.documentId, entry.priorRead);
-                    else of.readOf.delete(entry.documentId);
-                  }
-                  const keptPct =
-                    keptFraction !== undefined && keptFraction > 0 && keptFraction < 1
-                      ? Math.max(1, Math.min(99, Math.round(keptFraction * 100)))
-                      : undefined;
-                  const existing =
-                    entry.step.part !== undefined && entry.step.part > 0 && entry.step.part < 100
-                      ? entry.step.part
-                      : undefined;
-                  entry.step.part =
-                    keptPct !== undefined
-                      ? existing !== undefined
-                        ? Math.min(existing, keptPct)
-                        : keptPct
-                      : existing !== undefined
-                        ? existing
-                        : entry.total > 1 && entry.priorRead > 0
-                          ? Math.max(
-                              1,
-                              Math.min(99, Math.round((entry.priorRead / entry.total) * 100)),
-                            )
-                          : 1;
-                  if (entry.replay) {
-                    entry.step.replay = entry.replay;
-                    delete entry.step.next;
-                    continue;
-                  }
-                  const next =
-                    entry.continuation ??
-                    entry.step.next ??
-                    (entry.documentId ? firstPassageOf(entry.documentId) : undefined);
-                  if (next !== undefined) entry.step.next = next;
-                }
-                if (cut.length === 0) of.readOf.clear();
-                if (current === of && !signal.aborted && !over) {
-                  if (pending !== null) {
-                    clearTimeout(pending);
-                    pending = null;
-                  }
-                  tell(event(of, { state: "working" }));
-                }
               },
               conversation: { key: conversation.id, sessionId: sid, resume },
               ...(turn.model !== undefined && { model: turn.model }),

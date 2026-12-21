@@ -82,7 +82,6 @@ export const BEGUN: Record<OwnAiProgress["kind"], boolean> = {
   writing: true,
   draft: true,
   draftEnd: false,
-  quoting: true,
   own: true,
   compacting: true,
   compacted: true,
@@ -109,7 +108,6 @@ export const ALLOWED_CONVERSATION_PROGRESS: ReadonlySet<OwnAiProgress["kind"]> =
   "model",
   "said",
   "thinking",
-  "quoting",
   "draft",
   "draftEnd",
 ]);

@@ -1,6 +1,5 @@
 import type { Logger } from "../adapters";
-import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
-import type { AgentNoteFolderParts } from "./access";
+import type { NoteCitation, NoteTurnReading, SearchScope } from "../api";
 import { cleanConversationText, replyFileResolver } from "./conversationFilesLinks";
 import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
@@ -11,13 +10,7 @@ import {
   stripRawHandlesFromReply,
   wholeNoteCheckForTurn,
 } from "./conversationFilesPrompt";
-import { rewriteInlineQuoteTags, trimIncompleteCitationTail } from "./inlineCitations";
-import {
-  type AgentNoteSearchScope,
-  instructionsOf,
-  type OwnAiLiveMeeting,
-  promptOf,
-} from "./noteRequestPrompt";
+import type { AgentNoteSearchScope, OwnAiLiveMeeting } from "./noteRequestPrompt";
 import type {
   EarlierReadingState,
   LiveDocumentLookup,
@@ -25,7 +18,7 @@ import type {
   RunReadTracker,
 } from "./readCoverage";
 
-/** Clearing hooks always wired so files laid out under a switch-on launch are removed even when off (#4392). */
+/** Clearing hooks wired so mirrored files are removed on delete, revoke, Local mode, or stop (#4392). */
 export interface ConversationFilesCleaner {
   clear(conversationId: string): Promise<void>;
   /** `inUse`: conversations in use when the change began, cleared first with those in use now. */
@@ -40,7 +33,7 @@ export interface ConversationFilesCleaner {
   onClearLeftBehind?(folderPaths: readonly string[]): void;
 }
 
-/** Hooks wired from `core.ts` into `ownAiConversations.ts` when `--conversation-files` is on (#4392). */
+/** Hooks wired from `core.ts` into `ownAiConversations.ts` for mirrored Library files (#4392). */
 export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   prepare(
     conversationId: string,
@@ -82,14 +75,14 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
 
 export function conversationInstructions(
   language: string | null,
-  files: ConversationFilesTurnHooks | undefined,
+  _files?: ConversationFilesTurnHooks,
   options?: ConversationFilesPromptOptions,
 ): string {
-  return files ? conversationFilesInstructionsOf(language, options) : instructionsOf(language);
+  return conversationFilesInstructionsOf(language, options);
 }
 
 export function conversationPrompt(
-  files: ConversationFilesTurnHooks | undefined,
+  _files: ConversationFilesTurnHooks | undefined,
   title: string,
   mindId: string,
   request: string,
@@ -98,7 +91,6 @@ export function conversationPrompt(
   meeting: OwnAiLiveMeeting | null,
   language: string | null,
   checkAsItLands: boolean,
-  folderParts: AgentNoteFolderParts | null,
   empty: boolean,
   wholeNoteCheck: boolean,
   preloadedCheckTask: string | undefined,
@@ -106,58 +98,25 @@ export function conversationPrompt(
   options?: ConversationFilesPromptOptions,
   isCheckPurpose = false,
 ): string {
-  return files
-    ? conversationFilesPromptOf(
-        title,
-        mindId,
-        request,
-        quote,
-        caret,
-        meeting,
-        language,
-        checkAsItLands,
-        empty,
-        wholeNoteCheckForTurn(wholeNoteCheck, true, empty, quote, request, isCheckPurpose),
-        preloadedCheckTask,
-        scope,
-        options,
-      )
-    : promptOf(
-        title,
-        mindId,
-        request,
-        quote,
-        caret,
-        meeting,
-        language,
-        checkAsItLands,
-        folderParts,
-        empty,
-        wholeNoteCheck,
-        preloadedCheckTask,
-        scope,
-      );
+  return conversationFilesPromptOf(
+    title,
+    mindId,
+    request,
+    quote,
+    caret,
+    meeting,
+    language,
+    checkAsItLands,
+    empty,
+    wholeNoteCheckForTurn(wholeNoteCheck, empty, quote, request, isCheckPurpose),
+    preloadedCheckTask,
+    scope,
+    options,
+  );
 }
 
 export interface TurnReplySources {
   conversationFiles?: ConversationFilesTurnHooks;
-  persistReplyCitations?(
-    pairingId: string,
-    reply: string,
-    mindId?: string,
-  ): { reply: string; citations: NoteCitation[] };
-  previewReplyCitations?(
-    pairingId: string,
-    reply: string,
-    mindId?: string,
-    cache?: Map<string, Citation | null>,
-  ): { reply: string; citations: NoteCitation[] };
-  citationsOf(
-    pairingId: string,
-    tokens: readonly string[],
-    stored?: ReadonlyMap<string, NoteCitation>,
-    mindId?: string,
-  ): NoteCitation[];
 }
 
 export { cleanConversationText, replyFileResolver };
@@ -165,9 +124,6 @@ export { cleanConversationText, replyFileResolver };
 export function resolveTurnReply(
   sources: TurnReplySources,
   raw: string | undefined,
-  pairingId: string,
-  mindId: string,
-  tokensOfReply: (reply: string) => string[],
   conversationId?: string,
   rawNewest?: string,
 ): {
@@ -176,71 +132,25 @@ export function resolveTurnReply(
   storedCitations: NoteCitation[];
   newest?: string;
 } {
-  if (sources.conversationFiles) {
-    const resolver = replyFileResolver(sources.conversationFiles, conversationId);
-    const cleanedNewest =
-      rawNewest !== undefined ? stripRawHandlesFromReply(rawNewest, true, resolver).trim() : "";
-    return {
-      reply: raw ? stripRawHandlesFromReply(raw, true, resolver) : "",
-      citations: [],
-      storedCitations: [],
-      ...(cleanedNewest !== "" && { newest: cleanedNewest }),
-    };
-  }
-  const persisted =
-    raw && sources.persistReplyCitations
-      ? sources.persistReplyCitations(pairingId, raw, mindId)
-      : {
-          reply: raw ? trimIncompleteCitationTail(raw, { landed: true }) : "",
-          citations: [] as NoteCitation[],
-        };
-  const { reply, citations: storedCitations } = persisted;
-  const tokens = tokensOfReply(reply);
-  const storedMap =
-    storedCitations.length > 0
-      ? new Map(storedCitations.map((each) => [each.token, each]))
-      : undefined;
-  const liveCitations =
-    tokens.length > 0 ? sources.citationsOf(pairingId, tokens, storedMap, mindId) : [];
-  const byToken = new Map(liveCitations.map((each) => [each.token, each]));
-  const citations = tokens.flatMap((token) => {
-    const cited = byToken.get(token);
-    return cited ? [cited] : [];
-  });
+  const resolver = replyFileResolver(sources.conversationFiles, conversationId);
+  const cleanedNewest =
+    rawNewest !== undefined ? stripRawHandlesFromReply(rawNewest, true, resolver).trim() : "";
   return {
-    reply,
-    citations,
-    storedCitations,
-    ...(rawNewest !== undefined && { newest: rawNewest }),
+    reply: raw ? stripRawHandlesFromReply(raw, true, resolver) : "",
+    citations: [],
+    storedCitations: [],
+    ...(cleanedNewest !== "" && { newest: cleanedNewest }),
   };
 }
 
 export function previewTurnReply(
   sources: TurnReplySources,
   raw: string,
-  pairingId: string,
-  mindId: string,
-  cache: Map<string, Citation | null>,
-  tokensOfReply: (reply: string) => string[],
   conversationId?: string,
 ): { reply: string; citations: NoteCitation[] } {
   if (raw.trim() === "") return { reply: "", citations: [] };
-  if (sources.conversationFiles) {
-    const resolver = replyFileResolver(sources.conversationFiles, conversationId);
-    return { reply: stripRawHandlesFromReply(raw, false, resolver), citations: [] };
-  }
-  if (sources.previewReplyCitations) {
-    return sources.previewReplyCitations(pairingId, raw, mindId, cache);
-  }
-  const safe = trimIncompleteCitationTail(raw);
-  const reply =
-    safe.includes("[cite:") || safe.includes("[:")
-      ? (rewriteInlineQuoteTags([safe], () => null)[0] ?? safe)
-      : safe;
-  const tokens = tokensOfReply(reply);
-  const citations =
-    tokens.length > 0 ? sources.citationsOf(pairingId, tokens, undefined, mindId) : [];
-  return { reply, citations };
+  const resolver = replyFileResolver(sources.conversationFiles, conversationId);
+  return { reply: stripRawHandlesFromReply(raw, false, resolver), citations: [] };
 }
 
 export interface TurnReadingSources {

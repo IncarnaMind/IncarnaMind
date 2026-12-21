@@ -6,7 +6,6 @@ import {
   NO_SCOPE,
   resolveNoteConversationScope,
 } from "../../../../shared/searchScope";
-import { useConversationFilesEnabled } from "../../agentNote";
 import { folderWallOf } from "../../folders";
 import { useT } from "../../i18n";
 import { useMindScope } from "../../keptScope";
@@ -29,7 +28,6 @@ export function useNoteScopeControl(
   mindId?: string,
 ) {
   const t = useT();
-  const conversationFiles = useConversationFilesEnabled();
   const groups = useAppStore((state) => state.library?.groups);
   const documentWalls = useAppStore((state) => state.library?.documentWalls);
   const documents = useAppStore((state) => state.documents);
@@ -105,9 +103,7 @@ export function useNoteScopeControl(
         if (next === null) {
           setMindScope(
             doc,
-            conversationFiles &&
-              folder === null &&
-              (ownTranscriptId !== null || exampleDocumentIds.length > 0)
+            folder === null && (ownTranscriptId !== null || exampleDocumentIds.length > 0)
               ? NO_SCOPE
               : chosenScope(NO_SCOPE, folder),
           );
@@ -117,8 +113,8 @@ export function useNoteScopeControl(
       }
     : undefined;
   return {
-    scope: conversationFiles ? effectiveScope : savedScope,
-    allScopeFallback: conversationFiles ? allFallback : undefined,
+    scope: effectiveScope,
+    allScopeFallback: allFallback,
     onScopeChange,
     walledFolderId,
   };

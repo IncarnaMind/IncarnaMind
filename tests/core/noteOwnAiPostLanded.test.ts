@@ -149,7 +149,7 @@ async function setupPostLanded(
 }
 
 describe("User actions while closing turn runs after landed working line (#4213)", () => {
-  it.each([false, true])(
+  it.each([true])(
     "supports accepting and rejecting waiting changes in the Note during the closing turn (conversation files %s)",
     async (files) => {
       const closingGate = gate();
@@ -244,7 +244,7 @@ describe("User actions while closing turn runs after landed working line (#4213)
     },
   );
 
-  it.each([false, true])(
+  it.each([true])(
     "supports typing in the Note during the closing turn after both a landed write and a landed Check (conversation files %s)",
     async (files) => {
       const writeClosing = gate();
@@ -354,7 +354,7 @@ describe("User actions while closing turn runs after landed working line (#4213)
     },
   );
 
-  it.each([false, true])(
+  it.each([true])(
     "queues the next request during the closing turn without error and checks Turn 1's landed write with cited Passages (conversation files %s)",
     async (files) => {
       const writeClosing = gate();

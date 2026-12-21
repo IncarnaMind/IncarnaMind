@@ -10,12 +10,11 @@ import { createGivenHandles, slipDistance } from "../../src/core/agents/handleRe
 import type { PassageCiteEntry } from "../../src/core/agents/passageCites";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
-import { type Agent, called, mindIdOf, type RunRequest, runner } from "../helpers/ownRunShared";
+import { type Agent, called } from "../helpers/ownRunShared";
 
 const FEES = "Harbour fees rose twelve percent in spring.";
 const FREIGHT = "Freight volume stayed steady at 40,000 tonnes.";
@@ -147,78 +146,6 @@ async function outsideProgram() {
   return { ...lib, agent, write, close };
 }
 
-/**
- * Asks in each Note of `acts`, one after another, on the User's own Codex with its files off:
- * each request runs its act, given the library.
- */
-async function noteConversations(
-  acts: ((agent: Agent, request: RunRequest, lib: Library) => Promise<void>)[],
-) {
-  let lib: Library | undefined;
-  let failed: unknown;
-  let at = 0;
-  const run = runner(async (agent, request) => {
-    try {
-      const act = acts[at++];
-      if (!lib || !act) throw new Error("Nothing to do.");
-      await act(agent, request, lib);
-    } catch (error) {
-      failed = error;
-    }
-    return { kind: "finished", reply: "Done." };
-  });
-  const { core } = await startAgentsCore(
-    checkingModel({}, []),
-    { ownAi: run.adapter, conversationFiles: false },
-    { modelSetUp: false },
-  );
-  lib = await library(core);
-  await core.connectAgent({
-    name: "Codex",
-    client: "codex",
-    folderIds: [lib.harbour],
-    propose: true,
-  });
-  core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-  let ended = 0;
-  core.on("agents.noteTurn", (turn) => {
-    if (turn.state !== "working") ended++;
-  });
-  const minds: string[] = [];
-  for (let each = 0; each < acts.length; each++) {
-    const mind = await core.createMind({
-      title: `Harbour notes ${each + 1}`,
-      folderId: lib.harbour,
-    });
-    minds.push(mind.id);
-    const asked = await core.askInNote({
-      mindId: mind.id,
-      words: "Note what the harbour log says",
-    });
-    if (asked.kind !== "started") throw new Error("The request didn't start.");
-    await expect.poll(() => ended > each, { timeout: 20_000 }).toBe(true);
-    if (failed) throw failed;
-  }
-  return { core, minds };
-}
-
-const versions = new Map<string, string>();
-
-/** Writes `text` into the Note asked from, at its top first, and gives the answer's Citations. */
-async function propose(agent: Agent, request: RunRequest, text: string) {
-  const mindId = mindIdOf(request);
-  const version = versions.get(mindId);
-  const wrote = await called(agent, "propose_changes", {
-    mindId,
-    ...(version !== undefined && { version }),
-    changes: [{ paragraph: version === undefined ? "¶0+" : "¶end+", text }],
-  });
-  expect(wrote.refused, wrote.text).toBe(false);
-  const out = wrote.given as unknown as Written & { version: string };
-  versions.set(mindId, out.version);
-  return JSON.stringify(out.citations);
-}
-
 describe("a Citation handle with a slip (#4131)", () => {
   beforeAll(async () => {
     await buildAgentShim();
@@ -240,35 +167,6 @@ describe("a Citation handle with a slip (#4131)", () => {
       }
     } finally {
       await program.close();
-    }
-  });
-
-  // protects=a Note's conversation with its files off keeps a Note's Citations when an edit holds a slipped handle, lands that sentence uncited and names the handle; fails_when=an existing Citation is lost, the slip lands a Citation, or the answer doesn't name the handle
-  it("names a slip in a Note's conversation, keeping the Note's Citations", async () => {
-    const answers: string[] = [];
-    let freight = "";
-    const { core, minds } = await noteConversations([
-      async (agent, request, lib) => {
-        const { all, of } = await readHandles(agent, lib.docs.harbour);
-        freight = of(FREIGHT);
-        answers.push(
-          await propose(agent, request, `Harbour fees rose twelve percent ${of(FEES)}.`),
-        );
-        answers.push(
-          await propose(
-            agent,
-            request,
-            `Freight volume stayed steady at 40,000 tonnes ${slipsOf(freight, all).last}.`,
-          ),
-        );
-      },
-    ]);
-    try {
-      const [mind] = minds;
-      expect(await quotesOf(core, mind ?? "")).toEqual([FEES]);
-      expect(named(freight, answers[1] ?? "")).toBe(true);
-    } finally {
-      await core.close();
     }
   });
 
@@ -403,32 +301,6 @@ describe("a Citation handle with a slip (#4131)", () => {
       expect(answer).not.toContain("Ledger receipts");
     } finally {
       await program.close();
-    }
-  });
-
-  // protects=a handle given in another Note's conversation of the same program is never named in this conversation's answer, though the app keeps handles per program; fails_when=a Citation lands or the answer suggests the other conversation's handle
-  it("never names a handle given in another conversation", async () => {
-    let fromFirst = "";
-    let answer = "";
-    const { core, minds } = await noteConversations([
-      async (agent, _request, lib) => {
-        fromFirst = (await readHandles(agent, lib.docs.ledger)).of(RECEIPTS);
-      },
-      async (agent, request, lib) => {
-        await readHandles(agent, lib.docs.harbour);
-        answer = await propose(
-          agent,
-          request,
-          `Ledger receipts reached 9,100 pounds in April ${slipsOf(fromFirst, [fromFirst]).last}.`,
-        );
-      },
-    ]);
-    try {
-      expect(await quotesOf(core, minds[1] ?? "")).toEqual([]);
-      expect(answer).not.toContain(fromFirst);
-      expect(answer).not.toContain("Ledger receipts");
-    } finally {
-      await core.close();
     }
   });
 

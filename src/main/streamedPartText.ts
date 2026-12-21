@@ -2,16 +2,14 @@ import type { OwnAiProgress } from "../core/agents/ownAiProgress";
 
 /**
  * Tracks streamed reply text across deltas without rescanning the full buffer on each chunk,
- * attaching `delta` on continuation chunks and `partId` per part only when `filesMode` is
- * enabled (#4392).
+ * attaching `delta` on continuation chunks and `partId` per part (#4392).
  */
-export function createStreamedPart(filesMode?: boolean, initialPartId?: string) {
+export function createStreamedPart(initialPartId?: string) {
   let text = "";
   let emitted = false;
   let seq = 0;
   let currentPartId = initialPartId;
-  const partIdNow = (): string | undefined => {
-    if (!filesMode) return undefined;
+  const partIdNow = (): string => {
     if (currentPartId === undefined) {
       seq += 1;
       currentPartId = `p${seq}`;
@@ -33,12 +31,11 @@ export function createStreamedPart(filesMode?: boolean, initialPartId?: string) 
       text = `${text}${delta}`;
       if (!emitted && substantive) emitted = true;
       if (!emitted) return null;
-      const partId = partIdNow();
       return {
         kind: "said",
         text,
-        ...(filesMode && wasEmitted && { delta }),
-        ...(partId !== undefined && { partId }),
+        ...(wasEmitted && { delta }),
+        partId: partIdNow(),
       };
     },
   };

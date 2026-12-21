@@ -233,7 +233,8 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
 
     // Removing the scope chip on the Note's foot widens subsequent turns at once.
     await notePane.getByTestId("note-ask-scope-remove").click();
-    await expect(scopeChip).toHaveCount(0);
+    await expect(notePane.getByTestId("note-ask-scope-remove")).toHaveCount(0);
+    await expect(scopeChip).toHaveAttribute("data-scope-kind", "all");
     await writeFile(modeFile, "explain");
     await noteInput.click();
     await noteInput.fill("Now look across everything.");
@@ -273,7 +274,11 @@ test("ticked-only AI handles scoped Folder and 2-Document asks, follow-ups, Chec
 
     // Removing the Folder chip widens default search to include Desert too.
     await notePane.getByTestId("note-ask-scope-remove").click();
-    await expect(notePane.getByTestId("note-ask-scope-chip")).toHaveCount(0);
+    await expect(notePane.getByTestId("note-ask-scope-remove")).toHaveCount(0);
+    await expect(notePane.getByTestId("note-ask-scope-chip")).toHaveAttribute(
+      "data-scope-kind",
+      "all",
+    );
     await notePane.getByTestId("note-ask-input").click();
     await notePane.getByTestId("note-ask-input").fill("Search beacons everywhere now");
     await window.keyboard.press("Enter");

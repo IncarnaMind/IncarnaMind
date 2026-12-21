@@ -1,5 +1,8 @@
-import type { NoteReadBatch } from "../../../../core/api";
-import { type NoteReadKind, noteReadSegments } from "../../../../shared/noteRead";
+import {
+  type NoteReadBatch,
+  type NoteReadKind,
+  noteReadSegments,
+} from "../../../../shared/noteRead";
 import { useT } from "../../i18n";
 
 /** Renders a bounded read label so Document and Folder names shorten with an ellipsis while counts stay visible. */

@@ -257,7 +257,7 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
   }, 60_000);
 
   // protects=each program that holds a Note's conversation gets a 10-, 30- and 60-minute meeting's Transcript in the Write notes request exactly as its limit says, and otherwise the plain request that reads it with read_passages, never a part (#4341); fails_when=a program's limit moves, a Transcript over it goes in part, or one under it is left out
-  test.each([false, true])(
+  test.each([true])(
     "puts the 10-, 30- and 60-minute Transcripts into each program's request as its limit says, conversation files %s",
     async (files) => {
       limits.transcript.clear();
@@ -299,7 +299,7 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
   );
 
   // protects=a Transcript whose bytes between its tags reach the program's limit is not put into the request, nothing of it goes in part, the request is the one built without it, and no read of it is recorded; one byte under the limit it goes whole (#4341); fails_when=the limit counts anything but the Transcript as sent, lets one reach it, or a Transcript over it goes in part
-  test.each([false, true])(
+  test.each([true])(
     "leaves out a Transcript that reaches the limit, the request then byte-equal to the plain one, conversation files %s",
     async (files) => {
       limits.transcript.clear();
@@ -342,7 +342,7 @@ describe("the Transcript put into a Write notes request, by program (#4341)", ()
   );
 
   // protects=the limit counts a Chinese Transcript's UTF-8 bytes, three to a character, not its characters (#4341); fails_when=a Chinese Transcript over the limit in bytes but under it in characters goes into the request
-  test.each([false, true])(
+  test.each([true])(
     "counts a Chinese Transcript in bytes, not characters, conversation files %s",
     async (files) => {
       limits.transcript.clear();
@@ -443,7 +443,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
   }, 60_000);
 
   // protects=the bound counts the request as Antigravity is first sent it, its instructions wrapped in: a Transcript whose request reaches the bound only with that wrapper is left out whole, and one byte more of room lets it in (#4341); fails_when=a request reaches the bound once its instructions are wrapped in
-  test.each([false, true])(
+  test.each([true])(
     "leaves the Transcript out of a request that fits only without the instructions' wrapper, conversation files %s",
     async (files) => {
       limits.transcript.clear();
@@ -479,7 +479,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
   );
 
   // protects=when a Write notes request with the Transcript and a long Note's Check offer would pass what Antigravity takes whole, the Transcript is left out whole and read with read_passages, the offer still goes, and no read of the Transcript is recorded; another program's request is not touched (#4341); fails_when=Antigravity is sent a request it would cut, the Transcript goes in part, or its read is recorded though it wasn't sent
-  test.each([false, true])(
+  test.each([true])(
     "leaves the Transcript out first when a long Note's Check offer would push the request past it, conversation files %s",
     async (files) => {
       const sizes = await measureBothPreloads(files);
@@ -508,7 +508,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
   );
 
   // protects=when even the Check offer alone would pass what Antigravity takes whole, the request goes with neither preload and the whole-Note Check still completes through check_mind_yourself and report_check (#4341); fails_when=the offer is sent in a request Antigravity would cut, or the Check can't complete by the tool path
-  test.each([false, true])(
+  test.each([true])(
     "leaves the Check offer out too when it alone is too much, and the Check completes through the tools, conversation files %s",
     async (files) => {
       const sizes = await measureBothPreloads(files);

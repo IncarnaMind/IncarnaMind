@@ -12,6 +12,7 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadDryRunHandlers } from "./dryRunShapes.mjs";
 
 const rawArgs = process.argv.slice(2);
@@ -432,6 +433,33 @@ function judgeSentenceFromHandles(
   };
 }
 
+function loadLibraryHandles(cwd) {
+  const indexPath = join(cwd, "library", "INDEX.txt");
+  if (!existsSync(indexPath)) return null;
+  const index = readFileSync(indexPath, "utf8");
+  const out = [];
+  for (const [, raw] of index.matchAll(/^- ([^|\n]+?) \|/gm)) {
+    const trimmed = (raw ?? "").trim();
+    if (!trimmed) continue;
+    const rel = trimmed.startsWith("library/") ? trimmed : `library/${trimmed}`;
+    const full = join(cwd, rel);
+    if (!existsSync(full)) continue;
+    const content = readFileSync(full, "utf8");
+    for (const rawLine of content.split("\n")) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith("[")) continue;
+      out.push({
+        token: { file: rel, quote: line },
+        text: line,
+        document: rel,
+        documentId: rel,
+        passageText: line,
+      });
+    }
+  }
+  return out;
+}
+
 async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitReply) {
   const mindId = preloaded.mindId;
   let task = preloaded.task;
@@ -440,6 +468,7 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
   let batchHow = preloaded.how ?? "";
   let totalMarked = 0;
   let turns = 0;
+  const libraryHandles = loadLibraryHandles(session.cwd);
   while (sentences.length > 0 && task && turns < 250 && !session.cancelled) {
     turns += 1;
     const forceJudge = typeof batchHow === "string" && batchHow.includes("pressed Check anyway");
@@ -449,22 +478,37 @@ async function handlePreloadedCheckPrompt(session, sessionId, preloaded, emitRep
     for (const s of sentences) {
       if (session.cancelled) break;
       const ownPassages = (s.passages ?? []).map((ref) => byRef.get(ref)).filter(Boolean);
-      const handles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
+      const passageHandles = ownPassages.length > 0 ? extractHandles(ownPassages) : allHandles;
+      const handles =
+        passageHandles.length > 0 ? passageHandles : (libraryHandles ?? []);
       const includeReplacedInCites = sentences.length > 1;
       let judged = judgeSentenceFromHandles(s.text, handles, includeReplacedInCites, forceJudge);
       if (judged.verdict === "not found" && !session.cancelled) {
-        const query = judged.missingQuery ? String(judged.missingQuery).slice(0, 80) : s.text.slice(0, 80);
-        const found = await session.mcp
-          .callTool("search", { query, cited: true })
-          .catch(() => null);
-        const extra = extractHandles(found?.passages ?? []);
-        if (extra.length > 0) {
-          judged = judgeSentenceFromHandles(
-            s.text,
-            [...handles, ...extra],
-            includeReplacedInCites,
-            forceJudge,
-          );
+        if (libraryHandles !== null) {
+          if (passageHandles.length > 0 && libraryHandles.length > 0) {
+            judged = judgeSentenceFromHandles(
+              s.text,
+              libraryHandles,
+              includeReplacedInCites,
+              forceJudge,
+            );
+          }
+        } else {
+          const query = judged.missingQuery
+            ? String(judged.missingQuery).slice(0, 80)
+            : s.text.slice(0, 80);
+          const found = await session.mcp
+            .callTool("search", { query, cited: true })
+            .catch(() => null);
+          const extra = extractHandles(found?.passages ?? []);
+          if (extra.length > 0) {
+            judged = judgeSentenceFromHandles(
+              s.text,
+              [...handles, ...extra],
+              includeReplacedInCites,
+              forceJudge,
+            );
+          }
         }
       }
       const { missingQuery: _missingQuery, ...reportJudged } = judged;

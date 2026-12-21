@@ -23,9 +23,8 @@ export function ReplyCheckButton({
   mindId,
   pairingId,
   reply,
-  citations,
+  citations = [],
   checkDoc,
-  filesPath,
   place,
   onOpenReply,
 }: {
@@ -33,15 +32,14 @@ export function ReplyCheckButton({
   mindId: string;
   pairingId?: string;
   reply: string;
-  citations: readonly NoteCitation[];
+  citations?: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
-  filesPath?: true;
   place: "line" | "reply";
   onOpenReply?: () => void;
 }) {
   const t = useT();
   const cardPlace = useCardPlace(mindId);
-  const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc, filesPath });
+  const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc });
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
 

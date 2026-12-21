@@ -130,7 +130,7 @@ describe("a Note's old path in a conversation's files (#4392)", () => {
     });
     const { core } = await startAgentsCore(
       checkingModel({}),
-      { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+      { ownAi: runner, conversationFilesStore: store },
       { modelSetUp: false },
     );
     try {

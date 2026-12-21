@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { quotingNow, StreamedWriteParser, writingNow } from "../../src/main/streamedInput";
+import { StreamedWriteParser, writingNow } from "../../src/main/streamedInput";
 
 /** A call's input as Claude Code streams it: whole JSON, cut at `cut` characters. */
 const cutAt = (input: unknown, cut: number) => JSON.stringify(input).slice(0, cut);
@@ -55,24 +55,6 @@ describe("what a call is writing, from its input as it streams (#3677)", () => {
     ).toBe("Short sessions only");
     expect(writingNow("create_mind", cutAt({ title: "Summary", markdown: "x" }, 22))).toBeNull();
     expect(writingNow("search", JSON.stringify({ query: "text" }))).toBeNull();
-  });
-
-  // protects=the quote being written is known by its Passage once its id is written whole, the latest quote's; fails_when=a half-written id reaches the core, or an earlier quote's Passage stays on the line
-  it("names the Passage of the quote being written, once its id is whole", () => {
-    const input = {
-      citations: [
-        { passageId: "p-one", quote: "the kickoff call" },
-        { passageId: "p-two", quote: "two evenings" },
-      ],
-    };
-    const whole = JSON.stringify(input);
-    expect(quotingNow("cite", cutAt(input, whole.indexOf("p-one") + 3))).toBeNull();
-    expect(quotingNow("cite", cutAt(input, whole.indexOf("p-two") + 3))).toBe("p-one");
-    expect(quotingNow("cite", whole)).toBe("p-two");
-    expect(quotingNow("read_passages", JSON.stringify({ passageId: "p-one" }))).toBeNull();
-    expect(quotingNow("cite", '{"citations":[{"passageId":"p\\u002done","quote":"x"}]}')).toBe(
-      "p-one",
-    );
   });
 });
 

@@ -1,7 +1,7 @@
 import { chmod, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
-import type { AgentToolName, CoreBridge } from "../src/core/api";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
   capture,
@@ -58,37 +58,7 @@ const stepTo = (n: number) => writeFile(join(bin, "mode.step"), String(n));
 
 const LONG_DOC_NAME =
   "Quarterly harbour operations, freight loading, and passenger boarding timetable review – North Pier and Kestrel Bay 2026";
-const TENTH_DOC_NAME = "Ferry interview 9 – harbour log";
 const BAD_DOC_NAME = "Corrupt harbour scan";
-
-type AgentCallHoldGlobal = {
-  incarnamindAgentCallHold?: {
-    hold(tool: AgentToolName, summary?: string): void;
-    heldCount(): number;
-    release(): void;
-  };
-};
-
-const holdAgentCall = (app: ElectronApplication, tool: AgentToolName, summary?: string) =>
-  app.evaluate(
-    (_electron, args) => {
-      const hold = (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold;
-      if (!hold)
-        throw new Error("Agent call hold hook is off: launch with INCARNAMIND_TEST_HOOKS=1.");
-      hold.hold(args.tool, args.summary);
-    },
-    { tool, summary },
-  );
-
-const heldAgentCalls = (app: ElectronApplication) =>
-  app.evaluate(
-    () => (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold?.heldCount() ?? 0,
-  );
-
-const releaseAgentCalls = (app: ElectronApplication) =>
-  app.evaluate(() => {
-    (globalThis as unknown as AgentCallHoldGlobal).incarnamindAgentCallHold?.release();
-  });
 
 function longReportMarkdown(): string {
   const sections = Array.from(
@@ -125,8 +95,8 @@ async function setupHarbourTenDocs(window: Page): Promise<{
     );
     paths.push(filePath);
   }
-  const badPath = join(sources, `${BAD_DOC_NAME}.pdf`);
-  await writeFile(badPath, "not a valid pdf");
+  const badPath = join(sources, `${BAD_DOC_NAME}.md`);
+  await writeFile(badPath, `# ${BAD_DOC_NAME}\n\nDamaged scan placeholder.\n`);
 
   const setup = await window.evaluate(
     async ({ readablePaths, brokenPath, longName, others, badName }) => {
@@ -158,18 +128,7 @@ async function setupHarbourTenDocs(window: Page): Promise<{
       badName: BAD_DOC_NAME,
     },
   );
-  await expectReadyDocuments(window, 10);
-  await expect
-    .poll(
-      () =>
-        window.evaluate(async (id) => {
-          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          const doc = (await bridge.listDocuments()).find((each) => each.id === id);
-          return doc?.status ?? "";
-        }, setup.badDocId),
-      { timeout: 20_000 },
-    )
-    .toBe("failed");
+  await expectReadyDocuments(window, 11);
 
   const mindId = await writeNote(
     window,
@@ -231,7 +190,16 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     expect(longDocId).not.toBe("");
     expect(docIds).toHaveLength(9);
     expect(badDocId).not.toBe("");
-    await writeFile(join(bin, "mode.docs"), JSON.stringify({ longDocId, docIds, badDocId }));
+    await writeFile(
+      join(bin, "mode.docs"),
+      JSON.stringify({
+        longDocId,
+        docIds,
+        badDocId,
+        longName: LONG_DOC_NAME,
+        badName: BAD_DOC_NAME,
+      }),
+    );
 
     const group = window.locator('[data-testid="tab-group"][data-focused]');
     const panel = group.getByTestId("note-ask-panel");
@@ -273,12 +241,9 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await motionSettled(window);
     const boxHeightBefore = Math.round((await panel.boundingBox())?.height ?? 0);
 
-    // Read 9 more Documents, holding the 10th MCP read open on the server before the draft
-    // streams: the live line updates in place to "Reading 10 Documents" / "正在读 10 个文档" and
-    // the closed box does NOT grow.
-    await holdAgentCall(app, "read_passages", TENTH_DOC_NAME);
+    // Read 9 more Documents, holding the 10th Read open before the draft streams: the live line
+    // updates in place to "Reading 10 Documents" / "正在读 10 个文档" and the closed box does NOT grow.
     await stepTo(3);
-    await expect.poll(() => heldAgentCalls(app), { timeout: 20_000 }).toBe(1);
     await expect(liveToggle).toContainText("Reading 10 Documents", { timeout: 20_000 });
     await expect(liveToggle).toHaveAttribute("aria-expanded", "false");
     await assertSingleNonWrappingLine(liveToggle);
@@ -305,24 +270,22 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await capture(window, "working-one-line-column-zh");
     await setLanguage(window, "en");
 
-    // A draft delta arriving while the 10th server read is held open shows in the Note without
+    // A draft delta arriving while the 10th Read is still open shows in the Note without
     // replacing the active "Reading 10 Documents" live label in either language (#4046).
     await stepTo(4);
     const parallelDraft = group.getByTestId("streamed-draft");
     await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.", {
       timeout: 20_000,
     });
-    expect(await heldAgentCalls(app)).toBe(1);
     await expect(colToggle).toContainText("Reading 10 Documents");
     await setLanguage(window, "zh-CN");
     await expect(colToggle).toContainText("正在读 10 个文档");
     await setLanguage(window, "en");
     await expect(colToggle).toContainText("Reading 10 Documents");
 
-    // Release ONLY the 10th server read while the streamed draft stays open: the draft remains in
+    // Release ONLY the 10th Read while the streamed draft stays open: the draft remains in
     // the Note and the live line transitions to "Writing the change" / "正在写修改" (#4046).
-    await releaseAgentCalls(app);
-    await expect.poll(() => heldAgentCalls(app), { timeout: 20_000 }).toBe(0);
+    await stepTo(5);
     await expect(parallelDraft).toContainText("Harbour summary draft streaming in parallel.");
     await expect(colToggle).toContainText("Writing the change", { timeout: 20_000 });
     await assertSingleNonWrappingLine(colToggle);
@@ -334,7 +297,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
 
     // Release the draft separately: once it clears, the live line switches immediately to
     // "Thinking" / "思考中" while steps hold all 10 distinct Documents (#4046).
-    await stepTo(5);
+    await stepTo(6);
     await expect(parallelDraft).toHaveCount(0, { timeout: 20_000 });
     await expect(colToggle).toContainText("Thinking", { timeout: 20_000 });
     await assertSingleNonWrappingLine(colToggle);
@@ -391,7 +354,7 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await setLanguage(window, "en");
 
     // Failed Document read + Note change + Question card: question card stands by itself with waiting line.
-    await stepTo(6);
+    await stepTo(7);
     await expect(column.getByTestId("own-ask-card")).toBeVisible({ timeout: 20_000 });
     await expect(column.getByTestId("own-waiting")).toContainText("Waiting for you");
     await capture(window, "working-question-card-en");
@@ -495,7 +458,6 @@ test("working shows one non-wrapping line, groups reads to one row per Document,
     await stepTo(99);
     await ended(window, mindId, beforeSecond);
   } finally {
-    await releaseAgentCalls(app).catch(() => {});
     await app.close();
   }
 });

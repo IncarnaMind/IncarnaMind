@@ -1,4 +1,3 @@
-import type { NoteCitation } from "../../api";
 import type { AgentCanvasPublished } from "../canvases";
 
 export interface AgentSearchInput {
@@ -162,31 +161,6 @@ export interface AgentPartResult {
   moreParts?: number;
 }
 
-/** A Note's Folder, as the request from the Note's conversation names it (#3970). */
-export interface AgentNoteFolderParts {
-  folderId: string;
-  /** Empty for the Documents in no Folder. */
-  name: string;
-  documents: number;
-  /** Its Documents' whole text; none when they hold more than a plan reads. */
-  whole?: {
-    parts: number;
-    /**
-     * All its parts together, by the token estimate: the ceiling the parts are planned on can be
-     * twice a model's count, and this is the number a whole read is weighed against (#3970).
-     */
-    tokens: number;
-    /** What its parts are read with, `cited`, when they are more than one. */
-    plan?: string;
-  };
-  /** Its Documents hold more than the Folder's line counts into parts (#3970): they are searched. */
-  tooMuch?: true;
-  /** Its Documents not read, still being read, failed or with no text. */
-  unread?: string;
-  /** Document ids named by `unread`, for conversation read-set tracking (#4050). */
-  unreadDocumentIds?: readonly string[];
-}
-
 /** A sentence a phrase search found, with what a Citation of it needs. */
 export interface AgentPhraseSentence {
   /** The `[cite:…]` to put after a claim it supports; none where the Document isn't cited. */
@@ -338,24 +312,4 @@ export interface AgentReadRequest {
   nextFrom?: number;
   /** How much of the request remains and the `read_request` call that reads it. */
   left?: string;
-}
-
-export interface AgentReadNamedRef {
-  documentId?: string;
-  documentIds?: readonly string[];
-  passageId?: string;
-  passageIds?: readonly string[];
-  folderId?: string;
-}
-
-export interface AgentReadNamed {
-  readonly items: readonly { readonly id: string; readonly name: string }[];
-  readonly folder?: { readonly id: string; readonly name: string };
-}
-
-/** A completed Note reply after resolving inline handles and quotes into durable Citation tokens (#3889). */
-export interface PersistedReplyCitations {
-  reply: string;
-  /** Unconfirmed, not-found or cant-check reply Citations stored beside minted tokens. */
-  citations: NoteCitation[];
 }

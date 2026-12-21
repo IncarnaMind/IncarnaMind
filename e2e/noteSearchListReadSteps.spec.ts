@@ -149,7 +149,6 @@ test("shows listing, search, and Document read steps distinctly at 1440 and 900 
   const { app, window } = await launchApp(dataDir, {
     home,
     ownAi: join(bin, "claude"),
-    extraEnv: { INCARNAMIND_CONVERSATION_FILES: "1" },
   });
   await acceptPlainTextKeys(window);
   try {

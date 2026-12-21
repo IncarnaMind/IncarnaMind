@@ -468,64 +468,6 @@ describe("Note conversation request length limits (#822)", () => {
     }
   });
 
-  // protects=host request bound measures folder parts on an unscoped Folder Note so omitting folderParts from sizing fails (#822); fails_when=folderParts are omitted from checkHostBound and an accepted request crosses 160,000 bytes
-  it("measures folder parts on an unscoped Folder Note against Antigravity's 160,000-byte bound", async () => {
-    const { core, dataDir, folder, pairing, prompts, fullBytes } = await setupCore("antigravity");
-    try {
-      const added = await addAndProcess(core, [
-        await writeSourceFile(
-          dataDir,
-          "Consolidated-Operating-Statement-FY2025-With-Regional-Schedules.txt",
-          "Regional consolidated revenue was $125.4 million.",
-        ),
-        await writeSourceFile(
-          dataDir,
-          "Quarterly-Liquidity-And-Covenant-Compliance-Report-FY2025.txt",
-          "Liquidity coverage remained above covenant thresholds.",
-        ),
-      ]);
-      await core.moveToFolder({
-        documentIds: added.map((each) => each.id),
-        mindIds: [],
-        folderId: folder.id,
-      });
-      const folderMind = await core.createMind({
-        title: "Unscoped Folder Audit Note",
-        folderId: folder.id,
-      });
-
-      await askAndLand(core, {
-        mindId: folderMind.id,
-        pairingId: pairing.id,
-        words: "",
-        composed: { kind: "web-search", sentence: "x", language: "en" },
-      });
-      expect(prompts[0]).toContain("holds 2 Documents");
-      const baseBytes = fullBytes[0] ?? 0;
-      const maxFittingLen = 160_000 - baseBytes;
-      await askAndLand(core, {
-        mindId: folderMind.id,
-        pairingId: pairing.id,
-        words: "",
-        composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen), language: "en" },
-      });
-      expect(fullBytes[1]).toBe(159_999);
-
-      const beforeCount = prompts.length;
-      await expect(
-        core.askInNote({
-          mindId: folderMind.id,
-          pairingId: pairing.id,
-          words: "",
-          composed: { kind: "web-search", sentence: "x".repeat(maxFittingLen + 1), language: "en" },
-        }),
-      ).rejects.toThrow(InvalidInputError);
-      expect(prompts).toHaveLength(beforeCount);
-    } finally {
-      core.close();
-    }
-  });
-
   // protects=host request bound measures the live meeting part on a Meeting Note so omitting meeting from sizing fails (#822); fails_when=live meeting context is omitted from checkHostBound and an accepted request crosses 160,000 bytes
   it("measures the live meeting part against Antigravity's 160,000-byte bound", async () => {
     const dataDir = await createTempDataFolder();

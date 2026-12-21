@@ -114,18 +114,13 @@ const setCitationCheck = (container: Locator, patch: { check: string; verdict?: 
     });
   }, patch);
 
-/** Asks in a new Mind via the own-AI stand-in and returns the reply (or Note editor when `target === "note"`). */
-async function ask(
-  window: Page,
-  text: string,
-  entry: CiteScriptEntry,
-  target: "reply" | "note" = "reply",
-): Promise<Locator> {
+/** Seeds a cited Note via the outside stand-in and returns the Note editor. */
+async function ask(window: Page, text: string, entry: CiteScriptEntry): Promise<Locator> {
   await newMind(window);
   await window.getByTestId("mind-editor").click();
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target,
+    target: "note",
     entries: [
       {
         ...entry,
@@ -133,10 +128,8 @@ async function ask(
       },
     ],
   });
-  await askNoteOwnAi(window, text, { openReply: target === "reply" });
-  return target === "reply"
-    ? window.getByTestId("note-column-reply").last()
-    : window.getByTestId("mind-editor");
+  await askNoteOwnAi(window, text);
+  return window.getByTestId("mind-editor");
 }
 
 test("an Answer cites a PDF: its badge says the quote was found, and clicking it opens the page with the quote highlighted", async () => {
@@ -165,14 +158,10 @@ test("an Answer cites a PDF: its badge says the quote was found, and clicking it
   );
   await expect(answer).toContainText("Your Documents answer this");
   await expect(answer).not.toContainText("[^1]");
-
-  // Added to a Note, the sentence keeps its Citation, check result and all.
-  const editor = window.getByTestId("mind-editor");
-  await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
-  const note = editor.locator(":scope > p").first();
+  const note = answer.locator(":scope > p").first();
   await expect(note).toContainText("Your Documents answer this");
   await expect(note.getByTestId("citation")).toHaveAttribute("data-check", "found");
-  await expect(editor.getByTestId("answer")).toHaveCount(0);
+  await expect(answer.getByTestId("answer")).toHaveCount(0);
 
   // Clicking it shows its badge and opens the viewer at that page, the quote highlighted.
   await note.getByTestId("citation").getByTestId("citation-chip").click();
@@ -242,27 +231,14 @@ test("a quote that isn't on its page says so, and the page can still be opened, 
   await expect(window.getByTestId("viewer").locator("[data-quote-highlight]")).toHaveCount(0);
 
   // A read-only reply can't be edited: its card offers no removing.
-  const toggle = window
-    .getByTestId("note-ask-pill-open")
-    .or(window.getByTestId("note-ask-handle-toggle"))
-    .first();
-  if (!(await citation.isVisible()) && (await toggle.count()) > 0) await toggle.click();
   await citation.getByTestId("citation-chip").click();
   await expect(
     window.getByTestId("citation-card").getByTestId("citation-open-anyway"),
   ).toBeVisible();
-  await expect(window.getByTestId("citation-card").getByTestId("citation-remove")).toHaveCount(0);
-  await window.keyboard.press("Escape");
-
-  // Added to the note, the Citation is checked again there, and can be removed from the note.
-  const editor = window.getByTestId("mind-editor");
-  await pointAndClick(window, answer.getByTestId("note-column-put-in-note"));
-  const added = editor.getByTestId("citation");
-  await expect(added).toHaveAttribute("data-check", "not-found");
-  await added.getByTestId("citation-chip").click();
+  // In the note, the not-found Citation can be removed while keeping the sentence.
   await window.getByTestId("citation-card").getByTestId("citation-remove").click();
-  await expect(editor.getByTestId("citation")).toHaveCount(0);
-  await expect(editor).toContainText("Your Documents answer this");
+  await expect(answer.getByTestId("citation")).toHaveCount(0);
+  await expect(answer).toContainText("Your Documents answer this");
   await app.close();
 });
 
@@ -281,12 +257,10 @@ for (const [width, side] of [
     const tidesId = await documentIdOf(window, "Tides");
     await setWindowSize(app, window, width, 800);
 
-    const note = await ask(
-      window,
-      "When do spring tides happen?",
-      { docId: tidesId, quoteMatch: "Spring tides happen" },
-      "note",
-    );
+    const note = await ask(window, "When do spring tides happen?", {
+      docId: tidesId,
+      quoteMatch: "Spring tides happen",
+    });
     const chip = note.getByTestId("citation-chip");
     const card = window.getByTestId("citation-card");
 
@@ -341,12 +315,10 @@ test("a Citation's badge in an Answer opens its card, and every state has its wo
   const tidesId = await documentIdOf(window, "Tides");
   await setWindowSize(app, window, 1600, 800);
 
-  const answer = await ask(
-    window,
-    "When do spring tides happen?",
-    { docId: tidesId, quoteMatch: "Spring tides happen" },
-    "note",
-  );
+  const answer = await ask(window, "When do spring tides happen?", {
+    docId: tidesId,
+    quoteMatch: "Spring tides happen",
+  });
   const mark = answer.getByTestId("citation-chip");
   const card = window.getByTestId("citation-card");
   await expect(mark).toHaveAttribute("aria-label", /Quote found/);
@@ -395,12 +367,10 @@ test("a contradicted Citation's words are outlined in red on the page, never was
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   const tidesId = await documentIdOf(window, "Tides");
   await setWindowSize(app, window, 1440, 800);
-  const answer = await ask(
-    window,
-    "When do spring tides happen?",
-    { docId: tidesId, quoteMatch: "Spring tides happen" },
-    "note",
-  );
+  const answer = await ask(window, "When do spring tides happen?", {
+    docId: tidesId,
+    quoteMatch: "Spring tides happen",
+  });
 
   // #96 will produce this for real; here the Citation is given the state.
   await setCitationCheck(answer, { check: "contradicted" });

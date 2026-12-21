@@ -235,7 +235,8 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   dataDir = await mkdtemp(join(tmpdir(), "incarnamind-data-"));
   folders.push(home, dataDir);
   await copyModelsIn(dataDir);
-  app = await launchPackaged(home, dataDir, { speech });
+  // Play the two-voice fixture once so Stop does not catch a clipped third play (#3708).
+  app = await launchPackaged(home, dataDir, { speech: `${speech}%noloop` });
   const window = await app.firstWindow();
   const output = join(home, "Output");
   await mkdir(output);
@@ -264,7 +265,7 @@ test("the packaged app transcribes a meeting from the microphone on this compute
     await expect(lines).toContainText(word, { timeout: 2 * 60_000 });
   }
   await expect(lines).not.toContainText(/Lindqvist|Harbor Logistics|星河科技/);
-  // The file plays again from its start, so a second line means it went on past the first.
+  // Two distinct turns in two-voices.wav produce at least two lines past the first stretch.
   await expect
     .poll(() => lines.getByTestId("transcript-line").count(), { timeout: 2 * 60_000 })
     .toBeGreaterThan(1);

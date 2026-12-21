@@ -805,7 +805,6 @@ async function runNoteEverydayRequest(options: {
   const host = await options.openHost({
     dataDir: runDataDir,
     appHome: runAppHome,
-    conversationFiles: options.conversationFiles,
   });
 
   try {

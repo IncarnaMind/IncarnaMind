@@ -19,14 +19,10 @@ import { replyingModel } from "../helpers/models";
 const EXAMPLES = resolve(__dirname, "../../resources/examples");
 
 describe("the built-in examples in a request whose Library comes as files (#4392)", () => {
-  // protects=with only the built-in examples in the Library, a files-path request from the User's own Note carries the line search and list_minds give on the old path, in the User's language; asked in the example Note, or once the User has a Document of their own, it doesn't, and with the switch off no request carries it (#3918, #4392); fails_when=the files path never says the examples are only in the example Note, says it when they are lent or when the User has Documents, or the switch-off request changes
-  it.each([
-    ["en", false],
-    ["en", true],
-    ["zh-CN", true],
-  ] as const)(
-    "says the examples are only in the example Note, only while true (%s, conversation files: %s)",
-    async (language, files) => {
+  // protects=with only the built-in examples in the Library, a files-path request from the User's own Note carries the line search and list_minds give on the old path, in the User's language; asked in the example Note, or once the User has a Document of their own, it doesn't (#3918, #4392); fails_when=the files path never says the examples are only in the example Note, or says it when they are lent or when the User has Documents
+  it.each(["en", "zh-CN"] as const)(
+    "says the examples are only in the example Note, only while true (%s)",
+    async (language) => {
       const prompts: string[] = [];
       const ownAi: OwnAiRunner = {
         installed: async () => true,
@@ -41,7 +37,7 @@ describe("the built-in examples in a request whose Library comes as files (#4392
       };
       const { core } = await startAgentsCore(
         replyingModel(),
-        { paths: { examples: EXAMPLES }, ...(await ownAiWithFiles(ownAi, files)) },
+        { paths: { examples: EXAMPLES }, ...(await ownAiWithFiles(ownAi, true)) },
         { modelSetUp: false },
       );
       await core.updateSettings({ user: { language } });
@@ -71,7 +67,7 @@ describe("the built-in examples in a request whose Library comes as files (#4392
       };
 
       const own = await core.createMind({ title: "Margins", folderId: null });
-      expect((await ask(own.id)).includes(line)).toBe(files);
+      expect(await ask(own.id)).toContain(line);
       expect(await ask(made.mindId ?? "")).not.toContain(line);
 
       const sources = await createSourceFolder();

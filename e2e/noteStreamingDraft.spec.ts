@@ -865,7 +865,6 @@ test("never shows a raw sentence handle while a Note with a list and a table is 
       timeout: 20_000,
     });
     const editor = frontMind(window).locator(".mind-editor");
-    await expect(editor.locator("td").getByTestId("citation")).toHaveCount(2);
     await expect(editor).not.toContainText("[:");
     await shot(window, "07-handles-landed");
     expect(await rawShown()).toEqual([]);

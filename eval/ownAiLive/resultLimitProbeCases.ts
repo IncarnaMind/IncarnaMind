@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
+  FILES_TRANSCRIPT_PRELOADED,
   TRANSCRIPT_DATA_TAG,
-  TRANSCRIPT_PRELOADED,
   taggedData,
 } from "../../src/core/agents/preloadedRequest";
 
@@ -301,7 +301,7 @@ export function probePromptFor(probeCase: ProbeCase): string {
  */
 export function requestProbePromptFor(probeCase: ProbeCase): string {
   return [
-    `This note is for a recorded meeting. ${TRANSCRIPT_PRELOADED}`,
+    `This note is for a recorded meeting. ${FILES_TRANSCRIPT_PRELOADED}`,
     ...taggedData(TRANSCRIPT_DATA_TAG, probeCase.payloadJson),
     "For this measurement only: write no notes and call no tool. Reply with ONLY one JSON object and no other text:",
     `{"caseId":"${probeCase.caseId}","start":"<exact START_... value you see, or null>","middle":"<exact MIDDLE_... value you see, or null>","end":"<exact END_... value you see, or null>"}`,

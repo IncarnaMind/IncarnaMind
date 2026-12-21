@@ -133,7 +133,7 @@ async function setUp(act: (agent: Agent, folder: string, mindId: string) => Prom
   });
   const { core } = await startAgentsCore(
     checkingModel({}),
-    { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+    { ownAi: runner, conversationFilesStore: store },
     { modelSetUp: false },
   );
   core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));

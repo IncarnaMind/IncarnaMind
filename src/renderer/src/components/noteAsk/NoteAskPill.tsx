@@ -33,7 +33,6 @@ import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
 import { setLineAside } from "./lineBackOnRedo";
-import { ReadLabel } from "./NoteReadLabel";
 import { failureProblemText, landedLineWords } from "./noteAskProblemText";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
 import { unaskingModeOf } from "./ownAskModes";
@@ -230,23 +229,9 @@ export function NoteAskPill({
             <span />
           </span>
         )}
-        {!ask.stopping &&
-        !ask.quiet &&
-        ask.doing?.kind === "call" &&
-        ask.doing.tool === "read_passages" &&
-        ask.doing.readBatch &&
-        ask.doing.count <= ask.doing.readBatch.total ? (
-          <ReadLabel
-            batch={ask.doing.readBatch}
-            kind="doing"
-            className="note-ask-pill-text"
-            testId="note-ask-pill-text"
-          />
-        ) : (
-          <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
-            {doingOf(ask, t)}
-          </span>
-        )}
+        <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
+          {doingOf(ask, t)}
+        </span>
         {seconds >= SECONDS_FROM && (
           <span data-testid="note-ask-seconds" className="note-ask-pill-time">
             {t("noteAsk.seconds", { count: seconds })}

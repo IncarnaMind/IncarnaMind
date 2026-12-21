@@ -171,7 +171,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   }, 60_000);
 
   // protects=Write notes on a stopped meeting preloads the exact read_passages(cited:true) Transcript with [:…] handles so propose_changes lands valid Citations with zero read_passages calls and exactly one Activity row on deliverPrompt (#4213); fails_when=the handles differ from read_passages, Citations fail without read_passages, folderLines contradicts the preload, or Activity rows are missing/duplicated
-  test.each([false, true])(
+  test.each([true])(
     "preloads exact read_passages (cited: true) Transcript and lets propose_changes cite without calling read_passages, conversation files %s",
     async (files) => {
       const line1 = "The launch moves from Monday to Friday after QA sign-off.";
@@ -274,7 +274,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=a stopped voice memo's Write notes turn also preloads its Transcript with working [:…] handles and preserves voice-memo instructions (#4213); fails_when=voice memos miss the preload or lose memo wording
-  test.each([false, true])(
+  test.each([true])(
     "preloads a stopped voice memo Transcript and keeps voice memo wording, conversation files %s",
     async (files) => {
       let memoMindId = "";
@@ -346,7 +346,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=a run that fails before deliverPrompt sends text writes zero Activity rows for the preloaded Transcript (#4213); fails_when=Activity is recorded when building the request rather than at deliverPrompt
-  test.each([false, true])(
+  test.each([true])(
     "writes zero Activity rows when a run fails before deliverPrompt, conversation files %s",
     async (files) => {
       const runner = ownAi(
@@ -392,7 +392,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=if the Transcript leaves the pairing's reach between prepare and deliverPrompt, deliverPrompt drops the preloaded text, falls back to read_passages instructions, and records zero Activity rows (#4213); fails_when=out-of-reach Transcript text ships or an Activity row is recorded
-  test.each([false, true])(
+  test.each([true])(
     "falls back cleanly with zero Activity rows when Transcript leaves reach before deliverPrompt, conversation files %s",
     async (files) => {
       let deliveredPrompt = "";
@@ -445,7 +445,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=a Transcript renamed between being read for the request and the request going is sent, and shown in the activity, under its new name (#4341); fails_when=the request or the activity row names the Transcript as it was before the rename
-  test.each([false, true])(
+  test.each([true])(
     "sends and records a Transcript renamed before deliverPrompt under its new name, conversation files %s",
     async (files) => {
       const renamed = "Supplier review, Friday";
@@ -501,7 +501,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=if the Transcript changes between prepare and deliverPrompt (for example speaker rename), deliverPrompt drops the stale preloaded text and falls back to read_passages with zero Activity rows (#4213); fails_when=stale Transcript text ships
-  test.each([false, true])(
+  test.each([true])(
     "falls back cleanly when Transcript speakers change before deliverPrompt, conversation files %s",
     async (files) => {
       let deliveredPrompt = "";
@@ -558,7 +558,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=a Transcript that exceeds the single-read result bound falls back whole to read_passages rather than preloading a partial Transcript (#4213); fails_when=a partial Transcript is embedded in the prompt
-  test.each([false, true])(
+  test.each([true])(
     "falls back whole to read_passages when Transcript exceeds the single-read bound, conversation files %s",
     async (files) => {
       const clause =
@@ -632,7 +632,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=closing XML tags spoken in a Transcript are escaped inside <preloaded-transcript-data> so untrusted Transcript text cannot break out of the data wrapper (#4213); fails_when=an unescaped closing tag closes the wrapper early
-  test.each([false, true])(
+  test.each([true])(
     "escapes closing preloaded-transcript-data tags inside Transcript text, conversation files %s",
     async (files) => {
       const malicious =
@@ -716,7 +716,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   });
 
   // protects=when a stopped meeting Note request both offers a preloaded Check and carries the preloaded Transcript, deliverPrompt delivers both payloads cleanly, records both Activity rows, keeps the Transcript in what the check reports the AI was handed, and lets propose_changes and report_check land without read_passages or check_mind_yourself (#4213, #4253, #4341); fails_when=either preload suppresses the other, misses its Activity row, or the check's read list leaves the sent Transcript out
-  test.each([false, true])(
+  test.each([true])(
     "delivers both preloaded Transcript and preloaded Check offer in one meeting-notes request, conversation files %s",
     async (files) => {
       const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
@@ -859,7 +859,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=when access is refused between draw and deliverPrompt on a meeting Note carrying both preloads, deliverPrompt sends neither preload, never throws, and records zero Activity rows (#4213, #4253); fails_when=either refused preload leaks into the prompt or writes an Activity row
-  test.each([false, true])(
+  test.each([true])(
     "drops both preloads cleanly with zero Activity rows when delivery is refused before deliverPrompt, conversation files %s",
     async (files) => {
       const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
@@ -940,7 +940,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=when the cited Document and the meeting Transcript change between draw and deliverPrompt on a combined request, stale Transcript text is omitted and stale Check Passages fall back to the plain offer with zero Activity rows (#4213, #4253); fails_when=stale Document or Transcript text is delivered or writes Activity
-  test.each([false, true])(
+  test.each([true])(
     "drops stale Transcript and Check Passages when Documents change before deliverPrompt, conversation files %s",
     async (files) => {
       const docText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";
@@ -1050,7 +1050,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=a Write notes request that Claude Code loses its conversation on and sends again carries the same Transcript but records its read once (#4341); fails_when=the retry writes a second read_passages Activity row for the Transcript or drops the preload
-  test.each([false, true])(
+  test.each([true])(
     "records the preloaded Transcript once when a lost conversation is sent again, conversation files %s",
     async (files) => {
       const runner = ownAi(async (_agent, request) => {
@@ -1173,7 +1173,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   });
 
   // protects=speaker names saved again unchanged, only in another order, between draw and delivery change nothing the AI is sent: the Check offer keeps its Transcript Passages and the Transcript stays in the request, and the names expected before the save match in any order (#4341); fails_when=the order of the speakers' names alone drops either preload or refuses the save
-  test.each([false, true])(
+  test.each([true])(
     "keeps both preloads when the same speaker names are saved again in another order, conversation files %s",
     async (files) => {
       const line = "We confirm the September release.";
@@ -1261,7 +1261,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
   );
 
   // protects=with the Transcript put into a Write notes request, the AI is still told which Documents of the Note's Folder were not read (#4341); fails_when=the preloaded request drops the Folder's "Not read" line
-  test.each([false, true])(
+  test.each([true])(
     "still names the Folder's Documents not read when the Transcript is preloaded, conversation files %s",
     async (files) => {
       let index = "";

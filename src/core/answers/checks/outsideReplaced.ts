@@ -8,8 +8,39 @@ import type {
   ClaimCheckAttributes,
   ClaimCheckResult,
 } from "../../api";
-import type { ChangeNotKept, JudgedSentence, JudgedVerdict, Worked } from "./judgedOutside";
+import type { RetainVersion } from "../../documents/retention";
+import type {
+  ChangeNotKept,
+  EvidenceUnkeptResult,
+  JudgedSentence,
+  JudgedVerdict,
+  Worked,
+} from "./judgedOutside";
 import { otherwiseQuotesOf } from "./outsideResult";
+
+export type OutsidePlannedAction<TLine> = {
+  each: JudgedSentence;
+  sentence: TLine;
+  id: string;
+} & (
+  | { kind: "unmark" }
+  | {
+      kind: "unkept";
+      mark: ClaimCheckAttributes;
+      workbookItem: { sentenceIndex: number } | undefined;
+      cite: EvidenceUnkeptResult["cite"];
+      reason: string;
+    }
+  | {
+      kind: "mark";
+      mark: ClaimCheckAttributes;
+      fullMark: ClaimCheckAttributes;
+      result: ClaimCheckResult;
+      workbookItem: { sentenceIndex: number } | undefined;
+      givenChangeVal: ReturnType<typeof changeOf>;
+      versions: RetainVersion[];
+    }
+);
 
 /** The verdicts a change is for: words of the sentence the quotes say otherwise of. */
 const CHANGED: ReadonlySet<JudgedVerdict> = new Set([
@@ -138,4 +169,34 @@ export function attachOutsideMarkExtras(
     ...(otherwise.length > 0 && { otherwise }),
     ...(replaced.length > 0 && { replaced }),
   };
+}
+
+export function finishOutsideMark(input: {
+  base: ClaimCheckAttributes;
+  confirmedItem: JudgedSentence;
+  result: ClaimCheckResult;
+  sentenceText: string;
+  chart: boolean;
+  confirmedOtherwise: readonly Citation[];
+  candidateReplaced: readonly Citation[] | undefined;
+  evidence: readonly Citation[];
+  worked: Worked | null | undefined;
+}) {
+  const givenChangeVal = changeOf(
+    input.confirmedItem,
+    input.result,
+    input.sentenceText,
+    input.chart,
+  );
+  const change = givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
+  const fullMark = attachOutsideMarkExtras(
+    input.base,
+    input.result,
+    change,
+    input.confirmedOtherwise,
+    input.candidateReplaced,
+    input.evidence,
+    input.worked,
+  );
+  return { fullMark, givenChangeVal };
 }
