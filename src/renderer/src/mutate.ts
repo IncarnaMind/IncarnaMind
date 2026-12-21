@@ -1,0 +1,254 @@
+/**
+ * Optimistic mutations with rollback and in-place problem lines (#231,
+ * docs/designs/interaction-system.md C.7, DESIGN.md Problems).
+ *
+ * `mutate` changes the store at once, sends the change to the core, and if the
+ * core refuses puts the store back and shows one plain problem line where the
+ * User acted. Active in-flight overlays keep unrelated core snapshots from
+ * flickering a pending change back before the core confirms it.
+ */
+import { create } from "zustand";
+import { errorLine } from "./errorDetails";
+import { describeError } from "./errors";
+import type { Words } from "./lineNames";
+import { useNotices } from "./notices";
+
+export type ActionPlace = "library" | "deleted" | "sidebar" | "home" | "viewer";
+
+export interface ActionProblem {
+  id: number;
+  place: ActionPlace;
+  message: Words;
+  action: {
+    label: Words;
+    run(): void | Promise<void>;
+    testId?: string;
+  };
+  title?: string;
+}
+
+export type NewActionProblem = Omit<ActionProblem, "id">;
+
+interface ActionProblemsState {
+  /** At most one active problem per place, newest last. */
+  problems: readonly ActionProblem[];
+  /** Mounted `ActionProblemLine` places, each once per mounted instance. */
+  places: readonly ActionPlace[];
+  showPlace(place: ActionPlace): () => void;
+  show(problem: NewActionProblem, fallbackError?: unknown): void;
+  clear(place: ActionPlace): void;
+  dismiss(id: number): void;
+  reset(): void;
+}
+
+let problemIds = 0;
+
+export const useActionProblems = create<ActionProblemsState>()((set, get) => ({
+  problems: [],
+  places: [],
+  showPlace(place) {
+    set((state) => ({ places: [...state.places, place] }));
+    return () =>
+      set((state) => {
+        const at = state.places.indexOf(place);
+        return at < 0 ? state : { places: state.places.filter((_, index) => index !== at) };
+      });
+  },
+  show(problem, fallbackError) {
+    const { places } = get();
+    const target: ActionPlace | null = places.includes(problem.place)
+      ? problem.place
+      : places.includes("sidebar")
+        ? "sidebar"
+        : null;
+    if (target === null) {
+      if (fallbackError !== undefined) useNotices.getState().showError(fallbackError);
+      return;
+    }
+    const next: ActionProblem = { ...problem, place: target, id: ++problemIds };
+    set((state) => ({
+      problems: [...state.problems.filter((each) => each.place !== target), next],
+    }));
+  },
+  clear(place) {
+    if (!get().problems.some((each) => each.place === place)) return;
+    set((state) => ({ problems: state.problems.filter((each) => each.place !== place) }));
+  },
+  dismiss(id) {
+    set((state) => ({ problems: state.problems.filter((each) => each.id !== id) }));
+  },
+  reset() {
+    set({ problems: [], places: [] });
+  },
+}));
+
+/** Where the User is acting right now, from focus; falls back to `fallback`. */
+export function activeActionPlace(fallback: ActionPlace = "library"): ActionPlace {
+  const surface =
+    typeof document !== "undefined"
+      ? document.activeElement?.closest<HTMLElement>("[data-surface]")?.getAttribute("data-surface")
+      : null;
+  if (
+    surface === "library" ||
+    surface === "deleted" ||
+    surface === "sidebar" ||
+    surface === "home" ||
+    surface === "viewer"
+  ) {
+    return surface;
+  }
+  return fallback;
+}
+
+const NON_RETRYABLE_CLASSES = new Set(["InvalidInputError", "NotFoundError"]);
+
+/** Builds one plain problem line with one action (Try again when retryable, else Dismiss). */
+export function mutationProblem(
+  place: ActionPlace,
+  error: unknown,
+  retry?: () => unknown,
+): NewActionProblem {
+  const described = describeError(error);
+  const canRetry =
+    retry !== undefined &&
+    !described.directInvalidInput &&
+    !described.stale &&
+    !described.programError &&
+    (described.className === null || !NON_RETRYABLE_CLASSES.has(described.className));
+  return {
+    place,
+    message: (t) => errorLine(t, described),
+    ...(described.message && !described.programError ? { title: described.message } : {}),
+    action: canRetry
+      ? {
+          label: (t) => t("undo.tryAgain"),
+          testId: "action-problem-action",
+          run: () => void retry(),
+        }
+      : {
+          label: (t) => t("error.dismiss"),
+          testId: "action-problem-action",
+          run: () => undefined,
+        },
+  };
+}
+
+/** Coordinates an in-flight `mutate` call with Undo so an already-undone refusal never re-reverts. */
+export interface MutationControl {
+  /** Set to true if the User undoes this change before `call()` settles. */
+  undone: boolean;
+  /** Called if `call()` refuses (e.g. to withdraw the Undoable step from the stack). */
+  onRefused?: () => void;
+  /** Resolves to `true` once `call()` succeeds, or `false` if it refuses. */
+  readonly settled: Promise<boolean>;
+  /** Stops the active in-flight overlay immediately (called when Undo reverts locally). */
+  stopOverlay(): void;
+  /** Internal: marks `call()` settled. */
+  _settle(ok: boolean): void;
+  /** Internal: binds overlay cleanup. */
+  _bindOverlay(stop: () => void): void;
+}
+
+export function createMutationControl(): MutationControl {
+  let resolveSettled: (ok: boolean) => void = () => undefined;
+  const settled = new Promise<boolean>((resolve) => {
+    resolveSettled = resolve;
+  });
+  let stopOverlayFn: () => void = () => undefined;
+  let settledFlag = false;
+  return {
+    undone: false,
+    settled,
+    stopOverlay() {
+      stopOverlayFn();
+    },
+    _settle(ok) {
+      if (settledFlag) return;
+      settledFlag = true;
+      resolveSettled(ok);
+    },
+    _bindOverlay(stop) {
+      stopOverlayFn = stop;
+    },
+  };
+}
+
+export interface MutateOptions<T> {
+  /** Changes the store immediately. */
+  apply(): void;
+  /** Puts the store back if the core refuses (skipped if `control.undone` is true). */
+  revert(): void;
+  /** Sends the change to the core. */
+  call(): Promise<T>;
+  /**
+   * Formats a refusal as one in-place problem line; return null to suppress (handled by caller).
+   * When omitted, uses `place` with `mutationProblem`, or falls back to `useNotices`.
+   */
+  problem?: (error: unknown) => NewActionProblem | null;
+  /** Where the action happened; clears any prior problem there on apply. */
+  place?: ActionPlace;
+  /** Re-applied over incoming core snapshots while `call()` is in flight to prevent flicker. */
+  overlay?: () => void;
+  /** Coordinates refusal with an optimistic Undo step. */
+  control?: MutationControl;
+}
+
+export type MutateResult<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+const activeOverlays = new Set<() => void>();
+
+/** Re-applies all active in-flight optimistic overlays over a freshly received core snapshot. */
+export function reapplyPendingOverlays(): void {
+  if (activeOverlays.size === 0) return;
+  for (const overlay of activeOverlays) overlay();
+}
+
+/** Holds an overlay active while `work` is in flight so core events cannot flicker back. */
+export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>): Promise<T> {
+  activeOverlays.add(overlay);
+  try {
+    return await work();
+  } finally {
+    activeOverlays.delete(overlay);
+  }
+}
+
+/**
+ * Applies a change to the store at once, sends it to the core, and on refusal rolls it back
+ * and reports one plain problem line where the action was taken.
+ */
+export async function mutate<T>(options: MutateOptions<T>): Promise<MutateResult<T>> {
+  const { apply, revert, call, problem, place, overlay, control } = options;
+  if (place) useActionProblems.getState().clear(place);
+  const stopOverlay = () => {
+    if (overlay) activeOverlays.delete(overlay);
+  };
+  if (overlay) activeOverlays.add(overlay);
+  control?._bindOverlay(stopOverlay);
+  apply();
+  try {
+    const value = await call();
+    stopOverlay();
+    control?._settle(true);
+    return { ok: true, value };
+  } catch (error) {
+    stopOverlay();
+    control?._settle(false);
+    if (control?.undone) {
+      control.onRefused?.();
+      return { ok: false, error };
+    }
+    revert();
+    reapplyPendingOverlays();
+    control?.onRefused?.();
+    if (problem) {
+      const shown = problem(error);
+      if (shown) useActionProblems.getState().show(shown, error);
+    } else if (place) {
+      useActionProblems.getState().show(mutationProblem(place, error), error);
+    } else {
+      useNotices.getState().showError(error);
+    }
+    return { ok: false, error };
+  }
+}

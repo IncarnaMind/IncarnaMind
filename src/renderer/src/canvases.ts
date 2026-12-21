@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import type { Canvas } from "../../core/api";
 import { core } from "./core";
+import { reapplyPendingOverlays } from "./mutate";
 
 export const useCanvases = create<{ canvases: readonly Canvas[] }>()(() => ({ canvases: [] }));
 
@@ -15,7 +16,10 @@ export async function loadCanvases(): Promise<void> {
   useCanvases.setState({ canvases: await core.listCanvases() });
 }
 
-core.on("canvases.changed", (canvases) => useCanvases.setState({ canvases }));
+core.on("canvases.changed", (canvases) => {
+  useCanvases.setState({ canvases });
+  reapplyPendingOverlays();
+});
 
 /** Where each Canvas shown in this window is drawn now, by its id: for what asks about it. */
 const drawnAt = new Map<string, string>();
