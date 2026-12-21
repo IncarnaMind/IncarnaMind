@@ -216,6 +216,39 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     expect(ids(await core.listFolders())).toEqual(folders);
   });
 
+  test("restoring a Document deleted in the same millisecond it was re-read does not duplicate its text or Passages", async () => {
+    const { core } = await start();
+    const folder = await createSourceFolder();
+    const first = "Spring tides follow the new moon and the full moon.";
+    const second = "Neap tides follow the quarter moons.";
+    const path = await writeSourceFile(folder, "Tides.txt", first);
+    const linked = await linkAndProcess(core, folder);
+    const tides = documentAt(linked, path);
+    const firstHash = tides.contentHash;
+
+    await writeSourceFile(folder, "Tides.txt", second);
+    await core.reconcileDocuments();
+    await vi.waitFor(async () => {
+      const current = await documentOf(core, tides.id);
+      expect(current?.status).toBe("ready");
+      expect(current?.contentHash).not.toBe(firstHash);
+    });
+
+    await writeSourceFile(folder, "Tides.txt", first);
+    await core.reconcileDocuments();
+    await vi.waitFor(async () => {
+      const current = await documentOf(core, tides.id);
+      expect(current?.status).toBe("ready");
+      expect(current?.contentHash).toBe(firstHash);
+    });
+
+    await core.deleteDocument(tides.id);
+    await core.restore([{ kind: "document", id: tides.id }]);
+
+    expect((await core.readDocumentText(tides.id)).pages).toHaveLength(1);
+    expect(await core.searchPassages("spring tides")).toHaveLength(1);
+  });
+
   test("a Folder comes back with the Documents its deletion took out, but not one filed since", async () => {
     const { core, clock } = await start();
     const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
