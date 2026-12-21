@@ -248,13 +248,33 @@ const OWN_ATTRS = new Set([
   "style",
 ]);
 
+function isOwnAttrMutation(row: HTMLElement, records: readonly MutationRecord[]): boolean {
+  return records.every(
+    (r) =>
+      r.type === "attributes" &&
+      r.target === row &&
+      r.attributeName !== null &&
+      OWN_ATTRS.has(r.attributeName),
+  );
+}
+
+const OBSERVED_ATTRS = [
+  "data-mode",
+  "data-scope-kind",
+  "data-scope-fixed",
+  "data-walled",
+  "data-agent-id",
+];
+
 /** Keeps `.note-ask-under`'s fit attributes synchronized with its width, language, theme, font, and child labels. */
 export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): void {
   useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return;
     let active = true;
+    let frame = 0;
     const apply = () => {
+      frame = 0;
       if (!active) return;
       const res = computeNoteAskUnderFit(row);
       syncDataAttr(row, "rows", res.rows === 2 ? "2" : null);
@@ -267,42 +287,28 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       syncCssPx(row, "--note-ask-scope-min", res.scopeMinPx);
       syncCssPx(row, "--note-ask-model-min", res.modelMinPx);
     };
+    const schedule = () => {
+      if (!active || frame) return;
+      frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(apply) : 0;
+      if (!frame) apply();
+    };
     apply();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(apply) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
     ro?.observe(row);
     const mo =
       typeof MutationObserver === "function"
-        ? new MutationObserver((records) => {
-            if (
-              records.every(
-                (r) =>
-                  r.type === "attributes" &&
-                  r.target === row &&
-                  r.attributeName !== null &&
-                  OWN_ATTRS.has(r.attributeName),
-              )
-            ) {
-              return;
-            }
-            apply();
-          })
+        ? new MutationObserver((records) => !isOwnAttrMutation(row, records) && schedule())
         : null;
     mo?.observe(row, {
       childList: true,
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: [
-        "data-mode",
-        "data-scope-kind",
-        "data-scope-fixed",
-        "data-walled",
-        "data-agent-id",
-      ],
+      attributeFilter: OBSERVED_ATTRS,
     });
     const docEl = row.ownerDocument?.documentElement ?? null;
     const rootMo =
-      docEl && typeof MutationObserver === "function" ? new MutationObserver(apply) : null;
+      docEl && typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
     rootMo?.observe(docEl, {
       attributes: true,
       attributeFilter: ["data-theme", "lang", "style", "class"],
@@ -310,12 +316,13 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
     const fonts = row.ownerDocument?.fonts;
     const onFonts = () => {
       bumpNoteAskUnderMeasureGeneration();
-      apply();
+      schedule();
     };
     fonts?.ready?.then(onFonts).catch(() => undefined);
     fonts?.addEventListener?.("loadingdone", onFonts);
     return () => {
       active = false;
+      if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
       ro?.disconnect();
       mo?.disconnect();
       rootMo?.disconnect();

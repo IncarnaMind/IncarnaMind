@@ -77,6 +77,7 @@ import {
 } from "./noteAskStop";
 import { NoteAskOtherNotes, NoteAskQueuedStub } from "./OtherNoteRunningLine";
 import { focusInPlace, QuestionCard } from "./OwnAsk";
+import { useFoldedHeight } from "./useFoldedHeight";
 import { useHeldUpwardHeight } from "./useHeldUpwardHeight";
 import { useNoteSelectionQuote } from "./useNoteSelectionQuote";
 import { useTypedLayout } from "./useTypedLayout";
@@ -117,8 +118,7 @@ export function NoteAsk({ mindId, editor, doc }: { mindId: string; editor: Edito
 
 function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; doc?: Y.Doc }) {
   const t = useT();
-  const minds = useAppStore((state) => state.minds);
-  const currentMind = minds.find((each) => each.id === mindId);
+  const currentMind = useAppStore((state) => state.minds.find((each) => each.id === mindId));
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
   const noteScope = useNoteScopeControl(doc, currentMind?.folderId, mindId);
 
@@ -272,9 +272,10 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // With no conversation yet there is nothing to open: no handle, and the box is its input row.
   const kept = historyCount > 0 || conversationId !== null;
 
-  const workingMind = footAsk?.mindId
-    ? minds.find((each) => each.id === footAsk.mindId)
-    : undefined;
+  const workingMindId = footAsk?.mindId;
+  const workingMind = useAppStore((state) =>
+    workingMindId ? state.minds.find((each) => each.id === workingMindId) : undefined,
+  );
   const workingNoteTitle =
     (workingMind && mindName(workingMind)) ||
     turns?.find((each) => each.mindId === footAsk?.mindId)?.mindTitle ||
@@ -432,10 +433,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   // Upward, the box keeps the folded box's height in the Note's foot and grows over the Note, so
   // nothing in the Note moves; a press on the Note outside it folds it.
   const foot = useRef<HTMLDivElement>(null);
-  const folded = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    if (!floating && foot.current) folded.current = foot.current.offsetHeight;
-  });
+  const folded = useFoldedHeight(foot, floating);
   const toggle = () => setColumnOpen(!open);
 
   // Grown over the Note's foot, it gives the Note's end as much more room, so the Note's last line

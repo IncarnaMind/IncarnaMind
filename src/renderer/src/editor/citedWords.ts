@@ -207,6 +207,7 @@ const drawnBy = new Map<string, EditorView>();
 // The underlines are drawn over the page, not into the Note: an edit to the Note arriving between a
 // press and the browser's report of the caret it placed would put the old caret back.
 function underline(view: EditorView, name: string, words: Range | null) {
+  if (!words && drawnBy.get(name) !== view) return;
   const highlights = globalThis.CSS?.highlights;
   if (!highlights) return;
   if (words && !view.isDestroyed) {

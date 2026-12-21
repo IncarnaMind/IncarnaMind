@@ -96,6 +96,7 @@ import { TitleLine } from "./titleLine";
 import { SmartTypography } from "./typography";
 import { UncheckedFigures } from "./uncheckedFigures";
 import { wordAtomView, wordBlockView } from "./WordAtomView";
+import { markMindEditorCreated } from "./warmMindEditor";
 import { WordMarkerKeys } from "./wordMarkerKeys";
 import { WordPaste } from "./wordPaste";
 import { WritingPlace } from "./writingPlace";
@@ -232,6 +233,7 @@ export function createMindEditor({
   history,
   host,
 }: CreateMindEditorOptions): Editor {
+  markMindEditorCreated();
   const element = typeof document !== "undefined" ? document.createElement("div") : undefined;
   const editor = new Editor({
     element,
