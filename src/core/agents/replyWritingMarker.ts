@@ -1,9 +1,10 @@
 /**
  * Streaming line-marker parser for Note reply writing (`<<note ¶0+>>`, `<<note ¶end+>>`, and
- * optional `<</note>>`), with CommonMark code-fence tracking including list-item fences (#4392).
+ * optional `<</note>>`). A marker line is sample text when the app's own Markdown view
+ * (`markdownBlockRanges`) would draw it inside a code block, and a real marker otherwise (#4392, #4840).
  */
 
-import { createReplyFenceTracker } from "./replyWritingFence";
+import { markdownBlockRanges } from "../answers/markdown";
 
 export type NoteWritePlace = "¶0+" | "¶end+";
 
@@ -28,21 +29,6 @@ export function matchOpenMarker(line: string): NoteWritePlace | null {
 
 export function matchCloseMarker(line: string): boolean {
   return line.replace(/\r$/, "").trim() === CLOSE_NOTE;
-}
-
-function leadingIndentOf(line: string): number {
-  let col = 0;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (ch === " ") {
-      col += 1;
-    } else if (ch === "\t") {
-      col += 4 - (col % 4);
-    } else {
-      break;
-    }
-  }
-  return col;
 }
 
 function couldBeMarkerTarget(line: string, targets: readonly string[]): boolean {
@@ -73,20 +59,27 @@ export interface ReplyMarkerParser {
 
 export function createReplyMarkerParser(): ReplyMarkerParser {
   let mode: "prose" | "writing" = "prose";
-  const fence = createReplyFenceTracker();
+  let stretch = "";
   let atLineStart = true;
   let lineBuf = "";
 
   const resetLine = () => {
     atLineStart = true;
     lineBuf = "";
-    fence.resetLine();
   };
 
   const resetBlock = () => {
     atLineStart = true;
     lineBuf = "";
-    fence.resetAll();
+    stretch = "";
+  };
+
+  const markerInCode = (line: string): boolean => {
+    const offset = line.indexOf("<");
+    if (offset < 0) return false;
+    const pos = stretch.length + offset;
+    const { fenced } = markdownBlockRanges(`${stretch}${line}`);
+    return fenced.some((range) => range.start <= pos && pos < range.end);
   };
 
   const pushContent = (events: MarkerEvent[], text: string) => {
@@ -104,24 +97,33 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
     if (lineBuf === "") return [];
     const pending = lineBuf;
     lineBuf = "";
-    atLineStart = true;
     if (mode === "prose") {
       const place = matchOpenMarker(pending);
-      if (place !== null) {
+      if (place !== null && !markerInCode(pending)) {
         mode = "writing";
         resetBlock();
         return [{ kind: "open", place, rawLine: pending }];
       }
-      resetLine();
-      return discardIncompleteMarker ? [] : [{ kind: "prose", text: pending }];
+      if (discardIncompleteMarker) {
+        resetLine();
+        return [];
+      }
+      stretch += pending;
+      atLineStart = false;
+      return [{ kind: "prose", text: pending }];
     }
-    if (matchCloseMarker(pending)) {
+    if (matchCloseMarker(pending) && !markerInCode(pending)) {
       mode = "prose";
       resetBlock();
       return [{ kind: "close", rawLine: pending }];
     }
-    resetLine();
-    return discardIncompleteMarker ? [] : [{ kind: "write", text: pending }];
+    if (discardIncompleteMarker) {
+      resetLine();
+      return [];
+    }
+    stretch += pending;
+    atLineStart = false;
+    return [{ kind: "write", text: pending }];
   };
 
   return {
@@ -143,24 +145,9 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
         pos = end;
 
         if (!atLineStart) {
-          fence.feed(hasNl ? chunk.slice(0, -1) : chunk);
+          stretch += chunk;
           pushContent(events, chunk);
-          if (hasNl) {
-            fence.finishLine();
-            resetLine();
-          }
-          continue;
-        }
-
-        if (fence.inFence && fence.containerIndent === 0) {
-          fence.feed(hasNl ? chunk.slice(0, -1) : chunk);
-          pushContent(events, chunk);
-          if (hasNl) {
-            fence.finishLine();
-            resetLine();
-          } else {
-            atLineStart = false;
-          }
+          if (hasNl) resetLine();
           continue;
         }
 
@@ -168,39 +155,31 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
           const rawLine = `${lineBuf}${chunk}`;
           const lineContent = rawLine.slice(0, -1);
           lineBuf = "";
-          const markerAllowed =
-            !fence.inFence || leadingIndentOf(lineContent) < fence.containerIndent;
-          if (markerAllowed) {
-            if (mode === "prose") {
-              const place = matchOpenMarker(lineContent);
-              if (place !== null) {
-                mode = "writing";
-                resetBlock();
-                events.push({ kind: "open", place, rawLine });
-                continue;
-              }
-            } else if (matchCloseMarker(lineContent)) {
-              mode = "prose";
+          if (mode === "prose") {
+            const place = matchOpenMarker(lineContent);
+            if (place !== null && !markerInCode(lineContent)) {
+              mode = "writing";
               resetBlock();
-              events.push({ kind: "close", rawLine });
+              events.push({ kind: "open", place, rawLine });
               continue;
             }
+          } else if (matchCloseMarker(lineContent) && !markerInCode(lineContent)) {
+            mode = "prose";
+            resetBlock();
+            events.push({ kind: "close", rawLine });
+            continue;
           }
-          fence.feed(lineContent);
+          stretch += rawLine;
           pushContent(events, rawLine);
-          fence.finishLine();
           resetLine();
         } else {
           lineBuf += chunk;
           const targets = mode === "prose" ? OPEN_MARKERS : CLOSE_MARKERS;
-          const mayBeMarker =
-            (!fence.inFence || leadingIndentOf(lineBuf) < fence.containerIndent) &&
-            couldBeMarkerTarget(lineBuf, targets);
-          if (!mayBeMarker) {
+          if (!couldBeMarkerTarget(lineBuf, targets)) {
             const flush = lineBuf;
             lineBuf = "";
             atLineStart = false;
-            fence.feed(flush);
+            stretch += flush;
             pushContent(events, flush);
           }
         }

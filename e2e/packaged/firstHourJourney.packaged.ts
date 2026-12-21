@@ -16,6 +16,7 @@ import {
   newMind,
   noteCheck,
   openMeetingSheet,
+  openPageMenu,
   paletteFound,
   pointAndClick,
   recordMeeting,
@@ -695,7 +696,7 @@ async function runFullJourney(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="unsupported"]'),
       ).toHaveCount(1);
       // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes,
-      // then turn Citation numbers on briefly to verify the first Citation is actually visible (#4818).
+      // then turn Citation numbers on through the Style menu to verify the first Citation is visible (#4818, #4840).
       const addAllCard = await checkCard(window, focusedGroup);
       const addAll = addAllCard.getByTestId("found-passages-add");
       await expect(addAll).toBeVisible({ timeout: 30_000 });
@@ -703,11 +704,18 @@ async function runFullJourney(
       press();
       await expect(addAll).toHaveCount(0, { timeout: 30_000 });
       await window.keyboard.press("Escape");
-      await window.evaluate(() =>
-        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-          user: { citationNumbers: true },
-        }),
+      const pageMenu = await openPageMenu(window);
+      await pointAndClick(window, pageMenu.getByTestId("page-style"));
+      const citationNumbersChoice = window.locator(
+        '[data-testid="mind-style-citation-numbers"]:visible',
       );
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "false");
+      await pointAndClick(window, citationNumbersChoice);
+      press(3);
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "true");
+      await window.keyboard.press("Escape");
+      if (await pageMenu.isVisible()) await window.keyboard.press("Escape");
+      await expect(pageMenu).toBeHidden();
       const firstCitation = frontMind(window).getByTestId("citation").first();
       await expect(firstCitation).toBeVisible({ timeout: 30_000 });
       await expect(firstCitation.getByTestId("citation-chip")).toHaveText(/\d/);
@@ -720,11 +728,16 @@ async function runFullJourney(
         height,
         captureBothWidths,
       );
-      await window.evaluate(() =>
-        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-          user: { citationNumbers: false },
-        }),
-      );
+      // Turn Citation numbers back off through the Style menu so later steps and stills stay unchanged.
+      const restoreMenu = await openPageMenu(window);
+      await pointAndClick(window, restoreMenu.getByTestId("page-style"));
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "true");
+      await pointAndClick(window, citationNumbersChoice);
+      press(3);
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "false");
+      await window.keyboard.press("Escape");
+      if (await restoreMenu.isVisible()) await window.keyboard.press("Escape");
+      await expect(restoreMenu).toBeHidden();
     },
   );
 

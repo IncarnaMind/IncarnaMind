@@ -9,6 +9,7 @@ import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../src/core/api";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const page = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -120,6 +121,17 @@ const {
     className: string;
   }) => unknown;
 } = await import(noteColumnPath);
+
+const stepRowsPath = "../../src/renderer/src/components/noteAsk/StepRows.tsx";
+const {
+  stepText,
+}: {
+  stepText: (
+    step: NoteStep,
+    t: (key: MessageKey, params?: MessageParams) => string,
+    going: boolean,
+  ) => string;
+} = await import(stepRowsPath);
 
 const MIND_ID = "mind-harbour";
 const PAIRING_ID = "pairing-claude";
@@ -2804,9 +2816,9 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     ]);
   });
 
-  // protects=persisted pre-#4811 read_passages steps render their readBatch folder/multi-Document label via ReadLabel (#4818); fails_when=old read_passages steps fall back to plain summary without ReadLabel parts
+  // protects=persisted pre-#4811 read_passages steps render their readBatch folder/multi-Document label via ReadLabel, both as a single row and inside an expanded ReadGroupRow (#4818, #4840); fails_when=old read_passages steps fall back to raw summary or omit ReadLabel parts on collapsed or expanded batch rows
   test("renders persisted pre-#4811 read_passages readBatch detail via ReadLabel", async () => {
-    const turn = makeTurn("turn-old-read-batch", {
+    const singleTurn = makeTurn("turn-old-read-batch", {
       outcome: "landed",
       reply: "Summarised.",
       steps: [
@@ -2826,7 +2838,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
         },
       ],
     });
-    await renderTurns([turn]);
+    await renderTurns([singleTurn]);
     await act(async () => {
       (
         container.querySelector(
@@ -2835,9 +2847,70 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       )?.click();
     });
     const list = container.querySelector('[data-testid="note-column-steps-list"]');
-    expect(list?.querySelector(".note-read-parts")).not.toBeNull();
-    expect(list?.textContent).toContain("Harbour");
-    expect(list?.textContent).toContain("3");
+    const singleLabel = list?.querySelector(".note-read-parts");
+    expect(singleLabel?.textContent).toBe("Read “Harbour” · 3 Documents");
     expect(list?.textContent).not.toContain("raw summary");
+
+    // Multiple pre-#4811 batch reads collapse into a ReadGroupRow whose expanded items use ReadLabel.
+    const groupedTurn = makeTurn("turn-old-read-group", {
+      outcome: "landed",
+      reply: "Compared.",
+      steps: [
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw folder summary",
+          documentIds: ["d1", "d2", "d3"],
+          readBatch: {
+            names: ["Harbour.md", "Ferry.md"],
+            total: 3,
+            folderId: "f-harbour",
+            folder: "Harbour",
+          },
+        },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw pair summary",
+          documentIds: ["d4", "d5"],
+          readBatch: {
+            names: ["Budget.xlsx", "Schedule.pdf"],
+            total: 2,
+          },
+        },
+      ],
+    });
+    await renderTurns([groupedTurn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const readsToggle = container.querySelector(
+      '[data-testid="note-column-reads-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(readsToggle?.textContent).toBe("Read 5 Documents");
+    await act(async () => {
+      readsToggle?.click();
+    });
+    const items = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')];
+    expect(items).toHaveLength(2);
+    expect(items[0]?.querySelector(".note-read-parts")?.textContent).toBe("Harbour · 3 Documents");
+    expect(items[1]?.querySelector(".note-read-parts")?.textContent).toBe(
+      "Budget.xlsx, Schedule.pdf",
+    );
+    expect(items.map((el) => el.textContent).join(" ")).not.toContain("raw");
+
+    // Plain-text label from stepText (StepRows.tsx) uses noteReadText for persisted readBatch steps.
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const batchStep = singleTurn.steps?.[0];
+    expect(batchStep).toBeDefined();
+    if (batchStep) {
+      expect(stepText(batchStep, t, false)).toBe("Read “Harbour” · 3 Documents");
+      expect(stepText(batchStep, t, true)).toBe("Reading “Harbour” · 3 Documents");
+    }
   });
 });

@@ -19,9 +19,11 @@ import {
   createReplyMarkerParser,
   type MarkerEvent,
 } from "../../src/core/agents/replyWritingMarker";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { ALL_SHARED_ID, type NoteCitation, type NoteStep } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import type { NodeJSON } from "../../src/shared/blockJson";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
@@ -275,6 +277,130 @@ describe("#4818 stored reply Citations reach guards", () => {
     });
     expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
   });
+
+  // protects=a kept Citation in agent_citations honours usable(inScope, kept.documentId) in citationsNow when its Document moves out of reach or behind a wall (#4840); fails_when=citationsNow skips the reach check on kept Citations
+  it("hides a kept agent_citations Citation when the cited Document moves out of reach or behind a wall", async () => {
+    const conversationsDir = await createTempDataFolder();
+    const folderFor = async (key: string) => {
+      const dir = join(conversationsDir, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      folder: folderFor,
+      purge: async () => true,
+      run: async () => ({ kind: "finished", reply: "Unused." }),
+    };
+    const store = createConversationFilesStore({
+      folderOf: folderFor,
+      conversationsRoot: () => conversationsDir,
+    });
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: adapter, conversationFilesStore: store },
+      { modelSetUp: false },
+    );
+    onTestFinished(async () => {
+      await core.close();
+    });
+
+    const shared = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const notes = await core.createLibraryGroup({ name: "Notes", description: "" });
+    const outside = await core.createLibraryGroup({ name: "Private", description: "" });
+    const walled = await core.createLibraryGroup({
+      name: "Walled",
+      description: "",
+      keepInside: true,
+    });
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [shared.id, notes.id],
+      propose: true,
+    });
+
+    const sources = await createSourceFolder();
+    const quote = "The 07:40 ferry crossing departs from Pier 2.";
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Harbour.md", `${quote}\n`),
+    ]);
+    if (!doc?.contentHash) throw new Error("Expected Harbour.md to process.");
+    await core.assignDocumentGroup(doc.id, shared.id);
+
+    const mind = await core.createMind({ title: "Kept Reach Note", folderId: notes.id });
+    const [passage] = await core.findPassages({ text: quote, scope: null, mindId: mind.id });
+    if (!passage) throw new Error("Expected a passage for Harbour.md.");
+
+    const token = "kept0001";
+    const convId = "conv-kept-reach";
+    const turnId = "turn-kept-reach";
+    const now = "2026-12-19T00:00:00.000Z";
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `INSERT INTO agent_citations (id, token, pairing_id, passage_id, document_id, document_name, content_hash, page_from, page_to, location, quote, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`,
+        [
+          "ac-kept-1",
+          token,
+          pairing.id,
+          passage.passageId,
+          doc.id,
+          "Harbour.md",
+          doc.contentHash,
+          quote,
+          now,
+          now,
+        ],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [convId, mind.id, pairing.id, "sess-kept-reach", "Kept reach chat", now, now],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns (id, conversation_id, mind_id, mind_title, request, reply, reply_citations, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '[]', 'landed', ?, ?)`,
+        [
+          turnId,
+          convId,
+          mind.id,
+          "Kept Reach Note",
+          "Where does the 07:40 ferry leave from?",
+          `It departs from Pier 2. [cite:${token}]`,
+          now,
+          now,
+        ],
+      );
+    } finally {
+      db.close();
+    }
+
+    // Initially in reach: kept Citation resolves live.
+    const initial = await core.noteConversation(convId);
+    expect(initial[0]?.citations).toHaveLength(1);
+    expect(initial[0]?.citations[0]).toMatchObject({
+      token,
+      citation: { documentId: doc.id, check: "found" },
+    });
+
+    // Move Document out of reach: kept Citation is gone.
+    await core.assignDocumentGroup(doc.id, outside.id);
+    expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
+
+    // Move back into reach under all-shared reach: kept Citation returns.
+    await core.assignDocumentGroup(doc.id, shared.id);
+    await core.updateAgent(pairing.id, { folderIds: [ALL_SHARED_ID] });
+    expect((await core.noteConversation(convId))[0]?.citations).toHaveLength(1);
+
+    // Move behind a wall: kept Citation is gone.
+    await core.assignDocumentGroup(doc.id, walled.id);
+    expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
+  });
 });
 
 function parseChunks(chunks: readonly string[]): MarkerEvent[] {
@@ -305,25 +431,234 @@ function summaryOf(events: readonly MarkerEvent[]) {
   };
 }
 
-describe("#4818 CommonMark code fences in lists and marker streaming invariants", () => {
-  // protects=an unclosed code fence opened inside a bullet or ordered list item ends when a later line leaves the list, so <<note ¶end+>> at column 0 still opens Note writing (#4818); fails_when=an unclosed list-item fence swallows subsequent Note markers as prose
-  it("ends an unclosed list-item code fence when a later line leaves the list", () => {
-    const bullet = ["- ```", "  code", "<<note ¶end+>>", "Added from bullet."].join("\n");
-    const bulletResult = summaryOf(parseChunks([bullet]));
-    expect(bulletResult.opens).toEqual(["¶end+"]);
-    expect(bulletResult.write).toBe("Added from bullet.");
-    expect(bulletResult.prose).toBe("- ```\n  code\n");
+function markerPlacementInBlocks(
+  blocks: readonly NodeJSON[],
+  marker: string,
+): { inCodeBlock: boolean; outsideCodeBlock: boolean } {
+  let inCodeBlock = false;
+  let outsideCodeBlock = false;
+  const walk = (nodes: readonly NodeJSON[], insideCode: boolean) => {
+    for (const node of nodes) {
+      const code = insideCode || node.type === "codeBlock";
+      if (node.type === "text" && typeof node.text === "string" && node.text.includes(marker)) {
+        if (code) inCodeBlock = true;
+        else outsideCodeBlock = true;
+      }
+      if (node.content) walk(node.content, code);
+    }
+  };
+  walk(blocks, false);
+  return { inCodeBlock, outsideCodeBlock };
+}
 
-    const ordered = ["1. ```md", "   code", "<<note ¶end+>>", "Added from ordered."].join("\n");
-    const orderedResult = summaryOf(parseChunks([ordered]));
-    expect(orderedResult.opens).toEqual(["¶end+"]);
-    expect(orderedResult.write).toBe("Added from ordered.");
-    expect(orderedResult.prose).toBe("1. ```md\n   code\n");
-  });
+const GENERATED_LINE_KINDS = [
+  "Plain prose.",
+  "",
+  "```",
+  "  ```",
+  "   ```",
+  "    ```",
+  "     ```",
+  "~~~",
+  "````",
+  "- item",
+  "-",
+  "- ",
+  "*",
+  "1. item",
+  "2. item",
+  "- ```",
+  "1. ```",
+  "2. ```",
+  "- - ```",
+  "* * *",
+  "---",
+  "===",
+  "# Heading",
+  "> quoted",
+  "> ```",
+  ">\tquoted",
+  ">\t```",
+  "> > ```",
+  "  > quoted",
+  "<details>",
+  "</details>",
+  "<pre>",
+  "</pre>",
+  "<!-- comment -->",
+  "<!-- open",
+  "-->",
+  "<span>",
+  "<?php",
+  "<!DOCTYPE html>",
+] as const;
 
-  // protects=an unindented ``` after "- ```" closes the list item and opens a new top-level CommonMark fence so a following marker stays prose until that top-level fence closes (#4818); fails_when=the unindented ``` merely closes the list fence and lets the following marker open Note writing
-  it("treats an unindented ``` after a list-item fence as closing the list and opening a new top-level fence", () => {
-    const input = [
+function buildGeneratedPrefixes(): string[] {
+  let seed = 48402026;
+  const nextInt = (max: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % max;
+  };
+  const prefixes: string[] = [];
+  for (const a of GENERATED_LINE_KINDS) prefixes.push(a);
+  for (const a of GENERATED_LINE_KINDS) {
+    for (const b of GENERATED_LINE_KINDS) prefixes.push(`${a}\n${b}`);
+  }
+  for (let i = 0; i < 1500; i += 1) {
+    const lineCount = 3 + nextInt(2);
+    const lines: string[] = [];
+    for (let j = 0; j < lineCount; j += 1) {
+      lines.push(GENERATED_LINE_KINDS[nextInt(GENERATED_LINE_KINDS.length)] as string);
+    }
+    prefixes.push(lines.join("\n"));
+  }
+  return prefixes;
+}
+
+interface MarkerShapeCase {
+  readonly name: string;
+  readonly input: string;
+  readonly opens: readonly ("¶0+" | "¶end+")[];
+  readonly closes?: number;
+  readonly write?: string;
+  readonly prose?: string;
+}
+
+const MARKER_SHAPE_CASES: readonly MarkerShapeCase[] = [
+  // Round 1 & round 2 review shapes, follow-ups, and lone dash (#4840).
+  {
+    name: "round 1: lazy quote continuation then 2. fence",
+    input: [
+      "> Quoted line.",
+      "Next line.",
+      "2. ```",
+      "   <<note ¶end+>>",
+      "   Sample text",
+      "   <</note>>",
+      "   ```",
+    ].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 1: <details> after list item then 4-space fence",
+    input: ["- item", "<details>", "    ```", "  <<note ¶0+>>", "Real text."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 1: one-line comment then 2. fence",
+    input: ["<!-- c -->", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence inside <details>",
+    input: ["<details>", "```", "<<note ¶0+>>", "```", "</details>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence inside <pre>",
+    input: ["<pre>", "```", "<<note ¶0+>>", "```", "</pre>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence after an open HTML comment",
+    input: ["<!-- open", "```", "<<note ¶0+>>", "```", "-->"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: tab after quote before 2. fence",
+    input: [">\tquoted", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: tab after quote with list item fence",
+    input: [">\t- item", "  ```", "  <<note ¶0+>>", "  ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: five quote levels around fence",
+    input: ["> > > > > ```", "<<note ¶0+>>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: five quote levels before 2. fence",
+    input: ["> > > > > quoted", "Next.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: quote whose > moves before col-0 marker",
+    input: ["> ```", "  > line", "<<note ¶0+>>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: quote whose > moves before 2. fence",
+    input: ["> q1", "  > q2", "Next.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "Steps: then 2. fence",
+    input: ["Steps:", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4840: lone dash after paragraph before code block",
+    input: ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+    opens: [],
+    write: "",
+  },
+  {
+    name: "#4840: lone dash-space after paragraph before code block",
+    input: ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+    opens: [],
+    write: "",
+  },
+  // Real markers that must open writing.
+  {
+    name: "real marker after a closed fence",
+    input: ["```", "sample", "```", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after a list",
+    input: ["- one", "- two", "", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after </details>",
+    input: [
+      "<details>",
+      "<summary>S</summary>",
+      "```",
+      "sample",
+      "```",
+      "</details>",
+      "<<note ¶0+>>",
+      "Real.",
+    ].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after an unclosed HTML comment",
+    input: ["<!-- open", "comment", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  // Shapes already in conversationFollowups4818.test.ts on main.
+  {
+    name: "#4818: bullet unclosed fence then col-0 marker (app view keeps inside codeBlock)",
+    input: ["- ```", "  code", "<<note ¶end+>>", "Added from bullet."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4818: ordered unclosed fence then col-0 marker (app view keeps inside codeBlock)",
+    input: ["1. ```md", "   code", "<<note ¶end+>>", "Added from ordered."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4818: unindented ``` after - ``` closes list and opens top-level fence",
+    input: [
       "- ```",
       "```",
       "<<note ¶0+>>",
@@ -331,75 +666,190 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
       "```",
       "<<note ¶end+>>",
       "After top-level fence.",
-    ].join("\n");
-    const result = summaryOf(parseChunks([input]));
-    expect(result.opens).toEqual(["¶end+"]);
-    expect(result.write).toBe("After top-level fence.");
-    expect(result.prose).toContain("<<note ¶0+>>");
-    expect(result.prose).toContain("Still inside the new top-level fence.");
-  });
+    ].join("\n"),
+    opens: ["¶end+"],
+    write: "After top-level fence.",
+  },
+  {
+    name: "#4818/#4840: thematic break * * * before 5-space ``` and 2-space marker",
+    input: ["* * *", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break * * * before 5-space ``` and 4-space marker",
+    input: ["* * *", "     ```", "    <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break * ** before 5-space ```",
+    input: ["* **", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break - - - before 5-space ```",
+    input: ["- - -", "     ```", "    <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break ___ before 5-space ```",
+    input: ["___", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: indented thematic break before 5-space ```",
+    input: ["  *  *  *", "     ```", "      <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  // EOF flush cases in prose and while writing.
+  {
+    name: "#4818: EOF marker directly after - ``` (app view keeps inside codeBlock)",
+    input: "- ```\n<<note ¶end+>>",
+    opens: [],
+    prose: "- ```\n<<note ¶end+>>",
+  },
+  {
+    name: "#4818: EOF marker after - ``` and blank line opens writing",
+    input: "- ```\n\n<<note ¶end+>>",
+    opens: ["¶end+"],
+    prose: "- ```\n\n",
+  },
+  {
+    name: "flushPending keeps EOF open marker inside unclosed fence as prose",
+    input: "```\n<<note ¶0+>>",
+    opens: [],
+    prose: "```\n<<note ¶0+>>",
+  },
+  {
+    name: "#4818: EOF partial open marker keeps held text",
+    input: "- ```\n <<no",
+    opens: [],
+    prose: "- ```\n <<no",
+  },
+  {
+    name: "#4840: EOF partial close marker while writing keeps held text",
+    input: "<<note ¶0+>>\nBody line.\n<</no",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "Body line.\n<</no",
+  },
+  {
+    name: "#4840: EOF partial close marker after list fence while writing keeps held text",
+    input: "<<note ¶0+>>\n- ```\n  code\n<</no",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "- ```\n  code\n<</no",
+  },
+  {
+    name: "flushPending keeps EOF close marker inside unclosed fence as written text",
+    input: "<<note ¶0+>>\n```\n<</note>>",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "```\n<</note>>",
+  },
+  {
+    name: "flushPending closes writing on EOF close marker after closed fence",
+    input: "<<note ¶0+>>\n```\ncode\n```\n<</note>>",
+    opens: ["¶0+"],
+    closes: 1,
+    write: "```\ncode\n```\n",
+  },
+];
 
-  // protects=CommonMark thematic breaks (* * *, - - -, ___) do not push a list indent so a following 5-space ``` does not open a fence (#4818); fails_when=* * * is mistaken for a bullet list marker and causes a 5-space ``` to swallow a following Note marker
-  it("does not treat thematic breaks (* * *, - - -) as list markers before a five-space ```", () => {
-    for (const rule of ["* * *", "- - -", "___", "  *  *  *"]) {
-      const input = [rule, "     ```", "<<note ¶0+>>", "Note body after rule."].join("\n");
-      const result = summaryOf(parseChunks([input]));
-      expect(result.opens).toEqual(["¶0+"]);
-      expect(result.write).toBe("Note body after rule.");
+describe("#4840 reply marker parser aligned with the app Markdown view", () => {
+  // protects=every reviewed shape (round 1, round 2, #4818, #4840, and EOF flush) is classified as sample text when the app Markdown view draws it in a codeBlock and as a real marker otherwise (#4840); fails_when=createReplyMarkerParser disagrees with the app view or loses held EOF text
+  it("handles the table of reviewed shapes and EOF flushes", () => {
+    for (const tc of MARKER_SHAPE_CASES) {
+      const result = summaryOf(parseChunks([tc.input]));
+      expect(result.opens, tc.name).toEqual(tc.opens);
+      if (tc.closes !== undefined) expect(result.closes, tc.name).toBe(tc.closes);
+      if (tc.write !== undefined) expect(result.write, tc.name).toBe(tc.write);
+      if (tc.prose !== undefined) expect(result.prose, tc.name).toBe(tc.prose);
+      expect(result.reconstructed, tc.name).toBe(tc.input);
     }
   });
 
-  // protects=flushPending handles a marker or incomplete marker at EOF after a list-item fence without losing buffered characters (#4818); fails_when=flushPending drops lineBuf when fence.inFence is true
-  it("flushes buffered text or a marker at EOF right after an unclosed list-item fence", () => {
-    const openAtEof = parseChunks(["- ```\n", "<<note ¶end+>>"]);
-    expect(summaryOf(openAtEof).opens).toEqual(["¶end+"]);
+  // protects=for generated short replies mixing prose, lists, quotes, fences, rules, and HTML lines, <<note ¶0+>> opens writing if and only if markdownToBlocks does not put it inside a codeBlock (#4840); fails_when=markdownBlockRanges in createReplyMarkerParser diverges from markdownToBlocks
+  it("opens writing on generated short replies iff markdownToBlocks keeps the marker outside a codeBlock", () => {
+    const prefixes = buildGeneratedPrefixes();
+    let inCodeCount = 0;
+    let realOpenCount = 0;
 
-    const partialAtEof = parseChunks(["- ```\n", " <<no"]);
-    const partialSummary = summaryOf(partialAtEof);
-    expect(partialSummary.opens).toEqual([]);
-    expect(partialSummary.prose).toBe("- ```\n <<no");
-  });
+    for (let i = 0; i < prefixes.length; i += 1) {
+      const prefix = prefixes[i] as string;
+      const indent = i % 3 === 0 ? "  " : "";
+      const markerLine = `${indent}<<note ¶0+>>`;
+      const atEof = i % 4 === 0;
+      const input = atEof ? `${prefix}\n${markerLine}` : `${prefix}\n${markerLine}\nBody.`;
 
-  // protects=a lone "-" or "- " line directly after a paragraph line does not push a list indent so a following code block keeps column-0 markers inside it (#4840); fails_when=an empty dash line interrupting a paragraph pushes a list indent and causes the code block to close early
-  it("keeps a code block closed over column-0 markers after a paragraph and lone dash", () => {
-    for (const dashLine of ["-", "- "]) {
-      const input = [
-        "Plain prose line.",
-        dashLine,
-        "   ```",
-        "   <</note>>",
+      const opened = parseChunks([input]).some((event) => event.kind === "open");
+      const placement = markerPlacementInBlocks(
+        markdownToBlocks(`${prefix}\n${markerLine}`),
         "<<note ¶0+>>",
-        "```",
-      ].join("\n");
-      const result = summaryOf(parseChunks([input]));
-      expect(result.opens).toEqual([]);
-      expect(result.write).toBe("");
-      expect(result.prose).toBe(input);
-      expect(result.reconstructed).toBe(input);
+      );
+      expect(
+        placement.inCodeBlock || placement.outsideCodeBlock,
+        `marker missing from markdownToBlocks for:\n${prefix}\n${markerLine}`,
+      ).toBe(true);
+
+      if (placement.inCodeBlock) inCodeCount += 1;
+      else realOpenCount += 1;
+
+      expect(opened, `mismatch for open marker after:\n${prefix}`).toBe(!placement.inCodeBlock);
     }
+
+    expect(inCodeCount).toBeGreaterThan(500);
+    expect(realOpenCount).toBeGreaterThan(500);
   });
 
-  // protects=the marker parser produces identical events and never loses or doubles a character across every chunk split (#4818); fails_when=chunk boundaries alter fence state, marker matching, or drop/duplicate text
+  // protects=for generated short written stretches, <</note>> closes writing if and only if markdownToBlocks does not put it inside a codeBlock (#4840); fails_when=closing marker detection diverges from markdownToBlocks
+  it("closes writing on <</note>> over generated short stretches iff markdownToBlocks keeps it outside a codeBlock", () => {
+    const prefixes = buildGeneratedPrefixes();
+    let inCodeCount = 0;
+    let realCloseCount = 0;
+
+    for (let i = 0; i < prefixes.length; i += 1) {
+      const prefix = prefixes[i] as string;
+      const indent = i % 3 === 0 ? "  " : "";
+      const closeLine = `${indent}<</note>>`;
+      const atEof = i % 4 === 0;
+      const input = atEof
+        ? `<<note ¶0+>>\n${prefix}\n${closeLine}`
+        : `<<note ¶0+>>\n${prefix}\n${closeLine}\nTail.`;
+
+      const closed = parseChunks([input]).some((event) => event.kind === "close");
+      const placement = markerPlacementInBlocks(
+        markdownToBlocks(`${prefix}\n${closeLine}`),
+        "<</note>>",
+      );
+      expect(
+        placement.inCodeBlock || placement.outsideCodeBlock,
+        `close marker missing from markdownToBlocks for:\n${prefix}\n${closeLine}`,
+      ).toBe(true);
+
+      if (placement.inCodeBlock) inCodeCount += 1;
+      else realCloseCount += 1;
+
+      expect(closed, `mismatch for close marker after:\n${prefix}`).toBe(!placement.inCodeBlock);
+    }
+
+    expect(inCodeCount).toBeGreaterThan(500);
+    expect(realCloseCount).toBeGreaterThan(500);
+  });
+
+  // protects=the marker parser produces identical events and never loses or doubles a character across every chunk split (#4818, #4840); fails_when=chunk boundaries alter marker classification or drop/duplicate text
   it("never loses or doubles text and stays invariant across every split boundary", () => {
     const samples = [
-      ["- ```", "  code", "<<note ¶end+>>", "Note body.", "<</note>>", "Tail."].join("\n"),
-      ["1. ```md", "   <<note ¶0+>>", "   ```", "<<note ¶0+>>", "Real note."].join("\n"),
-      [
-        "- ```",
-        "```",
-        "<<note ¶0+>>",
-        "Inside new fence.",
-        "```",
-        "<<note ¶end+>>",
-        "Landed.",
-      ].join("\n"),
-      ["* * *", "     ```", "<<note ¶0+>>", "After rule."].join("\n"),
-      ["- * * *", "  <<note ¶0+>>", "  body", "<<note ¶end+>>", "Outside bullet."].join("\n"),
-      ["<<note ¶0+>>", "- ```", "  <</note>>", "<</note>>", "Back to prose."].join("\n"),
-      ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
-      ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
-      "- ```\n <<note ¶end+>>",
-      "- ```\n <<no",
+      ...MARKER_SHAPE_CASES.map((tc) => tc.input),
+      ["<<note ¶0+>>", "- ```", "  <</note>>", "  ```", "<</note>>", "Back to prose."].join("\n"),
+      ["```", "<<note ¶0+>>", "```", "<<note ¶0+>>", "CRLF body.", "<</note>>", "Tail."].join(
+        "\r\n",
+      ),
     ];
 
     for (const sample of samples) {
