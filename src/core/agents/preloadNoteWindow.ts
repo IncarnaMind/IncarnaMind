@@ -1,6 +1,5 @@
 import * as Y from "yjs";
-import { removedFromNote } from "../../shared/proposals";
-import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock, PROPOSAL_DELETE_MARK } from "../api";
+import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
 import type { NamedNote } from "./proposals";
@@ -153,71 +152,47 @@ export function windowNamedNote(
   };
 }
 
-function blockPlainText(node: Y.XmlElement | Y.XmlText): string {
+/** A Block's words as the page shows them, proposed changes included, as `caretOf` reads them there. */
+function shownText(node: Y.XmlElement | Y.XmlText): string {
   if (node instanceof Y.XmlText) {
-    let out = "";
-    for (const op of node.toDelta() as {
-      insert?: unknown;
-      attributes?: Record<string, unknown>;
-    }[]) {
-      if (typeof op.insert === "string" && !op.attributes?.[PROPOSAL_DELETE_MARK]) {
-        out += op.insert;
-      }
-    }
-    return out;
+    return (node.toDelta() as { insert?: unknown }[])
+      .map((run) => (typeof run.insert === "string" ? run.insert : ""))
+      .join("");
   }
-  if (removedFromNote(node)) return "";
   if (node.nodeName === "hardBreak") return " ";
-  let out = "";
-  for (const child of node.toArray()) {
-    if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
-      const part = blockPlainText(child);
-      if (part !== "") out += out !== "" && child instanceof Y.XmlElement ? ` ${part}` : part;
-    }
-  }
-  return out;
+  return node
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlText
+        ? shownText(child)
+        : child instanceof Y.XmlElement
+          ? ` ${shownText(child)}`
+          : "",
+    )
+    .join("");
 }
 
-/** Finds the live top-level Block id whose plain text matches `caret`, for delivery-time recheck (#4852). */
+const withoutSpaces = (text: string): string => text.replace(/\s+/gu, "");
+
+/** The top-level Block the cursor's opening words belong to, so they can be read again later (#4852). */
 export function findCaretBlockId(blocks: Y.XmlFragment, caret: string): string | undefined {
-  const needle = normalizeMatch(caret);
+  const needle = withoutSpaces(caret);
   if (needle === "") return undefined;
-  let fallback: string | undefined;
   for (const child of blocks.toArray()) {
-    if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
+    if (!(child instanceof Y.XmlElement)) continue;
     const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof id !== "string" || id === "") continue;
-    const text = normalizeMatch(blockPlainText(child));
-    if (text === "") continue;
-    if (text.startsWith(needle)) return id;
-    if (fallback === undefined && text.includes(needle)) fallback = id;
+    if (withoutSpaces(shownText(child)).startsWith(needle)) return id;
   }
-  return fallback;
+  return undefined;
 }
 
-/** Re-checks a cursor paragraph against live Blocks at delivery, omitting it if gone (#4852). */
-export function resolveLiveCaret(
-  blocks: Y.XmlFragment,
-  caret: string,
-  caretBlockId: string | undefined,
-  maxChars: number,
-): string {
-  if (caret === "") return "";
-  if (caretBlockId !== undefined) {
-    for (const child of blocks.toArray()) {
-      if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
-      if (child.getAttribute(BLOCK_ID_ATTRIBUTE) !== caretBlockId) continue;
-      const live = blockPlainText(child).trim();
-      return live === "" ? "" : live.slice(0, maxChars);
-    }
-    return "";
-  }
-  const needle = normalizeMatch(caret);
-  if (needle === "") return "";
+/** The opening words of the cursor's Block as they are now; "" once it is gone or empty (#4852). */
+export function liveCaretWords(blocks: Y.XmlFragment, blockId: string, length: number): string {
   for (const child of blocks.toArray()) {
-    if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
-    const text = normalizeMatch(blockPlainText(child));
-    if (text.startsWith(needle) || text.includes(needle)) return caret;
+    if (!(child instanceof Y.XmlElement)) continue;
+    if (child.getAttribute(BLOCK_ID_ATTRIBUTE) !== blockId) continue;
+    return normalizeMatch(shownText(child)).slice(0, length).trim();
   }
   return "";
 }

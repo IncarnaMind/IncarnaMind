@@ -25,6 +25,7 @@ import {
   NOTE_DATA_TAG,
   preloadedNoteLines,
 } from "../../src/core/agents/preloadedRequest";
+import { findCaretBlockId, liveCaretWords } from "../../src/core/agents/preloadNoteWindow";
 import { NO_PRELOADS, preloadsThatFit } from "../../src/core/agents/requestPreloads";
 import { ALL_SHARED_ID, MIND_CONTENT_FIELD, type NoteTurnEvent } from "../../src/core/api";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
@@ -32,6 +33,7 @@ import { createFakeCloud } from "../../src/core/transcription/fakeCloud";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { applyKeepingTyping } from "../../src/renderer/src/keptTyping";
 import { translate } from "../../src/shared/i18n";
+import { markKeyOf } from "../../src/shared/markKeys";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { manualClock } from "../helpers/core";
@@ -2012,5 +2014,49 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     expect(part).toContain(
       "write new text for the note's top or end in your reply, as you were told",
     );
+  });
+
+  // protects=the cursor's paragraph is found by the words the page shows, over a line break, a footnote, a list and words the AI proposes to remove, and read again as it is at delivery (#4852); fails_when=the core reads a Block's words otherwise than the page's cursor does
+  it("finds the cursor's paragraph by the words the page shows and reads it again later", () => {
+    const blocks = new Y.Doc().getXmlFragment("content");
+    const text = (words: string, attributes?: Record<string, unknown>) => {
+      const run = new Y.XmlText();
+      run.insert(0, words, attributes);
+      return run;
+    };
+    const element = (name: string, children: (Y.XmlElement | Y.XmlText)[], id?: string) => {
+      const made = new Y.XmlElement(name);
+      if (id) made.setAttribute("id", id);
+      made.insert(0, children);
+      return made;
+    };
+    const removed = { [markKeyOf("proposalDelete", "p1")]: { id: "p1" } };
+    const proposed = text("Keep this ");
+    proposed.insert(10, "and drop this", removed);
+    blocks.insert(0, [
+      element("paragraph", [text("Costs rose"), element("hardBreak", []), text("in June.")], "a"),
+      element("paragraph", [text("Berth 4"), element("footnote", [text("See p. 3")])], "b"),
+      element(
+        "bulletList",
+        ["Order steel", "Hire a crew"].map((words) =>
+          element("listItem", [element("paragraph", [text(words)])]),
+        ),
+        "c",
+      ),
+      element("paragraph", [proposed], "d"),
+    ]);
+
+    expect(findCaretBlockId(blocks, "Costs risein June.")).toBeUndefined();
+    expect(findCaretBlockId(blocks, "Costs rosein June.")).toBe("a");
+    expect(findCaretBlockId(blocks, "Berth 4See p. 3")).toBe("b");
+    expect(findCaretBlockId(blocks, "Order steel Hire a crew")).toBe("c");
+    expect(findCaretBlockId(blocks, "Keep this and drop this")).toBe("d");
+
+    expect(liveCaretWords(blocks, "a", 200)).toBe("Costs rose in June.");
+    expect(liveCaretWords(blocks, "a", 10)).toBe("Costs rose");
+    proposed.delete(10, 13);
+    expect(liveCaretWords(blocks, "d", 200)).toBe("Keep this");
+    blocks.delete(3, 1);
+    expect(liveCaretWords(blocks, "d", 200)).toBe("");
   });
 });

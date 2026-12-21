@@ -149,7 +149,7 @@ import {
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
 import { deliverNoteForTurn, prepareNoteForTurn } from "./preloadNoteState";
-import { findCaretBlockId, resolveLiveCaret } from "./preloadNoteWindow";
+import { findCaretBlockId, liveCaretWords } from "./preloadNoteWindow";
 import {
   createReplyWritingController,
   endedTurnOutcome,
@@ -598,10 +598,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   };
   const liveCaretOf = (targetMindId: string, caret: string, caretBlockId?: string): string => {
-    if (caret === "" || !options.mindBlocks) return caret;
+    if (caretBlockId === undefined || !options.mindBlocks) return caret;
     try {
       return options.mindBlocks(targetMindId, (blocks) =>
-        resolveLiveCaret(blocks, caret, caretBlockId, MAX_CARET),
+        liveCaretWords(blocks, caretBlockId, MAX_CARET),
       );
     } catch {
       return "";
@@ -765,8 +765,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         },
         touchNote,
       );
-      const heldCaret = heldMindId === mindId ? caret : "";
-      const heldCaretBlockId = heldMindId === mindId ? caretBlockId : undefined;
       held.set(conversationId, [
         ...(held.get(conversationId) ?? []),
         {
@@ -776,10 +774,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           words: turnRequest,
           pairing,
           model: queuedModel,
-          ...(heldCaret !== "" && {
-            caret: heldCaret,
-            ...(heldCaretBlockId !== undefined && { caretBlockId: heldCaretBlockId }),
-          }),
+          // The User may delete the paragraph while this waits, so only one that can be read again goes.
+          ...(heldMindId === mindId && caretBlockId !== undefined && { caret, caretBlockId }),
           ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
           ...(fixInput !== null && { fix: fixInput }),
