@@ -163,7 +163,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       count: null,
       title: "57 sentences not checked yet",
     });
-    expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
+    expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 57 });
   });
 
   // protects=quitting the app mid-check leaves the Note counting every sentence the check didn't judge when it opens again; fails_when=the reopened Note reads Checked with sentences never judged
@@ -197,7 +197,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
         count: null,
         title: "57 sentences not checked yet",
       });
-      expect(view.card).toMatchObject({ kind: "not-checked", sentences: 57 });
+      expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 57 });
     } finally {
       reopened.close();
     }
@@ -237,7 +237,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       count: null,
       title: "3 sentences not checked yet",
     });
-    expect(view.card).toMatchObject({ kind: "not-checked", sentences: 3 });
+    expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 3 });
   });
 
   // protects=a run that ends at the plan's limit starts no further run, the plan limit is the problem shown though another run failed first, and the Note counts what is left; fails_when=runs go on after the plan's limit, the first failure is shown instead, or the Note reads Checked
@@ -273,7 +273,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       count: null,
       title: "54 sentences not checked yet",
     });
-    expect(view.card).toMatchObject({ kind: "not-checked", sentences: 54 });
+    expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 54 });
   });
 
   // protects=one clock for the whole check: its runs side by side stop together when it runs out, the check fails as timed out, and the Note counts what is left; fails_when=each run keeps its own clock, the check reads stopped or Checked
@@ -362,7 +362,7 @@ describe("a long Note's check on the User's own Claude Code, as it ends (#3946)"
       count: null,
       title: "36 sentences not checked yet",
     });
-    expect(view.card).toMatchObject({ kind: "not-checked", sentences: 36 });
+    expect(view.card).toMatchObject({ kind: "partly-checked", sentences: 36 });
   });
 
   // protects=a second press while the runs go starts none beside them and the check still ends Checked; fails_when=a second press starts more runs or a second check

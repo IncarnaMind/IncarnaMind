@@ -43,6 +43,7 @@ export function AskAgentAllButton({
   ask,
   primary,
   disabled,
+  neutralCount = false,
   onAsked,
 }: {
   editor: Editor;
@@ -50,6 +51,7 @@ export function AskAgentAllButton({
   ask: { agent: AgentPairing; count: number };
   primary: boolean;
   disabled: boolean;
+  neutralCount?: boolean;
   onAsked(): void;
 }) {
   const t = useT();
@@ -67,7 +69,7 @@ export function AskAgentAllButton({
         onAsked();
       }}
     >
-      {t("agents.ask.fixAll", {
+      {t(neutralCount ? "agents.ask.fixAll.items" : "agents.ask.fixAll", {
         agent: ask.agent.name,
         count: new Intl.NumberFormat(language).format(ask.count),
       })}

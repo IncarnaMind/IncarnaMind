@@ -8,6 +8,8 @@ export const messages = {
   "agents.propose.alsoTookOut.other": "这次修改还删除了 {count} 个你没有指明的段落：{names}。",
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind 无法确定已接受的上一处修改结束的位置：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.bareAddChanged":
+    "你上次修改之后这篇笔记已有变动，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddDeclined":
     "你在这篇笔记上的上一处修改已被用户拒绝，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddNoRecord":

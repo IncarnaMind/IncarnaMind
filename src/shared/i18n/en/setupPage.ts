@@ -9,13 +9,13 @@ export const messages = {
   "setupPage.ai.connected": "Connected",
   "setupPage.ai.connections.failed": "Couldn’t read which AI apps are connected",
   "setupPage.ai.consent.many":
-    "{agents} can read all your Documents and notes, sending what they read to their AI models.",
+    "{agents} can read all your Documents and notes. What you ask and what they read go to their AI models.",
   "setupPage.ai.consent.many.write":
-    "{agents} can read all your Documents and notes, write notes and propose changes, sending what they read to their AI models.",
+    "{agents} can read all your Documents and notes, write notes and propose changes. What you ask and what they read go to their AI models.",
   "setupPage.ai.consent.one":
-    "{agent} can read all your Documents and notes, sending what it reads to {agent}’s AI model.",
+    "{agent} can read all your Documents and notes. What you ask and what it reads go to the AI model {agent} uses.",
   "setupPage.ai.consent.one.write":
-    "{agent} can read all your Documents and notes, write notes and propose changes, sending what it reads to {agent}’s AI model.",
+    "{agent} can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
   "setupPage.ai.details.metadata":
     "Listing sends each Folder’s name, internal id and place in the tree; each Document’s name, kind and internal id; each note’s name, internal id and last-change time (plus meeting start time); each Canvas’s title, internal id, version, last-change time, HTML and file sizes.",
   "setupPage.ai.details.reads.many":
@@ -24,9 +24,9 @@ export const messages = {
     "{agent} can read every Folder you have—including Folders and notes you add later—along with meetings, Transcripts and Canvases inside them. Folders set to stay separate aren’t included, and examples are only read after you ask or run Check in one.",
   "setupPage.ai.details.technical": "Technical details",
   "setupPage.ai.details.where.many":
-    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything each app reads goes to its AI service under that service’s terms; some plans may train on it.",
+    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything you ask and everything each app reads go to its AI service under that service’s terms; some plans may train on it.",
   "setupPage.ai.details.where.one":
-    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything {agent} reads goes to {agent}’s AI service under its terms; some plans may train on it.",
+    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything you ask and everything {agent} reads go to the AI service {agent} uses under its terms; some plans may train on it.",
   "setupPage.ai.install": "Install",
   "setupPage.ai.install.downloading": "Downloading from Anthropic…",
   "setupPage.ai.install.installing": "Installing into your user folder…",

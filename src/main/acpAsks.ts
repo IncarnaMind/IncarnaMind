@@ -6,7 +6,7 @@
  */
 import { resolve } from "node:path";
 import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
-import { AGENT_TOOLS, type NoteAction } from "../core/api";
+import { AGENT_TOOLS, type AgentToolName, type NoteAction } from "../core/api";
 import type { AcpQuestion, AcpToolAsks } from "./acpAdapter";
 import {
   diffsOf,
@@ -23,12 +23,14 @@ import {
   geminiCliMcpMetaOf,
   isQuestionAcpCall,
   LIST_TOOL_NAMES,
+  mcpCardOf,
   mcpToolFromName,
   QUESTION_TOOL_NAMES,
   READ_TOOL_NAMES,
   SEARCH_TOOL_NAMES,
   SHELL_TOOL_NAMES,
   SKILL_TOOL_NAMES,
+  textContentOf,
   WEB_SEARCH_TOOL_NAMES,
   WEB_TOOL_NAMES,
   WRITE_TOOL_NAMES,
@@ -143,21 +145,6 @@ export function directOurAcpTool(toolCall: Record<string, unknown>, server: stri
   return null;
 }
 
-function textContentOf(toolCall: Record<string, unknown>): string {
-  const content = Array.isArray(toolCall.content) ? toolCall.content : [];
-  const parts: string[] = [];
-  for (const raw of content) {
-    const part = object(raw);
-    if (part.type === "content") {
-      const inner = object(part.content);
-      if (inner.type === "text" && typeof inner.text === "string" && inner.text.trim() !== "") {
-        parts.push(inner.text.trim());
-      }
-    }
-  }
-  return parts.join("\n");
-}
-
 const explicitCommandOf = (input: Record<string, unknown>) =>
   text(input.command) || text(input.cmd) || text(input.CommandLine);
 
@@ -168,12 +155,6 @@ const mcpToolOf = (name: string, server: string, includeOurServer: boolean) => {
   }
   return mcpToolFromName(name, server, includeOurServer);
 };
-
-const inputEntriesOf = (input: Record<string, unknown>) =>
-  Object.entries(input).map(([key, value]) => ({
-    name: key,
-    value: typeof value === "string" ? value : JSON.stringify(value),
-  }));
 
 const searchActionOf = (
   path: string,
@@ -189,40 +170,6 @@ const searchActionOf = (
     undefined,
     kind,
   ) ?? (title === "" ? null : { kind, value: title, inFolder: true });
-
-const mcpCardOf = (
-  mcp: { server: string; tool: string },
-  name: string,
-  title: string,
-  input: Record<string, unknown>,
-  toolCall: Record<string, unknown>,
-): NoteAction => {
-  const entries = inputEntriesOf(input);
-  const detailParts: string[] = [];
-  const trimmedTitle = title.trim();
-  if (
-    entries.length === 0 &&
-    trimmedTitle !== "" &&
-    trimmedTitle !== "{}" &&
-    title !== name &&
-    title !== mcp.tool &&
-    title !== `${mcp.tool} (${mcp.server} MCP Server)`
-  ) {
-    detailParts.push(title);
-  }
-  const extraText = textContentOf(toolCall);
-  if (extraText !== "" && extraText.trim() !== "{}" && !detailParts.includes(extraText)) {
-    detailParts.push(extraText);
-  }
-  const content = detailParts.join("\n");
-  return {
-    kind: "tool",
-    value: mcp.tool,
-    server: mcp.server,
-    input: entries,
-    ...(content !== "" && { content }),
-  };
-};
 
 const attachCommandDiff = (
   action: NoteAction,
@@ -280,12 +227,17 @@ export function actionOfAcpTool(
     ((forCard && name === "call_mcp_tool" && kind === "execute") ||
       (!forCard && wrappedMcp.server !== server))
   ) {
+    const ourTool =
+      wrappedMcp.server === server && KNOWN_AGENT_TOOLS.has(wrappedMcp.tool)
+        ? (wrappedMcp.tool as AgentToolName)
+        : undefined;
     return mcpCardOf(
       { server: wrappedMcp.server, tool: wrappedMcp.tool },
       name,
       title,
       wrappedMcp.args,
       toolCall,
+      ourTool,
     );
   }
 
@@ -359,7 +311,14 @@ export function actionOfAcpTool(
   // `path` parameter) keeps its tool card with the whole input once commands are ruled out above;
   // an unknown name under our prefix (a lookalike) falls through to the file card branches below.
   if (forCard && ownKnownTool !== null) {
-    return mcpCardOf({ server, tool: ownKnownTool }, name, title, input, toolCall);
+    return mcpCardOf(
+      { server, tool: ownKnownTool },
+      name,
+      title,
+      input,
+      toolCall,
+      ownKnownTool as AgentToolName,
+    );
   }
 
   if (

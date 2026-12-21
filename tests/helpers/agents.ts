@@ -5,9 +5,17 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { MockLanguageModelV4 } from "ai/test";
 import { build } from "vite";
 import { onTestFinished } from "vitest";
-import type { AgentLaunch, AgentPairing, Core, CoreAdapters, Logger } from "../../src/core";
-import { agentSocketPath } from "../../src/core/agents";
+import {
+  type AgentLaunch,
+  type AgentPairing,
+  type Core,
+  type CoreAdapters,
+  DATABASE_FILE,
+  type Logger,
+} from "../../src/core";
+import { agentSocketPath, HOSTED_CHECK_SENDS } from "../../src/core/agents";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
+import { openDatabase } from "../../src/core/storage";
 import { legacyAgentClient, modernAgentClient } from "./agentClients";
 import { createTempDataFolder, manualClock, startCore, type TestAdapters } from "./core";
 import { scriptedModels } from "./models";
@@ -73,6 +81,35 @@ export async function connectedTwice(
   const { pairing } = await core.connectAgent({ name, client, folderIds });
   await core.repairAgent(pairing.id);
   return pairing;
+}
+
+/**
+ * Turns a freshly connected pairing in `dataDir` into one made before connecting covered Note
+ * conversations (#4850): `"check-only"` keeps only the old background-check consent (as older
+ * Codex connections had), and `"none"` removes the `hosted-agents` consent row altogether (as
+ * older OpenCode, Antigravity and other ACP connections had), with no soft-deleted row so the
+ * connection counts as not yet asked rather than taken back.
+ */
+export function asOlderHostedConnection(
+  dataDir: string,
+  pairingId: string,
+  mode: "none" | "check-only" = "none",
+): void {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    if (mode === "check-only") {
+      db.run(
+        "UPDATE data_flow_consents SET data_kinds = ? WHERE flow = 'hosted-agents' AND service_id = ?",
+        [JSON.stringify(HOSTED_CHECK_SENDS), `agent:${pairingId}`],
+      );
+    } else {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents' AND service_id = ?", [
+        `agent:${pairingId}`,
+      ]);
+    }
+  } finally {
+    db.close();
+  }
 }
 
 /** Outside agents for a core on `dataDir`: they start the shim with this Node. */

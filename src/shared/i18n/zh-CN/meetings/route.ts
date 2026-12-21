@@ -16,6 +16,7 @@ export const messages = {
   "meetings.route.gladia": "Gladia",
   "meetings.route.here": "在这台电脑上转写",
   "meetings.route.hereLine": "私密、免费",
+  "meetings.route.localLine": "在这台电脑上 · 私密、免费",
   "meetings.route.languages": "{provider}不支持转写{languages}，这些语言的内容可能缺失或有误。",
   "meetings.route.local": "在这台电脑上",
   "meetings.route.openai": "OpenAI",

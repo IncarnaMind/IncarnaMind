@@ -531,6 +531,7 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
           server: "incarnamind_note",
           value: "read_mind",
           input: [{ name: "mindId", value: "m1" }],
+          ourTool: { tool: "read_mind" },
         },
         suggested: [],
       }),

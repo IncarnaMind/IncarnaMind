@@ -785,3 +785,169 @@ describe("A workbook read in part", () => {
     );
   });
 });
+
+describe("unsupported files respect kept-inside Folder walls and bound Linked folder roots (#4853)", () => {
+  test("a kept-inside subfolder's unsupported file never reaches an enclosing bound Folder, while the walled Folder, a Folder inside it, and no-scope All still see it", async () => {
+    const rootDir = await createSourceFolder();
+    await writeSourceFile(rootDir, "root.doc", "binary");
+    await writeSourceFile(rootDir, "a/TidesA.md", TIDES);
+    await writeSourceFile(rootDir, "a/a.doc", "binary");
+    await writeSourceFile(rootDir, "a-b/TidesAB.md", TIDES);
+    await writeSourceFile(rootDir, "a-b/ab.doc", "binary");
+    await writeSourceFile(rootDir, "w/TidesW.md", TIDES);
+    await writeSourceFile(rootDir, "w/wall.doc", "binary");
+    await writeSourceFile(rootDir, "w/sub/TidesSub.md", TIDES);
+    await writeSourceFile(rootDir, "w/sub/subwall.doc", "binary");
+
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
+      createChatModel: scriptedModels(checkingModel(PLANS)).createChatModel,
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      await linkAndProcess(core, rootDir);
+
+      const diskFolders = await core.listFolders();
+      const diskRoot = diskFolders.find((f) => f.relativePath === "");
+      const diskW = diskFolders.find((f) => f.relativePath === "w");
+      const diskWSub = diskFolders.find((f) => f.relativePath === "w/sub");
+      if (!diskRoot || !diskW || !diskWSub) throw new Error("Missing expected disk folders");
+
+      // P is the Library Folder bound to L's root.
+      const libBefore = await core.getLibrary();
+      const folderP = libBefore.groups.find((g) => g.boundFolderId === diskRoot.id);
+      if (!folderP) throw new Error("Missing root-bound Library Folder P");
+
+      // W is bound to w/ and set to keep its work inside.
+      const boundW = await core.createBoundFolder(diskW.id);
+      const folderW = await core.updateLibraryGroup(boundW.folder.id, {
+        name: boundW.folder.name,
+        description: "",
+        keepInside: true,
+      });
+
+      // SubW is bound to w/sub/ and placed inside W (inherits W's wall without keepInside itself).
+      const boundSub = await core.createBoundFolder(diskWSub.id);
+      await core.moveLibraryGroups([{ id: boundSub.folder.id, parentId: folderW.id }]);
+      const folderSubW = boundSub.folder;
+
+      // UnboundInW is a plain Folder inside W with no Documents of its own.
+      const unboundInW = await core.createLibraryGroup({
+        name: "UnboundInW",
+        description: "",
+        parentId: folderW.id,
+      });
+
+      // File w/TidesW.md in W and w/sub/TidesSub.md in SubW so W and SubW each hold their Documents.
+      const allDocs = await core.listDocuments();
+      const tidesW = allDocs.find((d) => d.name === "TidesW");
+      const tidesSub = allDocs.find((d) => d.name === "TidesSub");
+      if (!tidesW || !tidesSub) throw new Error("Missing TidesW or TidesSub");
+      await core.assignDocumentGroup(tidesW.id, folderW.id);
+      await core.assignDocumentGroup(tidesSub.id, folderSubW.id);
+
+      const namesOf = (files: readonly UnreadFile[]) => files.map((f) => f.name).sort();
+
+      // 1. P's page in All and a check of a note in P must NOT name wall.doc or subwall.doc.
+      const pUnread = await core.listUnreadFiles({
+        folderIds: [folderP.id],
+        tagIds: [],
+        documentIds: [],
+      });
+      expect(namesOf(pUnread)).toEqual(["a.doc", "ab.doc", "root.doc"]);
+
+      const noteInP = await mindOf(core, folderP.id, [SUPPORTED]);
+      expect(await noteInP.check()).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
+      expect(namesOf(await unreadOfChecks(noteInP.client))).toEqual([
+        "a.doc",
+        "ab.doc",
+        "root.doc",
+      ]);
+
+      // 2. W's page in All and a check of a note in W still name wall.doc and subwall.doc.
+      const wUnread = await core.listUnreadFiles({
+        folderIds: [folderW.id],
+        tagIds: [],
+        documentIds: [],
+      });
+      expect(namesOf(wUnread)).toEqual(["subwall.doc", "wall.doc"]);
+
+      const noteInW = await mindOf(core, folderW.id, [SUPPORTED]);
+      expect(await noteInW.check()).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
+      expect(namesOf(await unreadOfChecks(noteInW.client))).toEqual(["subwall.doc", "wall.doc"]);
+
+      // 3. A Folder inside W (SubW bound to w/sub/, and an unbound Folder inside W) still sees inside W's wall.
+      const subWUnread = await core.listUnreadFiles({
+        folderIds: [folderSubW.id],
+        tagIds: [],
+        documentIds: [],
+      });
+      expect(namesOf(subWUnread)).toEqual(["subwall.doc"]);
+
+      const noteInSubW = await mindOf(core, folderSubW.id, [SUPPORTED]);
+      expect(await noteInSubW.check()).toMatchObject({ kind: "checked", sentences: 1, checked: 1 });
+      expect(namesOf(await unreadOfChecks(noteInSubW.client))).toEqual(["subwall.doc"]);
+
+      const noteInUnboundW = await mindOf(core, unboundInW.id, [SUPPORTED]);
+      expect(await noteInUnboundW.check()).toMatchObject({
+        kind: "checked",
+        sentences: 1,
+        checked: 1,
+      });
+      expect(namesOf(await unreadOfChecks(noteInUnboundW.client))).toEqual([
+        "subwall.doc",
+        "wall.doc",
+      ]);
+
+      // 4. With no scope asked (the All page itself), nothing changes.
+      const allUnread = await core.listUnreadFiles();
+      expect(namesOf(allUnread)).toEqual([
+        "a.doc",
+        "ab.doc",
+        "root.doc",
+        "subwall.doc",
+        "wall.doc",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=#4853: a Library Folder bound to a Linked folder's root whose Documents live only in subfolders still lists unsupported files at the root and in Document-less subfolders (relies on the bound clause in foldersOnDisk)
+  test("a Library Folder bound to a Linked folder root with Documents only in subfolders lists unsupported files at the root and below", async () => {
+    const rootDir = await createSourceFolder();
+    await writeSourceFile(rootDir, "root.doc", "binary");
+    await writeSourceFile(rootDir, "empty/lonely.doc", "binary");
+    await writeSourceFile(rootDir, "a/TidesA.md", TIDES);
+    await writeSourceFile(rootDir, "a/a.doc", "binary");
+    await writeSourceFile(rootDir, "a-b/TidesAB.md", TIDES);
+    await writeSourceFile(rootDir, "a-b/ab.doc", "binary");
+
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
+      createChatModel: scriptedModels(checkingModel(PLANS)).createChatModel,
+    });
+    try {
+      await linkAndProcess(core, rootDir);
+      const diskRoot = (await core.listFolders()).find((f) => f.relativePath === "");
+      const folderP = (await core.getLibrary()).groups.find(
+        (g) => g.boundFolderId === diskRoot?.id,
+      );
+      if (!folderP) throw new Error("Missing root-bound Library Folder P");
+
+      const unread = await core.listUnreadFiles({
+        folderIds: [folderP.id],
+        tagIds: [],
+        documentIds: [],
+      });
+      expect(unread.map((f) => f.name).sort()).toEqual([
+        "a.doc",
+        "ab.doc",
+        "lonely.doc",
+        "root.doc",
+      ]);
+    } finally {
+      core.close();
+    }
+  });
+});

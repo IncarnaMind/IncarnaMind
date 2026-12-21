@@ -37,7 +37,7 @@ export function TranscriptionRouteLine({ id, read }: { id?: string; read: Servic
     return (
       <p id={id} data-testid="meetings-route-line">
         {chooseAgainLine(services, t, language, localMode) ??
-          t(route === "local" ? "meetings.route.hereLine" : unnamed)}
+          t(route === "local" ? "meetings.route.localLine" : unnamed)}
       </p>
     );
   }

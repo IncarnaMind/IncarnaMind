@@ -1928,6 +1928,41 @@ const QUESTIONS = {
       },
     ],
   },
+  "four-lines": {
+    tool_name: "Bash",
+    input: {
+      command: [
+        'echo "=== Harbour-Operations-Manual.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Page [0-9]+\\]$|^Harbour Operations Manual 2026 - Chapter [0-9]+, Page [0-9]+$|^Operational log entry [0-9]+: berth clearance and tide gauge inspection ok\\.$|^Watch teams verified navigation lights and quay gangways for period [0-9]+\\.$|^$' library/Unfiled/Harbour-Operations-Manual.txt",
+        'echo "=== North-Pier-Audit-Report.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Section: North Pier Independent Audit Report / Appendix [0-9]+ - Berth Inspection Record\\]$|^Appendix [0-9]+ - Berth Inspection Record$|^Inspection log entry [0-9]+: fender clearance, crane rails, and passenger concourse surface check ok\\.$|^$' library/Unfiled/North-Pier-Audit-Report.txt",
+      ].join("\n"),
+      description:
+        "Read the harbour operations manual and pier audit report without boilerplate lines",
+    },
+    permission_suggestions: [],
+  },
+  "four-lines-kept": {
+    tool_name: "Bash",
+    input: {
+      command: [
+        'echo "=== Harbour-Operations-Manual.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Page [0-9]+\\]$|^Harbour Operations Manual 2026 - Chapter [0-9]+, Page [0-9]+$|^Operational log entry [0-9]+: berth clearance and tide gauge inspection ok\\.$|^Watch teams verified navigation lights and quay gangways for period [0-9]+\\.$|^$' library/Unfiled/Harbour-Operations-Manual.txt",
+        'echo "=== North-Pier-Audit-Report.txt (non-boilerplate) ==="',
+        "grep -vnE '^\\[Section: North Pier Independent Audit Report / Appendix [0-9]+ - Berth Inspection Record\\]$|^Appendix [0-9]+ - Berth Inspection Record$|^Inspection log entry [0-9]+: fender clearance, crane rails, and passenger concourse surface check ok\\.$|^$' library/Unfiled/North-Pier-Audit-Report.txt",
+      ].join("\n"),
+      description:
+        "Read the harbour operations manual and pier audit report without boilerplate lines",
+    },
+    permission_suggestions: [
+      {
+        type: "addRules",
+        rules: [{ toolName: "Bash", ruleContent: "grep:*" }],
+        behavior: "allow",
+        destination: "localSettings",
+      },
+    ],
+  },
   twenty: {
     tool_name: "Bash",
     input: {

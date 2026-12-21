@@ -792,6 +792,7 @@ describe("acpAsks and Qwen steering", () => {
       value: "hand_over_file",
       server: "incarnamind-note",
       input: [{ name: "path", value: "/Users/x/out.pptx" }],
+      ourTool: { tool: "hand_over_file" },
     });
 
     expect(
@@ -815,6 +816,7 @@ describe("acpAsks and Qwen steering", () => {
         { name: "path", value: "/Users/x/report.pdf" },
         { name: "quote", value: "revenue grew" },
       ],
+      ourTool: { tool: "cite" },
     });
 
     expect(
@@ -903,6 +905,7 @@ describe("acpAsks and Qwen steering", () => {
       value: "list_minds",
       server: "incarnamind-note",
       input: [],
+      ourTool: { tool: "list_minds" },
     });
   });
 });

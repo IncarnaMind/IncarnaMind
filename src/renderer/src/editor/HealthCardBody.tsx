@@ -27,6 +27,17 @@ export const ROW_WORDS = {
   cantCheck: "checks.row.cantCheck",
 } as const satisfies Record<CheckRow, MessageKey>;
 
+export const ITEM_ROW_WORDS = {
+  look: "checks.row.item.look",
+  supported: "checks.row.item.supported",
+  ownNotes: "checks.row.item.ownNotes",
+  notYetCited: "checks.row.item.canBeCited",
+  ownViews: "checks.row.item.ownViews",
+  checking: "checks.row.item.checking",
+  toCheck: "checks.row.item.notChecked",
+  cantCheck: "checks.row.item.cantCheck",
+} as const satisfies Record<CheckRow, MessageKey>;
+
 export function RowMark({ row }: { row: CheckRow }) {
   switch (row) {
     case "look":
@@ -86,6 +97,7 @@ export function HealthCardBody({
   stage,
   more,
   rows,
+  neutralCount = false,
   onRow,
   problem,
   everyResult,
@@ -98,6 +110,8 @@ export function HealthCardBody({
   /** The ⋯ menu at the head's right end (e.g. Word export with comments); omitted when none applies. */
   more?: ReactNode;
   rows: readonly { row: CheckRow; places: readonly number[] }[];
+  /** Use neutral item counts rather than "sentences" (for workbooks in Chinese, #4853). */
+  neutralCount?: boolean;
   /** Goes to the row's next sentence; none: the rows only count. */
   onRow: ((row: CheckRow, places: readonly number[]) => void) | null;
   problem: CardProblem | null;
@@ -128,7 +142,8 @@ export function HealthCardBody({
         <div className="check-rows" data-testid={`${testId}-check-rows`}>
           {rows.map(({ row, places }) => {
             const count = places.length;
-            const words = t(count === 1 ? `${ROW_WORDS[row]}.one` : ROW_WORDS[row], {
+            const table = neutralCount ? ITEM_ROW_WORDS : ROW_WORDS;
+            const words = t(count === 1 ? `${table[row]}.one` : table[row], {
               count: format(count),
             });
             return (

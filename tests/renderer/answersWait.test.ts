@@ -1,6 +1,7 @@
 import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  ALLOW_REVEAL_WAIT_MS,
   ANSWERS_WAIT_MS,
   answersPlace,
   answersWait,
@@ -126,6 +127,22 @@ describe("a card's answers waiting", () => {
     once.box.top += 48;
     look();
     vi.advanceTimersByTime(ANSWERS_WAIT_MS - 1);
+    expect(waits.at(-1)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(waits.at(-1)).toBe(false);
+  });
+
+  // protects=an Allow reveal wait holds for the full 500 ms and is never shortened by a subsequent 400 ms layout pass (#3942); fails_when=Allow unlocks in under 500 ms after replacing Show the rest
+  test("an Allow reveal wait holds for 500 ms and is never shortened", () => {
+    const { card, deny, once, waits, wait } = setUp();
+    wait.seen(
+      answersPlace("ask-1\u00001", card.element, [deny.element, once.element]),
+      ALLOW_REVEAL_WAIT_MS,
+    );
+    vi.advanceTimersByTime(50);
+    once.box.width += 10;
+    wait.seen(answersPlace("ask-1\u00001", card.element, [deny.element, once.element]));
+    vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS - 51);
     expect(waits.at(-1)).toBe(true);
     vi.advanceTimersByTime(1);
     expect(waits.at(-1)).toBe(false);
