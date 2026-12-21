@@ -2114,15 +2114,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       documentIds?: readonly string[];
     } | null => {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
-      if (tool === "create_mind" || tool === "publish_canvas" || tool === "update_canvas") {
+      if (tool === "create_mind" || tool === "publish_canvas" || tool === "update_canvas")
         return one(typeof input.title === "string" ? shownPlain(input.title, true) : null);
-      }
-      if (tool === "hand_over_file" && typeof input.path === "string") {
+      if (tool === "hand_over_file" && typeof input.path === "string")
         return one(handedTitleOf(input.path) || null);
-      }
-      if (tool === "read_mind" || tool === "propose_changes") {
+      if (tool === "read_mind" || tool === "propose_changes")
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
-      }
       return null;
     };
     const checkingDoing = (of: Taken): NoteDoing | null => {
