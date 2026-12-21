@@ -14,10 +14,10 @@ import type { Canvas, CanvasFrame, CanvasVersionInfo } from "../api";
 import { hashBytes } from "../documents/files";
 import { isRecord, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { canvasFileType } from "./fileTypes";
+import { canvasFileType, fileNameOf } from "./fileTypes";
 import type { MarkerWords } from "./markers";
 
-export { canvasFileType } from "./fileTypes";
+export { canvasFileType, fileNameOf } from "./fileTypes";
 
 /** A file of a version, as the HTML refers to it by `name`. */
 export interface CanvasFileRecord {
@@ -137,14 +137,6 @@ const isCitation = (each: unknown): each is CanvasCitation =>
   typeof each.documentId === "string" &&
   typeof each.quote === "string";
 
-/** The name a file is served by: the last part of its path, which the HTML refers to. */
-export function fileNameOf(path: string): string | null {
-  const name = path.split(/[\\/]/).at(-1) ?? "";
-  if (name === "" || name === "." || name === "..") return null;
-  const control = [...name].some((each) => each.charCodeAt(0) < 0x20 || each === "\u007f");
-  return name.length > CANVAS_LIMITS.nameCharacters || control ? null : name;
-}
-
 const utf8 = new TextEncoder();
 const utf8Text = new TextDecoder();
 
@@ -192,6 +184,7 @@ export function createCanvases(options: CanvasesOptions) {
    * Hashes publishes under way keep, by how many: `dropPurged` leaves them until their version is
    * in, as a version published meanwhile may keep the same bytes.
    */
+  let closed = false;
   const held = new Map<string, number>();
   /** Removals under way, by hash: bytes kept again meanwhile are written once the removal is done. */
   const removing = new Map<string, Promise<void>>();
@@ -517,6 +510,7 @@ export function createCanvases(options: CanvasesOptions) {
 
     /** Ends every showing as the core closes: a page still asking is answered nothing (#1741). */
     close(): void {
+      closed = true;
       frames.clear();
     },
 
@@ -643,6 +637,7 @@ export function createCanvases(options: CanvasesOptions) {
           removing.delete(hash);
         }
       }
+      if (closed) return;
       db.run("DELETE FROM canvas_versions WHERE id IN (SELECT value FROM json_each(?))", [
         JSON.stringify(gone.map((row) => row.id)),
       ]);

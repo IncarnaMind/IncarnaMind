@@ -249,7 +249,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       await Promise.all([
         disconnectOptions?.keepConversations
           ? ownAiConversations.stopPairing(pairingId)
-          : ownAiConversations.forgetPairing(pairingId),
+          : ctx.closingWork.track(ownAiConversations.forgetPairing(pairingId)),
         adapters.requestTraces?.removePairing(pairingId),
       ]);
     },
@@ -282,9 +282,13 @@ export function setupOwnAiConversations(ctx: Stage34) {
   bind({ clearMindsFiles: convFilesLifecycle.clearMinds });
   bind({ clearFilesOnLocalMode: convFilesLifecycle.onLocalMode });
   convFilesLifecycle.resumeLocalMode(embedding.localOnly());
-  ownAiConversations
-    .dropPurged()
-    .catch((error: unknown) => console.error("A Note's conversation couldn't be deleted:", error));
+  ctx.startupWork.track(
+    ownAiConversations
+      .dropPurged()
+      .catch((error: unknown) =>
+        console.error("A Note's conversation couldn't be deleted:", error),
+      ),
+  );
   return {
     claudeCodeInstall,
     convFilesLifecycle,

@@ -11,6 +11,7 @@ import type { ConversationAnswer, ConversationAskResult, Core } from "../../src/
 import { FAKE_LINES } from "../../src/core/transcription/fake";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
+import { heldClock } from "../helpers/heldClock";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
@@ -62,7 +63,9 @@ function listeningModel(calls: ModelCall[]) {
 
 async function setUp(model: MockLanguageModelV4) {
   const dataDir = await createTempDataFolder();
-  const { core, record } = await transcribingCore(dataDir, { model });
+  const clock = heldClock();
+  const { core, record } = await transcribingCore(dataDir, { model, paceTimers: clock.timers });
+  await core.reconcileDocuments();
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const meeting = await core.createMeeting();
   return { core, record, meeting };

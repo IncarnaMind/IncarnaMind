@@ -841,12 +841,8 @@ export function createWordImports(options: WordImportsOptions) {
 
     /** Removes the kept packages no Mind keeps any longer, and files a quit left half written. */
     async dropPurged(): Promise<void> {
-      let names: string[];
-      try {
-        names = await readdir(folder);
-      } catch {
-        return;
-      }
+      const names = closed ? null : await readdir(folder).catch(() => null);
+      if (!names || closed) return;
       const kept = new Set(
         db
           .all<{ sha256: string }>(
@@ -855,6 +851,7 @@ export function createWordImports(options: WordImportsOptions) {
           .map((row) => row.sha256),
       );
       for (const name of names) {
+        if (closed) return;
         const sha256 = name.endsWith(".docx") ? name.slice(0, -".docx".length) : null;
         if (sha256 !== null && kept.has(sha256)) continue;
         if ([...keeping].some((each) => name.startsWith(each))) continue;
