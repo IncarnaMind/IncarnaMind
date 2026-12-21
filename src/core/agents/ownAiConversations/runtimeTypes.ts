@@ -59,9 +59,8 @@ export interface TurnRunRecord {
 export interface SentMeta {
   /** The Note it was asked from, when not the run's own. */
   mindId?: string;
-  selection?: SelectedInBlock[] | null;
-  quote?: string;
   caret?: string;
+  caretBlockId?: string;
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;
@@ -149,6 +148,7 @@ export interface PreflightStart {
   turnRequest: string;
   quote: string;
   caret: string;
+  caretBlockId?: string;
   selection: SelectedInBlock[] | null;
   scope: SearchScope | undefined;
   fixAsk: boolean;
@@ -170,6 +170,7 @@ export interface ConverseTurn {
   request: string;
   quote: string;
   caret: string;
+  caretBlockId?: string;
   selection: SelectedInBlock[] | null;
   model: string | undefined;
   scope?: SearchScope;

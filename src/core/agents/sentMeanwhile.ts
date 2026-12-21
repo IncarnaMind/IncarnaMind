@@ -44,7 +44,9 @@ function sentPrompt<E extends SentRequest>(
   client: string,
   entry: E,
   deliver: () => DeliverCheck | undefined,
-  deliverNote: () => ((record?: boolean) => PreloadedNoteDelivery | null) | undefined,
+  deliverNote: () =>
+    | ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null)
+    | undefined,
   prepare: (entry: E) => SentPrepared,
 ): OwnAiPrompt {
   const build = () => {
@@ -60,7 +62,9 @@ function sentPrompt<E extends SentRequest>(
     };
     const request = (preloads: RequestPreloads, record?: boolean) => {
       const note =
-        preloads.note && ready.note ? (deliverNote()?.(record)?.prompt ?? undefined) : undefined;
+        preloads.note && ready.note
+          ? (deliverNote()?.(record, entry.turnId)?.prompt ?? undefined)
+          : undefined;
       return {
         prompt: ready.build(
           preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
@@ -94,7 +98,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
   /** What is done once as a request goes, and what then builds it with the check/note data. */
   prepare(entry: E): SentPrepared;
   deliverCheck(): DeliverCheck | undefined;
-  deliverNote?(): ((record?: boolean) => PreloadedNoteDelivery | null) | undefined;
+  deliverNote?(): ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null) | undefined;
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;

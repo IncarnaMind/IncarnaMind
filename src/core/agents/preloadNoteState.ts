@@ -1,3 +1,4 @@
+import type * as Y from "yjs";
 import type { Effect, NoteSelectionBlock } from "../api";
 import type { PipeTableSpan } from "./namedNotePlaces";
 import type { PreloadedNotePrompt } from "./preloadedRequest";
@@ -46,6 +47,7 @@ interface PreparedPreloadedNote {
   readonly settled: Settled;
   readonly cited: readonly string[];
   readonly readNumbers: readonly number[] | null;
+  readonly hasKept: boolean;
   readonly prompt: PreloadedNotePrompt;
   delivered: boolean;
 }
@@ -63,13 +65,15 @@ export function createPreloadNoteState(deps: {
     note: NamedNote,
     settled: Settled,
     readNumbers: readonly number[] | null,
-  ) => void;
+  ) => (() => void) | undefined;
+  consumeKept?: (mindId: string) => (() => void) | null;
   recordDisclosure: (documentIds: readonly string[]) => void;
   recordActivity: (entry: PreloadNoteActivity) => void;
   reportError: (error: unknown) => void;
 }) {
   let prepared: PreparedPreloadedNote | null = null;
   let lastFocus: PreloadNoteFocus | undefined;
+  const pendingRollbacks: { turnId?: string; rollback: () => void }[] = [];
 
   const build = (mindId: string, focus?: PreloadNoteFocus): PreparedPreloadedNote | null => {
     if (!mindId || !deps.canReadMind()) return null;
@@ -111,6 +115,7 @@ export function createPreloadNoteState(deps: {
       settled: rendered.settled,
       cited: rendered.cited,
       readNumbers: windowed.readNumbers,
+      hasKept: rendered.kept !== undefined,
       prompt,
       delivered: false,
     };
@@ -122,7 +127,7 @@ export function createPreloadNoteState(deps: {
       prepared = build(mindId, focus);
       return prepared?.prompt ?? null;
     },
-    deliver(record?: boolean): PreloadedNoteDelivery | null {
+    deliver(record?: boolean, turnId?: string): PreloadedNoteDelivery | null {
       const current = prepared;
       if (!current) return null;
       let live: PreparedPreloadedNote;
@@ -134,7 +139,8 @@ export function createPreloadNoteState(deps: {
           if (!refreshed) return null;
           live =
             refreshed.note.version === current.note.version &&
-            refreshed.prompt.kind === current.prompt.kind
+            refreshed.prompt.kind === current.prompt.kind &&
+            refreshed.hasKept === current.hasKept
               ? current
               : refreshed;
           if (live !== current) prepared = live;
@@ -143,7 +149,7 @@ export function createPreloadNoteState(deps: {
         if (!(error instanceof AgentRefusedError)) deps.reportError(error);
         return null;
       }
-      if (record === undefined) {
+      if (record !== true || live.delivered) {
         return {
           mindId: live.mindId,
           prompt: live.prompt,
@@ -151,14 +157,16 @@ export function createPreloadNoteState(deps: {
           newlyRecorded: false,
         };
       }
-      deps.recordTold(live.mindId, live.note, live.settled, live.readNumbers);
-      if (!record || live.delivered) {
-        return {
-          mindId: live.mindId,
-          prompt: live.prompt,
-          cited: live.cited,
-          newlyRecorded: false,
-        };
+      const undoTold = deps.recordTold(live.mindId, live.note, live.settled, live.readNumbers);
+      const undoKept = live.hasKept ? (deps.consumeKept?.(live.mindId) ?? null) : null;
+      if (undoTold || undoKept) {
+        pendingRollbacks.push({
+          ...(turnId !== undefined && { turnId }),
+          rollback: () => {
+            undoKept?.();
+            undoTold?.();
+          },
+        });
       }
       live.delivered = true;
       if (live.cited.length > 0) deps.recordDisclosure(live.cited);
@@ -183,6 +191,20 @@ export function createPreloadNoteState(deps: {
         cited: live.cited,
         newlyRecorded: true,
       };
+    },
+    settle(succeeded: boolean, turnId?: string): void {
+      if (pendingRollbacks.length === 0) return;
+      const matched: (() => void)[] = [];
+      for (let i = pendingRollbacks.length - 1; i >= 0; i -= 1) {
+        const entry = pendingRollbacks[i];
+        if (!entry) continue;
+        if (turnId !== undefined && entry.turnId !== turnId) continue;
+        pendingRollbacks.splice(i, 1);
+        matched.push(entry.rollback);
+      }
+      if (!succeeded) {
+        for (const rollback of matched) rollback();
+      }
     },
   };
 }
@@ -213,9 +235,55 @@ export function prepareNoteForTurn(input: {
 /** Delivers prepared Note text at prompt delivery (#4852). */
 export function deliverNoteForTurn(
   prepared: PreloadedNotePrompt | undefined,
-  deliver: ((record?: boolean) => PreloadedNoteDelivery | null) | undefined,
+  deliver: ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null) | undefined,
   record: boolean | undefined,
+  turnId?: string,
 ): PreloadedNotePrompt | undefined {
   if (!prepared) return undefined;
-  return deliver?.(record)?.prompt;
+  return deliver?.(record, turnId)?.prompt;
+}
+
+/** Tracks whether a rendered Y.Doc and its surrounding scope metadata stayed untouched (#4852). */
+export function createNoteFreshnessWatch() {
+  let watch: {
+    mindId: string;
+    doc: Y.Doc;
+    meta: string;
+    dirty: boolean;
+    dispose: () => void;
+  } | null = null;
+  const metaKey = (
+    mindId: string,
+    title: string,
+    own: boolean,
+    kept: string | undefined,
+    inScope: Iterable<string>,
+    live: readonly { readonly id: string }[],
+  ) =>
+    `${mindId}\u0000${title}\u0000${own ? 1 : 0}\u0000${kept ?? ""}\u0000${[...inScope].join("\u0000")}\u0001${live.map((d) => d.id).join("\u0000")}`;
+  return {
+    metaKey,
+    track(mindId: string, doc: Y.Doc | null | undefined, meta: string): void {
+      watch?.dispose();
+      watch = null;
+      if (!doc) return;
+      const state = { mindId, doc, meta, dirty: false, dispose: () => {} };
+      const onUpdate = () => {
+        state.dirty = true;
+        doc.off("update", onUpdate);
+      };
+      doc.on("update", onUpdate);
+      state.dispose = () => doc.off("update", onUpdate);
+      watch = state;
+    },
+    isFresh(
+      mindId: string,
+      meta: () => string,
+      currentDoc: () => Y.Doc | null | undefined,
+    ): boolean {
+      if (!watch || watch.mindId !== mindId || watch.dirty) return false;
+      if (meta() !== watch.meta) return false;
+      return currentDoc() === watch.doc && !watch.dirty;
+    },
+  };
 }

@@ -188,7 +188,12 @@ export function createOwnChanges(
 
   return {
     ...history,
-    access: { editOwnMind: history.write, typedInRemoved: typing.take },
+    access: {
+      editOwnMind: history.write,
+      typedInRemoved: typing.take,
+      peekTypedInRemoved: typing.peek,
+      restoreTypedInRemoved: typing.restore,
+    },
     applied: typing.applied,
   };
 }

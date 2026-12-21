@@ -166,6 +166,7 @@ export interface ConversationRun extends ConversationHears {
    */
   front: {
     mindId: string;
+    conversationId?: string;
     selection: readonly SelectedInBlock[] | null;
     words: string;
     folder: string | null;

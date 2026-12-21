@@ -5211,6 +5211,10 @@ export function createAgentAccess(
             key,
             pairingId: pairing.id,
             mindId: mind.id,
+            ...(grant?.kind === "conversation" &&
+              grant.front.conversationId !== undefined && {
+                conversationId: grant.front.conversationId,
+              }),
             reaches,
             t,
             versionlessInsert: internalProposeInputs.has(input) && version === "",

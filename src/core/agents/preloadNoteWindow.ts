@@ -1,4 +1,6 @@
-import type { NoteSelectionBlock } from "../api";
+import * as Y from "yjs";
+import { removedFromNote } from "../../shared/proposals";
+import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock, PROPOSAL_DELETE_MARK } from "../api";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
 import type { NamedNote } from "./proposals";
@@ -149,4 +151,73 @@ export function windowNamedNote(
     around,
     readNumbers,
   };
+}
+
+function blockPlainText(node: Y.XmlElement | Y.XmlText): string {
+  if (node instanceof Y.XmlText) {
+    let out = "";
+    for (const op of node.toDelta() as {
+      insert?: unknown;
+      attributes?: Record<string, unknown>;
+    }[]) {
+      if (typeof op.insert === "string" && !op.attributes?.[PROPOSAL_DELETE_MARK]) {
+        out += op.insert;
+      }
+    }
+    return out;
+  }
+  if (removedFromNote(node)) return "";
+  if (node.nodeName === "hardBreak") return " ";
+  let out = "";
+  for (const child of node.toArray()) {
+    if (child instanceof Y.XmlElement || child instanceof Y.XmlText) {
+      const part = blockPlainText(child);
+      if (part !== "") out += out !== "" && child instanceof Y.XmlElement ? ` ${part}` : part;
+    }
+  }
+  return out;
+}
+
+/** Finds the live top-level Block id whose plain text matches `caret`, for delivery-time recheck (#4852). */
+export function findCaretBlockId(blocks: Y.XmlFragment, caret: string): string | undefined {
+  const needle = normalizeMatch(caret);
+  if (needle === "") return undefined;
+  let fallback: string | undefined;
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
+    const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+    if (typeof id !== "string" || id === "") continue;
+    const text = normalizeMatch(blockPlainText(child));
+    if (text === "") continue;
+    if (text.startsWith(needle)) return id;
+    if (fallback === undefined && text.includes(needle)) fallback = id;
+  }
+  return fallback;
+}
+
+/** Re-checks a cursor paragraph against live Blocks at delivery, omitting it if gone (#4852). */
+export function resolveLiveCaret(
+  blocks: Y.XmlFragment,
+  caret: string,
+  caretBlockId: string | undefined,
+  maxChars: number,
+): string {
+  if (caret === "") return "";
+  if (caretBlockId !== undefined) {
+    for (const child of blocks.toArray()) {
+      if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
+      if (child.getAttribute(BLOCK_ID_ATTRIBUTE) !== caretBlockId) continue;
+      const live = blockPlainText(child).trim();
+      return live === "" ? "" : live.slice(0, maxChars);
+    }
+    return "";
+  }
+  const needle = normalizeMatch(caret);
+  if (needle === "") return "";
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement) || removedFromNote(child)) continue;
+    const text = normalizeMatch(blockPlainText(child));
+    if (text.startsWith(needle) || text.includes(needle)) return caret;
+  }
+  return "";
 }

@@ -1,4 +1,3 @@
-import type * as Y from "yjs";
 import { liveDocumentOf, withShownName } from "../../../shared/citations";
 import { mindName } from "../../../shared/naming";
 import type { Effect } from "../../api";
@@ -6,7 +5,7 @@ import { isKnownKind } from "../../mindAccess";
 import { citationOf } from "../citationAttributes";
 import { citeTag } from "../citations";
 import { fittedNamedPage, namedNumbersIn, resolveReadBoundary } from "../namedNotePlaces";
-import { createPreloadNoteState } from "../preloadNoteState";
+import { createNoteFreshnessWatch, createPreloadNoteState } from "../preloadNoteState";
 import { namedNote, settledOf } from "../proposals";
 import { AgentRefusedError, text, whole } from "../refusals";
 import { recordToolDisclosure } from "../toolDisclosure";
@@ -30,7 +29,14 @@ export function createNoteReadWrite(
   notePagingMod: ReturnType<typeof createNotePaging>,
   noteToldMod: ReturnType<typeof createNoteTold>,
   checkTargetsMod: ReturnType<typeof createCheckTargets>,
-): Pick<AgentAccess, "readMind" | "landReplyWriting" | "preloadNoteText" | "deliverPreloadedNote"> &
+): Pick<
+  AgentAccess,
+  | "readMind"
+  | "landReplyWriting"
+  | "preloadNoteText"
+  | "deliverPreloadedNote"
+  | "settlePreloadedNote"
+> &
   ThisType<AgentAccess> {
   const {
     call,
@@ -46,11 +52,12 @@ export function createNoteReadWrite(
   const { clipLabel, label } = callFormatMod;
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
-  const { fittedPage, keptLine, namedPagingHost, namingOf, versionKey, wrote } = notePagingMod;
-  const { namedWords, reachesIn, told } = noteToldMod;
+  const { fittedPage, keptLine, namedPagingHost, namingOf, peekKeptLine, versionKey, wrote } =
+    notePagingMod;
+  const { namedWords, reachesIn, told, toldGiven } = noteToldMod;
   const { checkTargetInScope, libraryVersionOf } = checkTargetsMod;
 
-  const renderNamedNote = (pairing: AdmittedPairing, mindId: string) => {
+  const renderNamedNote = (pairing: AdmittedPairing, mindId: string, consumeKept = true) => {
     const mind = checkTargetInScope(pairing, mindId);
     const inScope = new Set(scopeOf(pairing, undefined));
     const live = deps.liveDocuments();
@@ -62,7 +69,7 @@ export function createNoteReadWrite(
       settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
       doc: blocks.doc,
     }));
-    const kept = keptLine(mind.id);
+    const kept = consumeKept ? keptLine(mind.id) : peekKeptLine(mind.id);
     return {
       mind,
       inScope,
@@ -77,24 +84,7 @@ export function createNoteReadWrite(
     };
   };
 
-  let watch: {
-    mindId: string;
-    doc: Y.Doc;
-    meta: string;
-    dirty: boolean;
-    dispose: () => void;
-  } | null = null;
-
-  const metaOf = (
-    mindId: string,
-    title: string,
-    own: boolean,
-    kept: string | undefined,
-    inScope: Iterable<string>,
-    live: readonly { readonly id: string }[],
-  ) =>
-    `${mindId}\u0000${title}\u0000${own ? 1 : 0}\u0000${kept ?? ""}\u0000${[...inScope].join("\u0000")}\u0001${live.map((d) => d.id).join("\u0000")}`;
-
+  const freshness = createNoteFreshnessWatch();
   const preloadedNote = createPreloadNoteState({
     pairingId,
     clipSummary: (title) => clip(title, SUMMARY_CHARS),
@@ -102,33 +92,19 @@ export function createNoteReadWrite(
     pipeTableAt: namedPagingHost.pipeTableAt,
     renderNamed: (mindId) => {
       const pairing = deps.admit(pairingId);
-      const rendered = renderNamedNote(pairing, mindId);
-      watch?.dispose();
-      watch = null;
-      if (rendered.doc) {
-        const doc = rendered.doc;
-        const state = {
-          mindId: rendered.mind.id,
-          doc,
-          meta: metaOf(
-            rendered.mind.id,
-            rendered.title,
-            rendered.own,
-            rendered.kept.kept,
-            rendered.inScope,
-            rendered.live,
-          ),
-          dirty: false,
-          dispose: () => {},
-        };
-        const onUpdate = () => {
-          state.dirty = true;
-          doc.off("update", onUpdate);
-        };
-        doc.on("update", onUpdate);
-        state.dispose = () => doc.off("update", onUpdate);
-        watch = state;
-      }
+      const rendered = renderNamedNote(pairing, mindId, false);
+      freshness.track(
+        rendered.mind.id,
+        rendered.doc,
+        freshness.metaKey(
+          rendered.mind.id,
+          rendered.title,
+          rendered.own,
+          rendered.kept.kept,
+          rendered.inScope,
+          rendered.live,
+        ),
+      );
       return {
         mindId: rendered.mind.id,
         title: rendered.title,
@@ -138,29 +114,27 @@ export function createNoteReadWrite(
         ...rendered.kept,
       };
     },
-    isFresh: (mindId) => {
-      if (!watch || watch.mindId !== mindId || watch.dirty) return false;
-      const pairing = deps.admit(pairingId);
-      const mind = checkTargetInScope(pairing, mindId);
-      const inScope = new Set(scopeOf(pairing, undefined));
-      const live = deps.liveDocuments();
-      const title = mind.title || mind.autoTitle || t("mind.untitled");
-      const meta = metaOf(
-        mind.id,
-        title,
-        wrote(pairing, mind.id),
-        keptLine(mind.id).kept,
-        inScope,
-        live,
-      );
-      if (meta !== watch.meta) return false;
-      const currentDoc = deps.mindBlocks(mind.id, (blocks) => blocks.doc);
-      return currentDoc === watch.doc && !watch.dirty;
-    },
-    recordTold: (mindId, note, settled, readNumbers) => {
-      const pairing = deps.admit(pairingId);
-      told(versionKey(pairing, mindId), note, settled, { act: "given", readNumbers });
-    },
+    isFresh: (mindId) =>
+      freshness.isFresh(
+        mindId,
+        () => {
+          const pairing = deps.admit(pairingId);
+          const mind = checkTargetInScope(pairing, mindId);
+          return freshness.metaKey(
+            mind.id,
+            mind.title || mind.autoTitle || t("mind.untitled"),
+            wrote(pairing, mind.id),
+            peekKeptLine(mind.id).kept,
+            new Set(scopeOf(pairing, undefined)),
+            deps.liveDocuments(),
+          );
+        },
+        () => deps.mindBlocks(mindId, (blocks) => blocks.doc),
+      ),
+    recordTold: (mindId, note, settled, readNumbers) =>
+      toldGiven(versionKey(deps.admit(pairingId), mindId), note, settled, readNumbers),
+    consumeKept: (mindId) =>
+      deps.typedInRemoved?.(mindId) ? () => deps.restoreTypedInRemoved?.(mindId) : null,
     recordDisclosure: (documentIds) =>
       recordToolDisclosure(
         "read_mind",
@@ -173,7 +147,8 @@ export function createNoteReadWrite(
 
   return {
     preloadNoteText: (mindId, focus) => preloadedNote.prepare(mindId, focus),
-    deliverPreloadedNote: (record) => preloadedNote.deliver(record),
+    deliverPreloadedNote: (record, turnId) => preloadedNote.deliver(record, turnId),
+    settlePreloadedNote: (succeeded, turnId) => preloadedNote.settle(succeeded, turnId),
     readMind(input) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];

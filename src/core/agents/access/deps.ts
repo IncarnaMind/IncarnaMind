@@ -225,6 +225,10 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   ): { value: T; step: string | null };
   /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
   typedInRemoved?(mindId: string): boolean;
+  /** Non-consuming check of `typedInRemoved` for preloaded Note preparation (#4852). */
+  peekTypedInRemoved?(mindId: string): boolean;
+  /** Restores the `typedInRemoved` notice when a delivered request that carried it fails or stops (#4852). */
+  restoreTypedInRemoved?(mindId: string): void;
   /** Saves a Checkpoint of a Mind as it is, just before an agent's change applies there. */
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */

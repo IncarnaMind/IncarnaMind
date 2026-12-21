@@ -34,7 +34,9 @@ export interface AgentPreloadAccess extends PreloadTranscriptAccess {
   /** Silently renders the Note's named text (or window / unchanged notice) for a request (#4852). */
   preloadNoteText?(mindId: string, focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
   /** Revalidates live reach and records version/activity on delivery of preloaded Note text (#4852). */
-  deliverPreloadedNote?(record?: boolean): PreloadedNoteDelivery | null;
+  deliverPreloadedNote?(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
+  /** Commits or rolls back delivered preloaded Note state when its turn ends (#4852). */
+  settlePreloadedNote?(succeeded: boolean, turnId?: string): void;
 }
 
 export async function prepareMeetingTranscriptOn(
@@ -60,14 +62,16 @@ export interface ConversationPreloadHooks {
   prepareMeetingTranscript(documentId: string): Promise<string | null>;
   deliverPreloadedMeetingTranscript(record?: boolean): PreloadedMeetingTranscriptDelivery | null;
   prepareNoteText(focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
-  deliverPreloadedNote(record?: boolean): PreloadedNoteDelivery | null;
+  deliverPreloadedNote(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
+  settlePreloadedNote(succeeded: boolean, turnId?: string): void;
 }
 
 export function createConversationPreloadHooks<
   A extends PreloadTranscriptAccess & {
     deliverPreloadedCheckTask?(drawn: string, record?: boolean): string | null;
     preloadNoteText?(mindId: string, focus?: PreloadNoteFocus): PreloadedNotePrompt | null;
-    deliverPreloadedNote?(record?: boolean): PreloadedNoteDelivery | null;
+    deliverPreloadedNote?(record?: boolean, turnId?: string): PreloadedNoteDelivery | null;
+    settlePreloadedNote?(succeeded: boolean, turnId?: string): void;
   },
 >(deps: {
   getAccess: () => A | null;
@@ -101,8 +105,11 @@ export function createConversationPreloadHooks<
       if (prepared !== null) deps.setAccess(candidate);
       return prepared;
     },
-    deliverPreloadedNote: (record?: boolean) =>
-      deps.getAccess()?.deliverPreloadedNote?.(record) ?? null,
+    deliverPreloadedNote: (record?: boolean, turnId?: string) =>
+      deps.getAccess()?.deliverPreloadedNote?.(record, turnId) ?? null,
+    settlePreloadedNote: (succeeded: boolean, turnId?: string) => {
+      deps.getAccess()?.settlePreloadedNote?.(succeeded, turnId);
+    },
   };
 }
 
