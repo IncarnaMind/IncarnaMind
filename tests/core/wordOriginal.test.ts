@@ -8,7 +8,8 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type { Core, Document, ImportWordFileInput } from "../../src/core";
+import { type Core, DATABASE_FILE, type Document, type ImportWordFileInput } from "../../src/core";
+import { openDatabase } from "../../src/core/storage";
 import { wordFileOf } from "../../src/shared/wordFiles";
 import { checkingModel } from "../helpers/checks";
 import { shownPassages, unaskedModel } from "../helpers/citations";
@@ -318,6 +319,42 @@ describe("deleting one", () => {
 });
 
 describe("copy lineage across Folders (#1037)", () => {
+  // protects=copies of an imported Note made before the upgrade, and copies of those, get the Note's original Document when it is added after the upgrade, and a separate import of the same file in another Folder doesn't; fails_when=migration 202 leaves older copies without their lineage, or finds it by content hash.
+  test("copies made before the upgrade still take the original added after it", async () => {
+    const { core, dataDir, sources } = await setUp();
+    const other = await core.createLibraryGroup({ name: "Client Y", description: "" });
+    const path = await saveContract(join(sources, "a"));
+    const note = await importWordMind(core, { path, origin: "own" });
+    const separate = await importWordMind(core, { path, origin: "own", folderId: other.id });
+    const copy = await core.duplicateMind(note.mindId);
+    const copyOfCopy = await core.duplicateMind(copy.id);
+    await core.close();
+
+    const before = openDatabase(join(dataDir, DATABASE_FILE));
+    before.exec(`
+      DROP INDEX word_packages_by_copied_from;
+      ALTER TABLE word_packages DROP COLUMN copied_from_package_id;
+      DELETE FROM schema_migrations WHERE version = 202;
+    `);
+    before.close();
+
+    const upgraded = startCore(dataDir);
+    expect(await upgraded.addWordOriginal(note.mindId, path)).toBe(true);
+    const [original] = await upgraded.listDocuments();
+    const linked = Object.fromEntries(
+      queryDatabase<{ mind_id: string; source_document_id: string | null }>(
+        dataDir,
+        "SELECT mind_id, source_document_id FROM word_packages",
+      ).map((row) => [row.mind_id, row.source_document_id]),
+    );
+    expect(linked).toEqual({
+      [note.mindId]: original?.id,
+      [copy.id]: original?.id,
+      [copyOfCopy.id]: original?.id,
+      [separate.mindId]: null,
+    });
+  });
+
   // protects=importing the same .docx into two Folders and giving one its original Document links only that Note and its copies (even copies made before addWordOriginal), so the other Folder's Note still searches that Document and its newer versions (EN and ZH titles); fails_when=linkSourceDocument matches by sha256 across Folders and cross-links the unrelated Note.
   test.each([
     {
