@@ -11,7 +11,7 @@ export const messages = {
   "cost.cap.spent": "本月 API 密钥已花费：{spent}。",
   "cost.cap.spentOf": "本月 API 密钥已花费：{spent}，上限 {cap}。",
   "cost.cap.tip":
-    "计入你的密钥在回答和写作、快速任务、读取图片以及会议转写上的花费。文档搜索和“最相关的排在前面”不计入。订阅按自身额度计算。",
+    "计入你的密钥在核对、编辑、会议以及会议转写上的花费。文档搜索和“最相关的排在前面”不计入。订阅按自身额度计算。",
   "cost.cap.title": "每月花费上限",
   "cost.cap.unpriced": "另有 {tokens} token 用于无价格信息的模型，未计入。",
   "cost.estimate.month": "本月已用{spent}，上限 {cap}",

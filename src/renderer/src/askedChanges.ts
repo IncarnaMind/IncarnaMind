@@ -41,7 +41,7 @@ import { historyEditor } from "./editor/keptHistories";
 import { mindEditor, onMindEditorOpen, whenMindEditor } from "./editor/openEditors";
 import { applyingIn, editorDoc, setApplying } from "./editor/proposalReview";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
-import { askedOf, liveInEditor, liveInHistory } from "./liveAskedRequests";
+import { askedOf, clearAskedApplying, liveInEditor, liveInHistory } from "./liveAskedRequests";
 import { useAppStore } from "./store";
 import { keptTabCopy, tabCopyNow } from "./tabCopies";
 import { answerUndoPlace, type Undoable, UndoRefused, undoSettled, useUndo } from "./undo";
@@ -557,6 +557,7 @@ export async function applyTurn(
     : null;
   const editor = preferredHistory ? historyEditor(preferredHistory) : mindEditor(row.mindId);
   if (!editor) {
+    clearAskedApplying(row.mindId, new Set(row.requests));
     const kept = keptTabCopy(row.mindId, askedTabId);
     if (kept) {
       const requests = liveInHistory(kept.doc, row);
@@ -638,6 +639,7 @@ export async function applyTurn(
   }
   const doc = editorDoc(editor);
   if (!doc) return;
+  clearAskedApplying(row.mindId, new Set([...askedOf(doc, row), ...row.requests]), editor);
   const requests = liveInEditor(editor, doc, row);
   if (requests.size === 0) {
     // Only changes that wait, which the card lists as waiting.

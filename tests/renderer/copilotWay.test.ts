@@ -62,8 +62,8 @@ describe("The words of the own route's signed-in row", () => {
 
   test("keep the plan's usage limits line", () => {
     expect(translate("en", "copilot.signedIn.usage")).toBe(
-      "Answers count toward your plan’s usage limits.",
+      "Model requests count toward your plan’s usage limits.",
     );
-    expect(translate("zh-CN", "copilot.signedIn.usage")).toBe("回答会计入订阅的用量限额。");
+    expect(translate("zh-CN", "copilot.signedIn.usage")).toBe("模型请求会计入订阅的用量限额。");
   });
 });

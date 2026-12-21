@@ -10,7 +10,7 @@ Press ⌘K (Windows and Linux: Ctrl+K) to open `Search…` and run any command b
 | Command | macOS | Windows, Linux |
 | --- | --- | --- |
 | Search… | ⌘K | Ctrl+K |
-| Ask a Question | ⌘J | Ctrl+J |
+| Ask your AI | ⌘J | Ctrl+J |
 | New note | ⌘T | Ctrl+T |
 | New Folder | ⇧⌘N | Ctrl+Shift+N |
 | New Window | ⌥⌘N | — |

@@ -32,10 +32,10 @@ export const messages = {
   "embeddingProviders.kind.ollama": "Ollama",
   "embeddingProviders.kind.openai": "OpenAI",
   "embeddingProviders.kind.openai-compatible": "OpenAI 兼容服务器",
-  "embeddingProviders.localOnly.body": "只用这台电脑上的模型回答，你自己的 AI 也会暂停。",
+  "embeddingProviders.localOnly.body": "只使用这台电脑上的模型，你自己的 AI 也会暂停。",
   "embeddingProviders.localOnly.body.details":
-    "开启后，按含义搜索只使用内置模型或 Ollama，搜索结果不会发送出去排序，问题只交给这台电脑上的模型回答，你自己的 AI 无法读取你的文档，也不发送使用数据。如果正在使用云端搜索模型，会切换回内置模型，并重新读取你的文档。",
-  "embeddingProviders.localOnly.cloudChat": "问题不会发送给 {service}。请选择本地模型。",
+    "开启后，按含义搜索只使用内置模型或 Ollama，搜索结果不会发送出去排序，核对、编辑和通话助手只使用这台电脑上的模型，你自己的 AI 无法读取你的文档，也不发送使用数据。如果正在使用云端搜索模型，会切换回内置模型，并重新读取你的文档。",
+  "embeddingProviders.localOnly.cloudChat": "不会向 {service} 发送内容。请选择本地模型。",
   "embeddingProviders.localOnly.label": "所有内容都留在这台电脑上",
   "embeddingProviders.rebuild.keyRemoved": "已改回内置模型：它使用的密钥已被移除。",
   "embeddingProviders.rebuild.localMode": "搜索改用内置模型：已开启“所有内容都留在这台电脑上”。",

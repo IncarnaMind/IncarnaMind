@@ -239,7 +239,7 @@ function hearingModels(model: MockLanguageModelV4) {
 }
 
 /** Saves `cloud`, an Anthropic model, allowed, as the model for Answers, and `quick` as the quick-tasks model. */
-async function onAnthropic(core: Core, cloud: string, quick?: string) {
+async function onAnthropic(core: Core, cloud: string) {
   const saved = await core.saveChatProvider({
     kind: "anthropic",
     apiKey: "sk-test",
@@ -251,7 +251,6 @@ async function onAnthropic(core: Core, cloud: string, quick?: string) {
   await core.updateSettings({
     user: {
       chatModel: { providerId: saved.id, modelId: cloud },
-      ...(quick && { quickTasksModel: { providerId: saved.id, modelId: quick } }),
       monthlyCap: { amount: 50, currency: "USD" },
     },
   });
@@ -259,17 +258,13 @@ async function onAnthropic(core: Core, cloud: string, quick?: string) {
 
 /**
  * A call recorded and stopped, its notes filled by `scripted`: on a model on this computer, or with
- * `cloud`, that Anthropic model, allowed, and `quick` its quick-tasks model. `asks` are the specs of
+ * `cloud`, that Anthropic model, allowed. `asks` are the specs of
  * the models each ask went to; `small`, of every small call's.
  */
 async function recordedFill(
   language: Language,
   scripted: { model: MockLanguageModelV4 },
-  {
-    cloud,
-    quick,
-    modelFacts,
-  }: { cloud?: string; quick?: string; modelFacts?: CoreAdapters["modelFacts"] } = {},
+  { cloud, modelFacts }: { cloud?: string; modelFacts?: CoreAdapters["modelFacts"] } = {},
 ) {
   const words = WORDS[language];
   const { createChatModel, asks, small } = hearingModels(scripted.model);
@@ -290,7 +285,7 @@ async function recordedFill(
   });
   await core.updateSettings({ user: { language }, device: { meetingNoticeAccepted: true } });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-  if (cloud) await onAnthropic(core, cloud, quick);
+  if (cloud) await onAnthropic(core, cloud);
   const meeting = await core.createMeeting();
   const client = await connectToMind(core, meeting.mindId);
   writeMind(client, [heading(1, words.heading), note(words.line)]);
@@ -586,7 +581,6 @@ describe("the ask for a fill's records (#3099)", () => {
     const scripted = fillModel({ reply: ledger(words), ask: recordsFor(quotesOf(words)) });
     const { core, fill, asks, small } = await recordedFill("en", scripted, {
       cloud: "claude-sonnet-5-5",
-      quick: "claude-haiku-5-5",
     });
     try {
       expect(fill).toMatchObject({ state: "filled", omitted: 0 });
@@ -620,7 +614,6 @@ describe("the ask for a fill's records (#3099)", () => {
       { model },
       {
         cloud: "claude-sonnet-5-5",
-        quick: "claude-haiku-5-5",
       },
     );
     try {
@@ -641,7 +634,6 @@ describe("the ask for a fill's records (#3099)", () => {
       { model },
       {
         cloud: "claude-sonnet-5-5",
-        quick: "claude-haiku-5-5",
         modelFacts: (_provider, modelId) =>
           modelId === "claude-sonnet-5-5"
             ? { tools: false, structuredOutput: "json_schema" }

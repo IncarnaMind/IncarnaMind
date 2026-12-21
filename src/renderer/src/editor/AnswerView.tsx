@@ -52,7 +52,7 @@ import {
   useKeySavedSince,
 } from "../keyRefusals";
 import { useFoundPassages } from "../localPassages";
-import { requestModelMenu, retryModel } from "../modelMenu";
+import { retryModel } from "../modelMenu";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useOnline } from "../online";
 import { ANSWER_PROBLEMS, type AskedWhere, failedAnswerLine, retry } from "../problems";
@@ -258,7 +258,7 @@ export function NoCitationsLine({
       action={{
         label: t("citation.unsupported.choose"),
         testId: "answer-choose-model",
-        onClick: requestModelMenu,
+        onClick: () => useAppStore.getState().openSettings("ai", "chat-model"),
       }}
       className="answer-info"
     >
@@ -290,7 +290,6 @@ export function AnswerError({
   onRetry,
   onRetryWith,
   modelNow = null,
-  chooseHere = false,
   question = null,
   asked = "none",
   tooLong = null,
@@ -313,8 +312,6 @@ export function AnswerError({
   onRetryWith?: ((model: ChatModelChoice) => void) | undefined;
   /** The model the composer's chip shows now. */
   modelNow?: ChatModelChoice | null;
-  /** The composer's model menu is here: "Choose another model" opens it, not Settings. */
-  chooseHere?: boolean;
   /** What was asked, where its Question is known: offline, a local search shows what the Documents say (#763). */
   question?: {
     text: string;
@@ -438,11 +435,7 @@ export function AnswerError({
         ? { label: t("answer.error.removeFromMenu"), onClick: removeFromMenu }
         : kind === "auth" && keySaved && onRetry
           ? { label: t("answer.error.askAgain"), onClick: onRetry }
-          : fixAction(
-              fix,
-              { kind, providerId, modelId, failedAt, chooseHere, onOpenSettings, onRetry },
-              t,
-            );
+          : fixAction(fix, { kind, providerId, modelId, failedAt, onOpenSettings, onRetry }, t);
   return (
     <div contentEditable={false} data-testid="answer-error" data-error-kind={kind}>
       <ProblemLine

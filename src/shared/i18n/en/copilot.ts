@@ -8,11 +8,11 @@ export const messages = {
   "copilot.experimental": "Experimental",
   "copilot.notice.experimental": "Experimental: GitHub may block this sign-in.",
   "copilot.notice.sends":
-    "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to GitHub.",
+    "What you check, edit or ask in a call, with the notes and the parts of your Documents it needs, goes to GitHub.",
   "copilot.notice.sends.details":
-    "Your Questions, the note you’re in and passages from your Documents go to GitHub under your account.",
+    "Your checks, edits, meeting help, the note you’re in and passages from your Documents go to GitHub under your account.",
   "copilot.notice.title": "Use your Copilot plan",
-  "copilot.notice.usage": "Answers count toward your Copilot plan’s usage limits.",
+  "copilot.notice.usage": "Model requests count toward your Copilot plan’s usage limits.",
   "copilot.plan.business": "Copilot Business",
   "copilot.plan.enterprise": "Copilot Enterprise",
   "copilot.plan.free": "Copilot Free",
@@ -43,7 +43,7 @@ export const messages = {
   "copilot.signOut": "Sign out",
   "copilot.signedIn.own": "Signed in to GitHub as {account}",
   "copilot.signedIn.ownNoName": "Signed in to GitHub",
-  "copilot.signedIn.usage": "Answers count toward your plan’s usage limits.",
-  "copilot.use": "Use for Questions",
+  "copilot.signedIn.usage": "Model requests count toward your plan’s usage limits.",
+  "copilot.use": "Use for checks, edits and meetings",
   "copilot.wayBack.signIn": "Sign in with GitHub",
 } as const satisfies Record<string, string>;

@@ -26,8 +26,6 @@ export const messages = {
   "editor.cite.searches": "Searches {scope}",
   "editor.code.auto": "Auto",
   "editor.code.language": "Code language",
-  "editor.edit.handOff": "Continue in the assistant",
-  "editor.edit.handOff.tip": "Continue in the assistant, for a longer request",
   "editor.endnote.label": "Endnote {number}",
   "editor.endnote.labelWithText": "Endnote {number}: {text}",
   "editor.endnote.placeholder": "Write the endnote",
@@ -74,7 +72,7 @@ export const messages = {
 
   // Onboarding: the example note and the "Get started" checklist.
   "editor.hint.empty": "Start writing, or {ask}",
-  "editor.hint.empty.ask": "press {shortcut} to ask a Question…",
+  "editor.hint.empty.ask": "press {shortcut} to ask your AI…",
   "editor.hint.empty.plain": "Start writing…",
   "editor.hint.first": "A note: write here and ask your Documents, every quote checked. {ask}",
   "editor.hint.first.ask": "Press {shortcut} to ask.",

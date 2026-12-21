@@ -129,7 +129,9 @@ test("a release build asks after the first own-AI reply to the User's own reques
   await expect(card).toContainText("Help improve IncarnaMind?");
   await expect(window.getByTestId("usage-data-examples")).toBeHidden();
   await card.getByTestId("usage-data-what").click();
-  await expect(card.getByTestId("usage-data-examples")).toContainText("A Question was asked");
+  await expect(card.getByTestId("usage-data-examples")).toContainText(
+    "Call help was asked with a cloud model from Anthropic",
+  );
   await expect(card).toContainText("Change it any time in Settings → Privacy.");
   await expect(card.getByRole("link", { name: "See every event" })).toBeVisible();
   const sendBox = await card.getByTestId("usage-data-send").boundingBox();

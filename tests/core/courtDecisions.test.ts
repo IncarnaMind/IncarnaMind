@@ -272,7 +272,6 @@ describe("A saved web page as the opinion", { timeout: 30_000 }, () => {
     if (!provider.service) throw new Error("Anthropic has a service.");
     await core.allowDataFlow("chat", provider.service.id);
     core.on("consent.requested", (request) => void core.respondToConsent(request.requestId, true));
-    await core.updateSettings({ user: { webSearch: true } });
     const asking = await core.createMind({ title: "Research" });
     const client = await connectToMind(core, asking.id);
     return { core, asking, client, web, reached, release };

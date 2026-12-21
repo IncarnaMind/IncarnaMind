@@ -10,7 +10,7 @@
 | 命令 | macOS | Windows、Linux |
 | --- | --- | --- |
 | 搜索… | ⌘K | Ctrl+K |
-| 提问 | ⌘J | Ctrl+J |
+| 向你的 AI 提问 | ⌘J | Ctrl+J |
 | 新建笔记 | ⌘T | Ctrl+T |
 | 新建文件夹 | ⇧⌘N | Ctrl+Shift+N |
 | 新建窗口 | ⌥⌘N | — |
