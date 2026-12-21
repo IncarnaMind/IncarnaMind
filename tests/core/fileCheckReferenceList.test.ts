@@ -457,8 +457,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(0);
   });
 
-  // protects=a file checked from an AI's own app, which takes the direct path, is checked as before: its entries as sentences and nothing left out, every page inside Antigravity's 10,000-byte bound; its pages ask about the entries for the lookup alone, in the room the sentences leave (#4382); fails_when=the direct path drops an entry, leaves one out, asks about a line that is no entry's first, or a page passes the bound
-  test("from an AI's own app, a file's entries are checked as sentences, as before", async () => {
+  // protects=a file checked from an AI's own app (direct path) leaves its reference list out of the sentence check and counts it on the card, every page inside Antigravity's 10,000-byte bound (#4244); fails_when=the direct path checks confirmed entries as sentences, drops a prose sentence, fails to count left-out entries, or a page passes the bound
+  test("from an AI's own app, a file's entries are left out and counted, inside Antigravity's bound", async () => {
     const entries = Array.from(
       { length: 40 },
       (_, at) =>
@@ -503,6 +503,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
       };
       const judged: string[] = [];
       const asked: string[] = [];
+      let lastReport: AgentReported | null = null;
       let page = await call<AgentCheckTask>("check_mind_yourself", { mindId });
       for (let round = 0; round < 40; round += 1) {
         expect(page.tooLongCount ?? 0).toBe(0);
@@ -516,13 +517,15 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
         const reported: AgentReported = await call<AgentReported>("report_check", {
           mindId,
           task: page.task,
-          results: page.sentences.map(({ n }) => ({
+          results: page.sentences.map(({ n, text }) => ({
             n,
-            verdict: "not found",
+            verdict:
+              text === "Harbour report" || text === "References" ? "nothing to check" : "not found",
             explanation: "The Documents don't say.",
           })),
           ...(page.references && { references: reader(page.references) }),
         });
+        lastReport = reported;
         if (!reported.sentences?.length || !reported.task) break;
         page = {
           ...page,
@@ -531,17 +534,19 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
           references: reported.references,
         };
       }
-      expect(asked.length).toBeGreaterThan(0);
+      expect(asked).toHaveLength(entries.length);
       for (const shown of asked) {
         expect(entries.some((entry) => entry.startsWith(shown.split(" … ")[0] ?? ""))).toBe(true);
       }
       for (const sentence of prose) expect(judged).toContain(sentence);
-      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(true);
+      for (const entry of entries) expect(judged.some((line) => entry.includes(line))).toBe(false);
+      expect(lastReport?.counts?.needLook).toBe(prose.length);
       const client = await connectToFileCheck(core, report.id);
       await client.settled();
-      expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(0);
-      // Its answer is kept for the lookup: each entry it was asked about, named.
-      expect(readReferenceAnswers(client.doc).named.size).toBe(asked.length);
+      expect(referencesLeftOutOf(readMind(client), mindCheckOf(client.doc)?.skipped ?? [])).toBe(
+        entries.length,
+      );
+      expect(readReferenceAnswers(client.doc).named.size).toBe(entries.length);
     } finally {
       await agy.close();
       core.close();

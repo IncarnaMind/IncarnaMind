@@ -96,6 +96,12 @@ export interface ReferenceQuestions {
   byTask: Map<string, ReferenceAsk[]>;
 }
 
+/** A direct check's reference questions and, for `again: true`, lines already judged. */
+export interface DirectRefs {
+  references?: ReferenceQuestions;
+  doneIds?: ReadonlySet<string>;
+}
+
 /**
  * What a draw may offer its page of the reference list: every whole entry, in order, each proposed
  * Block of which no page asked about yet and has its lines still to judge (`open`) all `free`, or

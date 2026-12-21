@@ -1,0 +1,612 @@
+/**
+ * A file checked from the User's AI's own app (Antigravity, Gemini CLI or Cursor, via the Check
+ * button's Ask link or a copied check request) leaves its confirmed reference-list entries out of
+ * the sentence check and counts them on the card, by the exact same rule as the in-app Check
+ * (#4244). Through the core's public interface, with a scripted own-app MCP client.
+ */
+
+import { EditorState } from "@tiptap/pm/state";
+import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import type { AgentCheckTask, AgentReported } from "../../src/core/agents/access";
+import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
+import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
+import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
+import { mindCheckOf } from "../../src/shared/mindCheck";
+import { writeVerification } from "../../src/shared/verification";
+import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { checkingModel } from "../helpers/checks";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToFileCheck } from "../helpers/fileChecks";
+import { connectToMind } from "../helpers/mindClient";
+import { heading, note, readMind, writeMind } from "../helpers/minds";
+import {
+  ALDRIDGE,
+  type Answer,
+  BHATIA,
+  COLE,
+  every,
+  LOG,
+  longSentence,
+  PROSE,
+  reader,
+  ZH,
+  ZH_PROSE,
+} from "../helpers/referenceLists";
+import { startReferenceServices } from "../helpers/referenceServices";
+
+beforeAll(async () => {
+  await buildAgentShim();
+}, 60_000);
+
+const SMITHS = [
+  "Smith, J. later reported that 511 vessels called at Berth 1 in 2025.",
+  "J. Smith reported that 511 vessels called at Berth 1 in 2025.",
+  "J. Smith reviewed the harbour data for 2025 and found 511 calls at Berth 1.",
+  "Smith, J. (2025) reported that 511 vessels called at Berth 1.",
+] as const;
+const ZHANG = "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。";
+const UNNUMBERED = [ALDRIDGE, BHATIA].map((entry) => entry.replace(/^\[\d+\] /, ""));
+
+interface OwnAppOptions {
+  client?: "antigravity" | "gemini-cli" | "cursor";
+  again?: boolean;
+  lookUp?: boolean;
+  /** Use an editable handed-over file Note so the User can edit Blocks while the model answers. */
+  editableNote?: boolean;
+  /** Runs once right after the first page is drawn and before its report is sent. */
+  beforeFirstReport?: (ctx: {
+    mindId: string;
+    edit: (change: (blocks: Y.XmlFragment) => void) => Promise<void>;
+    abandon: () => void;
+  }) => Promise<void>;
+}
+
+async function checkFileFromOwnApp(
+  paragraphs: readonly string[],
+  answer: Answer = reader,
+  options: OwnAppOptions = {},
+) {
+  const clientKind = options.client ?? "antigravity";
+  const services = options.lookUp ? await startReferenceServices({ works: [] }) : null;
+  const { core } = await startAgentsCore(
+    checkingModel({}, []),
+    {
+      ...(services && {
+        referenceLookup: { crossref: services.url, arxiv: services.url, openalex: services.url },
+      }),
+    },
+    { modelSetUp: false },
+  );
+  const sources = await createSourceFolder();
+  const coast = await core.createLibraryGroup({ name: "Coast", description: "The sea." });
+  const [log, report] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Harbour log.md", LOG),
+    ...(options.editableNote
+      ? []
+      : [await writeSourceFile(sources, "Report.md", `${paragraphs.join("\n\n")}\n`)]),
+  ]);
+  if (!log) throw new Error("The log wasn't added.");
+  await core.assignDocumentGroup(log.id, coast.id);
+  if (report) await core.assignDocumentGroup(report.id, coast.id);
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name:
+      clientKind === "antigravity"
+        ? "Antigravity"
+        : clientKind === "cursor"
+          ? "Cursor"
+          : "Gemini CLI",
+    client: clientKind,
+    folderIds: [coast.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  let editableClient: Awaited<ReturnType<typeof connectToMind>> | null = null;
+  try {
+    let mindId: string;
+    let client: { doc: Y.Doc; blocks: Y.XmlFragment; settled: () => Promise<void> };
+    if (options.editableNote) {
+      const created = await core.createMind({ title: "Report", folderId: coast.id });
+      mindId = created.id;
+      editableClient = await connectToMind(core, mindId);
+      const blocks = paragraphs.map((p) =>
+        p.startsWith("#") ? heading(1, p.replace(/^#+\s*/, "")) : note(p),
+      );
+      writeMind(editableClient, blocks);
+      editableClient.doc.transact(() => {
+        writeVerification(editableClient?.doc.getMap(MIND_SETTINGS_FIELD) as Y.Map<unknown>, {
+          documentId: "harbour-report",
+          documentName: "Report.docx",
+          pages: Object.fromEntries(blocks.map((block) => [String(block.attrs?.id), 1])),
+          claims: null,
+          comments: false,
+        });
+      });
+      await editableClient.settled();
+      client = editableClient;
+    } else {
+      if (!report) throw new Error("The report wasn't added.");
+      const start = await core.checkItem({ item: { kind: "file", documentId: report.id } });
+      if (start.kind !== "ask") throw new Error(`The Check wasn't handed over: ${start.kind}`);
+      mindId = start.targetId;
+      client = await connectToFileCheck(core, report.id);
+      await client.settled();
+    }
+    const askedReq = await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    if ("text" in askedReq) expect(askedReq.text).toContain("Report");
+    const headings = new Set(
+      paragraphs
+        .filter((paragraph) => paragraph.startsWith("#"))
+        .map((paragraph) => paragraph.replace(/^#+\s*/, "")),
+    );
+
+    const call = async <T>(name: string, args: Record<string, unknown>) => {
+      const raw = await agent.callTool({ name, arguments: args });
+      const text = resultText(raw);
+      if (clientKind === "antigravity") {
+        expect(Buffer.byteLength(text, "utf8"), name).toBeLessThanOrEqual(ANTIGRAVITY_RESULT_BYTES);
+      }
+      return {
+        isError: (raw as { isError?: boolean }).isError === true,
+        text,
+        data: (raw as { isError?: boolean }).isError ? null : (JSON.parse(text) as T),
+      };
+    };
+
+    const asked: string[] = [];
+    const drawn: string[] = [];
+    const pages: (AgentCheckTask | AgentReported)[] = [];
+    let lastReport: AgentReported | null = null;
+    let hookRan = false;
+
+    const drawFresh = async (task?: string) => {
+      const res = await call<AgentCheckTask>("check_mind_yourself", {
+        mindId,
+        ...(options.again && { again: true }),
+        ...(task && { task }),
+      });
+      expect(res.isError, res.text).toBe(false);
+      return res.data as AgentCheckTask;
+    };
+
+    let page: AgentCheckTask = await drawFresh();
+    for (let round = 0; round < 60; round += 1) {
+      pages.push(page);
+      if (page.sentences.length === 0 && !page.more) break;
+      if (page.sentences.length === 0) {
+        page = await drawFresh(page.task);
+        continue;
+      }
+      drawn.push(...page.sentences.map(({ text }) => text));
+      asked.push(...(page.references ?? []).map(({ text }) => text));
+      const references = page.references ? answer(page.references) : undefined;
+      if (!hookRan && options.beforeFirstReport) {
+        hookRan = true;
+        let abandoned = false;
+        await options.beforeFirstReport({
+          mindId,
+          edit: async (change) => {
+            client.doc.transact(() => change(client.blocks));
+            await client.settled();
+          },
+          abandon: () => {
+            abandoned = true;
+          },
+        });
+        if (abandoned) {
+          page = await drawFresh();
+          continue;
+        }
+      }
+      const reportedRes = await call<AgentReported>("report_check", {
+        mindId,
+        task: page.task,
+        results: page.sentences.map(({ n, text }) => ({
+          n,
+          verdict: headings.has(text) ? "nothing to check" : "not found",
+          explanation: "The Documents don't say.",
+        })),
+        ...(references !== undefined && { references }),
+      });
+      if (reportedRes.isError) {
+        // Refused (e.g. a prose sentence changed while answering): retry with a fresh draw.
+        page = await drawFresh();
+        continue;
+      }
+      const reported = reportedRes.data as AgentReported;
+      lastReport = reported;
+      pages.push(reported);
+      if (reported.sentences && reported.sentences.length > 0 && reported.task) {
+        page = {
+          ...page,
+          task: reported.task,
+          sentences: reported.sentences,
+          references: reported.references,
+          more: reported.more,
+        };
+        continue;
+      }
+      if (reported.next && !reported.counts) {
+        page = await drawFresh();
+        continue;
+      }
+      break;
+    }
+
+    await client.settled();
+    const root = readMind(client);
+    const skipped = mindCheckOf(client.doc)?.skipped ?? [];
+    const leftOut = referencesLeftOutOf(root, skipped);
+    const counted = sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
+      ({ text }) => text,
+    );
+    const marked = claimSpans(root, null).map(({ sentence }) => sentence.text);
+    const looked = services ? await core.checkReferences(mindId) : null;
+    const judged = (texts: readonly string[]) =>
+      paragraphs.filter(
+        (paragraph) => !paragraph.startsWith("#") && texts.some((text) => paragraph.includes(text)),
+      );
+    return {
+      asked,
+      drawn,
+      pages,
+      lastReport,
+      checked: judged(drawn),
+      marked: judged(marked),
+      leftOut,
+      counted,
+      lookedUp:
+        looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],
+      sent: (services?.requests ?? []).map(({ path }) =>
+        decodeURIComponent(path.replace(/\+/g, " ")),
+      ),
+    };
+  } finally {
+    editableClient?.doc.destroy();
+    await agent.close();
+    core.close();
+    await services?.close();
+  }
+}
+
+describe("a file checked from an AI's own app leaves its reference list out (#4244)", () => {
+  // protects=a file without a reference list on the own-app route gets no references field, leaves nothing out, and checks every prose sentence; fails_when=a page carries references or the card counts left-out entries
+  test("a file without a reference list asks nothing about references and leaves nothing out", async () => {
+    const run = await checkFileFromOwnApp(["# Harbour report", ...PROSE]);
+    expect(run.asked).toEqual([]);
+    expect(run.pages.every((page) => page.references === undefined)).toBe(true);
+    expect(run.checked).toEqual(PROSE);
+    expect(run.marked).toEqual(PROSE);
+    expect(run.leftOut).toBe(0);
+    expect(run.lastReport?.counts?.needLook).toBe(PROSE.length);
+  });
+
+  // protects=a file checked via either the Ask link or a copied check request leaves confirmed entries out of sentences and counts, shows them on the card, and looks them up without sending sentences; fails_when=an entry is checked as a sentence, left uncounted on the card, or a sentence is sent to lookup
+  test.each([
+    ["Antigravity", { client: "antigravity" as const }],
+    ["Cursor", { client: "cursor" as const }],
+    ["Gemini CLI", { client: "gemini-cli" as const }],
+  ])(
+    "confirmed entries are left out, counted on the card, and looked up (%s)",
+    async (_, opts) => {
+      const run = await checkFileFromOwnApp(
+        ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+        reader,
+        { ...opts, lookUp: true },
+      );
+      expect(run.asked).toEqual([ALDRIDGE, BHATIA, COLE]);
+      expect(run.checked).toEqual(PROSE);
+      expect(run.marked).toEqual(PROSE);
+      expect(run.leftOut).toBe(3);
+      expect(run.lastReport?.counts?.needLook).toBe(PROSE.length);
+      expect(run.lookedUp).toHaveLength(3);
+      expect(run.sent.filter((req) => req.includes("vessels"))).toEqual([]);
+    },
+    60_000,
+  );
+
+  // protects=a long report with 80 prose sentences and 40 long references fits inside Antigravity's 10,000-byte bound, leaves all 40 entries out, and checks all 80 prose sentences; fails_when=full prose pages starve the reference list or any response exceeds the bound
+  test("a long report with 80 prose sentences and 40 references leaves all 40 out on Antigravity", async () => {
+    const prose = Array.from(
+      { length: 80 },
+      (_, at) => `Berth ${at + 1} handled ${500 + at} vessels during the 2025 harbour survey.`,
+    );
+    const entries = Array.from(
+      { length: 40 },
+      (_, at) =>
+        `[${at + 1}] Aldridge, A., Bhatia, B. and Cole, M. (${2000 + at}). Coastal sediment transport and harbour dredging records for berth ${at + 1}, a long-run survey. Journal of Maritime Studies, ${at + 1}(2), ${10 + at}-${30 + at}. doi:10.5555/jms.${2000 + at}.${at + 1}`,
+    );
+    const run = await checkFileFromOwnApp([
+      "# Harbour report",
+      ...prose,
+      "# References",
+      ...entries,
+    ]);
+    expect(run.asked).toHaveLength(40);
+    expect(run.checked).toEqual(prose);
+    expect(run.leftOut).toBe(40);
+    expect(run.lastReport?.counts?.needLook).toBe(80);
+  }, 60_000);
+
+  // protects=when the model omits references, gives [], invalid numbers, or a non-array, every entry is checked as sentences (fail closed); fails_when=any entry is dropped unjudged
+  const invalidAnswers: readonly (readonly [string, Answer])[] = [
+    ["omitted", () => undefined],
+    ["empty list", () => []],
+    ["unknown number", () => [999]],
+    ["mixed unknown number", () => [1, 999]],
+    ["non-array", () => "1"],
+  ];
+  test.each(invalidAnswers)(
+    "an unanswered or invalid references answer (%s) checks every entry as sentences",
+    async (_, answer) => {
+      const run = await checkFileFromOwnApp(
+        ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+        answer,
+      );
+      expect(run.checked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
+      expect(run.leftOut).toBe(0);
+    },
+    60_000,
+  );
+
+  // protects=an entry the model omits is handed on the next page and checked as a sentence, while named entries stay left out; fails_when=the omitted entry is dropped
+  test("an entry the model omits is checked on the next page", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      (asked) => reader(asked.filter(({ text }) => text !== BHATIA)),
+    );
+    expect(run.checked).toEqual([...PROSE, BHATIA]);
+    expect(run.leftOut).toBe(2);
+  });
+
+  // protects=a wrapped 3-entry list counts as 3 when named whole, and omitting one Block of a wrapped entry checks that entry whole; fails_when=wrapped entries miscount or leave half an entry unjudged
+  test("wrapped reference list stays 3 entries; omitting one line checks that entry whole", async () => {
+    const wrapped = [
+      "Cole, M. (2019). Widgets and the tide. In: Journal of Maritime",
+      "Springer,",
+      "Smith, J. (2020). Harbour sediment transport. Marine Geology, 14(2), 1-10.",
+      "Jones, K. (2021). Coastal currents in winter. Ocean Science. doi:10.5555/winter.2021",
+    ];
+    const whole = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ...wrapped],
+      every,
+    );
+    expect(whole.checked).toEqual(PROSE);
+    expect(whole.leftOut).toBe(3);
+
+    const partial = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ...wrapped],
+      (asked) => every(asked.filter(({ text }) => text !== "Springer,")),
+    );
+    expect(partial.checked).toEqual([...PROSE, ...wrapped.slice(0, 2)]);
+    expect(partial.leftOut).toBe(2);
+  });
+
+  // protects=abandoning a page before reporting forgets its asked entries so the next check_mind_yourself asks again; fails_when=abandoned entries are skipped or never re-asked
+  test("a model that walks away from page 1 and draws again is asked about the list again", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      reader,
+      {
+        beforeFirstReport: async ({ abandon }) => {
+          abandon();
+        },
+      },
+    );
+    expect(run.asked).toEqual([ALDRIDGE, BHATIA, COLE, ALDRIDGE, BHATIA, COLE]);
+    expect(run.checked).toEqual(PROSE);
+    expect(run.leftOut).toBe(3);
+  });
+
+  // protects=an entry edited while the model answers is checked as a sentence on the next page, while unchanged entries stay left out; fails_when=edited words are silently left out
+  test("an entry edited while the model answers is checked on the next page", async () => {
+    const added = "Berth 9 handled 999 vessels in 2025.";
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      every,
+      {
+        editableNote: true,
+        beforeFirstReport: async ({ edit }) => {
+          await edit((blocks) => {
+            for (const child of blocks.toArray()) {
+              if (child instanceof Y.XmlElement && child.toString().includes("Bhatia")) {
+                child.delete(0, child.length);
+                child.insert(0, [new Y.XmlText(`${BHATIA} ${added}`)]);
+              }
+            }
+          });
+        },
+      },
+    );
+    expect(run.drawn.some((line) => line.includes(added))).toBe(true);
+    expect(run.leftOut).toBe(2);
+  });
+
+  // protects=when a report is refused because a prose sentence changed, the retry asks about the list again; fails_when=the retry loses the list
+  test("a report refused for a changed prose sentence still asks about the list on retry", async () => {
+    const updated = "Berth 1 handled 512 vessels in 2025.";
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      reader,
+      {
+        editableNote: true,
+        beforeFirstReport: async ({ edit }) => {
+          await edit((blocks) => {
+            for (const child of blocks.toArray()) {
+              if (child instanceof Y.XmlElement && child.toString().includes("511 vessels")) {
+                child.delete(0, child.length);
+                child.insert(0, [new Y.XmlText(updated)]);
+              }
+            }
+          });
+        },
+      },
+    );
+    expect(run.drawn).toContain(updated);
+    expect(run.leftOut).toBe(3);
+  });
+
+  // protects=a check with again:true on the own-app route leaves named entries out and checks omitted entries on the next page without dropping any sentence; fails_when=an omitted entry is dropped or an entry is checked twice
+  test("again:true leaves named entries out and checks omitted ones", async () => {
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+      (asked) => reader(asked.filter(({ text }) => text !== BHATIA)),
+      { again: true },
+    );
+    expect(run.checked).toEqual([...PROSE, BHATIA]);
+    expect(run.leftOut).toBe(2);
+  });
+
+  // protects=when a single sentence fills most of Antigravity's 10,000-byte bound, it is still checked and every remaining entry is either left out or checked (0 lost); fails_when=the sentence is marked too long or any entry is stranded
+  test("a long sentence filling most of Antigravity's bound still goes, with zero entries lost", async () => {
+    const huge = longSentence(7_500);
+    const entries = Array.from(
+      { length: 20 },
+      (_, at) =>
+        `[${at + 1}] Aldridge, A. (${2000 + at}). Coastal Sediment Record ${at + 1}. Maritime Press, 14(2), 45-62.`,
+    );
+    const run = await checkFileFromOwnApp([huge, "# References", ...entries], reader);
+    expect(run.drawn).toContain(huge);
+    const checkedEntries = entries.filter((entry) =>
+      run.drawn.some((line) => entry.startsWith(line)),
+    );
+    expect(run.leftOut + checkedEntries.length).toBe(entries.length);
+  });
+
+  // protects=if every non-list sentence is too long for any page, the waiting reference entries are still checked instead of stranded; fails_when=the check ends with 0 entries checked and 0 left out
+  test("when every non-list sentence is too long, waiting entries are still checked", async () => {
+    const tooLong = longSentence(12_000);
+    const run = await checkFileFromOwnApp([tooLong, ALDRIDGE, BHATIA, COLE], reader);
+    expect(run.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
+    expect(run.drawn.some((line) => BHATIA.includes(line))).toBe(true);
+    expect(run.drawn.some((line) => COLE.includes(line))).toBe(true);
+    expect(run.leftOut).toBe(0);
+  });
+
+  // protects=of two identical entries only the named Block is left out, and a body copy of an entry is still checked; fails_when=a Block key leaks across identical text
+  test("duplicate entries and a body copy of an entry are handled per Block", async () => {
+    const dup = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ALDRIDGE, ALDRIDGE, COLE],
+      (asked) => [
+        asked.findIndex(({ text }) => text === ALDRIDGE) + 1,
+        ...reader(asked.filter(({ text }) => text === COLE)),
+      ],
+    );
+    expect(dup.leftOut).toBe(2);
+    expect(dup.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
+
+    const bodyCopy = await checkFileFromOwnApp(
+      ["# Harbour report", ALDRIDGE, ...PROSE, "# References", ALDRIDGE, BHATIA],
+      every,
+    );
+    expect(bodyCopy.leftOut).toBe(2);
+    expect(bodyCopy.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
+  });
+
+  // protects=every English sentence listed in #4244's second box stays checked on the own-app route, even when the model names every Block it is asked about; fails_when=any listed sentence is left out or lost
+  test.each([
+    ["a careful reader", reader],
+    ["a model that names every Block", every],
+  ])(
+    "every English sentence in #4244's second box is still checked (%s)",
+    async (_, answer) => {
+      const verified = "The sources below were checked against the 2025 maritime register.";
+      const cases: readonly (readonly [
+        heading: string,
+        lines: readonly string[],
+        leftOut: number,
+      ])[] = [
+        ["# References", [verified], 0],
+        ["# References", [verified, ALDRIDGE, BHATIA], 2],
+        ["# Literature", [verified], 0],
+        ["# Literature", [verified, ALDRIDGE, BHATIA], 2],
+        ["# Literature", [SMITHS[0], SMITHS[3].replace("Berth 1", "Berth 2")], 0],
+        ...[
+          "We recommend upgrading shore power at Berth 1 next year.",
+          "1. Recommendation: upgrade shore power at Berth 1 next year.",
+          "this result supports upgrading shore power at Berth 1 next year.",
+          ...SMITHS,
+          "Yes.",
+          "Revenue.",
+          "Conclusion",
+          "ท่าเรือรับเรือ 511 ลำในปี 2025.",
+          "부산항은 2025년에 511척의 선박을 받았다.",
+        ].map((sentence) => ["# References", [ALDRIDGE, BHATIA, sentence], 2] as const),
+        ...SMITHS.map((sentence) => ["# References", [...UNNUMBERED, sentence], 2] as const),
+        ...SMITHS.map((sentence) => ["# Literature", [...UNNUMBERED, sentence], 2] as const),
+      ];
+      for (const [heading, lines, leftOutCount] of cases) {
+        const expected = lines.filter((line) => ![ALDRIDGE, BHATIA, ...UNNUMBERED].includes(line));
+        const run = await checkFileFromOwnApp(
+          ["# Harbour report", ...PROSE, heading, ...lines],
+          answer,
+        );
+        expect({ heading, lines, checked: run.checked }).toEqual({
+          heading,
+          lines,
+          checked: [...PROSE, ...expected],
+        });
+        expect({ heading, lines, leftOut: run.leftOut }).toEqual({
+          heading,
+          lines,
+          leftOut: leftOutCount,
+        });
+      }
+    },
+    180_000,
+  );
+
+  // protects=every Simplified Chinese sentence listed in #4244's second box stays checked on the own-app route, even when the model names every Block it is asked about; fails_when=any listed Chinese sentence is left out or lost
+  test.each([
+    ["a careful reader", reader],
+    ["a model that names every Block", every],
+  ])(
+    "every Simplified Chinese sentence in #4244's second box is still checked (%s)",
+    async (_, answer) => {
+      const [first, second] = ZH;
+      const zhUnnumbered = [first, second].map((entry) => entry.replace(/^\[\d+\] /, ""));
+      const verified = "以下文献均已与 2025 年海事登记册核对。";
+      const cases: readonly (readonly [
+        heading: string,
+        lines: readonly string[],
+        leftOut: number,
+      ])[] = [
+        ["# 参考资料", [verified], 0],
+        ["# 参考资料", [verified, first, second], 2],
+        ["# 参考文献", [verified], 0],
+        ["# 参考文献", [verified, first, second], 2],
+        ...[
+          "我们认为青港明年应当升级岸电设备。",
+          "1. 建议：明年为一号泊位升级岸电设备。",
+          "张三报告称 2025 年有 511 艘船停靠一号泊位。",
+          ZHANG,
+          "是。",
+          "收入。",
+          "结论",
+        ].map((sentence) => ["# 参考文献", [first, second, sentence], 2] as const),
+        ["# 参考文献", [...zhUnnumbered, ZHANG], 2],
+      ];
+      for (const [heading, lines, leftOutCount] of cases) {
+        const expected = lines.filter((line) => ![first, second, ...zhUnnumbered].includes(line));
+        const run = await checkFileFromOwnApp(
+          ["# 港口报告", ...ZH_PROSE, heading, ...lines],
+          answer,
+        );
+        expect({ heading, lines, checked: run.checked }).toEqual({
+          heading,
+          lines,
+          checked: [...ZH_PROSE, ...expected],
+        });
+        expect({ heading, lines, leftOut: run.leftOut }).toEqual({
+          heading,
+          lines,
+          leftOut: leftOutCount,
+        });
+      }
+    },
+    180_000,
+  );
+});

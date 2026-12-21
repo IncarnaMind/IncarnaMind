@@ -2898,6 +2898,8 @@ export function createAgentAccess(
     redo?: Redo,
     carried?: string,
   ): DirectPage<R> => {
+    const existing = deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
+    if (way === "call" && existing) refs.forgetUnanswered(existing);
     const found = deps.checkTask(
       mind.id,
       checkReach(pairing),
@@ -2906,7 +2908,11 @@ export function createAgentAccess(
       undefined,
       false,
       runKey,
-      deps.checkRuns.direct.get(directKey(pairing.id, mind.id))?.again?.apart,
+      existing?.again?.apart,
+      {
+        references: existing?.references,
+        ...(every && existing?.again && { doneIds: existing.again.ids }),
+      },
     );
     if (!found.ok) throw notJudged(found.reason, mind, pairing);
     workOut.checks(pairing.id, mind.id);
@@ -2914,6 +2920,7 @@ export function createAgentAccess(
       task,
       frames,
       sentences: allSentences,
+      referenceOffer,
       sheets,
       framingSheets,
       sheetFraming,
@@ -3291,6 +3298,18 @@ export function createAgentAccess(
           eligible = restEligible;
           continue;
         }
+        const directRefs = refs.fitDirect({
+          check,
+          offer: referenceOffer,
+          sheets,
+          shownCount,
+          pageOf,
+          handedOn,
+          fitWhile,
+          fitWhileBound,
+          bound,
+        });
+        shownCount = directRefs.count;
         const shown = eligible.slice(0, shownCount);
         deps.keepTaskOnly(
           mind.id,
@@ -3305,7 +3324,7 @@ export function createAgentAccess(
         check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
-        const asks = refs.beside(check, mind, task, sheets, fitWhile, pageOf(shownCount), handedOn);
+        const asks = directRefs.claim(task);
         return {
           kind: "page",
           result: packDirectSheets(
@@ -3317,6 +3336,29 @@ export function createAgentAccess(
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),
         };
+      }
+      if (tooLongItems.length > 0 && referenceOffer && referenceOffer.length > 0) {
+        const retry = directPage(
+          pairing,
+          mind,
+          every,
+          scopeMindId,
+          notRead,
+          runKey,
+          way,
+          lead,
+          around,
+          redo,
+          carried,
+        );
+        if (
+          retry.kind === "none" &&
+          tooLongNotice !== undefined &&
+          retry.tooLongNotice === undefined
+        ) {
+          return { ...retry, tooLongNotice };
+        }
+        return retry;
       }
     }
     // The task of a page with nothing left is handed out too, and its report answered as the core
@@ -6705,6 +6747,12 @@ export function createAgentAccess(
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               conversationHeld.delete(mind.id);
               releaseTask(mind.id, task, share);
+            } else if (
+              !share &&
+              holder &&
+              (landed.reason === "changed" || landed.reason === "unknown-task")
+            ) {
+              refs.forget(holder, task);
             }
             throw notJudged(landed.reason, mind, pairing);
           }
@@ -6718,7 +6766,9 @@ export function createAgentAccess(
               reportHookError("citationsMade", mind.id, pairing, error);
             }
           }
-          refs.answer(share, directKey(pairing.id, mind.id), mind.id, task, input.references);
+          const leftOutNow = landed.value.settingsReadOnly
+            ? false
+            : refs.answer(share, directKey(pairing.id, mind.id), mind.id, task, input.references);
           const {
             marked,
             unconfirmed,
@@ -6804,7 +6854,7 @@ export function createAgentAccess(
             }
             if (unconfirmed.length === 0 && unreported.length === 0 && changed.length === 0) {
               trackedAgain.byTask.delete(task);
-              if (left) {
+              if (left && !leftOutNow) {
                 moreAgainPending = left.unskipped().some((id) => !trackedAgain.ids.has(id));
               } else {
                 const leftAgain = deps.checkTask(
@@ -6831,7 +6881,7 @@ export function createAgentAccess(
           // and the run: what the run ended with evidence it couldn't keep is no page left (#3961).
           const again = unconfirmed.length > 0 || unreported.length > 0;
           const pendingNow = () => {
-            if (left) return left.pending();
+            if (left && !leftOutNow) return left.pending();
             const leftNow = deps.checkTask(
               mind.id,
               inScope,
