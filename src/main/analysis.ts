@@ -12,7 +12,6 @@
 import {
   app,
   type BrowserWindow,
-  type CustomScheme,
   type IpcMainEvent,
   ipcMain,
   type Session,
@@ -31,7 +30,6 @@ import {
 import {
   ANALYSIS_CHANNELS,
   ANALYSIS_ORIGIN,
-  ANALYSIS_SCHEME,
   type AnalysisReady,
   type AnalysisReply,
   type AnalysisRequest,
@@ -66,13 +64,9 @@ import {
 } from "./analysisStart";
 import { createAnalysisSandboxWindow, isAnalysisWindow } from "./analysisWindow";
 
-export { isAnalysisWindow };
+export { ANALYSIS_SCHEME_PRIVILEGES } from "./schemes";
 
-/** Registered with the app's other privileged schemes, before it is ready (index.ts). */
-export const ANALYSIS_SCHEME_PRIVILEGES: CustomScheme = {
-  scheme: ANALYSIS_SCHEME,
-  privileges: { standard: true, secure: true, supportFetchAPI: true },
-};
+export { isAnalysisWindow };
 
 const START_LIMIT_MS = ANALYSIS_START_WAIT_MS;
 /** The window and its spare interpreter wait this long for the next job before they close, freeing their memory. */

@@ -13,6 +13,7 @@ import { AiUseSettings } from "./AiUseSettings";
 import { DetailsLine } from "./DetailsLine";
 import { ModelRuntimeFolderLine } from "./ModelRuntimeFolderLine";
 import { useWordsWaiting } from "./meetings/WordsWaitingLine";
+import { CrashReports } from "./PrivacyCrashReports";
 import { PrivacySandboxNotices } from "./PrivacySandboxNotices";
 import { PrivacyServices, SERVICES_UNDO_PLACE } from "./PrivacyServices";
 import { MovedToAi } from "./settings/MovedToAi";
@@ -22,7 +23,6 @@ import {
   SettingsRow,
   SettingsSection,
   SettingsSwitch,
-  SettingsSwitchRow,
 } from "./settings/SettingsGroup";
 import {
   type SettingSaveFailure,
@@ -42,8 +42,18 @@ export function PrivacySettings() {
   const [flows, setFlows] = useState<RegisteredDataFlow[] | null>(null);
   const [traffic, setTraffic] = useState<NetworkTraffic[] | null>(null);
   // As loaded with the app, until the core's answer below.
-  const [choices, setChoices] = useState<PrivacyChoices | null>(
-    () => useAppStore.getState().privacy,
+  const [choicesLoad, setChoicesLoad] = useState<{
+    value: PrivacyChoices | null;
+    failed: boolean;
+  }>(() => ({ value: useAppStore.getState().privacy, failed: false }));
+  const choices = choicesLoad.value;
+  const setChoices = useCallback(
+    (next: PrivacyChoices | null | ((current: PrivacyChoices | null) => PrivacyChoices | null)) =>
+      setChoicesLoad((prev) => ({
+        value: typeof next === "function" ? next(prev.value) : next,
+        failed: false,
+      })),
+    [],
   );
   const updateCheckSave = useSettingSave();
   const usageDataSave = useSettingSave();
@@ -57,9 +67,16 @@ export function PrivacySettings() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     refreshFlows();
     refreshTraffic();
-    core.getPrivacySettings().then(setChoices, reportError);
+    core.getPrivacySettings().then(
+      (loaded) => active && setChoicesLoad({ value: loaded, failed: false }),
+      (failure) => {
+        if (active) setChoicesLoad((prev) => ({ ...prev, failed: true }));
+        reportError(failure);
+      },
+    );
     /** Rerank's kind, last seen: its download's progress changes neither flows nor traffic. */
     let rerankKind: string | null | undefined;
     const stops = [
@@ -78,12 +95,13 @@ export function PrivacySettings() {
         refreshTraffic();
       }),
       core.on("privacy.changed", (changed) => {
-        setChoices(changed);
+        setChoicesLoad({ value: changed, failed: false });
         refreshTraffic();
       }),
       core.on("chatGptPlan.changed", refreshTraffic),
     ];
     return () => {
+      active = false;
       for (const stop of stops) stop();
     };
   }, [refreshFlows, refreshTraffic]);
@@ -120,6 +138,8 @@ export function PrivacySettings() {
   };
 
   const inUse = flows?.filter((flow) => flow.services.length > 0) ?? [];
+  const usageDataAvailable =
+    choices !== null ? choices.usageData.available : choicesLoad.failed ? false : null;
 
   return (
     <div data-testid="privacy-settings" className="flex flex-col gap-6">
@@ -181,8 +201,8 @@ export function PrivacySettings() {
         )}
         <SettingsHelp className="flex flex-col gap-1">
           <p>{t("privacy.traffic.intro")}</p>
-          {choices !== null && (
-            <p>{t(choices.usageData.available ? "privacy.intro.usageData" : "privacy.intro")}</p>
+          {usageDataAvailable !== null && (
+            <p>{t(usageDataAvailable ? "privacy.intro.usageData" : "privacy.intro")}</p>
           )}
         </SettingsHelp>
         <div className="px-4">
@@ -221,7 +241,7 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
-      <AiUseSettings usageDataAvailable={choices ? choices.usageData.available : null} />
+      <AiUseSettings usageDataAvailable={usageDataAvailable} />
 
       {/* Only a copy built with a crash-report address can send reports, so only it offers them. */}
       {choices?.crashReports.available && (
@@ -387,39 +407,5 @@ function TrafficItem({
     >
       <SettingSaveProblem failed={failed} setting={t(`privacy.traffic.${traffic.id}`)} />
     </SettingsRow>
-  );
-}
-
-function CrashReports({
-  enabled,
-  failed,
-  onChange,
-}: {
-  enabled: boolean;
-  failed: SettingSaveFailure | null;
-  onChange(enabled: boolean): void;
-}) {
-  const t = useT();
-  return (
-    <SettingsSection title={t("privacy.crashReports.title")} testId="crash-reports">
-      <SettingsGroup>
-        <SettingsSwitchRow
-          label={t("privacy.crashReports.toggle")}
-          detail={
-            <DetailsLine
-              testId="crash-reports-description"
-              details={t("privacy.crashReports.body.details")}
-            >
-              {t("privacy.crashReports.body")}
-            </DetailsLine>
-          }
-          checked={enabled}
-          onChange={onChange}
-          switchTestId="crash-reports-switch"
-        >
-          <SettingSaveProblem failed={failed} setting={t("privacy.crashReports.toggle")} />
-        </SettingsSwitchRow>
-      </SettingsGroup>
-    </SettingsSection>
   );
 }

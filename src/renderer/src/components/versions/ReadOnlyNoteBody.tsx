@@ -1,4 +1,3 @@
-import "katex/dist/katex.min.css";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useState } from "react";
