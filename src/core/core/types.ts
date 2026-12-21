@@ -192,6 +192,6 @@ export interface Core extends CoreApi, CoreEventSource {
   closingFiles(): Promise<void> | null;
   /** Marks the conversations whose files `closingFiles` left unfinished, for the next start to remove. */
   markFilesUnfinished(): Promise<void>;
-  /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
-  close(): void;
+  /** Stops in-flight work, waits for it to settle, closes the database and drops all listeners. Safe to call twice. */
+  close(): Promise<void>;
 }
