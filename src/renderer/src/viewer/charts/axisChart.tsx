@@ -1,5 +1,5 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
-import type { ChartData } from "../../../../core/documents/formats/officeChart";
+import type { ChartData, ChartSeries } from "../../../../core/documents/formats/officeChart";
 import { chartTextWidth, fitLabel, planCategoryLabels } from "./chartLabels";
 import { axisScaleFor } from "./chartScale";
 
@@ -11,7 +11,7 @@ export interface ChartStyle {
   labelColour: string;
   grid: string;
   axis: string;
-  label(value: number): string;
+  label(value: number, series: ChartSeries, at: number): string;
   tick(value: number): string;
 }
 
@@ -291,11 +291,10 @@ export function axisChart(
         const pHi = horizontal
           ? Math.min(plot.right, Math.max(a, b))
           : Math.min(plot.bottom, Math.max(a, b));
-        if (pHi <= pLo) return;
         const rect = horizontal
           ? { x: pLo, y: along, width: pHi - pLo, height: barSize }
           : { x: along, y: pLo, width: barSize, height: pHi - pLo };
-        pushPlot(<rect {...rect} fill={fill} />);
+        if (pHi > pLo) pushPlot(<rect {...rect} fill={fill} />);
         if (chart.dataLabels && series.values[at] !== null && inScaleRange(to)) {
           pushLabel(
             horizontal ? (
@@ -305,7 +304,7 @@ export function axisChart(
                 fontSize={style.labelSize}
                 fill={style.labelColour}
               >
-                {style.label(series.values[at] ?? 0)}
+                {style.label(series.values[at] ?? 0, series, at)}
               </text>
             ) : (
               <text
@@ -315,7 +314,7 @@ export function axisChart(
                 fontSize={style.labelSize}
                 fill={style.labelColour}
               >
-                {style.label(series.values[at] ?? 0)}
+                {style.label(series.values[at] ?? 0, series, at)}
               </text>
             ),
           );
@@ -397,7 +396,7 @@ export function axisChart(
                 fontSize={style.labelSize}
                 fill={style.labelColour}
               >
-                {style.label(series.values[at] ?? 0)}
+                {style.label(series.values[at] ?? 0, series, at)}
               </text>,
             );
           }

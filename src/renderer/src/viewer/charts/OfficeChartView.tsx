@@ -1,13 +1,12 @@
 import { type ReactNode, useId } from "react";
-import { formatNumber } from "../../../../core/documents/formats/numbers";
-import type { ChartData } from "../../../../core/documents/formats/officeChart";
+import { displayNumber } from "../../../../core/documents/formats/numberDisplay";
+import type { ChartData, ChartSeries } from "../../../../core/documents/formats/officeChart";
 import { axisChart, type ChartArea, type ChartStyle } from "./axisChart";
-import { chartTextWidth } from "./chartLabels";
+import { CHART_FONT, chartTextWidth } from "./chartLabels";
 
 /** Chart text: Office's default 10 pt, in CSS pixels, and its title's 14 pt. */
 const TEXT = 13.3;
 const TITLE = 18.6;
-const FONT = "'Calibri', 'Carlito', 'Helvetica Neue', Arial, sans-serif";
 const GRID = "#D9D9D9";
 const AXIS = "#BFBFBF";
 
@@ -16,12 +15,18 @@ const plain = (value: number) => {
   return Math.abs(rounded) >= 1000 ? rounded.toLocaleString("en-US") : String(rounded);
 };
 
+function labelFormatFor(chart: ChartData, series: ChartSeries, at: number): string | null {
+  if (series.pointFormats !== undefined) return series.pointFormats[at] ?? null;
+  if (series.labelFormat !== undefined) return series.labelFormat;
+  return chart.labelFormat;
+}
+
 function chartStyle(chart: ChartData): ChartStyle {
   const size = chart.textSize ?? TEXT;
   const colour = chart.textColour ?? "#595959";
   const date1904 = chart.date1904 === true;
-  const formatted = (code: string | null) => (value: number) =>
-    code ? formatNumber(value, code, date1904) : plain(value);
+  const formatWith = (value: number, code: string | null) =>
+    code ? displayNumber(value, code, { date1904 }).text : plain(value);
   return {
     size,
     colour,
@@ -29,15 +34,18 @@ function chartStyle(chart: ChartData): ChartStyle {
     labelColour: chart.labelColour ?? colour,
     grid: chart.gridColour ?? GRID,
     axis: chart.axisColour ?? AXIS,
-    label: formatted(chart.labelFormat),
-    tick: formatted(chart.axisFormat),
+    label: (value, series, at) => formatWith(value, labelFormatFor(chart, series, at)),
+    tick: (value) => formatWith(value, chart.axisFormat),
   };
 }
 
 function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
   const series = chart.series[0];
   if (!series) return null;
-  const values = series.values.map((value) => Math.max(0, value ?? 0));
+  const rawValues = series.values.map((value) => value ?? 0);
+  const values = rawValues.map((value) =>
+    chart.absRoundSlices ? Math.abs(value) : Math.max(0, value),
+  );
   const total = values.reduce((sum, each) => sum + each, 0);
   if (total <= 0) return null;
   const cx = (area.left + area.right) / 2;
@@ -79,7 +87,7 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
           >
             {chart.dataLabelPercent
               ? `${Math.round((value / total) * 100)}%`
-              : style.label(series.values[at] ?? 0)}
+              : style.label(rawValues[at] ?? 0, series, at)}
           </text>
         )}
       </g>
@@ -196,7 +204,7 @@ export function OfficeChartView({
       className={className}
       width={Math.max(width, 1)}
       height={Math.max(height, 1)}
-      fontFamily={FONT}
+      fontFamily={CHART_FONT}
       role="img"
       aria-label={ariaLabel ?? chart.title ?? undefined}
     >

@@ -17,7 +17,9 @@ import {
   createWorkbookChartResolver,
   readWorkbookChart,
   readWorkbookChartPart,
+  type WorkedCellMap,
   workbookColourContext,
+  workedCellMapFromUnits,
 } from "../../src/core/documents/formats/xlsxChartSource";
 import { openPackage } from "../../src/core/documents/formats/zip";
 import { axisScaleFor } from "../../src/renderer/src/viewer/charts/chartScale";
@@ -193,20 +195,15 @@ describe("workbook charts (#2079)", () => {
     await core.close();
   });
 
-  test("uses worked formula values when formula cells have no saved result", async () => {
+  test("uses worked formula values from workedNumbers when formula cells have no saved result", async () => {
     const sheetXml = `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Jan</t></is></c><c r="B1"><f>10+5</f></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Feb</t></is></c><c r="B2"><f>20*2</f></c></row></sheetData>`;
     const chartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:cat><c:strRef><c:f>Data!$A$1:$A$2</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
-    const wb = await readWorkbook(workbookWithChart({ sheetXml, chartXml }), undefined, {});
-    const worked = new Map<string, ReadonlyMap<number, string>>([
-      [
-        "Data",
-        new Map([
-          [cellIndex(1, 1), "$15.00"],
-          [cellIndex(2, 1), "40"],
-        ]),
-      ],
+    const bytes = workbookWithChart({ sheetXml, chartXml });
+    const [wb, extracted] = await Promise.all([
+      readWorkbook(bytes, undefined, {}),
+      extractXlsx(bytes),
     ]);
-    const res = readWorkbookChart(chartXml, wb, worked);
+    const res = readWorkbookChart(chartXml, wb, workedCellMapFromUnits(extracted.units));
     expect(res.kind).toBe("chart");
     if (res.kind === "chart") {
       expect(res.data.series[0]?.values).toEqual([15, 40]);
@@ -390,9 +387,9 @@ describe("workbook charts (#2079)", () => {
     const indexedOnly = await readWorkbook(withChart);
     expect(indexedOnly.layout).toBeUndefined();
     expect(indexedOnly.sheets[0]?.layout).toBeUndefined();
-    // Slide-mode call without resolver still reads cached values unchanged.
+    // Slide-mode call without resolver still draws a chart with categories/no points as on main.
     const slideRes = readChartWithFallback(chartXml, workbookColourContext());
-    expect(slideRes.kind).toBe("unsupported");
+    expect(slideRes.kind).toBe("chart");
   });
 
   test("reads multi-level categories (multiLvlStrRef) from the level nearest the axis, vertically and horizontally", async () => {
@@ -439,7 +436,7 @@ describe("workbook charts (#2079)", () => {
     }
   });
 
-  test("parses worked formula values with custom units through the cell format, keeps pure text as 0, and rejects unreadable digit text", async () => {
+  test("uses exact workedNumbers for formatted formulas, keeps pure text as 0, and shows box when a formula cannot be worked out", async () => {
     const styles = [
       `<numFmts count="4">`,
       `<numFmt numFmtId="164" formatCode="0&quot; 人&quot;"/>`,
@@ -468,40 +465,39 @@ describe("workbook charts (#2079)", () => {
       `</sheetData>`,
     ].join("");
     const chartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strRef><c:f>Data!$A$1:$A$5</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$5</c:f><c:numCache><c:ptCount val="5"/><c:pt idx="0"><c:v>99</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
-    const wb = await readWorkbook(workbookWithChart({ sheetXml, chartXml, styles }), undefined, {});
-    const worked = new Map<string, ReadonlyMap<number, string>>([
-      [
-        "Data",
-        new Map([
-          [cellIndex(1, 1), "12 人"],
-          [cellIndex(2, 1), "1.5x"],
-          [cellIndex(3, 1), "3.2M"],
-          [cellIndex(4, 1), "42.5%"],
-          [cellIndex(5, 1), "TBD"],
-        ]),
-      ],
+    const bytes = workbookWithChart({ sheetXml, chartXml, styles });
+    const [wb, extracted] = await Promise.all([
+      readWorkbook(bytes, undefined, {}),
+      extractXlsx(bytes),
     ]);
-    const res = readWorkbookChart(chartXml, wb, worked);
+    const res = readWorkbookChart(chartXml, wb, workedCellMapFromUnits(extracted.units));
     expect(res.kind).toBe("chart");
     if (res.kind === "chart") {
       expect(res.data.series[0]?.values).toEqual([12, 1.5, 3_200_000, 0.425, 0]);
     }
 
-    // A worked text holding a digit that cannot be read through its cell format must not become 0
-    // or fall back to stale cache: show the "data couldn't be read here" box instead.
-    const unreadableWorked = new Map<string, ReadonlyMap<number, string>>([
+    // A cell in notWorked must show the box even when numCache holds saved numbers.
+    const notWorked: WorkedCellMap = new Map([
       [
         "Data",
-        new Map([
-          [cellIndex(1, 1), "12 人"],
-          [cellIndex(2, 1), "1.5x"],
-          [cellIndex(3, 1), "3.2M"],
-          [cellIndex(4, 1), "42.5%"],
-          [cellIndex(5, 1), "12 人"], // cell B5 has General format, so "12 人" cannot be inverted
-        ]),
+        {
+          cells: new Map([
+            [cellIndex(1, 1), "12 人"],
+            [cellIndex(2, 1), "1.5x"],
+            [cellIndex(3, 1), "3.2M"],
+            [cellIndex(4, 1), "42.5%"],
+          ]),
+          numbers: new Map([
+            [cellIndex(1, 1), 12],
+            [cellIndex(2, 1), 1.5],
+            [cellIndex(3, 1), 3_200_000],
+            [cellIndex(4, 1), 0.425],
+          ]),
+          notWorked: new Set([cellIndex(5, 1)]),
+        },
       ],
     ]);
-    expect(readWorkbookChart(chartXml, wb, unreadableWorked)).toMatchObject({
+    expect(readWorkbookChart(chartXml, wb, notWorked)).toMatchObject({
       kind: "unsupported",
       reason: "no-data",
       source: { sheet: "Data", top: 1, bottom: 5, left: 1, right: 1 },
@@ -576,8 +572,11 @@ describe("workbook charts (#2079)", () => {
       if (res.kind === "chart") expect(res.data.series[0]?.values[0]).toBe(10 + (i % cols.length));
     }
     // Reusing the same index with a new worked map picks up worked values without re-indexing.
-    const worked = new Map<string, ReadonlyMap<number, string>>([
-      ["Data", new Map([[cellIndex(1, 0), "999"]])],
+    const worked: WorkedCellMap = new Map([
+      [
+        "Data",
+        { cells: new Map([[cellIndex(1, 0), "999"]]), numbers: new Map([[cellIndex(1, 0), 999]]) },
+      ],
     ]);
     workbook.sheets[0]?.cells.shift();
     const freshIndex = createWorkbookCellIndex(workbook);

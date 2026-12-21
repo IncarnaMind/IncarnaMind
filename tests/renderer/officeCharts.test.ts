@@ -13,10 +13,13 @@ import type { Workbook } from "../../src/core/documents/formats/grid";
 import type { ChartData, ChartReadResult } from "../../src/core/documents/formats/officeChart";
 import { cellIndex, type SheetDrawing } from "../../src/core/documents/formats/sheetLayout";
 import * as xlsxChartSource from "../../src/core/documents/formats/xlsxChartSource";
+import * as zipModule from "../../src/core/documents/formats/zip";
 import { chartTextWidth } from "../../src/renderer/src/viewer/charts/chartLabels";
 import { axisScaleFor } from "../../src/renderer/src/viewer/charts/chartScale";
 import { OfficeChartView } from "../../src/renderer/src/viewer/charts/OfficeChartView";
 import { SheetChartDrawing } from "../../src/renderer/src/viewer/SheetChartDrawing";
+import { SheetDrawingsLayer } from "../../src/renderer/src/viewer/SheetGridParts";
+import { Axis } from "../../src/renderer/src/viewer/sheetGeometry";
 import { useSheetCharts } from "../../src/renderer/src/viewer/useSheetCharts";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
@@ -670,8 +673,14 @@ describe("OfficeChartView and SheetChartDrawing", () => {
       expect(indexSpy).toHaveBeenCalledTimes(1);
       expect(resolverSpy).toHaveBeenCalledTimes(1);
 
-      const worked = new Map<string, ReadonlyMap<number, string>>([
-        ["Data", new Map([[cellIndex(1, 0), "15"]])],
+      const worked: xlsxChartSource.WorkedCellMap = new Map([
+        [
+          "Data",
+          {
+            cells: new Map([[cellIndex(1, 0), "15"]]),
+            numbers: new Map([[cellIndex(1, 0), 15]]),
+          },
+        ],
       ]);
       await act(async () => {
         root.render(createElement(Harness, { worked }));
@@ -693,6 +702,412 @@ describe("OfficeChartView and SheetChartDrawing", () => {
       });
       indexSpy.mockRestore();
       resolverSpy.mockRestore();
+    }
+  });
+
+  test("draws zero bar value label, per-series Units/Price formats, [h]:mm duration, and workbook vs slide pie negatives", () => {
+    // Blocker 8: zero keeps its value label on column and horizontal bar charts.
+    const zeroHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          categories: ["A", "B", "C", "D"],
+          series: [{ name: "S", values: [10, 0, 15, 25], colour: "#4472C4", pointColours: [] }],
+          dataLabels: true,
+          labelFormat: null,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const zeroLabels = parseTexts(zeroHtml)
+      .filter((t) => t.anchor === "middle")
+      .map((t) => t.text);
+    expect(zeroLabels).toContain("0");
+    expect(zeroLabels).toContain("10");
+    expect(zeroLabels).toContain("15");
+    expect(zeroLabels).toContain("25");
+
+    // Blocker 4: Units (#,##0) and Price ($0.00) each use their own format, plus [h]:mm -> 36:00.
+    const mixedHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          categories: ["Q1", "Q2"],
+          series: [
+            {
+              name: "Units",
+              values: [1200, 1500],
+              colour: "#4472C4",
+              pointColours: [],
+              labelFormat: "#,##0",
+            },
+            {
+              name: "Price",
+              values: [0.45, 0.5],
+              colour: "#ED7D31",
+              pointColours: [],
+              labelFormat: "$0.00",
+            },
+            {
+              name: "Hours",
+              values: [1.5, 2],
+              colour: "#70AD47",
+              pointColours: [],
+              labelFormat: "[h]:mm",
+            },
+          ],
+          dataLabels: true,
+          axisFormat: "#,##0",
+        }),
+        width: 520,
+        height: 280,
+      }),
+    );
+    expect(mixedHtml).toContain(">1,200<");
+    expect(mixedHtml).toContain(">1,500<");
+    expect(mixedHtml).toContain(">$0.45<");
+    expect(mixedHtml).toContain(">$0.50<");
+    expect(mixedHtml).toContain(">36:00<");
+
+    // Blocker 5: workbook pie takes |v| for slices/percentages and keeps sign on value labels; slide pie stays as on main.
+    const wbPiePct = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "pie",
+          grouping: "standard",
+          categories: ["A", "B", "C"],
+          series: [
+            {
+              name: "S",
+              values: [50, 30, -20],
+              colour: "#4472C4",
+              pointColours: ["#4472C4", "#ED7D31", "#A5A5A5"],
+            },
+          ],
+          dataLabels: true,
+          dataLabelPercent: true,
+          absRoundSlices: true,
+        }),
+        width: 400,
+        height: 260,
+      }),
+    );
+    expect(wbPiePct).toContain(">50%<");
+    expect(wbPiePct).toContain(">30%<");
+    expect(wbPiePct).toContain(">20%<");
+
+    const wbPieVal = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "pie",
+          grouping: "standard",
+          categories: ["A", "B", "C"],
+          series: [
+            {
+              name: "S",
+              values: [50, 30, -20],
+              colour: "#4472C4",
+              pointColours: ["#4472C4", "#ED7D31", "#A5A5A5"],
+              labelFormat: null,
+            },
+          ],
+          dataLabels: true,
+          dataLabelPercent: false,
+          absRoundSlices: true,
+        }),
+        width: 400,
+        height: 260,
+      }),
+    );
+    expect(wbPieVal).toContain(">-20<");
+
+    const slidePie = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "pie",
+          grouping: "standard",
+          categories: ["A", "B", "C"],
+          series: [
+            {
+              name: "S",
+              values: [50, 30, -20],
+              colour: "#4472C4",
+              pointColours: ["#4472C4", "#ED7D31", "#A5A5A5"],
+            },
+          ],
+          dataLabels: true,
+          dataLabelPercent: true,
+        }),
+        width: 400,
+        height: 260,
+      }),
+    );
+    expect(slidePie).toContain(">63%<");
+    expect(slidePie).toContain(">38%<");
+    expect(slidePie).not.toContain(">20%<");
+  });
+
+  test("draws horizontal 2021-2024 and ten Product A..J columns at 640 px completely whole without ellipsis", () => {
+    const barHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "bar",
+          categories: ["2021", "2022", "2023", "2024"],
+          series: [{ name: "S", values: [10, 20, 30, 40], colour: "#4472C4", pointColours: [] }],
+          legend: null,
+          textSize: null,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    for (const year of ["2021", "2022", "2023", "2024"]) expect(barHtml).toContain(`>${year}<`);
+    expect(barHtml).not.toContain("…");
+
+    const products = Array.from({ length: 10 }, (_, i) => `Product ${String.fromCharCode(65 + i)}`);
+    const colHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          categories: products,
+          series: [
+            {
+              name: "Sales",
+              values: products.map((_, i) => (i + 1) * 10),
+              colour: "#4472C4",
+              pointColours: [],
+            },
+          ],
+          legend: "bottom",
+          textSize: null,
+          axisFormat: null,
+        }),
+        width: 640,
+        height: 320,
+      }),
+    );
+    for (const name of products) expect(colHtml).toContain(`>${name}<`);
+    expect(colHtml).not.toContain("…");
+  });
+
+  test("SheetDrawingsLayer keeps stable box memo so ten scroll steps draw four mounted charts once", async () => {
+    const { window: domWindow, document: domDocument } = parseHTML(
+      "<!doctype html><html><body></body></html>",
+    );
+    const prevWin = globalThis.window;
+    const prevDoc = globalThis.document;
+    const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    Object.assign(globalThis, {
+      window: domWindow,
+      document: domDocument,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    const host = domDocument.createElement("div");
+    domDocument.body.appendChild(host);
+    const root = createRoot(host);
+    const t = translator(en as unknown as Record<string, string>) as never;
+    const onSelectSource = () => {};
+    const rows = new Axis(1, 100, 20, new Map());
+    const cols = new Axis(0, 20, 64, new Map());
+    const drawings: SheetDrawing[] = Array.from({ length: 4 }, (_, i) => ({
+      kind: "chart",
+      chartPart: `xl/charts/chart${i + 1}.xml`,
+      from: { row: 1 + i * 5, column: 1, x: 0, y: 0 },
+      to: { row: 5 + i * 5, column: 5, x: 0, y: 0 },
+    }));
+    const charts = new Map<string, ChartReadResult>(
+      drawings.map((d) => [
+        d.chartPart as string,
+        { kind: "chart", data: baseChart(), source: null },
+      ]),
+    );
+    const frozen = { rows: 0, columns: 0 };
+    const origCreate = domDocument.createElement.bind(domDocument);
+    let svgCreates = 0;
+    const origSvgNS = domDocument.createElementNS.bind(domDocument);
+    domDocument.createElementNS = ((ns: string, tag: string) => {
+      if (tag === "svg") svgCreates++;
+      return origSvgNS(ns, tag);
+    }) as typeof domDocument.createElementNS;
+    try {
+      // Spy on t calls inside SheetChartDrawing (called once per chart render for ariaLabel).
+      let chartRenders = 0;
+      const countingT = ((key: string, values?: Record<string, string | number>) => {
+        if (key.startsWith("viewer.sheet.chart.kind.")) chartRenders++;
+        return (t as (k: string, v?: Record<string, string | number>) => string)(key, values);
+      }) as ReturnType<typeof translator> as never;
+
+      for (let step = 0; step <= 10; step++) {
+        await act(async () => {
+          root.render(
+            createElement(SheetDrawingsLayer, {
+              drawings,
+              charts,
+              rows,
+              columns: cols,
+              frozen,
+              view: { left: 0, top: step * 10, width: 900, height: 800 },
+              label: countingT,
+              onSelectSource,
+            }),
+          );
+        });
+      }
+      // 4 charts mounted on step 0, and 0 re-renders across the 10 scroll steps!
+      expect(chartRenders).toBe(4);
+      expect(svgCreates).toBe(4);
+    } finally {
+      domDocument.createElement = origCreate;
+      domDocument.createElementNS = origSvgNS;
+      await act(async () => {
+        root.unmount();
+      });
+      Object.assign(globalThis, {
+        window: prevWin,
+        document: prevDoc,
+        IS_REACT_ACT_ENVIRONMENT: prevAct,
+      });
+    }
+  });
+
+  test("useSheetCharts keeps chart place empty while worked values load and stops reading when closed mid-read", async () => {
+    const { window: domWindow, document: domDocument } = parseHTML(
+      "<!doctype html><html><body></body></html>",
+    );
+    const prevWin = globalThis.window;
+    const prevDoc = globalThis.document;
+    const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    Object.assign(globalThis, {
+      window: domWindow,
+      document: domDocument,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    const host = domDocument.createElement("div");
+    domDocument.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      const chartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$A$1:$A$1</c:f></c:numRef></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+      const bytes = new Uint8Array(
+        buildZip([
+          { name: "xl/charts/chart1.xml", data: chartXml },
+          { name: "xl/charts/chart2.xml", data: chartXml },
+        ]),
+      );
+      const drawings: SheetDrawing[] = [
+        {
+          kind: "chart",
+          chartPart: "xl/charts/chart1.xml",
+          from: { row: 1, column: 0, x: 0, y: 0 },
+        },
+        {
+          kind: "chart",
+          chartPart: "xl/charts/chart2.xml",
+          from: { row: 2, column: 0, x: 0, y: 0 },
+        },
+      ];
+      const workbook: Workbook = {
+        sheets: [
+          {
+            name: "Data",
+            rowCount: 1,
+            columnCount: 1,
+            cells: [],
+            merges: [],
+            columnWidths: [],
+            formulas: new Map([["A1", "10+5"]]),
+          },
+        ],
+        truncated: false,
+        hiddenSheets: [],
+        rowsCut: [],
+        sheetsNotRead: [],
+        unreadable: [],
+      };
+
+      // Part 1: while workedLoading is true, chart results stay empty; draws once when worked arrives.
+      let latest: ReadonlyMap<string, ChartReadResult> = new Map();
+      function Harness({
+        worked,
+        workedLoading,
+      }: {
+        worked: xlsxChartSource.WorkedCellMap | null;
+        workedLoading: boolean;
+      }) {
+        latest = useSheetCharts(
+          bytes,
+          workbook,
+          [drawings[0] as SheetDrawing],
+          worked,
+          workedLoading,
+        );
+        return null;
+      }
+
+      await act(async () => {
+        root.render(createElement(Harness, { worked: null, workedLoading: true }));
+      });
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 30));
+      });
+      expect(latest.size).toBe(0);
+
+      const worked: xlsxChartSource.WorkedCellMap = new Map([
+        [
+          "Data",
+          { cells: new Map([[cellIndex(1, 0), "15"]]), numbers: new Map([[cellIndex(1, 0), 15]]) },
+        ],
+      ]);
+      await act(async () => {
+        root.render(createElement(Harness, { worked, workedLoading: false }));
+      });
+      expect(latest.size).toBe(1);
+      const drawn = latest.get("xl/charts/chart1.xml");
+      expect(drawn?.kind === "chart" ? drawn.data.series[0]?.values : null).toEqual([15]);
+
+      // Part 2: unmounting mid-read stops reading remaining chart parts.
+      await act(async () => {
+        root.unmount();
+      });
+      let releaseFirst!: () => void;
+      const firstGate = new Promise<void>((r) => {
+        releaseFirst = r;
+      });
+      const readParts: string[] = [];
+      const openSpy = vi.spyOn(zipModule, "openPackage").mockReturnValue({
+        has: () => true,
+        readText: async (part: string) => {
+          readParts.push(part);
+          if (part === "xl/charts/chart1.xml") await firstGate;
+          return chartXml;
+        },
+      } as never);
+      const root2 = createRoot(host);
+      const bytes2 = new Uint8Array(bytes);
+      function Harness2() {
+        useSheetCharts(bytes2, workbook, drawings, worked, false);
+        return null;
+      }
+      await act(async () => {
+        root2.render(createElement(Harness2));
+      });
+      expect(readParts).toEqual(["xl/charts/chart1.xml"]);
+      await act(async () => {
+        root2.unmount();
+      });
+      releaseFirst();
+      await new Promise((r) => setTimeout(r, 30));
+      // chart2.xml was never read after unmount.
+      expect(readParts).toEqual(["xl/charts/chart1.xml"]);
+      openSpy.mockRestore();
+    } finally {
+      Object.assign(globalThis, {
+        window: prevWin,
+        document: prevDoc,
+        IS_REACT_ACT_ENVIRONMENT: prevAct,
+      });
     }
   });
 });

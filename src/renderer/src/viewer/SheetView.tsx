@@ -284,7 +284,13 @@ function Sheets({
 
   const sheet = sheets[active];
   const workedAll = useMemo(() => workedCellMapOf(worked), [worked]);
-  const charts = useSheetCharts(loaded.bytes, workbook, sheet?.layout?.drawings, workedAll);
+  const charts = useSheetCharts(
+    loaded.bytes,
+    workbook,
+    sheet?.layout?.drawings,
+    workedAll,
+    worked === null,
+  );
   const isChartSheet = Boolean(
     sheet &&
       sheet.cells.length === 0 &&

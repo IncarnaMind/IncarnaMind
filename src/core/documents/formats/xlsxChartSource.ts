@@ -3,7 +3,7 @@
  * (#2079). Never opens external files or network addresses. Pure.
  */
 import { type ColourContext, DEFAULT_COLOUR_MAP, readTheme } from "./drawingml";
-import type { Cell, Sheet, Workbook } from "./grid";
+import type { Sheet, Workbook } from "./grid";
 import {
   type ChartReadResult,
   type ChartSourceRange,
@@ -12,7 +12,15 @@ import {
   readChartWithFallback,
 } from "./officeChart";
 import { cellIndex } from "./sheetLayout";
-import { parseCellNumber } from "./xlsxChartNumber";
+import {
+  classifyWorkbookCell,
+  createWorkbookCellIndex,
+  visibleRowColCounts,
+  type WorkbookCellIndex,
+  type WorkedCellMap,
+  type WorkedSheetCells,
+  workedCellMapFromUnits,
+} from "./xlsxChartCells";
 import {
   formatCodeAt,
   isColHidden,
@@ -22,42 +30,30 @@ import {
 } from "./xlsxChartRef";
 import type { ZipArchive } from "./zip";
 
+export {
+  createWorkbookCellIndex,
+  type WorkbookCellIndex,
+  type WorkedCellMap,
+  type WorkedSheetCells,
+  workedCellMapFromUnits,
+};
+
 /** Maximum uncompressed XML bytes read for one chart part. */
 export const MAX_CHART_PART_BYTES = 8 * 1024 * 1024;
-
-export type WorkedCellMap = ReadonlyMap<string, ReadonlyMap<number, string>>;
-
-/** Prebuilt per-workbook cell lookup shared across all charts and worked-value refreshes (#2079). */
-export interface WorkbookCellIndex {
-  readonly sheetMap: ReadonlyMap<string, Sheet>;
-  readonly cellMaps: ReadonlyMap<Sheet, ReadonlyMap<number, Cell>>;
-}
 
 /** Builds a `ColourContext` for a workbook's DrawingML theme XML (falling back to Office defaults). */
 export function workbookColourContext(themeXml?: string): ColourContext {
   return { theme: readTheme(themeXml), map: DEFAULT_COLOUR_MAP };
 }
 
-/** Indexes every sheet's cells once per workbook so sheets with many charts don't re-scan cells. */
-export function createWorkbookCellIndex(workbook: Workbook): WorkbookCellIndex {
-  const sheetMap = new Map<string, Sheet>();
-  const cellMaps = new Map<Sheet, Map<number, Cell>>();
-  for (const sheet of workbook.sheets) {
-    sheetMap.set(sheet.name.toLowerCase(), sheet);
-    const map = new Map<number, Cell>();
-    for (const cell of sheet.cells) map.set(cellIndex(cell.row, cell.column), cell);
-    cellMaps.set(sheet, map);
-  }
-  return { sheetMap, cellMaps };
-}
-
 /** Creates a local-cell resolver for Excel chart formulas against `workbook` and `worked` values. */
 export function createWorkbookChartResolver(
   workbook: Workbook,
   worked?: WorkedCellMap | null,
-  index?: WorkbookCellIndex,
+  cellIndexArg?: WorkbookCellIndex,
 ): ChartValueResolver {
-  const { sheetMap, cellMaps } = index ?? createWorkbookCellIndex(workbook);
+  const index = cellIndexArg ?? createWorkbookCellIndex(workbook);
+  const { sheetMap, cellMaps } = index;
   const date1904 = workbook.facts?.date1904 === true;
   const sheetOf = (name: string | null): Sheet | undefined =>
     name !== null ? sheetMap.get(name.toLowerCase()) : workbook.sheets[0];
@@ -65,15 +61,14 @@ export function createWorkbookChartResolver(
   const iterArea = (
     areas: readonly ParsedArea[],
     plotVisOnly: boolean,
-  ): { sheet: Sheet; row: number; col: number }[] | null => {
+  ): { sheet: Sheet; row: number; col: number }[] | "too-many-points" | null => {
     const coords: { sheet: Sheet; row: number; col: number }[] = [];
     for (const area of areas) {
       const sheet = sheetOf(area.sheet);
       if (!sheet) return null;
-      const cellCount = (area.bottom - area.top + 1) * (area.right - area.left + 1);
-      if (coords.length + cellCount > MAX_CHART_POINTS + 1) {
-        return Array.from({ length: MAX_CHART_POINTS + 1 }, () => ({ sheet, row: 1, col: 0 }));
-      }
+      const { rows, cols } = visibleRowColCounts(sheet, area, plotVisOnly);
+      if (coords.length + rows * cols > MAX_CHART_POINTS) return "too-many-points";
+      if (rows === 0 || cols === 0) continue;
       for (let row = area.top; row <= area.bottom; row++) {
         if (plotVisOnly && isRowHidden(sheet, row)) continue;
         for (let col = area.left; col <= area.right; col++) {
@@ -89,11 +84,22 @@ export function createWorkbookChartResolver(
     areas: readonly ParsedArea[],
     plotVisOnly: boolean,
     orientation?: "rows" | "columns",
-  ): { sheet: Sheet; row: number; col: number }[] | null => {
+  ): { sheet: Sheet; row: number; col: number }[] | "too-many-points" | null => {
     const coords: { sheet: Sheet; row: number; col: number }[] = [];
     for (const area of areas) {
       const sheet = sheetOf(area.sheet);
       if (!sheet) return null;
+      const counts = visibleRowColCounts(sheet, area, plotVisOnly);
+      if (counts.rows === 0 || counts.cols === 0) continue;
+      const multiLevel = counts.rows > 1 && counts.cols > 1;
+      const useLastRow =
+        multiLevel && (orientation ? orientation === "columns" : counts.cols > counts.rows);
+      const selectedCount = multiLevel
+        ? useLastRow
+          ? counts.cols
+          : counts.rows
+        : counts.rows * counts.cols;
+      if (coords.length + selectedCount > MAX_CHART_POINTS) return "too-many-points";
       const rows: number[] = [];
       for (let row = area.top; row <= area.bottom; row++) {
         if (!plotVisOnly || !isRowHidden(sheet, row)) rows.push(row);
@@ -102,17 +108,8 @@ export function createWorkbookChartResolver(
       for (let col = area.left; col <= area.right; col++) {
         if (!plotVisOnly || !isColHidden(sheet, col)) cols.push(col);
       }
-      if (rows.length === 0 || cols.length === 0) continue;
-      // Multi-level categories (`multiLvlStrRef`, e.g. A1:B3): take the level nearest the axis —
-      // the last column when points run down, or the last row when points run across.
-      const multiLevel = rows.length > 1 && cols.length > 1;
-      const useLastRow =
-        multiLevel && (orientation ? orientation === "columns" : cols.length > rows.length);
       const selectedRows = multiLevel && useLastRow ? [rows[rows.length - 1] as number] : rows;
       const selectedCols = multiLevel && !useLastRow ? [cols[cols.length - 1] as number] : cols;
-      if (coords.length + selectedRows.length * selectedCols.length > MAX_CHART_POINTS + 1) {
-        return Array.from({ length: MAX_CHART_POINTS + 1 }, () => ({ sheet, row: 1, col: 0 }));
-      }
       for (const row of selectedRows) {
         for (const col of selectedCols) coords.push({ sheet, row, col });
       }
@@ -147,7 +144,7 @@ export function createWorkbookChartResolver(
 
   const displayAt = (sheet: Sheet, row: number, col: number): string => {
     const at = cellIndex(row, col);
-    const workedVal = worked?.get(sheet.name)?.get(at);
+    const workedVal = worked?.get(sheet.name)?.cells.get(at);
     if (workedVal !== undefined) return workedVal;
     const shown = sheet.layout?.shown.get(at)?.text;
     if (shown !== undefined) return shown;
@@ -157,75 +154,73 @@ export function createWorkbookChartResolver(
   return {
     date1904,
     sourceRangeOf(formula) {
-      const areas = parseFormulaAreas(formula, workbook, sheetMap);
-      return areas ? boundsOf(areas) : null;
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      return parsed.kind === "areas" ? boundsOf(parsed.areas) : null;
     },
     resolveText(formula) {
-      const areas = parseFormulaAreas(formula, workbook, sheetMap);
-      if (!areas) return null;
-      const coords = iterArea(areas, false);
-      if (!coords || coords.length === 0) return null;
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      if (parsed.kind !== "areas") return null;
+      const coords = iterArea(parsed.areas, false);
+      if (!coords || coords === "too-many-points" || coords.length === 0) return null;
       const text = coords
-        .map(({ sheet, row, col }) => displayAt(sheet, row, col).trim())
+        .map(({ sheet, row, col }) => {
+          const outcome = classifyWorkbookCell(workbook, index, worked, date1904, sheet, row, col);
+          return outcome.kind === "unknown" ? "" : displayAt(sheet, row, col).trim();
+        })
         .filter(Boolean)
         .join(" ");
       return text || null;
     },
     resolveCategories(formula, plotVisOnly, orientation) {
-      const areas = parseFormulaAreas(formula, workbook, sheetMap);
-      if (!areas) return null;
-      const coords = iterCategoryArea(areas, plotVisOnly, orientation);
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      if (parsed.kind === "too-long") return { status: "unreadable", range: null };
+      if (parsed.kind !== "areas") return null;
+      const range = boundsOf(parsed.areas);
+      const coords = iterCategoryArea(parsed.areas, plotVisOnly, orientation);
+      if (coords === "too-many-points") return { status: "too-many-points", range };
       if (!coords) return null;
-      return {
-        labels: coords.map(({ sheet, row, col }) => displayAt(sheet, row, col)),
-        range: boundsOf(areas),
-      };
+      let pastLimit = false;
+      const labels: string[] = [];
+      for (const { sheet, row, col } of coords) {
+        const outcome = classifyWorkbookCell(workbook, index, worked, date1904, sheet, row, col);
+        if (outcome.kind === "unknown") {
+          if (outcome.reason === "not-worked") return { status: "unreadable", range };
+          pastLimit = true;
+          continue;
+        }
+        labels.push(displayAt(sheet, row, col));
+      }
+      if (pastLimit) return { status: "past-limit", expectedCount: coords.length, range };
+      return { status: "ok", labels, range };
     },
     resolveValues(formula, plotVisOnly) {
-      const areas = parseFormulaAreas(formula, workbook, sheetMap);
-      if (!areas) return null;
-      const coords = iterArea(areas, plotVisOnly);
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      if (parsed.kind === "too-long") return { status: "unreadable", range: null };
+      if (parsed.kind !== "areas") return null;
+      const range = boundsOf(parsed.areas);
+      const orientation = orientationOf(parsed.areas);
+      const coords = iterArea(parsed.areas, plotVisOnly);
+      if (coords === "too-many-points") return { status: "too-many-points", range };
       if (!coords) return null;
-      let formatCode: string | null = null;
+      let pastLimit = false;
       const values: (number | null)[] = [];
+      const pointFormats: (string | null)[] = [];
       for (const { sheet, row, col } of coords) {
-        const cellFormat = formatCodeAt(sheet, workbook, row, col);
-        if (!formatCode && cellFormat) formatCode = cellFormat;
-        const at = cellIndex(row, col);
-        const cell = cellMaps.get(sheet)?.get(at);
-        const workedVal = worked?.get(sheet.name)?.get(at);
-        if (cell && (cell.raw !== undefined || cell.numeric || cell.value !== "")) {
-          if (cell.raw !== undefined) {
-            values.push(cell.raw);
-          } else if (cell.numeric) {
-            const parsed = parseCellNumber(cell.value, cellFormat, date1904);
-            if (parsed.kind === "unreadable") {
-              return { values: [], formatCode, range: boundsOf(areas), unreadable: true };
-            }
-            values.push(parsed.kind === "blank" ? null : parsed.value);
-          } else if (/^#N\/A$/i.test(cell.value.trim())) {
-            values.push(null);
-          } else {
-            values.push(0);
-          }
+        const outcome = classifyWorkbookCell(workbook, index, worked, date1904, sheet, row, col);
+        if (outcome.kind === "unknown") {
+          if (outcome.reason === "not-worked") return { status: "unreadable", range };
+          pastLimit = true;
           continue;
         }
-        if (workedVal !== undefined) {
-          const parsed = parseCellNumber(workedVal, cellFormat, date1904);
-          if (parsed.kind === "unreadable") {
-            return { values: [], formatCode, range: boundsOf(areas), unreadable: true };
-          }
-          values.push(parsed.kind === "blank" ? null : parsed.value);
-          continue;
-        }
-        values.push(null);
+        pointFormats.push(formatCodeAt(sheet, workbook, row, col));
+        if (outcome.kind === "number") values.push(outcome.value);
+        else if (outcome.kind === "text") values.push(0);
+        else values.push(null);
       }
-      return {
-        values,
-        formatCode,
-        range: boundsOf(areas),
-        orientation: orientationOf(areas),
-      };
+      if (pastLimit) {
+        return { status: "past-limit", expectedCount: coords.length, range, orientation };
+      }
+      return { status: "ok", values, pointFormats, range, orientation };
     },
   };
 }

@@ -6,15 +6,9 @@
  * `plotVisOnly` hidden/filtered rows) win over stale caches, falling back to caches only when a
  * reference cannot be resolved in the workbook. External links are never fetched.
  */
+import type { ColourContext } from "./drawingml";
+import { readChartSeries } from "./officeChartSeries";
 import {
-  type ColourContext,
-  containerColour,
-  fillElement,
-  numberAttr,
-  readFill,
-} from "./drawingml";
-import {
-  accentColour,
   type ChartAxisScale,
   type ChartData,
   type ChartReadResult,
@@ -22,24 +16,24 @@ import {
   type ChartSourceRange,
   type ChartUnsupportedReason,
   type ChartValueResolver,
-  cached,
-  cachedFormat,
+  MAX_CHART_POINTS,
+  MAX_FORMULA_LENGTH,
+  type ReadChartOptions,
+} from "./officeChartTypes";
+import {
   chartKindName,
   chartLines,
   chartTitleOf,
   defaultTextColour,
   firstSourceRange,
-  formatCachedCategories,
   formulaIn,
   lineColour,
-  MAX_CHART_POINTS,
   ownFormat,
-  type ReadChartOptions,
   readAxisScale,
   textStyle,
   validateValueAxis,
-} from "./officeChartTypes";
-import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
+} from "./officeChartXml";
+import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
 
 export {
   type ChartAxisScale,
@@ -87,10 +81,14 @@ export function readChartWithFallback(
   if (!chart || !plot) return unsupported(null, null, "no-data", null);
 
   const isWorkbook = resolver !== undefined;
-  const explicitTitle = chartTitleOf(chart, resolver);
-  const sourceFallback = firstSourceRange(plot, resolver);
   const chartGroups = elements(plot).filter((each) => /Chart$/.test(local(each.name)));
   const firstType = chartKindName(chartGroups[0]);
+  const titleFormula = formulaIn(child(child(chart, "title") ?? chart, "tx"));
+  if (isWorkbook && titleFormula && titleFormula.length > MAX_FORMULA_LENGTH) {
+    return unsupported(null, firstType, "no-data", null);
+  }
+  const explicitTitle = chartTitleOf(chart, resolver);
+  const sourceFallback = firstSourceRange(plot, resolver);
   const valAxes = elements(plot).filter((each) => local(each.name) === "valAx");
   let group: XmlElement | undefined;
   if (isWorkbook) {
@@ -118,105 +116,31 @@ export function readChartWithFallback(
   const blanksAttr = child(chart, "dispBlanksAs")?.attrs.val;
   const dispBlanksAs: ChartData["dispBlanksAs"] =
     blanksAttr === "zero" || blanksAttr === "span" ? blanksAttr : "gap";
-  const date1904 = resolver?.date1904 === true;
+  const chartDate1904 = child(root, "date1904")?.attrs.val;
+  const date1904 = isWorkbook
+    ? resolver.date1904 === true
+    : chartDate1904 === "1" || chartDate1904 === "true";
 
-  const allSeries = elements(group).filter((each) => local(each.name) === "ser");
-  const groupNoMarkers = kind === "line" && child(group, "marker")?.attrs.val === "0";
-  const maxPoints = isWorkbook ? MAX_CHART_POINTS : undefined;
-  const varyAttribute = child(group, "varyColors")?.attrs.val;
-  const varyColours = round
-    ? varyAttribute !== "0"
-    : varyAttribute === "1" && allSeries.length === 1;
-
-  let categories: string[] = [];
-  let sourceRange: ChartSourceRange | null = sourceFallback;
-  let inferredFormat: string | null = null;
-  const series: ChartSeries[] = [];
-  let totalPoints = 0;
-
-  for (const [index, ser] of allSeries.entries()) {
-    const tx = child(ser, "tx");
-    let name = "";
-    if (tx) {
-      const txFormula = formulaIn(tx);
-      const fromCell = txFormula && resolver ? resolver.resolveText(txFormula) : null;
-      name = fromCell ?? (cached(tx, maxPoints)[0] ?? textOf(descendants(tx, "v")[0] ?? tx)).trim();
-    }
-    const val = child(ser, "val");
-    const valFormula = formulaIn(val);
-    let values: (number | null)[] | null = null;
-    let valOrientation: "rows" | "columns" | undefined;
-    if (valFormula && resolver) {
-      const resolvedVal = resolver.resolveValues(valFormula, plotVisOnly);
-      if (resolvedVal) {
-        if (resolvedVal.unreadable) {
-          return unsupported(explicitTitle, kind, "no-data", resolvedVal.range ?? sourceRange);
-        }
-        values = resolvedVal.values;
-        valOrientation = resolvedVal.orientation;
-        sourceRange = resolvedVal.range ?? sourceRange;
-        if (!inferredFormat && resolvedVal.formatCode) inferredFormat = resolvedVal.formatCode;
-      }
-    }
-    if (values === null) {
-      const rawCached = cached(val, maxPoints);
-      if (rawCached.length === 0 && valFormula && resolver) {
-        return unsupported(explicitTitle, kind, "no-data", sourceRange);
-      }
-      values = rawCached.map((value) => {
-        const number = Number(value);
-        return value === "" || !Number.isFinite(number) ? null : number;
-      });
-    }
-    totalPoints += values.length;
-    if (isWorkbook && totalPoints > MAX_CHART_POINTS) {
-      return unsupported(explicitTitle, kind, "too-many-points", sourceRange);
-    }
-    const cat = child(ser, "cat");
-    if (categories.length === 0 && cat) {
-      const catFormula = formulaIn(cat);
-      const resolvedCat =
-        catFormula && resolver
-          ? resolver.resolveCategories(catFormula, plotVisOnly, valOrientation)
-          : null;
-      if (resolvedCat) {
-        categories = resolvedCat.labels;
-        sourceRange ??= resolvedCat.range;
-      } else {
-        categories = formatCachedCategories(cat, cached(cat, maxPoints), date1904);
-      }
-    }
-
-    const order = numberAttr(child(ser, "idx"), "val", index);
-    const fill = readFill(fillElement(child(ser, "spPr")), context);
-    const line = child(child(ser, "spPr") ?? ser, "ln");
-    const lineCol = line ? containerColour(fillElement(line), context) : null;
-    const colour =
-      kind === "line" && lineCol
-        ? lineCol
-        : fill?.kind === "solid"
-          ? fill.colour
-          : fill?.kind === "gradient"
-            ? (fill.stops[0]?.colour ?? accentColour(order, context))
-            : accentColour(order, context);
-    const pointColours: (string | null)[] = values.map((_, at) =>
-      varyColours ? accentColour(at, context) : null,
-    );
-    for (const point of elements(ser).filter((each) => local(each.name) === "dPt")) {
-      const at = numberAttr(child(point, "idx"), "val", -1);
-      const pointFill = readFill(fillElement(child(point, "spPr")), context);
-      if (at >= 0 && at < pointColours.length && pointFill?.kind === "solid") {
-        pointColours[at] = pointFill.colour;
-      }
-    }
-    const markerEl = child(ser, "marker");
-    const markerSymbol = markerEl ? child(markerEl, "symbol")?.attrs.val : undefined;
-    const hideMarkers =
-      kind === "line" && (markerSymbol !== undefined ? markerSymbol === "none" : groupNoMarkers);
-    series.push({ name, values, colour, pointColours, ...(hideMarkers && { markers: false }) });
+  const read = readChartSeries({
+    group,
+    kind,
+    round,
+    plotVisOnly,
+    date1904,
+    context,
+    resolver,
+    initialSource: sourceFallback,
+  });
+  if (read.kind === "error") {
+    return unsupported(explicitTitle, kind, read.reason, read.sourceRange);
   }
+  const { series, totalPoints, sourceRange, firstAxisFormat } = read;
+  let categories = read.categories;
 
-  if (series.length === 0 || totalPoints === 0) {
+  if (isWorkbook && kind === "doughnut" && series.length > 1) {
+    return unsupported(explicitTitle, kind, "unsupported-kind", sourceRange);
+  }
+  if (series.length === 0 || (isWorkbook && totalPoints === 0)) {
     return unsupported(explicitTitle, kind, "no-data", sourceRange);
   }
   const hasAnyNumber = series.some((each) => each.values.some((v) => v !== null));
@@ -237,8 +161,16 @@ export function readChartWithFallback(
     title = series[0]?.name || null;
   }
 
-  const valueAxisEl = valAxes[0];
-  const categoryAxisEl = child(plot, "catAx") ?? child(plot, "dateAx");
+  const axisIds = elements(group)
+    .filter((each) => local(each.name) === "axId")
+    .map((each) => each.attrs.val);
+  const valueAxisEl =
+    valAxes.find((each) => axisIds.includes(child(each, "axId")?.attrs.val ?? "")) ?? valAxes[0];
+  const catAxes = elements(plot).filter(
+    (each) => local(each.name) === "catAx" || local(each.name) === "dateAx",
+  );
+  const categoryAxisEl =
+    catAxes.find((each) => axisIds.includes(child(each, "axId")?.attrs.val ?? "")) ?? catAxes[0];
   const validated = validateValueAxis(readAxisScale(valueAxisEl), grouping, series, isWorkbook);
   if (validated.invalid) return unsupported(title, kind, "unsupported-axis", sourceRange);
   const valueAxis = validated.scale;
@@ -264,7 +196,6 @@ export function readChartWithFallback(
       .map((ser) => child(ser, "dLbls"))
       .find((each) => each !== undefined) ?? child(group, "dLbls");
   const labelText = textStyle(labelHolder, context);
-  const sourceFormat = inferredFormat ?? cachedFormat(descendants(group, "val")[0]);
   const valueFormat = valueAxisEl ? child(valueAxisEl, "numFmt") : undefined;
   const axisSourceLinked =
     valueFormat === undefined ? resolver !== undefined : valueFormat.attrs.sourceLinked === "1";
@@ -288,11 +219,12 @@ export function readChartWithFallback(
       labelColour: labelText.colour,
       gridColour: lineColour(valueAxisEl && child(valueAxisEl, "majorGridlines"), context),
       axisColour: lineColour(categoryAxisEl, context),
-      labelFormat: ownFormat(labelHolder) ?? sourceFormat,
+      labelFormat: series[0]?.labelFormat ?? ownFormat(labelHolder) ?? firstAxisFormat,
       axisFormat:
         ownFormat(valueAxisEl) ??
-        (grouping !== "percentStacked" && axisSourceLinked ? sourceFormat : null),
+        (grouping !== "percentStacked" && axisSourceLinked ? firstAxisFormat : null),
       ...(isWorkbook && { dispBlanksAs }),
+      ...(isWorkbook && round && { absRoundSlices: true }),
       ...(valueAxis !== undefined && { valueAxis }),
       ...(categoryReversed && { categoryReversed: true }),
       ...(categoryLabelSkip !== undefined && { categoryLabelSkip }),

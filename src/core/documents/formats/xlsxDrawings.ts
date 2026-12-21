@@ -5,9 +5,10 @@
  * package part so it is read lazily when its sheet is laid out, and a shape's
  * text and fill. Pure.
  */
+import { parseCellRef } from "../../../shared/units";
 import { dataUrlOf, imageTypeOf } from "./images";
-import type { OfficePackage, Relationships } from "./officePackage";
-import type { SheetDrawing, SheetPoint } from "./sheetLayout";
+import { type OfficePackage, type Relationships, relationshipOfType } from "./officePackage";
+import { cellIndex, type SheetDrawing, type SheetLayout, type SheetPoint } from "./sheetLayout";
 import { child, descendants, elements, is, local, parseXml, textOf, type XmlElement } from "./xml";
 import type { ZipArchive } from "./zip";
 
@@ -197,6 +198,41 @@ export async function readDrawings(
     drawings.push({ ...read, from, ...(to ? { to } : size ? { size } : {}) });
   }
   return drawings;
+}
+
+/** A sheet's pictures, charts and notes, through its relationships. */
+export async function readSheetExtras(
+  pkg: OfficePackage,
+  part: string,
+  drawingId: string | undefined,
+  look: SheetLayout,
+  budget: ImageBudget,
+  isChartSheet: boolean,
+  maxLayoutColumns: number,
+): Promise<void> {
+  const rels = await pkg.internalRelationships(part);
+  const drawing = drawingId ? rels.get(drawingId) : relationshipOfType(rels, "/drawing");
+  if (drawing) {
+    look.drawings = await readDrawings(pkg, drawing.target, budget);
+    if (isChartSheet) {
+      for (const each of look.drawings) each.relAnchor ??= { x0: 0, y0: 0, x1: 1, y1: 1 };
+    }
+    for (const each of look.drawings) {
+      const end = each.to ?? each.from;
+      look.extent.rows = Math.max(look.extent.rows, end.row);
+      look.extent.columns = Math.min(
+        maxLayoutColumns,
+        Math.max(look.extent.columns, end.column + 1),
+      );
+    }
+  }
+  for (const rel of rels.values()) {
+    if (!rel.type.endsWith("/comments")) continue;
+    for (const [ref, text] of await readNotes(pkg.zip, rel.target)) {
+      const cell = parseCellRef(ref);
+      if (cell) look.notes.set(cellIndex(cell.row, cell.column), text);
+    }
+  }
 }
 
 /** A sheet's notes (legacy comments): the text of each, by cell reference. */

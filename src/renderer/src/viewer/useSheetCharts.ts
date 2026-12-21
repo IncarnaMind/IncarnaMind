@@ -10,6 +10,7 @@ import {
   createWorkbookChartResolver,
   MAX_CHART_PART_BYTES,
   type WorkedCellMap,
+  type WorkedSheetCells,
   workbookColourContext,
 } from "../../../core/documents/formats/xlsxChartSource";
 import { openPackage, type ZipArchive } from "../../../core/documents/formats/zip";
@@ -22,24 +23,31 @@ export function workedCellMapOf(
   worked: ReadonlyMap<string, SheetWorked> | null,
 ): WorkedCellMap | null {
   if (!worked || worked.size === 0) return null;
-  const map = new Map<string, ReadonlyMap<number, string>>();
+  const map = new Map<string, WorkedSheetCells>();
   for (const [sheet, data] of worked) {
-    if (data.cells.size > 0) map.set(sheet, data.cells);
+    if (data.cells.size > 0 || data.numbers.size > 0 || data.notWorkedCells.size > 0) {
+      map.set(sheet, {
+        cells: data.cells,
+        numbers: data.numbers,
+        notWorked: data.notWorkedCells,
+      });
+    }
   }
   return map.size > 0 ? map : null;
 }
 
 /**
  * Lazily reads the active sheet's chart XML parts from the workbook ZIP archive and resolves
- * them against live cells + worked formula results (#2079). Stops immediately when the sheet
- * changes or the viewer closes, and caches XML per part so switching tabs or receiving worked
- * values never re-decompresses parts.
+ * them against live cells + worked formula results (#2079). Keeps chart slots empty while worked
+ * values are still loading for a workbook with unsaved formulas, stops immediately when the sheet
+ * changes or the viewer closes, and caches XML per part across tab switches and refreshes.
  */
 export function useSheetCharts(
   bytes: Uint8Array | undefined,
   workbook: Workbook,
   drawings: readonly SheetDrawing[] | undefined,
   worked: WorkedCellMap | null,
+  workedLoading = false,
 ): ReadonlyMap<string, ChartReadResult> {
   const parts = useMemo(() => {
     if (!drawings || drawings.length === 0) return [];
@@ -104,6 +112,14 @@ export function useSheetCharts(
   }, [bytes, parts]);
 
   const hasCharts = parts.length > 0;
+  const hasUnsavedFormulas = useMemo(
+    () =>
+      workbook.sheets.some((sheet) =>
+        sheet.layout ? sheet.layout.noValue.size > 0 : (sheet.formulas?.size ?? 0) > 0,
+      ),
+    [workbook],
+  );
+  const waitingForWorked = workedLoading && hasUnsavedFormulas;
   const cellIndex = useMemo(
     () => (hasCharts ? createWorkbookCellIndex(workbook) : null),
     [workbook, hasCharts],
@@ -113,14 +129,19 @@ export function useSheetCharts(
     [workbook.layout?.themeXml, hasCharts],
   );
   const resolver = useMemo(
-    () => (cellIndex ? createWorkbookChartResolver(workbook, worked, cellIndex) : null),
-    [workbook, worked, cellIndex],
+    () =>
+      cellIndex && !waitingForWorked
+        ? createWorkbookChartResolver(workbook, worked, cellIndex)
+        : null,
+    [workbook, worked, cellIndex, waitingForWorked],
   );
 
   return useMemo(() => {
     // Depend on xmlVersion so freshly read parts resolve immediately.
     void xmlVersion;
-    if (!bytes || !resolver || !colourContext || parts.length === 0) return EMPTY_RESULTS;
+    if (!bytes || !resolver || !colourContext || parts.length === 0 || waitingForWorked) {
+      return EMPTY_RESULTS;
+    }
     const cache = xmlCacheRef.current?.bytes === bytes ? xmlCacheRef.current.map : null;
     if (!cache) return EMPTY_RESULTS;
     const resolved = new Map<string, ChartReadResult>();
@@ -150,5 +171,5 @@ export function useSheetCharts(
       }
     }
     return resolved;
-  }, [bytes, parts, resolver, colourContext, xmlVersion]);
+  }, [bytes, parts, resolver, colourContext, xmlVersion, waitingForWorked]);
 }

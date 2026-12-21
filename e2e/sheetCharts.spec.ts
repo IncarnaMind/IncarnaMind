@@ -192,6 +192,70 @@ function buildDenseAndChineseWorkbooks(): { months60: Buffer; zhColumns: Buffer 
   return { months60, zhColumns };
 }
 
+function buildReviewRound2Workbooks(): { unitsAndPrice: Buffer; tenProducts: Buffer } {
+  const anchor = (
+    c1: number,
+    r1: number,
+    c2: number,
+    r2: number,
+    id: number,
+    name: string,
+    rId: string,
+  ) =>
+    `<xdr:twoCellAnchor><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="${name}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${rId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+  const title = (t: string) =>
+    `<c:title><c:tx><c:rich><a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+
+  const styles = `<numFmts count="2"><numFmt numFmtId="200" formatCode="#,##0"/><numFmt numFmtId="201" formatCode="$0.00"/></numFmts><fonts count="1"><font><sz val="11"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="200" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/><xf numFmtId="201" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>`;
+  const upSheet = `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Quarter</t></is></c><c r="B1" t="inlineStr"><is><t>Units</t></is></c><c r="C1" t="inlineStr"><is><t>Price</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Q1</t></is></c><c r="B2" s="1"><v>1200</v></c><c r="C2" s="2"><v>0.45</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>Q2</t></is></c><c r="B3" s="1"><v>1500</v></c><c r="C3" s="2"><v>0.5</v></c></row></sheetData><drawing r:id="rId1"/>`;
+  const upChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${title("Units and Price")}<c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Data!$B$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Data!$A$2:$A$3</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$2:$B$3</c:f></c:numRef></c:val></c:ser><c:ser><c:idx val="1"/><c:tx><c:strRef><c:f>Data!$C$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Data!$A$2:$A$3</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$C$2:$C$3</c:f></c:numRef></c:val></c:ser><c:dLbls><c:showVal val="1"/></c:dLbls></c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const upDrawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${anchor(3, 1, 11, 17, 2, "Units and Price", "rId1")}</xdr:wsDr>`;
+  const unitsAndPrice = xlsxPackage({
+    sheets: [
+      { name: "Data", xml: upSheet, rels: rel("rId1", "drawing", "../drawings/drawing1.xml") },
+    ],
+    styles,
+    parts: [
+      { name: "xl/drawings/drawing1.xml", data: upDrawing },
+      {
+        name: "xl/drawings/_rels/drawing1.xml.rels",
+        data: relsXml(rel("rId1", "chart", "../charts/chart1.xml")),
+      },
+      { name: "xl/charts/chart1.xml", data: upChart },
+    ],
+  });
+
+  // 10 columns "Product A" .. "Product J" sized to 640 px wide (oneCellAnchor cx = 640 * 9525 = 6096000 EMU).
+  const prodRows = [
+    `<row r="1"><c r="A1" t="inlineStr"><is><t>Product</t></is></c><c r="B1" t="inlineStr"><is><t>Sales</t></is></c></row>`,
+    ...Array.from({ length: 10 }, (_, i) => {
+      const name = `Product ${String.fromCharCode(65 + i)}`;
+      return `<row r="${i + 2}"><c r="A${i + 2}" t="inlineStr"><is><t>${name}</t></is></c><c r="B${i + 2}"><v>${(i + 1) * 10}</v></c></row>`;
+    }),
+  ].join("");
+  const prodChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${title("Ten Products")}<c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Data!$B$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Data!$A$2:$A$11</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$2:$B$11</c:f></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const prodDrawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><xdr:oneCellAnchor><xdr:from><xdr:col>2</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>1</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="6096000" cy="3048000"/><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="Ten Products"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId1"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`;
+  const tenProducts = xlsxPackage({
+    sheets: [
+      {
+        name: "Data",
+        xml: `<sheetData>${prodRows}</sheetData><drawing r:id="rId1"/>`,
+        rels: rel("rId1", "drawing", "../drawings/drawing1.xml"),
+      },
+    ],
+    parts: [
+      { name: "xl/drawings/drawing1.xml", data: prodDrawing },
+      {
+        name: "xl/drawings/_rels/drawing1.xml.rels",
+        data: relsXml(rel("rId1", "chart", "../charts/chart1.xml")),
+      },
+      { name: "xl/charts/chart1.xml", data: prodChart },
+    ],
+  });
+
+  return { unitsAndPrice, tenProducts };
+}
+
 let dataDir: string;
 let sources: string;
 test.beforeEach(async () => {
@@ -208,11 +272,16 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
   const multiPath = join(sources, "Regional Charts.xlsx");
   const monthsPath = join(sources, "Sixty Months Trend.xlsx");
   const zhColsPath = join(sources, "Chinese Region Columns.xlsx");
+  const upPath = join(sources, "Units and Price.xlsx");
+  const tenProdPath = join(sources, "Ten Products.xlsx");
   const { months60, zhColumns } = buildDenseAndChineseWorkbooks();
+  const { unitsAndPrice, tenProducts } = buildReviewRound2Workbooks();
   await copyFile(join(FIXTURES, "Field Station Budget.xlsx"), budgetPath);
   await writeFile(multiPath, buildMultiChartWorkbook());
   await writeFile(monthsPath, months60);
   await writeFile(zhColsPath, zhColumns);
+  await writeFile(upPath, unitsAndPrice);
+  await writeFile(tenProdPath, tenProducts);
 
   const { app, window } = await launchApp(dataDir);
   try {
@@ -327,6 +396,27 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
     await expect(zhSvg).toContainText("甲部门");
     await expect(zhSvg).toContainText("乙部门");
     await snap(window, "charts-zh-long-columns-light");
+
+    // 5. Units (#,##0) and Price ($0.00) with per-series value labels.
+    await setLanguage(window, "en");
+    await openAll(window);
+    await expect(documentInAll(window, "Units and Price")).toBeVisible({ timeout: 20_000 });
+    await openDocumentFromAll(window, "Units and Price");
+    const upSvg = viewer.getByTestId("viewer-sheet-chart").locator("svg");
+    await expect(upSvg).toContainText("1,200");
+    await expect(upSvg).toContainText("1,500");
+    await expect(upSvg).toContainText("$0.45");
+    await expect(upSvg).toContainText("$0.50");
+
+    // 6. Ten products ("Product A" .. "Product J") at 640 px wide: every name drawn whole, nothing shortened.
+    await openAll(window);
+    await expect(documentInAll(window, "Ten Products")).toBeVisible({ timeout: 20_000 });
+    await openDocumentFromAll(window, "Ten Products");
+    const prodSvg = viewer.getByTestId("viewer-sheet-chart").locator("svg");
+    for (let i = 0; i < 10; i++) {
+      await expect(prodSvg).toContainText(`Product ${String.fromCharCode(65 + i)}`);
+    }
+    await expect(prodSvg).not.toContainText("…");
   } finally {
     await app.close();
   }

@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, useMemo } from "react";
 import type {
   ChartReadResult,
   ChartSourceRange,
@@ -229,7 +229,10 @@ export function Drawing({
   raised: boolean;
   onSelectSource?: (source: ChartSourceRange) => void;
 }) {
-  const box: CSSProperties = { left, top, width, height, ...(raised ? { zIndex: 5 } : {}) };
+  const box = useMemo<CSSProperties>(
+    () => ({ left, top, width, height, ...(raised ? { zIndex: 5 } : {}) }),
+    [left, top, width, height, raised],
+  );
   if (drawing.kind === "chart") {
     return (
       <SheetChartDrawing
