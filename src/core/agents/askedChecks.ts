@@ -176,8 +176,8 @@ export interface ConversationRun extends ConversationHears {
     purpose?: import("./noteAskPurpose").NoteRequestPurpose;
     /** True when the active request carries the meeting-notes purpose (#4270). */
     meetingNotes?: true;
-    /** Configured author name to substitute for `{{me}}` on this meeting-notes request (#4864). */
-    meetingUserName?: string;
+    /** Current Settings name (or `""` when cleared) for a conversation that told the AI `USER_TOKEN`; null otherwise (#4864). */
+    userName?: () => string | null;
     /** Waiting proposal being revised from its Change Card (#3655). */
     reviseProposal?: { request: string; ids: string[] };
   };

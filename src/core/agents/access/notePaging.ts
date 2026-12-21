@@ -44,12 +44,14 @@ export function createNotePaging(
     written: string,
     tokens: ReturnType<typeof tokensIn>,
     visuals: NoteVisuals,
+    userName: string | null = null,
   ): ReturnType<typeof newBlocks> => {
     try {
       return newBlocks(written, t("agents.create.text"), {
         cited: (token) => tokens.get(token)?.cited ?? null,
         notFound: t("agents.answer.notFound"),
         visuals,
+        userName,
       });
     } catch (e) {
       if (!(e instanceof ChangeRefused)) throw e;

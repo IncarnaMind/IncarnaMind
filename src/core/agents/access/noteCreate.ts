@@ -3,6 +3,7 @@ import { mindName } from "../../../shared/naming";
 import { recordNoteWriter } from "../../../shared/noteWriter";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import { BLOCK_ID_ATTRIBUTE, type Effect } from "../../api";
+import { shownWithUserName } from "../../meetings/userName";
 import { insertBlocks } from "../../noteAdding";
 import { recordLandedCitations } from "../citedPlaces";
 import { AgentRefusedError } from "../refusals";
@@ -59,13 +60,19 @@ export function createNoteCreate(
   const { libraryVersionOf } = checkTargetsMod;
   return {
     createMind(input) {
-      const named = typeof input?.title === "string" ? input.title.trim() : "";
+      const userNameForCall = () =>
+        grant?.kind === "conversation" ? (grant.front.userName?.() ?? null) : null;
+      const named = shownWithUserName(
+        typeof input?.title === "string" ? input.title.trim() : "",
+        userNameForCall(),
+        false,
+      );
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
       return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
         if (!admitted.propose) {
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
-        const title = draftTitle(input?.title);
+        const rawTitle = draftTitle(input?.title);
         const writtenInput = draftText(input?.markdown);
         placeToWriteIn(admitted, input?.folderId);
         const visuals = await visualsFor([writtenInput]);
@@ -95,7 +102,9 @@ export function createNoteCreate(
           throw new AgentRefusedError("invalid", t("agents.create.emptyText"));
         }
         const tokens = tokensIn(pairing, inScope, [written]);
-        const made = draftBlocks(written, tokens, visuals);
+        const userName = userNameForCall();
+        const title = shownWithUserName(rawTitle, userName, false);
+        const made = draftBlocks(written, tokens, visuals, userName);
         const placed = underItsTitle(title, made.nodes);
         const mind = deps.createMind(placed.named ? title : "", folder.id);
         deps.editMind(mind.id, (blocks) => {

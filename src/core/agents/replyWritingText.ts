@@ -277,6 +277,7 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
       versionlessInsert?: boolean,
     ): DraftTargetResolver | null;
     cleanText?(raw: string, landed: boolean): string;
+    showText?(raw: string): string;
     isStopped(): boolean;
     keepsDoing(of: TTurn): boolean;
     hasActiveOwn(of: TTurn): boolean;
@@ -301,6 +302,7 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
     callId: entry.callId,
     mindId: entry.mindId,
     versionlessInsert: true,
+    ...(deps.showText && { showText: deps.showText }),
     changes: first
       ? [{ index: 0, paragraph: entry.paragraph, textDelta: emit }]
       : [{ index: 0, textDelta: emit }],

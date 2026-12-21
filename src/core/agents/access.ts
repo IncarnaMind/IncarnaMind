@@ -252,7 +252,6 @@ import {
 } from "./inlineCitations";
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
-import { replaceChangesUserName } from "./meetingUserName";
 import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
@@ -5123,14 +5122,9 @@ export function createAgentAccess(
           t,
         );
         const madeFor = activeFront && activeFront.mindId === mind.id ? { ...activeFront } : null;
-        const namedAsked =
-          !internalProposeInputs.has(input) && madeFor?.meetingNotes && madeFor.meetingUserName
-            ? replaceChangesUserName(asked, madeFor.meetingUserName)
-            : asked;
+        const userName = activeFront?.userName?.() ?? null;
         const reviseTarget = madeFor?.reviseProposal ?? null;
-        const rawTexts = namedAsked.flatMap((change) =>
-          change.kind === "remove" ? [] : [change.text],
-        );
+        const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
@@ -5172,7 +5166,7 @@ export function createAgentAccess(
         const inScope = new Set(scopeOf(pairing, undefined));
         const inline = resolveInlineCitations(pairing, inScope, rawTexts, inlineFiles);
         let textAt = 0;
-        const resolvedAsked: AskedChange[] = namedAsked.map((change) => {
+        const resolvedAsked: AskedChange[] = asked.map((change) => {
           if (change.kind === "remove") return change;
           const nextText = (inline.texts[textAt++] ?? "").trim();
           if (nextText === "") {
@@ -5264,6 +5258,7 @@ export function createAgentAccess(
           newId: deps.newId,
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
+          ...(userName !== null && { userName }),
         };
         // Check >50% User-text rewrite (#3839) or named words past the sentence (#4637) before committing.
         let held = false;

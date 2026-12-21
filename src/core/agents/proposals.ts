@@ -32,7 +32,12 @@ import { gridOfTable, readChart, redrawnData } from "../../shared/charts";
 import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { citationAttributesOf } from "../../shared/citations";
 import { INERT_BRACKET, inertBrackets } from "../../shared/inertBrackets";
-import { hasTablePipe, type TableAlign } from "../../shared/markdownTables";
+import {
+  escapeTableCell,
+  hasTablePipe,
+  type TableAlign,
+  unescapeTableCell,
+} from "../../shared/markdownTables";
 import { hasMarkIn, markValueOf } from "../../shared/markKeys";
 import {
   cellsInColumnsOf,
@@ -60,6 +65,7 @@ import { createElement, nodeOf } from "../answers/blocks";
 import {
   closingDollar,
   emphasisOf,
+  escapeEmphasis,
   markdownToBlocks,
   withoutEmphasisEscapes,
 } from "../answers/markdown";
@@ -91,6 +97,7 @@ import {
   unescapeOpening,
 } from "../edits/prompt";
 import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
+import { shownWithUserName, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
 import {
@@ -1292,40 +1299,6 @@ function enclosingTable(element: Y.XmlElement): Y.XmlElement | null {
   return found;
 }
 
-const CELL_BREAK = /<br[ \t]*\/?>/gi;
-
-/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
-const escapeTableCell = (text: string): string =>
-  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
-
-/**
- * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
- * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
- * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
- * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
- */
-function unescapeTableCell(text: string): string {
-  const withBreaks = text.replace(CELL_BREAK, "\n");
-  let out = "";
-  for (let i = 0; i < withBreaks.length; i++) {
-    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
-      const next = withBreaks[i + 1];
-      if (next === "\\") {
-        out += "\\\\";
-        i++;
-        continue;
-      }
-      if (next === "|") {
-        out += "|";
-        i++;
-        continue;
-      }
-    }
-    out += withBreaks[i];
-  }
-  return out;
-}
-
 /**
  * A table rendered as Markdown pipe rows, each non-empty cell keeping its `¶N` paragraph name(s)
  * (#3918), and its rows and cells as the agent reads them (#3958).
@@ -1550,6 +1523,8 @@ export interface ProposeOptions {
   updateCitation?: UpdateCitationGuard;
   /** No write can cite (Documents read as files): the rewrite takes the stale Citation out (#4392). */
   cannotCite?: boolean;
+  /** Settings name (or `""` when cleared) to substitute for `USER_TOKEN` in this conversation (#4864). */
+  userName?: string | null;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -1664,10 +1639,18 @@ function rewriteText(
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
+    const rewriteUserName = options.userName == null ? null : escapeEmphasis(options.userName);
     const words = (part: string, words: (piece: string) => string) => {
       let out = "";
       let at = 0;
-      const plain = (piece: string) => words(keepRemovedTag(unescapeHandles(unescapeNames(piece))));
+      const plain = (piece: string) =>
+        words(
+          shownWithUserName(
+            keepRemovedTag(unescapeHandles(unescapeNames(piece))),
+            rewriteUserName,
+            false,
+          ),
+        );
       for (const match of part.matchAll(HANDLE)) {
         out += plain(part.slice(at, match.index));
         const n = Number(match[2]);
@@ -1713,11 +1696,7 @@ function rewriteText(
   if (!rewrite.placed.every((marker) => read.includes(marker))) {
     throw new ChangeRefused("agents.propose.formula", name);
   }
-  return {
-    text: rewrite.text,
-    fresh: rewrite.fresh,
-    kept: rewrite.kept,
-  };
+  return { text: rewrite.text, fresh: rewrite.fresh, kept: rewrite.kept };
 }
 
 /** `text` with each token as `marker` gives it and the words between as `words` gives them. */
@@ -1745,7 +1724,7 @@ function withTokens(
 export function newBlocks(
   written: string,
   name: string,
-  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals">,
+  options: Pick<ProposeOptions, "cited" | "notFound" | "visuals" | "userName">,
   before: NodeJSON | null = null,
   keeps?: Keeps,
 ): { nodes: NodeJSON[]; cited: Attributes[]; refused: VisualRefused[]; kept: Kept } {
@@ -1836,7 +1815,7 @@ export function newBlocks(
   const cited: Attributes[] = [];
   const madeFrom = new WeakMap<NodeJSON, Attributes>();
   const parsed = replaceMarkers(
-    markdownToBlocks(withPictures.text),
+    withUserName(markdownToBlocks(withPictures.text), options.userName ?? null).nodes,
     HELD_TOKEN,
     (match, before) => {
       cameBack(match[1]);

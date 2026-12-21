@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { withUserName } from "../../src/core/meetings/userName";
+import { shownWithUserName, withUserName } from "../../src/core/meetings/userName";
 import type { NodeJSON } from "../../src/shared/blockJson";
 
 const text = (value: string, ...marks: string[]): NodeJSON => ({
@@ -44,4 +44,29 @@ test.each([
     `${spaced}${sends}`,
   ]);
   expect(leftovers).toBe(2);
+});
+
+// protects=#4864: shownWithUserName replaces only double-brace forms (leaving single-brace formulas untouched), trims unfinished trailing double-brace tokens while growing, spaces Latin names next to Chinese, and falls back to me/我 when the name was cleared
+test("shownWithUserName and cleared-name fallback", () => {
+  expect(shownWithUserName("The rate is $x_{me}$ and {{me}} sends it.", "Dana", false)).toBe(
+    "The rate is $x_{me}$ and Dana sends it.",
+  );
+  expect(shownWithUserName("$$\nm_{me} = 9.1\n$$", "Dana", false)).toBe("$$\nm_{me} = 9.1\n$$");
+  expect(shownWithUserName("**{{me}}**会发", "Dana", false)).toBe("**Dana** 会发");
+  expect(shownWithUserName("- Robin asks {{m", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("- Robin asks {{me}", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("- Robin asks {", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("The rate is $x_{m", "Dana", true)).toBe("The rate is $x_{m");
+  expect(shownWithUserName("{{me}} will send it. 由{{me}}负责。", "", false)).toBe(
+    "me will send it. 由我负责。",
+  );
+  expect(shownWithUserName("{{me}} stays", null, false)).toBe("{{me}} stays");
+
+  const cleared = withUserName(
+    [paragraph(text("{{me}} will send it.")), paragraph(text("由{{me}}负责，{{me}}会发。"))],
+    "",
+  );
+  expect(
+    cleared.nodes.map((node) => (node.content ?? []).map((each) => each.text).join("")),
+  ).toEqual(["me will send it.", "由我负责，我会发。"]);
 });

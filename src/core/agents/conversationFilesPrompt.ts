@@ -48,7 +48,7 @@ export interface ConversationFilesPromptOptions {
   readonly filesUnavailable?: boolean;
   /** As `AgentAccess.examplesNotShared`: no Tool here gives the AI that line (#3918, #4392). */
   readonly examplesNotShared?: string;
-  /** Whether Settings › General has a name set for the User (passed as boolean, never the name, #4864). */
+  /** Whether Settings › General has a name set for the User; passed as boolean so the name isn't sent from Settings (#4864). */
   readonly hasUserName?: boolean;
 }
 

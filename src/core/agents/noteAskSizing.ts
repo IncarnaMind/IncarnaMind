@@ -15,7 +15,6 @@ import {
 } from "./conversationFilesReply";
 import { filesRequestWords } from "./conversationFilesSession";
 import { requestBytesFor } from "./hostResultLimits";
-import { cleanMeetingUserName } from "./meetingUserName";
 import {
   assertFitsHostRequest,
   type HostRequestContext,
@@ -68,7 +67,7 @@ export function createNoteRequestSizing(deps: {
       files && ctx?.conversationId
         ? (files.libraryDir(ctx.conversationId) ?? undefined)
         : undefined;
-    const hasUserName = cleanMeetingUserName(deps.authorName?.()) !== null;
+    const hasUserName = ctx?.isMeetingNotes === true && (deps.authorName?.()?.trim() ?? "") !== "";
     const filesOpts = {
       ...(files && libraryDir ? { libraryDir } : {}),
       ...(hasUserName ? { hasUserName: true } : {}),
