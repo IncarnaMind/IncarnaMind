@@ -72,6 +72,7 @@
     "stress:check:motion": "playwright test -c eval/stress-check/playwright.config.ts eval/stress-check/motion.stress.spec.ts",
     "stress:check:live": "sh eval/stress-check/run-live-goose.sh",
     "nightly:real-model": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/nightlyRealModel.ts",
+    "docs:shortcuts": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./eval/ownAiLive/tsLoader.mjs scripts/keyboardShortcuts.ts",
     "catalog:update": "node --import ./scripts/tsResolve.mjs scripts/catalogModels.ts",
     "styles:pack": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/tsResolve.mjs scripts/citationStylePack.ts",
     "dist": "electron-vite build && electron-builder --publish never",

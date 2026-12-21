@@ -135,7 +135,7 @@ export const askYourAiCommands: readonly Command[] = [
       if (mindId === undefined) return;
       const agent = backgroundAgentNow(mindId);
       if (!agent) return;
-      startNewConversation(agent.id);
+      startNewConversation(agent.id, mindId);
       requestAnimationFrame(() => focusNoteAsk(mindId));
     },
   },

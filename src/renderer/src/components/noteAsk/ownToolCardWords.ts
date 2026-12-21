@@ -43,6 +43,14 @@ export function ourToolPhrase(
       if (thisNote) return t("ownAsk.our.check_mind.this");
       return target ? t("ownAsk.our.check_mind.named", { target }) : t("ownAsk.our.check_mind");
     case "read_passages":
+      if (target && ourTool.more && ourTool.more > 0) {
+        return t(
+          ourTool.more === 1
+            ? "ownAsk.our.read_passages.more.one"
+            : "ownAsk.our.read_passages.more.other",
+          { target, count: ourTool.more },
+        );
+      }
       return target
         ? t("ownAsk.our.read_passages.named", { target })
         : t("ownAsk.our.read_passages");
@@ -114,12 +122,29 @@ export function ourToolStepText(
   }
   const { tool } = ourTool;
   const target = cleanTarget(ourTool.target);
+  if (tool === "read_passages" && target !== "" && ourTool.more && ourTool.more > 0) {
+    return t(
+      tense === "doing"
+        ? "noteAsk.doing.read_passages.oneMore"
+        : "noteAsk.did.read_passages.oneMore",
+      { first: target, count: ourTool.more, total: ourTool.more + 1 },
+    );
+  }
   if (tense === "doing") {
     const started = target === "" ? AGENT_STARTED[tool] : undefined;
     return started ? t(started) : t(AGENT_DOING[tool], { summary: target, agent: "" });
   }
   const unnamed = target === "" ? AGENT_DID_ANY[tool] : undefined;
   return unnamed ? t(unnamed) : t(AGENT_DID[tool] as MessageKey, { summary: target, agent: "" });
+}
+
+/** Replaces `ourTool.target` with the live Note title when the targeted Note is renamed (#4862). */
+export function withLiveNoteTitle(action: NoteAction, liveTitle: string | undefined): NoteAction {
+  if (action.kind !== "tool" || !action.ourTool?.mindId || liveTitle === undefined) return action;
+  const trimmed = liveTitle.trim();
+  if ((action.ourTool.target ?? "") === trimmed) return action;
+  const { target: _old, ...rest } = action.ourTool;
+  return { ...action, ourTool: trimmed !== "" ? { ...rest, target: trimmed } : rest };
 }
 
 /** Tool name plus full input lines shown inside Show details for our own Tools. */
@@ -134,7 +159,7 @@ export function titleText(t: Translate, action: NoteAction, frontMindId?: string
   if (action.question) return t("ownAsk.title.question");
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
   if (action.kind === "tool") {
-    if (action.ourTool) return ourToolStepText(t, action.ourTool, "doing", frontMindId);
+    if (action.ourTool) return ourToolPhrase(t, action.ourTool, frontMindId);
     return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
   }
   if (action.kind === "skill") return t("ownAsk.title.skill", { skill: visible(action.value) });
