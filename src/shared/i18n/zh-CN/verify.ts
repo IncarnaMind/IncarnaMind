@@ -17,10 +17,8 @@ export const messages = {
   "verify.from.title": "这段文字出自他人之手。在旁边打开 {name}",
   "verify.handed.mindTitle": "核对第 {version} 版：{name}",
   "verify.mindTitle": "核对：{name}",
-  "verify.noDocuments.all": "没有可核对的文档：请先添加文档",
-  "verify.noDocuments.folder": "没有可核对的文档：请在这个文件夹中添加文档",
-  "verify.noDocuments.reading": "还没有可核对的文档：文档仍在读取中",
-  "verify.noDocuments.unreadable": "没有可核对的文档：无法读取这些文档",
+  "verify.noDocuments.all": "没有可核对的文档：请先添加文档。",
+  "verify.noDocuments.folder": "没有可核对的文档：请在这个文件夹中添加文档。",
   "verify.refused.no-text": "这个文件没有可核对的文字；如果是扫描件，说明无法识别。",
   "verify.refused.password-protected": "这个文件需要密码，无法读取。",
   "verify.refused.range": "工作簿里没有这个工作表或区域。区域写成 B2:M40 这样。",
@@ -29,10 +27,6 @@ export const messages = {
   "verify.refused.tooManyItems":
     "这个工作簿有 {typed} 项可核对的内容，一次最多核对 {most} 项。请核对小一些的工作簿。",
   "verify.refused.unreadable": "无法读取这个文件。",
-  "verify.row.contradicted": "{count} 条与文档矛盾",
-  "verify.row.supported": "{count} 条有依据",
-  "verify.row.unsupported": "{count} 条无依据",
   "verify.slide": "第 {n} 张幻灯片",
   "verify.tryAgain": "重试",
-  "verify.workbook.rangeInvalid": "区域写成 B2:M40 这样。",
 } satisfies Record<keyof typeof english, string>;

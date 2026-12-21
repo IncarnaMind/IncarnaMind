@@ -44,9 +44,9 @@ async function filed(core: Core) {
 
 /** Every Document's assignment, without how far its tagging has got, which moves on by itself. */
 async function placesOf(core: Core) {
-  return (await core.getLibrary()).assignments
-    .map(({ tagging: _tagging, ...place }) => place)
-    .sort((a, b) => a.documentId.localeCompare(b.documentId));
+  return (await core.getLibrary()).assignments.sort((a, b) =>
+    a.documentId.localeCompare(b.documentId),
+  );
 }
 
 /** The Folder linking made; throws when it made none. */
@@ -74,14 +74,13 @@ async function project() {
 }
 
 /**
- * The project folder linked, its filing as one Folder turned off at once, with sorting by itself
- * off: the plan and the tide table with no filing at all, the harbour fees filed in Coast by the
- * User. `before` is every Document's place then.
+ * The project folder linked, its filing as one Folder turned off at once: the plan and the tide
+ * table with no filing at all, the harbour fees filed in Coast by the User. `before` is every
+ * Document's place then.
  */
 async function unsorted() {
   const set = await started();
   const { core, coast, files } = set;
-  await core.saveLibrarySettings({ classifier: null, automatic: false, turnOn: false });
   const linked = await core.addLinkedFolder(files);
   const off = await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
   await writeFile(join(files, "Quay plan.md"), PLAN);
@@ -510,8 +509,19 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
     await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
     await writeFile(join(files, "Quay plan.md"), PLAN);
     await processed(core);
-    const before = await placesOf(core);
     const plan = (await core.listDocuments()).find((each) => each.name === "Quay plan");
+    // The row as an earlier version's Organize left it: nothing makes one now.
+    await core.restoreAssignment(
+      plan?.id ?? "",
+      {
+        assignment: {
+          groupId: null,
+          source: "automatic",
+        },
+      },
+      { assignment: null },
+    );
+    const before = await placesOf(core);
     expect(before.find((each) => each.documentId === plan?.id)).toMatchObject({
       groupId: null,
       source: "automatic",
@@ -659,7 +669,7 @@ describe("a folder linked before (#3613)", () => {
   });
 
   // protects=a folder linked before is filed as linking files one now: with sorting by itself off, a Document Organize had left waiting, with an error, is filed as classified with the error gone (#3613); fails_when=it keeps waiting, is queued again at every start, or shows its old error
-  it("leaves each Document as linking would: no old waiting state or error", async () => {
+  it("leaves each Document filed as linking would, whatever sorting had left on it", async () => {
     const set = await unsorted();
     const plan = (await set.core.listDocuments()).find((each) => each.name === "Quay plan");
     const core = await migratedAgain(set, (db) => {
@@ -671,7 +681,7 @@ describe("a folder linked before (#3613)", () => {
       );
     });
     const row = (await core.getLibrary()).assignments.find((each) => each.documentId === plan?.id);
-    expect(row).toMatchObject({ source: "user", status: "classified", error: null });
+    expect(row?.source).toBe("user");
     expect(row?.groupId).not.toBeNull();
   });
 

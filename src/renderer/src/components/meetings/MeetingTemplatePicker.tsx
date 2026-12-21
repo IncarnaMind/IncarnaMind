@@ -4,11 +4,12 @@ import { translate } from "../../../../shared/i18n";
 import { core } from "../../core";
 import type { SlashItem } from "../../editor/slashItems";
 import { useT } from "../../i18n";
+import { setPendingTemplate, setTemplateProblem } from "../../meetingNotesAsked";
 import { skillsInListOrder, skillTitle } from "../../skillText";
 import { useAppStore } from "../../store";
-import { CheckLineIcon, ChevronDownLineIcon } from "../icons";
-import { menuFrameClass, menuItemClass, menuRuleClass, menuTitleClass } from "../ui";
-import { usePopoverMenu } from "../usePopoverMenu";
+import { meetingWriteNotesRequest, writeMeetingNotes } from "../../writeMeetingNotes";
+import { CheckLineIcon } from "../icons";
+import { menuItemClass, menuRuleClass } from "../ui";
 
 export const meetingWriteupSkills = (skills: readonly Skill[]) =>
   skillsInListOrder(skills.filter((skill) => skill.enabled && skill.meetingTemplate));
@@ -27,8 +28,37 @@ export async function applyMeetingWriteupTemplate(
   meetingId: string,
   templateId: string | null,
 ): Promise<boolean> {
+  setTemplateProblem(meetingId, null);
+  setPendingTemplate(meetingId, undefined);
   try {
-    await core.setMeetingWriteupTemplate(meetingId, templateId);
+    const updated = await core.setMeetingWriteupTemplate(meetingId, templateId);
+    if (
+      updated.kind === "meeting" &&
+      updated.status === "stopped" &&
+      updated.transcript?.state === "saved"
+    ) {
+      if (updated.fill?.state === "own-ai") {
+        const { skills, settings } = useAppStore.getState();
+        const language = settings?.language ?? "en";
+        const words = meetingWriteNotesRequest(
+          updated,
+          skills,
+          (key, params) => translate(language, key, params),
+          templateId,
+        );
+        const agentId = updated.fill.agentId ?? null;
+        void writeMeetingNotes(updated, words, agentId, { templateId })
+          .then((went) => {
+            if (!went && agentId) {
+              setTemplateProblem(meetingId, { kind: "agent-unavailable", agentId });
+            }
+          })
+          .catch(useAppStore.getState().reportError);
+      } else if (updated.fill?.state === "off" && updated.fill.problem) {
+        setPendingTemplate(meetingId, templateId);
+        setTemplateProblem(meetingId, { kind: "fill-problem", problem: updated.fill.problem });
+      }
+    }
     return true;
   } catch (error) {
     useAppStore.getState().reportError(error);
@@ -108,64 +138,6 @@ export function MeetingTemplateRows({
           </button>
         </>
       )}
-    </>
-  );
-}
-
-export function useMeetingTemplateLabel(meeting: Meeting): string {
-  const t = useT();
-  const skill = useAppStore((state) =>
-    state.skills.find(
-      (skill) => skill.id === meeting.writeupTemplateId && skill.enabled && skill.meetingTemplate,
-    ),
-  );
-  return t("meetings.template.selection", {
-    name: skill ? skillTitle(skill.name, t) : t("meetings.template.none"),
-  });
-}
-
-export function MeetingTemplatePicker({ meeting }: { meeting: Meeting }) {
-  const t = useT();
-  const label = useMeetingTemplateLabel(meeting);
-  const menu = usePopoverMenu({ align: "end", focus: "first" });
-  const available = useAppStore((state) =>
-    state.skills.some((skill) => skill.meetingTemplate && skill.enabled),
-  );
-  if (!available) return null;
-
-  return (
-    <>
-      <button
-        {...menu.buttonProps}
-        type="button"
-        data-testid="meeting-writeup-template"
-        data-fold="template"
-        aria-label={label}
-        title={label}
-        className="meeting-button meeting-button--words max-w-40"
-      >
-        <span className="meeting-button-label">{label}</span>
-        <ChevronDownLineIcon className="shrink-0" />
-      </button>
-      <div
-        {...menu.menuProps}
-        role="menu"
-        aria-label={t("skills.settings.meetings")}
-        className={`${menuFrameClass} w-64 max-w-[calc(100vw-16px)]`}
-      >
-        {menu.open && (
-          <>
-            <p className={menuTitleClass}>{t("meetings.template.chip")}</p>
-            <MeetingTemplateRows
-              meeting={meeting}
-              onChoose={(id) => {
-                menu.close();
-                void applyMeetingWriteupTemplate(meeting.id, id);
-              }}
-            />
-          </>
-        )}
-      </div>
     </>
   );
 }

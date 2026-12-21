@@ -16,6 +16,9 @@ export const messages = {
     "IncarnaMind can’t find the paragraph where your last change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddWaiting":
     "Your last change on this note is still waiting for the User, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.citationClosest":
+    "Not attached: {typed} isn’t a handle given here. Closest given: {closest}. Put the right one in its place; no search is needed.",
+  "agents.propose.citationClosestItem": "{cite} (“{quote}”, “{document}”)",
   "agents.propose.citationCantCheck":
     "Not attached: this quote couldn’t be checked in that passage. Copy a longer exact phrase from the passage below and update the note:",
   "agents.propose.citationCantCheckShort":
@@ -24,8 +27,6 @@ export const messages = {
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationHandleChangedNamed":
     "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
-  "agents.propose.citationHandleOutOfReach":
-    "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a [:…] sentence handle from cited: true, [cite:passageId: exact quote], or a [cite:…] token from cite.",
@@ -49,12 +50,24 @@ export const messages = {
     "Not attached: sentence {index} is out of range for “{document}” ({location}), which has only 1 sentence. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationTooManyFiles":
     "Not attached: at most {max} file citations are checked in one call. Cite the rest in a follow-up call.",
+  "agents.propose.citationUnknownFilesPath":
+    "Not attached: quote the Document’s own words in plain Markdown; Citations come from a Check.",
   "agents.propose.citationUnknownHandle":
     "Not attached: unknown or expired sentence handle. Read the passage again with cited: true.",
   "agents.propose.citationUnknownPassage":
     "Not attached: there is no passage “{passageId}” in the Folders shared with this agent. Give the passageId exactly as search or read_passages returned it.",
   "agents.propose.citationUnknownToken":
     "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
+  "agents.propose.doneApplied":
+    "The changes are in the note. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”.",
+  "agents.propose.doneWaiting":
+    "The changes are waiting on the note for the User to accept. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the note by its title or “this note”, and saying it is waiting.",
+  "agents.propose.elsewhere.agent":
+    "Another AI changed other parts of this note after you read it; read them again if you need them.",
+  "agents.propose.elsewhere.user":
+    "The User changed other parts of this note after you read it; read them again if you need them.",
+  "agents.propose.keptTyping":
+    "A paragraph your last change took out of this note is back: the User was typing in it. Don’t tell them it was removed.",
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.figureHandle":
@@ -80,6 +93,12 @@ export const messages = {
     "List 1 to {max} changes. Send the rest in another propose_changes call, on the version this one returns.",
   "agents.propose.lost":
     "In {name}, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
+  "agents.propose.meetingKeepUser.one":
+    "Nothing was written: {name} isn’t part of the earlier meeting notes (it is the User’s, or another request wrote it) and can’t be removed or replaced when writing meeting notes. Keep {name} intact and resend only changes to the earlier notes, the paragraphs with no such mark, or additions.",
+  "agents.propose.meetingKeepUser.other":
+    "Nothing was written: {names} aren’t part of the earlier meeting notes (they are the User’s, or another request wrote them) and can’t be removed or replaced when writing meeting notes. Keep them intact and resend only changes to the earlier notes, the paragraphs with no such mark, or additions.",
+  "agents.propose.meetingKeepUserTable":
+    "Nothing was written: the changes to {names} would also take out or write over the User’s writing in the table {table}, in a row, column or cell they replace, which can’t be removed when writing meeting notes. Keep what the User wrote there: change only the AI-written cells’ own words, or add rows, and resend.",
   "agents.propose.misnamed":
     "The text for {name} doesn’t say clearly which paragraph it replaces, so nothing was written.",
   "agents.propose.missingNumber":
@@ -92,6 +111,18 @@ export const messages = {
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it, ¶end+ to add at the end, or ¶+ to add after the change before.",
   "agents.propose.name.last":
     "“{name}” isn’t a paragraph’s name. Use ¶3 for a paragraph read_mind named, ¶3+ to add after it (the last in this note is {last}), ¶end+ to add at the end, or ¶+ to add after the change before.",
+  "agents.propose.replyFallbackChanged":
+    "Could not place this in the note because the note changed while it was being written. You can copy it in from here:",
+  "agents.propose.replyFallbackOther":
+    "Could not place this in the note. You can copy it in from here:",
+  "agents.propose.replyFallbackTooLong":
+    "Could not place this in the note because it is too long. You can copy it in from here:",
+  "agents.propose.previousWritingNotPlaced":
+    "Your previous writing was not placed in the note: {reason} This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOut":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again. This {tool} call did not run; call it again if you still need it.",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "Your previous writing was not placed in the note in time; it was kept in the reply for the User to copy, so do not write it again.",
   "agents.propose.namesFromTo": "{from} to {to}",
   "agents.propose.namesJoin": ", ",
   "agents.propose.namesMore": "{count} more",
@@ -166,6 +197,18 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} is a table of {rows}: text that is no table would take its place. To add the text before it, send the text and then the table, whole, to {name}; to change the table, send it whole as a table; to take it out, send {name} with remove.",
   "agents.propose.text": "Give the text for {name}.",
+  "agents.propose.updateCitationEmpty":
+    "Updating a citation can’t delete the sentence or leave it empty. Rewrite only that sentence to match the new version.",
+  "agents.propose.updateCitationNeedNewCite":
+    "The rewritten sentence must cite the Document’s new version and replace the old Citation. Read or search the new version with cited: true and put its [:…] handle on this sentence.",
+  "agents.propose.updateCitationOtherNote":
+    "This request can only update the note whose citation was pressed. Change only that note.",
+  "agents.propose.updateCitationOutside":
+    "This change altered text or formatting outside the cited sentence. Keep every other paragraph, sentence, and Citation in the note unchanged and rewrite only the cited sentence.",
+  "agents.propose.updateCitationTargetGone":
+    "The User changed or removed the cited sentence since Update was pressed, so this rewrite wasn’t applied. Read the note again with read_mind (named: true) or tell the User.",
+  "agents.propose.updateCitationUnchanged":
+    "The cited sentence’s words didn’t change. Rewrite its words to match the new version instead of only updating the Citation.",
   "agents.propose.textTooLong":
     "The text in this call is longer than {max} characters. Send at most {max} characters a call, and the rest in another propose_changes call on the version this one returns.",
   "agents.propose.twice": "{name} is named twice: change each paragraph once.",

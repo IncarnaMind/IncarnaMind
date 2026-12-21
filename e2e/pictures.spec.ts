@@ -144,6 +144,67 @@ test("a screenshot pasted becomes a picture; its description is written in place
   }
 });
 
+test("typing after a picture inserted above another keeps both pictures", async () => {
+  const { app, window, editor } = await startNote("en", 900);
+  try {
+    // Asked for beside the Enter that opens it, the chooser can lose to the key: a system dialog
+    // opens instead, with no one to answer it (#1741). Asked for first, it is in place by then.
+    const chooser = window.waitForEvent("filechooser", { timeout: 20000 }).catch(() => null);
+    const png = writePicture("picture.png", gradientPng());
+    await loadFiles(window, [png]);
+    await paste(window);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+
+    await pointAndClick(window, editor.locator("p").first());
+    await window.keyboard.type("/picture");
+    // Enter runs the item the menu shows as chosen, and Picture is in sight from the first "/".
+    await expect(window.getByTestId("slash-item-picture")).toHaveAttribute("aria-selected", "true");
+    await window.keyboard.press("Enter");
+    const opened = await chooser;
+    if (!opened) throw new Error("The Picture item opened no file chooser.");
+    await opened.setFiles(png);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
+    await window.keyboard.type("Between pictures.");
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(2);
+    await expect(editor.locator("p", { hasText: "Between pictures." })).toHaveCount(1);
+    const order = await editor.evaluate((element) =>
+      [...element.children].map((child) =>
+        child.getAttribute("data-testid") === "mind-picture" ||
+        child.querySelector('[data-testid="mind-picture"]')
+          ? "PICTURE"
+          : (child.textContent ?? "").trim(),
+      ),
+    );
+    expect(order.slice(0, 4)).toEqual(["", "PICTURE", "Between pictures.", "PICTURE"]);
+  } finally {
+    await app.close();
+  }
+});
+
+test("a picture inside a table cell stays within the cell", async () => {
+  const { app, window, editor } = await startNote("en", 900);
+  try {
+    await window.keyboard.type("/table");
+    await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+    await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
+    const cell = editor.locator("table tr").first().locator("th, td").first();
+    await pointAndClick(window, cell);
+    const png = writePicture("wide.png", gradientPng(800));
+    await loadFiles(window, [png]);
+    await paste(window);
+    const picture = cell.getByTestId("mind-picture-image");
+    await expect(picture).toBeVisible();
+    const cellBox = await cell.boundingBox();
+    const pictureBox = await picture.boundingBox();
+    if (!cellBox || !pictureBox) throw new Error("Missing cell or picture geometry");
+    expect(pictureBox.width).toBeLessThanOrEqual(cellBox.width + 1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a photo of about 20 MB dropped is made small enough to keep", async () => {
   // Making a 24-megapixel photo in the page, and reading it, takes a while on CI's runners.
   test.setTimeout(90_000);
@@ -290,11 +351,13 @@ test("typing above while a photo is made small keeps it where it was pasted", as
       );
     });
 
-    // Typed meanwhile, above it: the word goes in at the start of "One.".
+    // Typed meanwhile, above it: the word goes in at the start of "One.", and continuing to type
+    // after the picture lands must not lose the caret to the paragraph under the picture (#1741).
     await editor.locator("p", { hasText: "One." }).click({ position: { x: 1, y: 8 } });
-    await window.keyboard.type("Early.");
+    await window.keyboard.type("Early.", { delay: 40 });
 
     await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await window.keyboard.type("Still.");
     // The picture stands at the end, where it was pasted, not where the ended Note now is... it was
     // asked for after "Two."; the line typed meanwhile is before it and moves nothing.
     const order = await editor.evaluate((element) =>
@@ -305,7 +368,7 @@ test("typing above while a photo is made small keeps it where it was pasted", as
           : (child.textContent ?? "").trim(),
       ),
     );
-    expect(order).toEqual(["Early.One.", "Two.", "PICTURE", ""]);
+    expect(order).toEqual(["Early.Still.One.", "Two.", "PICTURE", ""]);
     // The line typed meanwhile is there, and the picture is not before it.
     expect(order[0]).toContain("Early.");
   } finally {
@@ -404,6 +467,62 @@ test("a HEIC pasted is read by the computer's own decoder", async () => {
     await paste(window);
     await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
     expect((await keptPicture(editor)).src).toMatch(/^data:image\/(png|jpeg);/);
+  } finally {
+    await app.close();
+  }
+});
+
+test("jumping to the end of a Note that ends with a picture keeps the picture and types below it (#4838)", async () => {
+  const { app, window, editor } = await startNote("en", 900);
+  try {
+    await window.keyboard.type("Before picture.");
+    await window.keyboard.press("Enter");
+    const png = writePicture("trailing.png", gradientPng());
+    await loadFiles(window, [png]);
+    await paste(window);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+
+    // Ensure the picture is the last Block (drop any empty paragraph pasted below it).
+    await editor.evaluate((element) => {
+      const ed = (
+        element as unknown as {
+          editor?: {
+            state: {
+              doc: {
+                lastChild: { type: { name: string }; content: { size: number } } | null;
+                content: { size: number };
+              };
+              tr: { delete(from: number, to: number): unknown };
+            };
+            view: { dispatch(tr: unknown): void };
+          };
+        }
+      ).editor;
+      const last = ed?.state.doc.lastChild;
+      if (ed && last?.type.name === "paragraph" && last.content.size === 0) {
+        const size = ed.state.doc.content.size;
+        ed.view.dispatch(ed.state.tr.delete(size - 2, size));
+      }
+    });
+
+    await pointAndClick(window, editor.locator("p", { hasText: "Before picture." }));
+    await afterEditorFocus(window);
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await window.keyboard.type("After picture.");
+
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await expect(editor.locator("p", { hasText: "After picture." })).toHaveCount(1);
+    const order = await editor.evaluate((element) =>
+      [...element.children]
+        .map((child) =>
+          child.getAttribute("data-testid") === "mind-picture" ||
+          child.querySelector('[data-testid="mind-picture"]')
+            ? "PICTURE"
+            : (child.textContent ?? "").trim(),
+        )
+        .filter((entry) => entry.length > 0),
+    );
+    expect(order).toEqual(["Before picture.", "PICTURE", "After picture."]);
   } finally {
     await app.close();
   }

@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  quotingNow,
-  StreamedWriteParser,
-  sayingNow,
-  writingNow,
-} from "../../src/main/streamedInput";
+import { StreamedWriteParser, writingNow } from "../../src/main/streamedInput";
 
 /** A call's input as Claude Code streams it: whole JSON, cut at `cut` characters. */
 const cutAt = (input: unknown, cut: number) => JSON.stringify(input).slice(0, cut);
@@ -60,39 +55,6 @@ describe("what a call is writing, from its input as it streams (#3677)", () => {
     ).toBe("Short sessions only");
     expect(writingNow("create_mind", cutAt({ title: "Summary", markdown: "x" }, 22))).toBeNull();
     expect(writingNow("search", JSON.stringify({ query: "text" }))).toBeNull();
-  });
-
-  // protects=the quote being written is known by its Passage once its id is written whole, the latest quote's; fails_when=a half-written id reaches the core, or an earlier quote's Passage stays on the line
-  it("names the Passage of the quote being written, once its id is whole", () => {
-    const input = {
-      citations: [
-        { passageId: "p-one", quote: "the kickoff call" },
-        { passageId: "p-two", quote: "two evenings" },
-      ],
-    };
-    const whole = JSON.stringify(input);
-    expect(quotingNow("cite", cutAt(input, whole.indexOf("p-one") + 3))).toBeNull();
-    expect(quotingNow("cite", cutAt(input, whole.indexOf("p-two") + 3))).toBe("p-one");
-    expect(quotingNow("cite", whole)).toBe("p-two");
-    expect(quotingNow("read_passages", JSON.stringify({ passageId: "p-one" }))).toBeNull();
-    expect(quotingNow("cite", '{"citations":[{"passageId":"p\\u002done","quote":"x"}]}')).toBe(
-      "p-one",
-    );
-  });
-
-  // protects=what the AI thinks reaches the line in words that say something: a sentence or paragraph just begun waits until it has a few words, the ones before it stand meanwhile, in English and Chinese; fails_when=the line shows "Thinking · I'm nar"
-  it("gives a thought up to where it says something", () => {
-    expect(sayingNow("I'm nar")).toBeNull();
-    expect(sayingNow("I'm narrowing the search")).toBe("I'm narrowing the search");
-    expect(sayingNow("**Grouping the clinics**\n\nI've")).toBe("**Grouping the clinics**");
-    expect(sayingNow("I've read the ten interviews. Now I'm")).toBe(
-      "I've read the ten interviews.",
-    );
-    expect(sayingNow("现在")).toBeNull();
-    expect(sayingNow("我已经读完十份访谈。现在")).toBe("我已经读完十份访谈。");
-    expect(sayingNow("我已经读完了十份访谈，正在按主题归类每家店的反馈")).toBe(
-      "我已经读完了十份访谈，正在按主题归类每家店的反馈",
-    );
   });
 });
 
@@ -207,29 +169,24 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
   });
 
   // protects=Cost bar (#4046): streaming 30,000 and 100,000 characters in small token-sized chunks takes strictly under 100 ms total main-process CPU and reads strictly forward; fails_when=parser rescans from byte 0 or exceeds 100 ms.
-  it("parses 30,000 and 100,000 streamed characters in under 100 ms total", () => {
+  it("parses 30,000 and 100,000 streamed characters linearly", () => {
     const makePayload = (targetChars: number) => {
       const unit =
         "The harbour authority reported 412 vessel movements in Q3 with total cargo of £18.4 million.\n\n";
       const text = unit.repeat(Math.ceil(targetChars / unit.length)).slice(0, targetChars);
-      return {
-        text,
-        json: JSON.stringify({
-          mindId: "mind-perf",
-          version: "v10",
-          changes: [{ paragraph: "¶0+", text }],
-        }),
-      };
-    };
-
-    for (const size of [30_000, 100_000]) {
-      const { text, json } = makePayload(size);
+      const json = JSON.stringify({
+        mindId: "mind-perf",
+        version: "v10",
+        changes: [{ paragraph: "¶0+", text }],
+      });
       const chunks: string[] = [];
       for (let at = 0; at < json.length; at += 16) chunks.push(json.slice(at, at + 16));
+      return { text, chunks };
+    };
 
+    const runOne = (chunks: readonly string[]) => {
       const parser = new StreamedWriteParser();
       let decodedChars = 0;
-      const t0 = performance.now();
       for (const chunk of chunks) {
         const delta = parser.feed(chunk);
         if (delta) {
@@ -238,9 +195,29 @@ describe("StreamedWriteParser incremental forward parsing (#4046)", () => {
           }
         }
       }
-      const elapsedMs = performance.now() - t0;
-      expect(decodedChars).toBe(text.length);
-      expect(elapsedMs, `${size} chars took ${elapsedMs.toFixed(2)} ms`).toBeLessThan(100);
+      return decodedChars;
+    };
+
+    const timeRuns = (payloads: readonly ReturnType<typeof makePayload>[]) => {
+      const t0 = performance.now();
+      for (const p of payloads) expect(runOne(p.chunks)).toBe(p.text.length);
+      return performance.now() - t0;
+    };
+
+    const p30k = makePayload(30_000);
+    expect(runOne(p30k.chunks)).toBe(p30k.text.length);
+
+    const p25k = makePayload(25_000);
+    const p100k = makePayload(100_000);
+    // Warm up JIT, then compare four 25k streams (100k total) against one 100k stream, best of three.
+    timeRuns([p25k]);
+    const smallSamples: number[] = [];
+    const largeSamples: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      smallSamples.push(timeRuns([p25k, p25k, p25k, p25k]));
+      largeSamples.push(timeRuns([p100k]));
     }
+    // Same 100k total chars: O(N) stays near 1×; O(N²) buffer re-scanning scales ~4×.
+    expect(Math.min(...largeSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
   });
 });

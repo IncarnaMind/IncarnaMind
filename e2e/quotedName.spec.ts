@@ -12,8 +12,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * A Citation whose Answer put its Document's name in quotation marks (#2504): its card says the
@@ -61,10 +61,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const dataDir = await createDataFolder();
       const sources = await createDataFolder();
       await writeFile(join(sources, wanted.file), wanted.contents);
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, home: sources });
+      const { app, window } = await launchApp(dataDir, { home: sources });
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await addDocuments(window, [join(sources, wanted.file)]);
       const document = await window.evaluate(async () => {

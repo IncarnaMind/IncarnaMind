@@ -1,17 +1,22 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { HtmlValidate } from "html-validate/node";
 import { parseHTML } from "linkedom";
 import { describe, expect, test } from "vitest";
 import type {
+  CapturePage,
   CitationAttributes,
   CitationCheck,
+  Core,
   Document,
+  DrawnPage,
   ExportMindOptions,
   SavedMindExport,
 } from "../../src/core";
+import { CITATION_NODE } from "../../src/core/api";
+import { CITED_PAGES_FOLDER } from "../../src/core/citedPages";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { type CitationCard, citationCard } from "../../src/core/exports/citationCards";
 import { exportLabels } from "../../src/core/exports/labels";
@@ -21,6 +26,8 @@ import type { Footnote } from "../../src/core/mindText";
 import { translate } from "../../src/shared/i18n";
 import { locationOf, quoteInUnits } from "../../src/shared/locations";
 import type { UnitKind, UnitText } from "../../src/shared/units";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { PNG, savedPage } from "../helpers/citedPages";
 import {
   createTempDataFolder,
   manualClock,
@@ -28,9 +35,15 @@ import {
   queryDatabase,
   startCore,
 } from "../helpers/core";
-import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import {
+  addAndProcess,
+  createSourceFolder,
+  waitForProcessing,
+  writeSourceFile,
+} from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
+import { replyingModel } from "../helpers/models";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { para, pptxOf, sp, txBody } from "../helpers/pptx";
@@ -810,5 +823,275 @@ describe("what a web page to share says of its checks", () => {
       },
     );
     expect(card.source).toMatch(/^Your note: Field visit, 12 Oct$/);
+  });
+});
+
+describe("a web page to share with a Chart (#2412)", () => {
+  const chartPage = (charted: CitationCard) => {
+    const prose: Footnote = { source: "Tides", unverified: false };
+    const chart: Footnote = { source: charted.source, unverified: charted.check !== "found" };
+    const work = { documentId: null, documentName: null, location: null };
+    const html = renderSharePage({
+      blocks: [
+        { kind: "paragraph", content: [{ kind: "citation", footnote: prose, work }] },
+        {
+          kind: "chart",
+          chart: {
+            kind: "bar",
+            title: "Rainfall",
+            drawn: null,
+            data: {
+              labelHeading: "Month",
+              series: ["mm"],
+              rows: [],
+              cutFrom: null,
+              cutRows: [],
+            },
+            source: { kind: "figures" },
+          },
+          table: [],
+          sources: [{ kind: "citation", footnote: chart, work }],
+          uncited: 0,
+          calculated: 0,
+        },
+      ],
+      labels: exportLabels("en"),
+      language: "en",
+      name: "Tides",
+      at: "2026-10-13T12:00:00.000Z",
+      cards: new Map([
+        [prose, card("found")],
+        [chart, charted],
+      ]),
+      pictures: [],
+      checkedLine: false,
+      font: null,
+      lineSpacing: null,
+    });
+    return { html, document: parseHTML(html).document };
+  };
+
+  test("a source only the Chart cites keeps its card, opened beside its name, and the foot counts it", async () => {
+    const rain = card("not-found", { source: "Rain gauge", spoken: "Rain gauge, page 4" });
+    const { html, document } = chartPage(rain);
+    const caption = document.querySelector(".chart-sources");
+    expect(caption?.textContent).toMatch(/^Source: Rain gauge/);
+    const opener = caption?.querySelector("a.cite");
+    expect(opener?.getAttribute("aria-label")).toBe("Source of the Chart: Rain gauge, page 4");
+    expect(opener?.textContent).toBe("!");
+    const opened = document.getElementById(`card-${opener?.getAttribute("data-card")}`);
+    expect(opened?.querySelector(".card-source")?.textContent).toMatch(/^Rain gauge/);
+    expect(opened?.getAttribute("aria-label")).toBe("Source of the Chart: Rain gauge, page 4");
+    expect([...document.querySelectorAll(".notes li")]).toHaveLength(1);
+    expect(document.querySelector(".shared-foot p")?.textContent).toBe(
+      "Made with IncarnaMind · Checked on 13 Oct 2026: 1 of 2 quotes found on their pages. Each other Citation’s card says why.",
+    );
+    const report = await new HtmlValidate({
+      extends: ["html-validate:recommended"],
+    }).validateString(html);
+    expect(report.results.flatMap((each) => each.messages.map((m) => m.message))).toEqual([]);
+  });
+});
+
+describe("page pictures on a shared web page (#4689)", { timeout: 60_000 }, () => {
+  const SPRING = "Spring tides happen at new moon and at full moon.";
+  const TIDES_PDF = buildPdf([
+    { lines: ["Tides and the Moon", "The Moon's gravity raises two tidal bulges on the Earth."] },
+    {
+      lines: [
+        "Spring and neap tides",
+        "The Sun's pull adds to the Moon's twice a month.",
+        SPRING,
+        "Neap tides fall between them, at the quarter moons.",
+        "Tide tables give the height of each high and low water.",
+      ],
+    },
+  ]);
+  const DECK_BYTES = new Uint8Array(
+    readFileSync(new URL("../fixtures/formats/Quarterly Research Update.pptx", import.meta.url)),
+  );
+  const slideViewer: CapturePage = async () => ({
+    data: PNG,
+    type: "image/png",
+    width: 800,
+    height: 600,
+    text: [
+      { text: "Quarterly update", breakAfter: true, box: { x: 40, y: 40, width: 160, height: 20 } },
+      {
+        text: "The western region grew fastest",
+        breakAfter: true,
+        box: { x: 40, y: 70, width: 310, height: 20 },
+      },
+    ],
+  });
+
+  function agentData<T>(result: unknown): T {
+    const { isError, structuredContent, content } = result as {
+      isError?: boolean;
+      structuredContent?: unknown;
+      content?: { text?: string }[];
+    };
+    expect(isError ?? false, content?.[0]?.text).toBe(false);
+    return structuredContent as T;
+  }
+
+  function sharedPictureOf(document: ReturnType<typeof parseHTML>["document"], number: number) {
+    const shown = document.getElementById(`card-${number}`)?.querySelector(".card-picture svg");
+    const id = shown?.querySelector("use")?.getAttribute("href")?.slice(1) ?? "";
+    const href = document.querySelector(`.pictures image[id="${id}"]`)?.getAttribute("href") ?? "";
+    if (!shown || !href.startsWith("data:image/webp;base64,")) return null;
+    const encoded = href.slice(href.indexOf(",") + 1);
+    return { shown, encoded, bytes: new Uint8Array(Buffer.from(encoded, "base64")) };
+  }
+
+  async function shareHtml(core: Core, mindId: string) {
+    const exported = await core.exportMind(mindId, { format: "share-page" });
+    const html = new TextDecoder().decode(exported.data);
+    return { html, document: parseHTML(html).document };
+  }
+
+  async function agentCitedMind() {
+    const started = await startAgentsCore(replyingModel(), {
+      capturePage: slideViewer,
+      textRecognizer: createFakeTextRecognizer({
+        script: {
+          pages: {
+            1: {
+              lines: [
+                "Site survey, 12 October",
+                "The survey found two cracks in the east wall above the door.",
+                "Scaffolding stays up until the spring.",
+              ],
+            },
+          },
+        },
+      }),
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    const { core, dataDir } = started;
+    const sources = await createSourceFolder();
+    const docs = await addAndProcess(core, [
+      await writeSourceFile(sources, "Tides.pdf", TIDES_PDF),
+      await writeSourceFile(sources, "Deck.pptx", DECK_BYTES),
+      await writeSourceFile(sources, "Site survey.pdf", buildPdf([{ scan: SCAN }])),
+    ]);
+    const folder = await core.createLibraryGroup({ name: "Brief", description: "" });
+    for (const d of docs) await core.assignDocumentGroup(d.id, folder.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [folder.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    try {
+      const citeFor = async (query: string, quote: string) => {
+        const res = agentData<{ passages: { passageId: string; text: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query } }),
+        );
+        const passage = res.passages.find((r) => r.text.includes(quote)) ?? res.passages[0];
+        if (!passage) throw new Error(`No passage for ${query}`);
+        const token = agentData<{ citations: { cite: string | null }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: [{ passageId: passage.passageId, quote }] },
+          }),
+        ).citations[0]?.cite;
+        if (!token) throw new Error(`Citation not issued for ${query}`);
+        return token;
+      };
+      const tTides = await citeFor("spring tides", SPRING);
+      const tDeck = await citeFor("western region", "The western region grew fastest");
+      const tScan = await citeFor("east wall", "two cracks in the east wall");
+      const made = agentData<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Shared brief",
+            folderId: folder.id,
+            markdown: `Spring tides ${tTides}; the west grew ${tDeck}; the wall cracked ${tScan}.`,
+          },
+        }),
+      );
+      const client = await connectToMind(core, made.mindId);
+      const citations: CitationAttributes[] = [];
+      readMind(client).descendants((node) => {
+        if (node.type.name === CITATION_NODE) citations.push(node.attrs as CitationAttributes);
+      });
+      const pages: DrawnPage[] = [];
+      for (const c of citations) pages.push(await savedPage(core, c));
+      return { core, dataDir, mindId: made.mindId, docs, pages };
+    } finally {
+      await agent.close();
+    }
+  }
+
+  test("crops PDF and scanned pages via unitsOf/scannedText, previews picture counts/bytes, respects setSharePageTextOnly, and falls back when a saved picture fails to decode", async () => {
+    const { core, dataDir, mindId, docs, pages } = await agentCitedMind();
+    try {
+      const preview = await core.previewSharePage(mindId, { format: "share-page" });
+      expect(
+        preview.documents.map(({ name, quotes, pictures, textOnly }) => [
+          name,
+          quotes,
+          pictures,
+          textOnly,
+        ]),
+      ).toEqual([
+        ["Tides", 1, 1, false],
+        ["Deck", 1, 1, false],
+        ["Site survey", 1, 1, false],
+      ]);
+      expect(preview.documents.every((each) => each.pictureBytes > 0)).toBe(true);
+
+      const { document } = await shareHtml(core, mindId);
+      for (const [number, page] of [
+        [1, pages[0]],
+        [3, pages[2]],
+      ] as const) {
+        const pic = sharedPictureOf(document, number);
+        if (!pic || !page) throw new Error(`Card ${number} has no picture.`);
+        expect(pic.bytes.length).toBeLessThan(page.data.length);
+        expect(pic.shown.getAttribute("aria-label")).toMatch(/^Picture of /);
+      }
+      expect(sharedPictureOf(document, 2)).not.toBeNull();
+      expect(document.getElementById("card-2")?.textContent).toContain("A picture of this slide.");
+      expect(document.getElementById("card-1")?.textContent).toContain(
+        "A picture of this part of the page. The whole Document isn’t in this file.",
+      );
+      expect(document.getElementById("card-3")?.textContent).toContain("Text read from a scan");
+
+      // setSharePageTextOnly turns a Document's card back to text and clears when set to []
+      const tidesDoc = docs.find((d) => d.name === "Tides");
+      if (!tidesDoc) throw new Error("Missing Tides doc");
+      await core.setSharePageTextOnly(mindId, [tidesDoc.id]);
+      const textOnlyDoc = (await shareHtml(core, mindId)).document;
+      expect(sharedPictureOf(textOnlyDoc, 1)).toBeNull();
+      expect(
+        textOnlyDoc.getElementById("card-1")?.querySelector(".card-passage")?.textContent,
+      ).toBe(`“${SPRING}”`);
+      expect(sharedPictureOf(textOnlyDoc, 2)).not.toBeNull();
+
+      await core.setSharePageTextOnly(mindId, []);
+      expect(
+        (await core.previewSharePage(mindId, { format: "share-page" })).documents.every(
+          (each) => !each.textOnly,
+        ),
+      ).toBe(true);
+
+      // Corrupting Tides's saved page file triggers drawShared's failure fallback to a text card
+      const [tidesPage] = queryDatabase<{ id: string }>(
+        dataDir,
+        `SELECT p.id FROM cited_pages p JOIN documents d ON d.id = p.document_id
+         WHERE d.name = 'Tides' AND p.image_type IS NOT NULL AND p.deleted_at IS NULL`,
+      );
+      if (!tidesPage) throw new Error("Missing Tides cited page row.");
+      writeFileSync(join(dataDir, CITED_PAGES_FOLDER, `${tidesPage.id}.jpg`), "not-a-picture");
+      const afterCorrupt = (await shareHtml(core, mindId)).document;
+      expect(sharedPictureOf(afterCorrupt, 1)).toBeNull();
+      expect(sharedPictureOf(afterCorrupt, 2)).not.toBeNull();
+    } finally {
+      core.close();
+    }
   });
 });

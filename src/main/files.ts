@@ -22,10 +22,12 @@ import {
   shell,
 } from "electron";
 import type { Core } from "../core";
+import { TranslatableError } from "../core/errors";
 import { ADDABLE_EXTENSIONS, addFilesTitleByPlatform } from "../shared/addFilesAction";
 import { FILES_CHANNELS, type UnexpectedEnd } from "../shared/bridge";
 import { type MessageKey, translate } from "../shared/i18n";
 import { sandboxOff } from "./analysisPaths";
+import { capturePresentedArea, isCaptureAreaRect } from "./captureArea";
 import { handle } from "./ipc";
 import { type FileLogger, logsFolder, logWindowError } from "./log";
 import {
@@ -43,17 +45,8 @@ import { saveMindCopy } from "./unsavedChanges";
 
 /** What "Import references" offers; the core reads the format from what is in the file. */
 const REFERENCE_EXTENSIONS = ["json", "bib", "bibtex", "ris", "txt"];
-
-/** Whether a value is a rectangle of the page, in CSS pixels (#118). */
-function isRectangle(
-  value: unknown,
-): value is { x: number; y: number; width: number; height: number } {
-  if (typeof value !== "object" || value === null) return false;
-  const { x, y, width, height } = value as Record<string, unknown>;
-  const finite = (each: unknown): each is number =>
-    typeof each === "number" && Number.isFinite(each);
-  return finite(x) && finite(y) && finite(width) && finite(height) && width > 0 && height > 0;
-}
+const FOLDER_ACCESS_SETTINGS =
+  "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders";
 
 export interface FileActionsOptions {
   /** The data folder, which "Open data folder" shows. */
@@ -94,21 +87,14 @@ export function serveFileActions(
     return bytes instanceof Uint8Array ? decodePictureToPng(bytes) : null;
   });
 
-  // The area the User selected in a Document's viewer, as a picture (#118).
+  // The area the User selected in a Document's viewer, as a picture from a freshly presented frame (#118, #1741).
   handle(FILES_CHANNELS.captureArea, async (event, rect: unknown) => {
     refuseUnknown(event);
-    if (!isRectangle(rect)) throw new Error("A picture of an area needs its rectangle.");
-    const picture = await event.sender.capturePage(
-      {
-        x: Math.round(rect.x),
-        y: Math.round(rect.y),
-        width: Math.max(1, Math.round(rect.width)),
-        height: Math.max(1, Math.round(rect.height)),
-      },
-      { stayHidden: true },
-    );
-    if (picture.isEmpty()) throw new Error("The area came out empty.");
-    return picture.toPNG();
+    if (!isCaptureAreaRect(rect)) {
+      logger.warn("captureArea.invalidRect");
+      throw new TranslatableError({ key: "viewer.area.failed" });
+    }
+    return capturePresentedArea(event.sender, rect, { logger });
   });
 
   handle(FILES_CHANNELS.openSavedFile, async (event, path: unknown) => {
@@ -421,10 +407,17 @@ export function serveFileActions(
     refuseUnknown(event);
     const linked = (await core.listLinkedFolders()).find((each) => each.id === linkedFolderId);
     if (!linked) throw new Error("There is no such Linked folder.");
-    if (linked.status === "unavailable") {
+    if (linked.status === "unavailable" && !linked.noAccess) {
       throw new Error("The Linked folder can't be reached right now.");
     }
     shell.showItemInFolder(linked.path);
+  });
+
+  handle(FILES_CHANNELS.openFolderAccessSettings, async (event) => {
+    refuseUnknown(event);
+    if (process.platform !== "darwin")
+      throw new Error("Only macOS keeps folder access in Settings.");
+    await shell.openExternal(FOLDER_ACCESS_SETTINGS);
   });
 
   handle(FILES_CHANNELS.runsWithoutSandbox, (event) => {

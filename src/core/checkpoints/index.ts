@@ -23,18 +23,13 @@ import { nodeOf, topLevelBlocks } from "../answers/blocks";
 import { citationSentences } from "../answers/checks/sentences";
 import { addCitedUnits, addCitedVersions, type CitedUnits } from "../answers/citedVersions";
 import {
-  ANSWER_BLOCK,
-  BLOCK_ID_ATTRIBUTE,
   CHECKPOINT_IDLE_MS,
-  CHECKPOINT_REASONS,
   type Checkpoint,
   type CheckpointList,
-  type CheckpointReason,
   CITATION_NODE,
   type CitationAttributes,
   CONTENT_SCHEMA_VERSION,
   MIND_CONTENT_FIELD,
-  MIND_SETTINGS_FIELD,
   type MindComparison,
   RECENTLY_DELETED_DAYS,
   type RenamedCheckpoint,
@@ -48,7 +43,9 @@ import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
 import { compareVersions } from "./compare";
+import { isReason, parseReason } from "./reason";
 import { idleToThin } from "./thinning";
+import { writtenIn } from "./writtenIn";
 
 export interface CheckpointsOptions {
   db: Database;
@@ -59,8 +56,6 @@ export interface CheckpointsOptions {
   /** The Mind's id, once it is known to exist, not deleted, and of a kind this version writes. */
   requireMind(mindId: unknown): string;
   changed(mindId: string): void;
-  /** Stops an Answer being written in the Mind, keeping what it has. */
-  stopAnswer(mindId: string, answerId: string): void;
   /** Marks the Mind's Answers left "streaming" with nothing writing them as stopped. */
   settleAnswers(mindId: string): void;
   reportError(error: unknown): void;
@@ -79,15 +74,6 @@ interface Row {
 
 const COLUMNS = "id, mind_id, reason, created_at, name, detail";
 
-const isReason = (value: unknown): value is CheckpointReason =>
-  CHECKPOINT_REASONS.some((reason) => reason === value);
-
-function parseReason(value: unknown): CheckpointReason {
-  if (!isReason(value))
-    throw new InvalidInputError(`"${String(value)}" isn't why a Checkpoint is saved.`);
-  return value;
-}
-
 function parseId(value: unknown, what: string): string {
   if (typeof value !== "string" || value === "")
     throw new InvalidInputError(`${what} must be an id.`);
@@ -103,13 +89,6 @@ const toCheckpoint = (row: Row): Checkpoint => ({
   name: row.name,
   file: row.detail,
 });
-
-const streamingAnswers = (blocks: Y.XmlFragment): string[] =>
-  blocks.toArray().flatMap((block) => {
-    if (!(block instanceof Y.XmlElement) || block.nodeName !== ANSWER_BLOCK) return [];
-    const id = block.getAttribute(BLOCK_ID_ATTRIBUTE);
-    return block.getAttribute("status") === "streaming" && typeof id === "string" ? [id] : [];
-  });
 
 /** The versions of Documents the Citations in a Mind's document quote, and their Units. */
 function citedIn(doc: Y.Doc): RetainVersion[] {
@@ -143,36 +122,6 @@ function nameCitations(blocks: Y.XmlFragment): void {
     }
   }
 }
-
-/** A value with every object's keys in order, so two documents holding the same read the same. */
-const ordered = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(ordered)
-    : isRecord(value)
-      ? Object.fromEntries(
-          Object.keys(value)
-            .sort()
-            .map((key) => [key, ordered(value[key])]),
-        )
-      : value;
-
-/**
- * Everything in a Mind's document but its own choices (`MIND_SETTINGS_FIELD`): its Blocks, and
- * every other part, each a map (comments, sign-offs, which text the AI wrote, revisions, figure
- * runs…), read with its keys in order. A part with nothing in it reads as no part.
- */
-const writtenIn = (doc: Y.Doc): string =>
-  JSON.stringify(
-    [...doc.share.keys()]
-      .filter((name) => name !== MIND_SETTINGS_FIELD)
-      .sort()
-      .map((name) =>
-        name === MIND_CONTENT_FIELD
-          ? ([name, doc.getXmlFragment(name).toString()] as const)
-          : ([name, ordered(doc.getMap(name).toJSON())] as const),
-      )
-      .filter(([, value]) => value !== "" && !(isRecord(value) && Object.keys(value).length === 0)),
-  );
 
 export function createCheckpoints(options: CheckpointsOptions) {
   const { db, content, retention } = options;
@@ -228,12 +177,22 @@ export function createCheckpoints(options: CheckpointsOptions) {
    * Whether `doc` is as the newest Checkpoint `last` saved it, apart from the Mind's own choices
    * (its model, its style): a change only to those is nothing History can show or restore (#2836).
    */
-  const unchangedSince = (last: Row & { snapshot: Uint8Array }, doc: Y.Doc): boolean => {
+  const unchangedSince = (
+    last: Row & { snapshot: Uint8Array },
+    doc: Y.Doc,
+    requests?: ReadonlySet<string>,
+  ): boolean => {
     if (sameState(last.snapshot, Y.snapshot(doc))) return true;
     if (last.snapshot.byteLength === 0) return false;
+    if (requests)
+      resolveProposals(
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        (ref) => requests.has(ref.request),
+        "reject",
+      );
     const saved = docOfCheckpoint(last.mind_id, last.id);
     try {
-      return writtenIn(saved) === writtenIn(doc);
+      return writtenIn(saved, requests) === writtenIn(doc, requests);
     } finally {
       saved.destroy();
     }
@@ -247,6 +206,7 @@ export function createCheckpoints(options: CheckpointsOptions) {
     mindInput: unknown,
     reasonInput: unknown,
     sent: { file: string; state: Uint8Array } | null = null,
+    requests?: ReadonlySet<string>,
   ): Checkpoint => {
     const reason = parseReason(reasonInput);
     const mindId = options.requireMind(mindInput);
@@ -256,8 +216,9 @@ export function createCheckpoints(options: CheckpointsOptions) {
     const doc = docOf(state);
     try {
       const snapshot = Y.snapshot(doc);
+      const retained = requests ? citedIn(doc) : null;
       const last = newest(mindId);
-      if (last && file === null && unchangedSince(last, doc)) {
+      if (last && file === null && unchangedSince(last, doc, requests)) {
         if (last.reason !== "idle" || reason === "idle") return toCheckpoint(last);
         // Now the state before an AI change: kept for good.
         db.run("UPDATE mind_checkpoints SET reason = ?, updated_at = ? WHERE id = ?", [
@@ -277,7 +238,7 @@ export function createCheckpoints(options: CheckpointsOptions) {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           [id, mindId, reason, state, Y.encodeSnapshot(snapshot), at, at, file],
         );
-        retention.retain("checkpoint", id, citedIn(doc));
+        retention.retain("checkpoint", id, retained ?? citedIn(doc));
         if (reason === "idle") thin(mindId);
       });
       options.changed(mindId);
@@ -298,6 +259,9 @@ export function createCheckpoints(options: CheckpointsOptions) {
 
   return {
     save,
+
+    saveBeforeAccept: (mindId: string, requests: ReadonlySet<string>) =>
+      save(mindId, "accept", null, requests),
 
     /** The Note was sent as `file`, as `state` held it: a Checkpoint of it as it went, kept for good. */
     sent(mindId: string, file: string, state: Uint8Array): Checkpoint {
@@ -387,10 +351,6 @@ export function createCheckpoints(options: CheckpointsOptions) {
         restoreBlocks(previewBlocks);
         const runs = figureRunsFor(old, topLevelBlocks(previewBlocks).map(nodeOf));
         installFigureRuns(preview, runs);
-        // An Answer being written would go on into Blocks the restore replaces.
-        for (const answerId of content.peek(mindId, streamingAnswers)) {
-          options.stopAnswer(mindId, answerId);
-        }
         const before = save(mindId, "restore");
         content.edit(mindId, (blocks) => {
           if (!blocks.doc) throw new Error("The Mind has no content document.");

@@ -19,8 +19,9 @@
  * asks for it.
  */
 import { parseCellRef, type TextUnit, type WorkbookFacts } from "../../../shared/units";
-import type { UnreadParts } from "../../api";
 import { cellName, ERROR_CODES, moveFormula, parseFormula } from "../../workbooks/parse";
+import { putWorkedValues } from "../../workbooks/worked";
+import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
 import { builtInFormat, formatNumber, generalNumber, isDateFormat } from "./numbers";
@@ -40,6 +41,14 @@ import {
   readDrawings,
   readNotes,
 } from "./xlsxDrawings";
+import {
+  brokenPart,
+  cutRows,
+  setAsideRows,
+  tableFilters,
+  watchedChunks,
+  wordsKept,
+} from "./xlsxRows";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -99,64 +108,6 @@ const LAYOUT_PARTS = [...SHEET_PARTS, "sheetView", "sheetFormatPr", "drawing"];
 
 /** An XML boolean, as Excel ("1") and LibreOffice ("true") write one. */
 const flagOn = (value: string | undefined): boolean => value === "1" || value === "true";
-
-/** What a sheet's rows need beside them to settle which it sets aside (`setAsideRows`). */
-interface RowFacts {
-  /** Rows hidden by hand or by a filter, not by a collapsed group. */
-  hidden: readonly number[];
-  /** Rows some of whose cells are struck through: the columns of those that aren't. */
-  partlyStruck: ReadonlyMap<number, readonly number[]>;
-  /** Rows every cell of which is struck through: the columns that hold a value. */
-  struckColumns: ReadonlyMap<number, readonly number[]>;
-  /** The sheet says a filter hides some of its rows (`<sheetPr filterMode>`). */
-  filterMode: boolean;
-  /** The sheet's AutoFilter and its Tables', each with a criterion: the ranges they filter. */
-  filters: readonly XmlElement[];
-}
-
-/**
- * Settles the rows a sheet sets aside, once its merges and filters are read (they follow its
- * rows). A row struck through but for its revision's label is struck through: the label is
- * merged down beside the rows, or written once above struck rows that leave its column empty. A
- * row a filter hides is a current row the filter doesn't match: one inside a filter's range, or
- * any hidden row when the sheet says a filter is on but no range with a criterion is known.
- */
-function setAsideRows(sheet: Sheet, facts: RowFacts): void {
-  const labels = new Set<string>();
-  for (const merge of sheet.merges) {
-    const [from, to] = merge.split(":").map((ref) => parseCellRef(ref));
-    if (from && to && to.row > from.row) labels.add(`${from.row}:${from.column}`);
-  }
-  const labelAbove = (row: number, column: number) => {
-    const below = facts.struckColumns.get(row + 1);
-    return below !== undefined && !below.includes(column);
-  };
-  for (const [row, plain] of facts.partlyStruck)
-    if (plain.every((column) => labels.has(`${row}:${column}`) || labelAbove(row, column)))
-      sheet.struckRows?.add(row);
-  const ranges = facts.filters.flatMap((filter) => {
-    if (descendants(filter, "filterColumn").length === 0) return [];
-    const [from, to] = (filter.attrs.ref ?? "").split(":").map((ref) => parseCellRef(ref));
-    return from && to ? [{ header: from.row, last: to.row }] : [];
-  });
-  const filtered = (row: number) =>
-    ranges.length === 0
-      ? facts.filterMode
-      : ranges.some((range) => row > range.header && row <= range.last);
-  for (const row of facts.hidden) if (!filtered(row)) sheet.hiddenRows?.add(row);
-}
-
-/** The AutoFilters of a sheet's Tables, which their own parts hold (`xl/tables/table1.xml`). */
-async function tableFilters(pkg: OfficePackage, part: string): Promise<XmlElement[]> {
-  const { zip } = pkg;
-  const filters: XmlElement[] = [];
-  for (const { target, type } of (await pkg.internalRelationships(part)).values()) {
-    const xml = type.endsWith("/table") && zip.has(target) ? await zip.readText(target) : undefined;
-    const filter = xml ? child(parseXml(xml), "autoFilter") : undefined;
-    if (filter) filters.push(filter);
-  }
-  return filters;
-}
 
 const isHiddenSheet = (entry: XmlElement) =>
   entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden";
@@ -225,15 +176,17 @@ export async function readWorkbook(
   const shared: string[] = [];
   const sharedRuns = new Map<number, TextRun[]>();
   const sharedPart = partOfType(rels, "/sharedStrings", "xl/sharedStrings.xml");
+  let stringsCut = false;
   if (zip.has(sharedPart)) {
-    const chunks = zip.textChunks(sharedPart, MAX_STREAMED_BYTES);
-    for await (const si of streamElements(chunks, ["si"])) {
+    const strings = watchedChunks(zip.textChunks(sharedPart, MAX_STREAMED_BYTES), "sst");
+    for await (const si of streamElements(strings.chunks, ["si"], /* lastMayBeCut */ true)) {
       if (looks) {
         const runs = stringRuns(si, looks);
         if (runs) sharedRuns.set(shared.length, runs);
       }
       shared.push(stringItem(si));
     }
+    stringsCut = !strings.whole();
   }
 
   const sheets: Sheet[] = [];
@@ -242,6 +195,7 @@ export async function readWorkbook(
   const hiddenSheets: string[] = [];
   const rowsCut: { sheet: string; from: number }[] = [];
   const sheetsNotRead: string[] = [];
+  const damaged = new Map<string, number>();
   const entries = descendants(workbook, "sheet");
   const ordered = readHidden
     ? [...entries.filter((entry) => !isHiddenSheet(entry)), ...entries.filter(isHiddenSheet)]
@@ -258,11 +212,14 @@ export async function readWorkbook(
   let hiddenPass = false;
   for (const [index, entry] of ordered.entries()) {
     const part = rels.get(entry.attrs["r:id"] ?? "")?.target;
-    if (!part || !zip.has(part)) continue;
     const name = entry.attrs.name ?? `Sheet${(positions.get(entry) ?? 0) + 1}`;
     const hidden = isHiddenSheet(entry);
     if (!readHidden && hidden) {
       hiddenSheets.push(name);
+      continue;
+    }
+    if (!part || !zip.has(part)) {
+      damaged.set(name, 1);
       continue;
     }
     // The hidden sheets' pass: the visible pass's cut is kept, and the limits start again, so
@@ -277,6 +234,7 @@ export async function readWorkbook(
     if (index === activeIndex) activeSheet = sheets.length;
     const sheet: Sheet = {
       name,
+      ...(hidden && { hidden: true }),
       cells: [],
       merges: [],
       rowCount: 0,
@@ -287,6 +245,8 @@ export async function readWorkbook(
       formats: new Map(),
       struckRows: new Set(),
       hiddenRows: new Set(),
+      filteredRows: new Set(),
+      collapsedRows: new Set(),
     };
     const formulas = new SheetFormulas(sheet, formats);
     const look = looks ? emptyLayout() : undefined;
@@ -304,69 +264,87 @@ export async function readWorkbook(
     const hiddenRows: number[] = [];
     const partlyStruck = new Map<number, number[]>();
     const struckColumns = new Map<number, number[]>();
-    const chunks = zip.textChunks(part, MAX_STREAMED_BYTES);
-    for await (const element of streamElements(chunks, look ? LAYOUT_PARTS : SHEET_PARTS)) {
-      if (is(element, "sheetPr")) filterMode = flagOn(element.attrs.filterMode);
-      // The sheet's own AutoFilter comes first; a custom view's comes after it, and isn't the one on.
-      if (is(element, "autoFilter")) filter ??= element;
-      if (is(element, "col")) {
-        readColumns(element, sheet, look);
-        continue;
-      }
-      if (is(element, "mergeCell")) {
-        if (element.attrs.ref) sheet.merges.push(element.attrs.ref);
-        continue;
-      }
-      if (!is(element, "row")) {
-        if (look && looks) readSheetPart(element, look, looks);
-        if (is(element, "drawing")) drawingIds[drawingIds.length - 1] = element.attrs["r:id"];
-        continue;
-      }
-      rowNumber = element.attrs.r ? Number(element.attrs.r) : rowNumber + 1;
-      if (look) readRow(element, rowNumber, look);
-      const cells = elements(element).filter((each) => is(each, "c"));
-      if (cells.length === 0) continue;
-      if (rowsLeft <= 0 || cellsLeft < cells.length) {
-        if (sheet.cells.length === 0 && (sheet.formulas?.size ?? 0) === 0) sheetsNotRead.push(name);
-        else rowsCut.push({ sheet: name, from: rowNumber });
-        truncated = true;
-        break;
-      }
-      rowsLeft--;
-      let column = -1;
-      const plain: number[] = [];
-      const valued: number[] = [];
-      for (const c of cells) {
-        const ref = c.attrs.r ? parseCellRef(c.attrs.r) : null;
-        column = ref ? ref.column : column + 1;
-        const cell = readCell(c, shared, formats, date1904);
-        if (look && looks) {
-          lookOfCell(c, cell, rowNumber, column, look, looks, sharedRuns, { ...layout, date1904 });
+    const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
+    let stopped = false;
+    try {
+      for await (const element of streamElements(
+        stream.chunks,
+        look ? LAYOUT_PARTS : SHEET_PARTS,
+      )) {
+        if (is(element, "sheetPr")) filterMode = flagOn(element.attrs.filterMode);
+        // The sheet's own AutoFilter comes first; a custom view's comes after it, and isn't the one on.
+        if (is(element, "autoFilter")) filter ??= element;
+        if (is(element, "col")) {
+          readColumns(element, sheet, look);
+          continue;
         }
-        formulas.read(c, cell, rowNumber, column);
-        if (!cell) continue;
-        cellsLeft--;
-        valued.push(column);
-        if (!struck.has(Number(c.attrs.s ?? 0))) plain.push(column);
-        sheet.cells.push({
-          row: rowNumber,
-          column,
-          value: cell.value,
-          numeric: cell.numeric,
-          ...(cell.raw !== undefined ? { raw: cell.raw } : {}),
-        });
-        sheet.rowCount = Math.max(sheet.rowCount, rowNumber);
-        sheet.columnCount = Math.max(sheet.columnCount, column + 1);
+        if (is(element, "mergeCell")) {
+          if (element.attrs.ref) sheet.merges.push(element.attrs.ref);
+          continue;
+        }
+        if (!is(element, "row")) {
+          if (look && looks) readSheetPart(element, look, looks);
+          if (is(element, "drawing")) drawingIds[drawingIds.length - 1] = element.attrs["r:id"];
+          continue;
+        }
+        wordsKept(element, shared);
+        rowNumber = element.attrs.r ? Number(element.attrs.r) : rowNumber + 1;
+        if (look) readRow(element, rowNumber, look);
+        const cells = elements(element).filter((each) => is(each, "c"));
+        if (cells.length === 0) continue;
+        if (rowsLeft <= 0 || cellsLeft < cells.length) {
+          if (sheet.cells.length === 0 && (sheet.formulas?.size ?? 0) === 0)
+            sheetsNotRead.push(name);
+          else rowsCut.push({ sheet: name, from: rowNumber });
+          truncated = true;
+          stopped = true;
+          break;
+        }
+        rowsLeft--;
+        let column = -1;
+        const plain: number[] = [];
+        const valued: number[] = [];
+        for (const c of cells) {
+          const ref = c.attrs.r ? parseCellRef(c.attrs.r) : null;
+          column = ref ? ref.column : column + 1;
+          const cell = readCell(c, shared, formats, date1904);
+          if (look && looks) {
+            lookOfCell(c, cell, rowNumber, column, look, looks, sharedRuns, {
+              ...layout,
+              date1904,
+            });
+          }
+          formulas.read(c, cell, rowNumber, column);
+          if (!cell) continue;
+          cellsLeft--;
+          valued.push(column);
+          if (!struck.has(Number(c.attrs.s ?? 0))) plain.push(column);
+          sheet.cells.push({
+            row: rowNumber,
+            column,
+            value: cell.value,
+            numeric: cell.numeric,
+            ...(cell.raw !== undefined ? { raw: cell.raw } : {}),
+          });
+          sheet.rowCount = Math.max(sheet.rowCount, rowNumber);
+          sheet.columnCount = Math.max(sheet.columnCount, column + 1);
+        }
+        if (valued.length === 0) continue;
+        if (plain.length === 0) {
+          sheet.struckRows?.add(rowNumber);
+          struckColumns.set(rowNumber, valued);
+        } else if (plain.length < valued.length) partlyStruck.set(rowNumber, plain);
+        // A collapsed group hides its detail rows, which are current rows out of view.
+        const grouped = Number(element.attrs.outlineLevel ?? 0) > 0;
+        if (flagOn(element.attrs.hidden) && grouped) sheet.collapsedRows?.add(rowNumber);
+        else if (flagOn(element.attrs.hidden)) hiddenRows.push(rowNumber);
       }
-      if (valued.length === 0) continue;
-      if (plain.length === 0) {
-        sheet.struckRows?.add(rowNumber);
-        struckColumns.set(rowNumber, valued);
-      } else if (plain.length < valued.length) partlyStruck.set(rowNumber, plain);
-      // A collapsed group hides its detail rows, which are current rows out of view.
-      const grouped = Number(element.attrs.outlineLevel ?? 0) > 0;
-      if (flagOn(element.attrs.hidden) && !grouped) hiddenRows.push(rowNumber);
+    } catch (error) {
+      if (!brokenPart(error)) throw error;
+      damaged.set(name, rowNumber + 1);
     }
+    // A damaged sheet keeps the rows read before the damage, so a Citation of them still holds.
+    if (!stopped && !stream.whole()) damaged.set(name, rowNumber + 1);
     setAsideRows(sheet, {
       hidden: hiddenRows,
       partlyStruck,
@@ -398,9 +376,9 @@ export async function readWorkbook(
     ...(date1904 ? { date1904: true as const } : {}),
     ...(["1", "true"].includes(calc.iterate ?? "") ? { iterate: true as const } : {}),
     ...(calc.calcMode === "manual" ? { manual: true as const } : {}),
-    ...(rowsCut.length > 0 ? { cut: rowsCut } : {}),
-    ...(hiddenSheets.length + sheetsNotRead.length > 0
-      ? { unread: [...hiddenSheets, ...sheetsNotRead] }
+    ...cutRows(rowsCut, damaged),
+    ...(hiddenSheets.length + sheetsNotRead.length + damaged.size > 0
+      ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damaged.keys()] }
       : {}),
     ...(sheetList.length > 0 ? { sheets: sheetList } : {}),
   };
@@ -412,8 +390,10 @@ export async function readWorkbook(
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
+    damagedSheets: [...damaged.keys()],
     facts,
     unreadable: pkg.unreadable,
+    ...(stringsCut && { stringsCut: true as const }),
   };
   if (!looks) return read;
   const budget: ImageBudget = { left: MAX_WORKBOOK_IMAGE_BYTES };
@@ -573,7 +553,8 @@ async function readSheetExtras(
  * no number to show, which isn't 0.
  */
 function savedNoResult(c: XmlElement): boolean {
-  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n")) return false;
+  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n" && c.attrs.t !== "s"))
+    return false;
   const v = child(c, "v");
   return !v || textOf(v).trim() === "";
 }
@@ -595,6 +576,7 @@ function readCell(
   let sharedIndex: number | undefined;
   let date: true | undefined;
   if (type === "s") {
+    if (!v || raw.trim() === "") return null;
     sharedIndex = Number(raw);
     value = shared[sharedIndex] ?? "";
   } else if (type === "inlineStr") value = stringItem(child(c, "is") ?? c);
@@ -634,21 +616,22 @@ export interface XlsxResult {
   workbook: Workbook;
 }
 
+/** A workbook with a damaged sheet and no sheet that holds anything: a damaged file, not an empty one (#3963). */
+export const noSheetRead = (workbook: Workbook): boolean =>
+  (workbook.damagedSheets?.length ?? 0) > 0 &&
+  !workbook.sheets.some((sheet) => sheet.cells.length > 0 || sheet.formulas?.size);
+
 export async function extractXlsx(
   bytes: Uint8Array,
   readHidden = false,
   limits?: Limits,
 ): Promise<XlsxResult> {
   const workbook = await readWorkbook(bytes, limits, undefined, readHidden);
-  return { units: gridUnits(workbook.sheets, true, 1, workbook.facts), workbook };
-}
-
-/** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
-export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
-  const { hiddenSheets, rowsCut, sheetsNotRead } = workbook;
-  return hiddenSheets.length === 0 && rowsCut.length === 0 && sheetsNotRead.length === 0
-    ? null
-    : { hiddenSheets, rowsCut, sheetsNotRead };
+  if (noSheetRead(workbook))
+    throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
+  const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
+  await putWorkedValues(units, workbook, () => readWorkbook(bytes, limits, undefined, true));
+  return { units, workbook };
 }
 
 /** Text a cell holds that its shown text alone would read as a number, TRUE or an error. */

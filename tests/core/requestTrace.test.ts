@@ -3,8 +3,16 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { PassThrough } from "node:stream";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { observeAgentTransport } from "../../src/core/agents/agentTransport";
+import {
+  createRequestTraceChannel,
+  type RequestTraceEvent,
+} from "../../src/core/agents/requestTrace";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createScrubber } from "../../src/main/crashScrubber";
 import {
   createFileLogger,
@@ -56,7 +64,12 @@ async function files() {
   return { dataDir, logDir, logger, summary, traces };
 }
 
-async function setup(client: readonly [(typeof CLIENTS)[number][0], string, string], mode: string) {
+async function setup(
+  client: readonly [(typeof CLIENTS)[number][0], string, string],
+  mode: string,
+  conversationFiles = false,
+  beforeFolder?: () => Promise<void>,
+) {
   const [program, command, fixture] = client;
   const { dataDir, logDir, logger, summary, traces } = await files();
   const home = join(dataDir, "home");
@@ -97,18 +110,36 @@ async function setup(client: readonly [(typeof CLIENTS)[number][0], string, stri
       return child;
     },
   );
-  const ownAi = createOwnAi({
+  const conversations = join(dataDir, "conversations");
+  const baseOwnAi = createOwnAi({
     command: program === "claude-code" ? command : null,
     codexCommand: program === "codex" ? command : null,
     opencodeCommand: program === "opencode" ? command : null,
-    conversations: join(dataDir, "conversations"),
+    conversations,
     acpScratchRoot: dataDir,
   });
+  const ownAi =
+    beforeFolder && baseOwnAi.folder
+      ? {
+          ...baseOwnAi,
+          folder: async (key: string) => {
+            await beforeFolder();
+            return baseOwnAi.folder?.(key) ?? null;
+          },
+        }
+      : baseOwnAi;
+  const folderOf = (key: string) =>
+    ownAi.folder ? ownAi.folder(key) : Promise.resolve(join(conversations, key));
   onTestFinished(logConsole(logger));
   const core = startCore(dataDir, {
     agents: await agentsAdapter(dataDir),
     createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
     ownAi,
+    conversationFilesStore: createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => conversations,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
+    }),
     log: logger,
     requestTraces: createRequestTraceStore(dataDir, logger),
   });
@@ -164,24 +195,27 @@ const fieldsOf = (line: string) =>
     [...line.matchAll(/(\w+)=([^ ]+)/g)].map(([, key, value]) => [key, Number(value)]),
   );
 
-it.each(CLIENTS)(
-  "records a complete %s Note request with a content-free summary",
-  async (...client) => {
-    const ctx = await setup(client, "request-trace");
+const CLIENT_MODES = CLIENTS.map(([program, command, fixture]) => ({
+  program,
+  command,
+  fixture,
+}));
+
+it.each(CLIENT_MODES)(
+  "records a complete $program Note request with a content-free summary",
+  async ({ program, command, fixture }) => {
+    const ctx = await setup([program, command, fixture], "request-trace", true);
     const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
     expect(start.kind).toBe("started");
     if (start.kind !== "started") throw new Error("Note request did not start.");
     const folder = join(ctx.traces, start.conversationId);
     const recorded = await readTrace(join(folder, `${start.turnId}.jsonl`));
     expect(await readdir(ctx.logDir)).toEqual([LOG_FILE]);
-    expect(
-      recorded.events.some(({ event }) => event === "tool.start"),
-      recorded.text,
-    ).toBe(true);
-    expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(true);
+    expect(recorded.events.some(({ event }) => event === "tool.start")).toBe(false);
+    expect(recorded.events.some(({ event }) => event === "tool.end")).toBe(false);
     expect(recorded.events.some(({ event }) => event === "program.end")).toBe(true);
     expect(recorded.events.some(({ event }) => event === "program.stderr")).toBe(true);
-    if (client[0] !== "opencode") {
+    if (program !== "opencode") {
       expect(recorded.events.some(({ event }) => event === "ask.start")).toBe(true);
       expect(recorded.events.some(({ event }) => event === "ask.end")).toBe(true);
     }
@@ -193,7 +227,7 @@ it.each(CLIENTS)(
     expect(recorded.text).toContain("[redacted]");
     const summary = await ctx.summary();
     const lines = summary.split("\n").filter((line) => line.includes(start.turnId));
-    for (const event of ["start", "firstTool", "firstText", "model", "tool", "program", "end"]) {
+    for (const event of ["start", "firstText", "model", "program", "end"]) {
       expect(
         lines.some((line) => line.includes(`request.${event} `)),
         summary,
@@ -205,12 +239,35 @@ it.each(CLIENTS)(
     expect(lines.join("\n")).not.toContain(ctx.documentId);
     const end = fieldsOf(lines.find((line) => line.includes("request.end ")) ?? "");
     expect(end.totalMs).toBe(end.toolMs + end.programMs + end.askMs + end.waitingMs);
-    expect(end.firstToolMs).toBeLessThanOrEqual(end.totalMs);
     expect(end.firstTextMs).toBeLessThanOrEqual(end.totalMs);
-    expect(end.toolCalls).toBe(1);
+    expect(end.toolCalls).toBe(0);
     expect(end.modelRequests).toBe(1);
+    const landed = await vi.waitFor(() => {
+      const found = ctx.notes.find(
+        (each) => each.turnId === start.turnId && each.state === "landed",
+      );
+      expect(found).toBeDefined();
+      return found;
+    });
+    expect(landed?.steps).toContainEqual(
+      expect.objectContaining({
+        kind: "call",
+        tool: "read_passages",
+        summary: TITLE,
+        documentId: ctx.documentId,
+      }),
+    );
+    expect(await ctx.core.listAgentActivity(ctx.pairing.id)).toContainEqual(
+      expect.objectContaining({
+        tool: "read_passages",
+        summary: TITLE,
+        documentIds: [ctx.documentId],
+      }),
+    );
+    // The scripted trace also runs an opaque shell command (`echo scripted`), so reading coverage is unknown.
+    expect(landed?.reading).toMatchObject({ kind: "unknown" });
 
-    if (client[0] === "claude-code") {
+    if (program === "claude-code") {
       const follow = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Read it again." });
       expect(follow.kind).toBe("started");
       if (follow.kind !== "started") throw new Error("Follow-up did not start.");
@@ -218,7 +275,7 @@ it.each(CLIENTS)(
       expect(next.text).toContain("Read it again.");
       expect(recorded.text).not.toContain("Read it again.");
       await ctx.core.deleteNoteConversation(start.conversationId);
-    } else if (client[0] === "codex") {
+    } else if (program === "codex") {
       await ctx.core.deleteMind(ctx.mind.id);
       expect(existsSync(folder)).toBe(true);
       await ctx.core.deletePermanently([{ kind: "mind", id: ctx.mind.id }]);
@@ -299,6 +356,144 @@ it("keeps Stop in the trace and ends the summary when a running request is stopp
   expect(await ctx.summary()).toMatch(/request\.end .*outcome=stopped/);
 });
 
+it("finishes a stopped request's trace and summary when the runner never starts", async () => {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const ctx = await setup(CLIENTS[0], "request-trace", false, async () => {
+    entered.resolve();
+    await release.promise;
+  });
+  onTestFinished(() => ctx.core.close());
+  const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: WORDS });
+  if (start.kind !== "started") throw new Error("Note request did not start.");
+  try {
+    await entered.promise;
+    await ctx.core.stopInNote(start.conversationId);
+  } finally {
+    release.resolve();
+  }
+  const file = join(ctx.traces, start.conversationId, `${start.turnId}.jsonl`);
+  const { events } = await readTrace(file);
+  expect(events.some(({ event }) => event === "stop")).toBe(true);
+  expect(events.at(-1)?.event).toBe("end");
+  expect(await ctx.summary()).toMatch(/request\.end .*outcome=stopped/);
+});
+
+it.each([true, false])(
+  "keeps a first request's Tool result with outcome %s when a follow-up is taken first",
+  (ok) => {
+    const byRequest = new Map<string, RequestTraceEvent[]>();
+    const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const store = {
+      open(_conversation: string, request: string) {
+        const events: RequestTraceEvent[] = [];
+        byRequest.set(request, events);
+        return (event: RequestTraceEvent) => events.push(event);
+      },
+      remove: async () => true,
+      removePairing: async () => undefined,
+    };
+    const channel = createRequestTraceChannel(
+      { log, store, conversationId: "conversation", program: "codex", mode: "default" },
+      "first",
+      new AbortController().signal,
+    );
+    const finishTool = channel.forRequest("first").step("tool", "read_mind", { name: "Report" });
+    channel.take("second");
+    channel.finish("first", "landed");
+    finishTool(ok, { content: "Result of the first request" });
+    channel.finish("second", "landed");
+    channel.close("landed");
+    const first = byRequest.get("first") ?? [];
+    expect(first.find((event) => event.event === "tool.end")?.data).toMatchObject({
+      ok,
+      result: { content: "Result of the first request" },
+    });
+    expect(first.at(-1)?.data).toMatchObject({ outcome: "landed" });
+    expect(byRequest.get("second")?.some((event) => event.event === "tool.end")).toBe(false);
+  },
+);
+
+it("keeps an in-flight Tool's reply on its first request after a follow-up is taken", async () => {
+  const byRequest = new Map<string, RequestTraceEvent[]>();
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const store = {
+    open(_conversation: string, request: string) {
+      const events: RequestTraceEvent[] = [];
+      byRequest.set(request, events);
+      return (event: RequestTraceEvent) => events.push(event);
+    },
+    remove: async () => true,
+    removePairing: async () => undefined,
+  };
+  const channel = createRequestTraceChannel(
+    { log, store, conversationId: "conversation", program: "codex", mode: "default" },
+    "first",
+    new AbortController().signal,
+  );
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const transport = observeAgentTransport(
+    new StdioServerTransport(input, output),
+    () => undefined,
+    () => channel.current(),
+  );
+  transport.onmessage = () => undefined;
+  await transport.start();
+  try {
+    input.write(
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_mind", arguments: {} } })}\n`,
+    );
+    await vi.waitFor(() =>
+      expect(byRequest.get("first")?.some((event) => event.event === "tool.start")).toBe(true),
+    );
+    channel.take("second");
+    channel.finish("first", "landed");
+    await transport.send({
+      jsonrpc: "2.0",
+      id: 1,
+      result: { content: [{ type: "text", text: "First result" }] },
+    });
+    channel.finish("second", "landed");
+    channel.close("landed");
+    expect(byRequest.get("first")?.find((event) => event.event === "tool.end")?.data).toMatchObject(
+      { ok: true, result: { content: [{ type: "text", text: "First result" }] } },
+    );
+    expect(byRequest.get("first")?.at(-1)?.data).toMatchObject({ outcome: "landed" });
+    expect(byRequest.get("second")?.some((event) => event.event === "tool.end")).toBe(false);
+  } finally {
+    await transport.close();
+  }
+});
+
+it("keeps the first request's settled outcome if the run closes with a Tool still pending", () => {
+  const byRequest = new Map<string, RequestTraceEvent[]>();
+  const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const store = {
+    open(_conversation: string, request: string) {
+      const events: RequestTraceEvent[] = [];
+      byRequest.set(request, events);
+      return (event: RequestTraceEvent) => events.push(event);
+    },
+    remove: async () => true,
+    removePairing: async () => undefined,
+  };
+  const channel = createRequestTraceChannel(
+    { log, store, conversationId: "conversation", program: "codex", mode: "default" },
+    "first",
+    new AbortController().signal,
+  );
+  channel.forRequest("first").step("tool", "read_mind", {});
+  channel.take("second");
+  channel.finish("first", "landed");
+  channel.close("stopped");
+  expect(byRequest.get("first")?.find((event) => event.event === "tool.end")?.data).toMatchObject({
+    ok: false,
+  });
+  expect(byRequest.get("first")?.at(-1)?.data).toMatchObject({ outcome: "landed" });
+  expect(byRequest.get("second")?.at(-1)?.data).toMatchObject({ outcome: "stopped" });
+});
+
 it("preserves trace text and paths while removing standalone and labelled credentials", () => {
   const data = {
     note: 'Basic settings say "Use /reports/ferry.md" and visit https://example.test/tides?day=2.',
@@ -370,6 +565,80 @@ it("sweeps expired traces at startup and waits for queued appends before removin
   await expect(store.remove(conversationId)).resolves.toBe(true);
   append(event);
   expect(existsSync(folder)).toBe(false);
+});
+
+it.each(["daily timer", "wake after sleep"] as const)(
+  "removes expired traces while open on %s and keeps recent ones",
+  async (trigger) => {
+    const { dataDir, logger, traces } = await files();
+    const folder = join(traces, randomUUID());
+    await mkdir(folder, { recursive: true });
+    const startupOld = join(folder, `${randomUUID()}.jsonl`);
+    const expires = join(folder, `${randomUUID()}.jsonl`);
+    const expiresNext = join(folder, `${randomUUID()}.jsonl`);
+    const recent = join(folder, `${randomUUID()}.jsonl`);
+    await Promise.all(
+      [startupOld, expires, expiresNext, recent].map((path) => writeFile(path, "{}\n")),
+    );
+    const now = Date.now();
+    const ago = (days: number) => new Date(now - days * 24 * 60 * 60 * 1000);
+    await utimes(startupOld, ago(15), ago(15));
+    await utimes(expires, ago(13.5), ago(13.5));
+    await utimes(expiresNext, ago(12.5), ago(12.5));
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      let wake: () => Promise<void> = async () => undefined;
+      createRequestTraceStore(dataDir, logger, (listener) => {
+        wake = listener;
+      });
+      await vi.waitFor(() => expect(existsSync(startupOld)).toBe(false));
+      expect(existsSync(expires)).toBe(true);
+      if (trigger === "daily timer") await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      else {
+        vi.setSystemTime(now + 25 * 60 * 60 * 1000);
+        await wake();
+      }
+      await vi.waitFor(() => expect(existsSync(expires)).toBe(false), { timeout: 1500 });
+      expect(existsSync(expiresNext)).toBe(true);
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000);
+      await vi.waitFor(() => expect(existsSync(expiresNext)).toBe(false), { timeout: 1500 });
+      expect(existsSync(recent)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("finishes a queued trace append before a wake sweep checks its age", async () => {
+  const { dataDir, logger, traces } = await files();
+  const folderId = randomUUID();
+  const requestId = randomUUID();
+  const folder = join(traces, folderId);
+  await mkdir(folder, { recursive: true });
+  const startupOld = join(folder, `${randomUUID()}.jsonl`);
+  await writeFile(startupOld, "{}\n");
+  const old = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000);
+  await utimes(startupOld, old, old);
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    let wake: () => Promise<void> = async () => undefined;
+    const store = createRequestTraceStore(dataDir, logger, (listener) => {
+      wake = listener;
+    });
+    await vi.waitFor(() => expect(existsSync(startupOld)).toBe(false));
+    await mkdir(folder, { recursive: true });
+    const path = join(folder, `${requestId}.jsonl`);
+    await writeFile(path, "{}\n");
+    await utimes(path, old, old);
+    const append = store.open(folderId, requestId);
+    append({ at: new Date().toISOString(), event: "start", elapsedMs: 0 });
+    vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000);
+    await wake();
+    await vi.waitFor(async () => expect(await readFile(path, "utf8")).toContain('"event":"start"'));
+    expect(existsSync(path)).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("reports a trace write failure once and continues accepting other requests", async () => {

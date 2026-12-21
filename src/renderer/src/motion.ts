@@ -19,9 +19,18 @@
  * DOM; the helpers apply them.
  */
 import { type AnimationOptions, type AnimationPlaybackControlsWithThen, animate } from "motion";
-import { type RefObject, useLayoutEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { MotionPreference } from "../../core/api";
+import {
+  hideLeavingLayerIfEmpty,
+  leavingLayer,
+  leavingLayerChildren,
+  scheduleWarmLeavingLayer,
+} from "./leavingLayer";
+import { type Box, boxedChildren, boxOf, differ, frameAt } from "./motionFrames";
 import { typesText } from "./undo";
+
+export { type Box, frameAt };
 
 // Tokens (DESIGN.md, Motion, Tokens) ------------------------------------------
 
@@ -48,10 +57,10 @@ export interface FadeToken {
   readonly ease: "easeIn" | "easeOut";
 }
 
-/** `fade`: entering opacity, streamed words, reduced-motion cross-fades of panels. */
-export const fade: FadeToken = { duration: 0.2, ease: "easeOut" };
-/** `fade.quick`: exits, and reduced-motion cross-fades of small things. */
-export const fadeQuick: FadeToken = { duration: 0.12, ease: "easeIn" };
+/** `fade`: entering opacity, streamed words, reduced-motion cross-fades of panels (DESIGN.md: 150 ms). */
+export const fade: FadeToken = { duration: 0.15, ease: "easeOut" };
+/** `fade.quick`: exits, and reduced-motion cross-fades of small things (DESIGN.md: 100 ms). */
+export const fadeQuick: FadeToken = { duration: 0.1, ease: "easeIn" };
 
 export interface PhysicsSpring {
   type: "spring";
@@ -240,13 +249,6 @@ export function staggerDelays(count: number, step = 0.015, max = 12): (number | 
 
 // Geometry ----------------------------------------------------------------------
 
-export interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
-
 /** Which way to `source` from `box`, as the edge that faces it. */
 export interface Toward {
   /** The point on that edge nearest the source, as a CSS transform-origin. */
@@ -287,21 +289,6 @@ export function towardSource(box: Box, source: Box | null): Toward {
     origin: `${px(centreX)} ${below ? "0px" : px(box.height)}`,
     x: 0,
     y: below ? -SOURCE_SHIFT : SOURCE_SHIFT,
-  };
-}
-
-/**
- * A panel's box at `progress` of its move from `from` to `to`, as a transform
- * of the box laid out at `to` (origin top left): moved by x and y, scaled by
- * scaleX and scaleY. Its content takes the inverse scale, so it keeps its size.
- */
-export function frameAt(from: Box, to: Box, progress: number) {
-  const along = (a: number, b: number) => a + (b - a) * progress;
-  return {
-    x: along(from.left, to.left) - to.left,
-    y: along(from.top, to.top) - to.top,
-    scaleX: Math.max(0.02, along(from.width, to.width) / to.width),
-    scaleY: Math.max(0.02, along(from.height, to.height) / to.height),
   };
 }
 
@@ -416,12 +403,21 @@ function tidy(element: HTMLElement): void {
  * Counts `controls` as running until it settles, or until its end in
  * `running` is called (a newer animation replaced it); then `done` runs, once.
  */
-function track(controls: AnimationPlaybackControlsWithThen, done: () => void): void {
+function track(
+  controls: AnimationPlaybackControlsWithThen,
+  done: () => void,
+  stopOnResize = false,
+): void {
   controls.speed = speed;
   let ended = false;
+  const onResize = () => {
+    controls.stop();
+    end();
+  };
   const end = () => {
     if (ended) return;
     ended = true;
+    if (stopOnResize) window.removeEventListener("resize", onResize);
     running.delete(controls);
     done();
     if (running.size > 0) return;
@@ -431,6 +427,7 @@ function track(controls: AnimationPlaybackControlsWithThen, done: () => void): v
     }
   };
   running.set(controls, end);
+  if (stopOnResize) window.addEventListener("resize", onResize, { once: true });
   // An animation stopped by a newer one may never settle its promise: the ceiling ends it then.
   controls.finished.then(end, end);
   window.setTimeout(end, CEILING_MS / Math.min(1, speed));
@@ -483,13 +480,6 @@ function run(element: HTMLElement, plan: Plan, origin?: string, done?: () => voi
   }
 }
 
-const boxOf = (rect: DOMRectReadOnly | Box): Box => ({
-  left: rect.left,
-  top: rect.top,
-  width: rect.width,
-  height: rect.height,
-});
-
 /** What a source is, as a box: an element's (if it's still on screen), or the box given. */
 function sourceBox(source: Element | Box | null | undefined): Box | null {
   if (!source) return null;
@@ -500,56 +490,6 @@ function sourceBox(source: Element | Box | null | undefined): Box | null {
 }
 
 // Leaving copies ----------------------------------------------------------------
-
-let layer: { host: HTMLElement; root: ShadowRoot; sheets: number } | null = null;
-
-/**
- * Where leaving copies fade: a closed shadow root, so nothing can query them,
- * in an inert, pointer-less popover, so nothing can click or focus them, raised
- * to the top layer each time, so they show over any dialog or menu open.
- */
-function leavingLayer(): ShadowRoot {
-  if (!layer) {
-    const host = document.createElement("div");
-    host.setAttribute("popover", "manual");
-    host.setAttribute("aria-hidden", "true");
-    host.inert = true;
-    Object.assign(host.style, {
-      position: "fixed",
-      inset: "0 auto auto 0",
-      width: "0",
-      height: "0",
-      margin: "0",
-      padding: "0",
-      border: "0",
-      background: "transparent",
-      overflow: "visible",
-      pointerEvents: "none",
-    });
-    document.body.append(host);
-    layer = { host, root: host.attachShadow({ mode: "closed" }), sheets: -1 };
-  }
-  // The app's styles, so a copy looks as it did, read again when a stylesheet has come since.
-  if (layer.sheets !== document.styleSheets.length) {
-    let css = "";
-    for (const sheet of Array.from(document.styleSheets)) {
-      try {
-        for (const rule of Array.from(sheet.cssRules)) css += `${rule.cssText}\n`;
-      } catch {
-        // A stylesheet from another origin can't be read; the app has none of its own there.
-      }
-    }
-    const styles = new CSSStyleSheet();
-    styles.replaceSync(
-      `${css}\n* { pointer-events: none !important; user-select: none !important; }`,
-    );
-    layer.root.adoptedStyleSheets = [styles];
-    layer.sheets = document.styleSheets.length;
-  }
-  if (layer.host.matches(":popover-open")) layer.host.hidePopover();
-  layer.host.showPopover();
-  return layer.root;
-}
 
 /** A still copy of `element` as it shows now, at `box`, carrying the text's look it inherited. */
 function copyOf(element: HTMLElement, box: Box): HTMLElement {
@@ -601,9 +541,7 @@ const MOST_RETIRING = 16;
 
 function discard(copy: HTMLElement): void {
   copy.remove();
-  if (layer && !layer.root.childElementCount && layer.host.matches(":popover-open")) {
-    layer.host.hidePopover();
-  }
+  hideLeavingLayerIfEmpty();
 }
 
 /**
@@ -611,8 +549,7 @@ function discard(copy: HTMLElement): void {
  * the layer would sit over it in the top layer, holding Esc from the dialog (#2752).
  */
 export function endLeavingCopies(): void {
-  if (!layer) return;
-  for (const copy of Array.from(layer.root.children)) discard(copy as HTMLElement);
+  for (const copy of leavingLayerChildren()) discard(copy as HTMLElement);
   for (const copy of retiring) discard(copy);
   retiring.clear();
 }
@@ -761,17 +698,19 @@ export function exitToward(element: HTMLElement, source?: Element | Box | null):
  */
 export function useExitToward(
   ref: RefObject<HTMLElement | null>,
-  source: () => Element | Box | null,
+  source: (() => Element | Box | null) | null,
 ): void {
   const latestSource = useRef(source);
   latestSource.current = source;
+  useEffect(() => {
+    scheduleWarmLeavingLayer();
+  }, []);
   useLayoutEffect(() => {
     const element = ref.current;
     return () => {
-      if (!element) return;
-      const play = leaving(element, { source: latestSource.current() });
-      // Only once it's gone: React runs effects twice in development, and the element stays.
-      if (play) queueMicrotask(() => element.isConnected || play());
+      const from = latestSource.current;
+      const play = element ? leaving(element, from ? { source: from() } : { to: {} }) : null;
+      if (play) queueMicrotask(() => element?.isConnected || play());
     };
   }, [ref]);
 }
@@ -783,6 +722,9 @@ export function useExitToward(
  * stays as it is.
  */
 export function useFade(ref: RefObject<HTMLElement | null>, on = true): void {
+  useEffect(() => {
+    if (on) scheduleWarmLeavingLayer();
+  }, [on]);
   useLayoutEffect(() => {
     if (!on) return;
     const element = ref.current;
@@ -878,22 +820,6 @@ interface Moving {
   to: Box;
 }
 
-const differ = (a: Box, b: Box) =>
-  Math.max(
-    Math.abs(a.left - b.left),
-    Math.abs(a.top - b.top),
-    Math.abs(a.width - b.width),
-    Math.abs(a.height - b.height),
-  ) >= 0.5;
-
-// A transform on an element with no box of its own (display: contents) does nothing: its children take it.
-function boxedChildren(parent: Element): HTMLElement[] {
-  return Array.from(parent.children).flatMap((child) => {
-    if (!(child instanceof HTMLElement)) return [];
-    return getComputedStyle(child).display === "contents" ? boxedChildren(child) : [child];
-  });
-}
-
 /**
  * Boxes moving on one spring, each from its old box to its new one; one that
  * changes size has its children counter-scaled. `velocity` is the first box's.
@@ -943,10 +869,9 @@ function moveFrames(
   const dx = first ? first.to.left - first.from.left : 0;
   const dy = first ? first.to.top - first.from.top : 0;
   const distance = dx * dx + dy * dy;
-  const velocity = options.velocity;
   const progressVelocity =
-    velocity && distance >= 1
-      ? clamp((velocity.x * dx + velocity.y * dy) / distance, -12, 12)
+    options.velocity && distance >= 1
+      ? clamp((options.velocity.x * dx + options.velocity.y * dy) / distance, -12, 12)
       : undefined;
   const all = frames.flatMap(({ element, children }) => [
     element,
@@ -960,12 +885,16 @@ function moveFrames(
       onUpdate: apply,
     });
     for (const { element } of frames) latest.set(element, controls);
-    track(controls, () => {
-      for (const { element } of frames) {
-        if (latest.get(element) === controls) latest.delete(element);
-      }
-      unstyle(all, false);
-    });
+    // Resizing the window invalidates the captured frame boxes; clear stale transforms at once (#1741).
+    track(
+      controls,
+      () => {
+        for (const { element } of frames)
+          if (latest.get(element) === controls) latest.delete(element);
+        unstyle(all, false);
+      },
+      true,
+    );
   } catch (error) {
     unstyle(all, false);
     report(error);
@@ -1077,8 +1006,7 @@ export function leavingCopies(): {
   transform: string;
   origin: string;
 }[] {
-  if (!layer) return [];
-  return Array.from(layer.root.children)
+  return leavingLayerChildren()
     .filter((child): child is HTMLElement => child instanceof HTMLElement && !retiring.has(child))
     .map((copy) => {
       const style = getComputedStyle(copy);

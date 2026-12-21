@@ -5,7 +5,8 @@
  * Units are what a Citation quotes, so a figure worked out from this model is
  * cited to the very text it was read from.
  */
-import { cellNumber, columnName, type UnitText, type WorkbookFacts } from "../../shared/units";
+import { cellNumber, type UnitText, type WorkbookFacts } from "../../shared/units";
+import { rowRuns, rowsText } from "../analysis/figureRows";
 import { cellName, ERROR_CODES, type FormulaNode, parseFormula } from "./parse";
 import { error, type Scalar } from "./values";
 
@@ -22,6 +23,8 @@ export interface WorkbookCell {
   unsaved: boolean;
   /** The number format the file gives a formula's cell that saved no result (#3412). */
   format?: string;
+  /** What it worked out to when the workbook was read, hidden sheets included, as it shows (#3963). */
+  worked?: string;
   /** The Unit whose text holds it, for its Citation. */
   unit: UnitText | null;
 }
@@ -40,6 +43,11 @@ export interface WorkbookSheet {
   lastColumn: number;
   /** The first row the reading limit left out; null when every row was read. */
   cutFrom: number | null;
+  /** Rows the file strikes through or hides by hand, and how: "struck through", "hidden" (#1979). */
+  setAside: Map<number, string[]>;
+  /** Current rows the file keeps out of view, under a filter or in a collapsed group (#3963). */
+  filtered: number[];
+  collapsed: number[];
 }
 
 export interface DefinedName {
@@ -97,12 +105,28 @@ function emptySheet(name: string, index: number): WorkbookSheet {
     lastRow: 0,
     lastColumn: -1,
     cutFrom: null,
+    setAside: new Map(),
+    filtered: [],
+    collapsed: [],
   };
 }
 
-/** Whether a version's Units are a workbook's rows that keep their formulas (processing version 19 on). */
-export const hasFormulas = (units: readonly UnitText[]): boolean =>
-  units.some((unit) => unit.kind === "rows" && unit.label?.workbook !== undefined);
+/** "Row 4", or "Row 4 (hidden)" for a row the file sets aside, as a check's model reads a sheet. */
+export const rowSaid = (sheet: WorkbookSheet, row: number): string => {
+  const ways = sheet.setAside.get(row);
+  return ways ? `Row ${row} (${ways.join(", ")})` : `Row ${row}`;
+};
+
+/** The line saying which of a sheet's current rows the file keeps out of view; none when none. */
+export function outOfViewSaid(sheet: WorkbookSheet): string[] {
+  const said = [
+    ...(sheet.filtered.length > 0 ? [`${rowsText(rowRuns(sheet.filtered))} filtered out`] : []),
+    ...(sheet.collapsed.length > 0
+      ? [`${rowsText(rowRuns(sheet.collapsed))} in a collapsed group`]
+      : []),
+  ];
+  return said.length > 0 ? [`Out of view in the file but current: ${said.join("; ")}.`] : [];
+}
 
 /** The model of one version of a workbook, from its Units; null when they aren't a workbook's. */
 export function workbookModel(
@@ -133,6 +157,12 @@ export function workbookModel(
   for (const unit of rowsUnits) {
     const sheet = sheetOf(unit.label?.sheet ?? "");
     const rows = unit.label?.rows ?? [];
+    const setAside = (row: number, way: string) =>
+      sheet.setAside.set(row, [...(sheet.setAside.get(row) ?? []), way]);
+    for (const row of unit.label?.struckRows ?? []) setAside(row, "struck through");
+    for (const row of unit.label?.hiddenRows ?? []) setAside(row, "hidden");
+    sheet.filtered.push(...(unit.label?.filteredRows ?? []));
+    sheet.collapsed.push(...(unit.label?.collapsedRows ?? []));
     const first = unit.label?.column ?? 0;
     const lines = unit.text.split("\n");
     lines.forEach((line, index) => {
@@ -172,6 +202,7 @@ export function workbookModel(
         formulaCount++;
         const given = unit.label?.saved?.[ref];
         const format = unit.label?.formats?.[ref];
+        const worked = unit.label?.worked?.[ref];
         put(sheet, {
           row,
           column,
@@ -181,6 +212,7 @@ export function workbookModel(
           unsaved: given === undefined,
           unit: given === undefined ? null : unit,
           ...(format !== undefined && { format }),
+          ...(worked !== undefined && { worked }),
         });
       }
     }
@@ -276,9 +308,4 @@ export function nameFormula(name: DefinedName): FormulaNode {
     parsed.set(name, node);
   }
   return node;
-}
-
-/** A cell as its sheet and A1 reference write it: "Assumptions!C5". */
-export function placeName(sheet: string, row: number, column: number): string {
-  return `${sheet}!${columnName(column)}${row}`;
 }

@@ -1,14 +1,15 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import type { Editor } from "@tiptap/core";
+import type { CalculatedFigure, CoreBridge } from "../src/core/api";
+import { calculatedFigureNode } from "../src/shared/calculatedFigures";
+import { FORMULA_VERSION } from "../src/shared/formula";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  addToNote,
-  askInAssistant,
   checkCard,
   createDataFolder,
   dismissChatSetup,
@@ -24,6 +25,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * The User's own "Checked by me" (#1933): a Citation's card and menu, a calculated figure's
@@ -224,13 +226,21 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
 
       // Restoring that version says, in the restore's own line, that the Citation isn't in it.
-      await runCommand(window, "mind.history", t("history.command"));
-      const history = window.getByTestId("history");
-      await expect(history).toBeVisible();
-      await pointAndClick(window, history.getByTestId("history-restore"));
-      await expect(history).toBeHidden();
+      const mindGroup = window
+        .getByTestId("tab-group")
+        .filter({ has: window.getByTestId("mind-pane") });
+      await pointAndClick(window, mindGroup.getByTestId("version-chip"));
+      const list = window.getByTestId("version-list-popover");
+      await expect(list).toBeVisible();
+      await pointAndClick(
+        window,
+        list.getByTestId("version-row").nth(1).locator("button.version-row"),
+      );
+      await expect(window.getByTestId("version-top-bar")).toBeVisible();
+      await pointAndClick(window, window.getByTestId("version-bar-put-back"));
+      await expect(window.getByTestId("version-top-bar")).toBeHidden();
       await expect(chips).toHaveCount(left);
-      const [restored, leftOut] = t("history.restored.leftOut.one", {
+      const [restored, leftOut] = t("versions.putBack.leftOut.one", {
         version: "\u0000",
         count: 1,
       }).split("\u0000");
@@ -320,7 +330,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const figuresTab = window.getByRole("tab", { name: new RegExp(`^${t("figures.title")}`) });
       const tieOut = async (line: Locator) => {
         await pointAndClick(window, figuresTab);
-        await pointAndClick(window, figuresTab.getByTestId("tab-close"));
+        await pointAndClick(window, figuresTab.locator("..").getByTestId("tab-close"));
         await expect(schedule).toHaveCount(0);
         await runCommand(window, "mind.tieOut", t("figures.command"));
         await expect(line).toBeVisible({ timeout: 30_000 });
@@ -390,30 +400,119 @@ for (const [language, width] of [
       join(sources, "Acme annual report 2025.pdf"),
       buildPdf([{ lines: ["Revenue was 1,482.6 in 2025, compared with 1,231.0 in 2024."] }]),
     );
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
-      await acceptPlainTextKeys(window);
-      await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.saveChatProvider({
-          kind: "anthropic",
-          apiKey: "sk-ant-test",
-          modelId: "claude-haiku-5-5",
-        });
-      });
+      await assertNoBuiltInChatModel(window);
       await addDocuments(window, [join(sources, "Acme annual report 2025.pdf")]);
+      const [report] = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      if (!report) throw new Error("The report wasn't added.");
       await setLanguage(window, language);
       await newMind(window);
-      const question =
-        language === "en"
-          ? "How much did revenue grow, and what share of 2025 was 2024?"
-          : "收入增长了多少，2024年占比多少？";
-      // Two Answers, so each sentence holds figures of its own: an edit to one leaves a
+      const quote = "Revenue was 1,482.6 in 2025, compared with 1,231.0 in 2024.";
+      const citation = {
+        passageId: "passage-1",
+        documentId: report.id,
+        documentName: report.name,
+        contentHash: report.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote,
+        check: "found" as const,
+        checkReason: null,
+      };
+      const inputs = [
+        {
+          name: "rev_2025",
+          label: "2025 revenue",
+          citation,
+          number: {
+            chars: "1,482.6",
+            at: quote.indexOf("1,482.6"),
+            value: 1482.6,
+            scale: 1,
+            scaleWord: null,
+            unit: { kind: "plain" as const },
+            decimals: 1,
+            approximate: false,
+            reading: null,
+          },
+          cell: null,
+          unitStatement: null,
+        },
+        {
+          name: "rev_2024",
+          label: "2024 revenue",
+          citation,
+          number: {
+            chars: "1,231.0",
+            at: quote.indexOf("1,231.0"),
+            value: 1231.0,
+            scale: 1,
+            scaleWord: null,
+            unit: { kind: "plain" as const },
+            decimals: 1,
+            approximate: false,
+            reading: null,
+          },
+          cell: null,
+          unitStatement: null,
+        },
+      ];
+      const growth: CalculatedFigure = {
+        label: "Revenue growth",
+        formula: "rev_2025 - rev_2024",
+        inputs,
+        value: 251.6,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: "251.6",
+        show: { language, as: null, decimals: 1, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+      };
+      const share: CalculatedFigure = {
+        label: "2024 share",
+        formula: "rev_2024 / rev_2025",
+        inputs,
+        value: 1231.0 / 1482.6,
+        unit: { kind: "plain" },
+        approximate: false,
+        shown: "83.0%",
+        show: { language, as: "percent", decimals: 1, scale: null },
+        literals: [],
+        engine: FORMULA_VERSION,
+        written: null,
+      };
+      // Two paragraphs, so each sentence holds figures of its own: an edit to one leaves a
       // still-checked figure beside the changed one.
-      for (let copy = 0; copy < 2; copy++)
-        await addToNote(window, await askInAssistant(window, question));
+      const paragraphs = [0, 1].map((copy) => ({
+        type: "paragraph",
+        content:
+          language === "en"
+            ? [
+                { type: "text", text: "Revenue grew by " },
+                calculatedFigureNode(growth, `growth-${copy}`),
+                { type: "text", text: " from the earlier year, leaving 2024 at " },
+                calculatedFigureNode(share, `share-${copy}`),
+                { type: "text", text: "." },
+              ]
+            : [
+                { type: "text", text: "收入较上年增长 " },
+                calculatedFigureNode(growth, `growth-${copy}`),
+                { type: "text", text: "，2024年占比 " },
+                calculatedFigureNode(share, `share-${copy}`),
+                { type: "text", text: "。" },
+              ],
+      }));
+      await editor(window).evaluate((dom, blocks) => {
+        (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, blocks);
+      }, paragraphs);
       const markers = editor(window).getByTestId("calculated-figure-marker");
       await expect(markers).toHaveCount(4, { timeout: 30_000 });
       const card = window.locator(".calculated-figure-card");

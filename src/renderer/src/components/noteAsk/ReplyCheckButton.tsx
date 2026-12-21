@@ -23,7 +23,7 @@ export function ReplyCheckButton({
   mindId,
   pairingId,
   reply,
-  citations,
+  citations = [],
   checkDoc,
   place,
   onOpenReply,
@@ -32,7 +32,7 @@ export function ReplyCheckButton({
   mindId: string;
   pairingId?: string;
   reply: string;
-  citations: readonly NoteCitation[];
+  citations?: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
   place: "line" | "reply";
   onOpenReply?: () => void;

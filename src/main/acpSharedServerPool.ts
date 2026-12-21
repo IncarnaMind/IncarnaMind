@@ -14,8 +14,7 @@
 import { tmpdir } from "node:os";
 import { dirname } from "node:path";
 import type { OwnAiEnd } from "../core/adapters";
-import { SERVER_KEY } from "../core/agents/clients";
-import type { AgentLaunch } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpConversationRun,
   type AcpLoadedSessionState,
@@ -24,6 +23,21 @@ import {
   type AcpWarmServerHandle,
   runAcpConversation,
 } from "./acpAdapter";
+import {
+  ACP_POOL_PROGRAMS,
+  type AcpPoolClient,
+  type AcpPrewarmRequest,
+  type AcpPrewarmResult,
+  type AcpSharedServerPool,
+  agentNameOf,
+  launchModeKeyOf,
+  poolCwdOf,
+  poolRequestWithCwd,
+  poolServerKey,
+  poolSpawnCwdOf,
+  staticSpawnSpec,
+} from "./acpPoolPrograms";
+import { joinPrewarms } from "./acpPrewarmJoin";
 import { acpWriter } from "./acpWriter";
 import {
   MAX_LINE_BYTES,
@@ -33,15 +47,19 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { keptBytes } from "./keptBytes";
-import { KIMI_ACP_PROGRAM } from "./kimiAcp";
 import {
   bindOpenCodeTurnCallbacks,
   OPENCODE_ACP_PROGRAM,
   type OpenCodeConversation,
 } from "./opencodeAcp";
-import { QWEN_ACP_PROGRAM } from "./qwenAcp";
 
-export type AcpPoolClient = "opencode" | "qwen-code" | "kimi-code";
+export {
+  ACP_POOL_PROGRAMS,
+  type AcpPoolClient,
+  type AcpPrewarmRequest,
+  type AcpPrewarmResult,
+  type AcpSharedServerPool,
+};
 
 export const WARM_ACP_IDLE_MS = 60_000;
 export const WARM_ACP_STOP_GRACE_MS = 3_000;
@@ -51,6 +69,7 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 interface PooledAcpServer {
   readonly key: string;
+  readonly leaseKey: string;
   readonly client: AcpPoolClient;
   readonly handle: AcpWarmServerHandle;
   readonly cleanup?: () => Promise<void>;
@@ -71,69 +90,6 @@ interface PendingAcpStart {
   readonly done: Promise<void>;
   resolveDone: () => void;
 }
-
-export interface AcpPrewarmRequest {
-  client: AcpPoolClient;
-  path: string;
-  cwd: string;
-  server: AgentLaunch;
-  leaseKey: string;
-  conversationKey?: string;
-  instructions: string;
-  version?: string;
-  scratchRoot?: string;
-  processes?: string;
-  signal?: AbortSignal;
-}
-
-export type AcpPrewarmResult =
-  | { kind: "ready"; version: string }
-  | { kind: "fallback" }
-  | { kind: "failed" };
-
-export interface AcpSharedServerPool {
-  prewarm(request: AcpPrewarmRequest): Promise<AcpPrewarmResult>;
-  run<TRun extends AcpConversationRun>(
-    client: AcpPoolClient,
-    program: AcpProgram<TRun>,
-    request: TRun & { leaseKey: string; conversationKey: string },
-  ): Promise<OwnAiEnd>;
-  close(
-    client?: AcpPoolClient,
-    conversationKey?: string,
-    options?: { idleOnly?: boolean },
-  ): Promise<void>;
-  hasWarmLease(client: AcpPoolClient, leaseKey: string): boolean;
-  size(client?: AcpPoolClient): number;
-}
-
-const agentNameOf = (client: AcpPoolClient) =>
-  client === "opencode" ? "OpenCode" : client === "qwen-code" ? "Qwen Code" : "Kimi Code";
-
-const staticSpawnSpec = (
-  client: Exclude<AcpPoolClient, "opencode">,
-): {
-  args: readonly string[];
-  env: Record<string, string>;
-  clientCapabilities: Record<string, unknown>;
-} =>
-  client === "qwen-code"
-    ? {
-        args: ["--acp", "--disable-mcp-server", SERVER_KEY],
-        env: {
-          QWEN_USAGE_STATISTICS_ENABLED: "false",
-          QWEN_TELEMETRY_ENABLED: "false",
-          QWEN_CODE_SKIP_UPDATE_CHECK_ONCE: "true",
-        },
-        clientCapabilities: {},
-      }
-    : {
-        args: ["acp"],
-        env: {
-          KIMI_CODE_TRUST_WORKSPACE: "1",
-        },
-        clientCapabilities: {},
-      };
 
 export function createAcpSharedServerPool(
   options: { idleMs?: number; stopGraceMs?: number } = {},
@@ -177,11 +133,9 @@ export function createAcpSharedServerPool(
     entry.idleTimer = timer;
   };
 
-  const keyOf = (client: AcpPoolClient, path: string, leaseKey: string) =>
-    `${client}\u0000${path}\u0000${leaseKey}`;
-
   const spawnEntry = async (params: {
     key: string;
+    leaseKey: string;
     client: AcpPoolClient;
     path: string;
     spawnCwd: string;
@@ -199,7 +153,7 @@ export function createAcpSharedServerPool(
     const agent = agentNameOf(params.client);
     const child = await processes.spawn(params.path, [...params.args], {
       cwd: params.spawnCwd,
-      env: params.env,
+      env: { ...params.env, [HOSTED_RUN_ENV]: "1" },
       processGroup: true,
     });
     const closed = new Promise((resolve) => child.once("close", resolve));
@@ -217,7 +171,7 @@ export function createAcpSharedServerPool(
     let rpcRef: ReturnType<typeof acpWriter<OwnAiEnd>> | null = null;
     const proc = openPersistentJsonProcess(child, {
       agent,
-      end: tree.end,
+      tree,
       onIdleMessage(msg) {
         const method = text(msg.method);
         if (method !== "" && "id" in msg) {
@@ -249,6 +203,7 @@ export function createAcpSharedServerPool(
     if (params.conversationKey !== undefined) conversations.add(params.conversationKey);
     const entry: PooledAcpServer = {
       key: params.key,
+      leaseKey: params.leaseKey,
       client: params.client,
       handle,
       ...(params.prepared?.cleanup && { cleanup: params.prepared.cleanup }),
@@ -269,10 +224,11 @@ export function createAcpSharedServerPool(
     return OPENCODE_ACP_PROGRAM.prepareRun(run, environment);
   };
 
-  return {
+  return joinPrewarms<AcpSharedServerPool>({
     async prewarm(request): Promise<AcpPrewarmResult> {
       if (request.signal?.aborted) return { kind: "failed" };
-      const key = keyOf(request.client, request.path, request.leaseKey);
+      const launchKey = launchModeKeyOf(request.client, request.startMode);
+      const key = poolServerKey(request.client, request.path, request.leaseKey, launchKey);
       const existing = servers.get(key);
       if (existing?.handle.proc.alive() && existing.handle.initialized) {
         if (!existing.busy) scheduleIdle(existing);
@@ -333,7 +289,7 @@ export function createAcpSharedServerPool(
           env = prepared.env;
           clientCapabilities = prepared.clientCapabilities ?? {};
         } else {
-          const spec = staticSpawnSpec(request.client);
+          const spec = staticSpawnSpec(request.client, launchKey);
           args = spec.args;
           env = spec.env;
           clientCapabilities = spec.clientCapabilities;
@@ -347,9 +303,10 @@ export function createAcpSharedServerPool(
         try {
           entry = await spawnEntry({
             key,
+            leaseKey: request.leaseKey,
             client: request.client,
             path: request.path,
-            spawnCwd: request.cwd || tmpdir(),
+            spawnCwd: (await poolCwdOf(request.client, request.cwd)) || tmpdir(),
             args,
             env,
             ...(preparedOwned !== undefined && { prepared: preparedOwned }),
@@ -439,25 +396,11 @@ export function createAcpSharedServerPool(
       program: AcpProgram<TRun>,
       request: TRun & { leaseKey: string; conversationKey: string },
     ): Promise<OwnAiEnd> {
-      const key = keyOf(client, request.path, request.leaseKey);
-      let entry = servers.get(key);
-      if (entry) {
-        if (entry.busy) {
-          return runAcpConversation(program, request);
-        }
-        if (!entry.handle.proc.alive()) {
-          await closeEntry(entry);
-          entry = undefined;
-        } else {
-          clearIdle(entry);
-          entry.busy = true;
-          entry.activeConversation = request.conversationKey;
-        }
-      }
-
-      if (!entry) {
+      const launchKey = launchModeKeyOf(client, request.modes?.start);
+      const key = poolServerKey(client, request.path, request.leaseKey, launchKey);
+      const registerPending = (): PendingAcpStart => {
         const pendingDone = Promise.withResolvers<void>();
-        const pending: PendingAcpStart = {
+        const created: PendingAcpStart = {
           client,
           key,
           conversationKey: request.conversationKey,
@@ -466,9 +409,58 @@ export function createAcpSharedServerPool(
           done: pendingDone.promise,
           resolveDone: pendingDone.resolve,
         };
-        pendingStarts.add(pending);
+        pendingStarts.add(created);
+        return created;
+      };
+      let entry = servers.get(key);
+      let replacementPending: PendingAcpStart | null = null;
+      if (entry) {
+        if (entry.busy) {
+          return runAcpConversation(program, await poolRequestWithCwd(client, request));
+        }
+        const warmMutated =
+          request.modes?.start === undefined &&
+          (request.session !== null
+            ? entry.handle.loadedSessions.get(request.session)?.modeMutated === true
+            : [...entry.handle.loadedSessions.values()].some((each) => each.modeMutated));
+        const toolsOk = request.toolsAlive?.() ?? true;
+        if (!entry.handle.proc.alive() || !toolsOk || warmMutated) {
+          replacementPending = registerPending();
+          try {
+            await closeEntry(entry);
+          } catch (error) {
+            pendingStarts.delete(replacementPending);
+            replacementPending.resolveDone();
+            throw error;
+          }
+          entry = undefined;
+        } else {
+          clearIdle(entry);
+          entry.busy = true;
+          entry.activeConversation = request.conversationKey;
+        }
+      }
+
+      let spawnedFresh = false;
+      if (!entry) {
+        const pending = replacementPending ?? registerPending();
         const aborted = () => pending.cancelled || request.signal.aborted;
         try {
+          for (const other of [...servers.values()]) {
+            if (
+              other.client === client &&
+              (other.leaseKey === request.leaseKey ||
+                other.conversations.has(request.conversationKey)) &&
+              other.key !== key &&
+              !other.busy
+            ) {
+              await closeEntry(other);
+            }
+          }
+          if (aborted()) {
+            if (request.signal.aborted) throw request.signal.reason;
+            return { kind: "failed", reason: "other" };
+          }
           let preparedOwned: Extract<AcpPreparedRun, { kind: "ready" }> | undefined;
           let args: readonly string[];
           let env: Record<string, string>;
@@ -485,16 +477,17 @@ export function createAcpSharedServerPool(
             args = prepared.args;
             env = prepared.env;
           } else {
-            const spec = staticSpawnSpec(client);
+            const spec = staticSpawnSpec(client, launchKey);
             args = spec.args;
             env = spec.env;
           }
           try {
             const spawned = await spawnEntry({
               key,
+              leaseKey: request.leaseKey,
               client,
               path: request.path,
-              spawnCwd: dirname(request.cwd),
+              spawnCwd: await poolSpawnCwdOf(client, request.cwd, dirname),
               args,
               env,
               ...(preparedOwned !== undefined && { prepared: preparedOwned }),
@@ -507,6 +500,7 @@ export function createAcpSharedServerPool(
               return { kind: "failed", reason: "other" };
             }
             entry = spawned;
+            spawnedFresh = true;
           } catch (error) {
             await preparedOwned?.cleanup?.();
             throw error;
@@ -542,9 +536,15 @@ export function createAcpSharedServerPool(
         }
       };
       try {
+        const waitTools = request.waitForToolsListed;
         const end = await runAcpConversation(
           program,
-          { ...request, stopGraceMs: request.stopGraceMs ?? stopGraceMs },
+          {
+            ...request,
+            ...(client === "antigravity" && { cwd: await poolCwdOf(client, request.cwd) }),
+            ...(spawnedFresh && waitTools && { waitForToolsListed: (sig) => waitTools(sig, true) }),
+            stopGraceMs: request.stopGraceMs ?? stopGraceMs,
+          },
           entry.handle,
         );
         recordConvSessions();
@@ -653,11 +653,10 @@ export function createAcpSharedServerPool(
     },
 
     hasWarmLease(client: AcpPoolClient, leaseKey: string) {
-      const suffix = `\u0000${leaseKey}`;
       for (const entry of servers.values()) {
         if (
           entry.client === client &&
-          entry.key.endsWith(suffix) &&
+          entry.leaseKey === leaseKey &&
           !entry.busy &&
           entry.handle.proc.alive()
         ) {
@@ -675,11 +674,5 @@ export function createAcpSharedServerPool(
       }
       return count;
     },
-  };
+  });
 }
-
-export const ACP_POOL_PROGRAMS = {
-  opencode: OPENCODE_ACP_PROGRAM,
-  "qwen-code": QWEN_ACP_PROGRAM,
-  "kimi-code": KIMI_ACP_PROGRAM,
-} as const;

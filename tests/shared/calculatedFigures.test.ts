@@ -19,7 +19,6 @@ import {
 } from "../../src/shared/calculatedFigures";
 import { calculatedFiguresIn } from "../../src/shared/figureRuns";
 import { FORMULA_MAX_LENGTH, FORMULA_VERSION } from "../../src/shared/formula";
-import { firstLineOfBlocks } from "../../src/shared/noteBlocks";
 
 function citation(): Citation {
   return {
@@ -161,6 +160,17 @@ test("a Citation retains its reason and quoted words through the shared readers"
   };
   expect(readFigureCitation(value)).toEqual(value);
   expect(readFigureCitation({ ...value, location: JSON.stringify(value.location) })).toEqual(value);
+});
+
+// protects=a figure's Citation into a sheet the workbook hides keeps its can't-check reason and its sheet (#2338); fails_when=the reader reads it as no Citation
+test("a Citation that can't be checked because its sheet is hidden reads back as it was", () => {
+  const value = {
+    ...citation(),
+    location: { kind: "rows", sheet: "Q3 raw", from: 2, to: 2 },
+    check: "cant-check",
+    checkReason: "hidden-sheet",
+  };
+  expect(readFigureCitation(value)).toEqual(value);
 });
 
 // protects=a figure's Citation keeps the next page its Answer's quoted words ran on to (#2504) with the rest of it, and a malformed one is no Citation; fails_when=the reader drops a found Citation whose quoted words ran on, or reads a broken run-on page as one; no_claim=how the card shows it.
@@ -352,22 +362,6 @@ test.each([null, true, 1, "{}", []])("non-record input is rejected: %j", (value)
   expect(readFigureInput(value)).toBeNull();
   expect(readCalculatedFigure(value)).toBeNull();
   expect(readCalculatedFigureAttributes(value)).toBeNull();
-});
-
-test("an unnamed note added from an Answer is named with its figure's shown text", () => {
-  const shown = figure().shown;
-  expect(
-    firstLineOfBlocks([
-      {
-        type: "paragraph",
-        content: [
-          { type: "text", text: "Revenue grew " },
-          calculatedFigureNode(figure(), "figure"),
-          { type: "text", text: " on the year." },
-        ],
-      },
-    ]),
-  ).toBe(`Revenue grew ${shown} on the year.`);
 });
 
 test("an Answer of only a calculated figure has something to read, and an empty one hasn't", () => {

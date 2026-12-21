@@ -22,7 +22,6 @@ import {
   type AcpSealedCheckRun,
   defaultAcpFailure,
   deleteAcpSessions,
-  missingAcpSession,
   runAcpConversation,
   runAcpSealedCheck,
   sweepAcpRuns,
@@ -35,10 +34,11 @@ import {
   OPENCODE_CHECK_AGENT,
   OPENCODE_STANDALONE_ENV,
   type OPENCODE_UNASKED_MODE,
+  type OpenCodePermissionState,
   openCodeIsolatedCheckEnv,
   openCodeMcpServerFor,
   opencodeVersion,
-  readOpenCodePermissions,
+  readOpenCodePermissionState,
   verifyOpenCodeConfigIsolation,
   verifyOpenCodeSealedPermissions,
 } from "./opencode";
@@ -46,41 +46,26 @@ import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
   directOurOpenCodeTool,
-  isDirectOurOpenCodeServer,
   isOnlyOurOpenCodeServer,
   mergeOpenCodeToolCall,
   openCodeToolName,
   questionOfOpenCode,
   refusalOfOpenCode,
 } from "./opencodeAsks";
-import { createOpenCodeHelpers } from "./opencodeHelpers";
+import {
+  createOpenCodeHelpers,
+  isMissingOpenCodeSession,
+  isOpenCodeResultTruncated,
+} from "./opencodeHelpers";
+import { OPENCODE_INSTRUCTIONS } from "./opencodeInstructions";
+
+export { isMissingOpenCodeSession, isOpenCodeResultTruncated };
 
 const SERVER = "incarnamind_note";
 const RUN_FOLDER_PREFIX = "incarnamind-opencode-";
 const RUN_MARK = ".incarnamind-opencode-run";
-const INSTRUCTIONS_FILE = ".incarnamind-opencode-instructions.md";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
-
-/** OpenCode's `ToolOutput.truncate` trailing notice on a cut tool result (#4043). */
-const OPENCODE_TRUNCATION_MARKER =
-  /(?:^|\n)\[showing [^\n\]]+; (?:full output saved to [^\]]+|output couldn't be saved: [^\]]+)\]\s*$/;
-
-/**
- * Whether an ACP `tool_call_update` for one of IncarnaMind's own Tools shows OpenCode truncated
- * the result (`rawOutput.metadata.truncated === true` or its trailing `[showing N lines of M; ...]`
- * notice; #4043).
- */
-export function isOpenCodeResultTruncated(toolCall: Record<string, unknown>): boolean {
-  if (object(object(toolCall.rawOutput).metadata).truncated === true) return true;
-  if (!Array.isArray(toolCall.content)) return false;
-  for (const part of toolCall.content) {
-    const entry = object(part);
-    const body = entry.type === "content" ? text(object(entry.content).text) : text(entry.text);
-    if (body !== "" && OPENCODE_TRUNCATION_MARKER.test(body)) return true;
-  }
-  return false;
-}
 
 /** Removes OpenCode run scratch folders (holding per-run `0o600` grant tokens) whose app is gone (#3966). */
 export const sweepOpenCodeRuns = (folder = tmpdir()): Promise<void> =>
@@ -91,20 +76,6 @@ function classifyOpenCodeError(error: unknown): OwnAiFailure {
   const message = text(object(error).message);
   if (/catalognotready|no models are available/i.test(message)) return "signed-out";
   return defaultAcpFailure(error);
-}
-
-/**
- * OpenCode-specific missing-session fallback (#4049): matches `-32002` or OpenCode's wording
- * identifying the requested session as missing (such as `-32602 "Invalid params: session not found:
- * ses_..."`), while never swallowing service errors like `"No session database connection is available"`.
- */
-export function isMissingOpenCodeSession(error: unknown): boolean {
-  if (missingAcpSession(error)) return true;
-  const { code, message } = object(error);
-  if (code === -32601 || typeof message !== "string") return false;
-  return /(?:session(?:\s+\S+)?\s+not found|not found:\s*session|unknown session|\bno such session\b|\bno session\s+(?:found|for|with)\b|^no session$)/i.test(
-    message.trim(),
-  );
 }
 
 export interface OpenCodeConversation extends AcpConversationRun {
@@ -121,7 +92,7 @@ export interface OpenCodeConversation extends AcpConversationRun {
     inheritedConfigContent: string,
     version: string,
     signal: AbortSignal,
-  ): Promise<typeof OPENCODE_UNASKED_MODE | null | undefined>;
+  ): Promise<OpenCodePermissionState | typeof OPENCODE_UNASKED_MODE | null | undefined>;
 }
 
 export function bindOpenCodeTurnCallbacks(
@@ -161,7 +132,7 @@ export function bindOpenCodeTurnCallbacks(
             reportedVersion,
             signal,
           )
-        : readOpenCodePermissions(
+        : readOpenCodePermissionState(
             run.path,
             run.cwd,
             activeAgent,
@@ -184,7 +155,7 @@ async function prepareOpenCodeRun(
     return { kind: "failed", reason: "bad-config" };
   }
   // OpenCode adds a system update to its prompt on resume when the instructions' path changes.
-  const instructionsFile = join(run.cwd, INSTRUCTIONS_FILE);
+  const instructionsFile = join(run.cwd, OPENCODE_INSTRUCTIONS);
   if (hasOpenCodeSubstitution(instructionsFile)) {
     console.warn("OpenCode run stopped: its instructions' path holds an OpenCode substitution.");
     return { kind: "failed", reason: "unusable-path" };
@@ -200,7 +171,7 @@ async function prepareOpenCodeRun(
 
   try {
     await writeFile(join(scratch, RUN_MARK), "", { mode: 0o600 });
-    const draft = join(run.cwd, `${INSTRUCTIONS_FILE}.${randomUUID()}`);
+    const draft = join(run.cwd, `${OPENCODE_INSTRUCTIONS}.${randomUUID()}`);
     try {
       await writeFile(draft, run.instructions, { mode: 0o600, flag: "wx" });
       await rename(draft, instructionsFile);
@@ -310,6 +281,7 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
   agent: "OpenCode",
   serverName: SERVER,
   defaultMode: "build",
+  permissionModes: { actsModes: new Set(["never"]), inspectsActsMode: true },
   conversationOnlyTools: OPENCODE_CONVERSATION_ONLY_TOOLS,
   classifyError: classifyOpenCodeError,
   isMissingSession: isMissingOpenCodeSession,
@@ -317,7 +289,6 @@ export const OPENCODE_ACP_PROGRAM: AcpProgram<OpenCodeConversation> = {
     mergeToolCall: mergeOpenCodeToolCall,
     toolNameOf: openCodeToolName,
     directOurTool: directOurOpenCodeTool,
-    isDirectOurServer: isDirectOurOpenCodeServer,
     isOnlyOurServer: isOnlyOurOpenCodeServer,
     actionOfTool: actionOfOpenCodeTool,
     allowOnce: allowOnceOfOpenCode,
@@ -462,7 +433,7 @@ async function prepareOpenCodeSealedCheck(
         "OpenCode check stopped: installed OpenCode could not be isolated to a temporary config home.",
       );
       await cleanup();
-      return { kind: "failed", reason: "check-unsupported" };
+      return { kind: "failed", reason: "managed-settings" };
     }
 
     const verified = await verifyOpenCodeSealedPermissions(

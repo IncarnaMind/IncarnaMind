@@ -31,15 +31,13 @@ function describeLayout(layout: WindowLayout, names: Record<string, string>): st
             ? "Library"
             : tab.item.kind === "home"
               ? "Home"
-              : tab.item.kind === "artifacts"
-                ? "Artifacts"
-                : (names[
-                    tab.item.kind === "mind" || tab.item.kind === "figures"
-                      ? tab.item.mindId
-                      : tab.item.kind === "canvas"
-                        ? tab.item.canvasId
-                        : tab.item.documentId
-                  ] ?? "?");
+              : (names[
+                  tab.item.kind === "mind" || tab.item.kind === "figures"
+                    ? tab.item.mindId
+                    : tab.item.kind === "canvas"
+                      ? tab.item.canvasId
+                      : tab.item.documentId
+                ] ?? "?");
         return `${tab.id === group.activeTabId ? "*" : ""}${tab.pinned ? "^" : ""}${tab.preview ? "~" : ""}${name}`;
       })
       .join(" "),
@@ -673,6 +671,21 @@ describe("Tabs and groups", () => {
     expect(await core.listDeleted()).toEqual([]);
   });
 
+  test("a deleted Mind shown between two tabs gives the screen to its neighbour, as a close does (#4169)", async () => {
+    const { core, mind, change, shown } = await setUp();
+    const beta = await mind("Beta");
+    const alpha = await mind("Alpha");
+    await change({ type: "open", item: { kind: "library" } });
+    await change({ type: "open", item: beta });
+    await change({ type: "open", item: alpha });
+    await change({ type: "show", tabId: tabOf(await core.getLayout(WINDOW), beta).tab.id });
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Beta Alpha"]);
+
+    if (beta.kind !== "mind") throw new Error("A Mind.");
+    await core.deleteMind(beta.mindId);
+    expect(shown(await core.getLayout(WINDOW))).toEqual(["Library *Alpha"]);
+  });
+
   test("every tab a Mind's delete closed comes back, in its group, shown as it was", async () => {
     const { core, mind, change, shown } = await setUp();
     const notes = await mind("Notes");
@@ -1164,7 +1177,7 @@ test("a Figure schedule behind the Note is moved beside it rather than replacing
   expect(tabOf(layout, schedule).group.id).not.toBe(origin.group.id);
 });
 
-test("revealExistingTab matches the core layout change for show and single-tab open in place (#3828)", async () => {
+test("revealExistingTab matches the core layout change for focus, show and single-tab open in place (#3828, #1741)", async () => {
   const { mind, change } = await setUp();
   const note = await mind("Notes");
   await change({ type: "open", item: { kind: "library" } });
@@ -1182,4 +1195,13 @@ test("revealExistingTab matches the core layout change for show and single-tab o
     expect(predicted).toEqual(actual);
     before = actual;
   }
+
+  before = await change({ type: "split", tabId: noteTabId, side: "right", copy: true });
+  const firstGroup = before.groups[0]?.id as string;
+  const secondGroup = before.groups[1]?.id as string;
+  expect(revealExistingTab(before, { type: "focus", groupId: secondGroup })).toBeNull();
+  expect(revealExistingTab(before, { type: "focus", groupId: "missing" })).toBeNull();
+  const predictedFocus = revealExistingTab(before, { type: "focus", groupId: firstGroup });
+  const actualFocus = await change({ type: "focus", groupId: firstGroup });
+  expect(predictedFocus).toEqual(actualFocus);
 });

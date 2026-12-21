@@ -5,6 +5,7 @@ export const messages = {
   "linkedFolders.locate.pickTitle": "Locate “{name}”",
   "linkedFolders.locateAction": "Locate folder…",
   "linkedFolders.more": "More actions for {name}",
+  "linkedFolders.noAccess.notice": "IncarnaMind isn’t allowed to read “{folder}”.",
   "linkedFolders.nothingToRead.notice":
     "No files IncarnaMind can read in “{folder}” yet. New ones are read as they arrive.",
   "linkedFolders.pause": "Pause reading",
@@ -12,7 +13,7 @@ export const messages = {
   "linkedFolders.pick.title": "Choose a folder to link",
   "linkedFolders.preview.already": "“{name}” is already linked, so its files are in IncarnaMind.",
   "linkedFolders.preview.becomesFolder":
-    "Its files go in a Folder of the same name, and new files join them as they arrive. IncarnaMind never moves or deletes the files already there, and changes a file only when you edit it by hand or confirm a change your AI proposes, and you can put it back in one step.",
+    "Your files stay where they are, and new ones join as they arrive. A file changes only when you edit it or accept a change from your AI, and you can put it back.",
   "linkedFolders.preview.cancel": "Cancel",
   "linkedFolders.preview.close": "Close",
   "linkedFolders.preview.confirm": "Link folder",
@@ -29,7 +30,7 @@ export const messages = {
   "linkedFolders.preview.noFiles": "No supported files yet. Files added later are read.",
   "linkedFolders.preview.onlineOnly.one": "1 online-only file is skipped for now.",
   "linkedFolders.preview.onlineOnly.other": "{count} online-only files are skipped for now.",
-  "linkedFolders.preview.time": "Reading takes {time}, newest first.",
+  "linkedFolders.preview.time": "{time} to read",
   "linkedFolders.preview.title": "Link this folder?",
   "linkedFolders.preview.titleLinked": "Already in IncarnaMind",
   "linkedFolders.resume": "Resume reading",
@@ -43,9 +44,11 @@ export const messages = {
   "linkedFolders.state.empty": "Nothing to read yet",
   "linkedFolders.state.empty.compact": "Nothing yet",
   "linkedFolders.state.empty.full": "Nothing to read yet: IncarnaMind reads {formats} files.",
-  "linkedFolders.state.indexing": "Indexing {indexed} of {files}",
+  "linkedFolders.state.indexing": "Reading {indexed} of {files} files",
   "linkedFolders.state.indexing.compact": "{indexed} of {files}",
-  "linkedFolders.state.indexing.full": "Indexing {indexed} of {files} files, newest first",
+  "linkedFolders.state.indexing.full": "Reading {indexed} of {files} files, newest first",
+  "linkedFolders.state.noAccess": "No access",
+  "linkedFolders.state.noAccess.full": "IncarnaMind isn’t allowed to read this folder.",
   "linkedFolders.state.onlineOnly": "{count} online-only",
   "linkedFolders.state.onlineOnly.full.one":
     "1 online-only file isn’t downloaded, so it isn’t read",
@@ -65,4 +68,12 @@ export const messages = {
   "linkedFolders.unlink.notes": "Its notes stay in the Folder “{folder}”.",
   "linkedFolders.unlink.title": "Unlink “{name}”?",
   "linkedFolders.unlinkAction": "Unlink…",
+  "linkedFolders.unreadableFolders.cantRead.one":
+    "IncarnaMind couldn’t read “{folder}” in this folder.",
+  "linkedFolders.unreadableFolders.cantRead.other":
+    "IncarnaMind couldn’t read {count} folders in this folder, “{folder}” among them.",
+  "linkedFolders.unreadableFolders.one":
+    "IncarnaMind isn’t allowed to read “{folder}” in this folder.",
+  "linkedFolders.unreadableFolders.other":
+    "IncarnaMind isn’t allowed to read {count} folders in this folder, “{folder}” among them.",
 } as const satisfies Record<string, string>;

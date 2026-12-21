@@ -269,7 +269,7 @@ test("a Mind with English and Chinese Citations, a table and maths prints as a P
   await removeDataFolder(out);
 });
 
-test("a Mind with one chart prints its picture, drawn at twice its size, its caption, and its sources as footnotes", async () => {
+test("a Mind with one chart prints its picture, drawn at twice its size, and its caption naming its sources", async () => {
   const { app, window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
   const mindId = await setUpMind(window, sources, "Tides 潮汐");
@@ -319,13 +319,11 @@ test("a Mind with one chart prints its picture, drawn at twice its size, its cap
   // The picture, as Word has it: the app draws it at twice the page's width, for print.
   const [pictures] = await pdfPictures(pdf);
   expect(pictures).toEqual([{ width: 1200, height: expect.any(Number) }]);
-  // Under it, its caption, then its sources: each a footnote naming its Document and
-  // Location, numbered with the rest, and the value with no Citation said in words.
+  // Under it, its caption, then its sources named in words with no footnote number (#2412), and
+  // the value with no Citation said in words.
   const golden = [
     "Chart: Tidal range 潮差",
-    "Source: 1,2 1 value has no Citation.",
-    "1 Tides, p. 1",
-    "2 潮汐, p. 1",
+    "Source: Tides, p. 1; 潮汐, p. 1. 1 value has no Citation.",
     "1",
   ].join("\n");
   expect((await pdfText(pdf)).map(unspaced)).toEqual([unspaced(golden)]);
@@ -344,9 +342,7 @@ test("a Mind with one chart prints its picture, drawn at twice its size, its cap
     unspaced(
       [
         "图表：Tidal range 潮差",
-        "数据来源：1,2 1 个数值没有引用。",
-        "1 Tides，第 1 页",
-        "2 潮汐，第 1 页",
+        "数据来源：Tides，第 1 页；潮汐，第 1 页。1 个数值没有引用。",
         "1",
       ].join("\n"),
     ),
@@ -476,16 +472,19 @@ test("Export options remembers the format and its options; Export and ⇧⌘E us
   await openOptions(window, "Export options");
   await expect(format).toHaveValue("docx");
 
-  // PDF, with the Questions, saved: Export and ⇧⌘E make a PDF now, and the sheet remembers.
+  // PDF, with Sources list chosen and Include questions hidden (the Note holds no Question blocks),
+  // saved: Export and ⇧⌘E make a PDF now, and the sheet remembers.
   await format.selectOption("pdf");
-  const questions = sheet.getByTestId("export-include-questions");
-  await questions.check();
+  await expect(sheet.getByTestId("export-include-questions")).toHaveCount(0);
+  const place = sheet.getByTestId("export-citation-place");
+  await pointAndClick(window, sheet.getByTestId("export-citation-place-list").locator(".."));
   await sheet.getByTestId("export-save").click();
   await expect(sheet).toBeHidden();
   await expect(exportButton).toHaveAttribute("data-format", "pdf");
   await openOptions(window, "Export options");
   await expect(format).toHaveValue("pdf");
-  await expect(questions).toBeChecked();
+  await expect(place).toHaveAttribute("data-answer", "list");
+  await expect(sheet.getByTestId("export-include-questions")).toHaveCount(0);
   await window.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
 

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -16,7 +17,7 @@ import {
   runCommand,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 
@@ -78,14 +79,7 @@ async function connected(window: Page): Promise<{ folderId: string }> {
 }
 
 async function openNote(window: Page, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -118,7 +112,7 @@ test("opening a Note conversation during a run shows the request, live status an
     await window.keyboard.type("Summarise the autumn ferry schedule");
     await window.keyboard.press("Enter");
     await expect(box.getByTestId("note-ask-stop")).toBeVisible();
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     const panel = box.getByTestId("note-ask-panel");
     await expect(panel).toBeVisible();
     await shot(window, "conv-open-running-en-dark-900");
@@ -132,7 +126,7 @@ test("opening a Note conversation during a run shows the request, live status an
       "Also compare the passenger counts",
       { timeout: 15_000 },
     );
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     await expect(panel).toHaveCount(0);
     await shot(window, "conv-queued-collapsed-en-dark-900");
 
@@ -172,7 +166,7 @@ test("opening a Note conversation during a run shows the request, live status an
       "Also compare the passenger counts",
     );
 
-    await pointAndClick(window, group.getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group);
     await expect(box.getByTestId("note-ask-panel")).toHaveCount(0);
     await pointAndClick(window, stub);
     await expect(box.getByTestId("note-ask-panel")).toBeVisible();

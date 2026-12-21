@@ -103,3 +103,102 @@
   margin: 2px 4px;
   background: var(--color-rule);
 }
+
+/* Word-style lower-right table resize handle, shown on hover (#4045). */
+.table-resize-corner {
+  position: absolute;
+  z-index: 3;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1.5px solid var(--color-accent);
+  border-radius: 2px;
+  background: var(--color-sheet);
+  box-shadow: 0 1px 2px var(--color-shadow);
+  translate: -25% -25%;
+  cursor: nwse-resize;
+
+  &[hidden] {
+    display: none;
+  }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  &:hover,
+  &:focus-visible {
+    background: var(--color-accent);
+  }
+}
+
+.table-resize-guide {
+  position: absolute;
+  z-index: 2;
+  background: var(--color-accent);
+  opacity: 0.55;
+  pointer-events: auto;
+
+  &::before {
+    content: "";
+    position: absolute;
+  }
+  &[data-dragging="true"] {
+    opacity: 1;
+    pointer-events: none;
+  }
+}
+.table-resize-guide--col {
+  width: 2px;
+  translate: -1px 0;
+  cursor: col-resize;
+
+  &::before {
+    inset: 0 -4px;
+  }
+}
+.table-resize-guide--row {
+  height: 2px;
+  translate: 0 -1px;
+  cursor: row-resize;
+
+  &::before {
+    inset: -4px 0;
+  }
+}
+
+.table-resize-badge {
+  position: absolute;
+  z-index: 4;
+  padding: 2px 6px;
+  border: 1px solid var(--color-rule);
+  border-radius: 4px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Hover resize cursors live on .table-resize-guide rather than .ProseMirror so toggling
+ * data-table-resize-cursor does not recalculate inherited cursor across every table cell (#1741). */
+body[data-table-resizing]::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  user-select: none;
+}
+body[data-table-resizing="col"]::after {
+  cursor: col-resize;
+}
+body[data-table-resizing="row"]::after {
+  cursor: row-resize;
+}
+body[data-table-resizing="corner"]::after {
+  cursor: nwse-resize;
+}

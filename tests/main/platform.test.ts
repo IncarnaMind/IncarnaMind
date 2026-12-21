@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, relative } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { availableParallelism, homedir } from "node:os";
+import { basename, join, relative } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { type Logger, SecretStorageError } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -19,6 +20,7 @@ const held = vi.hoisted(() => {
     encryptCalls: 0,
     plainTextAllowed: false,
     plainTextAllowedAtEncrypt: null as boolean | null,
+    onBattery: false,
     get availability() {
       return availability;
     },
@@ -38,6 +40,7 @@ const held = vi.hoisted(() => {
       state.encryptCalls = 0;
       state.plainTextAllowed = false;
       state.plainTextAllowedAtEncrypt = null;
+      state.onBattery = false;
     },
   };
   return state;
@@ -86,7 +89,13 @@ vi.mock("electron", () => {
   const app = new Proxy(appTarget, {
     get: (target, property: string) => (property in target ? target[property] : deep()),
   });
-  const module: Record<string, unknown> = { app, safeStorage };
+  const powerMonitorTarget: Record<string, unknown> = {
+    isOnBatteryPower: () => held.onBattery,
+  };
+  const powerMonitor = new Proxy(powerMonitorTarget, {
+    get: (target, property: string) => (property in target ? target[property] : deep()),
+  });
+  const module: Record<string, unknown> = { app, powerMonitor, safeStorage };
   for (const name of [
     "autoUpdater",
     "BaseWindow",
@@ -104,7 +113,6 @@ vi.mock("electron", () => {
     "utilityProcess",
     "WebContentsView",
     "dialog",
-    "powerMonitor",
     "clipboard",
     "nativeImage",
     "systemPreferences",
@@ -116,6 +124,7 @@ vi.mock("electron", () => {
   return { ...module, default: module };
 });
 
+vi.mock("../../src/main/agentShim?modulePath", () => ({ default: "agentShim.js" }));
 vi.mock("../../src/main/embedder", () => ({ createUtilityProcessEmbedder: () => ({}) }));
 vi.mock("../../src/main/reranker", () => ({ createUtilityProcessCrossEncoder: () => ({}) }));
 vi.mock("../../src/main/transcriber", () => ({ createUtilityProcessTranscriber: () => ({}) }));
@@ -278,4 +287,36 @@ test("starts where Electron can't find the application-data folder", async () =>
   expect(basename(conversations ?? "")).toMatch(/^IncarnaMind Own AI conversations [0-9a-f]{12}$/);
   expect(relative(homedir(), conversations ?? "").startsWith("..")).toBe(false);
   expect(existsSync(conversations ?? "")).toBe(false);
+});
+
+test("adapters expose the machine's core count and live battery state", async () => {
+  held.reset();
+  held.dataDir = await createTempDataFolder();
+  const { createElectronAdapters } = await import("../../src/main/platform");
+
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
+  held.release(true);
+  const adapters = await adaptersReady;
+
+  expect(adapters.cores).toBe(availableParallelism());
+  expect(adapters.onBattery?.()).toBe(false);
+  held.onBattery = true;
+  expect(adapters.onBattery?.()).toBe(true);
+});
+
+test("startup schedules background removal of leftover runtimes/python-<hex> folders", async () => {
+  held.reset();
+  held.dataDir = await createTempDataFolder();
+  const pythonDir = join(held.dataDir, "runtimes", "python-0123456789abcdef");
+  await mkdir(pythonDir, { recursive: true });
+  await writeFile(join(pythonDir, "ready.json"), "{}");
+  const { createElectronAdapters } = await import("../../src/main/platform");
+
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
+  held.release(true);
+  await adaptersReady;
+
+  await vi.waitFor(() => {
+    expect(existsSync(join(held.dataDir, "runtimes"))).toBe(false);
+  });
 });

@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { openFirstNote, openFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -85,6 +86,7 @@ for (const { language, width } of [
   const words = WORDS[language];
 
   test(`Style: a preset, an installed font and a text size, each at once and with Undo (${language}, ${width} px)`, async () => {
+    test.setTimeout(90_000);
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     await setLanguage(window, language);
@@ -181,7 +183,9 @@ for (const { language, width } of [
     const search = picker.getByTestId("mind-style-font-search");
     await expect(search).toBeFocused();
     const options = picker.getByTestId("mind-style-font-option");
-    await expect(options.first()).toBeVisible();
+    // macOS Chromium enumerates CoreText fonts at BEST_EFFORT on the first queryLocalFonts() call
+    // in a fresh process, which can pass Playwright's 5 s default on a busy Mac (#1741).
+    await expect(options.first()).toBeVisible({ timeout: 35_000 });
     const families = await options.evaluateAll((rows) =>
       rows.map((row) => row.getAttribute("data-font") ?? ""),
     );
@@ -239,7 +243,7 @@ for (const { language, width } of [
     const mindId = (await (await coreOf(window)).evaluate((core) => core.listMinds()))[0]?.id ?? "";
     await app.close();
     const reopened = await launchApp(dataDir);
-    await reopened.window.getByTestId("mind-list-item").click();
+    await openFirstNote(reopened.window);
     await expect
       .poll(
         async () =>
@@ -301,8 +305,7 @@ for (const { language, width } of [
     };
     const settings = async () =>
       (await (await coreOf(window)).evaluate((core) => core.getSettings())).user.newMindStyle;
-    const open = (name: string) =>
-      pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: name }));
+    const open = (name: string) => openFromAll(window, name, false);
 
     await write("Alpha");
     const alpha = await type();

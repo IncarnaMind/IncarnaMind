@@ -8,31 +8,20 @@
  * (see approvalDecision.test.ts).
  */
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, ApprovalRequest, Core } from "../../src/core";
 import {
   type AnswerTools,
   createAiSdkAnswerEngine,
   documentTools,
 } from "../../src/core/answers/engine";
-import { connectorToolEffects } from "../../src/core/connectors";
-import { declaredAccess } from "../../src/core/execution";
-import { skillTools } from "../../src/core/skills/tools";
 import type { Tool } from "../../src/core/tools";
-import { answerEnded, askNew, setUpWithDocuments } from "../helpers/citations";
-import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
-import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { answerIn } from "../helpers/minds";
-import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
+import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const QUESTION = "Book me a boat from Dover at high water.";
 const BOOK = "tides__book_boat";
-const LOOKUP = "tides__lookup_tide";
 
-/** A Connector's Tool that may change something, as the Connectors hand it out. */
 const book: Tool = {
   name: BOOK,
-  description: 'From the User\'s Connector "Tides". Book a boat trip.',
+  description: "Book a boat trip.",
   inputSchema: {
     type: "object",
     properties: { place: { type: "string", description: "Where from." } },
@@ -40,24 +29,31 @@ const book: Tool = {
   },
   provider: { kind: "connector", id: "connector-1", name: "Tides" },
   providerTool: "book_boat",
-  effects: () => connectorToolEffects({ id: "connector:connector-1", name: "Tides" }, false),
+  effects: () => {
+    const scope = { kind: "service" as const, serviceId: "connector:connector-1", name: "Tides" };
+    return [
+      { action: "write", scope },
+      { action: "network", scope },
+    ];
+  },
   untrustedResult: true,
   call: async () => "Booked a boat trip from Dover.",
 };
 
-/** The Skills' Tools, for one Skill the User installed: "tide-tables", which has a script. */
-const skills = (): Tool[] =>
-  skillTools({
-    loadable: true,
-    skill: (name) =>
-      name === "tide-tables" ? { skillId: "skill-1", skillDir: "/skills/1" } : null,
-    useSkill: async (name) => `The Skill ${name}: read the tide tables.`,
-    readSkillFile: async (skill, path) => `${skill}/${path}`,
-    scripts: {
-      access: () => declaredAccess("none", { read: [], write: [], network: "none" }),
-      run: async () => "Exit code 0.",
-    },
-  });
+const trustedTool: Tool = {
+  name: "read_own_note",
+  description: "Reads a trusted local note.",
+  inputSchema: {
+    type: "object",
+    properties: { name: { type: "string" } },
+    required: ["name"],
+  },
+  provider: { kind: "minds", id: "minds", name: "Notes" },
+  providerTool: "read_own_note",
+  effects: () => [],
+  untrustedResult: false,
+  call: async (input) => `Note ${String(input.name)}`,
+};
 
 /** Documents that hold `documentCount` Documents, whose every search finds `passageCount` Passages. */
 const documentsFinding = (passageCount: number, documentCount = 1): AnswerTools => ({
@@ -112,7 +108,7 @@ const SEARCH = { tool: "search_documents", input: { query: "high water Dover" } 
 const BOOKING = { tool: BOOK, input: { place: "Dover" } };
 
 describe("Tools declare whether their results are untrusted", () => {
-  test("the Documents' Passages and what a script printed are; cite's reply and the User's own Skills aren't", () => {
+  test("the Documents' Passages are; cite's reply isn't", () => {
     const { search, cite } = documentTools(documentsFinding(1), {
       fit: (found) => found,
       searched: () => undefined,
@@ -120,15 +116,10 @@ describe("Tools declare whether their results are untrusted", () => {
     });
 
     expect(
-      Object.fromEntries(
-        [search, cite, ...skills()].map((each) => [each.name, each.untrustedResult]),
-      ),
+      Object.fromEntries([search, cite].map((each) => [each.name, each.untrustedResult])),
     ).toEqual({
       search_documents: true,
       cite: false,
-      use_skill: false,
-      read_skill_file: false,
-      run_skill_script: true,
     });
   });
 });
@@ -148,90 +139,12 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 
-  test("with no Documents it stays clean: reading the User's own Skill doesn't taint it", async () => {
-    const calls = [{ tool: "use_skill", input: { name: "tide-tables" } }, BOOKING];
+  test("calling a trusted Tool doesn't taint it", async () => {
+    const calls = [{ tool: "read_own_note", input: { name: "tide-tables" } }, BOOKING];
 
-    expect(await gated(documentsFinding(0, 0), calls, [...skills(), book])).toEqual([
-      { tool: "use_skill", tainted: false },
+    expect(await gated(documentsFinding(0, 1), calls, [trustedTool, book])).toEqual([
+      { tool: "read_own_note", tainted: false },
       { tool: BOOK, tainted: false },
     ]);
-  });
-});
-
-/** Accepts every consent request: these tests are about approvals, not consent. */
-function acceptConsent(core: Core) {
-  core.on("consent.requested", (request) => {
-    void core.respondToConsent(request.requestId, true);
-  });
-}
-
-const toolCallsOf = (client: MindClient, answerId: string): AnswerToolCall[] =>
-  JSON.parse(String(answerIn(client, answerId).attrs.toolCalls ?? "[]")) as AnswerToolCall[];
-
-/**
- * Asks the Question, waits for the call that asks first, denies it, and waits
- * for the Answer to finish. Returns the request and the Answer's id.
- */
-async function denyTheRequest(core: Core, client: MindClient, mindId: string) {
-  const requested = nextEvent(core, "approval.requested");
-  const answerId = await askNew(core, client, mindId, QUESTION);
-  const request: ApprovalRequest = await requested;
-  const ended = answerEnded(core, answerId);
-  await core.respondToApproval(request.requestId, "deny");
-  expect((await ended).event).toBe("finished");
-  return { request, answerId };
-}
-
-describe("Approval requests carry the taint", { timeout: 30_000 }, () => {
-  test("a Connector's Tool called after a search of the User's Documents found Passages: its request says so, and it asks as before", async () => {
-    const model = scriptedModel((call: ModelCall) =>
-      call.index === 0
-        ? { calls: [{ tool: "search_documents", input: { query: "high water" } }] }
-        : call.index === 1
-          ? { calls: [BOOKING] }
-          : { text: "I couldn't book it." },
-    );
-    const { core, mind, client } = await setUpWithDocuments(
-      model,
-      [{ name: "Tides.txt", contents: "High water at Dover comes twice a day." }],
-      { processes: testProcesses() },
-    );
-    const connector = await core.addConnector(tideServer(logFileIn(await createTempDataFolder())));
-    await waitForState(core, connector.id, "ready");
-    acceptConsent(core);
-
-    const { request, answerId } = await denyTheRequest(core, client, mind.id);
-
-    const [search] = toolCallsOf(client, answerId);
-    expect(search?.tool).toBe("search_documents");
-    expect(search?.resultCount).toBeGreaterThan(0);
-    expect(request).toMatchObject({ tool: "book_boat", readOnly: false, tainted: true });
-  });
-
-  test("a Connector's reply taints it too: a call after it says so", async () => {
-    const model = scriptedModel((call: ModelCall) =>
-      call.index === 0
-        ? { calls: [{ tool: LOOKUP, input: { place: "Dover" } }] }
-        : call.index === 1
-          ? { calls: [BOOKING] }
-          : { text: "I couldn't book it." },
-    );
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir, {
-      createChatModel: scriptedModels(model).createChatModel,
-      processes: testProcesses(),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const connector = await core.addConnector(tideServer(logFileIn(dataDir)));
-    await waitForState(core, connector.id, "ready");
-    acceptConsent(core);
-    const mind = await core.createMind({ title: "Boats" });
-    const client = await connectToMind(core, mind.id);
-
-    const { request, answerId } = await denyTheRequest(core, client, mind.id);
-
-    // The lookup only reads, so it ran without asking; its reply came from the Connector's service.
-    expect(toolCallsOf(client, answerId)[0]).toMatchObject({ tool: "lookup_tide", status: "done" });
-    expect(request).toMatchObject({ tool: "book_boat", tainted: true });
   });
 });

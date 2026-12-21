@@ -2,6 +2,7 @@ import { messages as agentsMessages } from "./agents";
 import { messages as aiMessages } from "./ai";
 import { messages as aiStatementMessages } from "./aiStatement";
 import { messages as aiTextMessages } from "./aiText";
+import { messages as allMessages } from "./all";
 import { messages as analysisMessages } from "./analysis";
 import { messages as annotationsMessages } from "./annotations";
 import { messages as answerMessages } from "./answer";
@@ -41,7 +42,6 @@ import { messages as contradictionsMessages } from "./contradictions";
 import { messages as conversationMessages } from "./conversation";
 import { messages as copilotMessages } from "./copilot";
 import { messages as costMessages } from "./cost";
-import { messages as coverageMessages } from "./coverage";
 import { messages as dateMessages } from "./date";
 import { messages as decisionsMessages } from "./decisions";
 import { messages as deletedMessages } from "./deleted";
@@ -58,7 +58,6 @@ import { messages as errorMessages } from "./error";
 import { messages as eventBarMessages } from "./eventBar";
 import { messages as evidenceMessages } from "./evidence";
 import { messages as examplesMessages } from "./examples";
-import { messages as explainMessages } from "./explain";
 import { messages as exportMessages } from "./export";
 import { messages as feedbackMessages } from "./feedback";
 import { messages as figureMessages } from "./figure";
@@ -78,6 +77,7 @@ export const messages = {
   ...annotationsMessages,
   ...answerMessages,
   ...approvalsMessages,
+  ...allMessages,
   ...artifactsMessages,
   ...asksMessages,
   ...assistantMessages,
@@ -113,7 +113,6 @@ export const messages = {
   ...conversationMessages,
   ...copilotMessages,
   ...costMessages,
-  ...coverageMessages,
   ...dateMessages,
   ...decisionsMessages,
   ...deletedMessages,
@@ -130,7 +129,6 @@ export const messages = {
   ...eventBarMessages,
   ...evidenceMessages,
   ...examplesMessages,
-  ...explainMessages,
   ...exportMessages,
   ...feedbackMessages,
   ...figureMessages,

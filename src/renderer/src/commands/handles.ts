@@ -10,12 +10,6 @@ export interface Handle<T> {
   current: T | null;
 }
 
-/** The window's one assistant (#253): what only it can do, such as open its History. */
-export const assistantHandle: Handle<{ openHistory(): void }> = { current: null };
-
-/** The window's one composer, while it is drawn (not while the model's setup card is): what only it can do. */
-export const composerHandle: Handle<{ addFiles(): void }> = { current: null };
-
 /** The Citation whose card is open: what "Open cited page" opens, and its needs re-check choices (#99). */
 export const citationHandle: Handle<{
   open(): void;
@@ -99,7 +93,9 @@ export const homeNextHandle: Handle<{ label: string; busy: boolean; run(): Promi
   current: null,
 };
 
-export const sidebarHandle: Handle<{ hidden: boolean; toggle(): void }> = { current: null };
+export const sidebarHandle: Handle<{ hidden: boolean; toggle(): void; show(): void }> = {
+  current: null,
+};
 
 /** From ⌘K, the Mind last written in; from the keys, only while its text has the focus. */
 export function noteToWrite(ctx: CommandContext): Editor | null {
@@ -184,6 +180,7 @@ interface ViewerActions {
   deckProposal: { confirm?: () => void; reject(): void };
   /** Find in Document inside a PDF viewer. */
   find: { open(): void };
+  markdown: { documentId: string; source: boolean; toggle(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -196,6 +193,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   deckAsk: new Map(),
   deckProposal: new Map(),
   find: new Map(),
+  markdown: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */

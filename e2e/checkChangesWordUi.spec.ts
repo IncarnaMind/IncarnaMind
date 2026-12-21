@@ -20,6 +20,7 @@ import {
   expectReadyDocuments,
   exportFromMenu,
   frontMind,
+  frontMindName,
   importWordFromMenu,
   interceptOpenDialog,
   launchApp,
@@ -31,12 +32,12 @@ import {
   pointAndClick,
   removeDataFolder,
   savedLine,
-  useLocalChatModel as selectLocalChatModel,
   useOutputLocation as selectOutputLocation,
   setLanguage,
   setWindowSize,
   slideSelect,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -67,18 +68,22 @@ let home: string;
 let out: string;
 let bin: string;
 
+let claudeBin: string;
+
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
   home = await realpath(await createDataFolder());
   out = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
-  if (process.platform !== "win32") {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
+  const fixture = join(__dirname, "fixtures", "fakeClaudeCode.mjs");
+  if (process.platform === "win32") {
+    claudeBin = join(bin, "claude.cmd");
+    await writeFile(claudeBin, `@echo off\r\n"${process.execPath}" "${fixture}" %*\r\n`);
+  } else {
+    claudeBin = join(bin, "claude");
+    await writeFile(claudeBin, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`);
+    await chmod(claudeBin, 0o755);
   }
 });
 
@@ -97,11 +102,12 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
 
   const { app, window } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: claudeBin,
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await catchCopies(window);
     await acceptPlainTextKeys(window);
@@ -283,27 +289,19 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await setWindowSize(app, window, 900, 720);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     await expect(changeBar).toBeVisible();
-    // Under the change at 900px, show at most one note (Check's note first); held reason moves to tooltips.
+    // Change Card keeps both Check's note and the held reason legible at 900px (#3655).
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-      "title",
-      /Accept \(.+\) · Rewrites most of your text/,
-    );
-    await expect(changeBar.getByTestId("change-reject")).toHaveAttribute(
-      "title",
-      /Reject \(.+\) · Rewrites most of your text/,
-    );
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
     await checkFootGeometry("900 en");
     await checkChangeBarGeometry("900 en", editor.locator("ins.proposal-insert").first());
     await shot(window, "five-changes-en-light-900");
 
     // Keyboard arrow from foot bar wins over stationary pointer hovering change 1, and focuses editor.
     await editor.locator("ins.proposal-insert").first().hover();
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1 of 5");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/5");
     await footBar.getByTestId("changes-foot-prev").focus();
     await window.keyboard.press("Enter");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5 of 5");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(editor).toBeFocused();
     await checkChangeBarGeometry("900 en arrow 5", editor.locator("ins.proposal-insert").last());
     await shot(window, "foot-arrow-keyboard-en-900");
@@ -329,13 +327,9 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await shot(window, "change-bar-grown-input-en-900");
 
     await setLanguage(window, "zh-CN");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-    await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-      "title",
-      /接受（.+） · 会改写大部分内容/,
-    );
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkChangeBarGeometry(
       "900 zh grown input",
       editor.locator("ins.proposal-insert").last(),
@@ -346,10 +340,10 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await expect(askCard).toHaveCount(0);
 
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 1 处，共 5 处");
-    await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("1/5");
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveCount(0);
     await expect(changeBar.getByTestId("change-bar-uncited")).toHaveText("1 句无引用");
-    await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(changeBar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
     await checkFootGeometry("900 zh");
     await checkChangeBarGeometry("900 zh", editor.locator("ins.proposal-insert").first());
     await setAppearance(window, "dark");
@@ -359,13 +353,14 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await editor.locator("ins.proposal-insert").first().hover();
     await footBar.getByTestId("changes-foot-prev").focus();
     await window.keyboard.press("Enter");
-    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("第 5 处，共 5 处");
+    await expect(footBar.getByTestId("changes-foot-position")).toHaveText("5/5");
     await expect(editor).toBeFocused();
     await shot(window, "foot-arrow-keyboard-zh-900");
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
 
     await setWindowSize(app, window, 1440, 900);
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+    await expect(footBar.getByTestId("changes-foot-from")).toHaveText("来自 Claude Code");
     await shot(window, "five-changes-zh-light-1440");
     await setLanguage(window, "en");
 
@@ -576,7 +571,7 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
         { timeout: 10_000 },
       )
       .toBeGreaterThan(turnsBefore);
-    // Switch back: applied line is drawn, clears on Undo, and returns on Redo.
+    // Switch back: applied line is drawn, clears on Undo, and returns on Redo as it stood before.
     await pointAndClick(
       window,
       window.getByTestId("tab-strip").getByRole("tab").filter({ hasText: "Unmounted redo brief" }),
@@ -596,23 +591,28 @@ test("waiting changes foot bar over Note input, compact change control, out-of-d
     await window.keyboard.press("ControlOrMeta+z");
     await expect(returnedLine).toHaveCount(0);
     await expect(redoUndoPill).toHaveCount(0);
+    // Redo brings the foot's Undo back, where the change is said once, so the page draws no line
+    // of its own for it (#3762, #4341).
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(returnedLine).toBeVisible();
+    await expect(redoUndoPill).toBeVisible();
+    await expect(returnedLine).toHaveCount(1);
+    await expect(returnedLine).toBeHidden();
   } finally {
     await app.close();
   }
 });
 
 test("Check popover single-line heading, single header Check button, applied Undo/Redo line, Word export line, and Word import naming + focus", async () => {
+  test.skip(!SHOW_AGENT_CONNECTION, "Agent connection is hidden.");
   test.setTimeout(180_000);
   const { app, window } = await launchApp(dataDir, {
     home,
-    fakeChat: true,
-    ...(process.platform !== "win32" ? { ownAi: join(bin, "claude") } : {}),
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
   });
   try {
     await dismissChatSetup(window);
-    await selectLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await selectOutputLocation(window, out);
     await setWindowSize(app, window, 1300, 780);
 
@@ -626,7 +626,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     // Check popover heading stays strictly one line at 900px in EN & ZH, and no bottom Check button exists.
     await expect(noteCheckOnLine(window)).toHaveCount(0);
     const headerCheck = noteCheck(window);
-    await expect(headerCheck).toBeVisible();
+    await expect(headerCheck).toBeEnabled();
     await shot(window, "single-check-button-en-light-1440");
 
     await setWindowSize(app, window, 900, 720);
@@ -688,21 +688,32 @@ test("Check popover single-line heading, single header Check button, applied Und
     await pointAndClick(window, result.getByTestId("export-dismiss"));
     await expect(result).toHaveCount(0);
 
-    // Undo of an applied change clears its inline "Changed 1 paragraph" line; Redo brings it back.
-    await pointAndClick(window, editor.locator("p").first());
-    await window.keyboard.press("ControlOrMeta+a");
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("replace winter with summer");
+    // Undo of an applied change clears its inline applied line and foot Undo pill; Redo brings both
+    // back as they stood: the foot's Undo shown, the page's line kept hidden (#3762, #4341).
+    await writeFile(join(bin, "mode"), "change");
+    const askInput = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-input");
+    await pointAndClick(window, askInput);
+    await window.keyboard.type("Put the second paragraph in capitals");
     await window.keyboard.press("Enter");
     const appliedLine = editor.getByTestId("applied-line");
-    await expect(appliedLine).toBeVisible({ timeout: 20_000 });
+    const undoPill = window
+      .locator('[data-testid="tab-group"][data-focused]')
+      .getByTestId("note-ask-undo");
+    await expect(appliedLine).toHaveCount(1, { timeout: 25_000 });
+    await expect(undoPill).toBeVisible();
+    await expect(editor).toContainText("SPRING TIDES PEAK ON FRIDAY EVENING.");
     await shot(window, "applied-before-undo-zh-light-1300");
     await editor.focus();
     await window.keyboard.press("ControlOrMeta+z");
     await expect(appliedLine).toHaveCount(0);
+    await expect(undoPill).toHaveCount(0);
     await shot(window, "applied-after-undo-zh-light-1300");
     await window.keyboard.press("ControlOrMeta+Shift+z");
-    await expect(appliedLine).toBeVisible();
+    await expect(undoPill).toBeVisible();
+    await expect(appliedLine).toHaveCount(1);
+    await expect(appliedLine).toBeHidden();
     await shot(window, "applied-after-redo-zh-light-1300");
     await setLanguage(window, "en");
 
@@ -718,9 +729,7 @@ test("Check popover single-line heading, single header Check button, applied Und
     const dupDialog = await importWordFromMenu(window);
     await dupDialog.getByTestId("word-import-confirm").click();
     await expect(dupDialog).toBeHidden();
-    await expect(
-      window.getByTestId("mind-row").filter({ hasText: "October ferry brief 2" }),
-    ).toBeVisible({ timeout: 15_000 });
+    await expect(frontMindName(window)).toHaveText("October ferry brief 2", { timeout: 15_000 });
     await expect(frontMind(window).getByTestId("mind-editor")).toBeFocused();
     await shot(window, "word-import-duplicate-en-light-1300");
   } finally {

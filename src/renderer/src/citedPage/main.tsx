@@ -4,10 +4,13 @@
  * no mark. Once the view has drawn the cited area, the window is made tall
  * enough to hold it, and says where it is, with the text drawn in it.
  */
+
 import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { CITED_PAGE_BRIDGE_KEY, type CitedPageBridge } from "../../../shared/citedPage";
+import { messageOf } from "../../../shared/errorMessage";
 import { core } from "../core";
+import { describeError } from "../errors";
 import "../fonts.css";
 import "../styles.css";
 import "../viewer/viewer.css";
@@ -29,8 +32,6 @@ const bridge = window[CITED_PAGE_BRIDGE_KEY];
 const MARGIN = 4;
 /** How many times the area is measured, each after it is drawn again, before giving up. */
 const ROUNDS = 20;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** The next frame drawn, or a moment, whichever comes first. */
 const frame = () =>
@@ -113,4 +114,4 @@ async function start(): Promise<void> {
   );
 }
 
-start().catch((error: unknown) => bridge.failed(messageOf(error)));
+start().catch((error: unknown) => bridge.failed(describeError(error).message));

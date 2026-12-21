@@ -44,17 +44,18 @@ describe("Many Documents renamed in one session", () => {
     expect(
       (await core.searchPassages("harbour cargo", { mode: "keyword" }))[0]?.documentName,
     ).toMatch(/^Q4 report \d+$/);
-    const tag = await core.createTag({ name: "Harbour" });
-    const tagged = await core.addTagToDocuments(
-      documents.map((each) => each.id),
-      tag.id,
-    );
-    expect(tagged.every((each) => each.tags.some((on) => on.tagId === tag.id))).toBe(true);
-    await core.setTaggingWithAi(null, false);
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.moveToFolder({
+      documentIds: documents.map((each) => each.id),
+      folderId: harbour.id,
+    });
+    expect(
+      (await core.getLibrary()).assignments.filter((each) => each.groupId === harbour.id).length,
+    ).toBe(documents.length);
     core.close();
   });
 
-  test("50 Documents renamed, then tagged and closed, are all there when the app opens again", async () => {
+  test("50 Documents renamed, then filed and closed, are all there when the app opens again", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
     const documents = await reports(core, 50);
@@ -62,11 +63,11 @@ describe("Many Documents renamed in one session", () => {
     for (const [index, document] of documents.entries()) {
       await core.renameDocument(document.id, `Harbour report ${index + 1}`);
     }
-    const tag = await core.createTag({ name: "Harbour" });
-    await core.addTagToDocuments(
-      documents.map((each) => each.id),
-      tag.id,
-    );
+    const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    await core.moveToFolder({
+      documentIds: documents.map((each) => each.id),
+      folderId: harbour.id,
+    });
     core.close();
 
     const again = startCore(dataDir);
@@ -74,7 +75,9 @@ describe("Many Documents renamed in one session", () => {
     expect(names(kept)).toEqual(
       names(documents.map((each, index) => ({ ...each, name: `Harbour report ${index + 1}` }))),
     );
-    expect(kept.every((each) => each.tags.some((on) => on.tagId === tag.id))).toBe(true);
+    expect(
+      (await again.getLibrary()).assignments.filter((each) => each.groupId === harbour.id).length,
+    ).toBe(documents.length);
     again.close();
   });
 });

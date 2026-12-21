@@ -1,16 +1,17 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
-  addDocuments,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  motionSettled,
   openSettings,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
   signInWithChatGpt,
 } from "./app";
@@ -46,7 +47,6 @@ const PAGES = [
     sections: [
       "agents-settings",
       "ai-jobs",
-      "model-default-row-sorting",
       "ai-document-search",
       "rerank-settings",
       "web-search-settings",
@@ -58,16 +58,10 @@ const PAGES = [
     ],
   },
   { page: "meetings", name: "Meetings", sections: ["meetings-settings"] },
-  { page: "connectors", name: "Connectors", sections: ["connectors-settings"] },
-  {
-    page: "skills",
-    name: "Skills",
-    sections: ["skills-settings", "skills-yours", "skills-built-in", "skill-scripts-settings"],
-  },
   {
     page: "privacy",
     name: "Privacy",
-    sections: ["consent-settings", "network-traffic", "approvals-settings"],
+    sections: ["consent-settings", "network-traffic"],
   },
 ] as const;
 
@@ -89,12 +83,13 @@ test("Settings lists its pages, and each holds its settings", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    // Connectors and Skills are listed once a model is set up (#3537).
     await connectLocalChatModel(window);
     await window.getByRole("button", { name: "Settings" }).click();
     const settings = window.getByTestId("settings");
     const nav = settings.getByTestId("settings-nav");
     await expect(nav.getByRole("button")).toHaveText(PAGES.map((each) => each.name));
+    await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
+    await expect(settings.getByTestId("settings-nav-skills")).toHaveCount(0);
 
     for (const { page, name, sections } of PAGES) {
       await nav.getByRole("button", { name, exact: true }).click();
@@ -106,46 +101,6 @@ test("Settings lists its pages, and each holds its settings", async () => {
       }
       await shot(window, `settings-${page}`);
     }
-  } finally {
-    await app.close();
-  }
-});
-
-test("with no model set up Settings lists no Connectors or Skills, and a model brings them back (#3537)", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await dismissChatSetup(window);
-    await window.getByRole("button", { name: "Settings" }).click();
-    const settings = window.getByTestId("settings");
-    const nav = settings.getByTestId("settings-nav");
-    const names = (pages: readonly string[]) =>
-      PAGES.filter((each) => pages.includes(each.page)).map((each) => each.name);
-    const held = ["connectors", "skills"];
-    const kept = PAGES.map((each) => each.page).filter((each) => !held.includes(each));
-    await expect(nav.getByRole("button")).toHaveText(names(kept));
-    await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
-    await expect(settings.getByTestId("settings-nav-skills")).toHaveCount(0);
-
-    // A model is set up: both are there, as they were, in their place in the list.
-    await connectLocalChatModel(window);
-    await expect(nav.getByRole("button")).toHaveText(PAGES.map((each) => each.name));
-    await settings.getByTestId("settings-nav-skills").click();
-    await expect(settings).toHaveAttribute("data-page", "skills");
-
-    // The last model goes while Skills is shown: it stays until they leave it, then it is gone.
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      for (const provider of await bridge.listChatProviders()) {
-        await bridge.deleteChatProvider(provider.id);
-      }
-    });
-    await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
-    await expect(settings.getByTestId("settings-nav-skills")).toBeVisible();
-    await settings.getByTestId("settings-nav-ai").click();
-    await expect(nav.getByRole("button")).toHaveText(names(kept));
-    // Its settings are not gone: they come back with a model.
-    await connectLocalChatModel(window);
-    await expect(nav.getByRole("button")).toHaveText(PAGES.map((each) => each.name));
   } finally {
     await app.close();
   }
@@ -201,61 +156,6 @@ test("the list of pages works by keyboard, with a focus ring", async () => {
   }
 });
 
-test("Organize in the Library, with no AI yet, says it needs your AI; Dismiss puts the row away, and Connect your AI opens Settings › AI", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await dismissChatSetup(window);
-    const sources = await createDataFolder();
-    try {
-      const path = join(sources, "Harbour notes.txt");
-      await writeFile(path, "Notes on the harbour.\n");
-      await addDocuments(window, [path]);
-    } finally {
-      await removeDataFolder(sources);
-    }
-    await window.evaluate(() =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.createLibraryGroup({
-        name: "Harbour",
-        description: "",
-      }),
-    );
-    await window.getByTestId("open-library").click();
-    const library = window.getByTestId("library");
-    await library.getByTestId("library-organize").click();
-    // No model is chosen in IncarnaMind (#3767): the way on is connecting the User's AI.
-    const needs = library.getByTestId("library-organize-needs-ai");
-    await expect(needs).toContainText("Organizing needs your AI");
-    const connect = needs.getByTestId("library-organize-connect-ai");
-    await expect(connect).toBeVisible();
-    await expect(library.getByTestId("library-organize-needs-model")).toHaveCount(0);
-    await expect(library.getByTestId("library-organize-set-up")).toHaveCount(0);
-    const settings = window.getByTestId("settings");
-    await expect(settings).toBeHidden();
-    await window.evaluate(async () =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: "zh-CN" },
-      }),
-    );
-    await expect(needs).toContainText("整理需要你的 AI");
-    await window.evaluate(async () =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: "en" },
-      }),
-    );
-    await needs.getByTestId("library-organize-dismiss").click();
-    await expect(needs).toHaveCount(0);
-    await expect(settings).toBeHidden();
-
-    // Asked again, Connect your AI puts the row away and opens Settings › AI.
-    await library.getByTestId("library-organize").click();
-    await connect.click();
-    await expect(needs).toHaveCount(0);
-    await expect(settings).toHaveAttribute("data-page", "ai");
-  } finally {
-    await app.close();
-  }
-});
-
 test("the pages are named in Chinese too", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
@@ -272,8 +172,6 @@ test("the pages are named in Chinese too", async () => {
       ["general", "通用"],
       ["ai", "AI"],
       ["meetings", "会议"],
-      ["connectors", "连接器"],
-      ["skills", "技能"],
       ["privacy", "隐私"],
     ] as const;
     await expect(nav.getByRole("button")).toHaveText(chinese.map(([, name]) => name));
@@ -343,5 +241,88 @@ test("signed in with ChatGPT, the plan's model is chosen in one place: the Answe
   } finally {
     await app.close();
     await openai.close();
+  }
+});
+
+test("a setting whose save fails says which setting and where in place, in English and Chinese, with no corner notice", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1280, 800);
+    const dbPath = join(dataDir, "incarnamind.db");
+    const failNextSettingsSave = async (withPath: boolean) => {
+      await app.evaluate(
+        ({ ipcMain }, file: string | null) => {
+          const channel = "core:updateSettings";
+          const handlers = (
+            ipcMain as unknown as {
+              _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
+            }
+          )._invokeHandlers;
+          const original = handlers.get(channel);
+          if (!original) throw new Error("core:updateSettings must be registered.");
+          ipcMain.removeHandler(channel);
+          ipcMain.handle(channel, async () => {
+            ipcMain.removeHandler(channel);
+            ipcMain.handle(channel, original);
+            const suffix = file ? `\n\u2063path:${JSON.stringify(file)}` : "";
+            throw new Error(`attempt to write a readonly database${suffix}`);
+          });
+        },
+        withPath ? dbPath : null,
+      );
+    };
+
+    const settings = await openSettings(window, "general");
+    const section = settings.getByTestId("saved-web-pages-settings");
+    const toggle = section.getByTestId("keep-web-page-look-switch");
+    await section.scrollIntoViewIfNeeded();
+    const wasChecked = await toggle.isChecked();
+
+    await failNextSettingsSave(true);
+    await toggle.click();
+    const problem = section.getByTestId("setting-save-problem");
+    await expect(problem).toHaveText(
+      `Couldn’t save “Keep pages as they look”: IncarnaMind isn’t allowed to change ${dbPath}.`,
+    );
+    expect(await toggle.isChecked()).toBe(wasChecked);
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
+    await motionSettled(window);
+    await test.info().attach("setting-save-problem-en", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+
+    // When an error has no path, only the setting is named (no path is guessed).
+    await failNextSettingsSave(false);
+    await toggle.click();
+    await expect(problem).toHaveText(
+      "Couldn’t save “Keep pages as they look”. IncarnaMind isn’t allowed to change that file or folder.",
+    );
+    expect(await toggle.isChecked()).toBe(wasChecked);
+
+    // Retrying once writable clears the in-place error and saves.
+    await toggle.click();
+    await expect(problem).toHaveCount(0);
+    expect(await toggle.isChecked()).toBe(!wasChecked);
+
+    // Same in-place error in Simplified Chinese.
+    await setLanguage(window, "zh-CN");
+    await failNextSettingsSave(true);
+    await toggle.click();
+    await expect(problem).toHaveText(
+      `未能保存“保留网页原貌”：IncarnaMind 没有权限修改 ${dbPath}。`,
+    );
+    expect(await toggle.isChecked()).toBe(!wasChecked);
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
+    await motionSettled(window);
+    await test.info().attach("setting-save-problem-zh-CN", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+  } finally {
+    await app.close();
   }
 });

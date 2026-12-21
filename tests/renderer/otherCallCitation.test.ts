@@ -95,7 +95,8 @@ beforeEach(async () => {
     minds: [],
     keptCitationTexts: [],
   } as never);
-  setLanguage = (language) => useAppStore.setState({ settings: { language, user: {} } as never });
+  setLanguage = (language) =>
+    useAppStore.setState({ settings: { language, user: {}, device: {} } as never });
   const { useMeetings } = await import("../../src/renderer/src/meetings");
   useMeetings.setState({
     meetings: [call("earlier", "stopped"), call("this", "recording")],
@@ -213,6 +214,75 @@ async function cardOf(question: ConversationQuestion, answer: ConversationAnswer
     open: text("citation-open"),
     primary: primary?.getAttribute("data-testid") ?? null,
   };
+}
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a found Citation describes its badge without a separate explanation (${language})`, async () => {
+    setLanguage(language);
+    const citation = { ...notChecked("this"), check: "found" as const };
+    await cardOf(questionOf("What happened?"), answerCiting(citation, null));
+    const badge = document.querySelector('[data-testid="citation-badge"]');
+    const meaning = translate(language, "citation.meaning");
+    expect(badge?.getAttribute("title")).toBe(meaning);
+    expect(badge?.getAttribute("aria-description")).toBe(meaning);
+    expect(document.querySelector('[data-testid="citation-card"]')?.textContent).not.toContain(
+      meaning,
+    );
+  });
+
+  test(`a Citation not found has no found description (${language})`, async () => {
+    setLanguage(language);
+    const citation = { ...notChecked("this"), check: "not-found" as const };
+    await cardOf(questionOf("What happened?"), answerCiting(citation, null));
+    const badge = document.querySelector('[data-testid="citation-badge"]');
+    expect(badge?.getAttribute("title")).toBeNull();
+    expect(badge?.getAttribute("aria-description")).toBeNull();
+  });
+
+  test(`a group of found Citations describes its badge (${language})`, async () => {
+    setLanguage(language);
+    const path = "../../src/renderer/src/editor/CitationGroupCard";
+    const { CitationGroupCard }: { CitationGroupCard: ComponentType<Record<string, unknown>> } =
+      await import(path);
+    const look = {
+      key: "first",
+      check: "found",
+      recheck: false,
+      badge: "Found",
+      quote: "Our data has to stay in Europe.",
+      pageFrom: null,
+      pageTo: null,
+      changed: null,
+      fix: null,
+      here: () => ({}),
+    };
+    await act(() =>
+      root?.render(
+        createElement(CitationGroupCard, {
+          card: { current: null },
+          documentId: "this",
+          contentHash: "version",
+          check: "found",
+          recheck: false,
+          badge: "Found",
+          source: "Transcript",
+          looks: [look, { ...look, key: "second" }],
+          openLabel: "Open",
+          onOpenAll: () => undefined,
+          onOpenOne: () => undefined,
+          note: null,
+          hint: null,
+        }),
+      ),
+    );
+    const badge = document.querySelector('[data-testid="citation-badge"]');
+    const meaning = translate(language, "citation.meaning");
+    expect(badge?.getAttribute("title")).toBe(meaning);
+    expect(badge?.getAttribute("aria-description")).toBe(meaning);
+    expect(
+      document.querySelector('[data-testid="citation-group-card"]')?.textContent,
+    ).not.toContain(meaning);
+  });
 }
 
 for (const language of ["en", "zh-CN"] as const) {

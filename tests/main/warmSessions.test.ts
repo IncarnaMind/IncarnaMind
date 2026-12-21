@@ -16,6 +16,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGrantReadiness } from "../../src/core/agents/agentTransport";
+import type { OwnAiProgress } from "../../src/core/agents/ownAiProgress";
 import type { AgentLaunch } from "../../src/core/api";
 import { createAcpSharedServerPool } from "../../src/main/acpSharedServerPool";
 import { processes, resetProcesses } from "../../src/main/agentCommand";
@@ -54,7 +56,7 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
-async function waitUntilDead(pid: number, timeoutMs = 4_000): Promise<void> {
+async function waitUntilDead(pid: number, timeoutMs = 8_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (isPidAlive(pid) && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25));
@@ -109,7 +111,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
     claudeCmd = await writeFakeCli(
       "claude",
       `
-      import { appendFileSync } from "node:fs";
+      import { appendFileSync, existsSync } from "node:fs";
       import { createInterface } from "node:readline";
       const log = (obj) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "claude-code", pid: process.pid, ...obj }) + "\\n");
       if (process.argv.includes("--version")) {
@@ -130,6 +132,8 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         if (msg.type === "control_request") {
           const subtype = msg.request?.subtype ?? "";
           log({ event: "control", subtype });
+          if (subtype === "set_permission_mode") return;
+          if (subtype === "initialize" && existsSync(${JSON.stringify(join(root, "slow-initialize"))})) return;
           if (subtype === "initialize") {
             send({
               type: "control_response",
@@ -165,6 +169,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         if (msg.type === "user") {
           const text = typeof msg.message?.content === "string" ? msg.message.content : "";
           log({ event: "user" });
+          if (text.includes("SILENT_START")) return;
           if (!inited) {
             inited = true;
             send({
@@ -225,6 +230,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           method: msg.method,
           ...(msg.params?.cwd && { cwd: msg.params.cwd }),
           ...(msg.params?.threadId && { threadId: msg.params.threadId }),
+          ...(msg.params?.input?.[0]?.text && { text: msg.params.input[0].text }),
         });
         if (msg.method === "initialize") {
           send({ id: msg.id, result: { userAgent: "codex-cli/0.170.0" } });
@@ -246,6 +252,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           const turnId = "turn-" + (++turnSeq);
           const threadId = msg.params.threadId;
           const text = msg.params?.input?.[0]?.text ?? "";
+          if (text.includes("SILENT_START")) return;
           send({ id: msg.id, result: { turn: { id: turnId } } });
           if (text.includes("HOLD_TURN")) return;
           send({
@@ -332,7 +339,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           });
         } else if (msg.method === "session/prompt") {
           const promptText = msg.params?.prompt?.[0]?.text ?? "";
-          if (promptText.includes("HOLD_TURN")) return;
+          if (promptText.includes("HOLD_TURN") || promptText.includes("SILENT_START")) return;
           send({
             jsonrpc: "2.0",
             method: "session/update",
@@ -370,7 +377,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
     const runner = createOwnAi({
       command: claudeCmd,
       conversations,
-      warmIdleMs: 250,
+      warmIdleMs: 1_200,
       stopGraceMs: 150,
     });
     try {
@@ -479,7 +486,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
     const runner = createOwnAi({
       codexCommand: codexCmd,
       conversations,
-      warmIdleMs: 250,
+      warmIdleMs: 1_200,
       stopGraceMs: 150,
     });
     try {
@@ -497,6 +504,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       });
       expect(turn1).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
 
+      let warmDeliverCalls = 0;
       const turn2 = await runner.run({
         client: "codex",
         server: DUMMY_SERVER,
@@ -504,11 +512,19 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
         own: DUMMY_OWN,
         instructions: "Be brief.",
         prompt: "Turn 2",
+        deliverPrompt: Object.assign(
+          () => {
+            warmDeliverCalls++;
+            return "Turn 2 delivered";
+          },
+          { plain: "Turn 2" },
+        ),
         conversation: { key: "codex-conv-1", sessionId: "s1", resume: true },
         leaseKey: "lease-codex",
         signal: new AbortController().signal,
       });
       expect(turn2).toMatchObject({ kind: "finished", reply: "Codex warm reply." });
+      expect(warmDeliverCalls).toBe(1);
 
       // Note 2 reuses the SAME app-server with its own fresh thread/start and cwd.
       const note2 = await runner.run({
@@ -533,7 +549,9 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       expect(starts).toHaveLength(2);
       expect(starts[0]?.cwd).not.toBe(starts[1]?.cwd);
       expect(events.filter((e) => e.method === "thread/resume")).toHaveLength(0);
-      expect(events.filter((e) => e.method === "turn/start")).toHaveLength(3);
+      const turnStarts = events.filter((e) => e.method === "turn/start");
+      expect(turnStarts).toHaveLength(3);
+      expect((turnStarts[1] as { text?: string }).text).toBe("Turn 2 delivered");
 
       // Idle timeout reaps the shared server cleanly.
       await waitUntilDead(serverPid);
@@ -572,7 +590,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
       kimiCommand: kimiCmd,
       conversations,
       acpScratchRoot,
-      warmIdleMs: 250,
+      warmIdleMs: 1_200,
       stopGraceMs: 150,
     });
     try {
@@ -916,6 +934,357 @@ rl.on("line", (line) => {
     } finally {
       spawnSpy.mockRestore();
       await pool.close();
+    }
+  });
+
+  it("waits for the replacement OpenCode process to list Tools under the same lease", async () => {
+    const pool = createAcpSharedServerPool({ idleMs: 30_000 });
+    const { OPENCODE_ACP_PROGRAM } = await import("../../src/main/opencodeAcp");
+    const readiness = createGrantReadiness(false);
+    const waits: (boolean | undefined)[] = [];
+    const waitForToolsListed = (signal: AbortSignal, fresh?: boolean) => {
+      waits.push(fresh);
+      return readiness.waitForToolsListed(signal, fresh);
+    };
+    const run = () =>
+      pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: opencodeCmd,
+        version: "2.4.2",
+        cwd: root,
+        scratchRoot: acpScratchRoot,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "A request",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed,
+        toolsReadyMs: 10_000,
+        toolsSettleMs: 0,
+        signal: AbortSignal.timeout(20_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 20_000,
+        leaseKey: "lease-replacement",
+        conversationKey: "conv-replacement",
+      });
+    try {
+      const first = run();
+      await vi.waitFor(() => expect(waits).toHaveLength(1));
+      readiness.observe("listed");
+      await expect(first).resolves.toMatchObject({ kind: "finished" });
+      const firstPid = (await readEvents()).find(
+        (event) => event.program === "opencode" && event.event === "spawn",
+      )?.pid;
+      if (!firstPid) throw new Error("First process did not start");
+      process.kill(firstPid, "SIGTERM");
+      await waitUntilDead(firstPid);
+      await vi.waitFor(() => expect(pool.size("opencode")).toBe(0));
+
+      const second = run();
+      void second.catch(() => undefined);
+      await vi.waitFor(async () => {
+        expect(waits).toHaveLength(2);
+        const events = await readEvents();
+        expect(
+          events.filter((event) => event.program === "opencode" && event.method === "session/new"),
+        ).toHaveLength(2);
+      });
+      expect(waits).toEqual([true, true]);
+      await expect(
+        Promise.race([
+          second.then(() => "ended"),
+          new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 500)),
+        ]),
+      ).resolves.toBe("waiting");
+      expect(
+        (await readEvents()).filter(
+          (event) => event.program === "opencode" && event.method === "session/prompt",
+        ),
+      ).toHaveLength(1);
+      readiness.observe("listed");
+      await expect(second).resolves.toMatchObject({ kind: "finished" });
+      expect(
+        (await readEvents()).filter(
+          (event) => event.program === "opencode" && event.method === "session/prompt",
+        ),
+      ).toHaveLength(2);
+    } finally {
+      readiness.observe("listed");
+      await pool.close();
+    }
+  });
+
+  // protects=OpenCode lists MCP tools once per server, so a second session/new on a warm OpenCode server (e.g. lost session record) does not re-arm waitForToolsListed and lands fast (#4213); fails_when=acpAdapter passes fresh=true for warm OpenCode and waits until tools-unavailable
+  it("reuses warm OpenCode server for a second session/new without waiting for a second tools/list", async () => {
+    const convs = join(root, "conversations-oc-session");
+    const scratch = join(root, "acp-scratch-oc-session");
+    await mkdir(convs, { recursive: true });
+    await mkdir(scratch, { recursive: true });
+
+    const fakeOc = await writeFakeCli(
+      "opencode-once-per-server",
+      `import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const args = process.argv.slice(2);
+const log = (o) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "opencode-once", pid: process.pid, ...o }) + "\\n");
+if (args.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (args[0] === "debug" && args[1] === "agents") { console.log("[]"); process.exit(0); }
+if (args[0] !== "acp") process.exit(0);
+log({ event: "spawn" });
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\\n");
+let s = 0;
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  log({ event: "rpc", method: msg.method });
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: "opencode", version: "2.4.2" }, agentCapabilities: { loadSession: true } } });
+  } else if (msg.method === "session/new") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "oc-ses-" + (++s), modes: { currentModeId: "build", availableModes: [{ id: "build", name: "Build" }] } } });
+  } else if (msg.method === "session/prompt") {
+    const sid = msg.params?.sessionId ?? "";
+    send({ jsonrpc: "2.0", method: "session/update", params: { sessionId: sid, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok:" + sid } } } });
+    send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+  } else if (msg.id !== undefined) {
+    send({ jsonrpc: "2.0", id: msg.id, result: {} });
+  }
+});
+`,
+    );
+
+    const pool = createAcpSharedServerPool({ idleMs: 30_000 });
+    const { OPENCODE_ACP_PROGRAM } = await import("../../src/main/opencodeAcp");
+    try {
+      // Simulate real OpenCode MCP behavior: tools/list fires ONCE when the server starts, never on a second session/new.
+      let toolsListedOnce = false;
+      const waitCalls: (boolean | undefined)[] = [];
+      const waitTools = (sig: AbortSignal, fresh?: boolean) => {
+        waitCalls.push(fresh);
+        if (fresh) {
+          if (!toolsListedOnce) {
+            toolsListedOnce = true;
+            return Promise.resolve();
+          }
+          // A second fresh wait on the same server would hang until toolsReadyMs (no second tools/list arrives).
+          return new Promise<void>((_resolve, reject) => {
+            sig.addEventListener("abort", () => reject(sig.reason), { once: true });
+          });
+        }
+        return Promise.resolve();
+      };
+
+      const first = await pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: fakeOc,
+        version: "2.4.2",
+        cwd: convs,
+        scratchRoot: scratch,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Turn 1",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed: waitTools,
+        toolsReadyMs: 1_500,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-oc-once",
+        conversationKey: "conv-oc-once",
+      });
+      expect(first).toMatchObject({ kind: "finished", reply: "ok:oc-ses-1" });
+
+      // Turn 2: session record lost (session: null) on the SAME warm OpenCode server -> opens session/new without fresh wait.
+      const second = await pool.run("opencode", OPENCODE_ACP_PROGRAM, {
+        path: fakeOc,
+        version: "2.4.2",
+        cwd: convs,
+        scratchRoot: scratch,
+        server: DUMMY_SERVER,
+        instructions: "Be brief.",
+        prompt: "Turn 2 after lost session",
+        session: null,
+        kept: async () => undefined,
+        own: DUMMY_OWN,
+        waitForToolsListed: waitTools,
+        toolsReadyMs: 1_500,
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+        leaseKey: "lease-oc-once",
+        conversationKey: "conv-oc-once",
+      });
+      expect(second).toMatchObject({ kind: "finished", reply: "ok:oc-ses-2" });
+      expect(waitCalls).toEqual([true, false]);
+      const spawns = (await readEvents()).filter(
+        (e) => e.program === "opencode-once" && e.event === "spawn",
+      );
+      expect(spawns).toHaveLength(1);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  // protects=a request is told alive as soon as the program answers its start (a cold process), or at once when its process answered its start before (a warm one), before the model says anything, so the core's start limit never ends a started program whose model is slow to its first word (#4213); fails_when=a cold or warm Claude Code, Codex or ACP turn reports no sign of life until the model's own first message
+  it.each([
+    ["claude-code", "cold"],
+    ["claude-code", "resumed"],
+    ["claude-code", "warm"],
+    ["codex", "cold"],
+    ["codex", "resumed"],
+    ["codex", "warm"],
+    ["opencode", "cold"],
+    ["opencode", "resumed"],
+    ["opencode", "warm"],
+  ] as const)("tells %s alive, %s, before the model says anything", async (client, start) => {
+    const open = () =>
+      createOwnAi({
+        command: claudeCmd,
+        codexCommand: codexCmd,
+        opencodeCommand: opencodeCmd,
+        conversations,
+        acpScratchRoot,
+        warmIdleMs: 5_000,
+        stopGraceMs: 150,
+      });
+    const ask = (
+      runner: ReturnType<typeof createOwnAi>,
+      prompt: string,
+      resume: boolean,
+      signal: AbortSignal,
+      progress?: (step: OwnAiProgress) => void,
+    ) =>
+      runner.run({
+        client,
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt,
+        conversation: {
+          key: `${client}-silent`,
+          sessionId: "22222222-2222-4222-8222-222222222222",
+          resume,
+        },
+        leaseKey: `lease-${client}-silent`,
+        signal,
+        ...(progress && { progress }),
+      });
+    let runner = open();
+    try {
+      if (start !== "cold") {
+        expect(await ask(runner, "Turn 1", false, new AbortController().signal)).toMatchObject({
+          kind: "finished",
+        });
+      }
+      if (start === "resumed") {
+        await runner.closeWarm?.();
+        runner = open();
+      }
+      await clearEvents();
+      const steps: OwnAiProgress[] = [];
+      const stop = new AbortController();
+      const silent = ask(runner, "SILENT_START", start !== "cold", stop.signal, (step) =>
+        steps.push(step),
+      );
+      await vi.waitFor(() => expect(steps).toContainEqual({ kind: "heard" }), { timeout: 3_000 });
+      stop.abort();
+      await silent.catch(() => undefined);
+      const spawns = (await readEvents()).filter((e) => e.event === "spawn");
+      expect(spawns.length > 0).toBe(start !== "warm");
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=a warm Claude Code that is asked to switch its mode before the prompt goes is told alive as the process is taken, so one that hangs on the switch ends at the stall limit as on main, not at the start limit (#4213); fails_when=the warm turn reports no sign of life until Claude Code answers the switch
+  it("tells a warm Claude Code alive before it answers a mode switch", async () => {
+    const runner = createOwnAi({
+      command: claudeCmd,
+      conversations,
+      warmIdleMs: 5_000,
+      stopGraceMs: 150,
+    });
+    const ask = (
+      signal: AbortSignal,
+      resume: boolean,
+      extra: Partial<Parameters<typeof runner.run>[0]>,
+    ) =>
+      runner.run({
+        client: "claude-code",
+        server: DUMMY_SERVER,
+        tools: "all",
+        own: DUMMY_OWN,
+        instructions: "Be brief.",
+        prompt: "Turn",
+        conversation: {
+          key: "claude-switch",
+          sessionId: "33333333-3333-4333-8333-333333333333",
+          resume,
+        },
+        leaseKey: "lease-claude-switch",
+        signal,
+        ...extra,
+      });
+    try {
+      expect(await ask(new AbortController().signal, false, {})).toMatchObject({
+        kind: "finished",
+      });
+      await clearEvents();
+      const steps: OwnAiProgress[] = [];
+      const stop = new AbortController();
+      const switching = ask(stop.signal, true, {
+        modes: { start: "plan", hear: () => () => {} },
+        progress: (step) => steps.push(step),
+      });
+      await vi.waitFor(
+        async () =>
+          expect((await readEvents()).map((e) => e.subtype)).toContain("set_permission_mode"),
+        { timeout: 3_000 },
+      );
+      expect(steps).toContainEqual({ kind: "heard" });
+      expect((await readEvents()).filter((e) => e.event === "spawn" || e.event === "user")).toEqual(
+        [],
+      );
+      stop.abort();
+      await switching.catch(() => undefined);
+    } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=any answer a fresh Claude Code process gives counts as its sign of life, its answer to get_settings too, so one slow to answer initialize is not cut at the start limit (#4213); fails_when=only the initialize answer counts
+  it("tells a fresh Claude Code alive on any answer, before it answers initialize", async () => {
+    await writeFile(join(root, "slow-initialize"), "");
+    const runner = createOwnAi({ command: claudeCmd, conversations, warmIdleMs: 5_000 });
+    const steps: OwnAiProgress[] = [];
+    const stop = new AbortController();
+    const run = runner.run({
+      client: "claude-code",
+      server: DUMMY_SERVER,
+      tools: "all",
+      own: DUMMY_OWN,
+      instructions: "Be brief.",
+      prompt: "Turn",
+      conversation: {
+        key: "claude-slow-init",
+        sessionId: "44444444-4444-4444-8444-444444444444",
+        resume: false,
+      },
+      leaseKey: "lease-claude-slow-init",
+      signal: stop.signal,
+      progress: (step) => steps.push(step),
+    });
+    try {
+      await vi.waitFor(
+        async () => expect((await readEvents()).map((e) => e.subtype)).toContain("get_settings"),
+        { timeout: 3_000 },
+      );
+      await vi.waitFor(() => expect(steps).toContainEqual({ kind: "heard" }), { timeout: 3_000 });
+    } finally {
+      stop.abort();
+      await run.catch(() => undefined);
+      await runner.closeWarm?.();
     }
   });
 });

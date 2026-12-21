@@ -8,11 +8,11 @@ import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
   checkNote,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   enterContent,
@@ -27,13 +27,15 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiCheckConfig } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
 
 /*
  * Outside-app AI changes to the User's own Note (#3839):
- * - Single-threaded mounted-editor accept, lossless typing guard (`changedByUser`) including
- *   concurrent typing during an in-flight write, and Chinese IME composition
+ * - Single-threaded mounted-editor accept, lossless typing guard including concurrent typing
+ *   during an in-flight write (a write built before typing in another paragraph lands beside it,
+ *   #4392), and Chinese IME composition
  *   (`Input.imeSetComposition` -> `view.composing === true`) refusal on both the same paragraph and
  *   another paragraph with 0 words or IME text lost.
  * - >50% User-text rewrites hold with `Apply · Discard` (no `Accept all · Reject all`), including
@@ -151,13 +153,14 @@ for (const language of ["en", "zh-CN"] as const) {
           rejectLabel: "拒绝",
         };
 
-  // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing (#3839); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost
+  // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing, a write built before typing in another paragraph landing beside it with the line on the User's other changes (#3839, #4392); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost
   test(`outside-app edit applies at once on front, hidden, and closed User Note with Checkpoint, 1-step Undo, notices, and lossless typing guard (${language})`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir, { home });
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
       await setWindowSize(app, window, 1440, 900);
 
@@ -241,7 +244,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(paragraphsOf(window)).toHaveText([copy.p1, copy.p2]);
         await expect(inlineLine).toHaveCount(0);
 
-        // 2. Typing guard: real typing during an in-flight outside-app write loses 0 characters, and re-read & reapply works.
+        // 2. Typing guard: a write built before the User typed in another paragraph lands beside
+        // the typing (#4392), the AI is told the User changed other parts, and one Undo takes back
+        // only the write.
         const rBeforeType = structured<{ version: string }>(
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
         );
@@ -249,7 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await window.keyboard.press("End");
         await window.keyboard.insertText(copy.typed);
         await expect(paragraphsOf(window).nth(1)).toHaveText(`${copy.p2}${copy.typed}`);
-        const refused = refusal(
+        const beside = structured<{ status: string; elsewhere?: string }>(
           await agent.callTool({
             name: "propose_changes",
             arguments: {
@@ -259,8 +264,14 @@ for (const language of ["en", "zh-CN"] as const) {
             },
           }),
         );
-        expect(refused).toBe(translate(language, "agents.problem.changedByUser"));
-        await expect(paragraphsOf(window).nth(1)).toHaveText(`${copy.p2}${copy.typed}`);
+        expect(beside).toMatchObject({
+          status: "applied",
+          elsewhere: translate(language, "agents.propose.elsewhere.user"),
+        });
+        await expect(paragraphsOf(window)).toHaveText([copy.p1Front, `${copy.p2}${copy.typed}`]);
+        await pointAndClick(window, inlineLine.getByTestId("applied-undo"));
+        await expect(paragraphsOf(window)).toHaveText([copy.p1, `${copy.p2}${copy.typed}`]);
+        await expect(inlineLine).toHaveCount(0);
 
         // Concurrent typing while propose_changes is in flight on the same paragraph loses 0 typed characters.
         const concurrentSuffix = language === "en" ? " Live keys." : " live";
@@ -355,7 +366,7 @@ for (const language of ["en", "zh-CN"] as const) {
         // 4. Closed Note: close tab -> sidebar notice with Open, reopening draws inline line + keyboard Cmd+Z Undo.
         const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
         await tab.hover();
-        await pointAndClick(window, tab.getByTestId("tab-close"));
+        await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
         await expect(tab).toHaveCount(0);
         const rClosed = structured<{ version: string }>(
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -404,15 +415,39 @@ for (const language of ["en", "zh-CN"] as const) {
             "Spring and neap tides",
             "Spring tides happen at new moon and at full moon.",
             "Harbour ferries sail across the strait every morning.",
+            "The lighthouse lamp turns on at dusk along the north breakwater.",
           ],
         },
       ]),
     );
-    const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
+    const scenarioDir = await createDataFolder();
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [
+        {
+          match: "Spring tides happen",
+          verdict: "supported",
+          sourceQuote: "Spring tides happen at new moon and at full moon.",
+        },
+        {
+          match: "Harbour ferries sail",
+          verdict: "supported",
+          sourceQuote: "Harbour ferries sail across the strait every morning.",
+        },
+        {
+          match: "The lighthouse lamp",
+          verdict: "supported",
+          sourceQuote: "The lighthouse lamp turns on at dusk along the north breakwater.",
+        },
+      ],
+    });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      home,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await setWindowSize(app, window, 1440, 900);
       await addDocuments(window, [pdfPath]);
 
@@ -440,9 +475,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await enterContent(window);
       const s1 = "Spring tides happen at new and full moon.";
       const s2 = "Harbour ferries sail across the strait every morning.";
+      const s3 = "The lighthouse lamp turns on at dusk along the north breakwater.";
       await window.keyboard.insertText(s1);
       await window.keyboard.press("Enter");
       await window.keyboard.insertText(s2);
+      await window.keyboard.press("Enter");
+      await window.keyboard.insertText(s3);
       const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
       await window.evaluate(
         async ({ id, folder }) => {
@@ -499,7 +537,7 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         const tab = window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
         await tab.hover();
-        await pointAndClick(window, tab.getByTestId("tab-close"));
+        await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
         await expect(tab).toHaveCount(0);
 
         const r2 = structured<{ version: string }>(
@@ -514,6 +552,7 @@ for (const language of ["en", "zh-CN"] as const) {
               changes: [
                 { paragraph: "¶1", text: "Coastal water rises sharply during lunar alignments." },
                 { paragraph: "¶2", text: "Vessels depart the pier at dawn each weekday." },
+                { paragraph: "¶3", text: "The beacon illuminates the channel after sunset." },
               ],
             },
           }),
@@ -533,11 +572,8 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         expect(checkpointsWhileHeld).toBe(checkpointsBefore);
 
-        // Reopen closed Note from sidebar -> held changes use ChangeBar + foot bar, no held line or top bar!
-        await pointAndClick(
-          window,
-          window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-        );
+        // Reopen closed Note from All -> held changes use Change Card + foot bar, no held line or top bar!
+        await openFromAllByKey(window, `mind:${mindId}`);
         await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
         await expect(frontMind(window).getByTestId("applied-line")).toHaveCount(0);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
@@ -547,15 +583,7 @@ for (const language of ["en", "zh-CN"] as const) {
         const changeBar = window.getByTestId("change-bar");
         await expect(changeBar).toBeVisible();
         await expect(changeBar).toHaveAttribute("data-place", /.+/);
-        if ((await changeBar.getAttribute("data-place")) === "beside") {
-          await expect(changeBar.getByTestId("change-bar-held")).toHaveText(copy.heldNote);
-        } else {
-          await expect(changeBar.getByTestId("change-bar-held")).toHaveCount(0);
-          await expect(changeBar.getByTestId("change-accept")).toHaveAttribute(
-            "title",
-            new RegExp(copy.heldNote),
-          );
-        }
+        await expect(changeBar.getByTestId("change-bar-held")).toHaveText(copy.heldNote);
         await expect(changeBar.getByTestId("change-accept")).toContainText(copy.acceptLabel);
         await expect(changeBar.getByTestId("change-reject")).toContainText(copy.rejectLabel);
 
@@ -564,6 +592,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(paragraphsOf(window)).toHaveText([
           "Coastal water rises sharply during lunar alignments.",
           "Vessels depart the pier at dawn each weekday.",
+          "The beacon illuminates the channel after sunset.",
         ]);
         await expect(window.getByTestId("proposals-bar")).toHaveCount(0);
         await expect(badge).toHaveAttribute("data-state", "check");
@@ -582,6 +611,7 @@ for (const language of ["en", "zh-CN"] as const) {
       }
     } finally {
       await app.close();
+      await removeDataFolder(scenarioDir);
     }
   });
 }
@@ -597,6 +627,7 @@ for (const [label, composeParagraph] of [
     try {
       await acceptPlainTextKeys(window);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, "zh-CN");
       await setWindowSize(app, window, 1440, 900);
 

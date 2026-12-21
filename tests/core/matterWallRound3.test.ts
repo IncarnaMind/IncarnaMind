@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { Document } from "../../src/core";
-import { folderScope } from "../../src/shared/searchScope";
-import { askAssistant } from "../helpers/assistant";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { connectToMind } from "../helpers/mindClient";
@@ -92,76 +90,7 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-const sentSince = (calls: ModelCall[], from: number) =>
-  calls
-    .slice(from)
-    .map(
-      (call) =>
-        `${call.system}\n${call.prompt}\n${call.results.map((each) => each.text).join("\n")}`,
-    )
-    .join("\n");
-
 describe("probe #2167 round 3", { timeout: 60_000 }, () => {
-  test("R1 control for O10: without the move the outside turn IS carried", async () => {
-    const s = await setUp();
-    const clientX = await connectToMind(s.core, s.noteX.id);
-    writeMind(clientX, [
-      {
-        type: "paragraph",
-        content: [{ type: "text", text: "General note: sixty-day notice zeta, client X only." }],
-      },
-    ]);
-    await clientX.settled();
-    s.setScript((call) =>
-      call.results.length === 0
-        ? { calls: [{ tool: "read_mind", input: { mind: "General note" } }] }
-        : { text: "General note says sixty-day notice zeta." },
-    );
-    const first = await askAssistant(s.core, {
-      text: "What is the notice?",
-      mindId: s.noteN.id,
-      scope: { folderIds: [], tagIds: [], documentIds: [s.docX.id] },
-    });
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "And here?",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("sixty-day notice zeta");
-    console.log("R1 carried without move:", carried);
-    expect(carried).toBe(true);
-  });
-
-  test("R2 control for O8/O11: one walled Folder with no Note open is still searched", async () => {
-    const s = await setUp();
-    await askAssistant(s.core, {
-      text: "What is the termination notice?",
-      mindId: null,
-      scope: folderScope(s.folderA.id),
-    });
-    console.log("R2 searched:", s.searches.at(-1));
-    expect(s.searches.at(-1)).toEqual([s.docA.name]);
-  });
-
-  test("R3 wall turned on AFTER a turn in A: an uncited A answer must not follow the User to N", async () => {
-    const s = await setUp({ wall: false });
-    s.setScript(() => ({ text: "Client A will settle for 2.5 million, privileged." }));
-    const first = await askAssistant(s.core, { text: "What is the offer?", mindId: s.noteA.id });
-    await s.walls();
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "Summarise",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("2.5 million");
-    console.log("R3 A answer carried to N after the wall went on:", carried);
-    expect(carried).toBe(false);
-  });
-
   test("R4 old outside Citation whose last result was not-found: check from N keeps it, not Supported", async () => {
     const s = await setUp({ wall: false });
     const selected = await s.core.citeSelection({
@@ -215,26 +144,5 @@ describe("probe #2167 round 3", { timeout: 60_000 }, () => {
       citation,
     );
     expect(state).not.toBe("supported");
-  });
-
-  test("R3b wall turned on AFTER a turn in A asked with an explicit scope: uncited A answer must not reach N", async () => {
-    const s = await setUp({ wall: false });
-    s.setScript(() => ({ text: "Client A will settle for 2.5 million, privileged." }));
-    const first = await askAssistant(s.core, {
-      text: "What is the offer?",
-      mindId: s.noteA.id,
-      scope: { folderIds: [], tagIds: [], documentIds: [s.docA.id] },
-    });
-    await s.walls();
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "Summarise",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("2.5 million");
-    console.log("R3b carried:", carried);
-    expect(carried).toBe(false);
   });
 });

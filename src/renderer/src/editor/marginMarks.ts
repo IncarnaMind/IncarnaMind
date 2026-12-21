@@ -1,3 +1,6 @@
+import type { Editor } from "@tiptap/core";
+import { resolveDocPos } from "./docPos";
+
 /**
  * Where the check marks in the margin stand (DESIGN.md, Check marks, at 760px
  * and wider): each level with the line its sentence starts on, the first 8px
@@ -13,6 +16,19 @@ export const MARK_HEIGHT = 18;
 export const MARK_GAP = 4;
 /** A mark that would end nearer than this to the pane's edge goes under the line's first. */
 export const EDGE_GAP = 8;
+/** Furthest a margin check mark may reach when Change Cards stand in the same margin (#3655). */
+export const MARGIN_CARDS_EDGE = 56;
+/** Right edge for margin check marks: stays clear of Change Cards when they sit beside the Note. */
+export function marginCheckEdge(
+  column: HTMLElement,
+  paneRight: number | undefined,
+  rect: DOMRect,
+): number {
+  const natural = (paneRight ?? rect.right) - rect.left - EDGE_GAP;
+  return column.parentElement?.hasAttribute("data-margin-cards")
+    ? Math.min(natural, MARGIN_CARDS_EDGE)
+    : natural;
+}
 /** A plain ✓'s width before it has rendered: 3px padding, its 11px icon and 5px padding. */
 export const PLAIN_MARK_WIDTH = 19;
 
@@ -110,7 +126,149 @@ export function placeMarginMarks(marks: readonly MarkLine[], room: MarginRoom): 
   return spots;
 }
 
-/** The order a check's marks appear in: top to bottom, then left to right within a line. */
-export function revealOrder<T extends { top: number; left: number }>(marks: readonly T[]): T[] {
-  return [...marks].sort((a, b) => a.top - b.top || a.left - b.left);
+/** Finds a rendered margin mark button by its `data-mark-key` without CSS escaping. */
+export function markButtonFor(layer: HTMLElement | null, key: string): HTMLButtonElement | null {
+  if (!layer) return null;
+  for (const child of layer.children) {
+    if (child instanceof HTMLButtonElement && child.dataset.markKey === key) return child;
+  }
+  return null;
+}
+
+/**
+ * Places file-check margin marks left of their block, staggering horizontally by `room` whenever
+ * another placed mark overlaps vertically (`|a.top - b.top| < MARK_HEIGHT`) and horizontally.
+ */
+export function layoutFileMarks<T>(
+  entries: readonly { item: T; top: number; blockLeft: number }[],
+  room: number,
+): { item: T; top: number; left: number }[] {
+  const placed: { item: T; top: number; left: number }[] = [];
+  for (const entry of entries) {
+    let left = Math.round(entry.blockLeft - room);
+    while (
+      placed.some(
+        (other) =>
+          Math.abs(other.top - entry.top) < MARK_HEIGHT && Math.abs(other.left - left) < room,
+      )
+    ) {
+      left -= room;
+    }
+    placed.push({ item: entry.item, top: entry.top, left });
+  }
+  return placed;
+}
+
+export interface TableCellTarget {
+  kind: "tableCell";
+  cellAt: number;
+  cellDom: HTMLElement;
+  rowAt: number;
+  rowDom: HTMLElement;
+  tableAt: number;
+  tableDom: HTMLElement;
+}
+
+export interface BlockTarget {
+  kind: "block";
+  at: number;
+  dom: HTMLElement;
+}
+
+export type TouchedTarget = TableCellTarget | BlockTarget;
+
+/** The text block or table cell (with its row and table) a position belongs to, or null if out of range (#1741). */
+export function marginTargetAt(
+  editor: Pick<Editor, "state" | "view">,
+  pos: number,
+): TouchedTarget | null {
+  const { doc } = editor.state;
+  const $pos = resolveDocPos(doc, pos);
+  if (!$pos) return null;
+  const text =
+    $pos.depth > 0 && $pos.parent.isTextblock
+      ? $pos.before()
+      : $pos.nodeAfter?.isTextblock
+        ? pos
+        : null;
+  if (text === null) return null;
+  const $text = resolveDocPos(doc, text);
+  if (!$text) return null;
+  let tableAt: number | null = null;
+  let rowAt: number | null = null;
+  let cellAt: number | null = null;
+  for (let depth = 1; depth <= $text.depth; depth++) {
+    const role = $text.node(depth).type.spec.tableRole;
+    if (role === "table" && tableAt === null) tableAt = $text.before(depth);
+    else if (role === "row") rowAt = $text.before(depth);
+    else if (role === "cell" || role === "header_cell") cellAt = $text.before(depth);
+  }
+  if (tableAt !== null) {
+    const tableDom = editor.view.nodeDOM(tableAt);
+    if (!(tableDom instanceof HTMLElement)) return null;
+    if (rowAt !== null && cellAt !== null) {
+      const rowDom = editor.view.nodeDOM(rowAt);
+      const cellDom = editor.view.nodeDOM(cellAt);
+      if (rowDom instanceof HTMLElement && cellDom instanceof HTMLElement) {
+        return { kind: "tableCell", cellAt, cellDom, rowAt, rowDom, tableAt, tableDom };
+      }
+    }
+    return { kind: "block", at: tableAt, dom: tableDom };
+  }
+  const dom = editor.view.nodeDOM(text);
+  return dom instanceof HTMLElement ? { kind: "block", at: text, dom } : null;
+}
+
+/** A sentence's box on the page; null when its text isn't drawn. */
+export interface SentenceBox {
+  top: number;
+  bottom: number;
+  at: number;
+}
+
+function drawnBox(top: number, bottom: number, at: number): SentenceBox | null {
+  return bottom > top ? { top, bottom, at } : null;
+}
+
+/** The first line's box at a position, from the editor's DOM; null when the sentence isn't drawn. */
+export function startOfSentence(editor: Editor, from: number, to: number): SentenceBox | null {
+  const coords = editor.view.coordsAtPos(from, 1);
+  const drawn = drawnBox(coords.top, coords.bottom, coords.left);
+  if (drawn) return drawn;
+  // The words a waiting change replaces are drawn as none: the sentence's first drawn box is the
+  // line its new words stand on, where the mark stands as it does in a folded margin (#2313).
+  const start = editor.view.domAtPos(from);
+  const end = editor.view.domAtPos(to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const [first] = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 1);
+  return first ? { top: first.top, bottom: first.bottom, at: first.left } : null;
+}
+
+/** The last character's own box, after which a folded Mind's mark stands (its reserved room follows it). */
+export function endOfSentence(editor: Editor, to: number): SentenceBox | null {
+  // A Citation or another inline node is a composite: its inner box can end inside its own pill,
+  // so the mark measures the node's outer box, less the room the sentence keeps after it.
+  const atom = editor.state.doc.nodeAt(to - 1);
+  if (atom && !atom.isText) {
+    const dom = editor.view.nodeDOM(to - 1);
+    if (dom instanceof Element) {
+      const style = getComputedStyle(dom);
+      const rect = dom.getBoundingClientRect();
+      const right = rect.right - (Number.parseFloat(style.paddingRight) || 0);
+      return drawnBox(rect.top, rect.bottom, right);
+    }
+  }
+  const start = editor.view.domAtPos(to - 1);
+  const end = editor.view.domAtPos(to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const [rect] = [...range.getClientRects()].slice(-1);
+  if (!rect) {
+    const coords = editor.view.coordsAtPos(to, -1);
+    return drawnBox(coords.top, coords.bottom, coords.left);
+  }
+  return drawnBox(rect.top, rect.bottom, rect.right);
 }

@@ -5,31 +5,25 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import type { OwnAiRunner } from "../../src/core/adapters";
 import { MAX_CITES, sentencesOf } from "../../src/core/agents/access";
 import { findInlineQuoteTags, rewriteInlineQuoteTags } from "../../src/core/agents/inlineCitations";
 import {
+  citeSpansOf,
   createPassageCiteRegistry,
   formatCitedTimedText,
   formatCitedWindow,
   sentenceSpansOf,
 } from "../../src/core/agents/passageCites";
-import {
-  ALL_SHARED_ID,
-  CITATION_NODE,
-  type CitationLocation,
-  type NoteTurnEvent,
-} from "../../src/core/api";
+import { ALL_SHARED_ID, CITATION_NODE, type CitationLocation } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
 import {
-  agentsAdapter,
   buildAgentShim,
   connectLegacyAgent,
   startAgentsCore,
   startMeetingAgentsCore,
 } from "../helpers/agents";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -42,6 +36,7 @@ import { handOver, started as startedHanded } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 import { until } from "../helpers/transcription";
 
@@ -472,12 +467,16 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(malformedReports.map((each) => each.cite)).toEqual(
       expect.arrayContaining([
         `[cite:${tidesPassageId}: broken [bracket`,
-        `[:${p}.0${c1}]`,
-        `[:${p}.${n1}]`,
         "[cite:abcde]",
         `[cite:${tidesPassageId}: unclosed quote`,
       ]),
     );
+    // A slip of a handle this connection was given names that handle instead (#4131).
+    for (const slip of [`[:${p}.0${c1}]`, `[:${p}.${n1}]`]) {
+      const report = created.citations.find((each) => each.cite === slip);
+      expect(report?.check, slip).toBe("unknown");
+      expect(report?.text, slip).toContain(`[:${p}.${n1}${c1}]`);
+    }
     expect(created.uncited).toEqual([
       "Keep the literal bracket \\] in this example.",
       "Zero index and bare handles strip cleanly.",
@@ -984,6 +983,173 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     await agent.close();
   });
 
+  // protects=references to wrapped sentences do not shift after an update; fails_when=an older handle starts citing new words
+  it("refuses old handles when a printed line becomes part of a longer sentence", () => {
+    const registry = createPassageCiteRegistry();
+    const text = "The harbour plans to increase capacity by\n25 berths. Work starts in June.";
+    const old = registry.indexPassage("agent", "passage", "hash", text);
+    const live = () => ({ contentHash: "hash", text, documentKind: "pdf" as const });
+    const fresh = registry.indexPassage("agent", "passage", "hash", text, undefined, "pdf");
+    expect(fresh.number).not.toBe(old.number);
+    expect(registry.resolve("agent", old.handle, 2, live).status).toBe("changed");
+    expect(registry.resolve("agent", fresh.handle, 2, live)).toMatchObject({
+      status: "ok",
+      quote: "Work starts in June.",
+    });
+  });
+
+  // protects=lines with structure and overlong runs keep their individual handles; fails_when=rows, code or separate Chinese lines are joined or long lines vanish
+  it("preserves line boundaries in structured text and across the handle size limit", () => {
+    const records = [
+      "East pier\t125\t320",
+      "West pier\t250\t145",
+      "第一项数据",
+      "第二项数据",
+      "North gate open",
+      "South gate shut",
+      "first = 123",
+      "other = 345",
+    ];
+    const long = ["Long text ".repeat(60).trim(), `${"More text ".repeat(60).trim()}.`];
+    for (const lines of [records, long]) {
+      const text = lines.join("\n");
+      expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual(lines);
+    }
+    const turns = ["A discussion about a change in the rate by", "25 basis points."];
+    expect(citeSpansOf(turns.join("\n"), "transcript").map((span) => span.text)).toEqual(turns);
+  });
+
+  // protects=an initial at either end of a printed line stays with its name; fails_when=a name splits or a reference to an appendix absorbs the next sentence
+  it("keeps a wrapped middle initial with its name but ends a sentence at an appendix", () => {
+    for (const credit of [
+      "The report was written by Helen A.\nParker.",
+      "The report was written by Helen\nA. Parker.",
+    ]) {
+      expect(citeSpansOf(credit, "pdf").map((span) => span.text)).toEqual([credit]);
+    }
+    const lines = ["Details are in Appendix B.", "Finally, see the notes."];
+    expect(citeSpansOf(lines.join("\n"), "pdf").map((span) => span.text)).toEqual(lines);
+  });
+
+  // protects=the length limit applies per sentence, even when a paragraph exceeds it; fails_when=every printed line gets its own handle in a long paragraph
+  it("keeps wrapped sentences whole in a long paragraph", () => {
+    const line = "The licence applies to the materials described in this agreement";
+    const first = Array.from({ length: 9 }, () => line).join("\n");
+    const second = Array.from({ length: 8 }, () => line).join("\n");
+    const text = `${first}. If\n${second}.`;
+    expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual([
+      `${first}.`,
+      `If\n${second}.`,
+    ]);
+  });
+
+  // protects=neither a heading nor a neighbouring row becomes part of a table row's Citation; fails_when=a printed row carries figures for a second label
+  it("keeps both ends of a printed row separate in PDFs and plain text", () => {
+    for (const kind of ["pdf", "text"] as const) {
+      for (const rows of [
+        ["North pier 120", "South pier 130", "Updated Monday."],
+        ["North pier 120 115", "South pier 130 125", "Updated Monday."],
+        ["Occupancy by harbour", "North pier 120 115 110", "South pier 130 125 120"],
+      ]) {
+        expect(citeSpansOf(rows.join("\n"), kind).map((span) => span.text)).toEqual(rows);
+      }
+    }
+  });
+
+  // protects=a printed line wrap cannot leave a Citation ending just before its figure; fails_when=the next line gets its own handle or the saved quote drops its figure
+  it("cites a sentence across a printed PDF line wrap without joining rows", async () => {
+    const { core, coast, agent } = await setup({ language: "zh-CN" });
+    const folder = await createSourceFolder();
+    const lines = [
+      "The chair proposed reducing the rate by",
+      "25 basis points. The motion passed.",
+      "North pier   120   115   110",
+      "South pier   130   125   120",
+      "Voting against: Helen A. Parker.",
+    ];
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(folder, "Minutes.pdf", buildPdf([{ lines }])),
+    ]);
+    if (!doc) throw new Error("Minutes weren't added.");
+    await core.assignDocumentGroup(doc.id, coast.id);
+    const read = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: doc.id, cited: true },
+      }),
+    );
+    const text = read.passages.map((each) => each.text).join("\n");
+    expect(text).toMatch(/by\s+25 basis points\. \[:/);
+    expect(text).toMatch(/\[:[\w.]+\] North pier/);
+    expect(text).toMatch(/\[:[\w.]+\] South pier/);
+    expect(text).toContain("Voting against: Helen A. Parker.");
+    const handle = text.match(/(\[:[\w.]+\]) The chair/)?.[1];
+    expect(handle).toBeTruthy();
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "会议纪要", markdown: `主席提议下调 25 个基点${handle}。` },
+      }),
+    );
+    expect(created.found).toBe(1);
+    const { citations } = await inspectMind(core, created.mindId);
+    expect(citations).toHaveLength(1);
+    expect(String(citations[0]?.quote).replace(/\s+/g, " ")).toBe(
+      "The chair proposed reducing the rate by 25 basis points.",
+    );
+    await agent.close();
+  });
+
+  // protects=a line break inside a plain text sentence keeps both lines in its Citation; fails_when=search and reading disagree on the handle or a line number is lost
+  it("keeps a wrapped plain text sentence and its line range through search and writing", async () => {
+    const { core, coast, agent } = await setup();
+    const folder = await createSourceFolder();
+    const lines = [
+      "Recipients must include a readable copy of the notices",
+      "within the distributed materials.",
+      "",
+      "1. Credit the author.",
+      "2. Retain the license.",
+    ];
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(folder, "Terms.txt", lines.join("\n")),
+    ]);
+    if (!doc) throw new Error("Terms weren't added.");
+    await core.assignDocumentGroup(doc.id, coast.id);
+    const search = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { query: "distributed materials", cited: true },
+      }),
+    );
+    const text = search.passages.map((each) => each.text).join("\n");
+    expect(text).toMatch(/notices\s+within the distributed materials\./);
+    const handle = text.match(/(\[:[\w.]+\]) Recipients/)?.[1];
+    expect(handle).toBeTruthy();
+    const phrase = structured<{
+      documents: { sentences?: { cite: string; quote: string }[] }[];
+    }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { phrases: ["notices within"], folderIds: [coast.id] },
+      }),
+    );
+    expect(phrase.documents[0]?.sentences?.[0]?.cite).toBe(handle);
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Terms", markdown: `Include the notices in the materials${handle}.` },
+      }),
+    );
+    const { citations } = await inspectMind(core, created.mindId);
+    expect(citations).toHaveLength(1);
+    expect(citations[0]).toMatchObject({
+      check: "found",
+      location: { kind: "lines", from: 1, to: 2 },
+    });
+    await agent.close();
+  });
+
   // protects=a handle issued before a Document changes on disk never attaches the outdated quote; fails_when=a stale handle attaches after the Document text changes
   it("rejects a sentence handle when the Document changes between search and write", async () => {
     const kept = await createTempDataFolder();
@@ -1047,7 +1213,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
   });
 
   // protects=sentence handles resolve cleanly in propose_deck_changes, save_as_word, and conversation reply chips instead of landing raw or disappearing; fails_when=deck text keeps raw [cite:…], Word drops citations, or reply turns omit the citation chip
-  it("resolves sentence handles across propose_deck_changes, save_as_word, and chat-reply citations", async () => {
+  it("resolves sentence handles across propose_deck_changes, save_as_word, and chat-reply citations (conversation files switch off)", async () => {
     const { core, coast, writer, files, added } = await startedHanded();
     const survey = added[0];
     if (!survey) throw new Error("Survey wasn't added.");
@@ -1149,82 +1315,6 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(wordXml).toContain("42 boats");
     expect(wordXml).not.toContain("[cite:");
     await agent.close();
-
-    let replyHandle = "";
-    const ownRunner: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => false,
-      purge: async () => true,
-      async run(request) {
-        request.started?.();
-        const conn = await connectLegacyAgent(request.server);
-        const found = structured<{ passages: { text: string }[] }>(
-          await conn.callTool({
-            name: "search",
-            arguments: { query: "Spring tides happen twice", cited: true },
-          }),
-        );
-        replyHandle =
-          found.passages
-            .map((each) => each.text)
-            .join("\n")
-            .match(/(\[:\d+\.\d+[a-z]{2}\]) Spring tides happen/)?.[1] ?? "";
-        await conn.close();
-        return { kind: "finished", reply: `Spring tides occur twice a month ${replyHandle}.` };
-      },
-    };
-    const kept = await createTempDataFolder();
-    const { core: convCore, dataDir: convDataDir } = await startAgentsCore(replyingModel(), {
-      ownAi: ownRunner,
-      canvasFiles: createCanvasFiles(join(kept, "Canvases")),
-    });
-    const folder = await convCore.createLibraryGroup({ name: "Coast", description: "" });
-    const src = await createSourceFolder();
-    const [doc] = await addAndProcess(convCore, [await writeSourceFile(src, "Tides.md", TIDES)]);
-    if (!doc) throw new Error("Tides wasn't added.");
-    await convCore.assignDocumentGroup(doc.id, folder.id);
-    const mind = await convCore.createMind({ title: "Tides Q&A", folderId: folder.id });
-    await convCore.setAgentsEnabled(true);
-    await convCore.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folder.id],
-      propose: true,
-    });
-    const events: NoteTurnEvent[] = [];
-    convCore.on("agents.noteTurn", (event) => events.push(event));
-    await convCore.askInNote({ mindId: mind.id, words: "When do spring tides happen?" });
-    await expect
-      .poll(() => events.some((event) => event.state !== "working"), { timeout: 5_000 })
-      .toBe(true);
-    const turns = await convCore.noteTurnsForMind(mind.id);
-    expect(replyHandle).toBeTruthy();
-    expect(turns[0]?.reply).toMatch(/^Spring tides occur twice a month \[cite:[a-z0-9]{8}\]\.$/);
-    expect(turns[0]?.citations).toEqual([
-      expect.objectContaining({
-        token: expect.stringMatching(/^[a-z0-9]{8}$/),
-        quote: SPRING,
-      }),
-    ]);
-
-    convCore.close();
-    const restartedCore = startCore(convDataDir, {
-      agents: await agentsAdapter(convDataDir),
-      ownAi: ownRunner,
-      canvasFiles: createCanvasFiles(join(kept, "Canvases")),
-    });
-    try {
-      const persistedTurns = await restartedCore.noteTurnsForMind(mind.id);
-      expect(persistedTurns[0]?.citations).toEqual([
-        expect.objectContaining({
-          token: expect.stringMatching(/^[a-z0-9]{8}$/),
-          quote: SPRING,
-        }),
-      ]);
-    } finally {
-      restartedCore.close();
-    }
   });
 
   /**

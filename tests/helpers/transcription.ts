@@ -65,9 +65,21 @@ export function fakeSeparator({
   fails?: string;
 } = {}) {
   const requests: Parameters<SpeakerSeparator["separate"]>[0][] = [];
+  const waiters: { count: number; resolve: () => void }[] = [];
+  const waitForRequest = (count = 1): Promise<void> =>
+    requests.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          waiters.push({ count, resolve });
+        });
   const separator: SpeakerSeparator = {
     async separate(request) {
       requests.push(request);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (requests.length >= (waiters[i]?.count ?? 0)) {
+          waiters.splice(i, 1)[0]?.resolve();
+        }
+      }
       await holds;
       if (fails) throw new Error(fails);
       return request.parts.map(
@@ -79,7 +91,7 @@ export function fakeSeparator({
       );
     },
   };
-  return { separator, requests };
+  return { separator, requests, waitForRequest };
 }
 
 /**
@@ -208,6 +220,7 @@ export async function transcribingCore(
     paceTimers,
     notifications,
     adapters,
+    clock: clockGiven,
   }: {
     engine?: FakeTranscriberOptions;
     /** The cloud's connections, to watch them; the pretend service as `engine.cloud` says by default. */
@@ -255,12 +268,14 @@ export async function transcribingCore(
     systemCalendar?: CoreAdapters["systemCalendar"];
     /** A watcher the test reports changes through, instead of the file system's. */
     linkedFolders?: CoreAdapters["linkedFolders"];
+    /** The clock the core reads, for a restart that goes on from where the last core stopped. */
+    clock?: ReturnType<typeof manualClock>;
     /** The core's waits on a clock the test moves, e.g. between a Transcript's reads. */
     paceTimers?: CoreAdapters["paceTimers"];
     notifications?: CoreAdapters["notifications"];
   } = {},
 ) {
-  const clock = manualClock();
+  const clock = clockGiven ?? manualClock();
   const capture = createFakeCapture({ now: () => clock.now().getTime(), ...captureOptions });
   const engineHost = inProcessTranscriber(
     engine,

@@ -1,6 +1,13 @@
 import * as Y from "yjs";
+import {
+  type AppliedChangeRecord,
+  appliedChangeRecordOf,
+  writeAppliedChangeRecord,
+} from "../../shared/appliedChangeRecord";
 import { askedFor, checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
+import { revertOfChange } from "../../shared/changeRevert";
+import { summarizeProposalChanges } from "../../shared/changeSummary";
 import { markMindCheckUncheckedBlocks } from "../../shared/mindCheck";
 import { fingerprintOfMind, transitionOfMind } from "../../shared/mindState";
 import {
@@ -9,9 +16,11 @@ import {
   outOfDateProposals,
   outsideProposalBlockIds,
   pendingProposals,
+  proposalRequestOf,
   type ResolvedProposal,
   resolveProposals,
 } from "../../shared/proposals";
+import { recordCoreAppliedChange } from "../agents/reviseProposal";
 import {
   type ApplyAskedChangesInput,
   type AskedChangeApplication,
@@ -30,6 +39,8 @@ interface CoreUndo {
   rejectOrigin: object;
   doc: Y.Doc;
   mindId: string;
+  undoId: string;
+  savedRecord: AppliedChangeRecord | null;
   proposalIds: ReadonlySet<string>;
   scope: (Y.XmlFragment | Y.Map<unknown>)[];
   state: "done" | "undone";
@@ -50,7 +61,8 @@ interface AskedChangesOptions {
   now(): string;
   requireMind(mindId: unknown): string;
   recordAiUse(inputs: RecordAiUseInput[]): void;
-  checkpoint?(mindId: string): void;
+  checkpoint?(mindId: string, requests: ReadonlySet<string>): void;
+  afterApply?(mindId: string, answerId: string): void;
   reportError(mindId: string, error: unknown): void;
 }
 
@@ -142,7 +154,7 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
               held: true,
             };
           }
-          if (checkpointBeforeAccept(doc, requests)) options.checkpoint?.(mindId);
+          if (checkpointBeforeAccept(doc, requests)) options.checkpoint?.(mindId, requests);
           const reviewBefore = Y.encodeStateAsUpdate(doc);
           const scope = [blocks, ...originMaps(doc), doc.getMap(MIND_REVISIONS_FIELD)];
           const manager = new Y.UndoManager(scope, {
@@ -150,7 +162,19 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
             trackedOrigins: new Set([origin]),
           });
           const touched = outsideProposalBlockIds(doc, blocks, picked);
-          const resolved = resolveProposals(blocks, picked, "accept");
+          const summary = summarizeProposalChanges(blocks, picked);
+          let agent: string | null = null;
+          for (const req of requests) {
+            const made = proposalRequestOf(doc, req);
+            if (made?.source === "outside-agent") {
+              agent = made.agent;
+              break;
+            }
+          }
+          let resolved: ResolvedProposal[] = [];
+          const revert = revertOfChange(blocks, picked, "asked", () => {
+            resolved = resolveProposals(blocks, picked, "accept");
+          });
           if (resolved.length === 0) {
             manager.destroy();
             return null;
@@ -159,6 +183,8 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
           if (touched.size > 0) {
             markMindCheckUncheckedBlocks(doc.getMap(MIND_SETTINGS_FIELD), touched);
           }
+          recordCoreAppliedChange(doc, undoId, agent, options.now(), summary, resolved, revert);
+          const savedRecord = appliedChangeRecordOf(doc);
           const afterVector = Y.encodeStateVector(doc);
           steps.push({
             manager,
@@ -166,6 +192,8 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
             rejectOrigin: {},
             doc,
             mindId,
+            undoId,
+            savedRecord,
             proposalIds: new Set(accepted.map((each) => each.id)),
             scope,
             state: "done",
@@ -206,6 +234,11 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
         undo.doc.on("destroy", undo.destroyed);
       }
       record(entry);
+      try {
+        options.afterApply?.(mindId, parsed.answerId);
+      } catch (error) {
+        options.reportError(mindId, error);
+      }
       return application;
     },
 
@@ -235,6 +268,9 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
           step.mindId,
           (blocks) => {
             resolveProposals(blocks, (ref) => step.proposalIds.has(ref.id), "reject");
+            if (appliedChangeRecordOf(step.doc)?.id === step.undoId) {
+              writeAppliedChangeRecord(step.doc.getMap<unknown>(MIND_SETTINGS_FIELD), null);
+            }
           },
           step.rejectOrigin,
         );
@@ -257,7 +293,14 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
         if (rejection.undoStack.length === 0 || step.manager.redoStack.length === 0) return null;
         if (!rejection.undo()) return null;
         if (!step.manager.redo()) return null;
-        content.edit(step.mindId, () => undefined);
+        content.edit(step.mindId, () => {
+          if (step.savedRecord) {
+            writeAppliedChangeRecord(
+              step.doc.getMap<unknown>(MIND_SETTINGS_FIELD),
+              step.savedRecord,
+            );
+          }
+        });
         step.state = "done";
         step.onTop = true;
         return transitionOfMind(step.doc, before);

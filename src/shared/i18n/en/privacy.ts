@@ -1,5 +1,5 @@
 export const messages = {
-  "privacy.aiUse.body": "Records what AI wrote and checked.",
+  "privacy.aiUse.body": "Records what AI wrote, answered, searched and checked.",
   "privacy.aiUse.clear": "Clear record",
   "privacy.aiUse.cleared": "Cleared the AI use record.",
   "privacy.aiUse.entries": "Entries: {count}",
@@ -49,9 +49,6 @@ export const messages = {
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.stop": "Stopping the meeting deletes captured frames and screen text.",
   "privacy.screen.title": "Shared screen",
-  "privacy.skills.body":
-    "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
-  "privacy.skills.title": "Skill scripts",
 
   "privacy.tabs.general": "General",
   "privacy.tabs.privacy": "Privacy",
@@ -82,12 +79,6 @@ export const messages = {
   "privacy.traffic.ollama-pull.tip":
     "When you choose a local model, Ollama downloads it from its library.",
   "privacy.traffic.on": "On",
-  "privacy.traffic.python-runtime": "Python download for analyses",
-  "privacy.traffic.python-runtime.tip":
-    "IncarnaMind’s own Python, which analyses of whole files run in, is downloaded once from where this version came from, the first time one runs. None of your files are sent.",
-  "privacy.traffic.remote-connectors": "Remote Connectors and their sign-in",
-  "privacy.traffic.remote-connectors.tip":
-    "Connects to your remote Connectors’ servers to list their Tools, and to the sign-in services they name. What their Tools are sent is the Connectors flow above.",
   "privacy.traffic.reranking-model": "Result-ordering model download",
   "privacy.traffic.reranking-model.tip":
     "Downloads the built-in ordering model once, when there are Documents to search, and its GPU version if your computer can use it.",

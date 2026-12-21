@@ -13,8 +13,10 @@ import type { SettingsPage, SettingsTarget } from "../settingsPages";
 import { useSettingsTarget } from "../settingsTarget";
 import { useAppStore } from "../store";
 import { ProblemMark } from "./ProblemLine";
+import { Switch } from "./Switch";
 import { PopUpSelect } from "./settings/PopUpButton";
 import { SettingsRow } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { errorTextClass, rowFieldClass } from "./ui";
 
 /** A first cap, when the User turns it on: about what a light month on a strong model costs. */
@@ -54,7 +56,7 @@ export function SpendingCapRow() {
   const t = useT();
   const language = useLanguage();
   const cap = useAppStore((state) => state.settings?.user.monthlyCap);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save: persistCap, clear: clearSaveError } = useSettingSave();
   const summary = useCostSummary("ai");
   const id = useId();
   const reached = useSettingsTarget<HTMLDivElement>(TARGET, cap !== undefined, () =>
@@ -70,7 +72,11 @@ export function SpendingCapRow() {
   }, [capAmount, capCurrency]);
   if (cap === undefined) return null;
 
-  const save = (next: MonthlyCap | null) => void updateSettings({ user: { monthlyCap: next } });
+  const save = (next: MonthlyCap | null) =>
+    void persistCap({ user: { monthlyCap: next } }, () => {
+      const current = useAppStore.getState().settings?.user.monthlyCap;
+      if (current) setDraft(String(current.amount));
+    });
   const currency: Currency = cap?.currency ?? (language === "zh-CN" ? "CNY" : "USD");
   const typed = Number(draft);
   const empty = draft.trim() === "";
@@ -96,6 +102,7 @@ export function SpendingCapRow() {
       event.preventDefault();
       setDraft(String(cap.amount));
       setShowProblem(false);
+      clearSaveError();
     }
   };
 
@@ -181,29 +188,28 @@ export function SpendingCapRow() {
                 aria-describedby={problem ? `${id}-problem` : undefined}
                 data-testid="spending-cap-amount"
                 value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  clearSaveError();
+                }}
                 onBlur={commit}
                 onKeyDown={onKeyDown}
                 className={`${rowFieldClass} w-24`}
               />
             </>
           )}
-          <input
+          <Switch
             id={id}
-            type="checkbox"
-            role="switch"
-            aria-checked={cap !== null}
-            aria-describedby={`${id}-tip`}
-            data-testid="spending-cap-switch"
+            describedBy={`${id}-tip`}
+            testId="spending-cap-switch"
             checked={cap !== null}
-            onChange={(event) =>
+            onChange={(checked) =>
               save(
-                event.target.checked
+                checked
                   ? { amount: valid && typed > 0 ? typed : FIRST_CAP[currency], currency }
                   : null,
               )
             }
-            className="switch"
           />
         </>
       }
@@ -222,6 +228,7 @@ export function SpendingCapRow() {
           })}
         </p>
       )}
+      <SettingSaveProblem failed={failed} setting={t("cost.cap.title")} />
     </SettingsRow>
   );
 }

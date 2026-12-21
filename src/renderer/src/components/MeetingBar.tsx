@@ -160,10 +160,12 @@ export function CallHelpToggle() {
 export function MeetingLines({
   meeting,
   cards = false,
+  hideMicPaused = false,
   fallback,
 }: {
   meeting: Meeting;
   cards?: boolean;
+  hideMicPaused?: boolean;
   fallback?: ReactNode;
 }) {
   const t = useT();
@@ -195,7 +197,12 @@ export function MeetingLines({
   }
   const microphone = MICROPHONE_LINES[meeting.sources.microphone];
   if (microphone) {
-    lines.push({ key: "microphone", text: t(microphone), action: settings("microphone") });
+    const waiting = meeting.sources.microphone === "late";
+    lines.push({
+      key: waiting ? "microphone-waiting" : "microphone",
+      text: t(microphone),
+      ...(!waiting && { action: settings("microphone") }),
+    });
   }
   const system = meeting.systemAudio ? SYSTEM_LINES[meeting.sources.system] : undefined;
   if (system) {
@@ -205,7 +212,7 @@ export function MeetingLines({
       ...(meeting.sources.system !== "unavailable" && { action: settings("system") }),
     });
   }
-  if (meeting.microphonePausedAtMs !== null) {
+  if (meeting.microphonePausedAtMs !== null && !hideMicPaused) {
     lines.push({
       key: "microphone-paused",
       text: t("meetings.mic.pausedSince", { time: clockTime(meeting.microphonePausedAtMs) }),
@@ -330,6 +337,7 @@ const SAVE_FAILED: Record<MeetingSaveProblem, MessageKey> = {
 };
 
 const STATUS_LINES: ReadonlySet<string> = new Set([
+  "microphone-waiting",
   "gap",
   "interrupted",
   "cloud",
@@ -349,6 +357,7 @@ const FELL_BACK: Record<
 };
 
 const MICROPHONE_LINES: Partial<Record<MeetingSourceState, MessageKey>> = {
+  late: "meetings.foot.micWaiting",
   silent: "meetings.line.microphoneSilent",
   denied: "meetings.line.microphoneDenied",
   unavailable: "meetings.line.microphoneUnavailable",

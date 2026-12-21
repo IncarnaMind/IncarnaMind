@@ -2,8 +2,16 @@ export const messages = {
   "agents.ask.action": "Ask {agent}",
   "agents.ask.continue": "Continue in the open chat",
   "agents.ask.continueCopied": "Copied. Open {agent} and paste it into the chat you were in.",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "Copied. Open {agent} and paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.continued": "Copied, and {agent} is in front: paste it into the chat you were in.",
+  "agents.ask.continuedDefaultTemplate":
+    "Copied, and {agent} is in front: paste it into the chat you were in. The chosen template couldn’t be used, so the notes will use the default shape.",
   "agents.ask.copied": "Copied. Paste it into {agent}.",
+  "agents.ask.copiedDefaultTemplate":
+    "Copied. Paste it into {agent}. The chosen template couldn’t be used, so the notes will use the default shape.",
+  "agents.ask.copiedPartialFix":
+    "Copied the first {sent} of {total} sentences. Paste it into {agent}, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
   "agents.ask.deckEdit.currentText": "Current text: {text}",
   "agents.ask.deckEdit.deck": "Deck: {name} (documentId: {id})",
   "agents.ask.deckEdit.request": "Request: {instruction}",
@@ -22,9 +30,14 @@ export const messages = {
   "agents.ask.inNote.fixAll":
     "These {count} sentences in my note need a look. Correct each from my Documents, taking out whatever they don’t say, and change nothing else:\n\n{sentences}",
   "agents.ask.inNote.quote": "\n\nMy Documents say: {quote}",
-  "agents.ask.left":
-    "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
+  "agents.ask.inNote.updateCitation":
+    "The Document cited by this sentence in my note changed. Update only this sentence to match what the new version of {document} says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}\n\nThe new version says: {quote}",
+  "agents.ask.inNote.updateCitation.noQuote":
+    "The Document cited by this sentence in my note changed. Check the new version of {document}, update only this sentence so it matches what the new version says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
+  "agents.ask.inNote.updateCitation.files":
+    "The Document cited by this sentence in my note changed. Read the new version of {document} in this conversation’s files ({file}), rewrite only this sentence in plain words to say what the new version says, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
   "agents.ask.line.check": "Check my note {title} in IncarnaMind against my Documents.",
+  "agents.ask.line.checkFile": "Check my file {title} in IncarnaMind against my Documents.",
   "agents.ask.line.deckEdit": "In my deck {title} in IncarnaMind (slide {slide}): {instruction}",
   // The line the User sends in their own AI (#3419): their own words, no ids, no instructions.
   "agents.ask.line.fix": "Fix the sentence IncarnaMind flagged in {title}.",
@@ -34,7 +47,6 @@ export const messages = {
   "agents.ask.line.meeting":
     "First read the request I left in IncarnaMind for {title}, then prepare the meeting notes as requested.",
   "agents.ask.line.note": "About my note {title} in IncarnaMind:",
-  "agents.ask.line.organize": "Organize my Documents in IncarnaMind. Read my request there first.",
   "agents.ask.line.question": "About my note {title} in IncarnaMind:\n\n{question}",
   "agents.ask.line.questionAlone": "From my Documents in IncarnaMind:\n\n{question}",
   "agents.ask.line.questionDocument": "About my document {document} in IncarnaMind:\n\n{question}",
@@ -69,16 +81,17 @@ export const messages = {
   "agents.ask.more": "More ways to ask",
   "agents.ask.noteCommand": "Ask your AI about this note",
   "agents.ask.opened": "Opened {agent} with your request typed. Send it there.",
-  "agents.ask.organize.folder":
-    "Only organize Documents directly in Folder {folder}. Suggest moves only into these subfolders: {folders}, or into a new one by name, which is made inside it. Otherwise leave the Document in place.",
-  "agents.ask.organize.loose":
-    "Only organize Documents that are not in a Folder (folderId is null).",
-  "agents.ask.organize.selected": "Only organize these Document IDs: {ids}.",
+  "agents.ask.openedDefaultTemplate":
+    "Opened {agent} with your request typed. The chosen template couldn’t be used, so the notes will use the default shape.",
+  "agents.ask.openedPartialFix":
+    "Opened {agent} with the first {sent} of {total} sentences. Send it there, then ask again for the rest once you have accepted its changes or kept those sentences as written.",
   "agents.ask.others": "Ask another AI",
   "agents.ask.pill": "Ask {agent}",
   "agents.ask.read": "{agent} read your request.",
   "agents.ask.request.check":
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
+  "agents.ask.request.checkFile":
+    "My message is about my file {title} in IncarnaMind (mindId: {mindId}). Check every sentence of it against my Documents: use check_mind_yourself, then hand your results back with report_check. Then tell me which sentences need a look.",
   "agents.ask.request.document":
     "My message is about the document I have open in IncarnaMind: {documents}.",
   "agents.ask.request.documents":
@@ -116,8 +129,6 @@ export const messages = {
     "My message is about my note {title} in IncarnaMind (mindId: {mindId}).",
   "agents.ask.request.noteFile":
     "My message is about the file you handed over to IncarnaMind, {title} (version {version}, from {path}).",
-  "agents.ask.request.organize":
-    "{scope} Read every page of list_sorting first, and copy each Document’s id and version together. In propose_sorting, use a listed Folder or Tag where one fits; where none does, name a new one in English that 3 or more of these Documents share. A Folder is an area of work, never a kind of Document. Leave the Suggestions for me to review.",
   "agents.ask.request.quote":
     "\n\nMy Documents say: {quote}\nRewrite it to say what that quote says and no more: add no figure, name or claim it doesn’t give.",
   "agents.ask.request.scope":

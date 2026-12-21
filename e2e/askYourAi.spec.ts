@@ -5,6 +5,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -24,7 +25,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  sidebarFolder,
   urlsOpened,
   useLocalChatModel,
   writeNote,
@@ -146,7 +146,7 @@ async function shot(window: Page, name: string) {
 const typedIn = (url: string | undefined) =>
   new URL(url ?? "about:blank").searchParams.get("q") ?? "";
 
-test("an agent-only User finds a bare page, the assistant folded and a pill that asks their own AI; the card asks it too", async () => {
+test("an agent-only User finds a bare page and a pill that asks their own AI; the card asks it too", async () => {
   const { app, window } = await launchApp(dataDir, { home });
   await acceptPlainTextKeys(window);
   try {
@@ -162,16 +162,9 @@ test("an agent-only User finds a bare page, the assistant folded and a pill that
     const noteNamed = `About my note “${TITLE}” in IncarnaMind:`;
     const fixLine = `Fix the sentence IncarnaMind flagged in “${TITLE}”.`;
 
-    // No line above the Note, the assistant folded out of sight with no rail, and the pill asks
-    // Claude Code, used last.
-    const assistant = window.getByTestId("assistant");
-    await expect(assistant).toHaveAttribute("data-folded", "true");
-    await expect(assistant).toBeHidden();
-    await expect(window.getByTestId("assistant-rail")).toBeHidden();
+    // No line above the Note, and the pill asks Claude Code, used last.
     const pill = window.getByTestId("own-ai-pill-ask");
     await expect(pill).toContainText("Ask Claude Code");
-    await expect(window.getByTestId("ask-pill")).toHaveCount(0);
-    await expect(window.getByTestId("chat-readiness")).toHaveCount(0);
     await expect(frontMind(window)).not.toContainText("Asking needs your AI");
     await pointAndClick(window, pill);
     await expect.poll(() => urlsOpened(app)).toHaveLength(1);
@@ -266,10 +259,9 @@ test("an agent-only User finds a bare page, the assistant folded and a pill that
     await window.keyboard.press("ControlOrMeta+j");
     await expect.poll(() => urlsOpened(app)).toHaveLength(4);
     expect(typedIn((await urlsOpened(app))[3])).toBe(noteNamed);
-    await expect(assistant).toBeHidden();
 
     // The pill's ⌄ holds the User's own AIs only, by the keyboard: no model is set up in
-    // IncarnaMind from it (#3767), and the assistant stays out of sight (#3612).
+    // IncarnaMind from it (#3767).
     await window.getByTestId("own-ai-pill-others").focus();
     await window.keyboard.press("Enter");
     await expect(window.getByRole("menuitem", { name: "Continue in the open chat" })).toBeFocused();
@@ -279,7 +271,6 @@ test("an agent-only User finds a bare page, the assistant folded and a pill that
     await expect(window.getByTestId("own-ai-pill-use-model")).toHaveCount(0);
     await window.keyboard.press("Escape");
     await expect(window.getByRole("menuitem")).toHaveCount(0);
-    await expect(assistant).toBeHidden();
     await expect(window.getByTestId("model-setup")).toHaveCount(0);
     await expect(window.getByTestId("own-ai-pill")).toBeVisible();
 
@@ -435,14 +426,14 @@ test("with no model, a Document open is what ⌘J asks about, ⌘K offers no Ask
     const named = "About my document “Annual summary 2025” in IncarnaMind:";
     const request = `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${documentId}).`;
 
-    // The panel stays out of sight (#3612): ⌘J asks Claude Code about the Document, and the User
-    // types the question there. ⌘K only finds: typed words make no Ask row (#3764). The panel
-    // folded says the window knows the User has only their own AI, which ⌘J waits on.
-    await expect(window.getByTestId("assistant")).toBeHidden();
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect.poll(() => urlsOpened(app)).toHaveLength(1);
+    // ⌘J asks Claude Code about the Document, and the User types the question there. ⌘K only
+    // finds: typed words make no Ask row (#3764). The key waits on the window's read of who may
+    // be asked about the Document, which nothing on a Document's page shows: pressed until it asks.
+    await expect(async () => {
+      await window.keyboard.press("ControlOrMeta+j");
+      await expect.poll(() => urlsOpened(app), { timeout: 2_000 }).toHaveLength(1);
+    }).toPass();
     expect(typedIn((await urlsOpened(app))[0])).toBe(named);
-    await expect(window.getByTestId("assistant")).toBeHidden();
     await window.keyboard.press("ControlOrMeta+k");
     await window.keyboard.type("Summarise this document");
     await expect(window.getByTestId("palette-search")).toHaveValue("Summarise this document");
@@ -673,14 +664,7 @@ test("with no model, a check the User asks of their own AI lands its marks on a 
       [{ text: `${CROSSINGS} ${OVERSTATED}` }, { text: BOOKING }],
       { folderId },
     );
-    const folderRow = sidebarFolder(window, "Tallow Sound Ferries").getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await checkNote(window);
     await expect.poll(() => urlsOpened(app)).toHaveLength(1);

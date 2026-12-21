@@ -73,7 +73,7 @@ function countRequests(core: Core) {
 }
 
 describe("Choosing a service is the consent (ADR-0022)", () => {
-  test("choosing the chat model's provider allows what runs by itself, and tagging and sorting wait for the User: nothing asks", async () => {
+  test("choosing the chat model's provider allows what runs by itself: nothing asks", async () => {
     const { core, models } = await startWithModel();
     const requests = countRequests(core);
     const changed = nextEvent(core, "dataFlows.changed");
@@ -104,13 +104,6 @@ describe("Choosing a service is the consent (ADR-0022)", () => {
         "analysis-results",
         "library-counts",
       ]),
-      // Tagging and sorting Documents aren't what choosing a provider allows: the User turns them on.
-      {
-        flow: { id: "tagging", service: OPENAI_SERVICE, sends: ["tags", "document-excerpts"] },
-        consent: "not-asked",
-        decidedAt: null,
-        chosen: false,
-      },
     ]);
     // The Privacy page hears of it at once.
     expect((await changed).find((flow) => flow.id === "chat")?.services).toEqual([
@@ -145,7 +138,6 @@ describe("Choosing a service is the consent (ADR-0022)", () => {
       "note-catalogue",
       "live-transcript",
       "pictures",
-      "skill-files",
       "analysis-results",
     ]);
     await core.respondToConsent(first.request.requestId, true);
@@ -452,7 +444,7 @@ describe("Data-flow consent", () => {
         decidedAt: expect.any(String),
         chosen: false,
       },
-      // Suggestions, Edit with AI, the checks (#96, #97) and tagging go there too.
+      // Suggestions, Edit with AI and the checks (#96, #97) go there too.
       notAsked("suggestions", ["writing", "writing-passages"]),
       notAsked("edits", ["selection", "source-quotes"]),
       notAsked("checks", [
@@ -465,7 +457,6 @@ describe("Data-flow consent", () => {
         "analysis-results",
         "library-counts",
       ]),
-      notAsked("tagging", ["tags", "document-excerpts"]),
     ]);
   });
 
@@ -526,7 +517,7 @@ describe("Data-flow consent", () => {
         flow: expect.objectContaining({ service: ANTHROPIC_SERVICE }),
         consent: "declined",
       }),
-      // Edit with AI, checks, suggestions and tagging go to the default model's service only: Anthropic, saved last.
+      // Edit with AI, checks and suggestions go to the default model's service only: Anthropic, saved last.
       expect.objectContaining({
         flow: expect.objectContaining({ id: "suggestions", service: ANTHROPIC_SERVICE }),
         consent: "not-asked",
@@ -537,10 +528,6 @@ describe("Data-flow consent", () => {
       }),
       expect.objectContaining({
         flow: expect.objectContaining({ id: "checks", service: ANTHROPIC_SERVICE }),
-        consent: "not-asked",
-      }),
-      expect.objectContaining({
-        flow: expect.objectContaining({ id: "tagging", service: ANTHROPIC_SERVICE }),
         consent: "not-asked",
       }),
     ]);
@@ -572,10 +559,6 @@ describe("Data-flow consent", () => {
       expect.objectContaining({
         flow: expect.objectContaining({ id: "checks" }),
         consent: "accepted",
-      }),
-      expect.objectContaining({
-        flow: expect.objectContaining({ id: "tagging" }),
-        consent: "not-asked",
       }),
     ]);
     const second = await askAndWaitForConsent(core);
@@ -622,10 +605,10 @@ describe("Data-flow consent", () => {
     const { core, models } = await startWithModel();
     await core.saveChatProvider(OPENAI);
 
-    // E.g. once Connectors exist, Answers also send Tool results: the line the User chose by didn't name them.
+    // E.g. a flow starts sending another kind of data that the line the User chose by didn't name.
     const chat = core.dataFlows.get("chat");
     if (!chat) throw new Error("The chat flow isn't registered.");
-    core.dataFlows.register({ ...chat, sends: [...chat.sends, "tool-results"] });
+    core.dataFlows.register({ ...chat, sends: [...chat.sends, "checked-sentences"] });
 
     expect(await core.getChatReadiness()).toMatchObject({ ready: true, consent: "needed" });
     // Listed as not asked, but with the earlier decision's date: it asks again, it wasn't never asked.
@@ -633,8 +616,8 @@ describe("Data-flow consent", () => {
       expect.objectContaining({ consent: "not-asked", decidedAt: expect.any(String) }),
     );
     const second = await askAndWaitForConsent(core);
-    expect(second.request.flow.sends).toEqual([...CHAT_FLOW_SENDS, "tool-results"]);
-    expect(second.request.newKinds).toEqual(["tool-results"]);
+    expect(second.request.flow.sends).toEqual([...CHAT_FLOW_SENDS, "checked-sentences"]);
+    expect(second.request.newKinds).toEqual(["checked-sentences"]);
     expect(models.specs).toEqual([]);
 
     await core.respondToConsent(second.request.requestId, true);
@@ -720,11 +703,6 @@ describe("Data flows on the Privacy page", () => {
       core.dataFlows.list().map((definition) => definition.id),
     );
     expect(await flow("chat")).toEqual({ id: "chat", sends: [...CHAT_FLOW_SENDS], services: [] });
-    expect(await flow("tagging")).toEqual({
-      id: "tagging",
-      sends: ["tags", "document-excerpts"],
-      services: [],
-    });
 
     await core.saveChatProvider(OPENAI);
     expect(await flow("chat")).toEqual({
@@ -739,7 +717,7 @@ describe("Data flows on the Privacy page", () => {
         },
       ],
     });
-    expect(await flow("tagging")).toMatchObject({ services: [expect.anything()] });
+    expect(await flow("checks")).toMatchObject({ services: [expect.anything()] });
   });
 
   test("a flow registered later, e.g. by a new feature, is listed too", async () => {
@@ -749,17 +727,17 @@ describe("Data flows on the Privacy page", () => {
 
     core.dataFlows.register({
       id: later,
-      sends: ["tool-results"],
+      sends: ["checked-sentences"],
       services: async () => [service],
     });
 
     const flows = await core.listRegisteredDataFlows();
     expect(flows.at(-1)).toEqual({
       id: later,
-      sends: ["tool-results"],
+      sends: ["checked-sentences"],
       services: [
         {
-          flow: { id: later, service, sends: ["tool-results"] },
+          flow: { id: later, service, sends: ["checked-sentences"] },
           consent: "not-asked",
           decidedAt: null,
           chosen: false,
@@ -847,7 +825,7 @@ describe("Data flows on the Privacy page", () => {
     if (!again) throw new Error("There was no decision to revoke.");
     const chat = core.dataFlows.get("chat");
     if (!chat) throw new Error("The chat flow isn't registered.");
-    core.dataFlows.register({ ...chat, sends: [...chat.sends, "tool-results"] });
+    core.dataFlows.register({ ...chat, sends: [...chat.sends, "checked-sentences"] });
     await core.restoreConsent("chat", OPENAI_SERVICE.id, again);
     expect(await core.getChatReadiness()).toMatchObject({ consent: "needed" });
   });
@@ -916,7 +894,7 @@ describe("Data flows on the Privacy page", () => {
     if (!again) throw new Error("There was no decision to revoke.");
     const chat = core.dataFlows.get("chat");
     if (!chat) throw new Error("The chat flow isn't registered.");
-    core.dataFlows.register({ ...chat, sends: [...chat.sends, "tool-results"] });
+    core.dataFlows.register({ ...chat, sends: [...chat.sends, "checked-sentences"] });
     const waiting = await askAndWaitForConsent(core);
     await core.restoreConsent("chat", OPENAI_SERVICE.id, again);
     expect(await core.listConsentRequests()).toEqual([waiting.request]);
@@ -942,7 +920,7 @@ describe("Data flows on the Privacy page", () => {
     await core.saveChatProvider(OPENAI);
     const chat = core.dataFlows.get("chat");
     if (!chat) throw new Error("The chat flow isn't registered.");
-    core.dataFlows.register({ ...chat, sends: [...chat.sends, "tool-results"] });
+    core.dataFlows.register({ ...chat, sends: [...chat.sends, "checked-sentences"] });
     expect(await core.getChatReadiness()).toMatchObject({ consent: "needed" });
 
     await core.allowDataFlow("chat", OPENAI_SERVICE.id);

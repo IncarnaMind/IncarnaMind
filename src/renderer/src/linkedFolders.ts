@@ -12,6 +12,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 
 /**
  * What a Linked folder's row says at its end, the most pressing first:
+ * - "no-access": it is there, but IncarnaMind isn't allowed to read it.
  * - "unavailable": it can't be reached (an unplugged drive).
  * - "paused": the User paused its indexing.
  * - "downloading": its online-only files are being downloaded to be indexed.
@@ -22,6 +23,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
  * - "idle": up to date; the row says nothing.
  */
 export type LinkedFolderRowState =
+  | { kind: "no-access" }
   | { kind: "unavailable" }
   | { kind: "paused"; indexed: number; files: number }
   | { kind: "downloading"; files: number }
@@ -36,11 +38,12 @@ export type LinkedFolderRowState =
  * has anything to list inside it (sub-Folders or Documents).
  */
 export function linkedFolderRowState(
-  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly">,
+  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly" | "noAccess">,
   hasContents: boolean,
 ): LinkedFolderRowState {
   const { status, progress, onlineOnly } = linked;
-  if (status === "unavailable") return { kind: "unavailable" };
+  if (status === "unavailable")
+    return linked.noAccess ? { kind: "no-access" } : { kind: "unavailable" };
   if (status === "paused") return { kind: "paused", ...progress };
   if (onlineOnly.downloading) return { kind: "downloading", files: onlineOnly.files };
   if (progress.indexed < progress.files) return { kind: "indexing", ...progress };
@@ -51,13 +54,30 @@ export function linkedFolderRowState(
 }
 
 /**
- * How far its indexing is, from 0 to 1, for the thin bar under its row: only
- * while some files are still to be indexed (or paused part way). Null otherwise.
+ * The state All explains in place of "No matching items" when a Linked folder in the filter shows
+ * no items yet (#822): empty (no supported files), still being read, or paused.
  */
-export function indexingShare(state: LinkedFolderRowState): number | null {
-  if (state.kind !== "indexing" && state.kind !== "paused") return null;
-  if (state.files <= 0 || state.indexed >= state.files) return null;
-  return Math.max(0, state.indexed / state.files);
+export type LinkedFolderEmptyState = Extract<
+  LinkedFolderRowState,
+  { kind: "empty" | "indexing" | "checking" | "downloading" | "paused" }
+>;
+
+export function linkedFolderEmptyState(
+  linked: Pick<LinkedFolder, "status" | "progress" | "onlineOnly"> | undefined,
+  hasContents: boolean,
+): LinkedFolderEmptyState | null {
+  if (!linked) return null;
+  const state = linkedFolderRowState(linked, hasContents);
+  if (
+    state.kind === "empty" ||
+    state.kind === "indexing" ||
+    state.kind === "checking" ||
+    state.kind === "downloading" ||
+    state.kind === "paused"
+  ) {
+    return state;
+  }
+  return null;
 }
 
 /** A whole number with the language's digit grouping: "3,214". */
@@ -78,6 +98,8 @@ export function rowStateLabel(
   const n = (count: number) => formatCount(count, language);
   const same = (short: string, full: string) => ({ short, compact: short, full });
   switch (state.kind) {
+    case "no-access":
+      return same(t("linkedFolders.state.noAccess"), t("linkedFolders.state.noAccess.full"));
     case "unavailable":
       return same(t("linkedFolders.state.unavailable"), t("linkedFolders.state.unavailable.full"));
     case "paused":
@@ -152,6 +174,26 @@ export function formatDuration(seconds: number, t: Translate): string {
 export function folderName(path: string): string {
   const parts = path.split(/[\\/]/).filter((part) => part !== "");
   return parts.at(-1) ?? path;
+}
+
+/**
+ * The message key for unreadable subfolders inside a Linked folder: says "not allowed to read"
+ * only when every failure is a permission refusal (EACCES/EPERM); otherwise uses can't-read words.
+ */
+export function unreadableFoldersMessageKey(
+  folders: NonNullable<LinkedFolder["unreadableFolders"]>,
+): MessageKey {
+  const noAccess =
+    folders.codes.length > 0 &&
+    folders.codes.every((code) => code === "EACCES" || code === "EPERM");
+  if (noAccess) {
+    return folders.count === 1
+      ? "linkedFolders.unreadableFolders.one"
+      : "linkedFolders.unreadableFolders.other";
+  }
+  return folders.count === 1
+    ? "linkedFolders.unreadableFolders.cantRead.one"
+    : "linkedFolders.unreadableFolders.cantRead.other";
 }
 
 /**

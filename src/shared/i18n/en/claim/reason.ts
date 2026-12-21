@@ -11,10 +11,15 @@ export const messages = {
   "claim.reason.answer-failed": "The Answer stopped with an error before this was checked.",
   "claim.reason.assistant-conclusion":
     "The assistant’s own conclusion wasn’t checked. The rest of the sentence is supported.",
+  "claim.reason.beyond-reach":
+    "{detail} can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
+  "claim.reason.beyond-reach.unnamed":
+    "Your AI can’t read every Document in this search. Share the Folder in Settings › AI, or Move to…",
   "claim.reason.consent-revoked": "Not checked: you turned off sending to this service.",
   "claim.reason.consent-widened": "Checks now send more than when you allowed them",
   "claim.reason.cost-cap": "Checking it could pass your monthly cap.",
   "claim.reason.cut-short": "The model’s reply reached its length limit and was cut short.",
+  "claim.reason.document-removed": "The Document has been deleted.",
   "claim.reason.empty": "The model gave an empty reply.",
   "claim.reason.evidence-unkept":
     "IncarnaMind couldn’t keep the evidence for this sentence. Try again.",
@@ -31,6 +36,7 @@ export const messages = {
   "claim.reason.malformed": "The model’s reply couldn’t be read.",
   "claim.reason.no-evidence": "Verdict hidden: the model’s quote isn’t in that Document.",
   "claim.reason.no-quote": "Verdict hidden: the model gave no quote.",
+  "claim.reason.no-text": "The cited place has no text, e.g. a scan.",
   "claim.reason.number-not-worked-out":
     "Verdict hidden: no quote gives this number, and it couldn’t be worked out. Check your Document.",
   "claim.reason.number-unquoted":
@@ -40,6 +46,9 @@ export const messages = {
   "claim.reason.out-of-credit": "The model’s service says the credit balance is too low.",
   "claim.reason.outside-scope": "“{detail}” is outside this note’s Search scope.",
   "claim.reason.outside-scope.unnamed": "A Document is outside this note’s Search scope.",
+  "claim.reason.pages-reading": "Not checked yet: pages of “{detail}” are still being read.",
+  "claim.reason.pages-reading-many":
+    "Not checked yet: pages of {detail} Documents are still being read.",
   "claim.reason.plan-limit": "Your plan’s usage limit is reached.",
   "claim.reason.rate-limit": "The model’s service is busy for now. Check again in a moment.",
   "claim.reason.read-budget": "Stopped · {spent} spent",
@@ -61,6 +70,8 @@ export const messages = {
     "“{amount}” may be negative because of “{word}” nearby, so it wasn’t checked.",
   "claim.reason.sign-word.unknown":
     "A word nearby may make an amount here negative, so it wasn’t checked.",
+  "claim.reason.signed-out": "{detail} isn’t signed in on this computer.",
+  "claim.reason.signed-out.unnamed": "Your AI isn’t signed in on this computer.",
   "claim.reason.stopped": "Stopped before it was checked.",
   "claim.reason.timed-out": "The model didn’t reply within {detail} seconds.",
   "claim.reason.too-long": "Too long to check in one piece.",
@@ -70,6 +81,10 @@ export const messages = {
   "claim.reason.two-readings.unknown":
     "A figure here could be read more than one way, so it wasn’t checked.",
   "claim.reason.unread": "Verdict hidden: the model didn’t read your Documents.",
+  "claim.reason.unsure-word":
+    "Can’t check this quote: the scan may have misread “{detail}”. Check it on the page.",
+  "claim.reason.unsure-word.unnamed":
+    "Can’t check this quote: the scan may have misread a word in it. Check it on the page.",
   "claim.reason.workbook-changed":
     "The workbook no longer gives this figure: ask again to work it out from it now.",
   "claim.reason.workbook-circular":

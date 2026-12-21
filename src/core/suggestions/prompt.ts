@@ -5,7 +5,6 @@
  */
 import { jsonSchema } from "ai";
 import { englishPlace } from "../../shared/locations";
-import { normaliseText } from "../../shared/text";
 import type { FoundPassage } from "../answers/citing";
 import type { TranscriptSpeakers } from "../api";
 import { asAttribute, asData, type PromptTag, tagged } from "../promptData";
@@ -25,25 +24,6 @@ export const SUGGESTION_INSTRUCTIONS = [
   "- If no Passage supports a way on, give empty text.",
   'Reply with JSON only: {"text": the words to add after the paragraph, "passage": the id of the Passage, such as P1, "quote": the quote}.',
 ].join("\n");
-
-/** A number as written: digits, with the points and commas between them. */
-const NUMBER = /\d+(?:[.,]\d+)*/g;
-
-/** The numbers in a text, compared without thousands separators ("1,240,000" is 1240000). */
-const numbersIn = (text: string) =>
-  (normaliseText(text).match(NUMBER) ?? []).map((number) =>
-    number.replace(/,(?=\d{3}(?!\d))/g, ""),
-  );
-
-/**
- * Whether every number in a suggestion is in its quote, or in the User's own
- * paragraph: the quote is found on the page, but nothing else checks the
- * words around it, and a figure the model got wrong would read as cited.
- */
-export function numbersBacked(text: string, quote: string, paragraph: string): boolean {
-  const backed = new Set([...numbersIn(quote), ...numbersIn(paragraph)]);
-  return numbersIn(text).every((number) => backed.has(number));
-}
 
 /** The fewest characters a reply must repeat of the paragraph's end before they are taken off it. */
 const MIN_OVERLAP = 8;

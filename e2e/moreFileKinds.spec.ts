@@ -3,17 +3,23 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /**
  * The kinds of file a first add takes beside PDF and Office (#762): a picture
@@ -44,20 +50,34 @@ const HTML = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Harbour no
 
 let dataDir: string;
 let sources: string;
+let bin: string;
+let home: string;
+let scenario: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  bin = await createDataFolder();
+  home = await createDataFolder();
+  scenario = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(bin);
+  await removeDataFolder(home);
+  await removeDataFolder(scenario);
 });
 
-/** Asks a Question in the assistant, beside a new Mind, and waits for its Answer to finish. */
-async function ask(window: Page, text: string) {
+/** Asks the User's own AI in a new Note to cite the Whiteboard picture's revenue line. */
+async function ask(window: Page, text: string, quoteMatch: string) {
+  const docId = await documentIdOf(window, "Whiteboard");
+  await writeOwnAiScenario(scenario, {
+    mode: "cite-script",
+    entries: [{ docId, quoteMatch, text: `${quoteMatch} {{H}}.` }],
+  });
   await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  return askInAssistant(window, text);
+  await askNoteOwnAi(window, text);
+  return window.getByTestId("mind-editor");
 }
 
 for (const [language, width] of [
@@ -65,8 +85,9 @@ for (const [language, width] of [
   ["zh-CN", 900],
 ] as const) {
   test(`a picture is read on this computer, cited as read from a picture and washed where its quote is; RTF and HTML files read with their headings; a file it can't take says the next step (${language}, ${width}px)`, async () => {
-    const lines =
-      language === "en" ? ["Revenue by quarter", "Q2 2026 44.9"] : ["季度营收", "第二季度 44.9"];
+    const lines = (
+      language === "en" ? ["Revenue by quarter", "Q2 2026 44.9"] : ["季度营收", "第二季度 44.9"]
+    ) as readonly [string, string];
     const question =
       language === "en"
         ? "What revenue was reported in the second quarter?"
@@ -83,20 +104,25 @@ for (const [language, width] of [
     await writeFile(old, "an old .doc");
     const pages = join(sources, "Report.pages");
     await writeFile(pages, "a Pages document");
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, scans: script });
+    const claude = await installOwnAiDriverShim(bin);
+    const { app, window } = await launchApp(dataDir, {
+      home,
+      ownAi: claude,
+      scans: script,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenario },
+    });
     await setWindowSize(app, window, width, 900);
     await dismissChatSetup(window);
     if (language !== "en") await setLanguage(window, language);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
 
     // The picture's status says its text is being read, then it is ready.
     await window.getByTestId("add-documents-input").setInputFiles([pictureFile]);
-    const row = window.getByTestId("document-list-item").filter({ hasText: "Whiteboard" });
-    await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
+    await expectDocumentStatus(window, "Whiteboard", "ready", { timeout: 30_000 });
 
     // A Question about it is answered with a Citation whose card says where the text came from.
-    const answer = await ask(window, question);
-    const citation = answer.getByTestId("citation");
+    const note = await ask(window, question, lines[1]);
+    const citation = note.getByTestId("citation");
     await expect(citation).toHaveAttribute("data-check", "found");
     await citation.getByTestId("citation-chip").hover();
     const card = window.getByTestId("citation-card");
@@ -136,9 +162,8 @@ for (const [language, width] of [
       ["Harbour rules", ["Harbour rules", "Scope"]],
       ["notice", ["Harbour notice", "Fees", "Berthing & mooring: 42"]],
     ] as const) {
-      const added = window.getByTestId("document-list-item").filter({ hasText: name });
-      await expect(added).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-      await added.getByTestId("open-document").click();
+      await expectDocumentStatus(window, name, "ready", { timeout: 30_000 });
+      await openDocumentFromAll(window, name);
       for (const word of words) {
         await expect(window.getByTestId("viewer")).toContainText(word);
       }
@@ -147,6 +172,11 @@ for (const [language, width] of [
 
     // Two files it can't take: the next step each, and where each is.
     await window.getByTestId("add-documents-input").setInputFiles([old, pages]);
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await window.getByTestId("sidebar-toggle").click();
+      await expect(hidden).toHaveCount(0);
+    }
     const skipped = window.getByTestId("sidebar").getByTestId("skipped-files");
     await expect(skipped).toContainText(language === "en" ? "Skipped 2 files" : "已跳过 2 个文件");
     await skipped.getByTestId("skipped-files-show").click();

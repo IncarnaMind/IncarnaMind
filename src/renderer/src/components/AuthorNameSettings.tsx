@@ -3,6 +3,7 @@ import { useT } from "../i18n";
 import { useSettingsTarget } from "../settingsTarget";
 import { useAppStore } from "../store";
 import { SettingsGroup, SettingsRow, SettingsSection } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { rowFieldClass } from "./ui";
 
 const TARGET = ["author-name"] as const;
@@ -18,7 +19,7 @@ export function AuthorNameSettings() {
   const t = useT();
   const id = useId();
   const author = useAppStore((state) => state.settings?.author);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save, clear } = useSettingSave();
   const [draft, setDraft] = useState(author ?? "");
   useEffect(() => {
     if (author !== undefined) setDraft(author);
@@ -33,7 +34,9 @@ export function AuthorNameSettings() {
   const commit = () => {
     const name = draft.trim();
     if (name === author) return;
-    void updateSettings({ user: { authorName: name === "" ? null : name } });
+    void save({ user: { authorName: name === "" ? null : name } }, () =>
+      setDraft(useAppStore.getState().settings?.author ?? author),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") commit();
@@ -41,6 +44,7 @@ export function AuthorNameSettings() {
       // Esc puts a changed name back, and doesn't close Settings as well.
       event.preventDefault();
       setDraft(author);
+      clear();
     }
   };
 
@@ -63,13 +67,18 @@ export function AuthorNameSettings() {
               value={draft}
               maxLength={200}
               aria-describedby={`${id}-meetings ${id}-note`}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                clear();
+              }}
               onBlur={commit}
               onKeyDown={onKeyDown}
               className={`${rowFieldClass} w-56`}
             />
           }
-        />
+        >
+          <SettingSaveProblem failed={failed} setting={t("settings.authorName")} />
+        </SettingsRow>
       </SettingsGroup>
     </SettingsSection>
   );

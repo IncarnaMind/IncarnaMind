@@ -1,7 +1,8 @@
 import type { RendererErrorReport } from "../../shared/bridge";
+import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
 import type { PanelName } from "../../shared/panels";
 import { files } from "./core";
-import { useNotices } from "./notices";
+import { type ErrorNotice, useNotices } from "./notices";
 
 /** Chromium's notice that layout took two passes: harmless, and frequent. */
 const RESIZE_OBSERVER_NOTICE = /^ResizeObserver loop/;
@@ -33,6 +34,28 @@ export const logCaught = (reason: unknown): void => report("error", reason);
 export const logPanelFailure = (panel: PanelName, reason: unknown, componentStack: string): void =>
   report("error", reason, { panel, componentStack });
 
+/** Expected User-input refusals: shown where they happened, never logged as uncaught window errors (#822). */
+const PROGRAM_OR_SELECTION_REFUSAL_KEYS: ReadonlySet<string> = new Set([
+  "error.noteAsk.documentNotShared",
+  "error.noteAsk.quoteUnverifiable",
+  "error.noteAsk.tooMuchForProgram",
+  "error.noteAsk.fixAllTooMuchForProgram",
+  "error.agent.selectionTooLong",
+]);
+
+const FORMATTED_MAX_NOTE_ASK_CHARS = new Intl.NumberFormat("en").format(MAX_NOTE_ASK_CHARS);
+
+function isExpectedUserRefusal(notice: ErrorNotice): boolean {
+  if (!notice.directInvalidInput || !notice.wording) return false;
+  if (notice.wording.key === "error.noteAsk.tooLong") {
+    return (
+      notice.wording.values?.max === MAX_NOTE_ASK_CHARS ||
+      notice.wording.values?.max === FORMATTED_MAX_NOTE_ASK_CHARS
+    );
+  }
+  return PROGRAM_OR_SELECTION_REFUSAL_KEYS.has(notice.wording.key);
+}
+
 /**
  * Sends errors nothing in the window caught to the log in the data folder.
  * The main process scrubs them of the User's content before writing them.
@@ -43,7 +66,9 @@ export function installErrorLog(): void {
   // A notice's Details are plain words, so the technical text of what it says goes to the log.
   useNotices.subscribe((state, before) => {
     for (const notice of state.errors) {
-      if (!before.errors.includes(notice)) report("error", new Error(notice.log));
+      if (before.errors.includes(notice)) continue;
+      if (isExpectedUserRefusal(notice)) continue;
+      report("error", new Error(notice.log));
     }
   });
 }

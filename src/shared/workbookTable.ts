@@ -7,7 +7,9 @@
 import { holdsFigures } from "./figures";
 import { memoized } from "./memo";
 import { targetHash } from "./proposals";
-import { INLINE_NODE, isClaim, type SentenceSpan, sentenceSpans } from "./sentences";
+import { isClaim } from "./sentences";
+
+export { workbookCellSpans } from "./workbookCellSpans";
 
 /** A letter or digit: a formatted claim with none states nothing to check. */
 export const WORKBOOK_WORDS = /[\p{L}\p{N}]/u;
@@ -130,25 +132,13 @@ export function isWorkbookPeriodOrScaleCell(shown: string, colHeading = ""): boo
   return QUALIFIER_COLUMN_HEADING.test(heading);
 }
 
-/**
- * Sentences of a per-cell workbook cell: normal `sentenceSpans` when the cell holds letters or
- * digits, falling back to the single trimmed non-empty span for symbol cells (`✓`, `✗`, `—`, `×`).
- */
-export function workbookCellSpans(text: string): SentenceSpan[] {
-  const spans = sentenceSpans(text);
-  if (spans.length > 0) return spans;
-  let from = 0;
-  let to = text.length;
-  while (from < to && (text[from] === INLINE_NODE || /\s/u.test(text[from] ?? ""))) from++;
-  while (to > from && (text[to - 1] === INLINE_NODE || /\s/u.test(text[to - 1] ?? ""))) to--;
-  return from < to ? [{ from, to }] : [];
-}
-
 /** One cell of a workbook table row as shared rules read it. */
 export interface WorkbookRowCell {
-  text: string;
-  isFormula: boolean;
-  isTyped: boolean;
+  readonly text: string;
+  /** Its first paragraph, where it has paragraphs after it: what says whether it holds a figure (#4021). */
+  readonly head?: string;
+  readonly isFormula: boolean;
+  readonly isTyped: boolean;
 }
 
 /** A single-label section heading row inside a workbook table ("Operating expenses:"). */
@@ -298,37 +288,34 @@ export const workbookFingerprint = (claim: string, context: string): string =>
   targetHash(`${claim}\n\n${context}`);
 
 export interface WorkbookSentenceInput {
-  blockId: string;
-  occurrence: number;
-  text: string;
+  readonly blockId: string;
+  readonly occurrence: number;
+  readonly text: string;
 }
 
 export interface WorkbookCellInput extends WorkbookRowCell {
-  blockId: string;
-  cellRef?: string;
-  sentences: readonly WorkbookSentenceInput[];
+  readonly blockId: string;
+  readonly cellRef?: string;
+  readonly sentences: readonly WorkbookSentenceInput[];
 }
 
 export interface WorkbookRowInput {
-  excelRow: number | null;
-  sheetPage: number | null;
-  isHeader: boolean;
-  cells: readonly WorkbookCellInput[];
+  readonly excelRow: number | null;
+  readonly sheetPage: number | null;
+  readonly isHeader: boolean;
+  readonly cells: readonly WorkbookCellInput[];
 }
 
 export interface WorkbookTableInput {
-  caption: string;
-  headings: readonly string[];
-  rows: readonly WorkbookRowInput[];
+  readonly caption: string;
+  readonly headings: readonly string[];
+  readonly rows: readonly WorkbookRowInput[];
   /** Sheet page fallback when a table has no rows carrying a `sheetPage` (e.g. only inserted rows). */
-  sheetPage?: number | null;
+  readonly sheetPage?: number | null;
 }
 
 /** Heading before framing rows omitted by a sheet's general preview (#3974). */
 export const WORKBOOK_FRAMING_HEADING = "Rows the figures are read by:";
-
-/** Maximum automatic parts for Class 2 commentary rows across a workbook (#3974). */
-export const MAX_WORKBOOK_CLASS2_PARTS = 4;
 
 /** Byte budget matching the 4-part Class 2 commentary cap across cross-sheet framing (#3974). */
 export const MAX_CROSS_SHEET_CLASS2_BYTES = 96_000;
@@ -472,7 +459,7 @@ export interface ResolvedWorkbookBasis {
 }
 
 const isNumericCell = (cell: WorkbookRowCell): boolean =>
-  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
+  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.head ?? cell.text);
 
 const hasNonQualifierFigureInValueCol = (
   row: { cells: readonly WorkbookRowCell[] },
@@ -482,7 +469,7 @@ const hasNonQualifierFigureInValueCol = (
     (cell, col) =>
       col > 0 &&
       isNumericCell(cell) &&
-      !isWorkbookPeriodOrScaleCell(cell.text, headings[col] ?? ""),
+      !isWorkbookPeriodOrScaleCell(cell.head ?? cell.text, headings[col] ?? ""),
   );
 
 /**

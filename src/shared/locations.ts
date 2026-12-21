@@ -24,16 +24,11 @@ import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
-import { findQuote, type MatchOptions, type TextRange } from "./quoteMatch";
+import type { MatchOptions, TextRange } from "./quoteMatch";
+import { quoteInText } from "./quoteWindows";
+import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { partStartOf, shownSpeaker } from "./speakers";
-import {
-  anchorsOf,
-  isPrintedName,
-  lineAt,
-  parseCellRef,
-  parseCueTarget,
-  type UnitText,
-} from "./units";
+import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
@@ -122,14 +117,10 @@ export function parseLocation(value: unknown): CitationLocation | null {
         ? { kind, at, screen, from, to }
         : null;
     }
-    case "rows":
-      if (!isCount(from) || !isCount(to) || to < from) return null;
-      return withArea({
-        kind,
-        sheet: typeof location.sheet === "string" ? location.sheet : null,
-        from,
-        to,
-      });
+    case "rows": {
+      const parsed = parseRowsLocation(location);
+      return parsed ? withArea(parsed) : null;
+    }
     case "section": {
       const comment = location.comment;
       const author =
@@ -266,8 +257,9 @@ export function formatLocation(
     case "rows": {
       const range = span(location.from, location.to);
       const plural = location.to !== location.from;
+      const hidden = location.hidden ? ".hidden" : "";
       return location.sheet
-        ? t(plural ? "location.sheetRows.other" : "location.sheetRows.one", {
+        ? t(`location.sheetRows${hidden}.${plural ? "other" : "one"}`, {
             sheet: location.sheet,
             range,
           })
@@ -436,17 +428,14 @@ export function unitLocation(unit: UnitText): CitationLocation | null {
  * Where a quote is in the text of Units (see `joinUnits`), matched as the
  * Citation check matches it, number formatting normalised in sheets' rows,
  * and in slides when the quote isn't found as it is (see `numbersIn`; and
- * lost f-ligatures forgiven with `lostLigatures`, of their Document); null
- * if it isn't there.
+ * lost f-ligatures forgiven with `lostLigatures`; `near`: see `quoteInText`); null if not there.
  */
 export function quoteInUnits(
   units: readonly UnitText[],
   quote: string,
-  options: Pick<MatchOptions, "lostLigatures" | "unique"> = {},
+  options: Pick<MatchOptions, "lostLigatures" | "unique"> & { near?: TextRange } = {},
 ): TextRange[] | null {
-  const { text } = joinUnits(units);
-  if (!quote || text.trim() === "") return null;
-  return findQuote(text, quote, { ...options, numbers: numbersIn(units) });
+  return quoteInText(joinUnits(units).text, quote, { ...options, numbers: numbersIn(units) });
 }
 
 /**
@@ -634,22 +623,16 @@ export function locationOf(
     }
     case "rows": {
       const whole = { from: first.label?.from ?? 1, to: last.label?.to ?? first.label?.to ?? 1 };
-      let rows: number[] = [];
-      const headerRows: number[] = [];
-      for (const part of parts) {
-        const unit = units[part.unit] as UnitText;
-        const headerRow = unit.label?.header ? unit.label.rows?.[0] : undefined;
-        for (const anchor of anchorsOf(unit)) {
-          if (anchor.start >= part.end || anchor.end <= part.start) continue;
-          const row = parseCellRef(anchor.target)?.row;
-          if (row === undefined) continue;
-          (row === headerRow ? headerRows : rows).push(row);
-        }
-      }
-      if (rows.length === 0) rows = headerRows;
+      const { rows, columns, hidden } = rowsCited(units, parts);
       const range =
         rows.length > 0 ? { from: Math.min(...rows), to: Math.max(...rows) } : clamp(whole);
-      return { kind: "rows", sheet: first.label?.sheet ?? null, ...range };
+      return {
+        kind: "rows",
+        sheet: first.label?.sheet ?? null,
+        ...range,
+        ...(columns && { columns }),
+        ...(hidden && { hidden }),
+      };
     }
     case "cues": {
       const times: { startMs: number; endMs: number }[] = [];

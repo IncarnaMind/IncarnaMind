@@ -9,14 +9,15 @@
  * hash still match.
  */
 import { targetHash } from "../../shared/proposals";
+import { printedWrapsAsSpaces } from "../answers/wholeSentences";
+import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
-import { CITE_ALPHABET, isEditDistanceOne, randomCiteCode } from "./citations";
+import { CITE_ALPHABET, randomCiteCode } from "./citations";
 import {
   MAX_SHORT_HANDLE_SENTENCES,
   passageCheckSeed,
   SHORT_CITE_BIGRAM_SET,
   SHORT_NUMBER_STAND_IN,
-  sentenceFromShortCheck,
   shortCiteCheck,
   shortCiteCheckFromSeed,
   shortSentenceTag,
@@ -46,6 +47,8 @@ function encodePassageCode(value: number): string {
   return code;
 }
 
+const MIDDLE_INITIAL =
+  /(?!(?:Appendix|Section|Part|Chapter|Table|Figure|Exhibit)\b)(\p{Lu}\p{Ll}+(?: +| *\r?\n *)\p{Lu})\.(?=(?: +| *\r?\n *)\p{Lu}\p{Ll}+[.,;])/gu;
 const HAS_WORD_CHAR = /\p{L}|\p{N}/u;
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
@@ -95,12 +98,15 @@ export interface PassageCiteLookup {
   contentHash: string;
   textHash: string;
   quote: string;
+  /** UTF-16 range of this sentence inside the Passage's text. */
+  span?: { start: number; end: number };
   /** The Passage's sentences up to and including the one looked up. */
   leading: readonly string[];
   place?: PassagePlace;
 }
 
 export interface PassageTextSnapshot {
+  documentKind?: DocumentKind;
   passageId?: string;
   contentHash: string;
   text: string;
@@ -126,17 +132,6 @@ export interface PassageHandleInfo {
   place?: PassagePlace;
 }
 
-export interface NearSentenceRef {
-  handle: string;
-  index: number;
-}
-
-export interface NearShortSentenceRef {
-  passageNumber: number;
-  index: number;
-  check: string;
-}
-
 export interface PassageCiteStorage {
   db: Database;
   now: () => string;
@@ -144,46 +139,51 @@ export interface PassageCiteStorage {
 }
 
 /**
- * Splits `fullText` line-by-line into trimmed non-empty sentence spans with exact character
+ * Splits `fullText` into trimmed non-empty sentence spans with exact character
  * offsets. Shared between sentence Citation indexing and `sentencesOf` in `access.ts`.
  */
 export function sentenceSpansOf(
   fullText: string,
-  options?: { maxChars?: number; requireWord?: boolean },
+  options?: { maxChars?: number; requireWord?: boolean; documentKind?: DocumentKind },
 ): PassageSentenceSpan[] {
   const maxChars = options?.maxChars ?? Number.POSITIVE_INFINITY;
   const requireWord = options?.requireWord ?? false;
   const spans: PassageSentenceSpan[] = [];
+  const kind = options?.documentKind;
+  const printed = kind === "pdf" || kind === "text";
+  const flow = printed ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 ")) : fullText;
+  const add = (part: string, at: number) => {
+    const text = part.trim();
+    if (!text || text.length > maxChars || (requireWord && !HAS_WORD_CHAR.test(text))) return;
+    const start = at + part.length - part.trimStart().length;
+    spans.push({ index: spans.length + 1, start, end: start + text.length, text });
+  };
   let lineStart = 0;
-  while (lineStart < fullText.length) {
-    const nl = fullText.indexOf("\n", lineStart);
-    const lineEnd = nl === -1 ? fullText.length : nl;
-    const line = fullText.slice(lineStart, lineEnd);
-    if (line.trim() !== "") {
-      for (const { segment, index: segOffset } of sentenceSegmenter.segment(line)) {
-        const leading = segment.length - segment.trimStart().length;
-        const trimmed = segment.trim();
-        if (
-          trimmed.length === 0 ||
-          trimmed.length > maxChars ||
-          (requireWord && !HAS_WORD_CHAR.test(trimmed))
-        ) {
-          continue;
-        }
-        const start = lineStart + segOffset + leading;
-        const end = start + trimmed.length;
-        spans.push({ index: spans.length + 1, start, end, text: trimmed });
-      }
+  for (const line of flow.split("\n")) {
+    for (const { segment, index } of sentenceSegmenter.segment(line)) {
+      const at = lineStart + index;
+      const original = fullText.slice(at, at + segment.length);
+      // Keep lines addressable in overlong sentences and plain text records without sentence stops.
+      if (
+        original.includes("\n") &&
+        (original.trim().length > MAX_SENTENCE_CHARS ||
+          (kind === "text" && !/[.!?;。！？；](?:\s|$)/u.test(original)))
+      ) {
+        for (const part of sentenceSegmenter.segment(original)) add(part.segment, at + part.index);
+      } else add(original, at);
     }
-    if (nl === -1) break;
-    lineStart = nl + 1;
+    lineStart += line.length + 1;
   }
   return spans;
 }
 
 /** The sentences of a Passage that get a handle, numbered as its handles number them. */
-export function citeSpansOf(fullText: string): PassageSentenceSpan[] {
-  return sentenceSpansOf(fullText, { maxChars: MAX_SENTENCE_CHARS, requireWord: true });
+export function citeSpansOf(fullText: string, documentKind?: DocumentKind): PassageSentenceSpan[] {
+  return sentenceSpansOf(fullText, {
+    maxChars: MAX_SENTENCE_CHARS,
+    requireWord: true,
+    documentKind,
+  });
 }
 
 /**
@@ -649,10 +649,17 @@ export function createPassageCiteRegistry(options?: {
     passageOf?: (passageId: string, place?: PassagePlace) => PassageTextSnapshot | null,
     options?: { touch?: boolean },
   ): PassageCiteResolve => {
+    const changed = (): PassageCiteResolve => ({
+      status: "changed",
+      passageId: entry.passageId,
+      contentHash: entry.contentHash,
+      textHash: entry.textHash,
+      ...(entry.place && { place: entry.place }),
+    });
     let resolvedPassageId = entry.passageId;
     if (passageOf) {
       const live = passageOf(entry.passageId, entry.place);
-      const liveSpans = live !== null ? citeSpansOf(live.text) : null;
+      const liveSpans = live !== null ? citeSpansOf(live.text, live.documentKind) : null;
       const matches =
         live !== null &&
         liveSpans !== null &&
@@ -662,22 +669,10 @@ export function createPassageCiteRegistry(options?: {
         if (live.passageId) resolvedPassageId = live.passageId;
         if (entry.spans === null) entry.spans = liveSpans;
       } else if (!(entry.spans !== null && entry.place?.before !== undefined)) {
-        return {
-          status: "changed",
-          passageId: entry.passageId,
-          contentHash: entry.contentHash,
-          textHash: entry.textHash,
-          ...(entry.place && { place: entry.place }),
-        };
+        return changed();
       }
     } else if (entry.spans === null) {
-      return {
-        status: "changed",
-        passageId: entry.passageId,
-        contentHash: entry.contentHash,
-        textHash: entry.textHash,
-        ...(entry.place && { place: entry.place }),
-      };
+      return changed();
     }
 
     const span = entry.spans[index - 1];
@@ -689,6 +684,7 @@ export function createPassageCiteRegistry(options?: {
       contentHash: entry.contentHash,
       textHash: entry.textHash,
       quote: span.text,
+      span: { start: span.start, end: span.end },
       leading: entry.spans.slice(0, index).map((each) => each.text),
       ...(entry.place && { place: entry.place }),
     };
@@ -776,7 +772,7 @@ export function createPassageCiteRegistry(options?: {
     let resolvedPassageId = entry.passageId;
     if (passageOf) {
       const live = passageOf(entry.passageId, entry.place);
-      const liveSpans = live !== null ? citeSpansOf(live.text) : null;
+      const liveSpans = live !== null ? citeSpansOf(live.text, live.documentKind) : null;
       const matches =
         live !== null &&
         liveSpans !== null &&
@@ -872,121 +868,6 @@ export function createPassageCiteRegistry(options?: {
     return shortCiteCheck(entry.pairingId, entry.passageId, entry.contentHash, index) === check;
   };
 
-  const POSITIVE_INDEX = /^[1-9]\d{0,4}$/;
-  const LEADING_INDEX = /^([1-9]\d{0,3})/;
-  const TRANSPOSED_RIGHT = /^([1-9]?\d{0,2})([a-z])(\d)([a-z])$/;
-
-  /**
-   * Sentence refs (`handle.index`) owned by `pairingId` whose string form is at edit distance 1
-   * from `rawInner` (excluding exact-handle index mismatches, which `inspectHandle` reports as
-   * out-of-range) (#4033).
-   */
-  const nearSentenceRefs = (pairingId: string, rawInner: string): NearSentenceRef[] => {
-    if (rawInner.length < 4) return [];
-    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
-    if (!store) return [];
-    const dot = rawInner.indexOf(".");
-    const singleDot = dot !== -1 && rawInner.indexOf(".", dot + 1) === -1;
-    const left = singleDot ? rawInner.slice(0, dot) : "";
-    const right = singleDot ? rawInner.slice(dot + 1) : "";
-    const rightIndex = singleDot && POSITIVE_INDEX.test(right) ? Number(right) : null;
-    const found: NearSentenceRef[] = [];
-    const seen = new Set<string>();
-    const add = (handle: string, index: number) => {
-      const tag = `${handle}.${index}`;
-      if (seen.has(tag) || !isEditDistanceOne(tag, rawInner)) return;
-      seen.add(tag);
-      found.push({ handle, index });
-    };
-    for (const handle of store.byHandle.keys()) {
-      const hLen = handle.length;
-      if (rawInner.length < hLen + 1) continue;
-      if (singleDot) {
-        if (rightIndex !== null && isEditDistanceOne(handle, left)) {
-          add(handle, rightIndex);
-        }
-        // Adjacent transposition of the last handle character and the dot (`k3x9a.22` vs `k3x9a2.2`).
-        if (left === handle.slice(0, -1) && right.startsWith(handle[hLen - 1] ?? "")) {
-          const rest = right.slice(1);
-          if (POSITIVE_INDEX.test(rest)) add(handle, Number(rest));
-        }
-      } else if (dot === -1 && rawInner.startsWith(handle)) {
-        const droppedDot = rawInner.slice(hLen);
-        if (POSITIVE_INDEX.test(droppedDot)) add(handle, Number(droppedDot));
-        if (rawInner.length >= hLen + 2) {
-          const wrongSep = rawInner.slice(hLen + 1);
-          if (POSITIVE_INDEX.test(wrongSep)) add(handle, Number(wrongSep));
-        }
-      }
-    }
-    return found;
-  };
-
-  /**
-   * Short sentence refs (`P.Sxx`) owned by `pairingId` whose inner form is at edit distance 1 from
-   * `rawInner` (without `[:` and `]`), covering single-char typos in `P`, `S`, `.`, or `xx` (#4033, #4065).
-   */
-  const nearShortSentenceRefs = (pairingId: string, rawInner: string): NearShortSentenceRef[] => {
-    if (rawInner.length < 3) return [];
-    const store = storage ? storeOf(pairingId) : perPairing.get(pairingId);
-    if (!store) return [];
-    const dot = rawInner.indexOf(".");
-    const singleDot = dot !== -1 && rawInner.indexOf(".", dot + 1) === -1;
-    const right = singleDot ? rawInner.slice(dot + 1) : "";
-    const tail2 = rawInner.slice(-2);
-    const hasTailBigram = SHORT_CITE_BIGRAM_SET.has(tail2);
-    const rightLeading = singleDot ? LEADING_INDEX.exec(right) : null;
-    const rightLeadNum = rightLeading ? Number(rightLeading[1]) : null;
-    const rightTransposed = singleDot ? TRANSPOSED_RIGHT.exec(right) : null;
-    const rightTransNum = rightTransposed
-      ? Number(`${rightTransposed[1] ?? ""}${rightTransposed[3] ?? ""}`)
-      : null;
-
-    const found: NearShortSentenceRef[] = [];
-    const seen = new Set<string>();
-    for (const [passageNumber, entry] of store.byNumber.entries()) {
-      const pStr = String(passageNumber);
-      if (rawInner.length < Math.max(3, pStr.length + 2) || rawInner.length > pStr.length + 8) {
-        continue;
-      }
-      const seed = passageCheckSeed(entry.pairingId, entry.passageId, entry.contentHash);
-      const candidates = new Set<number>();
-      if (hasTailBigram) {
-        const fromBigram = sentenceFromShortCheck(seed, tail2);
-        if (fromBigram !== null) candidates.add(fromBigram);
-      }
-      if (
-        rightLeadNum !== null &&
-        rightLeadNum >= 1 &&
-        rightLeadNum <= MAX_SHORT_HANDLE_SENTENCES
-      ) {
-        candidates.add(rightLeadNum);
-      }
-      if (
-        rightTransNum !== null &&
-        rightTransNum >= 1 &&
-        rightTransNum <= MAX_SHORT_HANDLE_SENTENCES
-      ) {
-        candidates.add(rightTransNum);
-      }
-      if (dot === -1 && rawInner.startsWith(pStr)) {
-        for (const offset of [pStr.length, pStr.length + 1]) {
-          const lead = LEADING_INDEX.exec(rawInner.slice(offset));
-          const n = lead ? Number(lead[1]) : null;
-          if (n !== null && n >= 1 && n <= MAX_SHORT_HANDLE_SENTENCES) candidates.add(n);
-        }
-      }
-      for (const index of candidates) {
-        const check = shortCiteCheckFromSeed(seed, index);
-        const tag = `${passageNumber}.${index}${check}`;
-        if (tag === rawInner || seen.has(tag) || !isEditDistanceOne(tag, rawInner)) continue;
-        seen.add(tag);
-        found.push({ passageNumber, index, check });
-      }
-    }
-    return found;
-  };
-
   return {
     runPrefix,
 
@@ -998,9 +879,10 @@ export function createPassageCiteRegistry(options?: {
       contentHash: string,
       fullText: string,
       place?: PassagePlace,
+      documentKind?: DocumentKind,
     ): PassageCiteEntry {
       const store = storeOf(pairingId);
-      const spans = citeSpansOf(fullText);
+      const spans = citeSpansOf(fullText, documentKind);
       const usesShort = spans.length <= MAX_SHORT_HANDLE_SENTENCES;
       const textHash = passageTextHash(fullText, spans);
       const k = keyOf(passageId, contentHash, textHash);
@@ -1056,10 +938,6 @@ export function createPassageCiteRegistry(options?: {
 
     ownsExactShortHandle,
 
-    nearSentenceRefs,
-
-    nearShortSentenceRefs,
-
     /**
      * Widest stand-in Passage number for measuring a result before indexing up to `pending` new
      * Passages: at least `SHORT_NUMBER_STAND_IN` (5 digits), widening to all-9s of the widest
@@ -1071,6 +949,10 @@ export function createPassageCiteRegistry(options?: {
       const maxNumber = Math.max(store.nextNumber - 1 + added, SHORT_NUMBER_STAND_IN);
       return 10 ** String(maxNumber).length - 1;
     },
+
+    /** Monotonic version for this pairing's issued handles, so preview caches drop stale misses. */
+    issuedVersion: (id: string) =>
+      (perPairing.get(id)?.nextNumber ?? 0) + (perPairing.get(id)?.byHandle.size ?? 0),
 
     forgetPairing(pairingId: string, at?: string): void {
       const store = perPairing.get(pairingId);

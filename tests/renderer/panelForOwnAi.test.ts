@@ -126,23 +126,21 @@ const { act, createElement } = await import("react");
 const { createRoot } = await import("react-dom/client");
 await import("../../src/renderer/src/commands/app");
 const { commands } = await import("../../src/renderer/src/commands/registry");
-const { assistantHandle, composerHandle, noteHandle } = await import(
-  "../../src/renderer/src/commands/handles"
-);
-const { focusComposer } = await import("../../src/renderer/src/commands/assistant");
+const { noteHandle } = await import("../../src/renderer/src/commands/handles");
 const { useAppStore } = await import("../../src/renderer/src/store");
-const { useComposer } = await import("../../src/renderer/src/composer");
-const { openConversation } = await import("../../src/renderer/src/conversations");
+const { openConversation, useConversations } = await import("../../src/renderer/src/conversations");
+const { closeOldConversation, useOldConversationSheet } = await import(
+  "../../src/renderer/src/oldConversationSheet"
+);
 const { requestEdit, useEdits } = await import("../../src/renderer/src/editWithAi");
 const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
 const { putQuoteInComposer } = await import("../../src/renderer/src/viewer/selectionActions");
-const { askGroup } = await import("../../src/renderer/src/palette");
 const { askHelpInAssistant } = await import("../../src/renderer/src/meetingHelp");
 const { useMeetings } = await import("../../src/renderer/src/meetings");
-const { useFoldForOwnAi, useHiddenForOwnAi, useNoAiConnected, useNoAiForNote, useOwnAiPillAt } =
-  await import("../../src/renderer/src/ownAiPanel");
-const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
+const { useNoAiConnected, useNoAiForNote, useOwnAiPillAt, useOwnAiRead } = await import(
+  "../../src/renderer/src/ownAiPanel"
+);
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const menuLinePath = "../../src/renderer/src/editor/useMenuEditLine.ts";
 const {
@@ -150,7 +148,7 @@ const {
 }: { useMenuEditLine: (editor: Editor, mindId: string, readOnly: boolean) => void } = await import(
   menuLinePath
 );
-const noteFootAskPath = "../../src/renderer/src/components/assistant/NoteFootAsk.tsx";
+const noteFootAskPath = "../../src/renderer/src/components/noteAsk/NoteFootAsk.tsx";
 const {
   NoteFootAsk,
 }: { NoteFootAsk: (props: { mindId: string; example?: boolean }) => React.JSX.Element | null } =
@@ -179,13 +177,7 @@ const READINESS: Record<Kind, ChatReadiness> = {
 };
 
 /** The window of a User of `kind`, with one tab in front, as the core keeps it. */
-function user(
-  kind: Kind,
-  { item = { kind: "mind", mindId: MIND }, assistant = DEFAULT_ASSISTANT } = {} as {
-    item?: TabItem;
-    assistant?: AssistantPlace;
-  },
-) {
+function user(kind: Kind, { item = { kind: "mind", mindId: MIND } } = {} as { item?: TabItem }) {
   const readers = kind === "neither" || kind === "disconnected" ? [] : [CLAUDE];
   bridge.agentsOn = kind !== "neither";
   bridge.readers = new Map([
@@ -206,7 +198,7 @@ function user(
     focusedGroupId: "group",
     reopenable: 0,
     conversationId: null,
-    assistant,
+    assistant: DEFAULT_ASSISTANT,
   } as WindowLayout;
   useAppStore.setState({
     chatReadiness: READINESS[kind],
@@ -219,8 +211,6 @@ function user(
 
 let unmount: (() => Promise<void>) | null = null;
 const state = {
-  hidden: false,
-  quiet: false,
   /** The pill at the foot of the Note `MIND`, of `OTHER`, and of `EXAMPLE`. */
   pill: null as ReturnType<typeof useOwnAiPillAt>,
   otherPill: null as ReturnType<typeof useOwnAiPillAt>,
@@ -237,12 +227,10 @@ async function shown() {
   page.body.append(container);
   const root = createRoot(container);
   const Probe = () => {
-    useFoldForOwnAi();
+    useOwnAiRead();
     state.pill = useOwnAiPillAt(MIND);
     state.otherPill = useOwnAiPillAt(OTHER);
     state.examplePill = useOwnAiPillAt(EXAMPLE);
-    state.hidden = useHiddenForOwnAi();
-    state.quiet = useQuietAssistant();
     state.noAi = useNoAiForNote(MIND);
     state.noneConnected = useNoAiConnected();
     return null;
@@ -296,126 +284,41 @@ const offered = (id: Parameters<typeof commands.get>[0], ctx = NO_CONTEXT) => {
   return command.when?.({ ...ctx }) ?? true;
 };
 
-/** The assistant's own commands, which act on the panel; each opens or needs it. */
-const PANEL_COMMANDS = [
-  "assistant.dock-right",
-  "assistant.dock-left",
-  "assistant.dock-bottom",
-  "assistant.float",
-  "assistant.fold",
-  "assistant.newChat",
-  "assistant.history",
-  "composer.addFiles",
-  "answer.addToNote",
-  "assistant.copyAnswer",
-  "assistant.regenerateAnswer",
-  "answer.useAllDocuments",
-  "answer.stop",
-  "assistant.writeNote",
-  "assistant.clear",
-  "research.start",
-  "analysis.start",
-  "meeting.help-open",
-] as const;
-
 beforeEach(() => {
   bridge.asked = [];
   bridge.runsHere = [];
   bridge.editWithAi.mockClear();
   bridge.getConversation.mockClear();
   bridge.showMeetingPanel.mockClear();
-  assistantHandle.current = { openHistory: () => undefined };
-  composerHandle.current = { addFiles: () => undefined } as never;
   useEdits.setState({ pending: {}, problems: {} });
-  useComposer.setState({ focusWanted: false } as never);
   useAgentAsked.setState({ byKey: {} });
 });
 afterEach(async () => {
   await unmount?.();
   unmount = null;
-  assistantHandle.current = null;
-  composerHandle.current = null;
 });
 
-describe("the panel itself", () => {
-  // protects=rows 1 and 2: with no model the panel is out of sight whatever place was kept, open by the User or folded, their AI connected, disconnected or never connected (#3767), so no rail, header or menu of it shows and a window that had it open shows the Note alone; with a model it shows; fails_when=any kept place shows it to a User with no model, or hides it from one with a model
-  test.each([
-    ["kept as it starts", DEFAULT_ASSISTANT],
-    ["opened by the User before", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" }],
-    ["folded by the User before", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" }],
-  ] as const)("%s", async (_kept, assistant) => {
-    user("own AI", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
-    await unmount?.();
-    user("model", { assistant });
-    expect(await shown()).toMatchObject({ hidden: false, quiet: false });
-    await unmount?.();
-    user("neither", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
-    await unmount?.();
-    user("disconnected", { assistant });
-    expect(await shown()).toMatchObject({ hidden: true, quiet: true });
-  });
-
-  // protects=#3764, #3767: their AI disconnected or never connected, the panel stays out of sight and the Note's foot says what asking needs; one connected has no such line; fails_when=the panel shows with no model, or the line shows beside an AI that reads the Note
-  test("no AI of theirs: no panel, and the Note's foot says what asking needs", async () => {
-    user("disconnected", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
-    expect(await shown()).toMatchObject({
-      hidden: true,
-      pill: null,
-      noAi: true,
-      noneConnected: true,
-    });
-    expect(useAppStore.getState().layout?.assistant.folded).toBe(true);
-    for (const id of PANEL_COMMANDS) expect([id, offered(id)]).toEqual([id, false]);
+describe("the Note's foot", () => {
+  // protects=#3764, #3767, #4255: their AI disconnected or never connected (a profile that still has a model in the app included), the Note's foot says what asking needs; one connected has no such line; fails_when=the line fails to show for a profile with no AI of its own, or shows with one connected
+  test("no AI of theirs: the Note's foot says what asking needs", async () => {
+    user("disconnected");
+    expect(await shown()).toMatchObject({ pill: null, noAi: true, noneConnected: true });
     await unmount?.();
     user("own AI");
     expect(await shown()).toMatchObject({ noAi: false, noneConnected: false });
     await unmount?.();
     user("neither");
-    expect(await shown()).toMatchObject({ hidden: true, noAi: true, noneConnected: true });
-    for (const id of PANEL_COMMANDS) expect([id, offered(id)]).toEqual([id, false]);
-  });
-
-  // protects=turning a model on brings the panel, its toggle and its commands back, and the fold made for their own AI goes; fails_when=the panel stays hidden, a command stays unoffered, or it stays folded for an AI the User no longer needs for it
-  test("a model set up brings the panel and its toggle back", async () => {
-    user("own AI");
-    await shown();
-    expect(offered("assistant.fold")).toBe(false);
-    await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
-    await act(async () => undefined);
-    expect(state).toMatchObject({ hidden: false, quiet: false, pill: null });
-    expect(useAppStore.getState().layout?.assistant.folded).toBe(false);
-    for (const id of PANEL_COMMANDS.filter((each) => each !== "meeting.help-open")) {
-      expect([id, offered(id)]).toEqual([id, true]);
-    }
-  });
-});
-
-describe("its commands and keys", () => {
-  // protects=row 3: none of the panel's commands is offered in ⌘K, a menu or its keys to the own-AI User, Research and Analysis among them; with a model each is, as before; fails_when=any is offered with the panel out of sight, or one is lost for a User with a model
-  test.each(PANEL_COMMANDS)("%s", async (id) => {
-    user("own AI");
-    await shown();
-    expect(offered(id)).toBe(false);
+    expect(await shown()).toMatchObject({ noAi: true, noneConnected: true });
     await unmount?.();
+    // A profile with a model in the app and no AI of its own also sees "Asking needs your AI · Connect your AI".
     user("model");
-    await shown();
-    expect(offered(id)).toBe(true);
-  });
-
-  // protects=row 16: what used to put the cursor in the composer does nothing to the panel while it is out of sight; fails_when=it unfolds the panel or asks the composer for the focus
-  test("the composer's focus moves nothing", async () => {
-    user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
-    await shown();
-    focusComposer();
-    expect(useAppStore.getState().layout?.assistant.folded).toBe(true);
-    expect(useComposer.getState().focusWanted).toBe(false);
+    bridge.readers = new Map();
+    expect(await shown()).toMatchObject({ noAi: true, noneConnected: true });
   });
 });
 
 describe("⌘J", () => {
-  // protects=row 4: ⌘J asks the own AI about the Note in front, or the Document in front with the question typed there, and is offered nowhere there is nothing to hand over; with neither, it opens the panel as before; fails_when=it asks nothing, asks about the wrong thing, or is offered on the Library
+  // protects=row 4: ⌘J asks the own AI about the Note in front, or the Document in front with the question typed there, and is offered nowhere there is nothing to hand over; with no AI connected it is still offered, for Connect your AI; fails_when=it asks nothing, asks about the wrong thing, or is offered on the Library
   test("asks about the Note, or the Document, in front", async () => {
     user("own AI");
     await shown();
@@ -553,7 +456,6 @@ describe("⌘J", () => {
     await commands.run("composer.focus");
     expect(focus).toHaveBeenCalledOnce();
     expect(bridge.asked).toEqual([]);
-    expect(useComposer.getState().focusWanted).toBe(false);
     foot.remove();
   });
 });
@@ -595,8 +497,8 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
   test("Explain", async () => {
     user("own AI");
     await shown();
-    const { editor, doc } = selectedNote();
-    expect(await explainSelection(editor, MIND, doc)).toBe(true);
+    const { editor } = selectedNote();
+    expect(await explainSelection(editor, MIND)).toBe(true);
     expect(bridge.asked).toEqual([
       {
         pairingId: CLAUDE.id,
@@ -610,7 +512,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     user("neither");
     await shown();
     const asked = selectedNote();
-    await explainSelection(asked.editor, MIND, asked.doc);
+    await explainSelection(asked.editor, MIND);
     expect(bridge.asked).toHaveLength(1);
     expect(useEdits.getState().problems[MIND]).toMatchObject({ kind: "not-ready" });
   });
@@ -626,7 +528,7 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
       await shown();
       bridge.readers.set(`${MIND}/`, []);
       const { editor, doc } = selectedNote();
-      if (action === "explain") await explainSelection(editor, MIND, doc);
+      if (action === "explain") await explainSelection(editor, MIND);
       else await requestEdit(editor, MIND, doc, action, instruction, undefined, "menu");
       expect(bridge.asked).toEqual([]);
       expect(useEdits.getState().problems[MIND]).toMatchObject({
@@ -637,15 +539,35 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     },
   );
 
-  // protects=row 5: with a model, each action asks the model as before and no own AI; fails_when=a User with a model is sent to their own AI
-  test("with a model, as before", async () => {
+  // protects=row 5, #4255: with a model set up, actions hand over to the User's own AI (or show what asking needs when none is connected); fails_when=a model profile asks the retired model path or says nothing with no own AI
+  test("with a model: hands to own AI or says what asking needs", async () => {
     user("model");
     await shown();
     const { editor, doc } = selectedNote();
-    void requestEdit(editor, MIND, doc, "improve", undefined, undefined, "menu");
-    await act(async () => undefined);
-    expect(bridge.editWithAi).toHaveBeenCalledOnce();
+    await requestEdit(editor, MIND, doc, "improve", undefined, undefined, "menu");
+    expect(bridge.editWithAi).not.toHaveBeenCalled();
+    expect(bridge.asked).toEqual([
+      {
+        pairingId: CLAUDE.id,
+        mindId: MIND,
+        ask: { kind: "selection", text: SELECTED, action: "improve" },
+      },
+    ]);
+    await unmount?.();
+
+    bridge.asked = [];
+    user("model");
+    bridge.readers = new Map();
+    await shown();
+    const noOwn = selectedNote();
+    await requestEdit(noOwn.editor, MIND, noOwn.doc, "improve", undefined, undefined, "menu");
+    expect(bridge.editWithAi).not.toHaveBeenCalled();
     expect(bridge.asked).toEqual([]);
+    expect(useEdits.getState().problems[MIND]).toMatchObject({
+      kind: "not-ready",
+      readiness: NO_MODEL,
+      menu: { blockId: "p1" },
+    });
   });
 
   // protects=row 6: ⌘K's Translate… and Edit with AI… hand the words over with the language or the change left to the User's message, where they used to type it in the composer; fails_when=the composer is asked for, or nothing is handed over
@@ -660,7 +582,23 @@ describe("Improve, Shorten, Translate, Edit with AI… and Explain", () => {
     expect(bridge.asked).toEqual([
       { pairingId: CLAUDE.id, mindId: MIND, ask: { kind: "selection", text: SELECTED, ...asked } },
     ]);
-    expect(useComposer.getState().focusWanted).toBe(false);
+  });
+
+  // protects=#4257: a profile with a model and no AI of its own is not offered dead selection AI commands in ⌘K; fails_when=the palette lists Improve, Shorten, Translate, Explain or Edit with AI… only to show the connect notice
+  test("a profile with a model and no AI of its own hides selection AI commands in ⌘K", async () => {
+    user("model");
+    bridge.readers = new Map();
+    await shown();
+    selectedNote();
+    for (const id of [
+      "edit.withAi",
+      "edit.improve",
+      "edit.shorten",
+      "edit.translate",
+      "edit.explain",
+    ] as const) {
+      expect(offered(id), id).toBe(false);
+    }
   });
 });
 
@@ -700,26 +638,15 @@ describe("a Note's Ask", () => {
     await unmount?.();
     user("model");
     sideBySide();
-    expect(await shown()).toMatchObject({ pill: null, otherPill: null, examplePill: null });
+    expect(await shown()).toMatchObject({
+      pill: { mindId: MIND, documentId: null, agents: [CLAUDE] },
+      otherPill: { mindId: OTHER, documentId: null, agents: [CLAUDE] },
+      examplePill: null,
+    });
   });
 });
 
 describe("asking from elsewhere", () => {
-  // protects=row 11, #3764, #3767: with no model, an AI of theirs connected, disconnected or never connected, ⌘K has no Ask row: the Note's foot is the one place to ask; with a model, the row asks in the panel; fails_when=⌘K offers a way to ask that can't answer, or loses the row where the panel is
-  test("⌘K's typed Ask", async () => {
-    const rows = () =>
-      askGroup("What did fuel cost?", "New chat", (key, params) => translate("en", key, params));
-    for (const kind of ["own AI", "disconnected", "model", "neither"] as const) {
-      await unmount?.();
-      unmount = null;
-      user(kind);
-      await shown();
-      const names = rows().flatMap((group) => group.items.map((item) => item.name));
-      const asks = kind === "model";
-      expect([kind, names]).toEqual([kind, asks ? ["Ask “What did fuel cost?”"] : []]);
-    }
-  });
-
   // protects=row 12: Ask about this Document or Folder asks the own AI with them named and the question left to the User; fails_when=it waits in the panel, or names something else
   test("Ask about this Document, and this Folder", async () => {
     user("own AI", { item: { kind: "library" } });
@@ -758,7 +685,7 @@ describe("asking from elsewhere", () => {
     ]);
   });
 
-  // protects=row 13: words picked in a Document go to the own AI with the Document and their page, and no chip waits in the panel; a pick with no words names the Document alone; with a model the chip waits as before; fails_when=the words go to the composer out of sight, or lose their Document or page
+  // protects=row 13: words picked in a Document go to the own AI with the Document and their page; a pick with no words names the Document alone; a model set up changes nothing; fails_when=the words go nowhere, or lose their Document or page
   test("the viewer's Ask about this", async () => {
     user("own AI", { item: { kind: "document", documentId: DOC } });
     await shown();
@@ -799,44 +726,20 @@ describe("asking from elsewhere", () => {
 
     user("model", { item: { kind: "document", documentId: DOC } });
     await shown();
-    expect(putQuoteInComposer(pick)).toEqual(pick);
-    expect(bridge.asked).toHaveLength(2);
+    expect(putQuoteInComposer(pick)).toBeNull();
+    await act(async () => undefined);
+    expect(bridge.asked).toHaveLength(3);
   });
 
-  // protects=row 14: a Conversation the User already has opens to be read, the one time the panel shows, until they fold it; fails_when=their own history can't be read, or the panel stays after they fold it
-  test("a Conversation they have opens to be read, until they fold the panel", async () => {
-    user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
+  // protects=row 14, #4255, #4273: openConversation opens the read-only sheet; fails_when=an earlier conversation can't be opened to read
+  test("openConversation opens the read-only sheet", async () => {
+    user("own AI");
     await shown();
     expect(await openConversation("conversation-old")).toBe(true);
     await act(async () => undefined);
-    expect(state.hidden).toBe(false);
-    expect(useAppStore.getState().layout?.assistant.folded).toBe(false);
-    expect(offered("assistant.fold")).toBe(true);
-    await act(async () => useAppStore.getState().placeAssistant({ folded: true }));
-    expect(state.hidden).toBe(true);
-    expect(offered("assistant.fold")).toBe(false);
-  });
-
-  // protects=row 14: while a Conversation is read in the panel, the selection menu's actions still go to their AI and the panel's own features stay unoffered: the reading only shows the panel; fails_when=an action asks the model that isn't set up, or Research or Analysis is offered
-  test("reading a Conversation changes where nothing goes", async () => {
-    user("own AI", { assistant: { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" } });
-    await shown();
-    await openConversation("conversation-old");
-    await act(async () => undefined);
-    expect(state.hidden).toBe(false);
-    const { editor, doc } = selectedNote();
-    await requestEdit(editor, MIND, doc, "shorten", undefined, undefined, "menu");
-    expect(bridge.asked).toEqual([
-      {
-        pairingId: CLAUDE.id,
-        mindId: MIND,
-        ask: { kind: "selection", action: "shorten", text: SELECTED },
-      },
-    ]);
-    expect(bridge.editWithAi).not.toHaveBeenCalled();
-    expect(offered("research.start")).toBe(false);
-    expect(offered("analysis.start")).toBe(false);
-    await act(async () => useAppStore.getState().placeAssistant({ folded: true }));
+    expect(useOldConversationSheet.getState().openId).toBe("conversation-old");
+    expect(useConversations.getState().openId).toBeNull();
+    closeOldConversation();
   });
 
   // protects=row 15: call help asked with only their own AI is read in the floating panel, which shows, and the assistant opens no Conversation for it; fails_when=the help opens the panel, or its answer has nowhere to show
@@ -922,9 +825,9 @@ describe("the line about words handed over (#3612)", () => {
 
   // protects=Explain lands nothing in the Note: its line goes at that connection's first call about the Note, which has the words, since the answer comes in its own app; fails_when=it waits for a change that never comes
   test("Explain: gone at the first call about the Note", async () => {
-    const { editor, doc } = await withLine();
+    const { editor } = await withLine();
     await act(async () => {
-      await explainSelection(editor, MIND, doc);
+      await explainSelection(editor, MIND);
     });
     expect(lineNow(editor)?.text).toBe(
       "Copied for Claude Code: paste the request there and send it.",
@@ -982,7 +885,7 @@ describe("the Note's handoff line (#4049)", () => {
   }
 
   test.each([
-    ["Gemini CLI", "gemini-cli", "en", "Ask in Gemini CLI’s window."],
+    ["Gemini CLI", "gemini-cli", "en", null],
     ["Cursor", "cursor", "zh-CN", "在 Cursor 窗口中提问。"],
     ["Goose", "other", "zh-CN", "在 Goose 窗口中提问。"],
     ["My AI", null, "en", "Ask in My AI’s window."],

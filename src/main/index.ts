@@ -18,13 +18,10 @@ import {
   createCore,
   resolveLanguage,
   type Settings,
-  type TaskKind,
 } from "../core";
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
-import { defaultOllamaUrl } from "../core/providers/kinds";
-import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
 import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
@@ -37,6 +34,7 @@ import {
   themeWindow,
   windowColour,
 } from "./appearance";
+import { watchAppFocus } from "./appFocus";
 import { showDevelopmentDockIcon, windowIcon } from "./appIcon";
 import { createAppLinkInbox } from "./appLinkInbox";
 import { closingLastWindowQuits, keptRunning, startsWithoutWindow } from "./background";
@@ -49,6 +47,7 @@ import { allowCanvases, CANVAS_SCHEME_PRIVILEGES, serveCanvases } from "./canvas
 import { DOCUMENT_SCHEME_PRIVILEGES, serveDocumentFiles } from "./documentProtocol";
 import { CHECK_ENGINES_SWITCH, engineCheckDataFolder, runEngineCheck } from "./engineCheck";
 import { serveFileActions } from "./files";
+import { notifyAnotherCopyInDev } from "./instanceNotice";
 import {
   failUpdate,
   prepareUpdate,
@@ -64,9 +63,8 @@ import {
   openedAtLogin,
   usesSystemLoginItems,
 } from "./loginItem";
-import { isCaptureWindow } from "./meetings/captureWindow";
-import { isGuideWindow, servePermissionGuide } from "./meetings/guide";
-import { isPanelWindow, serveMeetingPanel } from "./meetings/panel";
+import { servePermissionGuide } from "./meetings/guide";
+import { serveMeetingPanel } from "./meetings/panel";
 import { watchSummaryClosing } from "./meetings/summaryClosing";
 import { forgetMenuWindow, installAppMenu, setFocusedMenuWindow } from "./menu";
 import { serveNoteTurnStream } from "./noteTurnStream";
@@ -80,6 +78,7 @@ import {
   refreshLoginShellEnvironments,
   systemBrowser,
 } from "./platform";
+import { createQuitWait } from "./quitWait";
 import { acquireInstance } from "./singleInstance";
 import {
   exitAfterFailedUpdate,
@@ -90,6 +89,7 @@ import {
 } from "./startDuringQuit";
 import {
   DOWNLOAD_BUTTON,
+  quitAfterStartupProblem,
   RELAUNCH_BUTTON,
   RELEASES_PAGE,
   startupDialog,
@@ -102,13 +102,16 @@ import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
+import { serveUpdateOffers, testUpdateSetup } from "./updateOffer";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
+import { holdQuitForWatchWorker } from "./watchQuit";
+import { isAppWindow, isListeningWindow } from "./windowRoles";
+import { showPreparedWindow } from "./windowShow";
 import {
   cascadeWindowPlace,
   createWindowStore,
   openSavedWindows,
   savedWindows,
-  showPreparedWindow,
   type WindowPlace,
 } from "./windowState";
 
@@ -134,7 +137,6 @@ if (dataDirOverride !== undefined) app.setPath("userData", resolve(dataDirOverri
 
 // The log in the data folder's `logs/`, from the start, so it has what goes wrong at startup too.
 const logger = startLogging(app.getPath("userData"));
-const appEnd = logAppEnd(app, logger);
 
 /** Whether IncarnaMind keeps running with its window closed (#189), as the last run left it until the core says. */
 let keepsRunning: () => boolean = (() => {
@@ -162,6 +164,7 @@ const instance = acquireInstance(
   { currentVersion: app.getVersion(), recoveryId: updateRecoveryId(process.argv) },
 );
 const ownsDataFolder = instance.kind === "owner";
+const appEnd = ownsDataFolder ? logAppEnd(app, logger) : null;
 const lastRun = instance.kind === "owner" ? instance.owner.lastRunEnd : null;
 if (lastRun?.kind === "app") {
   logger.warn("app.lastRunEndedUnexpectedly", { pid: lastRun.pid, startedAt: lastRun.startedAt });
@@ -179,36 +182,33 @@ const endsToTell = unexpectedEnds(
       : { kind: "session", unsaved: lastRun.unsaved, minds: lastRun.minds }),
 );
 if (instance.kind === "update") {
-  app.whenReady().then(async () => {
-    try {
-      await showUpdateProblem(systemLanguage(), instance.currentVersion, instance.targetVersion);
-    } catch (error) {
-      logger.exception("app.updateProblemFailed", error);
-    } finally {
-      app.exit(0);
-    }
-  });
+  quitAfterStartupProblem(
+    app,
+    () => showUpdateProblem(systemLanguage(), instance.currentVersion, instance.targetVersion),
+    (error) => logger.exception("app.updateProblemFailed", error),
+  );
 } else if (instance.kind === "busy") {
   logger.error("app.dataFolderBusy", { folder: app.getPath("userData") });
   // Before `ready`, Linux writes an error box to stderr and shows nothing (#1493).
-  app.whenReady().then(() => {
-    const { title, detail } = startupProblem(
-      systemLanguage(),
-      instance.phase === "quitting" ||
-        instance.phase === "starting" ||
-        instance.phase === "installing"
-        ? instance.phase
-        : "busy",
-    );
-    try {
+  quitAfterStartupProblem(
+    app,
+    () => {
+      const { title, detail } = startupProblem(
+        systemLanguage(),
+        instance.phase === "quitting" ||
+          instance.phase === "starting" ||
+          instance.phase === "installing"
+          ? instance.phase
+          : "busy",
+      );
       dialog.showErrorBox(title, detail);
-    } finally {
-      app.exit(0);
-    }
-  });
+    },
+    (error) => logger.exception("app.dataFolderBusyDialogFailed", error),
+  );
 } else if (!ownsDataFolder) {
   logger.info("app.anotherCopyRunning");
-  // Not `quit`: its `app.quit` line in the log would read as the running copy's.
+  notifyAnotherCopyInDev(app.getPath("userData"), app.isPackaged, reportLock);
+  // Runs before Chromium creates threads or child processes; no `app.quit` in the owner's log.
   app.exit(0);
 }
 if (instance.kind === "owner") {
@@ -305,19 +305,6 @@ async function testChatModel(): Promise<ChatModelFactory | undefined> {
 }
 
 /**
- * The smoke tests' scripted Task, which asks for approval and writes files
- * (see ./scriptedTask). Only a test build has it, as it has the scripted chat
- * model; a test starts it through `globalThis.incarnamindScriptedTask`.
- */
-async function testTaskKinds(): Promise<TaskKind[]> {
-  if (import.meta.env.MODE === "test" && process.env.INCARNAMIND_TEST_TASKS === "1") {
-    const { scriptedTask } = await import("./scriptedTask");
-    return [scriptedTask];
-  }
-  return [];
-}
-
-/**
  * Which call apps use the microphone, for the offers to take notes (#208). A test build watches
  * nothing real: a smoke test that asks for it (INCARNAMIND_TEST_CALLS=1) drives a fake, as
  * `globalThis.incarnamindFakeCalls`, which INCARNAMIND_TEST_CALLS_PROBLEM makes a watcher that
@@ -354,6 +341,7 @@ function callWatching(): { callWatcher?: CallWatcher } {
 }
 
 let core: Core | undefined;
+const quitWait = createQuitWait(() => core ?? null, logger);
 
 app.on("browser-window-created", (_event, created) => {
   const contentsId = created.webContents.id;
@@ -383,9 +371,6 @@ const windowStore = createWindowStore(app.getPath("userData"));
 const mruWindows: BrowserWindow[] = [];
 const windowIds = new WeakMap<BrowserWindow, string>();
 
-const isAppWindow = (window: BrowserWindow) =>
-  !isCaptureWindow(window) && !isPanelWindow(window) && !isGuideWindow(window);
-
 function rememberMru(window: BrowserWindow): void {
   const index = mruWindows.indexOf(window);
   if (index !== -1) mruWindows.splice(index, 1);
@@ -414,24 +399,25 @@ const appWindows = () => {
 };
 
 /** The windows that hear the core's events: the app's, and the floating panel during a call. */
-const listeningWindows = () =>
-  BrowserWindow.getAllWindows().filter((window) => !isCaptureWindow(window));
+const listeningWindows = () => BrowserWindow.getAllWindows().filter(isListeningWindow);
 
 /** Reopens every window kept in `window.json` (the last-closed window, or every window after open-at-login; #3937). */
 function reopenSavedWindows(): BrowserWindow {
+  const appWasActive = process.platform === "darwin" && app.isActive();
   return openSavedWindows(
     app.getPath("userData"),
     DEFAULT_WINDOW_SIZE,
     MIN_WINDOW_SIZE,
-    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus }),
+    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus, appWasActive }),
   );
 }
 
 /** Opens a fresh window on Home, cascaded from the front window so they never stack exactly (#3937). */
 function openNewWindow(): BrowserWindow | null {
   if (closingForUpdate || !core) return null;
+  const appWasActive = process.platform === "darwin" && app.isActive();
   const place = cascadeWindowPlace(appWindows()[0] ?? null, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE);
-  return createWindow({ id: randomUUID(), place, focus: true });
+  return createWindow({ id: randomUUID(), place, focus: true, appWasActive });
 }
 
 function showFront(): BrowserWindow | null {
@@ -539,14 +525,6 @@ function exposeCore(core: Core): void {
         window.webContents.once("did-finish-load", () => {
           if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
         });
-        if (brings && !testNoFocus) {
-          window.once("ready-to-show", () => {
-            if (!window.isDestroyed()) {
-              window.focus();
-              app.focus({ steal: true });
-            }
-          });
-        }
         return;
       }
       if (!target.isDestroyed()) {
@@ -588,6 +566,7 @@ function createWindow(options?: {
   place?: WindowPlace;
   focus?: boolean;
   save?: boolean;
+  appWasActive?: boolean;
 }): BrowserWindow {
   const id = options?.id ?? "main";
   const place = options?.place ??
@@ -627,21 +606,20 @@ function createWindow(options?: {
   else appendMru(window);
   const contentsId = window.webContents.id;
   allowCanvases(window, () => core, logger);
-  window.on("focus", () => {
+  const onFocused = () => {
     rememberMru(window);
     setFocusedMenuWindow(window);
-  });
+  };
+  window.on("focus", onFocused);
   window.once("ready-to-show", () => {
     if (closingForUpdate) return;
     showPreparedWindow(window, {
       maximized: place.maximized,
       focus: shouldFocus,
       stealAppFocus: options?.focus === true,
+      lostAppFocus: options?.focus === true && options.appWasActive === true && !app.isActive(),
       noFocus: testNoFocus,
-      onFocused: () => {
-        rememberMru(window);
-        setFocusedMenuWindow(window);
-      },
+      onFocused,
       stealFocus: () => app.focus({ steal: true }),
     });
     shownWindows.add(window);
@@ -665,11 +643,11 @@ function createWindow(options?: {
     forgetMru(window);
     forgetMenuWindow(contentsId);
     if (closingLastWindowQuits(process.platform, keepsRunning()) && appWindows().length === 0)
-      appEnd.quit("lastWindow");
+      appEnd?.quit("lastWindow");
   });
   watchSummaryClosing(window, async () => (await core?.getSettings())?.language ?? "en");
   reopenAfterCrash(window);
-  appEnd.watchSessionEnd(window, {
+  appEnd?.watchSessionEnd(window, {
     store: () => {
       windowStore.markQuitting();
       return core?.sessionEnding() ?? { count: 0, minds: [] };
@@ -691,7 +669,7 @@ function createWindow(options?: {
   });
 
   // The window's name: the core keeps each window's tabs, groups and sidebar under it.
-  const query: Record<string, string> = { window: id, ...(testHooks && { testHooks: "1" }) };
+  const query = { window: id, ...(testHooks && { testHooks: "1" }) };
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -726,7 +704,7 @@ function installMenuInLanguage(core: Core): void {
       windows: appWindows,
       newWindow: () => void openNewWindow(),
       openSettings: () => showFrontAndSend(FILES_CHANNELS.menuCommand, "settings.open"),
-      quit: appEnd.quit,
+      quit: (by) => appEnd?.quit(by),
     });
   };
   install(resolveLanguage("system", app.getPreferredSystemLanguages()));
@@ -778,7 +756,6 @@ app.whenReady().then(async () => {
   applyNoFocusPolicy(app, testNoFocus);
   if (!testNoFocus) showDevelopmentDockIcon();
   const createChatModel = await testChatModel();
-  const taskKinds = await testTaskKinds();
   const { executor, problem: sandboxProblem } = await scriptSandbox;
   if (instance.kind === "owner") instance.owner.starting();
   // A page's frame takes the scheme handlers there are when it loads, so this one is in place
@@ -850,20 +827,13 @@ app.whenReady().then(async () => {
       ...(executor && { executor }),
       ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
-      // A smoke test never reaches an Ollama that happens to run on the computer: only a
-      // stand-in it starts at another address.
-      ...(testHooks && {
-        localModels: (baseUrl: string) =>
-          baseUrl === defaultOllamaUrl() ? Promise.resolve([]) : installedOllamaModels(baseUrl),
-      }),
-      ...(taskKinds.length > 0 && { taskKinds }),
     });
     logger.info("app.startup.coreReady");
     appLinks.coreUp();
   } catch (error) {
     for (const window of BrowserWindow.getAllWindows()) window.hide();
     await showStartupError(error);
-    appEnd.quit("startFailed");
+    appEnd?.quit("startFailed");
     return;
   }
   started.resolve(core);
@@ -874,19 +844,14 @@ app.whenReady().then(async () => {
   const settleQuit = guardQuit(
     core,
     () => BrowserWindow.getFocusedWindow() ?? appWindows()[0] ?? null,
-    () => appEnd.quit("unsavedChoice"),
+    () => appEnd?.quit("unsavedChoice"),
   );
   app.on("before-quit", (event) => {
     if (!event.defaultPrevented) windowStore.markQuitting();
     if (instance.kind === "owner") instance.owner.quitting(event.defaultPrevented);
   });
-  if (taskKinds.length > 0) {
-    const started = core;
-    (globalThis as { incarnamindScriptedTask?: unknown }).incarnamindScriptedTask = {
-      start: (mindId: string, input: unknown) => started.startTask("scripted", mindId, input).id,
-    };
-  }
   registerUpdateCheck(core);
+  const offers = serveUpdateOffers({ core, appWindows, trusted: isFromOurRenderer, log: logger });
   serveFileActions(core, {
     dataDir: app.getPath("userData"),
     trusted: isFromOurRenderer,
@@ -914,7 +879,7 @@ app.whenReady().then(async () => {
           return;
         }
         app.relaunch(relaunchOptions());
-        appEnd.quit("permissionRestart");
+        appEnd?.quit("permissionRestart");
       })
       .catch((error: unknown) => {
         restartingForPermission = false;
@@ -938,15 +903,16 @@ app.whenReady().then(async () => {
     showOffer: () => showFrontAndSend(EVENT_CHANNEL, "meetings.offerShown", null),
     showOfferLinkFailure: () => showFrontAndSend(EVENT_CHANNEL, "meetings.offerLinkFailed", null),
     keepRunning: keepsRunning(),
-    quit: () => appEnd.quit("tray"),
+    quit: () => appEnd?.quit("tray"),
     testHooks,
   });
   keepsRunning = background.keepsRunning;
   installMenuInLanguage(core);
-  // Only a packaged app checks for updates; the smoke tests must never reach GitHub.
+  // Only a packaged app checks for updates; the smoke tests must never reach GitHub, and a test
+  // build's stubbed updater stands in for it.
   const startedCore = core;
   onReadyToUse = async () => {
-    if (testHooks) return;
+    if (testHooks && !process.env.INCARNAMIND_TEST_UPDATE) return;
     if (instance.kind === "owner" && instance.owner.pendingUpdate) {
       const { language } = await startedCore.getSettings();
       await showMessageBox(BrowserWindow.getFocusedWindow() ?? appWindows()[0] ?? null, {
@@ -959,9 +925,13 @@ app.whenReady().then(async () => {
       });
     }
     let handoff: UpdateHandoff | undefined;
-    startAutoUpdates(
+    const updates = startAutoUpdates(
       startedCore,
-      settleQuit,
+      async () => {
+        if (!(await settleQuit())) return false;
+        await quitWait.beforeOwnExit();
+        return true;
+      },
       (error, language, reopens) => {
         closingForUpdate = true;
         windowStore.markQuitting();
@@ -983,34 +953,40 @@ app.whenReady().then(async () => {
             .catch((problemError: unknown) =>
               logger.exception("app.updateProblemFailed", problemError),
             )
+            .finally(() => quitWait.beforeOwnExit())
             .finally(() => exitAfterFailedUpdate(app, () => core?.close(), null));
           return;
         }
         // Automatic installation is already inside Electron’s terminal quit event.
         if (!reopens) return;
-        restartAfterFailedUpdate(
-          app,
-          () => {
-            for (const window of BrowserWindow.getAllWindows()) window.hide();
-            dialog.showMessageBoxSync({
-              type: "error",
-              title: translate(language, "update.failed.title"),
-              message: translate(language, "update.failed.title"),
-              detail: translate(language, "update.failed.detail"),
-              buttons: [translate(language, "update.failed.reopen")],
-              defaultId: 0,
-              cancelId: 0,
-              noLink: true,
-            });
-          },
-          () => core?.close(),
-          recoveryId,
-        );
+        void quitWait
+          .beforeOwnExit()
+          .finally(() =>
+            restartAfterFailedUpdate(
+              app,
+              () => {
+                for (const window of BrowserWindow.getAllWindows()) window.hide();
+                dialog.showMessageBoxSync({
+                  type: "error",
+                  title: translate(language, "update.failed.title"),
+                  message: translate(language, "update.failed.title"),
+                  detail: translate(language, "update.failed.detail"),
+                  buttons: [translate(language, "update.failed.reopen")],
+                  defaultId: 0,
+                  cancelId: 0,
+                  noLink: true,
+                });
+              },
+              () => core?.close(),
+              recoveryId,
+            ),
+          )
+          .catch((exitError: unknown) => logger.exception("app.updateExitFailed", exitError));
       },
       (reopens) => {
         closingForUpdate = true;
         windowStore.markQuitting();
-        appEnd.asking("update");
+        appEnd?.asking("update");
         if (instance.kind === "owner") instance.owner.installing(reopens);
       },
       (version, reopens) => {
@@ -1028,36 +1004,34 @@ app.whenReady().then(async () => {
         instance.owner.quitting();
         for (const window of BrowserWindow.getAllWindows()) window.hide();
       },
-      () =>
-        appWindows().find((it) => !it.isDestroyed() && it.isVisible()) ?? appWindows()[0] ?? null,
+      offers.set,
+      await testUpdateSetup(app.getPath("userData")),
     );
+    offers.follow(updates);
   };
 
-  let appBlurred = false;
-  app.on("browser-window-blur", () => {
-    if (!BrowserWindow.getFocusedWindow()) appBlurred = true;
-  });
-  app.on("browser-window-focus", () => {
-    if (!appBlurred) return;
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-  });
-  app.on("activate", () => {
-    appBlurred = false;
-    refreshLoginShellEnvironments();
-    if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
-      reopenSavedWindows();
-    }
-  });
+  watchAppFocus(
+    app,
+    () => Boolean(BrowserWindow.getFocusedWindow()),
+    () => {
+      refreshLoginShellEnvironments();
+      core?.checkWatchedFolders();
+    },
+    () => {
+      if (!closingForUpdate && !startWaitsForQuit() && appWindows().length === 0) {
+        reopenSavedWindows();
+      }
+    },
+  );
 
   // A Meeting saves what it has before the computer sleeps, and records again when it wakes.
   powerMonitor.on("suspend", () => core?.systemSleeping());
   powerMonitor.on("resume", () => core?.systemAwake());
   powerMonitor.on("shutdown", () => {
     windowStore.markQuitting();
-    appEnd.asking("os");
+    appEnd?.asking("os");
   });
-  appEnd.watchSignals();
+  appEnd?.watchSignals();
   served.resolve();
   startupComplete = true;
   finishStartup();
@@ -1074,22 +1048,14 @@ app.on("select-client-certificate", (event, _contents, _url, _list, callback) =>
 app.on("window-all-closed", () => {
   // The engine check's only window, the hidden Analyses one, may close and open again.
   if (closingLastWindowQuits(process.platform, keepsRunning()) && !engineCheckReport)
-    appEnd.quit("lastWindow");
+    appEnd?.quit("lastWindow");
 });
 
-let deckWritesWaited = false;
-app.on("will-quit", (event) => {
-  // Words a window's open slide text box handed over as it closed may still be being written; a
-  // write that never settles holds the quit 10 seconds at most.
-  const writing = deckWritesWaited ? null : core?.writingDecks();
-  if (writing) {
-    event.preventDefault();
-    deckWritesWaited = true;
-    void Promise.race([writing, new Promise((done) => setTimeout(done, 10_000))]).finally(() =>
-      app.quit(),
-    );
-    return;
-  }
-  globalShortcut.unregisterAll();
-  core?.close();
-});
+if (ownsDataFolder) {
+  app.on("will-quit", (event) => {
+    if (quitWait.hold(event, () => app.quit())) return;
+    globalShortcut.unregisterAll();
+    core?.close();
+    if (!closingForUpdate) holdQuitForWatchWorker(event, logger);
+  });
+}

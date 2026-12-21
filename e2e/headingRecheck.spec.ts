@@ -77,7 +77,8 @@ const TEXT = {
     ],
     edited: { heading: "Pellin", typed: " in winter" },
     checked: "Checked",
-    waiting: "Checked · 3 not checked yet",
+    checkAgain: "Check again",
+    waiting: "3 not checked yet",
     why: "What stands above it has changed since it was checked.",
   },
   "zh-CN": {
@@ -112,7 +113,8 @@ const TEXT = {
     ],
     edited: { heading: "石屿港", typed: "（冬季）" },
     checked: "已核对",
-    waiting: "已核对 · 3 句未核对",
+    checkAgain: "重新核对",
+    waiting: "3 句未核对",
     why: "核对之后，它上方的内容改过了。",
   },
 } as const;
@@ -224,6 +226,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       const recheck = note.locator('[data-testid="claim-mark"][data-check="needs-recheck"]');
       const control = noteCheck(window);
       await expect(control.locator(".note-check-words")).toHaveText(T.checked);
+      await expect(control).toHaveAttribute("data-state", "checked");
       await expect(control).toHaveAttribute("data-tone", "success");
       await expect(recheck).toHaveCount(0);
 
@@ -243,7 +246,9 @@ for (const lang of ["en", "zh-CN"] as const) {
         expect(y).toBeGreaterThan(from);
         expect(y).toBeLessThan(to);
       }
-      await expect(control.locator(".note-check-words")).toHaveText(T.checked);
+      await expect(control).toHaveAttribute("data-state", "check");
+      await expect(control).toHaveAttribute("data-outdated", "");
+      await expect(control.locator(".note-check-words")).toHaveText(T.checkAgain);
       await expect(control).toHaveAttribute("data-tone", "neutral");
       await expect(control).toHaveAttribute("title", T.waiting);
       await window.mouse.move(10, 10);

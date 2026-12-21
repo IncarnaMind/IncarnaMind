@@ -11,7 +11,7 @@ export type OwnAiProgress =
   | { kind: "heard" }
   | { kind: "compacting" }
   | { kind: "compacted" }
-  | { kind: "said"; text: string }
+  | { kind: "said"; text: string; delta?: string; partId?: string }
   /** A call of IncarnaMind's server as it starts, receives input or ends. */
   | {
       kind: "tool";
@@ -38,8 +38,6 @@ export type OwnAiProgress =
     }
   /** Ends a streamed draft whose call stopped before executing (#4046). */
   | { kind: "draftEnd"; callId: string }
-  /** The Passage of the quote a call of IncarnaMind's server is writing, as it streams (#3677). */
-  | { kind: "quoting"; passageId: string }
   /** The model the run answers on, as its start names it. */
   | { kind: "model"; model: string }
   /** The models the agent offers, as it answered `listModels` before the prompt went. */
@@ -57,6 +55,8 @@ export type OwnAiProgress =
       output?: string;
       /** True when IncarnaMind's per-program exempt list treats this tool as reading nothing outside the conversation (#4050). */
       conversationOnly?: true;
+      /** True for a file search or folder listing: never maps to a Document read (#4392). */
+      search?: true;
     }
   /** The agent's own permission mode, as it names it at its start and as it changes. */
   | { kind: "mode"; mode: string }

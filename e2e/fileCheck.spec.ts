@@ -1,30 +1,38 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
+import { openDocumentFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
   dismissChatSetup,
+  interceptOpenDialog,
   launchApp,
   motionSettled,
   pointAndClick,
+  releaseReading,
   removeDataFolder,
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+} from "./ownAiStandIn";
 
 /*
  * A file's Check (#4170): the button at the right of the file's tab checks it in one press, and the
  * check is kept with the file's version, not in a Note. A PDF's and a Word file's results are marks
  * beside their text; a deck's and a workbook's are a list in the card, whose rows go to the slide or
- * the cell. The scripted model (src/main/fakeChat/) finds a claim supported when it shares three
+ * the cell. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a claim supported when it shares three
  * words with a line of a Document, contradicted when it also has a number the line doesn't,
  * unsupported otherwise. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
@@ -98,22 +106,34 @@ function budget(): Buffer {
 
 let dataDir: string;
 let sources: string;
+let ownBin: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  ownBin = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(ownBin);
+  await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the scripted model, and adds the files. */
+/** Launches with the own-AI stand-in (no built-in chat model), and adds the files. */
 async function launch(files: Record<string, Uint8Array | string>, language: "en" | "zh-CN") {
   for (const [name, bytes] of Object.entries(files)) await writeFile(join(sources, name), bytes);
-  const running = await launchApp(dataDir, { fakeChat: true });
+  const claude = await installOwnAiDriverShim(ownBin);
+  const running = await launchApp(dataDir, {
+    ownAi: claude,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(running.window);
   await setWindowSize(running.app, running.window, 1440, 900);
   await setLanguage(running.window, language);
+  await connectOwnAiStandIn(running.window);
+  await assertNoBuiltInChatModel(running.window);
   await addDocuments(
     running.window,
     Object.keys(files).map((name) => join(sources, name)),
@@ -121,12 +141,9 @@ async function launch(files: Record<string, Uint8Array | string>, language: "en"
   return running;
 }
 
-/** Opens the Document named so from the sidebar, and returns its Check button. */
+/** Opens the Document named so from All, and returns its Check button. */
 async function openFile(window: Page, name: string): Promise<Locator> {
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").filter({ hasText: name }).first(),
-  );
+  await openDocumentFromAll(window, name);
   const check = window.getByTestId("file-check").getByTestId("note-check");
   await expect(check).toBeVisible();
   return check;
@@ -148,7 +165,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour report.pdf": REPORT },
       language,
     );
-    await useLocalChatModel(window);
     try {
       const check = await openFile(window, "Harbour report");
       const card = await checkFile(window, check);
@@ -179,7 +195,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour report.docx": WORD_REPORT },
       language,
     );
-    await useLocalChatModel(window);
     const out = join(sources, "Exports");
     await mkdir(out, { recursive: true });
     try {
@@ -213,7 +228,6 @@ for (const language of ["en", "zh-CN"] as const) {
       { "Tides.pdf": TIDES, "Harbour review.pptx": DECK },
       language,
     );
-    await useLocalChatModel(window);
     try {
       const check = await openFile(window, "Harbour review");
       const card = await checkFile(window, check);
@@ -235,7 +249,6 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     { "Finance notes.md": FINANCE, "Budget.xlsx": budget() },
     "en",
   );
-  await useLocalChatModel(window);
   try {
     const check = await openFile(window, "Budget");
     const card = await checkFile(window, check);
@@ -250,3 +263,84 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     await app.close();
   }
 });
+
+const NOTHING_TO_CHECK_AGAINST = {
+  en: "Nothing to check against: add Documents first.",
+  "zh-CN": "没有可核对的文档：请先添加文档。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file that is the only Document (${language}): the card says there is nothing to check it against and offers Add Documents`, async () => {
+    const { app, window } = await launch({ "Harbour report.docx": WORD_REPORT }, language);
+    try {
+      const check = await openFile(window, "Harbour report");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(NOTHING_TO_CHECK_AGAINST[language], { timeout: 30_000 });
+      await expect(card).not.toContainText(language === "en" ? /\bnotes?\b/i : /笔记/);
+      await expect(card.getByTestId("file-check-try-again")).toHaveCount(0);
+      await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
+      await screenshot(window, `4244-nothing-to-check-against-${language}`);
+      await window.screenshot({ path: test.info().outputPath(`card-${language}.png`) });
+
+      await writeFile(join(sources, "Tides.pdf"), TIDES);
+      await interceptOpenDialog(app, join(sources, "Tides.pdf"));
+      await pointAndClick(window, card.getByTestId("file-check-add-documents"));
+      await expect(card).toHaveCount(0);
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).length;
+          }),
+        )
+        .toBe(2);
+      await expect(check).toHaveAttribute("data-state", "check");
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+const STILL_BEING_READ = {
+  en: "Nothing to check against yet: the Documents are still being read.",
+  "zh-CN": "还没有可核对的文档：文档仍在读取中。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file whose other Document is still being read (${language}): the card says so and keeps the Check pill`, async () => {
+    const first = await launch({ "Harbour report.docx": WORD_REPORT }, language);
+    await first.app.close();
+    await writeFile(join(sources, "Tides.pdf"), TIDES);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: await installOwnAiDriverShim(ownBin),
+      holdReading: true,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      // Added while reading is held: listed, never read.
+      await window.getByTestId("add-documents-input").setInputFiles(join(sources, "Tides.pdf"));
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).map((each) => each.status);
+          }),
+        )
+        .toHaveLength(2);
+      const check = await openFile(window, "Harbour report");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(STILL_BEING_READ[language], { timeout: 30_000 });
+      await expect(card.getByTestId("file-check-try-again")).toBeVisible();
+      await expect(check).toHaveAttribute("data-state", "check");
+      await expect(card).toHaveCSS("opacity", "1");
+      await screenshot(window, `4244-still-being-read-${language}`);
+      await releaseReading(app);
+    } finally {
+      await app.close();
+    }
+  });
+}

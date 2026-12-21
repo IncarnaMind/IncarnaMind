@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { COLUMN_DEFAULT, COLUMN_MIN } from "../src/renderer/src/components/tabs/windowColumn";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -20,7 +21,6 @@ import {
   setGroupBeside,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   widthOf,
   writeNote,
 } from "./app";
@@ -109,14 +109,7 @@ async function setupWorkspace(window: Page) {
 }
 
 async function openNote(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -256,10 +249,15 @@ test("Note conversation column resizes by drag, keys and double-click, persists 
     await expect(column).toBeVisible();
     await expect.poll(async () => Math.round(await widthOf(column))).toBe(520);
 
+    const repliesBefore = await column.getByTestId("note-column-reply").count();
     await nextRun("reply-table");
     await pointAndClick(window, column.getByTestId("note-ask-input"));
     await window.keyboard.type("Compare the late crossings in a table");
     await window.keyboard.press("Enter");
+    await expect(column.getByTestId("note-column-reply")).toHaveCount(repliesBefore + 1, {
+      timeout: 20_000,
+    });
+    await expect(column.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 20_000 });
     const stepsToggle = column.getByTestId("note-column-steps-toggle").last();
     await expect(stepsToggle).toBeVisible({ timeout: 20_000 });
     await expect(column.getByTestId("note-ask-model")).toBeVisible();
@@ -371,6 +369,14 @@ test("Note conversation column resizes by drag, keys and double-click, persists 
           await shot(window, `note-column-${label}-${lang}-${theme}`);
           if (theme === "light") {
             await assertNothingClipped(`${lang}-${theme}-${label}`);
+          }
+        }
+        if (theme === "light") {
+          for (let step = COLUMN_MIN + 8; step < COLUMN_DEFAULT; step += 8) {
+            const current = Math.round(await widthOf(column));
+            await dragBy(window, rod, step - current);
+            await expect.poll(async () => Math.round(await widthOf(column))).toBe(step);
+            await expectInputRows(column.getByTestId("note-ask-box"));
           }
         }
       }

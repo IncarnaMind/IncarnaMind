@@ -8,7 +8,6 @@ import { selectionForEdit } from "../../src/renderer/src/editor/editSelection";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   acceptedSlice,
-  editTarget,
   ProposalReview,
   pendingAtSelection,
   pendingIn,
@@ -275,10 +274,8 @@ describe("Proposals in the editor", () => {
     );
     note.apply((tr) => tr.insertText("Big ", 1));
 
-    const target = editTarget(note.state);
-    expect(note.state.doc.textBetween(target?.from ?? 0, target?.to ?? 0)).toBe("tides are high");
     const [wash] = proposalReviewKey.getState(note.state)?.decorations.find() ?? [];
-    expect(wash).toMatchObject({ from: target?.from, to: target?.to });
+    expect(note.state.doc.textBetween(wash?.from ?? 0, wash?.to ?? 0)).toBe("tides are high");
     expect(classOf(wash)).toBe("proposal-target");
   });
 });

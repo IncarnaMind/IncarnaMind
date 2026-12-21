@@ -1,11 +1,10 @@
 import { useState } from "react";
 import type { CheckDecisionStatus } from "../../../../core/api";
-import { core } from "../../core";
+import { hostName } from "../../decisionHosts";
 import { useLanguage, useT } from "../../i18n";
 import { useSettingsTarget } from "../../settingsTarget";
-import { useAppStore } from "../../store";
-import { hostName } from "../providers/DecisionKeyForm";
 import { SettingsRow, SettingsSwitch } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 
 const TARGET = ["check-decision"] as const;
 
@@ -20,7 +19,7 @@ const TARGET = ["check-decision"] as const;
 export function CheckDecisionRow({ id, status }: { id: string; status: CheckDecisionStatus }) {
   const t = useT();
   const language = useLanguage();
-  const reportError = useAppStore((state) => state.reportError);
+  const { failed, save } = useSettingSave();
   // The switch moves at once; the core's next answer, a new `status`, replaces what was asked.
   const [asked, setAsked] = useState<{ on: boolean; of: CheckDecisionStatus } | null>(null);
   const { model, reads, blocked, maker } = status;
@@ -34,13 +33,7 @@ export function CheckDecisionRow({ id, status }: { id: string; status: CheckDeci
   const turn = (next: boolean) => {
     setAsked({ on: next, of: status });
     const checkDecisionModel = next ? { host: model.host, modelId: model.modelId } : "off";
-    core
-      .updateSettings({ device: { checkDecisionModel } })
-      .then((settings) => useAppStore.setState({ settings }))
-      .catch((failure: unknown) => {
-        setAsked(null);
-        reportError(failure);
-      });
+    void save({ device: { checkDecisionModel } }, () => setAsked(null));
   };
 
   return (
@@ -83,6 +76,8 @@ export function CheckDecisionRow({ id, status }: { id: string; status: CheckDeci
           testId="check-decision-switch"
         />
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.checks")} />
+    </SettingsRow>
   );
 }

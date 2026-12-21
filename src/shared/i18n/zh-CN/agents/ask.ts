@@ -4,8 +4,16 @@ export const messages = {
   "agents.ask.action": "交给{agent}",
   "agents.ask.continue": "在已打开的对话中继续",
   "agents.ask.continueCopied": "已复制。请打开{agent}，粘贴到你刚才的对话里。",
+  "agents.ask.continueCopiedDefaultTemplate":
+    "已复制。请打开{agent}，粘贴到你刚才的对话里。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.continued": "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。",
+  "agents.ask.continuedDefaultTemplate":
+    "已复制，并已切到{agent}：粘贴到你刚才的对话里即可。无法使用所选模板，笔记将按默认格式整理。",
   "agents.ask.copied": "已复制，粘贴到{agent}中即可。",
+  "agents.ask.copiedDefaultTemplate":
+    "已复制，粘贴到{agent}中即可。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.copiedPartialFix":
+    "已复制 {total} 句里的前 {sent} 句。粘贴到{agent}中发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.deckEdit.currentText": "当前文字：{text}",
   "agents.ask.deckEdit.deck": "演示文稿：{name}（documentId：{id}）",
   "agents.ask.deckEdit.request": "要求：{instruction}",
@@ -23,8 +31,14 @@ export const messages = {
   "agents.ask.inNote.fixAll":
     "我笔记里有 {count} 句需要留意。请根据我的文档逐句改正，删去文档里没有的内容，其他内容不要改动：\n\n{sentences}",
   "agents.ask.inNote.quote": "\n\n我的文档写的是：{quote}",
-  "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
+  "agents.ask.inNote.updateCitation":
+    "我笔记里这句话引用的文档已更新。请只修改这句话，使它与新版{document}一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}\n\n新版本写的是：{quote}",
+  "agents.ask.inNote.updateCitation.noQuote":
+    "我笔记里这句话引用的文档已更新。请查看新版{document}，只修改这句话，使它与新版本一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
+  "agents.ask.inNote.updateCitation.files":
+    "我笔记里这句话引用的文档已更新。请在本对话的文件中阅读新版{document}（{file}），只用平实的话改写这句话，使它与新版本一致，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
   "agents.ask.line.check": "对照我在 IncarnaMind 中的文档，核对笔记{title}。",
+  "agents.ask.line.checkFile": "对照我在 IncarnaMind 中的文档，核对文件{title}。",
   "agents.ask.line.deckEdit":
     "在 IncarnaMind 里的演示文稿 {title}（第 {slide} 张幻灯片）：{instruction}",
   "agents.ask.line.fix": "把 IncarnaMind 在笔记{title}里标出来的那句改好。",
@@ -33,7 +47,6 @@ export const messages = {
   "agents.ask.line.fixFileAll": "把 IncarnaMind 在文件{title}里标出来的 {count} 处改好。",
   "agents.ask.line.meeting": "先读取我留在 IncarnaMind 里的请求，再按要求整理会议笔记{title}。",
   "agents.ask.line.note": "关于我在 IncarnaMind 中的笔记{title}：",
-  "agents.ask.line.organize": "帮我整理 IncarnaMind 里的文档。请先读取我在里面留的整理要求。",
   "agents.ask.line.question": "关于我在 IncarnaMind 中的笔记{title}：\n\n{question}",
   "agents.ask.line.questionAlone": "请根据我在 IncarnaMind 中的文档回答：\n\n{question}",
   "agents.ask.line.questionDocument": "关于我在 IncarnaMind 中的文档{document}：\n\n{question}",
@@ -62,15 +75,17 @@ export const messages = {
   "agents.ask.more": "更多提问方式",
   "agents.ask.noteCommand": "就这篇笔记问你的 AI",
   "agents.ask.opened": "已打开{agent}，请求已填好，在那里发送即可。",
-  "agents.ask.organize.folder":
-    "只整理直接放在文件夹 {folder} 里的文档。如果建议移动，只能移入这些子文件夹：{folders}，或按名称新建的子文件夹（会建在这个文件夹里）。没有合适的就留在原处。",
-  "agents.ask.organize.loose": "只整理还没放进文件夹的文档（folderId 为 null）。",
-  "agents.ask.organize.selected": "只整理这些 ID 对应的文档：{ids}。",
+  "agents.ask.openedDefaultTemplate":
+    "已打开{agent}，请求已填好。无法使用所选模板，笔记将按默认格式整理。",
+  "agents.ask.openedPartialFix":
+    "已打开{agent}，先填入 {total} 句里的前 {sent} 句。在那里发送，接受修订或保留原句后，再请求处理其余句子。",
   "agents.ask.others": "交给其他智能体",
   "agents.ask.pill": "问{agent}",
   "agents.ask.read": "{agent}已读取你的请求。",
   "agents.ask.request.check":
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。请对照我的文档，逐句核对这篇笔记：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
+  "agents.ask.request.checkFile":
+    "我这条消息说的是我在 IncarnaMind 中的文件{title}（mindId：{mindId}）。请对照我的文档，逐句核对这个文件：先用 check_mind_yourself，再用 report_check 交回你的结果。最后告诉我哪些句子需要留意。",
   "agents.ask.request.document": "我这条消息说的是我在 IncarnaMind 中打开的文档：{documents}。",
   "agents.ask.request.documents":
     "我这条消息说的是我在 IncarnaMind 中打开的几个文档，最前面的排第一：{documents}。",
@@ -106,8 +121,6 @@ export const messages = {
     "我这条消息说的是我在 IncarnaMind 中的笔记{title}（mindId：{mindId}）。",
   "agents.ask.request.noteFile":
     "我这条消息说的是你提交给 IncarnaMind 的文件{title}（第 {version} 版，来自 {path}）。",
-  "agents.ask.request.organize":
-    "{scope} 先读完 list_sorting 的每一页，从同一条文档记录复制 id 和 version。用 propose_sorting 提建议时，列表里有合适的文件夹或标签就用它；都不合适时，用中文起一个新名称，但至少要有 3 个文档适合它。文件夹按工作领域或主题划分，不按文档类型划分。把建议留给我确认。",
   "agents.ask.request.quote":
     "\n\n我的文档写的是：{quote}\n请把这句话改成这段引文所说的内容，不要多写：不要加入引文里没有的数字、名称或说法。",
   "agents.ask.request.scope": "只在 IncarnaMind 的以下文件夹和文档范围内查找：{items}。",

@@ -1,9 +1,4 @@
-/**
- * The core interface outside agents use (#351), on its own: how `ask` says
- * why IncarnaMind's Answer wasn't written. Local mode can come on between
- * the pairing's check and the chat model's, and then `ask` is paused like
- * every Tool, never "no chat model".
- */
+/** The core interface outside agents use (#351), on its own. */
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -41,9 +36,9 @@ import { recheckCitation } from "../../src/core/answers/citations";
 import {
   ALL_SHARED_ID,
   type CitationLocation,
-  type MarkedCitation,
   MIND_CONTENT_FIELD,
   type Mind,
+  NOT_IN_A_FOLDER_ID,
 } from "../../src/core/api";
 import { transcriptUnits } from "../../src/core/documents/formats/vtt";
 import { buildPassages } from "../../src/core/documents/passages";
@@ -52,7 +47,7 @@ import { libraryLists, libraryVersion } from "../../src/core/library/lists";
 import { translate } from "../../src/shared/i18n";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 
 const AT = "2026-11-01T00:00:00.000Z";
 
@@ -60,47 +55,27 @@ describe("refreshing a shared live Transcript", () => {
   // protects=a Folder withdrawn during indexing stays private; fails_when=the pending read returns words or the search consults the withdrawn Transcript
   it.each(["search", "read"] as const)("checks the grant again before a %s", async (tool) => {
     let shared = ["tides"];
-    const refresh = Promise.withResolvers<void>();
+    const refresh = Promise.withResolvers<readonly string[] | undefined>();
     const search = vi.fn(async () => []);
     const passagesBetween = vi.fn(() => []);
     const refreshLiveTranscripts = vi.fn(() => refresh.promise);
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => shared,
-        refreshLiveTranscripts,
-        search,
-        passagesBetween,
-      },
-    );
+    const access = agentAccessWith({
+      documentsIn: () => shared,
+      refreshLiveTranscripts,
+      search,
+      passagesBetween,
+    });
     const reading =
       tool === "read"
         ? access.readPassages({ documentId: "tides" })
         : access.search({ query: "delivery" });
     expect(refreshLiveTranscripts).toHaveBeenCalledWith(["tides"]);
     shared = [];
-    refresh.resolve();
+    refresh.resolve(undefined);
     if (tool === "read") await expect(reading).rejects.toMatchObject({ problem: "outside-scope" });
     else await expect(reading).resolves.toMatchObject({ passages: [] });
     expect(search).not.toHaveBeenCalled();
     expect(passagesBetween).not.toHaveBeenCalled();
-  });
-});
-
-describe("ask, when IncarnaMind's Answer isn't written", () => {
-  it("is paused in Local mode, as every Tool is", async () => {
-    await expect(
-      accessAnswering({ asked: false, reason: "local-mode" }).ask({ question: "When?" }),
-    ).rejects.toMatchObject({ problem: "local-mode", message: /Agents are paused/ });
-  });
-
-  it("says when no chat model is ready, or it isn't allowed yet", async () => {
-    await expect(
-      accessAnswering({ asked: false, reason: "not-ready" }).ask({ question: "When?" }),
-    ).rejects.toMatchObject({ problem: "chat-not-ready", message: /no chat model ready/ });
-    await expect(
-      accessAnswering({ asked: false, reason: "consent-needed" }).ask({ question: "When?" }),
-    ).rejects.toMatchObject({ problem: "chat-not-ready", message: /isn’t allowed yet/ });
   });
 });
 
@@ -127,8 +102,7 @@ function accessChecking(
     updatedAt: AT,
     folderId: "coast",
   };
-  return accessAnswering(
-    { asked: false, reason: "not-ready" },
+  return agentAccessWith(
     {
       admit: (pairingId) => ({
         id: pairingId,
@@ -142,10 +116,9 @@ function accessChecking(
       libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
         libraryLists({
           source,
-          documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+          documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
           folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
           folderOf: new Map(),
-          tagNames: new Map(),
           notes: mindIds.map((id) => ({ name: id, folderId: null })),
         }),
       checkNote,
@@ -165,6 +138,8 @@ describe("check_this_note (#4036)", () => {
     const run = Promise.withResolvers<OwnAiNoteCheckEnd>();
     const check = {
       startedBy: "conversation" as const,
+      userJoined: false,
+      joinByUser: () => undefined,
       result: run.promise,
       progress: () => ({ done: 120, total: 500 }),
       watch: () => () => undefined,
@@ -200,6 +175,59 @@ describe("check_this_note (#4036)", () => {
     const access = accessChecking(vi.fn());
     await expect(access.checkThisNote()).rejects.toMatchObject({ problem: "invalid" });
   });
+
+  it("appends the omission notice on landed check_this_note only when chosen Documents were omitted (#4292)", async () => {
+    let omitted = { deleted: 1, walled: 0 };
+    const landed = {
+      kind: "complete" as const,
+      pairing: {
+        id: "pairing",
+        name: "Codex",
+        client: "codex" as const,
+        folderIds: ["coast"],
+        createdAt: AT,
+        lastUsedAt: null,
+        propose: true,
+      },
+      end: { mindId: "note", pairingId: "pairing", outcome: "landed" as const, problem: null },
+    };
+    const makeCheck = () => ({
+      startedBy: "conversation" as const,
+      userJoined: false,
+      joinByUser: () => undefined,
+      result: Promise.resolve(landed),
+      progress: () => undefined,
+      watch: () => () => undefined,
+      stop: () => undefined,
+    });
+    const access = accessChecking(
+      vi.fn(),
+      () => 0,
+      { chosenScopeOmitted: () => omitted },
+      {
+        kind: "conversation",
+        tools: CONVERSATION_TOOLS,
+        front: { mindId: "note", selection: null, words: "Check this Note.", folder: null },
+        calling: () => ({
+          own: new Set(),
+          asked: () => undefined,
+          called: () => undefined,
+          stopped: () => false,
+          ended: () => undefined,
+          checkThisNote: makeCheck,
+        }),
+      },
+    );
+    const withOmitted = await access.checkThisNote();
+    expect(withOmitted).toMatchObject({
+      status: "checked",
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
+    omitted = { deleted: 0, walled: 0 };
+    const withoutOmitted = await access.checkThisNote();
+    expect(withoutOmitted.status).toBe("checked");
+    expect("message" in withoutOmitted ? withoutOmitted.message : undefined).toBeUndefined();
+  });
 });
 
 const CHECKED: OutsideCheck = {
@@ -217,11 +245,20 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
           finish = resolve;
         }),
     );
-    const access = accessChecking(checkNote);
-    expect(await access.checkMind({ mindId: "note" })).toMatchObject({ status: "running" });
+    const access = accessChecking(checkNote, () => 0, {
+      chosenScopeOmitted: () => ({ deleted: 1, walled: 0 }),
+    });
+    const running = await access.checkMind({ mindId: "note" });
+    expect(running).toMatchObject({ status: "running" });
+    // Running guard (#4292): never emit the omission notice while the check is still running.
+    expect(running.message).toBeUndefined();
     const second = access.checkMind({ mindId: "note" });
     finish(CHECKED);
-    expect(await second).toMatchObject({ status: "checked", stopped: null });
+    expect(await second).toMatchObject({
+      status: "checked",
+      stopped: null,
+      message: "Some Documents in this note’s Search scope weren’t searched.",
+    });
     expect(checkNote).toHaveBeenCalledTimes(1);
     // Once it has ended, the next call starts a check of what changed since.
     await access.checkMind({ mindId: "note" });
@@ -393,6 +430,109 @@ describe("check_mind, on a Note the agent wrote (#3317)", () => {
     const own = await reportOn(ending([scoped(false)]));
     expect(own.counts).toMatchObject({ supported: 1, notChecked: 0 });
     expect(own.next).toBe(translate("en", "agents.check.counted"));
+  });
+
+  // protects=chosen-scope check marks are counted as supported when chosenScopeWithin confirms the AI reaches every Document in the chosen scope, and masked as notChecked/beyond-reach with countedUnseen when it does not (#4275); fails_when=chosen-scope marks are unconditionally masked as beyond-reach or unconditionally revealed
+  it("counts chosen-scope marks when within reach and masks them when beyond reach", async () => {
+    const chosen = { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] };
+    const item = {
+      kind: "sentence" as const,
+      text: "Spring tides come twice a month.",
+      origin: "other" as const,
+      reason: null,
+      row: "supported" as const,
+      result: "supported" as const,
+      says: null,
+      evidence: null,
+      judgedOn: null,
+      toCite: null,
+      check: {
+        model: null,
+        at: "2026-11-01T09:00:00.000Z",
+        scope: { folderId: null, widened: false, chosen },
+      },
+      scope: { folderId: null, widened: false, chosen },
+    };
+    const landed = {
+      marked: 2,
+      unconfirmed: [],
+      unreported: [],
+      unknown: [],
+      changed: [],
+      changesNotKept: [],
+      explainIn: null,
+      evidenceUnkept: [],
+      results: new Map(),
+    };
+    const makeAccess = (covered: boolean) =>
+      accessChecking(
+        async () => CHECKED,
+        () => 0,
+        {
+          chosenScopeWithin: () => covered,
+          checkTask: (_mindId, _reach, _every, _version, _draw, peek) => ({
+            ok: true,
+            value: {
+              task: "t1",
+              sentences: peek ? [] : [{ n: 1, text: item.text, id: "s1" }],
+            },
+          }),
+          landJudged: () => ({ ok: true, value: landed }),
+          checkRecord: async () => ({
+            models: [],
+            sentences: [item, { ...item, text: "Neap tides are smaller." }],
+          }),
+        },
+      );
+
+    const within = makeAccess(true);
+    const { task: t1 } = await within.checkMindYourself({ mindId: "note" });
+    const reportedWithin = await within.reportCheck({
+      mindId: "note",
+      task: t1,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedWithin.counts).toEqual({
+      supported: 2,
+      needLook: 0,
+      notChecked: 0,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedWithin.next).toBe(translate("en", "agents.check.counted"));
+    expect(await within.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 2,
+      notChecked: 0,
+    });
+
+    const outside = makeAccess(false);
+    const { task: t2 } = await outside.checkMindYourself({ mindId: "note" });
+    const reportedOutside = await outside.reportCheck({
+      mindId: "note",
+      task: t2,
+      results: [{ n: 1, verdict: "supported", cites: [] }],
+    });
+    expect(reportedOutside.counts).toEqual({
+      supported: 0,
+      needLook: 0,
+      notChecked: 2,
+      canBeCited: 0,
+      ownViews: 0,
+    });
+    expect(reportedOutside.next).toBe(
+      translate("en", "agents.check.countedUnseen.other", { count: 2 }),
+    );
+    expect(await outside.checkMind({ mindId: "note" })).toMatchObject({
+      supported: 0,
+      notChecked: 2,
+      claims: expect.arrayContaining([
+        expect.objectContaining({
+          group: "notChecked",
+          result: "not-checked",
+          reason: "beyond-reach",
+        }),
+      ]),
+    });
   });
 
   // protects=a sentence the check found to be the writer's own view is counted as one, never as supported and never as a claim that needs a look (#3322); fails_when=it is listed among the claims to fix or counted as supported
@@ -856,101 +996,48 @@ for (const language of ["en", "zh-CN"] as const) {
     ]);
     const show = vi.fn<AgentAccessDeps["show"]>();
     let id = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: AT,
-          propose: true,
-        }),
-        citations: {
-          find: (pairingId, token) =>
-            pairingId === kept.pairingId && token === kept.token ? kept : null,
-          near: () => [],
-          mint: () => kept,
-          documentsOf: () => new Set(),
-        },
-        recheck: (input) => recheckCitation(documents, input),
-        minds: () => [
-          {
-            id: "review-note",
-            title: "Review",
-            autoTitle: "",
-            kind: "mind",
-            folderId: "coast",
-            createdAt: "2026-11-01T09:00:00.000Z",
-            updatedAt: "2026-11-01T09:00:00.000Z",
-          },
-        ],
-        mindBlocks: (_mindId, look) => look(blocks),
-        editMind: (_mindId, change) => doc.transact(() => change(blocks)),
-        editOwnMind: (_mindId, change) => ({
-          value: doc.transact(() => change(blocks)),
-          step: `step-${++id}`,
-        }),
-        show,
-        say: (key, params) => translate(language, key, params),
-        newId: () => `id-${++id}`,
-        ...more,
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: AT,
+        propose: true,
+      }),
+      citations: {
+        find: (pairingId, token) =>
+          pairingId === kept.pairingId && token === kept.token ? kept : null,
+        near: () => [],
+        mint: () => kept,
+        documentsOf: () => new Set(),
       },
-    );
+      recheck: (input) => recheckCitation(documents, input),
+      minds: () => [
+        {
+          id: "review-note",
+          title: "Review",
+          autoTitle: "",
+          kind: "mind",
+          folderId: "coast",
+          createdAt: "2026-11-01T09:00:00.000Z",
+          updatedAt: "2026-11-01T09:00:00.000Z",
+        },
+      ],
+      mindBlocks: (_mindId, look) => look(blocks),
+      editMind: (_mindId, change) => doc.transact(() => change(blocks)),
+      editOwnMind: (_mindId, change) => ({
+        value: doc.transact(() => change(blocks)),
+        step: `step-${++id}`,
+      }),
+      show,
+      say: (key, params) => translate(language, key, params),
+      newId: () => `id-${++id}`,
+      ...more,
+    });
     return { access, show, cite: `[cite:${kept.token}]` };
   }
 
   describe(`outside-agent Transcript Citation rechecks, ${language}`, () => {
-    // protects=a reply's Citation is checked against its Document as a change's is, and the look records no use of the connection (no last-used time, no change told) (#3677); fails_when=reading a conversation reorders the connections or tells every window they changed
-    it.each(cases)(
-      "citationsNow checks $name as a change does, admitting nothing",
-      ({ location, check, label }) => {
-        const { access, cite } = transcriptAccess(location, {
-          admit: () => {
-            throw new Error("A reply's Citation is looked at without admitting a call.");
-          },
-        });
-        const [now] = access.citationsNow([cite.slice("[cite:".length, -1)]);
-        expect(now?.report).toEqual({
-          cite,
-          check,
-          document: "Review",
-          location: label,
-          quote,
-          changed: true,
-        });
-        // Found or not-found, citationsNow keeps the Citation so a reply's chip shows its live
-        // state rather than silently dropping (#3765, #3889); found carries the live location.
-        expect(now?.citation?.quote ?? null).toBe(quote);
-        expect(now?.citation?.check ?? null).toBe(check);
-        expect(
-          now?.citation
-            ? {
-                documentId: now.citation.documentId,
-                passageId: now.citation.passageId,
-                contentHash: now.citation.contentHash,
-                pageFrom: now.citation.pageFrom,
-                pageTo: now.citation.pageTo,
-                location: now.citation.location,
-              }
-            : null,
-        ).toEqual(
-          check === "found"
-            ? {
-                documentId: "tides",
-                passageId: "review",
-                contentHash: "v2",
-                pageFrom: 1,
-                pageTo: 1,
-                location: expect.objectContaining({ kind: "time" }),
-              }
-            : expect.objectContaining({
-                documentId: "tides",
-              }),
-        );
-      },
-    );
-
     it.each(cases)("checkCitations preserves $name", async ({ location, check, label }) => {
       const { access, cite } = transcriptAccess(location);
       const result = await access.checkCitations({ text: `${quote} ${cite}` });
@@ -1032,50 +1119,47 @@ function partedLibrary(
     },
   };
   let asked = 0;
-  const access = accessAnswering(
-    { asked: false, reason: "not-ready" },
-    {
-      documentsIn: () => [...held.keys()],
-      documentsNamed: (ids) => ids.map((id) => ({ id, name: nameOf(id), kind: "markdown" })),
-      passageCites,
-      // A Passage of an earlier version is still found, as the store keeps it for Citations.
-      citationSource: (passageId) => {
-        const documentId = passageId.split("-")[0] ?? "";
-        return held.has(documentId)
-          ? {
-              passageId,
-              text: "",
-              pageFrom: null,
-              pageTo: null,
-              documentId,
-              documentName: nameOf(documentId),
-              documentKind: "markdown",
-              contentHash: "",
-              documentDeleted: false,
-              notCited: false,
-              citedBy: null,
-              yourNoteAt: null,
-            }
-          : null;
-      },
-      passagesBetween: (documentId, from, to) => {
-        const document = held.get(documentId);
-        if (!document) return [];
-        const last = Math.min(to, document.texts.length - 1);
-        asked += Math.max(0, last - from + 1);
-        return document.texts.slice(from, last + 1).map((text, at) => ({
-          ...passageOf(documentId, nameOf(documentId)),
-          documentKind: kind,
-          passageId: document.ids[from + at] ?? "",
-          contentHash: `v${document.version}`,
-          position: from + at,
-          seq: from + at,
-          text,
-        }));
-      },
-      ...deps,
+  const access = agentAccessWith({
+    documentsIn: () => [...held.keys()],
+    documentsNamed: (ids) => ids.map((id) => ({ id, name: nameOf(id), kind: "markdown" })),
+    passageCites,
+    // A Passage of an earlier version is still found, as the store keeps it for Citations.
+    citationSource: (passageId) => {
+      const documentId = passageId.split("-")[0] ?? "";
+      return held.has(documentId)
+        ? {
+            passageId,
+            text: "",
+            pageFrom: null,
+            pageTo: null,
+            documentId,
+            documentName: nameOf(documentId),
+            documentKind: "markdown",
+            contentHash: "",
+            documentDeleted: false,
+            notCited: false,
+            citedBy: null,
+            yourNoteAt: null,
+          }
+        : null;
     },
-  );
+    passagesBetween: (documentId, from, to) => {
+      const document = held.get(documentId);
+      if (!document) return [];
+      const last = Math.min(to, document.texts.length - 1);
+      asked += Math.max(0, last - from + 1);
+      return document.texts.slice(from, last + 1).map((text, at) => ({
+        ...passageOf(documentId, nameOf(documentId)),
+        documentKind: kind,
+        passageId: document.ids[from + at] ?? "",
+        contentHash: `v${document.version}`,
+        position: from + at,
+        seq: from + at,
+        text,
+      }));
+    },
+    ...deps,
+  });
   // As the Library stores a new version: every Passage again, under a new id.
   const change = (documentId: string, edit: (texts: string[]) => void) => {
     const document = held.get(documentId);
@@ -1645,18 +1729,15 @@ describe("a phrase search the agent stops (#3970)", () => {
   it("ends between Documents once its request is stopped", async () => {
     const stop = new AbortController();
     const read: string[] = [];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["tides", "rivers"],
-        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
-        passagesBetween: (documentId) => {
-          read.push(documentId);
-          stop.abort();
-          return [passageOf(documentId, documentId)];
-        },
+    const access = agentAccessWith({
+      documentsIn: () => ["tides", "rivers"],
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+      passagesBetween: (documentId) => {
+        read.push(documentId);
+        stop.abort();
+        return [passageOf(documentId, documentId)];
       },
-    );
+    });
     await expect(access.searchPhrases({ phrases: ["spring tides"] }, stop.signal)).rejects.toThrow(
       "The search was stopped before it finished.",
     );
@@ -1666,17 +1747,14 @@ describe("a phrase search the agent stops (#3970)", () => {
   // protects=a phrase search tells only Documents the agent still reaches once its scan ends, as a search does; fails_when=a Folder taken back while the scan ran still has its Documents' names and sentences told
   it("tells only what the agent reaches once its scan ends", async () => {
     let reached = ["tides", "rivers"];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => reached,
-        documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
-        passagesBetween: (documentId) => {
-          reached = ["tides"];
-          return [passageOf(documentId, documentId)];
-        },
+    const access = agentAccessWith({
+      documentsIn: () => reached,
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: id, kind: "markdown" })),
+      passagesBetween: (documentId) => {
+        reached = ["tides"];
+        return [passageOf(documentId, documentId)];
       },
-    );
+    });
     const found = await access.searchPhrases({ phrases: ["spring tides"] });
     expect(found.documents.map((each) => each.documentId)).toEqual(["tides"]);
     expect(found.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 0 }]);
@@ -1686,16 +1764,13 @@ describe("a phrase search the agent stops (#3970)", () => {
   it("pages on while Documents before the next page change, telling each once", async () => {
     const ids = Array.from({ length: 420 }, (_, at) => `report-${String(at).padStart(3, "0")}`);
     const versions = new Map(ids.map((id) => [id, "v1"]));
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ids,
-        documentsNamed: (asked) => asked.map((id) => ({ id, name: id, kind: "markdown" })),
-        passagesBetween: (documentId) => [
-          { ...passageOf(documentId, documentId), contentHash: versions.get(documentId) ?? "" },
-        ],
-      },
-    );
+    const access = agentAccessWith({
+      documentsIn: () => ids,
+      documentsNamed: (asked) => asked.map((id) => ({ id, name: id, kind: "markdown" })),
+      passagesBetween: (documentId) => [
+        { ...passageOf(documentId, documentId), contentHash: versions.get(documentId) ?? "" },
+      ],
+    });
     const told: string[] = [];
     let pages = 0;
     for (let from: number | undefined = 0; from !== undefined; pages += 1) {
@@ -1731,33 +1806,29 @@ describe("a phrase search the agent stops (#3970)", () => {
     let passagesRead = 0;
     let charsRead = 0;
     let maxSpan = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["ledger"],
-        documentsNamed: (ids) =>
-          ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
-        phraseDocuments: () => new Set(["ledger"]),
-        passagesBetween: (documentId, from, to) => {
-          maxSpan = Math.max(maxSpan, to - from + 1);
-          const start = Math.max(0, from);
-          const end = Math.min(total - 1, to);
-          const batch = [];
-          for (let position = start; position <= end; position += 1) {
-            const text = hits.has(position) ? matching : filler;
-            batch.push({
-              ...passageOf(documentId, "Harbour ledger"),
-              passageId: `p-${position}`,
-              position,
-              text,
-            });
-          }
-          passagesRead += batch.length;
-          for (const each of batch) charsRead += each.text.length;
-          return batch;
-        },
+    const access = agentAccessWith({
+      documentsIn: () => ["ledger"],
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
+      phraseDocuments: () => new Set(["ledger"]),
+      passagesBetween: (documentId, from, to) => {
+        maxSpan = Math.max(maxSpan, to - from + 1);
+        const start = Math.max(0, from);
+        const end = Math.min(total - 1, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const text = hits.has(position) ? matching : filler;
+          batch.push({
+            ...passageOf(documentId, "Harbour ledger"),
+            passageId: `p-${position}`,
+            position,
+            text,
+          });
+        }
+        passagesRead += batch.length;
+        for (const each of batch) charsRead += each.text.length;
+        return batch;
       },
-    );
+    });
     await expect(access.searchPhrases({ phrases: ["电子站牌系统"] })).rejects.toThrow(
       "too much to look through at once",
     );
@@ -1765,6 +1836,187 @@ describe("a phrase search the agent stops (#3970)", () => {
     expect(charsRead).toBeGreaterThan(MAX_PARTED_CHARS);
     expect(charsRead).toBeLessThanOrEqual(MAX_PARTED_CHARS + 64 * matching.length);
     expect(passagesRead).toBeLessThan(total);
+  });
+
+  // protects=a phrase search over many Documents whose total text passes MAX_PARTED_CHARS answers for the Documents read up to the limit, says how many were read of how many and which Documents the per-phrase counts cover, and continues from the next Document on subsequent calls without re-reading earlier ones, even with no Folders and even when the first wave holds zero matches or a Document leaves scope between waves (#3989); fails_when=a multi-Document search over MAX_PARTED_CHARS refuses whole, re-reads earlier Documents, claims no Document holds a phrase before reading them all, or leaks an unshared Document into later counts
+  it("pages a phrase search across a large Library past MAX_PARTED_CHARS instead of refusing", async () => {
+    const docCount = 24;
+    const passagesPerDoc = 100;
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        80,
+      );
+    // ~10,000 chars per Passage * 100 Passages = ~1,000,000 chars per Document (~24M total > 16M).
+    const ids = Array.from({ length: docCount }, (_, i) => `doc-${String(i).padStart(2, "0")}`);
+    const matchingDocs = new Set(["doc-01", "doc-05", "doc-20", "doc-22"]);
+    const readCount = new Map<string, number>();
+    let reached = [...ids];
+    const access = agentAccessWith({
+      documentsIn: () => reached,
+      documentsNamed: (asked) =>
+        asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+      phraseDocuments: () => new Set(ids),
+      passagesBetween: (documentId, from, to) => {
+        if (from === 0) readCount.set(documentId, (readCount.get(documentId) ?? 0) + 1);
+        const start = Math.max(0, from);
+        const end = Math.min(passagesPerDoc - 1, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const text =
+            position === 0 && matchingDocs.has(documentId)
+              ? `The spring tides reached berth ${documentId}. ${filler}`
+              : filler;
+          batch.push({
+            ...passageOf(documentId, `Harbour ${documentId}`),
+            passageId: `${documentId}-p${position}`,
+            position,
+            text,
+          });
+        }
+        return batch;
+      },
+    });
+
+    const first = await access.searchPhrases({ phrases: ["spring tides", "rare lantern"] });
+    expect(first.more).toBe(true);
+    expect(first.nextFrom).toBeGreaterThan(0);
+    expect(first.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    const coveredFirst = (first.phrases[0]?.documents ?? 0) + (first.phrases[0]?.without ?? 0);
+    expect(coveredFirst).toBeGreaterThan(5);
+    expect(coveredFirst).toBeLessThan(docCount);
+    expect(first.phrases).toEqual([
+      { phrase: "spring tides", documents: 2, without: coveredFirst - 2 },
+      { phrase: "rare lantern", documents: 0, without: coveredFirst },
+    ]);
+    expect(first.left).toContain(`Read ${coveredFirst} of ${docCount} Documents so far`);
+    expect(first.left).toContain(`from ${first.nextFrom}`);
+    // Never claim "No sentence in these Documents holds..." while unscanned Documents remain.
+    expect(first.left).not.toContain("No sentence in these Documents holds");
+
+    // Unshare one already-matched Document ("doc-01") before wave 2: wave 2 counts must exclude it.
+    reached = reached.filter((id) => id !== "doc-01");
+    const second = await access.searchPhrases({
+      phrases: ["spring tides", "rare lantern"],
+      from: first.nextFrom,
+    });
+    expect(second.more).toBe(false);
+    expect(second.nextFrom).toBeUndefined();
+    expect(second.documents.map((each) => each.documentId)).toEqual(["doc-20", "doc-22"]);
+    // All remaining 23 reached Documents are now covered: doc-05, doc-20, doc-22 hold "spring tides".
+    expect(second.phrases).toEqual([
+      { phrase: "spring tides", documents: 3, without: 20 },
+      { phrase: "rare lantern", documents: 0, without: 23 },
+    ]);
+    expect(second.left).toContain("No sentence in these Documents holds “rare lantern”");
+    // Already-scanned wave-1 Documents were never re-read from start on wave 2.
+    expect(readCount.get("doc-00")).toBe(1);
+    expect(readCount.get("doc-05")).toBe(1);
+
+    // Wave 1 with zero matching Documents still advances nextFrom > 0 and finds wave-2 matches.
+    const lateOnly = new Set(["doc-22"]);
+    const lateAccess = agentAccessWith({
+      documentsIn: () => ids,
+      documentsNamed: (asked) =>
+        asked.map((id) => ({ id, name: `Harbour ${id}`, kind: "markdown" })),
+      phraseDocuments: () => new Set(ids),
+      passagesBetween: (documentId, from, to) => {
+        const start = Math.max(0, from);
+        const end = Math.min(passagesPerDoc - 1, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const text =
+            position === 0 && lateOnly.has(documentId)
+              ? "The spring tides reached berth 22."
+              : filler;
+          batch.push({
+            ...passageOf(documentId, `Harbour ${documentId}`),
+            passageId: `${documentId}-p${position}`,
+            position,
+            text,
+          });
+        }
+        return batch;
+      },
+    });
+    const wave1 = await lateAccess.searchPhrases({ phrases: ["spring tides"] });
+    expect(wave1.documents).toEqual([]);
+    expect(wave1.more).toBe(true);
+    expect(wave1.nextFrom).toBeGreaterThan(0);
+    expect(wave1.left).not.toContain("No sentence in these Documents holds");
+    const wave2 = await lateAccess.searchPhrases({
+      phrases: ["spring tides"],
+      from: wave1.nextFrom,
+    });
+    expect(wave2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    expect(wave2.more).toBe(false);
+    expect(wave2.phrases).toEqual([{ phrase: "spring tides", documents: 1, without: 23 }]);
+
+    // Folder-scoped continuation instructs repeating folderIds, unchanged live transcripts don't
+    // stall wave progression, and edited Documents drop stale counts without duplicate listings.
+    const hashes = new Map(ids.map((id) => [id, "v1"]));
+    const editedMatches = new Set(["doc-01", "doc-05", "doc-22"]);
+    const liveReads = new Map<string, number>();
+    const liveAccess = agentAccessWith({
+      documentsIn: () => ids,
+      documentsNamed: (asked) =>
+        asked.map((id) => ({
+          id,
+          name: `Harbour ${id}`,
+          kind: "markdown",
+          contentHash: hashes.get(id) ?? "v1",
+        })),
+      refreshLiveTranscripts: () => Promise.resolve([]),
+      phraseDocuments: () => new Set(ids),
+      passagesBetween: (documentId, from, to) => {
+        if (from === 0) liveReads.set(documentId, (liveReads.get(documentId) ?? 0) + 1);
+        const start = Math.max(0, from);
+        const end = Math.min(passagesPerDoc - 1, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const text =
+            position === 0 && editedMatches.has(documentId)
+              ? `The spring tides rose at ${documentId}.`
+              : filler;
+          batch.push({
+            ...passageOf(documentId, `Harbour ${documentId}`),
+            passageId: `${documentId}-p${position}`,
+            position,
+            text,
+          });
+        }
+        return batch;
+      },
+    });
+    const p1 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+    });
+    expect(p1.more).toBe(true);
+    expect(p1.left).toContain("folderIds");
+    expect(p1.documents.map((each) => each.documentId)).toEqual(["doc-01", "doc-05"]);
+    expect(p1.phrases).toEqual([
+      {
+        phrase: "spring tides",
+        documents: 2,
+        without: (p1.phrases[0]?.documents ?? 0) + (p1.phrases[0]?.without ?? 0) - 2,
+      },
+    ]);
+    // Edit doc-01 to remove the phrase and edit doc-05 while keeping the phrase.
+    editedMatches.delete("doc-01");
+    hashes.set("doc-01", "v2");
+    hashes.set("doc-05", "v2");
+    const p2 = await liveAccess.searchPhrases({
+      phrases: ["spring tides"],
+      folderIds: ["coast"],
+      from: p1.nextFrom,
+    });
+    expect(p2.more).toBe(false);
+    // doc-05 was already told on page 1 so it isn't listed twice; only doc-22 is newly listed.
+    expect(p2.documents.map((each) => each.documentId)).toEqual(["doc-22"]);
+    // doc-01's removed phrase is no longer counted (only doc-05 and doc-22 hold it now).
+    expect(p2.phrases).toEqual([{ phrase: "spring tides", documents: 2, without: 22 }]);
+    // Unchanged non-matching doc-00 was not re-read despite refreshLiveTranscripts returning a promise.
+    expect(liveReads.get("doc-00")).toBe(1);
   });
 
   // protects=batched phrase scanning keeps overlap deduplication across batch boundaries so a matching sentence repeated at the end of batch 1 and the start of batch 2 is counted and shown once (#3989); fails_when=a sentence repeated across consecutive batches is reported twice
@@ -1788,30 +2040,26 @@ describe("a phrase search the agent stops (#3970)", () => {
     const left = built[pairAt]?.text ?? "";
     const right = built[pairAt + 1]?.text ?? "";
     const total = 70;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["ledger"],
-        documentsNamed: (ids) =>
-          ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
-        phraseDocuments: () => new Set(["ledger"]),
-        passagesBetween: (documentId, from, to) => {
-          const start = Math.max(0, from);
-          const end = Math.min(total - 1, to);
-          const batch = [];
-          for (let position = start; position <= end; position += 1) {
-            const text = position === 63 ? left : position === 64 ? right : plain;
-            batch.push({
-              ...passageOf(documentId, "Harbour ledger"),
-              passageId: `p-${position}`,
-              position,
-              text,
-            });
-          }
-          return batch;
-        },
+    const access = agentAccessWith({
+      documentsIn: () => ["ledger"],
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: "Harbour ledger", kind: "markdown" })),
+      phraseDocuments: () => new Set(["ledger"]),
+      passagesBetween: (documentId, from, to) => {
+        const start = Math.max(0, from);
+        const end = Math.min(total - 1, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const text = position === 63 ? left : position === 64 ? right : plain;
+          batch.push({
+            ...passageOf(documentId, "Harbour ledger"),
+            passageId: `p-${position}`,
+            position,
+            text,
+          });
+        }
+        return batch;
       },
-    );
+    });
     const found = await access.searchPhrases({ phrases: ["spring tides"] });
     expect(found.documents).toHaveLength(1);
     expect(found.documents[0]?.sentences).toHaveLength(1);
@@ -1828,23 +2076,20 @@ describe("a phrase search the agent stops (#3970)", () => {
       { position: 65, text: "Late entry: the spring tides crested at dawn." },
       { position: 68, text: "Final entry: the spring tides ebbed before noon." },
     ];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["gapped"],
-        documentsNamed: (ids) => ids.map((id) => ({ id, name: "Gapped log", kind: "markdown" })),
-        phraseDocuments: () => new Set(["gapped"]),
-        passagesBetween: (documentId, from, to) =>
-          stored
-            .filter((each) => each.position >= from && each.position <= to)
-            .map((each) => ({
-              ...passageOf(documentId, "Gapped log"),
-              passageId: `p-${each.position}`,
-              position: each.position,
-              text: each.text,
-            })),
-      },
-    );
+    const access = agentAccessWith({
+      documentsIn: () => ["gapped"],
+      documentsNamed: (ids) => ids.map((id) => ({ id, name: "Gapped log", kind: "markdown" })),
+      phraseDocuments: () => new Set(["gapped"]),
+      passagesBetween: (documentId, from, to) =>
+        stored
+          .filter((each) => each.position >= from && each.position <= to)
+          .map((each) => ({
+            ...passageOf(documentId, "Gapped log"),
+            passageId: `p-${each.position}`,
+            position: each.position,
+            text: each.text,
+          })),
+    });
     const found = await access.searchPhrases({ phrases: ["spring tides"] });
     expect(found.documents).toHaveLength(1);
     expect(found.documents[0]?.sentences?.map((each) => each.quote)).toEqual([
@@ -1856,23 +2101,79 @@ describe("a phrase search the agent stops (#3970)", () => {
   // protects=a search names as not read only the Documents it searched, never one filed in its Folder while it ran; fails_when=a Document added during the search is counted and named as one it couldn't read
   it("names as not read only the Documents a search searched", async () => {
     let reached = ["tides"];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => reached,
-        withoutPassages: (ids) =>
-          ids.flatMap((id) =>
-            id === "late" ? [{ id, name: "Late", status: "queued" as const }] : [],
-          ),
-        search: async () => {
-          reached = ["tides", "late"];
-          return [passageOf("tides", "Tides")];
-        },
+    const access = agentAccessWith({
+      documentsIn: () => reached,
+      withoutPassages: (ids) =>
+        ids.flatMap((id) =>
+          id === "late" ? [{ id, name: "Late", status: "queued" as const }] : [],
+        ),
+      search: async () => {
+        reached = ["tides", "late"];
+        return [passageOf("tides", "Tides")];
       },
-    );
+    });
     const found = await access.search({ query: "spring tides" });
     expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
     expect(found.unread).toBeUndefined();
+  });
+
+  // protects=a search computes scope only once when reachVersion is unchanged across searchPage, and recomputes and excludes unshared Documents as soon as reachVersion advances (#3989, #3412); fails_when=scopeOf always runs twice even when nothing changed, or stale Documents leak after reachVersion changes
+  it("skips redundant scope recompute when reachVersion is unchanged and recomputes when it changes", async () => {
+    let version = 1;
+    let reached = ["tides", "rivers"];
+    let scopeCalls = 0;
+    const access = agentAccessWith({
+      reachVersion: () => version,
+      documentsIn: (folderIds) => {
+        if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+        scopeCalls += 1;
+        return reached;
+      },
+      searchPage: async (_query, documentIds) => {
+        const ids = documentIds();
+        return {
+          passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+          results: ids.length,
+          matchedPassages: ids.length,
+          matchedDocuments: ids.length,
+          unmatched: [],
+        };
+      },
+    });
+
+    const steady = await access.search({ query: "spring tides" });
+    expect(steady.passages.map((each) => each.documentId)).toEqual(["tides", "rivers"]);
+    expect(scopeCalls).toBe(1);
+
+    scopeCalls = 0;
+    let mutateDuringSearch = true;
+    const changing = agentAccessWith({
+      reachVersion: () => version,
+      documentsIn: (folderIds) => {
+        if (folderIds.length === 1 && folderIds[0] === NOT_IN_A_FOLDER_ID) return [];
+        scopeCalls += 1;
+        return reached;
+      },
+      searchPage: async (_query, documentIds) => {
+        if (mutateDuringSearch) {
+          mutateDuringSearch = false;
+          reached = ["tides"];
+          version += 1;
+        }
+        const ids = documentIds();
+        return {
+          passages: ids.map((id) => ({ ...passageOf(id, id), matched: 1, matches: true })),
+          results: ids.length,
+          matchedPassages: ids.length,
+          matchedDocuments: ids.length,
+          unmatched: [],
+        };
+      },
+    });
+
+    const narrowed = await changing.search({ query: "spring tides" });
+    expect(narrowed.passages.map((each) => each.documentId)).toEqual(["tides"]);
+    expect(scopeCalls).toBe(2);
   });
 });
 
@@ -1880,16 +2181,13 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
   // protects=a search tells only Passages of Documents the agent still reaches once it ends: one the User filed elsewhere during it isn't given; fails_when=the results are read with the grant as it was when the search began
   it("tells search results only from what the agent reaches once the search ends", async () => {
     let reached = ["tides", "rivers"];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => reached,
-        search: async () => {
-          reached = ["tides"];
-          return [passageOf("tides", "Tides"), passageOf("rivers", "Rivers")];
-        },
+    const access = agentAccessWith({
+      documentsIn: () => reached,
+      search: async () => {
+        reached = ["tides"];
+        return [passageOf("tides", "Tides"), passageOf("rivers", "Rivers")];
       },
-    );
+    });
     const found = await access.search({ query: "spring tides" });
     expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
   });
@@ -1898,30 +2196,27 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
   it("tells, of all narrowed during the search, only what the new share reaches", async () => {
     let share = [ALL_SHARED_ID];
     let narrows = false;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: share,
-          createdAt: AT,
-          propose: false,
-        }),
-        folders: () => [
-          { id: "coast", name: "Coast", parentId: null, keepInside: false },
-          { id: "finance", name: "Finance", parentId: null, keepInside: false },
-        ],
-        documentsIn: (folderIds) => [
-          ...(folderIds.includes("coast") ? ["tides"] : []),
-          ...(folderIds.includes("finance") ? ["budget"] : []),
-        ],
-        search: async () => {
-          if (narrows) share = ["coast"];
-          return [passageOf("tides", "Tides"), passageOf("budget", "Budget")];
-        },
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: share,
+        createdAt: AT,
+        propose: false,
+      }),
+      folders: () => [
+        { id: "coast", name: "Coast", parentId: null, keepInside: false },
+        { id: "finance", name: "Finance", parentId: null, keepInside: false },
+      ],
+      documentsIn: (folderIds) => [
+        ...(folderIds.includes("coast") ? ["tides"] : []),
+        ...(folderIds.includes("finance") ? ["budget"] : []),
+      ],
+      search: async () => {
+        if (narrows) share = ["coast"];
+        return [passageOf("tides", "Tides"), passageOf("budget", "Budget")];
       },
-    );
+    });
     const before = await access.search({ query: "spring tides" });
     expect(before.passages.map((each) => each.documentId)).toEqual(["tides", "budget"]);
     expect(before.notShared).toBeUndefined();
@@ -1930,73 +2225,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
     expect(found.passages.map((each) => each.documentId)).toEqual(["tides"]);
     expect(found.notShared).toBe(translate("en", "agents.notShared"));
     expect(JSON.stringify(found)).not.toMatch(/Budget|Finance/);
-  });
-
-  // protects=an Answer written from a Document the User took from the agent while it was written isn't given to the agent; fails_when=the Answer and its quotes are handed over with the grant as it was when the Question was asked
-  it("gives no Answer that read a Document the agent no longer reaches once it is written", async () => {
-    let reached = ["tides", "rivers"];
-    const quoted: MarkedCitation = {
-      marker: 1,
-      passageId: "rivers-1",
-      documentId: "rivers",
-      documentName: "Rivers",
-      contentHash: "v1",
-      pageFrom: null,
-      pageTo: null,
-      location: null,
-      quote: "Gulls nest on the cliffs.",
-      check: "found",
-      checkReason: null,
-    };
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => reached,
-        answer: async () => {
-          reached = ["tides"];
-          return {
-            asked: true,
-            status: "done",
-            markdown: "Gulls nest on the cliffs [^1].",
-            citations: [quoted],
-            read: ["rivers"],
-            error: null,
-            service: null,
-          };
-        },
-      },
-    );
-    await expect(access.ask({ question: "Where do gulls nest?" })).rejects.toMatchObject({
-      problem: "outside-scope",
-      message: translate("en", "agents.problem.reachChanged"),
-    });
-  });
-
-  // protects=an Answer is given only while the agent reaches every Document it read, cited or not: its text can say what a Passage it read but didn't cite holds (#3458 review); fails_when=the reach is checked against its Citations alone, and an Answer that read an uncited Document the User took away is handed over
-  it("gives no Answer that read, uncited, a Document the agent no longer reaches", async () => {
-    let reached = ["tides", "rivers"];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => reached,
-        answer: async () => {
-          reached = ["tides"];
-          return {
-            asked: true,
-            status: "done",
-            markdown: "Gulls nest on the cliffs.",
-            citations: [],
-            read: ["tides", "rivers"],
-            error: null,
-            service: null,
-          };
-        },
-      },
-    );
-    await expect(access.ask({ question: "Where do gulls nest?" })).rejects.toMatchObject({
-      problem: "outside-scope",
-      message: translate("en", "agents.problem.reachChanged"),
-    });
   });
 
   // protects=check_mind tells what a Document says only while the agent reaches it once the Note's record is read: one the User filed elsewhere while the record was read is read again without it, and none of its words go out (#3458 review); fails_when=the quotes and says of the record are handed over with the reach the agent had before the record was read
@@ -2056,7 +2284,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [],
     });
     const version = libraryVersion(lists);
@@ -2180,7 +2407,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [{ name: "Before", folderId: "coast" }],
     });
     const listsB = libraryLists({
@@ -2188,7 +2414,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [{ name: "After", folderId: "coast" }],
     });
     const versionA = libraryVersion(listsA);
@@ -2261,8 +2486,7 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
     const now = () =>
       searching ? reach() : { folderIds: ["coast"], documents: ["tides", "rivers"] };
     const givenBack: string[] = [];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         admit: (pairingId) => ({
           id: pairingId,
@@ -2276,10 +2500,9 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         checkTask: () => ({
@@ -2376,6 +2599,55 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
   });
 });
 
+describe("a check pressed on something in no Folder (#4292)", () => {
+  async function pressed(checksAFile: boolean) {
+    const target: Mind = {
+      id: "harbor",
+      title: "Harbor",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: null,
+    };
+    const checkTask = vi.fn(() => {
+      throw new Error("drawn");
+    });
+    const access = agentAccessWith(
+      {
+        minds: () => [],
+        fileCheckTarget: (id) => (id === target.id ? target : undefined),
+        checksAFile: () => checksAFile,
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        checkTask,
+      },
+      { kind: "check", mindId: target.id, tools: CHECK_RUN_TOOLS, share: newCheckShare() },
+    );
+    const refused = await access.checkMindYourself({ mindId: target.id }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    return { refused, drawn: checkTask.mock.calls.length };
+  }
+
+  // protects=a check run's own grant admits a Note pressed in no Folder, never a file in none, whose check would send a Document never given; fails_when=the file is drawn for the AI
+  it("refuses a file in no Folder the AI doesn't reach, and draws a Note in none", async () => {
+    const file = await pressed(true);
+    expect(file.refused).toMatchObject({ problem: "not-found" });
+    expect(file.drawn).toBe(0);
+
+    const note = await pressed(false);
+    expect(note.drawn).toBe(1);
+  });
+});
+
 describe("an example the User asks their AI in (#3791)", () => {
   const EXAMPLE = "credit-paper";
   const askedIn = (pairingId: string): KeptRequest => ({
@@ -2394,8 +2666,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     grant?: RunGrant,
     overrides: Partial<AgentAccessDeps> = {},
   ) =>
-    accessAnswering(
-      { asked: false, reason: "not-ready" },
+    agentAccessWith(
       {
         exampleNotes: () => [EXAMPLE],
         exampleDocuments: (mindId) => (mindId === EXAMPLE ? ["credit-results"] : null),
@@ -2532,7 +2803,7 @@ describe("an example the User asks their AI in (#3791)", () => {
     ]);
     const run: RunGrant = {
       kind: "conversation",
-      tools: CONVERSATION_TOOLS,
+      tools: [...CONVERSATION_TOOLS, "search"],
       front: { mindId: EXAMPLE, selection: null, words: "What was the margin?", folder: null },
     };
     expect(await searched(exampleAccess([], run))).toEqual(["tides", "credit-results"]);
@@ -2548,113 +2819,8 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(await searched(walledNote)).toEqual(["tides"]);
   });
 
-  // protects=a reply in a fresh example Note persists and re-hydrates its example Document Citations without polluting grantless access, and a reply check grant lends the example Note (#3889); fails_when=example Note reply citations drop to not-found or leak into grantless access
-  it("persists and hydrates reply Citations for a fresh example Note via askedIn and lends on reply check grant (#3889)", async () => {
-    const examplePassage = passageOf("credit-results", "credit-results");
-    const exampleQuote = examplePassage.text;
-    const sharedCites = new Map<string, AgentCitation>();
-    const passageCites = createPassageCiteRegistry();
-    const overrides: Partial<AgentAccessDeps> = {
-      exampleNotes: () => [EXAMPLE],
-      exampleDocuments: (mindId) => (mindId === EXAMPLE ? ["credit-results"] : null),
-      requests: { ofPairing: () => [], markRead: () => null, forMind: () => [] },
-      search: async (_query, documentIds) =>
-        documentIds.map((documentId) => passageOf(documentId, documentId)),
-      passage: (id) => (id === examplePassage.passageId ? examplePassage : null),
-      liveDocuments: () => [
-        { id: "tides", name: "Tides", contentHash: "h-tides" },
-        { id: "credit-results", name: "Credit Results", contentHash: examplePassage.contentHash },
-      ],
-      citing: {
-        locate: () => null,
-        citeQuote: (passageId, quote) =>
-          passageId === examplePassage.passageId && quote === exampleQuote
-            ? {
-                passageId: examplePassage.passageId,
-                documentId: "credit-results",
-                documentName: "Credit Results",
-                contentHash: examplePassage.contentHash,
-                pageFrom: examplePassage.pageFrom,
-                pageTo: examplePassage.pageTo,
-                location: null,
-                quote,
-                check: "found",
-                checkReason: null,
-              }
-            : null,
-      },
-      recheck: ({ documentId, quote }) => ({
-        check: documentId === "credit-results" && quote === exampleQuote ? "found" : "not-found",
-        checkReason: null,
-        passageId: examplePassage.passageId,
-        contentHash: examplePassage.contentHash,
-        pageFrom: examplePassage.pageFrom,
-        pageTo: examplePassage.pageTo,
-        location: null,
-      }),
-      citations: {
-        documentsOf: () => new Set(),
-        find: (_pairingId, token) => sharedCites.get(token) ?? null,
-        near: () => [],
-        mint: (pairingId, citation) => {
-          const minted: AgentCitation = {
-            token: "ex9k2m4p",
-            pairingId,
-            passageId: citation.passageId,
-            documentId: citation.documentId,
-            documentName: citation.documentName,
-            contentHash: citation.contentHash,
-            pageFrom: citation.pageFrom,
-            pageTo: citation.pageTo,
-            location: citation.location,
-            quote: citation.quote,
-          };
-          sharedCites.set(minted.token, minted);
-          return minted;
-        },
-      },
-      passageCites,
-    };
-
-    const runGrant: RunGrant = {
-      kind: "conversation",
-      tools: CONVERSATION_TOOLS,
-      front: { mindId: EXAMPLE, selection: null, words: "What was the margin?", folder: null },
-    };
-    const runAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides, runGrant);
-    const found = await runAccess.search({ query: "gross margin", cited: true });
-    const creditPassage = found.passages.find((each) => each.documentId === "credit-results");
-    const handle = creditPassage?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-    expect(handle).not.toBe("");
-
-    // Persisting and hydrating with askedIn: EXAMPLE resolves the example Document Citation.
-    const scopedAccess = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      overrides,
-      undefined,
-      EXAMPLE,
-    );
-    const persisted = scopedAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(persisted.reply).toBe("Revenue rose. [cite:ex9k2m4p]");
-    expect(persisted.citations).toEqual([]);
-    const hydrated = scopedAccess.citationsNow(["ex9k2m4p"]);
-    expect(hydrated[0]?.citation).toMatchObject({
-      check: "found",
-      documentId: "credit-results",
-    });
-
-    // Grantless access without askedIn keeps the example Document outside reach on both persist and hydrate,
-    // stripping the out-of-scope handle without storing a synthetic not-found Citation (#4065).
-    const grantlessAccess = accessAnswering({ asked: false, reason: "not-ready" }, overrides);
-    const grantlessPersisted = grantlessAccess.persistReplyCitations(`Revenue rose. ${handle}`);
-    expect(grantlessPersisted.reply).toBe("Revenue rose.");
-    expect(grantlessPersisted.citations).toEqual([]);
-    const grantlessHydrated = grantlessAccess.citationsNow(["ex9k2m4p"]);
-    expect(grantlessHydrated[0]).toMatchObject({
-      report: { check: "unknown" },
-      citation: null,
-    });
-
+  // protects=a reply check grant lends the example Note through grant.reply.scopeMindId (#3889); fails_when=a reply check grant fails to lend the example Note and its Documents
+  it("lends a fresh example Note and its Documents on reply check grant (#3889)", async () => {
     // Reply check grant lends the example Note through grant.reply.scopeMindId.
     const checkGrant: RunGrant = {
       kind: "check",
@@ -2707,18 +2873,16 @@ describe("an example the User asks their AI in (#3791)", () => {
       share,
       onRepeated,
     };
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         minds: () => [note],
         documentsIn: () => ["doc-1"],
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         search: async () => {
@@ -2810,8 +2974,95 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(share.tasks.get("t2")?.givenBack).toBe(true);
   });
 
-  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and bounds sheets even when sentences is empty (already-checked workbook) (#3974); fails_when=invalid sheetsFrom is coerced to undefined or an already-checked workbook returns unbounded sheets past #3941
-  it("rejects invalid sheetsFrom and bounds sheets on already-checked workbooks (#3974)", async () => {
+  // protects=#4036: on the default shared Check path, a Passage-search failure on draw 0 still counts the draw so the retry takes a full page (10), matching main; with checkFirstDrawFirstSessionOnly enabled, firstDrawClaimed rolls back so the first delivered draw stays small; fails_when=default decrements draws back to 0 on search error or first-session-only loses the small first draw
+  it("keeps default draw count after a Passage-search error and rolls back firstDrawClaimed only when first-session-only is enabled (#4036)", async () => {
+    const run = async (firstSessionOnly: boolean) => {
+      const note: Mind = {
+        id: `note-search-err-${firstSessionOnly ? "first" : "default"}`,
+        title: "Search error note",
+        autoTitle: "",
+        kind: "note",
+        createdAt: AT,
+        updatedAt: AT,
+        folderId: "coast",
+      };
+      const share = {
+        ...newCheckShare(),
+        all: new Set(["s1", "s2", "s3", "s4"]),
+        left: 4,
+      };
+      const seenMost: number[] = [];
+      let searchCalls = 0;
+      let taskSeq = 0;
+      const checkGrant: RunGrant = {
+        kind: "check",
+        mindId: note.id,
+        tools: CHECK_RUN_TOOLS,
+        share,
+      };
+      const access = agentAccessWith(
+        {
+          minds: () => [note],
+          documentsIn: () => ["doc-1"],
+          ...(firstSessionOnly && { checkFirstDrawFirstSessionOnly: true }),
+          libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+            libraryLists({
+              source,
+              documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
+              folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+              folderOf: new Map(),
+              notes: mindIds.map((id) => ({ name: id, folderId: null })),
+            }),
+          search: async () => {
+            searchCalls += 1;
+            if (searchCalls === 1) throw new Error("Transient search failure.");
+            return [];
+          },
+          checkTask: (_mindId, _reach, _every, _lib, draw) => {
+            seenMost.push(draw?.most ?? -1);
+            taskSeq += 1;
+            const id = `t${taskSeq}`;
+            draw?.share.tasks.set(id, { numbers: [1], lines: ["s1"], givenBack: false });
+            draw?.share.held.set("s1", id);
+            if (draw) draw.share.left = 3;
+            return {
+              ok: true,
+              value: {
+                task: id,
+                sentences: [{ n: 1, text: "First sentence." }],
+                drawn: { cited: [[]], documentIds: ["doc-1"] },
+              },
+            };
+          },
+          giveBack: (task, currentShare) => {
+            const entry = currentShare.tasks.get(task);
+            if (entry) entry.givenBack = true;
+            for (const [line, holder] of currentShare.held) {
+              if (holder === task) {
+                currentShare.held.delete(line);
+                currentShare.left += 1;
+              }
+            }
+          },
+        },
+        checkGrant,
+      );
+
+      await expect(access.checkMindYourself({ mindId: note.id })).rejects.toMatchObject({
+        problem: "failed",
+      });
+      expect(searchCalls).toBe(1);
+      const retry = await access.checkMindYourself({ mindId: note.id });
+      expect(retry.sentences).toHaveLength(1);
+      return seenMost;
+    };
+
+    expect(await run(false)).toEqual([3, 10]);
+    expect(await run(true)).toEqual([3, 3]);
+  });
+
+  // protects=checkMindYourself rejects invalid sheetsFrom (-1, 1.5, NaN) without falling through, and an already-checked workbook's result gives no sheets, so nothing points to a sheetsFrom that is refused (#3974, #4339); fails_when=invalid sheetsFrom is coerced to undefined, or a nothing-left result carries sheetsNext while sheetsFrom on its task is refused, a loop for a model that obeys both
+  it("rejects invalid sheetsFrom and gives no sheets on already-checked workbooks (#3974, #4339)", async () => {
     const hugeSheets = Array.from({ length: 15 }, (_, i) =>
       [
         `Sheet "Notes ${i + 1}":`,
@@ -2847,8 +3098,9 @@ describe("an example the User asks their AI in (#3791)", () => {
     const size = jsonResultSize(done);
     expect(size.tokens).toBeLessThanOrEqual(SHEET_RESULT_MAX_TOKENS);
     expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
-    expect(done.sheetsNext).toBeDefined();
-    expect(done.how).toContain("before judging");
+    expect(done.sheets).toBeUndefined();
+    expect(done.sheetsNext).toBeUndefined();
+    expect(done.how).toBe(translate("en", "agents.check.noSentences"));
 
     // Holding no active task for the Note (already checked, sentences = []) refuses sheetsFrom in plain words.
     await expect(access.checkMindYourself({ mindId: "note", sheetsFrom: 0 })).rejects.toMatchObject(
@@ -3069,187 +3321,184 @@ describe("an example the User asks their AI in (#3791)", () => {
     expect(landed.marked).toBe(1);
     expect(landJudged).toHaveBeenCalledTimes(1);
   });
+});
 
-  // protects=citationsNow never calls deps.recheck on an empty-quote saved Citation (such as one persisted for a changed Passage), keeping it not-found while in reach, hidden while live outside reach, and cant-check/document-removed once deleted (#4040); fails_when=a permissive recheck flips an empty-quote changed Citation to found or leaks its Document name outside reach
-  it("never rechecks an empty-quote changed-Passage saved Citation into found and enforces reach (#4040)", async () => {
-    const passageCites = createPassageCiteRegistry();
-    const tidePassage = passageOf("tides", "tides");
-    let currentPassage = tidePassage;
-    let folderDocs = ["tides"];
-    let liveDocs = [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }];
-    const recheck = vi.fn(() => ({
-      check: "found" as const,
-      checkReason: null,
-      passageId: currentPassage.passageId,
-      contentHash: currentPassage.contentHash,
-      pageFrom: currentPassage.pageFrom,
-      pageTo: currentPassage.pageTo,
-      location: null,
-    }));
-
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+describe("readPassageList disclosure, live step, coverage, and phrase-scan re-entry (#3989)", () => {
+  // protects=when read_passages with passageIds truncates to fit bound, omitted partial walled Documents are neither named in notRead nor left unrecorded in the session read set, live readStarting names every Document in passageIds, and fitting passageIds returns record coverage in reads (#3989); fails_when=notRead discloses an omitted walled Document without recording it, readStarting sees only passageIds[0], or fitting passageIds omits reads
+  it("omits unshown walled Documents from notRead, reports all passageIds in readStarting, and records reads", async () => {
+    const filler = "Harbour cargo log entry with weight and berth numbers. ".repeat(480);
+    const open0 = {
+      ...passageOf("doc-open", "Open Ledger"),
+      passageId: "p-open-0",
+      position: 0,
+      text: filler,
+    };
+    const open1 = {
+      ...passageOf("doc-open", "Open Ledger"),
+      passageId: "p-open-1",
+      position: 1,
+      text: "Second short passage of Open Ledger.",
+    };
+    const walled0 = {
+      ...passageOf("doc-walled", "Walled Secret"),
+      passageId: "p-walled-0",
+      position: 0,
+      text: filler,
+    };
+    const byId = new Map([
+      [open0.passageId, open0],
+      [open1.passageId, open1],
+      [walled0.passageId, walled0],
+    ]);
+    const sessionRead: string[] = [];
+    const started: { summary?: string; documentIds?: readonly string[] }[] = [];
+    const recordedReads: { documentId: string; totalParts: number; positions: number[] }[][] = [];
+    const access = agentAccessWith(
       {
-        passageCites,
-        documentsIn: () => folderDocs,
-        liveDocuments: () => liveDocs,
+        documentsIn: () => ["doc-open", "doc-walled"],
         documentsNamed: (ids) =>
-          ids.flatMap((id) => {
-            const live = liveDocs.find((each) => each.id === id);
-            return live ? [{ id: live.id, name: live.name, kind: "markdown" }] : [];
-          }),
-        search: async () => [currentPassage],
-        passage: (id) => (id === currentPassage.passageId ? currentPassage : null),
-        passagesBetween: (docId) => (docId === "tides" ? [currentPassage] : []),
-        recheck,
+          ids.map((id) => ({
+            id,
+            name: id === "doc-walled" ? "Walled Secret" : "Open Ledger",
+            kind: "pdf",
+          })),
+        unreadPartial: (ids) =>
+          ids?.includes("doc-walled")
+            ? [{ id: "doc-walled", name: "Walled Secret", notRead: "1 scanned page wasn't read" }]
+            : [],
+        passage: (id) => byId.get(id) ?? null,
+        passagesBetween: (documentId, from, to) =>
+          [open0, open1, walled0].filter(
+            (p) => p.documentId === documentId && p.position >= from && p.position <= to,
+          ),
+      },
+      {
+        kind: "conversation",
+        tools: [...CONVERSATION_TOOLS, "read_passages"],
+        front: { mindId: "note", selection: null, words: "Read passages.", folder: null },
+        calling: (_tool, initial) => {
+          started.push({ summary: initial?.summary, documentIds: initial?.documentIds });
+          return {
+            own: new Set(),
+            asked: () => undefined,
+            called: (heard) => {
+              recordedReads.push(
+                (heard.reads ?? []).map((r) => ({
+                  documentId: r.documentId,
+                  totalParts: r.totalParts,
+                  positions: (r.parts ?? []).map((p) => p.position),
+                })),
+              );
+            },
+            stopped: () => false,
+            ended: () => undefined,
+          };
+        },
+        noteDocumentsRead: (ids) => sessionRead.push(...ids),
       },
     );
 
-    const found = await access.search({ query: "tides", cited: true });
-    const handle = found.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-    expect(handle).not.toBe("");
+    // 1. Walled partial Document does not fit in bound alongside doc-open: must not be named in notRead.
+    const clipped = await access.readPassageList({ passageIds: ["p-open-0", "p-walled-0"] });
+    expect("documents" in clipped).toBe(true);
+    if ("documents" in clipped) {
+      expect(clipped.documents.map((d) => d.documentId)).toEqual(["doc-open"]);
+      expect(clipped.notRead).toBeUndefined();
+      expect(JSON.stringify(clipped)).not.toContain("Walled Secret");
+    }
+    expect(sessionRead).toEqual(["doc-open"]);
+    // Multi-Document fitting return records coverage for the delivered Passage.
+    expect(recordedReads[0]).toEqual([{ documentId: "doc-open", totalParts: 2, positions: [0] }]);
 
-    // Change the Passage before persisting the reply.
-    currentPassage = {
-      ...tidePassage,
-      contentHash: "h-tides-v2",
-      text: "Completely rewritten tides passage.",
-    };
-    liveDocs = [{ id: "tides", name: "Tides", contentHash: "h-tides-v2" }];
+    // 2. Single-Document multi-Passage fitting return records coverage for all delivered Passages.
+    const sameDoc = await access.readPassageList({ passageIds: ["p-open-0", "p-open-1"] });
+    expect("documentId" in sameDoc).toBe(true);
+    expect(recordedReads[1]).toEqual([
+      { documentId: "doc-open", totalParts: 2, positions: [0, 1] },
+    ]);
 
-    const persisted = access.persistReplyCitations(`Spring tides rose ${handle}.`);
-    expect(persisted.citations).toHaveLength(1);
-    const saved = persisted.citations[0];
-    if (!saved) throw new Error("Expected saved citation.");
-    expect(saved.citation).toMatchObject({
-      documentId: "tides",
-      documentName: "Tides",
-      quote: "",
-      check: "not-found",
-      checkReason: null,
-    });
-    const stored = new Map([[saved.token, saved]]);
-
-    // In reach: keeps not-found and shows Document name without calling deps.recheck.
-    const inReach = access.citationsNow([saved.token], stored);
-    expect(recheck).not.toHaveBeenCalled();
-    expect(inReach[0]).toMatchObject({
-      report: { check: "not-found", document: "Tides", quote: null, changed: true },
-      citation: { documentId: "tides", documentName: "Tides", check: "not-found", quote: "" },
-    });
-
-    // Live outside reach: hidden (unknown / null citation).
-    folderDocs = [];
-    const outsideReach = access.citationsNow([saved.token], stored);
-    expect(outsideReach[0]).toMatchObject({
-      report: { check: "unknown", document: null, quote: null },
-      citation: null,
-    });
-
-    // Deleted: shows Document name as cant-check / document-removed.
-    liveDocs = [];
-    const deleted = access.citationsNow([saved.token], stored);
-    expect(deleted[0]).toMatchObject({
-      report: { check: "cant-check", document: "Tides" },
-      citation: {
-        documentId: "tides",
-        documentName: "Tides",
-        check: "cant-check",
-        checkReason: "document-removed",
-      },
-    });
-    expect(recheck).not.toHaveBeenCalled();
+    // 3. When the walled partial Document DOES fit, notRead names it AND sessionRead records it.
+    sessionRead.length = 0;
+    const fitsBoth = await access.readPassageList({ passageIds: ["p-open-1", "p-walled-0"] });
+    expect("documents" in fitsBoth).toBe(true);
+    if ("documents" in fitsBoth) {
+      expect(fitsBoth.documents.map((d) => d.documentId)).toEqual(["doc-open", "doc-walled"]);
+      expect(fitsBoth.notRead).toContain("Walled Secret");
+    }
+    expect(sessionRead).toEqual(["doc-open", "doc-walled"]);
+    expect(recordedReads[2]).toEqual([
+      { documentId: "doc-open", totalParts: 2, positions: [1] },
+      { documentId: "doc-walled", totalParts: 1, positions: [0] },
+    ]);
   });
 
-  // protects=persistReplyCitations strips wrong-check, unknown, and out-of-scope short handles without storing synthetic not-found Citations (#4065); fails_when=a slipped or out-of-scope handle persists a synthetic not-found citation row or leaves raw handle text in the reply
-  it("strips wrong-check, unknown, and out-of-scope short handles in persistReplyCitations without storing synthetic citations", async () => {
-    const passageCites = createPassageCiteRegistry();
-    const tidePassage = passageOf("tides", "tides");
-    let folderDocs = ["tides"];
-    let notCitedIds = new Set<string>();
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        passageCites,
-        documentsIn: () => folderDocs,
-        liveDocuments: () => [{ id: "tides", name: "Tides", contentHash: tidePassage.contentHash }],
-        documentsNamed: (ids) =>
-          ids.includes("tides") ? [{ id: "tides", name: "Tides", kind: "markdown" }] : [],
-        search: async () => [tidePassage],
-        passage: (id) => (id === tidePassage.passageId ? tidePassage : null),
-        passagesBetween: (docId) => (docId === "tides" ? [tidePassage] : []),
-        notCited: (passageId) => notCitedIds.has(passageId),
-        citing: {
-          locate: () => null,
-          citeQuote: (passageId, quote) =>
-            passageId === tidePassage.passageId
-              ? {
-                  passageId: tidePassage.passageId,
-                  documentId: "tides",
-                  documentName: "Tides",
-                  contentHash: tidePassage.contentHash,
-                  pageFrom: tidePassage.pageFrom,
-                  pageTo: tidePassage.pageTo,
-                  location: null,
-                  quote,
-                  check: "found",
-                  checkReason: null,
-                }
-              : null,
-        },
-        citations: {
-          documentsOf: () => new Set(),
-          find: () => null,
-          near: () => [],
-          mint: (pairingId, citation) => ({
-            token: "ok123456",
-            pairingId,
-            passageId: citation.passageId,
-            documentId: citation.documentId,
-            documentName: citation.documentName,
-            contentHash: citation.contentHash,
-            pageFrom: citation.pageFrom,
-            pageTo: citation.pageTo,
-            location: citation.location,
-            quote: citation.quote,
-          }),
-        },
+  // protects=a Document that drops out of phraseDocuments between pages of a paged phrase scan is rescanned if it changes again and re-enters phraseDocuments on a later page (#3989); fails_when=leaving could stores { held: [] } with no version so planScan skips it forever after it changes
+  it("rescans a Document that left phraseDocuments and later changed to re-enter it", async () => {
+    const filler =
+      "Along the northern pier, cargo barges unload timber, coal, and stone slabs before dusk while the watchmen check the lanterns. ".repeat(
+        80,
+      );
+    const ids = Array.from({ length: 36 }, (_, i) => `doc-${String(i).padStart(2, "0")}`);
+    const state = {
+      doc02Version: "v1",
+      doc02Matches: true,
+      inCould: new Set(ids),
+    };
+    const access = agentAccessWith({
+      documentsIn: () => ids,
+      documentsNamed: (asked) =>
+        asked.map((id) => ({
+          id,
+          name: `Harbour ${id}`,
+          kind: "markdown",
+          contentHash: id === "doc-02" ? state.doc02Version : "v1",
+        })),
+      phraseDocuments: () => new Set(state.inCould),
+      passagesBetween: (documentId, from, to) => {
+        const start = Math.max(0, from);
+        const end = Math.min(99, to);
+        const batch = [];
+        for (let position = start; position <= end; position += 1) {
+          const holds =
+            position === 0 &&
+            (documentId === "doc-00" ||
+              documentId === "doc-20" ||
+              documentId === "doc-34" ||
+              (documentId === "doc-02" && state.doc02Matches));
+          batch.push({
+            ...passageOf(documentId, `Harbour ${documentId}`),
+            passageId: `${documentId}-p${position}`,
+            contentHash: documentId === "doc-02" ? state.doc02Version : "v1",
+            position,
+            text: holds ? `The spring tides reached berth ${documentId}. ${filler}` : filler,
+          });
+        }
+        return batch;
       },
-    );
+    });
 
-    const found = await access.search({ query: "tides", cited: true });
-    const match = found.passages[0]?.text.match(/\[:(\d+)\.(\d+)([a-z]{2})\]/);
-    const goodHandle = match?.[0] ?? "";
-    expect(goodHandle).not.toBe("");
-    const wrongCheck = `[:${match?.[1]}.${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}]`;
-    const unknownHandle = "[:999.1aa]";
+    const wave1 = await access.searchPhrases({ phrases: ["spring tides"] });
+    expect(wave1.more).toBe(true);
+    expect(wave1.documents.map((d) => d.documentId)).toEqual(["doc-00", "doc-02"]);
+    expect(wave1.phrases[0]?.documents).toBe(2);
 
-    const persisted = access.persistReplyCitations(
-      `Wrong check ${wrongCheck}. Unknown ${unknownHandle}. Bad list [:999.1aa, .2ab]. Good ${goodHandle}.`,
-    );
-    expect(persisted.reply).not.toContain(wrongCheck);
-    expect(persisted.reply).not.toContain(unknownHandle);
-    expect(persisted.reply).not.toContain("[:999.1aa");
-    expect(persisted.reply).toMatch(/Good \[cite:[a-z0-9]{8}\]\.$/);
-    expect(persisted.citations).toEqual([]);
+    // Before wave 2, doc-02 changes to v2 and leaves `could`.
+    state.doc02Version = "v2";
+    state.doc02Matches = false;
+    state.inCould.delete("doc-02");
+    const wave2 = await access.searchPhrases({ phrases: ["spring tides"], from: wave1.nextFrom });
+    expect(wave2.more).toBe(true);
+    expect(wave2.documents.map((d) => d.documentId)).toEqual(["doc-20"]);
+    expect(wave2.phrases[0]?.documents).toBe(2);
 
-    // Mixed list keeps the valid handle and silently drops the wrong-check sibling without synthetic citations.
-    const mixedList = access.persistReplyCitations(
-      `Mixed [:1.${match?.[2]}${match?.[3]}, .${match?.[2]}${match?.[3] === "aa" ? "ab" : "aa"}].`,
-    );
-    expect(mixedList.reply).toMatch(/^Mixed \[cite:[a-z0-9]{8}\]\.$/);
-    expect(mixedList.citations).toEqual([]);
-
-    // Not-cited Document handle and revoked Document handle are both stripped with zero synthetic citations.
-    notCitedIds = new Set([tidePassage.passageId]);
-    const notCitedPersisted = access.persistReplyCitations(`Working ${goodHandle}.`);
-    expect(notCitedPersisted.reply).toBe("Working.");
-    expect(notCitedPersisted.citations).toEqual([]);
-
-    notCitedIds = new Set();
-    folderDocs = [];
-    const revokedPersisted = access.persistReplyCitations(`Unshared ${goodHandle}.`);
-    expect(revokedPersisted.reply).toBe("Unshared.");
-    expect(revokedPersisted.citations).toEqual([]);
+    // Before wave 3, doc-02 changes to v3 and re-enters `could` holding the phrase again.
+    state.doc02Version = "v3";
+    state.doc02Matches = true;
+    state.inCould.add("doc-02");
+    const wave3 = await access.searchPhrases({ phrases: ["spring tides"], from: wave2.nextFrom });
+    expect(wave3.more).toBe(false);
+    expect(wave3.documents.map((d) => d.documentId)).toEqual(["doc-34"]);
+    // All 4 matching Documents (doc-00, doc-02, doc-20, doc-34) are counted.
+    expect(wave3.phrases[0]?.documents).toBe(4);
   });
 });

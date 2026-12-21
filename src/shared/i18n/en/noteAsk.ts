@@ -4,16 +4,47 @@ export const messages = {
   "noteAsk.action.improve": "Improve the writing",
   "noteAsk.action.shorten": "Make it shorter",
   "noteAsk.action.translate": "Translate it into {language}",
+  "noteAsk.agent": "AI for this note’s conversation",
+  "noteAsk.agentBusy": "The AI can be changed once this request ends",
+  "noteAsk.agentNamed": "AI for this note’s conversation: {agent}",
   "noteAsk.allow": "Allow",
   "noteAsk.askElsewhere": "Ask in {agent}’s window.",
   "noteAsk.busy": "{agent} is still working on your last request. Stop it to ask something else.",
   "noteAsk.cantRead": "Your AI can’t read this note",
   "noteAsk.cantRead.one": "{agent} can’t read this note",
+  "noteAsk.cantReadDocument": "Your AI wasn’t given this Document",
+  "noteAsk.cantReadDocument.one": "{agent} wasn’t given this Document",
+  "noteAsk.cantReadDocument.walled":
+    "Your AI can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocument.walled.one":
+    "{agent} can’t read this Document: its Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments": "Your AI wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.one": "{agent} wasn’t given these Documents",
+  "noteAsk.cantReadDocuments.walled":
+    "Your AI can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadDocuments.walled.one":
+    "{agent} can’t read these Documents: their Folder keeps its work inside it.",
+  "noteAsk.cantReadFolder": "Your AI wasn’t given this Folder",
+  "noteAsk.cantReadFolder.one": "{agent} wasn’t given this Folder",
+  "noteAsk.cantReadFolder.walled": "Your AI can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.cantReadFolder.walled.one":
+    "{agent} can’t read this Folder: it keeps its work inside it.",
+  "noteAsk.allowInPrivacy": "Allow it in Privacy",
+  "noteAsk.paused.consent": "Your AI is paused",
+  "noteAsk.paused.consent.one": "{agent} is paused",
+  "noteAsk.paused.localMode": "Your AI is paused: “Keep everything on this computer” is on.",
+  "noteAsk.paused.off": "Your AI is paused: “Connect AI agents” is off.",
+  "noteAsk.paused.unavailable": "Your AI wasn’t found on this computer",
+  "noteAsk.paused.unavailable.one": "{agent} wasn’t found on this computer",
+  "noteAsk.paused.unreachable": "Your AI can’t be reached right now",
+  "noteAsk.paused.unreachable.one": "{agent} can’t be reached right now",
+  "noteAsk.settingsPrivacy": "Settings › Privacy",
   "noteAsk.command": "Ask, or describe a change to this note…",
   "noteAsk.connect": "Connect",
   "noteAsk.connectToAsk": "Connect your AI to ask",
   "noteAsk.conversation": "This note’s conversation with your AI",
   "noteAsk.conversationEmpty": "Nothing asked yet.",
+  "noteAsk.customAcpModeUnknown": "IncarnaMind can’t tell whether {agent} asks before it acts.",
   "noteAsk.did.ask": "Searched your Documents",
   "noteAsk.did.check_mind": "Checked the note",
   "noteAsk.did.check_this_note": "Read the check status",
@@ -22,9 +53,10 @@ export const messages = {
   "noteAsk.did.create_mind.any": "Wrote a new note",
   "noteAsk.did.hand_over_file": "Added “{summary}” to your Library",
   "noteAsk.did.hand_over_file.any": "Added a file to your Library",
+  "noteAsk.did.libraryIndex": "Read the Library index",
+  "noteAsk.did.list_folder": "Looked through “{folder}”",
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.list_sorting": "Looked through your Library",
-  "noteAsk.did.other": "Used IncarnaMind",
   "noteAsk.did.propose_changes": "Changed “{summary}”",
   "noteAsk.did.propose_changes.any": "Changed the note",
   "noteAsk.did.propose_deck_changes": "Changed the deck",
@@ -47,18 +79,25 @@ export const messages = {
   "noteAsk.did.save_as_word.any": "Made a Word file",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",
   "noteAsk.did.search.any": "Searched your Documents",
+  "noteAsk.did.search.document": "Searched “{name}” for “{query}”",
+  "noteAsk.did.search.document.any": "Searched “{name}”",
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.doing.check_mind": "Checking the note",
   "noteAsk.doing.cite": "Checking quotes",
-  "noteAsk.doing.cite.from": "Checking quotes from “{document}”",
   "noteAsk.doing.create_mind": "Writing “{summary}”",
   "noteAsk.doing.create_mind.any": "Writing a new note",
   "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",
   "noteAsk.doing.hand_over_file.any": "Adding a file to your Library",
+  "noteAsk.doing.landed.checked": "Note checked",
+  "noteAsk.doing.landed.written": "Changes in the note",
+  "noteAsk.doing.libraryIndex": "Reading the Library index",
+  "noteAsk.doing.list_folder": "Looking through “{folder}”",
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.list_sorting": "Looking through your Library",
   "noteAsk.doing.own.change": "Changing a file",
   "noteAsk.doing.own.command": "Running a command",
+  "noteAsk.doing.own.find": "Searching files",
+  "noteAsk.doing.own.list": "Listing files",
   "noteAsk.doing.own.read": "Reading a file",
   "noteAsk.doing.own.search": "Searching the web",
   "noteAsk.doing.own.skill": "Using a skill",
@@ -85,18 +124,18 @@ export const messages = {
   "noteAsk.doing.reply": "Writing reply",
   "noteAsk.doing.report_check": "Saving check results",
   "noteAsk.doing.run_analysis": "Working out figures",
+  "noteAsk.doing.startingPython": "Starting Python…",
   "noteAsk.doing.save_as_word": "Making the Word file “{summary}”",
   "noteAsk.doing.save_as_word.any": "Making a Word file",
   "noteAsk.doing.search": "Searching your Documents for “{summary}”",
   "noteAsk.doing.search.any": "Searching your Documents",
+  "noteAsk.doing.search.document": "Searching “{name}” for “{query}”",
+  "noteAsk.doing.search.document.any": "Searching “{name}”",
   "noteAsk.doing.show_citation": "Showing a citation",
-  "noteAsk.doing.writing": "Writing “{words}”",
   "noteAsk.done.added.named": "Added the paragraph “{start}” to this note.",
   "noteAsk.done.changed.named": "Changed the paragraph “{start}” in this note.",
   "noteAsk.done.changed.one": "Changed 1 paragraph in this note.",
   "noteAsk.done.changed.other": "Changed {count} paragraphs in this note.",
-  "noteAsk.done.held.one": "1 change waits for you in this note.",
-  "noteAsk.done.held.other": "{count} changes wait for you in this note.",
   "noteAsk.done.nothing": "{agent} changed nothing.",
   "noteAsk.done.waiting.one": "1 change waits for you in “{title}”.",
   "noteAsk.done.waiting.other": "{count} changes wait for you in “{title}”.",
@@ -107,6 +146,7 @@ export const messages = {
   "noteAsk.mode.acceptEdits": "Edits on its own",
   "noteAsk.mode.auto": "On its own",
   "noteAsk.mode.auto.about": "Acts without asking; a safety check blocks what looks risky.",
+  "noteAsk.mode.auto.about.direct": "Acts without asking.",
   "noteAsk.mode.bypassPermissions": "Asks nothing",
   "noteAsk.mode.default": "Asks first",
   "noteAsk.mode.default.about": "Asks before anything outside your notes and Library.",
@@ -139,6 +179,7 @@ export const messages = {
   // A request typed at a Note's foot, run on the User's own command-line AI (#3627).
   "noteAsk.placeholder": "Ask, or describe a change…",
   "noteAsk.problem.access": "{agent} can no longer read this note, so it stopped.",
+  "noteAsk.problem.app-closed": "IncarnaMind closed before this request finished.",
   "noteAsk.problem.background-stopped":
     "{agent} was still working in the background, so that work was stopped.",
   "noteAsk.problem.bad-config":
@@ -149,17 +190,28 @@ export const messages = {
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
+  "noteAsk.problem.document-not-shared":
+    "That Document isn’t shared with {agent} now, so nothing was sent.",
+  "noteAsk.problem.quote-unverifiable":
+    "This request can’t be checked any more. Ask again from the sentence.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
+  "noteAsk.problem.files-unavailable":
+    "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
   "noteAsk.problem.folder":
     "IncarnaMind couldn’t make a folder for this conversation, so nothing was sent.",
   "noteAsk.problem.isolation":
     "{agent} can’t run here beside a hook or plugin your organization set.",
+  "noteAsk.problem.kept-yours":
+    "{agent} tried to remove your additions, so they were kept and the notes weren’t rewritten.",
   "noteAsk.problem.local-mode": "{agent} stopped: “Keep everything on this computer” is on.",
   "noteAsk.problem.missing": "{agent} isn’t installed on this computer.",
+  "noteAsk.problem.newer-version":
+    "A newer IncarnaMind wrote this note. Update IncarnaMind to edit it.",
   "noteAsk.problem.no-answer":
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
+  "noteAsk.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
   "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",
@@ -168,14 +220,29 @@ export const messages = {
   "noteAsk.problem.planLimit.resetsOn": "Resets {time}.",
   "noteAsk.problem.read-only": "{agent} may only read. Let it propose changes?",
   "noteAsk.problem.refused": "{agent} stopped because the same report couldn’t be accepted.",
+  "noteAsk.problem.restricted-mode":
+    "{agent} can’t start: GEMINI_RESTRICTED_MODE=true is set. Unset it and restart IncarnaMind.",
+  "noteAsk.problem.declined": "You declined sending data to {agent}, so nothing was sent.",
+  "noteAsk.problem.settings-invalid":
+    "{agent} can’t start with its current settings. Fix them in {agent}, then send it again.",
+  "noteAsk.problem.settings-unreadable":
+    "The settings of {agent} couldn’t be read, so nothing was sent. Try again.",
   "noteAsk.problem.service": "{agent} stopped before it finished.",
   "noteAsk.problem.signed-out": "{agent} isn’t signed in on this computer.",
+  "noteAsk.problem.signed-out.custom":
+    "{agent} isn’t signed in on this computer. Sign in to {agent} in a terminal.",
   "noteAsk.problem.stalled": "{agent} didn’t answer for three minutes, so it stopped.",
+  "noteAsk.problem.standing-server":
+    "{agent} has a standing IncarnaMind entry in its settings. Remove it there, then try again.",
   "noteAsk.problem.taken-back":
     "{agent} stopped: running it in the background was turned off in Settings › Privacy.",
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
   "noteAsk.problem.too-long":
     "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
+  "noteAsk.problem.too-much-for-program":
+    "This is too much for {agent} to take in one request. Make it smaller, then send it again.",
+  "noteAsk.problem.fix-too-much-for-program":
+    "This is too much for {agent} to take in one request. Fix some sentences first, then fix the rest.",
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",
@@ -185,6 +252,7 @@ export const messages = {
     "{agent} couldn’t connect to IncarnaMind’s tools, so nothing was sent.",
   "noteAsk.problem.unmoved":
     "This conversation’s files are still in the data folder and couldn’t be moved, so nothing was sent.",
+  "noteAsk.problem.unreachable": "{agent} can’t be reached right now.",
   "noteAsk.problem.unreadable": "{agent} stopped before it finished.",
   "noteAsk.problem.unsafe-settings":
     "{agent} didn’t start: the conversation’s settings file is a link or couldn’t be replaced safely.",
@@ -192,6 +260,8 @@ export const messages = {
     "{agent} can’t run here: a path on this computer has characters it can’t use.",
   "noteAsk.problem.update":
     "This version of {agent} can’t work in a note. Update it, then send it again.",
+  "noteAsk.problem.writing-in-reply":
+    "Couldn’t place the text in this note. Kept in the reply instead.",
   "noteAsk.queuedStub": "{count} queued",
   "noteAsk.readOnly": "{agent} may only read. Let it propose changes?",
   "noteAsk.renewed": "Started a new conversation: {agent} starts fresh after an update.",
@@ -201,12 +271,19 @@ export const messages = {
   "noteAsk.showInNotes": "Show in notes",
   "noteAsk.signIn": "Sign in",
   "noteAsk.stop": "Stop",
+  "noteAsk.stopping": "Stopping…",
   "noteAsk.stopped": "Stopped.",
   "noteAsk.switchAi": "Change in Settings › AI",
   "noteAsk.tooLong": "{count} of {max} characters — shorten to send.",
   "noteAsk.tryAgain": "Try again",
   "noteAsk.unreadFoot": "Based on {read} of {total} Documents",
   "noteAsk.wholeNote": "Ask about the whole note",
+  "noteAsk.starter.document.figures": "What are the key numbers and dates?",
+  "noteAsk.starter.document.summary": "Summarize this Document",
+  "noteAsk.starter.documents.about": "What are these Documents about?",
+  "noteAsk.starter.documents.disagree": "What do these Documents disagree on?",
+  "noteAsk.starter.documents.summary": "Summarize these Documents",
+  "noteAsk.starter.meeting": "Write notes from this meeting",
   "noteAsk.working": "{agent} is working…",
   // Conversation follows the User across Notes (#3731): target chip, History list, delete dialog.
   "noteAsk.workingIn": "Working in “{title}”",

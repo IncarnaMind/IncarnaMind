@@ -151,16 +151,6 @@ function setOutcome(each: Asked, outcome: AskedOutcome, accepted?: readonly stri
   }));
 }
 
-export const useAskedFacts = (answerId: string, mindId: string): ChangedMind | undefined =>
-  useAskedChanges((state) => state.facts[keyOf(answerId, mindId)]);
-
-/** The changes this Answer's apply took in a Mind, until its copy shows them applied. */
-export const useAcceptedChanges = (
-  answerId: string,
-  mindId: string,
-): readonly string[] | undefined =>
-  useAskedChanges((state) => state.accepted[keyOf(answerId, mindId)]);
-
 async function releaseApplication(application: ApplicationRef): Promise<void> {
   await core.releaseAskedChanges(application.undoId).catch(useAppStore.getState().reportError);
 }
@@ -353,13 +343,6 @@ export function sawRestart(answerId: string): void {
   restarting.delete(answerId);
 }
 
-/** An Answer this window has just asked for: what it was asked to write or change applies here. */
-export function applyWhatIsAsked(answerId: string, askedFromItem: TabItem | null): void {
-  askedHere.add(answerId);
-  askedFromHere.set(answerId, askedFromItem);
-  syncArriving();
-}
-
 /** An Answer this window asked for that nothing will be written for: nothing of it is on its way. */
 export function applyNotAsked(answerId: string): void {
   forgetMindsMadeBy(answerId);
@@ -419,13 +402,6 @@ export async function applyWhatWasAsked(
     return { outcomes, facts: others(state.facts), onTop };
   });
 }
-
-export const useWrittenOnTop = (answerId: string, mindId: string): boolean =>
-  useAskedChanges((state) => state.onTop[keyOf(answerId, mindId)] === true);
-
-/** The Answers this window is still answering, or applying the changes of: what its cards leave out. */
-export const useArrivingAnswers = (): ReadonlySet<string> =>
-  useAskedChanges((state) => state.arriving);
 
 const askedOf = (doc: Y.Doc, row: ChangedMind): Set<string> =>
   requestedRequests(doc, new Set(row.requests));
@@ -654,8 +630,9 @@ export async function applyTurn(
       currentTabOf(useAppStore.getState().layout)?.item ?? null,
       askedFrom,
     );
-    const behind = askedTabId !== undefined || (made && (!created || !stillThere));
-    if (!(await openBeside(row.mindId, behind))) return;
+    const behind = made && (!created || !stillThere);
+    // A tab the User closed stays closed: the changes wait there, with their Undo (#4319).
+    if (askedTabId !== undefined || !(await openBeside(row.mindId, behind))) return;
     const opened = behind ? mindEditor(row.mindId) : await whenMindEditor(row.mindId, OPEN_WAIT_MS);
     // Undone on the card while the Note opened, and that Undo's entry gone since with a newer
     // change: nothing is left to hold this apply back (#2302).
@@ -756,7 +733,7 @@ onMindEditorOpen((mindId, editor) => {
 
 export type AskedState = "can-undo" | "changed-since" | "undone" | "closed";
 
-const followedOf = (answerId: string, mindId: string) =>
+export const followedOf = (answerId: string, mindId: string) =>
   asked.get(keyOf(answerId, mindId))?.applied?.followed ?? null;
 
 function stateOf(followed: FollowedSteps | null): AskedState {

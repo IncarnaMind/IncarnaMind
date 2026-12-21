@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxesOverlap,
@@ -20,7 +21,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   slideSelect,
   urlsOpened,
   writeNote,
@@ -83,8 +83,6 @@ async function connected(
       await bridge.addDocuments([path], { groupId: folder.id });
       const [document] = await bridge.listDocuments();
       if (!document) throw new Error("The report wasn't added.");
-      const tag = await bridge.createTag({ name: "Harbour" });
-      await bridge.addTagToDocuments([document.id], tag.id);
       await bridge.setAgentsEnabled(true);
       const agent = await bridge.connectAgent({
         name: each === "claude-code" ? "Claude Code" : "Claude",
@@ -101,14 +99,7 @@ async function connected(
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -178,32 +169,20 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await shot(window, "one-way-palette-en");
     await window.keyboard.press("Escape");
 
-    // Its Tag waits for a model to tag by itself, and the sidebar's foot says nothing of it.
-    await expect
-      .poll(() =>
-        window.evaluate(async () =>
-          (
-            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
-          ).map((each) => each.tagging),
-        ),
-      )
-      .toEqual(["waiting-for-provider"]);
+    // No Document is tagged by itself, and the sidebar's foot says nothing of it.
     await expect(window.getByTestId("sidebar-footer").getByTestId("tagging-waiting")).toHaveCount(
       0,
     );
 
     // The Library with the report open beside it: no pill floats over either.
-    await pointAndClick(window, window.getByTestId("open-library").first());
+    await pointAndClick(window, window.getByTestId("sidebar-all").first());
     await openDocumentAt(window, { documentId });
     await expect(window.getByTestId("viewer").first()).toContainText("second ramp");
     await expect(window.locator("[data-ask-pill]")).toHaveCount(0);
     await shot(window, "one-way-document-en");
 
-    // Settings › AI names what Organize uses, their AI, rather than a model it lacks.
+    // Settings › AI doesn't say a model is missing.
     const settings = await openSettings(window, "ai");
-    await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
-      "Your AI",
-    );
     await expect(settings).not.toContainText("No model yet");
 
     // Disconnected, the assistant doesn't come back: the Note's foot says what asking needs.

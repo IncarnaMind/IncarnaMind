@@ -161,6 +161,7 @@ beforeEach(() => {
   Object.defineProperty(document, "styleSheets", { value: [] });
   const window = document.defaultView;
   const lists = new Set([
+    "listConversations",
     "listUserQuestions",
     "listApprovalRequests",
     "listConsentRequests",
@@ -441,6 +442,215 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     expect(container.querySelector('[data-testid="claim-part-more"]')).toBeNull();
   });
 
+  // protects=a Supported mark shows its explanation and a muted Replaced quote row only when it carries at least one visible confirmed replaced quote, clicking the replaced quote opens its Passage, a mark without replaced shows no explanation, and a walled replaced Document hides the replaced quote, its Document name, and the explanation (#4376); fails_when=an explanation shows without confirmed replaced evidence, the Replaced row is missing or fails to open its Passage, or a walled replaced Document leaks
+  test("Supported explanation shows only with a visible confirmed replaced quote and is hidden when absent or walled (#4376)", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const isZh = language === "zh-CN";
+    const sentence = isZh
+      ? "4 号泊位升级费用为 280 万英镑。"
+      : "The Berth 4 upgrade cost £2.8 million.";
+    const newerQuote = isZh
+      ? "2026 年 6 月修订案：4 号泊位升级费用调整为 280 万英镑，取代 2025 年预算。"
+      : "June 2026 amendment: Berth 4 upgrade cost revised to £2.8 million, superseding the 2025 budget.";
+    const olderQuote = isZh
+      ? "2025 年预算：4 号泊位升级费用预计为 240 万英镑。"
+      : "2025 estimate: Berth 4 upgrade cost projected at £2.4 million.";
+    const replacedSays = isZh
+      ? "2026 年 6 月修订案替代了 2025 年 240 万英镑的预算。"
+      : "The June 2026 amendment replaces the 2025 estimate of £2.4 million.";
+    const olderCitation: CitationAttributes = {
+      passageId: "passage-old-2025",
+      documentId: "old-2025",
+      documentName: isZh ? "2025 年旧版概算表" : "2025 Estimate",
+      contentHash: "v-old",
+      pageFrom: 3,
+      pageTo: 3,
+      location: null,
+      quote: olderQuote,
+      check: "found",
+      checkReason: null,
+    };
+    const singleBase: ClaimCheckAttributes = {
+      id: "check-supported-single",
+      request: "request",
+      action: "check-against-documents",
+      state: "supported",
+      reason: null,
+      detail: null,
+      checkedAt: "2026-11-01T10:00:00.000Z",
+      providerId: null,
+      modelId: "claude-sonnet-5-5",
+      agent: "Claude Code",
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      scope: { folderId: null, widened: false },
+      text: sentence,
+      evidence: passage(newerQuote),
+      replaced: [olderCitation],
+      says: replacedSays,
+      unsupported: null,
+      calculation: null,
+      versions: [{ documentId: "review", contentHash: "v1" }],
+      excluded: [],
+    };
+    const openDocs = [
+      { id: "review", name: "Service centre review", contentHash: "v1", status: "ready" },
+      {
+        id: "old-2025",
+        name: olderCitation.documentName,
+        contentHash: "v-old",
+        status: "ready",
+      },
+    ];
+    const seedLibrary = async (
+      mode:
+        | "open"
+        | "unrelated-wall"
+        | "replaced-walled"
+        | "supporting-walled"
+        | "replaced-deleted",
+    ) => {
+      const docs =
+        mode === "replaced-deleted" ? openDocs.filter((doc) => doc.id !== "old-2025") : openDocs;
+      const library =
+        mode === "open" || mode === "replaced-deleted"
+          ? { groups: [], documentWalls: {}, assignments: [] }
+          : mode === "unrelated-wall"
+            ? {
+                groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                documentWalls: {},
+                assignments: [],
+              }
+            : mode === "replaced-walled"
+              ? {
+                  groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                  documentWalls: { "old-2025": { wallId: "wall-1", byUser: true } },
+                  assignments: [{ documentId: "old-2025", groupId: "wall-1" }],
+                }
+              : {
+                  groups: [{ id: "wall-1", name: "Secret", parentId: null, keepInside: true }],
+                  documentWalls: { review: { wallId: "wall-1", byUser: true } },
+                  assignments: [{ documentId: "review", groupId: "wall-1" }],
+                };
+      await act(() => {
+        useAppStore.setState({ documents: docs, library } as never);
+      });
+    };
+
+    // 1. Open replaced Document: explanation above supporting quote, muted Replaced row below, clickable.
+    await seedLibrary("open");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(texts("claim-kept-inside")).toEqual([]);
+    expect(order(["claim-says", "claim-quote", "claim-replaced-group"])).toEqual([
+      "claim-says",
+      "claim-quote",
+      "claim-replaced-group",
+    ]);
+    const openReplaced = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-replaced-open-quote"]',
+    );
+    expect(openReplaced).not.toBeNull();
+    await act(() => {
+      openReplaced?.click();
+    });
+    expect(opened).toEqual([{ quote: olderQuote }]);
+
+    // 2. Supported mark with explanation but NO replaced quotes (older stored mark / AI restating): no line, no Replaced row.
+    const { replaced: _omitted, ...withoutReplaced } = singleBase;
+    await card(language, sentence, withoutReplaced, { state: "supported" });
+    expect(texts("claim-says")).toEqual([]);
+    expect(texts("claim-replaced-group")).toEqual([]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+
+    // 3. Unrelated / empty kept-inside Folder (#4376 item 1): explanation and Replaced row stay visible with no wall notice.
+    await seedLibrary("unrelated-wall");
+    await card(language, sentence, { ...singleBase, outside: true }, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-kept-inside")).toEqual([]);
+
+    // 4. Replaced Document kept inside Secret (#4376 item 4, ADR-0012): card stays readable & openable with "Kept inside Secret".
+    await seedLibrary("replaced-walled");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-replaced-label")).toEqual([t("claim.group.replaced")]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledReplaced = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-replaced-open-quote"]',
+    );
+    expect(openWalledReplaced).not.toBeNull();
+    await act(() => {
+      openWalledReplaced?.click();
+    });
+    expect(opened).toEqual([{ quote: olderQuote }]);
+
+    // 5. Replaced Document deleted, supporting live (#4376 item 5): Supported & explanation stay; Replaced quote stays non-openable with deleted notice.
+    await seedLibrary("replaced-deleted");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.supported")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-replaced-quote")).toEqual([olderQuote]);
+    expect(texts("claim-replaced-source")[0]).toContain(olderCitation.documentName ?? "");
+    expect(container.querySelector('[data-testid="claim-replaced-open-quote"]')).toBeNull();
+    expect(texts("claim-replaced-deleted")).toEqual([t("citation.reason.document-removed")]);
+
+    // 6. Supporting Document kept inside Secret, replaced open (#4376 item 6): both Supported and Contradicted cards show quote, name, open button, and "Kept inside Secret".
+    await seedLibrary("supporting-walled");
+    opened.length = 0;
+    await card(language, sentence, singleBase, { state: "supported" });
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledSupporting = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-open-quote"]',
+    );
+    expect(openWalledSupporting).not.toBeNull();
+    await act(() => {
+      openWalledSupporting?.click();
+    });
+    expect(opened).toEqual([{ quote: newerQuote }]);
+
+    opened.length = 0;
+    const contradictedWalled: ClaimCheckAttributes = {
+      ...withoutReplaced,
+      id: "check-contradicted-walled",
+      state: "contradicted",
+      says: replacedSays,
+    };
+    await card(language, sentence, contradictedWalled, { state: "contradicted" });
+    expect(texts("claim-badge")).toEqual([t("claim.state.contradicted")]);
+    expect(texts("claim-says")).toEqual([replacedSays]);
+    expect(texts("claim-quote")).toEqual([newerQuote]);
+    expect(texts("claim-kept-inside")).toEqual([
+      translate(language, "citation.reason.kept-inside", { folder: "Secret" }),
+    ]);
+    const openWalledContradicted = container.querySelector<HTMLButtonElement>(
+      '[data-testid="claim-open-quote"]',
+    );
+    expect(openWalledContradicted).not.toBeNull();
+    await act(() => {
+      openWalledContradicted?.click();
+    });
+    expect(opened).toEqual([{ quote: newerQuote }]);
+    await seedLibrary("open");
+  });
+
   // protects=where the AI named which quotes say otherwise, the card groups them first and the rest under Says so, each group showing its first quote and a count that opens the rest (#3715); fails_when=a quote it named as saying otherwise shows under Says so, or the groups come in the other order
   test("Contradicted with the quotes that say otherwise named: grouped, otherwise first", async () => {
     const [first, second, third] = example.seasonQuotes;
@@ -457,6 +667,52 @@ describe.each(["en", "zh-CN"] as const)("a verdict the User's own AI reported (%
     ]);
     expect(texts("claim-part-citation")).toEqual([third, first]);
     expect(texts("claim-part-more")).toHaveLength(1);
+  });
+
+  // protects=when two Documents disagree on a sentence, the card shows Needs a look (contradicted), explains the disagreement in one sentence, groups the disagreeing quote under Says otherwise and the agreeing quote under Says so, and offers no suggested change (#4299); fails_when=the card shows Supported, hides Says otherwise, or offers Accept change
+  test("Disagreeing Documents: Needs a look, Says otherwise and Says so, no suggested change (#4299)", async () => {
+    const isZh = language === "zh-CN";
+    const sentence = isZh
+      ? "4号泊位岸电改造项目耗资240万英镑，并提前三个月完工。"
+      : "The Berth 4 shore-power upgrade cost £2.4 million and finished three months early.";
+    const agreeingQuote = sentence;
+    const disagreeingQuote = isZh
+      ? "4号泊位岸电改造项目耗资310万英镑，按计划如期完工。"
+      : "The Berth 4 shore-power upgrade cost £3.1 million and was completed on schedule.";
+    const explanation = isZh
+      ? "审计报告称耗资240万英镑，而运营手册称耗资310万英镑。"
+      : "The Audit Report states £2.4 million, while the Operations Manual states £3.1 million.";
+    const auditCitation: CitationAttributes = {
+      ...passage(agreeingQuote),
+      documentId: "audit",
+      documentName: isZh ? "审计报告" : "Audit Report",
+    };
+    const manualCitation: CitationAttributes = {
+      ...passage(disagreeingQuote),
+      documentId: "manual",
+      documentName: isZh ? "运营手册" : "Operations Manual",
+    };
+    const check: ClaimCheckAttributes = {
+      ...checkOf(
+        sentence,
+        wholePart(sentence, {
+          verdict: "contradicted",
+          evidence: [auditCitation, manualCitation],
+          says: explanation,
+          restsOnEveryQuote: true,
+        }),
+      ),
+      otherwise: [disagreeingQuote],
+    };
+    await card(language, sentence, check, { state: "contradicted" });
+    expect(container.textContent).toContain(t("claim.state.contradicted"));
+    expect(container.textContent).not.toContain(t("claim.state.supported"));
+    expect(texts("claim-part-reason")).toEqual([explanation]);
+    const groups = [...container.querySelectorAll('[data-testid="claim-group"]')];
+    expect(groups.map((group) => group.getAttribute("data-role"))).toEqual(["otherwise", "so"]);
+    expect(texts("claim-group-label")).toEqual([t("claim.group.otherwise"), t("claim.group.so")]);
+    expect(texts("claim-part-citation")).toEqual([disagreeingQuote, agreeingQuote]);
+    expect(container.querySelector('[data-testid="claim-accept-change"]')).toBeNull();
   });
 });
 

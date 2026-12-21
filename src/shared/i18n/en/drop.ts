@@ -1,8 +1,6 @@
 export const messages = {
   "drop.addFiles": "Add to {folder}",
   "drop.addFiles.many": "Add {count} files to {folder}",
-  "drop.addTag": "Add the Tag {tag}",
-  "drop.addTag.documents": "Add the Tag {tag} to {count} Documents",
   "drop.addToLibrary": "Add to Library",
   "drop.addWebPage": "Add the web page to {folder}",
   "drop.beside": "Move here",
@@ -13,5 +11,4 @@ export const messages = {
   "drop.moveTo.documents": "Move {count} Documents to {folder}",
   "drop.moveTo.items": "Move {count} items to {folder}",
   "drop.moveTo.minds": "Move {count} notes to {folder}",
-  "drop.topLevel": "Move to the top level",
 } as const satisfies Record<string, string>;

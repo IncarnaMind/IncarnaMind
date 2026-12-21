@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
+import { openFirstNote } from "./all";
 import {
   closeSettings,
   createDataFolder,
@@ -15,12 +16,11 @@ import {
   openSettings,
   pointAndClick,
   removeDataFolder,
-  runFromPalette,
   setLanguage,
   setWindowSize,
   slideSelect,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * Comments on selected text (#328): made from the selection menu, ⌥⌘M or ⌘K;
@@ -48,30 +48,6 @@ async function screenshot(window: Page, name: string): Promise<void> {
 
 const card = (window: Page) => window.locator('[data-testid^="comment-card-"]');
 
-/** Folds the assistant: its 320px is most of the room a card beside the text needs. */
-async function foldAssistant(window: Page) {
-  const assistant = window.getByTestId("assistant");
-  if (await assistant.getAttribute("data-folded")) return;
-  const direct = window.getByTestId("assistant-fold");
-  if (
-    await direct
-      .first()
-      .isVisible()
-      .catch(() => false)
-  ) {
-    await pointAndClick(window, direct.first());
-  } else {
-    await pointAndClick(window, window.getByTestId("assistant-more"));
-    const item = window.getByTestId("assistant-menu-fold");
-    if ((await item.count()) > 0) await pointAndClick(window, item);
-    else {
-      await window.keyboard.press("Escape");
-      await runFromPalette(window, "Assistant: Fold");
-    }
-  }
-  await expect(assistant).toHaveAttribute("data-folded", "true");
-}
-
 /** The User's name, in Settings, so the screenshots don't show the account the build machine runs as. */
 async function nameYourself(window: Page, name: string) {
   const settings = await openSettings(window, "general");
@@ -84,7 +60,6 @@ async function nameYourself(window: Page, name: string) {
 
 async function mindWith(window: Page, text: string) {
   await dismissChatSetup(window);
-  await foldAssistant(window);
   await newMind(window);
   await window.keyboard.type(text);
   await motionSettled(window);
@@ -98,6 +73,7 @@ async function selectLine(window: Page) {
 
 test("a comment is added, answered, resolved, reopened and deleted, each with Undo, and stays through a restart", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "Priya Raman");
   await mindWith(window, "The tides here are strong.");
@@ -192,7 +168,7 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
   await app.close();
   const restarted = await launchApp(dataDir);
   await setWindowSize(restarted.app, restarted.window, 1800, 900);
-  await pointAndClick(restarted.window, restarted.window.getByTestId("mind-row").first());
+  await openFirstNote(restarted.window);
   await expect(restarted.window.locator(".comment-mark")).toHaveText("tides here");
   await expect(card(restarted.window)).toContainText("Is this still true?");
   await restarted.app.close();
@@ -200,6 +176,7 @@ test("a comment is added, answered, resolved, reopened and deleted, each with Un
 
 test("after a comment is deleted, Comment on its words makes a new one", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1800, 900);
   await mindWith(window, "The margin moved.");
   const editor = window.getByTestId("mind-editor");
@@ -260,9 +237,9 @@ test("a Word file's comments on the same words each keep theirs: through typing,
         ).join(""),
       );
     const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1800, 900);
     await dismissChatSetup(window);
-    await foldAssistant(window);
     await interceptOpenDialog(app, path);
     const dialog = await importWordFromMenu(window);
     await pointAndClick(window, dialog.getByTestId("word-import-confirm"));
@@ -302,7 +279,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
 
     const restarted = await launchApp(dataDir);
     await setWindowSize(restarted.app, restarted.window, 1800, 900);
-    await pointAndClick(restarted.window, restarted.window.getByTestId("mind-row").first());
+    await openFirstNote(restarted.window);
     await expect(restarted.window.getByTestId("mind-editor").locator("p").first()).toHaveText(
       "Revenue grew 12% in May and June. Later.",
     );
@@ -316,6 +293,7 @@ test("a Word file's comments on the same words each keep theirs: through typing,
 
 test("the keys add a comment, a narrow Mind folds the cards into a count, and deleted words say Text removed with Undo", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "Priya Raman");
   await mindWith(window, "Margins recovered this quarter.");
@@ -392,6 +370,7 @@ test("the keys add a comment, a narrow Mind folds the cards into a count, and de
 
 test("the interface is Chinese: 批注, 回复, 解决 and 原文已删除", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await setWindowSize(app, window, 1800, 900);
   await nameYourself(window, "林安");
   await mindWith(window, "本季度的利润率回升了。");
@@ -429,35 +408,5 @@ test("the interface is Chinese: 批注, 回复, 解决 and 原文已删除", asy
   await expect(card(window)).toHaveCount(0);
   await pointAndClick(window, window.getByTestId("comments-count"));
   await expect(window.getByTestId("comments-list")).toContainText("原文已删除");
-  await app.close();
-});
-
-test("Address with the assistant answers the comment in the text, with one Undo, and replies to it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
-  await setWindowSize(app, window, 1800, 900);
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await foldAssistant(window);
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.type("The tides here are strong.");
-  await motionSettled(window);
-  await slideSelect(window, editor.locator("p").first(), "tides here");
-  await pointAndClick(window, window.getByTestId("selection-comment"));
-  await expect(window.locator(".comment-field").first()).toBeFocused();
-  await window.keyboard.type("Make this about waves.");
-  await pointAndClick(window, window.getByTestId("comment-save"));
-
-  await pointAndClick(window, window.locator('[data-testid^="comment-menu-"]').first());
-  await pointAndClick(window, window.getByRole("menuitem", { name: "Address with the assistant" }));
-  // The scripted model changes the passage the comment is on, and the thread says it did.
-  await expect(editor.locator("p").first()).toContainText("(edited)");
-  await expect(card(window)).toContainText("Answered in the text.");
-
-  // One Undo: the edit goes, and the comment can then be resolved.
-  await editor.focus();
-  await window.keyboard.press("ControlOrMeta+z");
-  await expect(editor.locator("p").first()).toHaveText("The tides here are strong.");
   await app.close();
 });

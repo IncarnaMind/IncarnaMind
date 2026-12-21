@@ -72,8 +72,16 @@ export function adopt(documentId: string, version: string): void {
   }));
 }
 
+const forgetListeners = new Set<(documentId: string) => void>();
+
+/** Runs whenever a deck is put back and its hand-edited versions are dropped. */
+export function onForget(listener: (documentId: string) => void): void {
+  forgetListeners.add(listener);
+}
+
 /** The deck was put back as it stood: it is read again, whichever version that is. */
 export function forget(documentId: string): void {
+  for (const listener of forgetListeners) listener(documentId);
   useHandVersions.setState((state) => {
     const { [documentId]: _, ...others } = state.byDocument;
     return {

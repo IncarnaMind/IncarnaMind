@@ -1,4 +1,4 @@
-import type { CitationAttributes, QuotedPiece } from "../../../core/api";
+import type { ChangedQuote, CitationAttributes, QuotedPiece } from "../../../core/api";
 import { closestWordsMessage, parseQuotedWords } from "../../../shared/citations";
 import { useT } from "../i18n";
 
@@ -62,5 +62,36 @@ export function CitationQuotedWords({ attributes }: { attributes: CitationAttrib
         />
       )}
     </>
+  );
+}
+
+export function ChangedWords({ words }: { words: ChangedQuote }) {
+  const t = useT();
+  return (
+    <>
+      <p className="citation-card-note">{t("citation.changed.words")}</p>
+      <figure className="citation-card-quote">
+        <blockquote data-testid="citation-changed-words" className="citation-card-changed-words">
+          {words.parts.map((part, index) => {
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            if (part.kind === "removed") return <del key={index}>{part.text}</del>;
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            if (part.kind === "added") return <ins key={index}>{part.text}</ins>;
+            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
+            return <span key={index}>{part.text}</span>;
+          })}
+        </blockquote>
+      </figure>
+    </>
+  );
+}
+
+/** Why a Citation whose Document changed its words offers no Update the sentence (#4637). */
+export function StandsAlone() {
+  const t = useT();
+  return (
+    <p data-testid="citation-stands-alone" className="citation-card-note">
+      {t("citation.standsAlone")}
+    </p>
   );
 }

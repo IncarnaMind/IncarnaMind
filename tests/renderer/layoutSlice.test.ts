@@ -337,4 +337,120 @@ describe("an older answer while a newer change shows nothing at once (#1741)", (
     stop();
     expect(shown).toEqual(["b", "a"]);
   });
+
+  test("skips a superseded Document open answer while a newer open of the same Document is in flight (#1741)", async () => {
+    const docAt = (pageFrom: number, opened: number): WindowLayout => ({
+      groups: [
+        {
+          id: "group",
+          tabs: [
+            {
+              id: "doc",
+              item: { kind: "document", documentId: "manual" },
+              preview: true,
+              pinned: false,
+              place: { pageFrom },
+              opened,
+            },
+          ],
+          activeTabId: "doc",
+          width: 1,
+        },
+      ],
+      focusedGroupId: "group",
+      reopenable: 0,
+      conversationId: null,
+      assistant: { ...DEFAULT_ASSISTANT, width: 320 },
+    });
+    store.setState({ layout: docAt(1, 1) });
+    const pages: (number | undefined)[] = [];
+    const stop = store.subscribe((state) => {
+      const page = state.layout?.groups[0]?.tabs[0]?.place?.pageFrom;
+      if (page !== pages.at(-1)) pages.push(page);
+    });
+    const { changeLayout } = store.getState();
+    const first = changeLayout({
+      type: "open",
+      item: { kind: "document", documentId: "manual" },
+      place: { pageFrom: 25 },
+      preview: true,
+      where: { in: "beside" },
+    });
+    const second = changeLayout({
+      type: "open",
+      item: { kind: "document", documentId: "manual" },
+      place: { pageFrom: 35 },
+      preview: true,
+      where: { in: "beside" },
+    });
+
+    answer(0, docAt(25, 2));
+    await first;
+    expect(store.getState().layout?.groups[0]?.tabs[0]?.place?.pageFrom).toBe(1);
+    answer(1, docAt(35, 3));
+    await second;
+    stop();
+    expect(pages).toEqual([35]);
+  });
+
+  test("restores the earlier confirmed Document open if the superseding open is refused (#1741)", async () => {
+    const docAt = (pageFrom: number, opened: number): WindowLayout => ({
+      groups: [
+        {
+          id: "group",
+          tabs: [
+            {
+              id: "doc",
+              item: { kind: "document", documentId: "manual" },
+              preview: true,
+              pinned: false,
+              place: { pageFrom },
+              opened,
+            },
+          ],
+          activeTabId: "doc",
+          width: 1,
+        },
+      ],
+      focusedGroupId: "group",
+      reopenable: 0,
+      conversationId: null,
+      assistant: { ...DEFAULT_ASSISTANT, width: 320 },
+    });
+    store.setState({ layout: docAt(1, 1) });
+    const first = store.getState().changeLayout(
+      {
+        type: "open",
+        item: { kind: "document", documentId: "manual" },
+        place: { pageFrom: 25 },
+        preview: true,
+        where: { in: "beside" },
+      },
+      { quiet: true },
+    );
+    let rejectSecond: ((error: Error) => void) | undefined;
+    bridge.changeLayout.mockImplementationOnce(
+      () =>
+        new Promise<WindowLayout>((_, reject) => {
+          rejectSecond = reject;
+        }),
+    );
+    const second = store.getState().changeLayout(
+      {
+        type: "open",
+        item: { kind: "document", documentId: "manual" },
+        place: { pageFrom: 35 },
+        preview: true,
+        where: { in: "beside" },
+      },
+      { quiet: true },
+    );
+
+    answer(0, docAt(25, 2));
+    await first;
+    expect(store.getState().layout?.groups[0]?.tabs[0]?.place?.pageFrom).toBe(1);
+    rejectSecond?.(new Error("refused"));
+    expect(await second).toBeNull();
+    expect(store.getState().layout?.groups[0]?.tabs[0]?.place?.pageFrom).toBe(25);
+  });
 });

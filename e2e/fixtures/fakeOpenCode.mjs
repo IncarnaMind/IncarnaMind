@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { laidOutFile } from "./laidOutFile.mjs";
 
 const args = process.argv.slice(2);
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
@@ -169,7 +170,11 @@ if (args[0] === "debug" && args[1] === "agents") {
     );
     process.exit(2);
   }
-  if (mode === "debug-fail") {
+  const firstTransient =
+    (mode === "debug-fail-once" || mode === "debug-missing-once") &&
+    !existsSync(beside(`${mode}.seen`));
+  if (firstTransient) writeBeside(`${mode}.seen`, true);
+  if (mode === "debug-fail" || (mode === "debug-fail-once" && firstTransient)) {
     console.error("Failed to load agents");
     process.exit(1);
   }
@@ -177,6 +182,7 @@ if (args[0] === "debug" && args[1] === "agents") {
     setInterval(() => {}, 1000);
     await new Promise(() => {});
   }
+  if (mode === "debug-slow") await new Promise((r) => setTimeout(r, 1500));
   if (mode === "debug-bad-json") {
     console.log("not valid json");
     process.exit(0);
@@ -185,7 +191,7 @@ if (args[0] === "debug" && args[1] === "agents") {
     console.log(JSON.stringify([{ id: "build", mode: "primary", permissions: "invalid" }]));
     process.exit(0);
   }
-  if (mode === "debug-missing-agent") {
+  if (mode === "debug-missing-agent" || (mode === "debug-missing-once" && firstTransient)) {
     console.log(
       JSON.stringify([
         {
@@ -688,7 +694,27 @@ async function runPrompt(promptMode, promptText) {
       content: { type: "text", text: "Scripted reasoning" },
     });
     sendUpdate({ sessionUpdate: "usage_update", used: 10, size: 1000, messageId: "trace-model-1" });
-    await callMcpTool("read_passages", { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT });
+    const file = laidOutFile(currentCwd);
+    if (file) {
+      const read = { toolCallId: "scripted-read", name: "read", kind: "read" };
+      sendUpdate({
+        sessionUpdate: "tool_call",
+        ...read,
+        status: "in_progress",
+        rawInput: { filePath: file.path },
+        locations: [{ path: file.path }],
+      });
+      sendUpdate({
+        sessionUpdate: "tool_call_update",
+        ...read,
+        status: "completed",
+        rawOutput: file.text,
+      });
+    } else {
+      await callMcpTool("read_passages", {
+        documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT,
+      });
+    }
     const call = { toolCallId: "scripted-shell", name: "shell", kind: "execute" };
     sendUpdate({
       sessionUpdate: "tool_call",
@@ -703,6 +729,62 @@ async function runPrompt(promptMode, promptText) {
       rawOutput: "scripted output",
     });
     sendText("Scripted reply.");
+    return { stopReason: "end_turn" };
+  }
+  // A call OpenCode 2.5 refuses, having no tool by its name (#4348): "check-call:<name>" makes
+  // one, "check-bare" calls report_check once by its bare name before each right call,
+  // "check-bare-loop" only ever calls it so, and "check-bare-between" calls it so and then
+  // check_mind_yourself right, for ever. As a tool OpenCode had by that name would: "check-bare-ran"
+  // goes on to run it, "check-bare-done" ends it done; "check-titled:<name>" names one by its title.
+  let refusals = 0;
+  const refused = (name) => {
+    const call = { toolCallId: `call_refused_${++refusals}`, name, title: name, kind: "other" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, status: "pending", rawInput: {} });
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "failed",
+      content: [
+        {
+          type: "content",
+          content: {
+            type: "text",
+            text: `No tool named "${name}" is currently available. Please use a tool from the available tool list.`,
+          },
+        },
+      ],
+    });
+  };
+  if (promptMode.startsWith("check-call:")) {
+    refused(promptMode.slice("check-call:".length));
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode === "check-bare-ran" || promptMode === "check-bare-done") {
+    const call = { toolCallId: "call_bare_1", name: "report_check", title: "report_check" };
+    sendUpdate({ sessionUpdate: "tool_call", ...call, kind: "other", status: "pending" });
+    if (promptMode === "check-bare-ran") {
+      sendUpdate({ sessionUpdate: "tool_call_update", ...call, status: "in_progress" });
+    }
+    sendUpdate({
+      sessionUpdate: "tool_call_update",
+      ...call,
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: "Reported." } }],
+      rawOutput: { output: "Reported." },
+    });
+    sendText("Checked.");
+    return { stopReason: "end_turn" };
+  }
+  if (promptMode.startsWith("check-titled:")) {
+    const title = promptMode.slice("check-titled:".length);
+    sendUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "call_titled_1",
+      title,
+      kind: "other",
+      status: "pending",
+    });
+    sendText("Checked.");
     return { stopReason: "end_turn" };
   }
   if (promptMode === "check-outside-tool") {
@@ -731,6 +813,12 @@ async function runPrompt(promptMode, promptText) {
     throw Object.assign(new Error("Upstream service overloaded"), { code: -32603 });
   }
 
+  if (promptMode === "check-bare-loop") {
+    for (;;) {
+      refused("report_check");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
   if (promptMode === "check-ok" || configuredDefaultAgent === "incarnamind_check") {
     // Recorded OpenCode 2.4.2 ACP check stream: passive updates, thought, direct tool_call / tool_call_update, reply.
     sendUpdate({
@@ -781,7 +869,12 @@ async function runPrompt(promptMode, promptText) {
         return result;
       };
       let given = await runTool("check_mind_yourself", { mindId });
+      while (promptMode === "check-bare-between") {
+        refused("report_check");
+        await runTool("check_mind_yourself", { mindId });
+      }
       while (given?.sentences?.length) {
+        if (promptMode === "check-bare") refused("report_check");
         given = await runTool("report_check", {
           mindId,
           task: given.task,
@@ -2929,7 +3022,8 @@ async function runPrompt(promptMode, promptText) {
     process.exit(1);
   }
 
-  if (promptText.includes("follow-up")) {
+  const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
+  if (userRequest.includes("follow-up")) {
     sendText(`Followed up: ${promptText}`);
   } else {
     sendText("Done.");
@@ -3070,8 +3164,9 @@ lines.on("line", async (line) => {
 
   if (message.method === "session/prompt") {
     const promptText = Array.isArray(params.prompt) ? (params.prompt[0]?.text ?? "") : "";
+    const userRequest = promptText.match(/the User's request: ([^\n]*)/)?.[1] ?? promptText;
     const promptMode =
-      promptText.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
+      userRequest.includes("follow-up") && liveMode !== "request-trace" ? "" : liveMode;
     try {
       const result = await runPrompt(promptMode, promptText);
       answer(result);

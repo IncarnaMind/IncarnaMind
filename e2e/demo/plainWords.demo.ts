@@ -11,6 +11,7 @@
 import { copyFile, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
+import { expectDocumentCount } from "../all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -53,9 +54,9 @@ test("films the empty states and their ways in", async () => {
     await installOverlay(window);
     const pills = await renderPills(
       [
-        "No Documents yet · Add files or a folder… · Link a folder…",
+        "Nothing here yet · Add files or a folder… · Link a folder…",
         "Link a folder… says what it takes, before anything is read",
-        "Its Documents arrive in the Library",
+        "Its Documents arrive in All",
         "An empty sheet says so, and offers its file’s own app",
       ],
       join(dataDir, "pills"),
@@ -65,25 +66,24 @@ test("films the empty states and their ways in", async () => {
     await hand.place(640, 620);
     await hand.begin();
 
-    // The empty sidebar says what is missing; the empty Library holds the two ways in.
-    hand.caption("No Documents yet");
-    await hand.moveTo(window.getByTestId("documents-empty"));
-    await hand.hold(1200);
-    await hand.click(window.getByTestId("open-library"));
-    const empty = window.getByTestId("library-empty");
+    // The empty All says what is missing and holds the two ways in.
+    hand.caption("Nothing here yet");
+    await hand.click(window.getByTestId("sidebar-all"));
+    const empty = window.getByTestId("all-empty");
     await expect(empty).toBeVisible();
-    await hand.moveTo(empty.getByTestId("library-empty-add-files"));
+    await hand.hold(1200);
+    await hand.moveTo(empty.getByTestId("all-empty-add-files"));
     await hand.hold(800);
     hand.caption("Link a folder… says what it takes, before anything is read");
-    await hand.click(empty.getByTestId("library-empty-link-folder"));
+    await hand.click(empty.getByTestId("all-empty-link-folder"));
     const dialog = window.getByTestId("link-folder-dialog");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByTestId("link-folder-files")).toBeVisible();
     await hand.hold(1600);
-    hand.caption("Its Documents arrive in the Library");
+    hand.caption("Its Documents arrive in All");
     await hand.click(dialog.getByTestId("link-folder-confirm"));
     await expect(dialog).toBeHidden();
-    await expect(window.getByTestId("document-list-item")).toHaveCount(3);
+    await expectDocumentCount(window, 3);
     await hand.hold(1400);
 
     // An empty sheet, and its one way on: the file's own app, which opens nothing here.

@@ -24,7 +24,6 @@ import {
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import { liveVersions, tableShownIn } from "../../shared/analysisTables";
-import { allOrigins } from "../../shared/blockOrigins";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
@@ -36,7 +35,7 @@ import { checkUnreadOf } from "../../shared/unreadFiles";
 import { type Verification, verificationOf } from "../../shared/verification";
 import { claimsOf, figurePlacesOf, type ShownClaim } from "./editor/claimChecks";
 import { type CheckRow, checkRows, type NoteHealth, noteHealth } from "./editor/healthCounts";
-import { BLOCK_ID_ATTRIBUTE, noteExtensions } from "./editor/noteSchema";
+import { noteExtensions } from "./editor/noteSchema";
 import { opinionSentenceRanges } from "./editor/opinionLocations";
 import { keptInsideName } from "./walls";
 
@@ -84,6 +83,8 @@ export interface NoteState {
   toCheck: number;
   /** The sentences the card's not-checked row counts, which a Note that needs a look names too (#3358). */
   notChecked: number;
+  /** Retryable failed checks inside `notChecked` (e.g. no-evidence), not caused by a later edit. */
+  unsettledFailed?: number;
 }
 
 /**
@@ -112,6 +113,8 @@ export function noteStateOf(
   const look = health.lookClaims.length + differs;
   const rows = checkRows(health);
   const rowCount = (name: CheckRow) => rows.find((each) => each.row === name)?.places.length ?? 0;
+  const unsettledFailed =
+    health.failed.length - health.uncheckable.length - health.notRecalculated.length;
   const base = {
     checkedAt: health.checkedAt,
     unread: unreadMatters ? narrowUnread : unread,
@@ -124,6 +127,7 @@ export function noteStateOf(
     canBeCited: health.notYetCited.length + health.citable.length,
     toCheck: health.toCheck.length,
     notChecked: rowCount("toCheck"),
+    ...(unsettledFailed > 0 && { unsettledFailed }),
   };
   const waiting: NoteStateMark = health.recheck.length > 0 ? "recheck" : "notChecked";
   // Never the green while a sentence is Supported, not yet cited: the state names them (#3019).
@@ -436,7 +440,6 @@ interface ParsedNote {
   unchecked: ReadonlySet<string>;
   uncheckedBlocks: ReadonlySet<string>;
   omitted: ReturnType<typeof opinionSentenceRanges>;
-  filedAnswers: ReadonlySet<string>;
   footing: ReadonlyMap<string, Omit<FigureFootingNow, "id">>;
   figurePlaces: ReturnType<typeof figurePlacesOf>;
   verification: Verification | null;
@@ -450,15 +453,6 @@ function parseNote(
   footing: readonly FigureFootingNow[],
   judged: NoteSnapshot["judged"],
 ): ParsedNote {
-  const origins = allOrigins(doc);
-  const filedAnswers = new Set<string>();
-  root.forEach((block) => {
-    const id = block.attrs[BLOCK_ID_ATTRIBUTE];
-    const reference = typeof id === "string" ? origins.get(id)?.from : undefined;
-    if (reference?.artifactKind === "conversation" && reference.anchor.kind === "message") {
-      filedAnswers.add(reference.anchor.messageId);
-    }
-  });
   const checked = mindCheckOf(doc);
   return {
     doc,
@@ -468,11 +462,50 @@ function parseNote(
     unchecked: new Set(checked?.unchecked ?? []),
     uncheckedBlocks: new Set(checked?.uncheckedBlocks ?? []),
     omitted: opinionSentenceRanges(root, doc),
-    filedAnswers,
     footing: new Map(footing.map(({ id, ...live }) => [id, live])),
     figurePlaces: figurePlacesOf(cellFigures),
     verification: verificationOf(doc),
     judgedNow: judged ? new Map(Object.entries(judged)) : null,
+  };
+}
+
+function readingFromClaims(
+  parsed: ParsedNote,
+  claims: ReturnType<typeof claimsOf>["claims"],
+  kept: ReturnType<typeof claimsOf>["kept"],
+  {
+    documents,
+    keptCitationTexts,
+    keptInside = null,
+  }: {
+    documents: readonly LiveDocument[] | null;
+    keptCitationTexts: readonly KeptCitationText[];
+    keptInside?: ((documentId: string) => string | null) | null;
+  },
+): NoteReading {
+  const health = noteHealth(parsed.root, {
+    claims,
+    kept,
+    skipped: parsed.skipped,
+    unchecked: parsed.unchecked,
+    uncheckedBlocks: parsed.uncheckedBlocks,
+    omitted: parsed.omitted,
+    citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
+    tableShown: (table) =>
+      tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
+    tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
+    verification: parsed.verification,
+    headings: parsed.verification !== null,
+  });
+  const requests = new Set(
+    claims.map((claim) => claim.check.request).filter((request) => request !== ""),
+  );
+  const unread = checkUnreadOf(parsed.doc, requests).length;
+  const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
+  return {
+    health,
+    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
+    ...(parsed.verification && { checkComments: parsed.verification.comments }),
   };
 }
 
@@ -503,29 +536,7 @@ function evaluateParsedNote(
     judgedNow: parsed.judgedNow,
     workbook: parsed.verification?.workbook ?? null,
   });
-  const health = noteHealth(parsed.root, {
-    claims,
-    kept,
-    skipped: parsed.skipped,
-    unchecked: parsed.unchecked,
-    uncheckedBlocks: parsed.uncheckedBlocks,
-    omitted: parsed.omitted,
-    citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
-    tableShown: (table) =>
-      tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-    tableKept: (table) => keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-    verification: parsed.verification,
-  });
-  const requests = new Set(
-    claims.map((claim) => claim.check.request).filter((request) => request !== ""),
-  );
-  const unread = checkUnreadOf(parsed.doc, requests).length;
-  const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
-  return {
-    health,
-    state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-    filedAnswers: parsed.filedAnswers,
-  };
+  return readingFromClaims(parsed, claims, kept, { documents, keptCitationTexts, keptInside });
 }
 
 /**
@@ -555,7 +566,7 @@ export function readNoteState({
   folderId: string | null;
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
-}): { health: NoteHealth; state: NoteState | null; filedAnswers: ReadonlySet<string> } {
+}): { health: NoteHealth; state: NoteState | null; checkComments?: boolean } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
   return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {
@@ -645,43 +656,14 @@ export async function decodeHomeSnapshot(
         workbook: parsed.verification?.workbook ?? null,
       });
       if (heavy) await turn();
-      const health = noteHealth(parsed.root, {
-        claims,
-        kept,
-        skipped: parsed.skipped,
-        unchecked: parsed.unchecked,
-        uncheckedBlocks: parsed.uncheckedBlocks,
-        omitted: parsed.omitted,
-        citationCheck: (attributes) =>
-          citationState(attributes, documents, keptCitationTexts).check,
-        tableShown: (table) =>
-          tableShownIn(parsed.doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-        tableKept: (table) =>
-          keptBinding(parsed.doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-        verification: parsed.verification,
-      });
-      const requests = new Set(
-        claims.map((claim) => claim.check.request).filter((request) => request !== ""),
-      );
-      const unread = checkUnreadOf(parsed.doc, requests).length;
-      const narrowUnread = checkUnreadOf(parsed.doc, narrowRequestsOf(claims)).length;
-      return {
-        health,
-        state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
-        filedAnswers: parsed.filedAnswers,
-      };
+      return readingFromClaims(parsed, claims, kept, { documents, keptCitationTexts, keptInside });
     };
-    return {
-      doc,
-      hasTables,
-      read,
-      readSync,
-      dispose() {
-        if (disposed) return;
-        disposed = true;
-        doc.destroy();
-      },
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      doc.destroy();
     };
+    return { doc, hasTables, read, readSync, dispose };
   } catch (error) {
     if (!disposed) {
       disposed = true;

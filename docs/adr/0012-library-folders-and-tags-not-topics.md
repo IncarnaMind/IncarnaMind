@@ -1,12 +1,14 @@
 # The Library organises Documents into Folders and Tags, not generated Topics
 
+**Amended 2026-12-20 (#4672): Organize, Suggestions (the Organize review), AI sorting and Tags were removed from the interface, the core and connected AIs. Folders, sub-Folders, Projects and work walls remain; stored Tag tables and columns stay untouched so earlier conversations and Notes scoped to a Tag still open, show their Tag chip's name and search those Documents.**
+
 The Library puts each Document into one in-app Folder (or Not in a Folder) and gives it Tags, in a single Organize action. A classifier makes the assignment: the User's connected model, Auto local routing between local decision models, or Clef-Flash run locally for image-heavy PDFs. Folders are starter ones the User picks or their own, each with a description of what belongs there. The User's manual choices always win and are kept. Original files never move; Folders only change IncarnaMind's index, and source locations (Linked folders as they are on disk) are shown separately.
 
 We replaced the approved design that grouped Documents into a two-level tree of generated Topics by clustering their vectors (`docs/designs/library-structure-view.md`). There were two reasons. The User judged it too complicated: they wanted Documents in the right folders with the right tags, which is simple to understand and correct. And the check before building showed that clustering with the built-in embedding model splits Topics by language: in held-out English–Chinese same-subject pairs, 0 of 5 landed together (#51). The classifier reads the Documents' content, so a Chinese and an English Document on one subject can share a Folder.
 
 ## Considered options
 
-- **Clustering into generated Topics, with model-written names:** rejected, as above. Its code was removed on 2026-10-10; the check's fixture set and results are in `eval/grouping/`.
+- **Clustering into generated Topics, with model-written names:** rejected, as above. Its code was removed on 2026-10-10; the check's fixture set and results were in `eval/grouping/`, last at commit `4ef7640`.
 - **Moving or renaming the User's files on disk:** rejected, because ADR-0010 indexes Documents in place and IncarnaMind never changes a Linked folder.
 - **Projects as a kind of their own,** apart from the Library's Folders, as some notebook apps do: rejected. Two ideas for "where my work lives" is harder to pick up, and Organize already files Documents into Folders by what they are about. (Amended by ADR-0030: a Project is a Folder bound to a folder on disk, not a kind of its own.)
 

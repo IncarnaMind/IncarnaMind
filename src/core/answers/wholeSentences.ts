@@ -33,6 +33,9 @@ const HEADING =
   /^\s*(?:\d+(?:\.\d+)*\.?\s|(?:section|chapter|clause|article|part|table|figure)\s+\d)/iu;
 /** A table's row: three numbers or more on one line. */
 const ROW_OF_FIGURES = /(?:\d[\d,.]*%?\D+){2,}\d/u;
+const FINAL_CELL = /\p{L}\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
+const FINAL_CELLS =
+  /(?:^|\s)(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
 const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{Ll}*\b`;
 /**
  * A line that starts a note, a footnote or a list's item: "*", "†", a superscript digit, a bullet
@@ -64,23 +67,22 @@ function fullLength(lines: readonly string[]): number {
 }
 
 /**
- * `text` with each newline a PDF page wrapped at read as a space, so the sentences run on across
- * it, and each tab between a table's cells as a newline, so they don't; same length, so offsets
- * hold. The measure is the page's lines as printed, tabs and all. One after a comma always wraps.
+ * Replace printed line wraps with spaces while keeping the original offsets.
+ * The measure is the page's lines as printed, tabs and all. One after a comma always wraps.
  * Chinese and Japanese wraps were joined when the page was read, so a newline beside them was
  * printed on purpose; so was one after a sentence's end, a line well short of the measure, a table's
  * row or cells, a numbered heading or caption, or one before a note, a footnote, a list's item or a
- * table's cells. Other kinds of Units break their lines on purpose.
+ * table's cells.
  */
-function wrapsAsSpaces(text: string, units: readonly PageText[]): string {
-  const cells = (line: string) => line.replaceAll("\t", "\n");
-  if (!units.every((unit) => (unit.kind ?? "page") === "page")) return cells(text);
+export function printedWrapsAsSpaces(text: string): string {
   const lines = text.split("\n");
   const full = fullLength(lines) * FULL_LINE;
+  const labelled = lines.map((line) => FINAL_CELL.test(line));
+  const row = (i: number) => labelled[i] && (labelled[i - 1] || labelled[i + 1]);
   return lines
     .map((line, index) => {
       const next = lines[index + 1];
-      if (next === undefined) return cells(line);
+      if (next === undefined) return line;
       const before = line.trimEnd().at(-1) ?? "";
       const after = next.trimStart()[0] ?? "";
       const wraps =
@@ -91,14 +93,23 @@ function wrapsAsSpaces(text: string, units: readonly PageText[]): string {
         !NOTE_OR_ITEM.test(next) &&
         !(HEADING.test(line) && CAPITAL.test(after)) &&
         !ROW_OF_FIGURES.test(line) &&
+        !row(index) &&
+        !row(index + 1) &&
+        !FINAL_CELLS.test(line) &&
+        !FINAL_CELLS.test(next) &&
         (RUNS_ON.test(before) ||
           (!ENDS_SENTENCE.test(before) &&
             !isCjk(before) &&
             !isCjk(after) &&
             line.trim().length >= full));
-      return wraps ? `${cells(line)} ` : `${cells(line)}\n`;
+      return line + (wraps ? " " : "\n");
     })
     .join("");
+}
+
+function wrapsAsSpaces(text: string, units: readonly PageText[]): string {
+  const pdf = units.every((unit) => (unit.kind ?? "page") === "page");
+  return (pdf ? printedWrapsAsSpaces(text) : text).replaceAll("\t", "\n");
 }
 
 /**

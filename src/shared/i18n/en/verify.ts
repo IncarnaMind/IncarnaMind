@@ -15,10 +15,8 @@ export const messages = {
   "verify.from.title": "Someone else wrote this text. Open {name} beside it",
   "verify.handed.mindTitle": "Checking version {version}: {name}",
   "verify.mindTitle": "Checking: {name}",
-  "verify.noDocuments.all": "Nothing to check against: add Documents first",
-  "verify.noDocuments.folder": "Nothing to check against: add Documents to this Folder",
-  "verify.noDocuments.reading": "Nothing to check against yet: the Documents are still being read",
-  "verify.noDocuments.unreadable": "Nothing to check against: the Documents couldn’t be read",
+  "verify.noDocuments.all": "Nothing to check against: add Documents first.",
+  "verify.noDocuments.folder": "Nothing to check against: add Documents to this Folder.",
   "verify.refused.no-text": "That file has no text to check. If it’s a scan, it couldn’t be read.",
   "verify.refused.password-protected": "That file needs a password, so it couldn’t be read.",
   "verify.refused.range": "The workbook has no such sheet or range. Write a range like B2:M40.",
@@ -27,10 +25,6 @@ export const messages = {
   "verify.refused.tooManyItems":
     "That workbook has {typed} items to check; a check takes up to {most}. Check a smaller workbook.",
   "verify.refused.unreadable": "Couldn’t read that file.",
-  "verify.row.contradicted": "{count} contradicted",
-  "verify.row.supported": "{count} supported",
-  "verify.row.unsupported": "{count} unsupported",
   "verify.slide": "Slide {n}",
   "verify.tryAgain": "Try again",
-  "verify.workbook.rangeInvalid": "Write the range like B2:M40.",
 } as const satisfies Record<string, string>;

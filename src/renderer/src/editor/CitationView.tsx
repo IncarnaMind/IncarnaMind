@@ -13,15 +13,12 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  ANSWER_BLOCK,
-  BLOCK_ID_ATTRIBUTE,
-  type ChangedQuote,
-  type CitationAttributes,
-  type CitationCheck,
-  type CitationRecheck,
-  type SignOffNow,
-  type StyledRun,
+import type {
+  CitationAttributes,
+  CitationCheck,
+  CitationRecheck,
+  SignOffNow,
+  StyledRun,
 } from "../../../core/api";
 import {
   badgeMessage,
@@ -51,12 +48,11 @@ import { checkedByMe } from "../../../shared/signOffs";
 import { useAnswers } from "../answers";
 import { CallStartsContext, OtherCallsContext, useTranscriptStart } from "../callStarts";
 import { useMindFormatting } from "../citationFormatting";
-import { followNewVersion } from "../citationUpdate";
+import * as citationUpdate from "../citationUpdate";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { applyCitationWording, citationWordingFix } from "../citationWording";
 import { citationHandle } from "../commands/handles";
 import { type CommandContext, commands } from "../commands/registry";
-import { CheckTheRest } from "../components/assistant/CheckTheRest";
 import { CheckMarkIcon, CheckStateIcon, ClaimMarkIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useTabPlace } from "../components/tabs/tabItems";
@@ -83,10 +79,12 @@ import { recordUsage, useAppStore } from "../store";
 import { useKeptInside } from "../turnWall";
 import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
+import { CheckTheRest } from "./CheckTheRest";
 import { CitationGroupCard } from "./CitationGroupCard";
-import { CitationQuotedWords } from "./CitationQuotedWords";
+import { ChangedWords, CitationQuotedWords, StandsAlone } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
+import { citationCardActions } from "./citationCardActions";
 import { citationClusters, clusterPlaceOf, memberMarker } from "./citationClusters";
 import {
   type CitationLook,
@@ -97,6 +95,7 @@ import {
 } from "./citationLooks";
 import { ClusterRuns, chipHidden, noteOf, styledMarker, workAt } from "./citationMarker";
 import { citationGroupOf, citationNumberOf } from "./citationNumbers";
+import { citationOpening } from "./citationOpening";
 import {
   QuoteWithUnsureWords,
   ScanLine,
@@ -105,8 +104,8 @@ import {
   useScannedQuote,
   useScannedText,
 } from "./citationScan";
-import { sentenceAround } from "./citationSentence";
-import { pressesWords, underlineFocused } from "./citedWords";
+import { citedWordsOf, drawnRange, pressesWords, underlineFocused } from "./citedWords";
+import { badgeCorner, citedRangeAnchor, claimCardPlace } from "./claimCardPlace";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -120,6 +119,7 @@ import {
   useCitedOrigin,
 } from "./mindContext";
 import { Popover } from "./Popover";
+import { confirmPage } from "./pageCheck";
 import {
   type CitationRun,
   onPeek,
@@ -169,25 +169,6 @@ const checkKeyOf = (attributes: Partial<CitationAttributes>) =>
     attributes.pageTo ?? "",
     attributes.quote ?? "",
   ].join("\u0000");
-
-/** The Answer a Citation sits in, if it does (it may have been copied into a Note). */
-function answerAround(
-  editor: ReactNodeViewProps["editor"],
-  pos: number | undefined,
-): { answerId: string; questionId: string } | null {
-  if (pos === undefined) return null;
-  const resolved = editor.state.doc.resolve(pos);
-  for (let depth = resolved.depth; depth > 0; depth--) {
-    const node = resolved.node(depth);
-    if (node.type.name !== ANSWER_BLOCK) continue;
-    const answerId = node.attrs[BLOCK_ID_ATTRIBUTE];
-    const questionId = node.attrs.questionId;
-    return typeof answerId === "string" && typeof questionId === "string"
-      ? { answerId, questionId }
-      : null;
-  }
-  return null;
-}
 
 /**
  * A Citation in the text: in the Mind's citation style (#289), a chip in the
@@ -404,19 +385,15 @@ export function CitationView({
     });
   };
 
-  /** Where a chip standing for several Citations opens: at `at`'s quote or the first's, over all their Units. */
-  const groupPlaceOf = (at: CitationLook | null) => {
-    // One place may run over several Units (a long section's parts): open over all of them.
-    const froms = groupLooks.flatMap((member) => member.pageFrom ?? []);
-    const tos = groupLooks.flatMap((member) => member.pageTo ?? member.pageFrom ?? []);
-    return {
-      quote: at?.quote ?? groupLooks[0]?.quote ?? attributes.quote,
-      pages:
-        froms.length > 0
-          ? { pageFrom: Math.min(...froms), pageTo: Math.max(...tos) }
-          : { pageFrom: attributes.pageFrom, pageTo: attributes.pageTo },
-    };
-  };
+  const opening = (at: CitationLook | null = null) =>
+    citationOpening(
+      editor.state,
+      mindId === null ? undefined : getPos(),
+      attributes,
+      shownCheck,
+      groupLooks,
+      at,
+    );
 
   /**
    * Opens the cited place, or the Document; amber when opened anyway after "not found".
@@ -426,13 +403,14 @@ export function CitationView({
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: state.check } });
-    if (openedByReply(documentId, attributes.quote, attributes, state.check)) return;
+    const { check } = opening();
+    if (openedByReply(documentId, attributes.quote, attributes, check)) return;
     // The version it was made from, at its own place (#2159); the bar's action opens the current one.
     openCitedPlace(
       { ...attributes, documentId },
       {
         origin,
-        check: state.check,
+        check,
         ...(state.reason && { checkReason: state.reason }),
         withQuote,
         number,
@@ -444,22 +422,21 @@ export function CitationView({
   };
 
   /**
-   * Opens the cited place with the quotes of every Citation its chip stands for marked, at the
-   * first of them or at `at`, whose quote the viewer starts on.
+   * Opens a grouped chip at the quote pressed in its card, or the first one.
    */
   const openGroup = (keep: boolean, at: CitationLook | null = null) => {
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
-    const { quote, pages } = groupPlaceOf(at);
-    if (openedByReply(documentId, quote, pages, shownCheck)) return;
+    const { quote, pages, quotes, check } = opening(at);
+    if (openedByReply(documentId, quote, pages, check)) return;
     openCitedPlace(
       { ...attributes, documentId, quote, ...pages },
       {
         origin,
-        check: shownCheck,
+        check,
         withQuote: true,
-        quotes: groupLooks.map((member) => member.quote),
+        quotes,
         number,
         label: where,
         from: place?.groupId,
@@ -519,15 +496,9 @@ export function CitationView({
       const documentId = state.documentId ?? attributes.documentId;
       const opens =
         many || showsQuote || state.reason === "document-removed" || state.check !== "not-found";
-      const shown = many ? groupPlaceOf(null) : { quote: attributes.quote, pages: attributes };
-      const check = many ? shownCheck : state.check;
-      if (
-        documentId &&
-        !onScreen &&
-        opens &&
-        openedByReply(documentId, shown.quote, shown.pages, check)
-      )
-        recordUsage({ event: "citation_opened", fields: { check } });
+      const { quote, pages, check } = opening();
+      if (documentId && !onScreen && opens && openedByReply(documentId, quote, pages, check))
+        recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
       return;
     }
     if (many) openGroup(false);
@@ -558,37 +529,31 @@ export function CitationView({
     offerEditorUndo(editor, (t) => t("citation.keptOld"));
     if (!groupsMerged()) editor.view.focus();
   };
+  const said = useQuoteLook(attributes, recheck, mindId, conversationId, cardShown);
+  const quoteGone = citationUpdate.citationQuoteGone(attributes, recheck, said, lookedAt);
+  const updatingCitation = citationUpdate.useCitationUpdating(mindId, attributes);
   const wordsChanged =
     lookedAt !== null && recheck !== null && recheck !== "failed" && !!recheck.changed;
   const updateSentence = () => {
     const documentId = state.documentId ?? attributes.documentId;
     if (!newVersion || !documentId) return;
-    const moved = { ...attributes, ...newVersion, documentId };
-    const at = getPos();
-    const sentence = at === undefined ? null : sentenceAround(editor.state.doc, at);
-    followNewVersion({
+    citationUpdate.updateCitedSentence({
       editor,
       mindId,
-      range: sentence,
+      pos: getPos(),
+      attributes,
+      newVersion,
+      documentId,
+      documentName: shown.documentName ?? attributes.documentName ?? "",
+      lookedAt,
       wordsChanged,
-      switchCitation: () => {
-        dismiss();
-        asOneStep(editor, () => updateAttributes(newVersion));
-        offerEditorUndo(editor, (t) => t("citation.updated"));
-        // The Note stays in front, in a window of one group too: the new words are one tab away.
-        openCitedPlace(moved, {
-          origin,
-          check: moved.check,
-          withQuote: true,
-          number,
-          label: moved.location ? formatLocation(moved.location, t, { speakers }) : null,
-          from: place?.groupId,
-          keep: true,
-          stay: true,
-        });
-        const chain = editor.chain().focus();
-        (sentence ? chain.setTextSelection(sentence) : chain).run();
-      },
+      origin,
+      number,
+      from: place?.groupId,
+      speakers,
+      t,
+      dismiss,
+      updateAttributes,
     });
   };
   const openFromCardRef = useRef(openFromCard);
@@ -604,8 +569,7 @@ export function CitationView({
     !inFootnote
       ? () => {
           dismiss();
-          asOneStep(editor, () => updateAttributes({ pageChecked: true }));
-          offerEditorUndo(editor, (t) => t("citation.pageChecked.undo"));
+          confirmPage(editor, () => updateAttributes({ pageChecked: true }));
           editor.view.focus();
         }
       : null;
@@ -619,7 +583,8 @@ export function CitationView({
   const useDocumentWording =
     wordingFix && mindId !== null && mindDoc
       ? () => {
-          if (applyCitationWording(editor, mindId, mindDoc, wordingFix.citation)) dismiss();
+          const pos = getPos();
+          if (pos !== undefined && applyCitationWording(editor, mindId, mindDoc, pos)) dismiss();
         }
       : null;
   /** The open card; Space on the marker goes into it, and Tab from the marker never does (#3102). */
@@ -651,8 +616,16 @@ export function CitationView({
     },
   });
   const choices = {
-    update: recheckAsked && newVersion ? updateSentence : null,
+    update:
+      recheckAsked &&
+      newVersion &&
+      !updatingCitation &&
+      citationUpdate.canUpdateCitedSentence(editor, mindId, citationAt, wordsChanged)
+        ? updateSentence
+        : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
+    alone:
+      recheckAsked && citationUpdate.citationStandsAlone(editor, mindId, citationAt, wordsChanged),
     pageChecked: pageCheck,
     useDocumentWording,
   };
@@ -691,14 +664,35 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
+  const canRegenerate = state.check === "not-found" && regenerateHere !== null;
+  const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
-    ...(state.reason !== "document-removed" &&
-      canOpen && {
-        "citation.open": () => openFromCardRef.current(),
-      }),
+    ...(canOpen && {
+      "citation.open": () =>
+        openFromCardRef.current(
+          state.check === "not-found" || state.reason === "document-removed" || showsQuote,
+        ),
+    }),
     ...(choices.update && { "citation.update": choices.update }),
     ...(choices.keepOld && { "citation.keepOld": choices.keepOld }),
     ...(choices.pageChecked && { "citation.pageChecked": choices.pageChecked }),
+    ...(canRegenerate && {
+      "answer.regenerate": () => {
+        dismiss();
+        regenerateHere();
+      },
+    }),
+    ...(webDocument && {
+      "document.openLivePage": () => {
+        commands
+          .run("document.openLivePage", {
+            selection: [],
+            focus: { kind: "document", id: webDocument.id },
+            surface: "mind",
+          })
+          .catch(useAppStore.getState().reportError);
+      },
+    }),
     ...(canSignOff &&
       (checkedByMe(signOff)
         ? { "citation.signOffRemove": toggleSignOff }
@@ -719,15 +713,16 @@ export function CitationView({
   const markerCheck =
     state.check === "cant-check" && state.reason === "unsure-word" ? "not-found" : state.check;
   const hasFix = choices.update !== null;
-  const lookKey = group?.key ?? null;
+  const lookKey = group?.key ?? `view:${menuId}`;
   const changed =
     recheckAsked && recheck !== null && recheck !== "failed" ? (recheck.changed ?? null) : null;
   useEffect(() => {
-    if (lookKey === null) return;
     return showLook(editor.view, {
       key: lookKey,
       check: markerCheck,
       recheck: recheckAsked,
+      getPos,
+      gone: recheckAsked && quoteGone,
       badge: badgeText,
       quote: attributes.quote ?? "",
       pageFrom: attributes.pageFrom ?? null,
@@ -741,6 +736,8 @@ export function CitationView({
   }, [
     editor,
     lookKey,
+    getPos,
+    quoteGone,
     markerCheck,
     recheckAsked,
     badgeText,
@@ -820,6 +817,26 @@ export function CitationView({
     if (target && !pointerMayAsk()) return;
     pointer.pointAt(target);
   };
+
+  const getPosRef = useRef(getPos);
+  getPosRef.current = getPos;
+  const cardAnchor = useMemo(
+    () =>
+      cardShown && marker.current
+        ? citedRangeAnchor(marker.current, () => {
+            const pos = editor.isDestroyed ? undefined : getPosRef.current();
+            if (pos === undefined) return null;
+            try {
+              const words = citedWordsOf(editor.state, pos);
+              return words ? Array.from(drawnRange(editor.view, words).getClientRects()) : null;
+            } catch {
+              return null;
+            }
+          })
+        : null,
+    [cardShown, editor],
+  );
+  const pager = run ? <CitationRunPager run={run} /> : null;
 
   return (
     <NodeViewWrapper
@@ -973,11 +990,15 @@ export function CitationView({
       />
       {cardShown &&
         marker.current &&
+        cardAnchor &&
         // In the body, not the editor: ProseMirror must not see the card's events.
         createPortal(
           <Popover
-            anchor={marker.current}
-            placement="top"
+            anchor={cardAnchor}
+            trigger={marker.current}
+            placement="bottom"
+            middleware={() => claimCardPlace(cardAnchor)}
+            follows={() => badgeCorner(cardAnchor)}
             onDismiss={(how) => {
               // Cards of pressed words came from the Note, whose caret Esc goes back to, even if
               // clicking the card or stepping through a run moved focus off the editor (#4155, #4166).
@@ -1019,7 +1040,6 @@ export function CitationView({
               marker.current?.focus();
             }}
           >
-            {run && <CitationRunPager run={run} />}
             {many ? (
               <CitationGroupCard
                 card={cardRef}
@@ -1038,6 +1058,7 @@ export function CitationView({
                 onOpenAll={() => openFromCard()}
                 onOpenOne={openMember}
                 note={noteOf(formatting, inCluster)}
+                pager={pager}
                 hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
               />
             ) : onScreen ? (
@@ -1046,6 +1067,7 @@ export function CitationView({
                 state={state}
                 badgeText={badgeText}
                 menu={{ target: { kind: "citation", id: menuId }, here }}
+                pager={pager}
               />
             ) : (
               <CitationCard
@@ -1053,12 +1075,14 @@ export function CitationView({
                 state={state}
                 attributes={shown}
                 recheck={recheck}
+                said={said}
                 recheckAsked={recheckAsked}
                 badgeText={badgeText}
                 started={started}
                 onOpen={openFromCard}
                 onUpdate={choices.update}
                 onKeep={choices.keepOld}
+                alone={choices.alone}
                 onPageChecked={choices.pageChecked}
                 onUseDocumentWording={choices.useDocumentWording}
                 otherCall={otherCall}
@@ -1075,32 +1099,16 @@ export function CitationView({
                       }
                     : null
                 }
-                onRegenerate={() => {
-                  dismiss();
-                  if (regenerateHere) {
-                    regenerateHere();
-                    return;
-                  }
-                  const answer = answerAround(editor, getPos());
-                  if (answer && mindId) {
-                    void useAnswers
-                      .getState()
-                      .regenerate(mindId, answer.answerId, answer.questionId);
-                  }
-                }}
-                inAnswer={
-                  regenerateHere !== null ||
-                  (mindId !== null && answerAround(editor, getPos()) !== null)
-                }
                 menu={{ target: { kind: "citation", id: menuId }, here }}
                 note={noteOf(formatting, inCluster)}
                 signOff={signOff}
                 onSignOff={canSignOff ? toggleSignOff : null}
+                pager={pager}
                 hint={<CardKeyHint shown={byKeyboard && !pinned && !inCard} />}
               />
             )}
           </Popover>,
-          document.body,
+          marker.current.closest("dialog[open]") ?? document.body,
         )}
     </NodeViewWrapper>
   );
@@ -1117,27 +1125,29 @@ function CitationCard({
   state,
   attributes,
   recheck,
+  said,
   recheckAsked,
   badgeText,
   started,
-  inAnswer,
   note,
   onOpen,
   onUpdate,
   onKeep,
+  alone,
   onPageChecked,
   onUseDocumentWording,
   otherCall,
   checkAgainOf,
   onRemove,
-  onRegenerate,
   menu,
   signOff,
   onSignOff,
+  pager,
   hint,
 }: {
   /** The card's own element, for Tab from the marker to reach its buttons. */
   card: RefObject<HTMLDivElement | null>;
+  pager?: ReactNode;
   /** The key that goes into the card, the last thing in it (#3102). */
   hint: ReactNode;
   /** The User's own check of it (#1933), apart from IncarnaMind's. */
@@ -1149,17 +1159,19 @@ function CitationCard({
   state: CitationState;
   attributes: CitationAttributes;
   recheck: CitationRecheck | "failed" | null;
+  said: ReturnType<typeof useQuoteLook>;
   recheckAsked: boolean;
   badgeText: string;
   /** When its call started, beside its name (`CallStartsContext`, `useTranscriptStart`). */
   started: string | null;
-  inAnswer: boolean;
   /** In a note style, the note the Citation is written in, as an export will write it. */
   note: readonly StyledRun[] | null;
   onOpen(withQuote: boolean): void;
   /** Null where it isn't offered; with either, the card offers them in place of Open. */
   onUpdate: (() => void) | null;
   onKeep: (() => void) | null;
+  /** Its paragraph holds no sentence to update, said in place of Update the sentence. */
+  alone: boolean;
   /** Matches the page: null where the User can't check it, such as an Answer in the assistant (#535). */
   onPageChecked: (() => void) | null;
   /** Use the Document's wording: null where the quote differs in more than its marks, or can't be changed. */
@@ -1170,7 +1182,6 @@ function CitationCard({
   checkAgainOf: { id: string; conversationId: string } | null;
   /** Null where the text can't be changed, such as an Answer in the assistant. */
   onRemove: (() => void) | null;
-  onRegenerate(): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -1247,12 +1258,6 @@ function CitationCard({
   const scanned = useScannedQuote(attributes);
   const scannedText = useScannedText(state.reason === "unsure-word" ? state.documentId : null);
   const quote = useReadableQuote(attributes);
-  const said = useQuoteLook(
-    attributes,
-    recheck,
-    useContext(MindIdContext),
-    useContext(ConversationIdContext),
-  );
   const { note: changed, on } = changedSourceLines(
     state.changedAfterCited,
     attributes,
@@ -1264,6 +1269,17 @@ function CitationCard({
   const words = recheck !== null && recheck !== "failed" ? (recheck.changed ?? null) : null;
   // A saved page says it was fetched again, with the day; any other Document says when it changed.
   const changedOn = web ? (changed?.notice ?? null) : on;
+  const actions = citationCardActions({
+    wording: state.check === "not-found" && !!onUseDocumentWording,
+    update: !!onUpdate,
+    checkAgain: !!checkAgainOf,
+    keep: !!onKeep,
+    pageChecked: !!onPageChecked,
+    open: !!(state.documentId ?? attributes.documentId),
+    remove: state.check === "not-found" && !!onRemove,
+    signOff: state.check !== "not-found" && !!onSignOff,
+    signed: checkedByMe(signOff),
+  });
   return (
     <div
       ref={card}
@@ -1271,27 +1287,34 @@ function CitationCard({
       contentEditable={false}
     >
       <div data-testid="citation-card-head" className="citation-card-head">
-        <p
-          data-testid="citation-badge"
-          data-check={state.check}
-          data-recheck={recheckAsked || undefined}
-          className="citation-badge"
-        >
-          {recheckAsked ? (
-            <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
-          ) : (
-            // A scan's unsure word takes the grey "?" of a check that asks for a look (#535).
-            <CheckStateIcon
-              check={
-                state.check === "cant-check" && state.reason === "unsure-word"
-                  ? "not-found"
-                  : state.check
-              }
-              className="citation-badge-icon"
-            />
-          )}
-          <span>{badgeText}</span>
-        </p>
+        <div className="citation-card-top">
+          <p
+            data-testid="citation-badge"
+            data-check={state.check}
+            data-recheck={recheckAsked || undefined}
+            title={state.check === "found" && !recheckAsked ? t("citation.meaning") : undefined}
+            aria-description={
+              state.check === "found" && !recheckAsked ? t("citation.meaning") : undefined
+            }
+            className="citation-badge"
+          >
+            {recheckAsked ? (
+              <ClaimMarkIcon state="needs-recheck" className="citation-badge-icon" />
+            ) : (
+              // A scan's unsure word takes the grey "?" of a check that asks for a look (#535).
+              <CheckStateIcon
+                check={
+                  state.check === "cant-check" && state.reason === "unsure-word"
+                    ? "not-found"
+                    : state.check
+                }
+                className="citation-badge-icon"
+              />
+            )}
+            <span>{badgeText}</span>
+          </p>
+          {pager}
+        </div>
         {source && (
           <p
             data-testid="citation-source"
@@ -1387,6 +1410,7 @@ function CitationCard({
               )}
             </>
           )}
+          {alone && <StandsAlone />}
         </div>
       )}
       {attributes.verdict && (
@@ -1422,12 +1446,9 @@ function CitationCard({
           {t("citation.pageChecked.done")}
         </p>
       )}
-      {state.check === "found" && !recheckAsked && (
-        <p className="citation-card-note">{t("citation.meaning")}</p>
-      )}
       <SignOffLine now={signOff} />
       <div className="citation-card-actions">
-        {onUpdate && (
+        {actions.update && onUpdate && (
           <button
             type="button"
             data-testid="citation-update"
@@ -1437,7 +1458,7 @@ function CitationCard({
             {t("citation.update")}
           </button>
         )}
-        {checkAgainOf && (
+        {actions.checkAgain && checkAgainOf && (
           <CheckTheRest
             answer={checkAgainOf}
             label={t("claim.checkAgain")}
@@ -1454,7 +1475,7 @@ function CitationCard({
             )}
           />
         )}
-        {onKeep && (
+        {actions.keep && onKeep && (
           <button
             type="button"
             data-testid="citation-keep-old"
@@ -1464,7 +1485,7 @@ function CitationCard({
             {t("citation.keepOld")}
           </button>
         )}
-        {onPageChecked && (
+        {actions.pageChecked && onPageChecked && (
           <button
             type="button"
             data-testid="citation-matches-page"
@@ -1474,100 +1495,49 @@ function CitationCard({
             {t("citation.pageChecked")}
           </button>
         )}
-        {state.check === "not-found" ? (
-          <>
-            {Boolean(state.documentId ?? attributes.documentId) && (
-              <button
-                type="button"
-                data-testid="citation-open-anyway"
-                className="citation-card-action citation-card-action--primary"
-                // With the quote: the viewer washes it amber wherever it does find it.
-                onClick={() => onOpen(true)}
-              >
-                {t(`citation.openAnyway.${opens}`)}
-              </button>
-            )}
-            {onRemove && (
-              <button
-                type="button"
-                data-testid="citation-remove"
-                className="citation-card-action"
-                onClick={onRemove}
-              >
-                {t("citation.remove")}
-              </button>
-            )}
-            {inAnswer && (
-              <button
-                type="button"
-                data-testid="citation-regenerate"
-                className="citation-card-action"
-                onClick={onRegenerate}
-              >
-                {t("citation.regenerate")}
-              </button>
-            )}
-          </>
-        ) : onUpdate || onKeep || !(state.documentId ?? attributes.documentId) ? null : (
+        {actions.open &&
+          (state.check === "not-found" ? (
+            <button
+              type="button"
+              data-testid="citation-open-anyway"
+              className="citation-card-action citation-card-action--primary"
+              // With the quote: the viewer washes it amber wherever it does find it.
+              onClick={() => onOpen(true)}
+            >
+              {t(`citation.openAnyway.${opens}`)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="citation-open"
+              className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
+              onClick={() => onOpen(removed || showsQuote)}
+            >
+              {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}
+            </button>
+          ))}
+        {actions.remove && onRemove && (
           <button
             type="button"
-            data-testid="citation-open"
-            className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
-            // A deleted Document's view shows the quote it kept.
-            onClick={() => onOpen(removed || showsQuote)}
+            data-testid="citation-remove"
+            className="citation-card-action"
+            onClick={onRemove}
           >
-            {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}
+            {t("citation.remove")}
           </button>
         )}
-        {onSignOff && (
+        {actions.signOff && onSignOff && (
           <SignOffToggle now={signOff} onToggle={onSignOff} className="citation-card-action" />
         )}
         <ObjectMenu
           target={menu.target}
           label={t("citation.more")}
           here={menu.here}
+          without={actions.without}
           className="citation-card-action ml-auto"
         />
-        {web && state.documentId && (
-          <button
-            type="button"
-            data-testid="citation-open-live"
-            title={web.address}
-            className="citation-card-action"
-            onClick={() => {
-              if (!state.documentId) return;
-              const focus = { kind: "document" as const, id: state.documentId };
-              commands
-                .run("document.openLivePage", { selection: [], focus, surface: "mind" })
-                .catch(useAppStore.getState().reportError);
-            }}
-          >
-            {t("webPages.openLive")}
-          </button>
-        )}
       </div>
       {hint}
     </div>
-  );
-}
-
-function ChangedWords({ words }: { words: ChangedQuote }) {
-  const t = useT();
-  return (
-    <>
-      <p className="citation-card-note">{t("citation.changed.words")}</p>
-      <figure className="citation-card-quote">
-        <blockquote data-testid="citation-changed-words" className="citation-card-changed-words">
-          {words.parts.map((part, index) => {
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            if (part.kind === "removed") return <del key={index}>{part.text}</del>;
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            if (part.kind === "added") return <ins key={index}>{part.text}</ins>;
-            // biome-ignore lint/suspicious/noArrayIndexKey: parts have no identity but their place.
-            return <span key={index}>{part.text}</span>;
-          })}
-        </blockquote>
-      </figure>
-    </>
   );
 }

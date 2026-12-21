@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import type { AgentLaunch, CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -104,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // VS Code can't read the Note yet: nothing goes to it, and the window says why.
       await pointAndClick(window, write);
       await expect(write).toBeVisible();
-      await expect(window.getByRole("alert").filter({ hasText: "VS Code" })).toBeVisible();
+      await expect(window.getByRole("status").filter({ hasText: "VS Code" })).toBeVisible();
       expect(await copied(window)).toBe("");
       await moveNoteInto(window, "Shipping");
       expect(await copied(window)).toBe("");
@@ -208,12 +209,9 @@ for (const language of ["en", "zh-CN"] as const) {
       // Opened again later, the Note with its accepted notes doesn't offer Write notes again.
       const tab = window.getByTestId("mind-tab").first();
       await tab.hover();
-      await pointAndClick(window, tab.getByTestId("tab-close"));
+      await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
       await expect(window.getByTestId("mind-editor")).toHaveCount(0);
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-row"][data-mind-id="${meeting.mindId}"]`).first(),
-      );
+      await openFromAllByKey(window, `mind:${meeting.mindId}`);
       await expect(window.getByTestId("mind-editor").getByTestId("citation")).toBeVisible();
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "stopped");
       await expect(action).toHaveCount(0);

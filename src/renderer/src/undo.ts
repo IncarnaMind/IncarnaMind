@@ -38,7 +38,7 @@ export interface Undoable {
   shownAt?: string;
   /** Does it again once taken back. Without it, taking it back ends what can be redone. */
   redo?(): Promise<void>;
-  /** An action before Undo, for a change made for the User rather than by them: "Change". */
+  addedDocuments?: ReadonlySet<string>;
   also?: { label: Words; testId: string; run(): void };
 }
 
@@ -80,6 +80,7 @@ export class UndoRefused extends Error {
   constructor(
     readonly said: Words,
     readonly fix: UndoFix | null,
+    readonly keep = fix !== null,
   ) {
     super(said((key, params) => translate("en", key, params)));
     this.name = "UndoRefused";
@@ -320,10 +321,7 @@ export const useUndo = create<UndoState>()((set, get) => {
         ? error.said
         : (t) => (wording ? t(wording.key, wording.values) : message);
     set((state) => ({
-      ...(fix &&
-        (step === "undo"
-          ? { done: [...state.done, change] }
-          : { undone: [...state.undone, change] })),
+      ...(error instanceof UndoRefused && error.keep && { [stack]: [...state[stack], change] }),
       line: {
         id: ++lines,
         problem: {
@@ -500,11 +498,6 @@ export async function asOneStep(
     },
   });
 }
-
-export const useAnswerLine = (answerId: string) =>
-  useUndo((state) =>
-    state.line?.change?.shownAt === answerUndoPlace(answerId) ? state.line : null,
-  );
 
 /**
  * Whether a key goes to something the User types in, whose ⌘Z is its own: a

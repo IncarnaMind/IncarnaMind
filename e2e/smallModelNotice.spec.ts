@@ -35,6 +35,11 @@ const NOTICE = {
   "zh-CN": "模型较小，结论可能不准，换更大的模型更可靠。",
 } as const;
 
+const COMMAND_LABEL = {
+  en: "Check against Documents",
+  "zh-CN": "对照文档核对",
+} as const;
+
 let dataDir: string;
 let sources: string;
 let stop: () => Promise<void>;
@@ -86,7 +91,7 @@ test.afterEach(async () => {
   await removeDataFolder(sources);
 });
 
-async function checkSelection(window: Page, modelId: string) {
+async function checkSelection(window: Page, modelId: string, language: "en" | "zh-CN") {
   await window.evaluate(
     async ({ model, url }) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -102,8 +107,15 @@ async function checkSelection(window: Page, modelId: string) {
   const line = editor.locator(":scope > p").first();
   await expect(line).toHaveText(SENTENCE);
   await slideSelect(window, line, "Spring tides", { line, words: "full moon." });
-  const menu = window.getByTestId("selection-menu");
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
+
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(COMMAND_LABEL[language]);
+  const item = window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]');
+  await expect(item).toContainText(COMMAND_LABEL[language]);
+  await pointAndClick(window, item);
+  await expect(window.getByTestId("palette")).toHaveCount(0);
+
   const mark = window.getByTestId("claim-mark");
   await expect(mark).toHaveCount(1);
   await expect(mark).not.toHaveAttribute("data-check", "checking");
@@ -117,36 +129,42 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`Check against Documents on a 4B model says its verdicts may be wrong, and on a 30B model doesn't, in ${language}`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await setLanguage(window, language);
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
 
-    const card = await checkSelection(window, "scripted-4b");
-    const notice = card.getByTestId("checks-small-model");
-    await expect(notice).toHaveText(NOTICE[language]);
-    // Quiet: in the badge's card under its head and any rows, without covering them, and not a problem.
-    const cardBox = await card.boundingBox();
-    const top = await card.getByTestId("check-card-top").boundingBox();
-    const rows = await card.getByTestId("mind-health").boundingBox();
-    const line = await notice.boundingBox();
-    if (!cardBox || !top || !line) throw new Error("The lines aren't drawn.");
-    const above = rows && rows.height > 0 ? rows : top;
-    const apart = line.x >= above.x + above.width - 1 || line.y >= above.y + above.height - 1;
-    expect(apart).toBe(true);
-    expect(line.y + line.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
-    await expect(window.getByTestId("checks-problem")).toHaveCount(0);
-    await app.close();
+      const card = await checkSelection(window, "scripted-4b", language);
+      const notice = card.getByTestId("checks-small-model");
+      await expect(notice).toHaveText(NOTICE[language]);
+      // Quiet: in the badge's card under its head and any rows, without covering them, and not a problem.
+      const cardBox = await card.boundingBox();
+      const top = await card.getByTestId("check-card-top").boundingBox();
+      const rows = await card.getByTestId("mind-health").boundingBox();
+      const line = await notice.boundingBox();
+      if (!cardBox || !top || !line) throw new Error("The lines aren't drawn.");
+      const above = rows && rows.height > 0 ? rows : top;
+      const apart = line.x >= above.x + above.width - 1 || line.y >= above.y + above.height - 1;
+      expect(apart).toBe(true);
+      expect(line.y + line.height).toBeLessThanOrEqual(cardBox.y + cardBox.height + 1);
+      await expect(window.getByTestId("checks-problem")).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
   });
 
   test(`a 30B model's verdicts carry no line, in ${language}`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await setLanguage(window, language);
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
 
-    const card = await checkSelection(window, "scripted-30b");
-    await expect(card.getByTestId("checks-small-model")).toHaveCount(0);
-    await app.close();
+      const card = await checkSelection(window, "scripted-30b", language);
+      await expect(card.getByTestId("checks-small-model")).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
   });
 }

@@ -1,10 +1,11 @@
 import type { EditorState } from "@tiptap/pm/state";
 import { ANSWER_BLOCK, type CitationAttributes, QUESTION_BLOCK } from "../../../core/api";
 import { citationSubject, footnoteSubjectKey } from "../../../shared/citations";
+import { MIN_PARAGRAPH_CHARACTERS } from "../../../shared/suggestionLimits";
 import { citationFormOf, citationLiveOf, numberFootnotes } from "./citationNumbers";
 
 /** A paragraph shorter than this gets no suggestion (the core's limit too). */
-export const MIN_PARAGRAPH_CHARACTERS = 40;
+export { MIN_PARAGRAPH_CHARACTERS };
 
 /** Where a suggestion would go: the end of a paragraph of the User's body text, and its text. */
 export interface SuggestionPlace {
@@ -36,16 +37,6 @@ export function suggestionPlace(state: EditorState): SuggestionPlace | null {
   const text = paragraph.textContent;
   if ([...text.trim()].length < MIN_PARAGRAPH_CHARACTERS) return null;
   return { pos: $at.pos, text };
-}
-
-/** Where a sentence ends, in English or Chinese: a Chinese full stop, or a Latin one before a space. */
-const SENTENCE_END = /[。！？]|[.!?](?=\s|$|["'”’)）])/gu;
-
-/** How many sentences a paragraph has: those it finished, and the one being written. */
-export function sentencesIn(text: string): number {
-  const finished = text.match(SENTENCE_END)?.length ?? 0;
-  const rest = text.split(SENTENCE_END).at(-1) ?? "";
-  return finished + (/[\p{L}\p{N}]/u.test(rest) ? 1 : 0);
 }
 
 const LATIN_END = /[\p{Script=Latin}\p{N}.,;:!?%)\]"'”’]$/u;

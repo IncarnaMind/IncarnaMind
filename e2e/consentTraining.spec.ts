@@ -6,7 +6,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  newMind,
   pointAndClick,
   removeDataFolder,
   saveProviderUnasked,
@@ -14,6 +13,13 @@ import {
   setWindowSize,
   showSettingsPage,
 } from "./app";
+
+/*
+ * Catalog data-use notices in the consent dialog and Settings › Privacy: each
+ * provider whose terms allow training or human review shows its summary and
+ * "Data use ↗" link; a non-training provider (Anthropic) shows none. Tested by
+ * saving an unasked provider and triggering a connection test from Settings › AI.
+ */
 
 const SHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 const capture = async (window: Page, name: string) => {
@@ -92,120 +98,133 @@ const PROVIDERS = [
   },
 ] as const;
 
+/** Triggers the chat consent dialog for the one saved unasked provider via Settings › AI › Test. */
+async function triggerConsentFromTest(window: Page): Promise<void> {
+  const providerId = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.listChatProviders())[0]?.id ?? "";
+  });
+  expect(providerId).not.toBe("");
+  await window.keyboard.press("ControlOrMeta+,");
+  const settings = await showSettingsPage(window, "ai");
+  await settings.locator(`[data-testid="provider-row"][data-provider-id="${providerId}"]`).click();
+  const testButton = settings.getByTestId("provider-test");
+  await expect(testButton).toBeVisible();
+  await pointAndClick(window, testButton);
+}
+
 for (const language of ["en", "zh-CN"] as const) {
   for (const provider of PROVIDERS) {
     test(`catalog data use appears in consent and Privacy (${provider.id}, ${language})`, async () => {
       const { app, window } = await launchApp(dataDir, { fakeChat: true });
-      await setWindowSize(app, window, 900, 900);
-      await dismissChatSetup(window);
-      await acceptPlainTextKeys(window);
-      await saveProviderUnasked(window, provider.input);
-      if (provider.id === "cohere") {
-        await window.evaluate(async () => {
-          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          await bridge.saveRerankSettings({ kind: "cohere", apiKey: "not-a-real-key" });
-        });
-      }
-      await setLanguage(window, language);
-      await newMind(window);
-      await window.getByTestId("mind-editor").click();
-      await window.keyboard.press("ControlOrMeta+j");
-      await window.keyboard.type("What is due?");
-      await window.keyboard.press("Enter");
+      try {
+        await setWindowSize(app, window, 900, 900);
+        await dismissChatSetup(window);
+        await acceptPlainTextKeys(window);
+        await saveProviderUnasked(window, provider.input);
+        if (provider.id === "cohere") {
+          await window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.saveRerankSettings({ kind: "cohere", apiKey: "not-a-real-key" });
+          });
+        }
+        await setLanguage(window, language);
+        await triggerConsentFromTest(window);
 
-      const dialog = window.getByTestId("consent-dialog");
-      const decline = window.getByTestId("consent-decline");
-      await expect(dialog).toBeVisible();
-      await expect(decline).toBeFocused();
-      await capture(window, `consent-${provider.id}-${language}`);
-      const summary = language === "en" ? provider.en : provider.zh;
-      const notice = dialog.getByTestId("provider-training-data-use");
-      const link = notice.locator("a");
-      await expect(notice).toHaveText(
-        `${summary}${language === "en" ? " " : ""}${language === "en" ? "Data use ↗" : "数据使用 ↗"}`,
-      );
-      await expect(link).toHaveText(language === "en" ? "Data use ↗" : "数据使用 ↗");
-      await expect(link).toHaveAttribute("href", provider.href);
-      await expect(link).toHaveCSS("white-space", "nowrap");
-      const noticeBox = await notice.boundingBox();
-      const declineBox = await decline.boundingBox();
-      if (!noticeBox || !declineBox)
-        throw new Error("The consent notice or buttons aren't laid out.");
-      expect(noticeBox.y).toBeLessThan(declineBox.y);
-
-      if (provider.id === "cohere") {
-        await link.focus();
-        await window.keyboard.press("Tab");
+        const dialog = window.getByTestId("consent-dialog");
+        const decline = window.getByTestId("consent-decline");
+        await expect(dialog).toBeVisible();
         await expect(decline).toBeFocused();
-        await window.keyboard.press("Tab");
-        await expect(window.getByTestId("consent-allow")).toBeFocused();
-        await decline.focus();
-        await window.keyboard.press("Enter");
-      } else {
-        await pointAndClick(window, decline);
-      }
-      await expect(dialog).toBeHidden();
-      await window.keyboard.press("ControlOrMeta+,");
-      const settings = await showSettingsPage(window, "privacy");
-      const service = settings.locator(
-        `[data-testid="data-service"][data-service-id="${provider.serviceId}"]`,
-      );
-      await expect(service).toHaveCount(1);
-      await capture(window, `privacy-${provider.id}-${language}`);
-      await expect(service.getByTestId("provider-training-data-use")).toContainText(summary);
-      await expect(service.getByTestId("provider-training-data-use").locator("a")).toHaveAttribute(
-        "href",
-        provider.href,
-      );
-      if (provider.id === "cohere") {
-        const rerank = settings.locator(
-          '[data-testid="data-service"][data-service-id="https://api.cohere.com"]',
+        await capture(window, `consent-${provider.id}-${language}`);
+        const summary = language === "en" ? provider.en : provider.zh;
+        const notice = dialog.getByTestId("provider-training-data-use");
+        const link = notice.locator("a");
+        await expect(notice).toHaveText(
+          `${summary}${language === "en" ? " " : ""}${language === "en" ? "Data use ↗" : "数据使用 ↗"}`,
         );
-        await expect(rerank.getByTestId("provider-training-data-use")).toContainText(summary);
-        await expect(rerank.getByTestId("provider-training-data-use").locator("a")).toHaveAttribute(
-          "href",
-          provider.href,
+        await expect(link).toHaveText(language === "en" ? "Data use ↗" : "数据使用 ↗");
+        await expect(link).toHaveAttribute("href", provider.href);
+        await expect(link).toHaveCSS("white-space", "nowrap");
+        const noticeBox = await notice.boundingBox();
+        const declineBox = await decline.boundingBox();
+        if (!noticeBox || !declineBox)
+          throw new Error("The consent notice or buttons aren't laid out.");
+        expect(noticeBox.y).toBeLessThan(declineBox.y);
+
+        if (provider.id === "cohere") {
+          await link.focus();
+          await window.keyboard.press("Tab");
+          await expect(decline).toBeFocused();
+          await window.keyboard.press("Tab");
+          await expect(window.getByTestId("consent-allow")).toBeFocused();
+          await decline.focus();
+          await window.keyboard.press("Enter");
+        } else {
+          await pointAndClick(window, decline);
+        }
+        await expect(dialog).toBeHidden();
+
+        const settings = await showSettingsPage(window, "privacy");
+        const service = settings.locator(
+          `[data-testid="data-service"][data-service-id="${provider.serviceId}"]`,
         );
-        await window.evaluate(async () => {
-          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          await bridge.removeRerankSettings();
-        });
-        await expect(rerank.getByTestId("provider-training-data-use")).toContainText(summary);
+        await expect(service).toHaveCount(1);
+        await capture(window, `privacy-${provider.id}-${language}`);
+        await expect(service.getByTestId("provider-training-data-use")).toContainText(summary);
+        await expect(
+          service.getByTestId("provider-training-data-use").locator("a"),
+        ).toHaveAttribute("href", provider.href);
+        if (provider.id === "cohere") {
+          const rerank = settings.locator(
+            '[data-testid="data-service"][data-service-id="https://api.cohere.com"]',
+          );
+          await expect(rerank.getByTestId("provider-training-data-use")).toContainText(summary);
+          await expect(
+            rerank.getByTestId("provider-training-data-use").locator("a"),
+          ).toHaveAttribute("href", provider.href);
+          await window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.removeRerankSettings();
+          });
+          await expect(rerank.getByTestId("provider-training-data-use")).toContainText(summary);
+        }
+      } finally {
+        await app.close();
       }
-      await app.close();
     });
   }
 
   test(`a non-training provider has no training warning (${language})`, async () => {
     const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await setWindowSize(app, window, 900, 900);
-    await dismissChatSetup(window);
-    await acceptPlainTextKeys(window);
-    await saveProviderUnasked(window, {
-      kind: "anthropic",
-      apiKey: "sk-ant-test",
-      modelId: "claude-haiku-5-5",
-    });
-    await setLanguage(window, language);
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("What is due?");
-    await window.keyboard.press("Enter");
+    try {
+      await setWindowSize(app, window, 900, 900);
+      await dismissChatSetup(window);
+      await acceptPlainTextKeys(window);
+      await saveProviderUnasked(window, {
+        kind: "anthropic",
+        apiKey: "sk-ant-test",
+        modelId: "claude-haiku-5-5",
+      });
+      await setLanguage(window, language);
+      await triggerConsentFromTest(window);
 
-    const dialog = window.getByTestId("consent-dialog");
-    await expect(dialog).toBeVisible();
-    await expect(window.getByTestId("consent-decline")).toBeFocused();
-    await capture(window, `consent-anthropic-${language}`);
-    await expect(dialog.getByTestId("provider-training-data-use")).toHaveCount(0);
-    await pointAndClick(window, window.getByTestId("consent-decline"));
-    await window.keyboard.press("ControlOrMeta+,");
-    const settings = await showSettingsPage(window, "privacy");
-    const service = settings.locator(
-      '[data-testid="data-service"][data-service-id="https://api.anthropic.com"]',
-    );
-    await capture(window, `privacy-anthropic-${language}`);
-    await expect(service.getByTestId("provider-training-data-use")).toHaveCount(0);
-    await app.close();
+      const dialog = window.getByTestId("consent-dialog");
+      await expect(dialog).toBeVisible();
+      await expect(window.getByTestId("consent-decline")).toBeFocused();
+      await capture(window, `consent-anthropic-${language}`);
+      await expect(dialog.getByTestId("provider-training-data-use")).toHaveCount(0);
+      await pointAndClick(window, window.getByTestId("consent-decline"));
+      await expect(dialog).toBeHidden();
+
+      const settings = await showSettingsPage(window, "privacy");
+      const service = settings.locator(
+        '[data-testid="data-service"][data-service-id="https://api.anthropic.com"]',
+      );
+      await expect(service).toHaveCount(1);
+      await capture(window, `privacy-anthropic-${language}`);
+      await expect(service.getByTestId("provider-training-data-use")).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
   });
 }

@@ -10,11 +10,10 @@ import {
   focusSettled,
   importWordFile,
   launchApp,
-  pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
+  splitFromPageMenu,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -250,7 +249,7 @@ test("a tab that wraps onto another line when the column narrows reaches that li
   await expect.poll(async () => (await offDefaultStop()).off).toBeLessThan(2);
   const wide = (await offDefaultStop()).at;
   // The Mind open beside itself: its column narrows where it is.
-  await pointAndClick(window, window.getByTestId("split-group"));
+  await splitFromPageMenu(window);
   await expect(window.locator('[data-testid="mind-pane"]:visible')).toHaveCount(2);
   await expect.poll(async () => (await offDefaultStop()).at).not.toBe(wide);
   await expect.poll(async () => (await offDefaultStop()).off).toBeLessThan(2);
@@ -305,6 +304,7 @@ test("the caret and a selection of a tab fall where the text is drawn", async ()
       body: stopped([["center", 4320]], `${run("Name")}${TAB}${run("Centred")}`),
     }),
   );
+  await focusSettled(window, window.getByTestId("mind-editor"));
   const box = (text: string) =>
     window.evaluate((wanted) => {
       const editor = document.querySelector('[data-testid="mind-editor"]');
@@ -391,13 +391,14 @@ test("leaders fill their tabs, dots, dashes and underscores alike, and neither t
   await app.close();
 });
 
-test("at 1,100 px a line of tab stops scrolls in its own frame, in English and Chinese, and the page never does", async () => {
+test("open beside itself at 1,100 px a line of tab stops scrolls in its own frame, in English and Chinese, and the page never does", async () => {
   const { app, window } = await launchApp(dataDir, { home });
   await setWindowSize(app, window, 1100, 720);
   await dismissChatSetup(window);
-  // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
+  // Half the window's column is narrower than the résumé's lines, 482pt to their last stop.
+  await splitFromPageMenu(window);
+  await expect(window.locator('[data-testid="mind-pane"]:visible')).toHaveCount(2);
   const date = "2023.09 – 2026.06";
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);

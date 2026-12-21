@@ -7,10 +7,13 @@ import { formatLongDay } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import type { MessageKey, MessageParams } from "../src/shared/i18n/types";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
+  closeSettings,
   controlReads,
   createDataFolder,
+  dismissChatSetup,
   exampleRow,
   expectHomeInFront,
   focusSettled,
@@ -18,13 +21,14 @@ import {
   launchApp,
   newMind,
   openExample,
+  openSettings,
   pointAt,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  showSettingsPage,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -99,6 +103,7 @@ for (const [language, width] of [
     try {
       await setWindowSize(app, window, width, 760);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       const sidebar = window.getByTestId("sidebar");
       await expectHomeInFront(window);
       await expect(window.getByTestId("mind-pane")).toHaveCount(0);
@@ -106,9 +111,7 @@ for (const [language, width] of [
       await expect(sidebar.getByTestId("plus-menu")).toBeVisible();
       await expect(sidebar.getByTestId("sidebar-home")).toHaveText(t("home.title"));
       await expect(sidebar.getByTestId("sidebar-search")).toContainText(t("sidebar.search"));
-      await expect(sidebar.getByTestId("open-library")).toBeVisible();
-      await expect(sidebar.getByTestId("library-row-count")).toHaveText("0");
-      await expect(sidebar.getByRole("button", { name: t("assistant.newChat") })).toHaveCount(0);
+      await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
       const settings = sidebar
         .getByTestId("sidebar-footer")
         .getByRole("button", { name: t("sidebar.settings") });
@@ -121,6 +124,7 @@ for (const [language, width] of [
       await screenshot(window, `home-first-run-${language}-${width}`);
 
       // The example is made, and opens from its row with its one line above its foot.
+      await openAll(window);
       await expect(exampleRow(window)).toHaveCount(1);
       await openExample(window);
       await expect(window.getByTestId("example-line")).toContainText(t("examples.line.credit"));
@@ -163,22 +167,21 @@ for (const [language, width] of [
     }
   });
 
-  test(`New note on Home makes a Mind in one click, the cursor in its title; its ▾ opens the sidebar's New menu by mouse and keyboard; ⌘J goes to the assistant and Home stays (${language}, ${width}px)`, async () => {
+  test(`New note on Home makes a Mind in one click, the cursor in its title; its ▾ opens the sidebar's New menu by mouse and keyboard; ⌘J focuses Connect your AI on Home and Home stays (${language}, ${width}px)`, async () => {
     const t = (key: MessageKey, params?: MessageParams) => translate(language, key, params);
     let { app, window } = await launchApp(dataDir);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
     await makeMinds(window, ["Ledger"]);
     await app.close();
     ({ app, window } = await launchApp(dataDir));
     try {
       await setWindowSize(app, window, width, 760);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await expectHomeInFront(window);
 
       const morning = new Date(2026, 9, 19, 9, 30);
       await window.clock.setFixedTime(morning);
-      await homeTab(window).getByTestId("tab-close").click();
+      await homeTab(window).locator("..").getByTestId("tab-close").click();
       await expect(window.getByTestId("home")).toHaveCount(0);
       await goHome(window);
       await expect(window.getByTestId("home-greeting")).toHaveText(t("home.greeting.morning"));
@@ -246,11 +249,13 @@ for (const [language, width] of [
       await window.keyboard.press("ArrowDown");
       await expect(window.getByTestId("home-plus-new-folder")).toBeFocused();
       await window.keyboard.press("Enter");
-      const field = window.getByTestId("folder-rename-field");
+      // All shows the new Folder, with its name to type.
+      const field = window.getByTestId("all-folder-line").locator("input");
       await expect(field).toBeFocused();
       await field.fill("Finance");
       await field.press("Enter");
-      await expect(sidebarFolder(window, "Finance")).toHaveCount(1);
+      await expect(window.getByTestId("all-folder-line")).toContainText("Finance");
+      await goHome(window);
       await expect(
         window.getByTestId("home-folder-card").filter({ hasText: "Finance" }),
       ).toBeVisible();
@@ -258,9 +263,9 @@ for (const [language, width] of [
 
       await window.getByTestId("home-greeting").click();
       await window.keyboard.press("ControlOrMeta+j");
-      await expect(window.getByTestId("composer-input")).toBeFocused();
+      await expect(window.getByTestId("home-foot-connect")).toBeFocused();
       await expectHomeInFront(window);
-      await expect(window.getByTestId("composer-scope-all")).toBeVisible();
+      await expect(window.getByTestId("assistant")).toBeHidden();
     } finally {
       await app.close();
     }
@@ -274,6 +279,7 @@ for (const language of ["en", "zh-CN"] as const) {
     try {
       await setWindowSize(app, window, 1440, 800);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await expectHomeInFront(window);
       await expect(window.getByTestId("mind-tab")).toHaveCount(0);
 
@@ -307,9 +313,13 @@ for (const [language, width] of [
       (core, files) => core.addDocuments(files),
       [join(sources, "Budget.txt")],
     );
-    await expect(
-      window.locator('[data-testid="document-list-item"][data-status="ready"]'),
-    ).toHaveCount(1);
+    await expect
+      .poll(async () =>
+        (await (await bridge(window)).evaluate((core) => core.listDocuments())).map(
+          (each) => each.status,
+        ),
+      )
+      .toEqual(["ready"]);
     await (await bridge(window)).evaluate(async (core, folderId) => {
       const [budget] = await core.listDocuments();
       if (budget) await core.assignDocumentGroup(budget.id, folderId);
@@ -369,12 +379,6 @@ for (const [language, width] of [
       await expect(
         recentRow(window, "Mooring fees").getByTestId("home-recent-snippet"),
       ).toHaveCount(0);
-      await expect(
-        window
-          .getByTestId("sidebar")
-          .getByTestId("mind-list-item")
-          .filter({ hasText: "Mooring fees" }),
-      ).toHaveCount(1);
 
       const pilots = recentRow(window, "Pilots");
       await pilots.click({ button: "right" });
@@ -407,11 +411,11 @@ for (const [language, width] of [
       await screenshot(window, `home-folders-${language}-${width}`);
 
       await card.getByTestId("home-folder-open").click();
-      await expect(window.getByTestId("library")).toBeVisible();
+      await expect(window.getByTestId("all-folder-line")).toBeVisible();
       await goHome(window);
       await card.getByTestId("home-folder-open").focus();
       await window.keyboard.press("Enter");
-      await expect(window.getByTestId("library")).toBeVisible();
+      await expect(window.getByTestId("all-folder-line")).toBeVisible();
       await goHome(window);
 
       await card.getByTestId("home-folder-open").focus();
@@ -422,28 +426,31 @@ for (const [language, width] of [
       await folderName.press("Enter");
       const renamed = window.getByTestId("home-folder-card").filter({ hasText: "Accounts" });
       await expect(renamed).toHaveCount(1);
-      await expect(sidebarFolder(window, "Accounts")).toHaveCount(1);
       await renamed.click({ button: "right", position: { x: 40, y: 90 } });
       await expect(renamed.getByTestId("folder-actions")).toBeVisible();
       await window.keyboard.press("Escape");
       await expect(renamed.getByTestId("folder-actions")).toBeHidden();
 
       await newFolder.click();
-      const field = window.getByTestId("folder-rename-field");
+      const field = window.getByTestId("all-folder-line").locator("input");
       await expect(field).toBeFocused();
       await field.fill("Research");
       await field.press("Enter");
+      await expect(window.getByTestId("all-folder-line")).toContainText("Research");
+      await goHome(window);
       await expect(
         window.getByTestId("home-folder-card").filter({ hasText: "Research" }),
       ).toBeVisible();
-      const sidebarOrder = window
-        .getByTestId("library-folders")
-        .getByTestId("library-folder")
-        .locator(':scope > div [data-testid="row-text"]');
-      await expect(sidebarOrder).toHaveCount(2);
-      await expect(window.getByTestId("home-folder-open")).toHaveText(
-        await sidebarOrder.allTextContents(),
-      );
+      // Home lists the Folders in the order All's Filter and sort does.
+      const homeOrder = await window.getByTestId("home-folder-open").allTextContents();
+      expect(homeOrder).toHaveLength(2);
+      await openAll(window);
+      await window.getByTestId("all-filter-button").click();
+      await expect(window.getByTestId("all-filter-folder")).toHaveText([
+        ...homeOrder,
+        t("library.unsorted"),
+      ]);
+      await window.keyboard.press("Escape");
     } finally {
       await app.close();
     }
@@ -536,24 +543,14 @@ for (const [language, width] of [
         window.locator('[data-testid="home-folder-card"][aria-selected="true"]'),
       ).toHaveCount(0);
 
-      await window
-        .getByTestId("sidebar")
-        .getByTestId("mind-list-item")
-        .filter({ hasText: "Tides" })
-        .click({ modifiers: ["ControlOrMeta"] });
+      await window.keyboard.press("Escape");
       await expect(selected).toHaveCount(0);
-      await expect(
-        window.getByTestId("sidebar").getByTestId("mind-list-item").filter({ hasText: "Tides" }),
-      ).toHaveAttribute("aria-selected", "true");
       await recentRow(window, "Tides")
         .getByTestId("home-recent-open")
         .click({
           modifiers: ["ControlOrMeta"],
         });
       await expect(selected).toHaveCount(1);
-      await expect(
-        window.getByTestId("sidebar").getByTestId("mind-list-item").filter({ hasText: "Tides" }),
-      ).toHaveAttribute("aria-selected", "false");
       await window.keyboard.press("Escape");
 
       await recentRow(window, "Moorings").click({ button: "right" });
@@ -648,6 +645,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await acceptPlainTextKeys(window);
       await setWindowSize(app, window, 1440, 900);
       await setLanguage(window, language);
+      await assertNoBuiltInChatModel(window);
       await window.evaluate(async (all) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
         await core.setAgentsEnabled(true);
@@ -673,6 +671,10 @@ for (const language of ["en", "zh-CN"] as const) {
       );
       await expect(ask.getByTestId("home-new-mind")).toHaveText(t("menu.newMind"));
       await expect(window.getByTestId("home-next-step")).toHaveCount(0);
+
+      await window.getByTestId("home-greeting").click();
+      await window.keyboard.press("ControlOrMeta+j");
+      await expect(input).toBeFocused();
 
       await writeFile(join(bin, "mode"), "summary");
       await pointAt(window, input);
@@ -718,6 +720,7 @@ test("Home's input keeps the question: no AI to read a new note is said, and a f
   try {
     await acceptPlainTextKeys(window);
     await setWindowSize(app, window, 1440, 900);
+    await assertNoBuiltInChatModel(window);
     const connect = (folderIds: string[]) =>
       window.evaluate(async (ids) => {
         const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -787,5 +790,66 @@ test("Home's input keeps the question: no AI to read a new note is said, and a f
   } finally {
     await app.close();
     await removeDataFolder(bin);
+  }
+});
+
+// protects=switching on a hosted command-line AI later from Settings › AI immediately enables Home's input and clears Note readiness/no-AI notices while leaving Settings › Meetings on its outside-only read; fails_when=Home or Note readers stay behind external-only useAgentsToAskRead (#4239)
+test("connecting a hosted AI later from Settings › AI enables Home's input and clears Note notices immediately (#4239)", async () => {
+  test.skip(
+    process.platform === "win32",
+    "The stand-in for Claude Code starts from a shell script.",
+  );
+  const home = await realpath(await createDataFolder());
+  const bin = await realpath(await createDataFolder());
+  await writeFile(join(home, ".claude.json"), "{}\n");
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    agentApps: [bin],
+    ownAi: join(bin, "claude"),
+    extraEnv: {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  try {
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    await setWindowSize(app, window, 1440, 900);
+    await goHome(window);
+    const ask = window.getByTestId("home-ask");
+    await expect(ask.getByTestId("home-ask-connect")).toBeVisible();
+    await expect(ask.getByTestId("home-ask-input")).toHaveCount(0);
+
+    // Switch on hosted Claude Code in Settings › AI (no outside AI connected).
+    const aiPage = await openSettings(window, "ai");
+    const claudeRow = aiPage.locator('[data-testid="agent-program"][data-client="claude-code"]');
+    await expect(claudeRow).toBeVisible();
+    await expect(claudeRow).toHaveAttribute("data-ticked", "false");
+    await claudeRow.getByRole("switch").click();
+    await expect(claudeRow).toHaveAttribute("data-ticked", "true", { timeout: 10_000 });
+
+    // Settings › Meetings stays on the outside-only read: a ticked-only AI is not offered there.
+    const meetingsAfter = await showSettingsPage(window, "meetings");
+    await expect(meetingsAfter.getByTestId("meeting-summary-connect-ai")).toBeVisible();
+    await expect(meetingsAfter.getByTestId("call-help-agent-no-ai")).toBeVisible();
+
+    // Closing Settings immediately enables Home's input and clears stale Note no-AI notices.
+    await closeSettings(window);
+    await expect(ask.getByTestId("home-ask-input")).toBeVisible({ timeout: 10_000 });
+    await expect(ask.getByTestId("home-ask-connect")).toHaveCount(0);
+
+    await newMind(window);
+    await expect(window.getByTestId("note-ask-input")).toBeVisible({ timeout: 10_000 });
+    await expect(window.getByTestId("chat-readiness")).toHaveCount(0);
+    await expect(window.getByTestId("note-no-ai")).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataFolder(bin);
+    await removeDataFolder(home);
   }
 });

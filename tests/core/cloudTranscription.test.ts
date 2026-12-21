@@ -12,9 +12,7 @@ import {
   FAKE_THEIR_LINES,
 } from "../../src/core/transcription/fake";
 import { createFakeCloud, FAKE_CLOUD_LINES } from "../../src/core/transcription/fakeCloud";
-import { askAndFinish, citingModel, onlyCitation, type ShownPassage } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
 import {
   fakeSeparator,
   toldCues,
@@ -567,49 +565,6 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
       ),
     ).toEqual(new Set(["Speaker 2"]));
     core.close();
-  });
-
-  test("in a room, with no computer sound, the voices it told apart are numbered, never the User, and a Citation names them", async () => {
-    const dataDir = await createTempDataFolder();
-    const quote = FAKE_CLOUD_LINES[0] as string;
-    const { core, record } = await transcribingCore(dataDir, {
-      capture: { system: "denied" },
-      model: citingModel({
-        query: "budget",
-        records: (passages: ShownPassage[]) => [
-          { marker: 1, passage: passages[0]?.id, quote: `[0:00] ${quote}` },
-        ],
-        answer: "The budget holds [^1].",
-      }),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await chooseSoniox(core);
-    const meeting = await core.createMeeting();
-    await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
-    await until(core, meeting.id, (transcript) => transcript.cloud === "soniox");
-    record(9 * SECOND, ["microphone"]);
-    const live = await until(core, meeting.id, (transcript) => transcript.lines >= 3);
-    await core.stopMeeting(meeting.id);
-    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
-    const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
-    expect(new Set(cues.map((cue) => cue.speaker))).toEqual(new Set(["Speaker 1", "Speaker 2"]));
-
-    await vi.waitFor(
-      async () => {
-        const found = await core.searchPassages("one point two million", { mode: "keyword" });
-        expect(found.map((passage) => passage.documentId)).toContain(live.documentId);
-      },
-      { timeout: 20_000, interval: 50 },
-    );
-    const mind = await core.createMind({ title: "Budget" });
-    const client = await connectToMind(core, mind.id);
-    const { answerId } = await askAndFinish(core, client, mind.id, "Does the budget hold?");
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      documentId: live.documentId,
-      location: { kind: "time", speaker: cues.find((cue) => cue.text === quote)?.speaker },
-      check: "found",
-    });
-    expect(onlyCitation(client, answerId).location).not.toMatchObject({ speaker: "Me" });
   });
 
   test("Soniox keeps transcribing live while it processes audio without finalizing its words", async () => {
@@ -1448,10 +1403,17 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
     // protects=a healthy Qwen connection, whose heartbeats show it keeps up, stays live through a silence longer than the lag allows, and speech after it is in the saved Transcript when the connection then drops; fails_when=the silence reads as falling behind and closes the socket, or the drop leaves the speech out; no_claim=how often the real service sends heartbeats, which needs a real key.
     test("a silence longer than the lag allows stays live on Qwen, and speech after it survives a dropped connection", async () => {
       const dataDir = await createTempDataFolder();
-      const { core, record } = await transcribingCore(dataDir, {
+      const { core, record, capture, clock } = await transcribingCore(dataDir, {
         capture: { system: "silent" },
         engine: { cloud: { dropAfterMs: 40 * SECOND } },
       });
+      const silence = () => {
+        for (let half = 0; half < 2; half++) {
+          clock.advance(SECOND / 2);
+          capture.push("system", SECOND / 2);
+          capture.push("microphone", SECOND / 2, true);
+        }
+      };
       // The time between chunks, in which the service and the transcription process answer.
       const answered = async () => {
         for (let turn = 0; turn < 10; turn++) await new Promise((done) => setTimeout(done, 0));
@@ -1462,7 +1424,7 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
       await until(core, meeting.id, (transcript) => transcript.cloud === "qwen");
 
       for (let second = 0; second < 36; second++) {
-        record(SECOND, ["system"]);
+        silence();
         await answered();
       }
       expect(await transcriptOf(core, meeting.id)).toMatchObject({

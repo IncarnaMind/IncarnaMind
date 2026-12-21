@@ -4,6 +4,7 @@
  */
 import type { JudgedVerdict } from "../answers/checks/judgedOutside";
 import { judgingRules } from "../answers/checks/prompt";
+import { CONVERSATION_LIBRARY_DIR, conversationIndexRel } from "./conversationFilesFormat";
 
 /** The result an agent gives a sentence, in the words its rules use. */
 export const OWN_VERDICTS = {
@@ -31,8 +32,16 @@ const OWN_RULE_UPDATES: readonly [string, string][] = [
     '- An amount is its number together with its unit, currency and scale. A table\'s caption, heading row or unit line gives them to its own cells alone, never to another table that has its own ("in thousands", "(£m)", "单位：万元"); a unit or scale stated once for the whole workbook (such as on a cover or notes sheet saying all amounts are in a unit unless stated) applies to any sheet that has no unit line of its own. The same amount written another way is the same amount: 1.2 million and 1,200,000; 5% and five per cent; 3.5亿 and 350 million; and a numeric cell in a table or workbook that displays an approximate Document figure as a plain number (such as 5.0% for "about 5%") states that figure rather than claiming exactness, unless the file\'s own words claim it is exact — a materially different number is still contradicted, and prose claiming exactness is overstated. A sentence that writes a cell\'s digits without the scale its table gives them, or with another unit or currency, states another amount (in a workbook, a numbered row takes its sheet\'s unit line — or the workbook\'s cover or notes sheet unit line if that sheet has none — from `sheets`, so do not flag a row for omitting a unit that its sheet\'s or cover sheet\'s unit line states); a sentence that adds a currency or scale the Document never states for that figure or its table states more than the Document does (not supported).',
   ],
   [
+    "supports it and needs no second source.",
+    "supports it and needs no second source, unless another given Passage says otherwise.",
+  ],
+  [
     "the Passages state what the sentence says, all of it.",
     "the Passages state everything the sentence asserts as fact, including the conditions on those facts.",
+  ],
+  [
+    "- contradicted: a Passage gives another value for the very thing the sentence states: the same subject and the same detail (its figure, date, party, place, direction or outcome, the parties the other way round, or may for must), so the Document and the sentence can't both be true.",
+    "- contradicted: a Passage gives another value for the very thing the sentence states: the same subject and the same detail (its figure, date, party, place, direction or outcome, the parties the other way round, or may for must), so the Document and the sentence can't both be true. Also contradicted (never supported) when one Document states the sentence and another states otherwise for the same subject — read the Passages already given for the sentence for one that says otherwise before deciding (with no added search), cite the agreeing quote in `cites` and the disagreeing quote in `otherwise`, explain in one sentence what each Document says, and give no `change` when nothing tells which is right — unless a dated newer Document updates the older one, in which case the newer one decides and the older Document's quote goes in `replaced`, not in `cites` (say in `explanation` that it was replaced; where dates do not tell which is newer, it is contradicted).",
   ],
   [
     "- partly supported: the sentence states more than one thing, the Passages state at least one of them in full, and they say nothing of another: a detail, a name, a date or a reason they don't give.",
@@ -75,15 +84,21 @@ const CLAIM_SCOPE = [
   "A conclusion that follows for certain from the facts is checkable, even when hedged: supported when it follows from them, contradicted when they make it false. Check any factual reason or comparison the writer asserts for a conclusion: where the stated facts run the other way, it is contradicted, a forecast too. A ranking that names several items (the largest, the fastest, the leading ones) must hold for every item it names on one measure: where the Documents' figures for those items make it true on no single measure, it is contradicted. Reporting what a Document recommends, requires or forecasts is also a factual assertion.",
 ];
 
+const filesOnlyFirst = (dir: string) =>
+  `For each sentence: read the relevant Document files in \`${dir}/\` (listed in \`${conversationIndexRel(dir)}\`). Check all unsettled sentences on a page in \`${dir}/\` and pull their quotes together in one pass before \`report_check\`. Give each deciding quote in \`cites\` as \`{ "file": "${dir}/...", "quote": "short exact span" }\` — keep each \`quote\` to the short exact span holding the deciding words or figure (no surrounding sentences), and give only the deciding quotes needed after checking every file the claim speaks of; IncarnaMind confirms the exact words in that Document. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
+
+const givenFirstWithFiles = (dir: string) =>
+  `For each sentence: read first the Passages its \`passages\` names by \`ref\` from this task's \`passages\`: those its Citations quote, then the closest Passages IncarnaMind found for its words. Its \`cited\` holds the [cite:…] of each quote it cites: when that quote decides it, give that [cite:…] in \`cites\` as it is after reading the sentence's other given Passages for one that says otherwise. Each other sentence of a given Passage comes after its own [:…]: give the one just before the words that decide the sentence, as it is. Only when the given Passages don't settle the sentence (e.g. across more files than they cover), or when the deciding Passage ends in … or holds a bracketed amount (...) in prose, open the Document's file in \`${dir}/\` (\`${conversationIndexRel(dir)}\`) and pass \`{ "file": "${dir}/...", "quote": "short exact span" }\` in \`cites\`/\`otherwise\`/\`replaced\`: quote only the short exact span holding the deciding words or figure, citing only the deciding quotes after checking every file it speaks of. Check all unsettled sentences on a page in \`${dir}/\` and pull their quotes in one pass before \`report_check\`. A supported or contradicted result needs a Citation, unless it rests on a run; for overstated, partly supported and own view, cite what the Documents do state.`;
+
 const searchFirst = (folderId: string | null) =>
-  `For each sentence: search the Documents with \`search\`${folderId === null ? "" : `, with folderIds ["${folderId}"]`}, in the Documents' language, again with other words if the Passages don't decide it (three searches at most); whenever a Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose, call \`read_passages\` to read the rest of that Document before deciding. Get a Citation with \`cite\` for every quote that decides the sentence. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
+  `For each sentence: search the Documents with \`search\` (\`cited: true\`${folderId === null ? "" : `, folderIds ["${folderId}"]`}), in the Documents' language, again with other words if the Passages don't decide it (three searches at most); whenever a Passage is cut short (ending in …) or holds an amount in brackets or parentheses (...) in prose, call \`read_passages\` (\`cited: true\`) to read the rest of that Document before deciding. Give the [:…] just before the deciding words, as it is, with no call to \`cite\`. A supported or contradicted result needs one, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
 
 /**
  * A check IncarnaMind started gives each sentence its Passages, found by code before the model is
  * asked, and hands out the next sentences with each report (#3946).
  */
 const givenFirst = (folderId: string | null) =>
-  `For each sentence: read first the Passages its \`passages\` names by \`ref\` from this task's \`passages\`: those its Citations quote, then the best a search for its words found. Its \`cited\` holds the [cite:…] of each quote it cites: when that quote decides it, give that [cite:…] in \`cites\` as it is. Each other sentence of a given Passage comes after its own [:…]: give the one just before the words that decide the sentence, as it is, with no call to \`cite\`. Only when they don't decide it, search the Documents with \`search\`${folderId === null ? "" : `, with folderIds ["${folderId}"]`}, in the Documents' language (two searches at most), and \`cite\` the quote that decides it; whenever the words that decide it are cut short (a Passage ending in …) or hold an amount in brackets or parentheses (...) in prose, call \`read_passages\` to read the rest of that Document before deciding. A supported or contradicted result needs a Citation, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
+  `For each sentence: read first the Passages its \`passages\` names by \`ref\` from this task's \`passages\`: those its Citations quote, then the best a search for its words found. Its \`cited\` holds the [cite:…] of each quote it cites: when that quote decides it, give that [cite:…] in \`cites\` as it is after reading the sentence's other given Passages for one that says otherwise (with no added search). Each other sentence of a given Passage comes after its own [:…]: give the one just before the words that decide the sentence, as it is, with no call to \`cite\`. Only when they don't decide it, search the Documents with \`search\` (\`cited: true\`${folderId === null ? "" : `, folderIds ["${folderId}"]`}), in the Documents' language (two searches at most), and give the [:…] just before the deciding words, as it is, with no call to \`cite\`; whenever the words that decide it are cut short (a Passage ending in …) or hold an amount in brackets or parentheses (...) in prose, call \`read_passages\` (\`cited: true\`) to read the rest of that Document before deciding. A supported or contradicted result needs a Citation, unless it rests on a run; for overstated, partly supported and own view, cite what the Passages do state.`;
 
 // Asked again beside the task, in the sentence that lists what a report holds: a model that builds
 // its report from this sentence alone left `rows` out though the line above `sheets` asked (#3986).
@@ -91,8 +106,8 @@ const ROWS_ASKED =
   ', `rows` (for each row the line above `sheets` lists, "all" or the figures it applies to)';
 const reportEach = (rows: boolean) =>
   `Then call \`report_check\` with the task given here${rows ? ROWS_ASKED : ""} and a result for every one of its sentences: `;
-const nextSentences = (given: boolean) =>
-  ` Its result gives the note's next sentences, with their own task${given ? " and Passages" : ""}, while any are left: judge them the same way and report them with their task, until it gives none.`;
+const nextSentences = (given: boolean, files = false) =>
+  ` Its result gives the note's next sentences, with their own task${given ? (files ? " (and Passages when sent)" : " and Passages") : ""}, while any are left: judge them the same way and report them with their task, until it gives none.`;
 
 /**
  * What the page of a sentence too long to come beside the rules carries in place of them, just
@@ -106,7 +121,7 @@ export const RULES_GIVEN = rulesGivenLine();
 
 /** What a check's rules are written for, so a page can tell whether the rules given cover it. */
 export interface JudgingRules {
-  /** A check IncarnaMind started, whose sentences come with their Passages. */
+  /** A check whose sentences come with their Passages. */
   given: boolean;
   folderId: string | null;
   framed: boolean;
@@ -114,6 +129,10 @@ export interface JudgingRules {
   notRead: boolean;
   /** The page's `sheets` list rows without figures, which a report says what they apply to. */
   rows: boolean;
+  /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
+  conversationFiles?: boolean;
+  /** Mirrored Library subfolder name when different from `library` (#4392). */
+  libraryDir?: string;
 }
 
 const SHEETS_LINE =
@@ -128,9 +147,44 @@ export const howToJudge = (
   folderId: string | null,
   given = false,
   framed = false,
-  holds: { sheets?: boolean; notRead?: boolean; rows?: boolean } = {},
-): string =>
-  [
+  holds: {
+    sheets?: boolean;
+    notRead?: boolean;
+    rows?: boolean;
+    conversationFiles?: boolean;
+    libraryDir?: string;
+  } = {},
+): string => {
+  const files = holds.conversationFiles === true;
+  const dir = holds.libraryDir || CONVERSATION_LIBRARY_DIR;
+  const claimScope = files
+    ? CLAIM_SCOPE.map((line) =>
+        line.replace(
+          "when search confirms no Document states it",
+          "when checking the files confirms no Document states it",
+        ),
+      )
+    : CLAIM_SCOPE;
+  const judging = files
+    ? ownJudgingRules()
+        .replace("(with no added search)", "(before looking further)")
+        .replace(
+          "check its location heading and search or read that Document for context on that item first.",
+          `check its location heading and read that Document's file in \`${dir}/\` for context on that item first.`,
+        )
+    : ownJudgingRules();
+  const gatherLine = files
+    ? given
+      ? givenFirstWithFiles(dir)
+      : filesOnlyFirst(dir)
+    : given
+      ? givenFirst(folderId)
+      : searchFirst(folderId);
+  const runLine = files
+    ? `A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. \`run_analysis\` is only for a sheet/CSV's rows or Library list counts — never for text files in \`${dir}/\` (check those directly): give its id as \`run\`. For a sentence about the User's Library or files as a collection, count the lists with \`run_analysis\` first; never judge what the files cover from words in their names or Folders (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind or Folder contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is \`library unsettled\`). One worked out from at most 12 source numbers (a sum, difference, share or product) you work out yourself and give as \`working\`: each input's number as a plain value with the [:…], [cite:…], or \`{ file, quote }\` whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten). For aggregates over many entries or text files in \`${dir}/\`, verify the exact figure over all of them and put deciding or boundary quotes in \`cites\` instead of \`working\`.`
+    : "A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. A total or a count over a sheet's rows, or a count of the Documents, Folders or Notes you may read, is worked out with `run_analysis`: give its id as `run`. For a sentence about the User's Library or files as a collection, count the lists with `run_analysis` before searching; never judge what the files cover from words in their names or Folders (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind or Folder contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is `library unsettled`). One worked out from numbers Passages give (a sum, a difference, a share, a product) you work out yourself and give as `working`: each input's number as a plain value with the [:…] or [cite:…] whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten).";
+  const citeArg = files ? "[:…], [cite:…], or `{ file, quote }`" : "[:…] or [cite:…]";
+  return [
     "Judge every sentence below by these rules, one sentence at a time, each on its own.",
     ...(holds.sheets ? [SHEETS_LINE] : []),
     ...(framed
@@ -139,23 +193,30 @@ export const howToJudge = (
         ]
       : []),
     "",
-    ...CLAIM_SCOPE,
+    ...claimScope,
     "",
-    ownJudgingRules(),
-    "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders, Tags and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
+    judging,
+    "- library unsettled: the sentence is about the User's Library or files as a collection — even without the word \"Library\" and even if a Passage touches one topic — nothing in the Library's lists or Passages contradicts it, and the lists (names, kinds, Folders and saved notes only) do not hold enough to settle the whole sentence (such as an unstored file property, what the files cover or are about, or a name with only a close or partial match).",
     wholeLine(holds.notRead === true),
     "",
-    given ? givenFirst(folderId) : searchFirst(folderId),
-    "A figure no Passage states rests on how it was worked out, not on a quote that doesn't state it. A total or a count over a sheet's rows, or a count of the Documents, Folders or Notes you may read, is worked out with `run_analysis`: give its id as `run`. For a sentence about the User's Library or files as a collection, count the lists with `run_analysis` before searching; never judge what the files cover from words in their names, Folders or Tags (a low or zero word count in labels leaves what they cover unsettled, unless an exact stored fact such as a count, kind, Folder or Tag contradicts the sentence), and when checking a name, count both exact matches and close or partial matches as numbers without printing names (zero exact with a close match is `library unsettled`). One worked out from numbers Passages give (a sum, a difference, a share, a product) you work out yourself and give as `working`: each input's number as a plain value with the [:…] or [cite:…] whose quote holds it, the expression over their names, and the figure it gives, with its unit: for a sentence it contradicts, that right figure, not the sentence's. IncarnaMind confirms each number in its quote and that the expression gives the figure: a number the expression writes itself, other than 0, 1, 2 or 100, is in no quote, so give it as an input with its Citation, and a scale or a unit in the input's own value (the quote's digits moved by a power of ten).",
-    "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
+    gatherLine,
+    runLine,
+    ...(files
+      ? []
+      : [
+          "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
+        ]),
     reportEach(holds.rows === true) +
-      "`n`, `verdict`, `cites` (its [:…] or [cite:…] Citations), the `run` or `working` it rests on, `explanation` (one plain sentence in the note's language), and, for a sentence that needs a look, `otherwise` (each of its Citations whose quote says otherwise, a contradicting one too) and `change` (the sentence's own words to `replace`, and the words to put `with` them, so it states what its quotes say of its own subject — always give `change` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, or do not state it)." +
-      nextSentences(given),
+      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`), and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
+      nextSentences(given, files),
   ].join("\n");
+};
 
 export const rulesText = (rules: JudgingRules): string =>
   howToJudge(rules.folderId, rules.given, rules.framed, {
     sheets: rules.sheets,
     notRead: rules.notRead,
     rows: rules.rows,
+    ...(rules.conversationFiles && { conversationFiles: true }),
+    ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
   });

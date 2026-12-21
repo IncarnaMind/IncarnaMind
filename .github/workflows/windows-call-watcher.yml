@@ -9,6 +9,8 @@ on:
       - native/callWatcher/windows/**
       - scripts/callWatcher.mjs
       - scripts/verifyWindowsCallWatcher.ps1
+      - scripts/verifyWindowsSignature.ps1
+      - tests/native/windowsSigning.ps1
       - tests/native/windowsCallWatcher.mjs
   workflow_dispatch:
 
@@ -25,6 +27,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      - name: Check the Windows signing policies
+        run: ./tests/native/windowsSigning.ps1
       - name: Build and exercise the watcher on Windows
         shell: pwsh
         run: |

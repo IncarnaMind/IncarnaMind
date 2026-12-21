@@ -82,6 +82,21 @@
   --color-danger-wash: light-dark(#fef0ee, #3b1c1a);
   /* A destructive button pointed at: a step darker, as a primary is. */
   --color-danger-strong: light-dark(#912018, #e35d54);
+  /* One small mark per item kind in All: a pale tile and a line icon of the same hue. */
+  --color-kind-word: light-dark(oklch(0.945 0.028 262), oklch(0.28 0.045 262));
+  --color-kind-word-ink: light-dark(oklch(0.53 0.15 262), oklch(0.76 0.12 262));
+  --color-kind-deck: light-dark(oklch(0.945 0.028 55), oklch(0.28 0.045 55));
+  --color-kind-deck-ink: light-dark(oklch(0.56 0.13 50), oklch(0.76 0.12 55));
+  --color-kind-workbook: light-dark(oklch(0.945 0.028 175), oklch(0.28 0.045 175));
+  --color-kind-workbook-ink: light-dark(oklch(0.53 0.1 175), oklch(0.76 0.1 175));
+  --color-kind-page: light-dark(oklch(0.945 0.028 298), oklch(0.28 0.045 298));
+  --color-kind-page-ink: light-dark(oklch(0.53 0.15 298), oklch(0.76 0.12 298));
+  --color-kind-meeting: light-dark(oklch(0.945 0.028 352), oklch(0.28 0.045 352));
+  --color-kind-meeting-ink: light-dark(oklch(0.55 0.15 352), oklch(0.76 0.12 352));
+  --color-kind-note: light-dark(#f1f2f4, #2a2d32);
+  --color-kind-note-ink: light-dark(#6b7079, #b2b7be);
+  --color-kind-file: light-dark(#f4f5f6, #26292e);
+  --color-kind-file-ink: light-dark(#767c85, #9ca2ab);
   /*
    * Tag colours (DESIGN.md, Tags; src/shared/tagColours.ts), bright and Finder-like:
    * a pale fill and its text, 7:1 or better, for named chips; a dot, for where a
@@ -265,20 +280,20 @@
   }
 }
 
+/* A workbook's card in All (#4169): a sheet's cells, drawn as lines rather than read from the file. */
+@utility all-sheet-grid {
+  background-image:
+    linear-gradient(var(--color-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
+  background-size:
+    100% 12px,
+    36px 100%;
+}
+
 /* The Word look's point (wordLookCss.ts): a length, so its zoom to the frame's width is worked out once, not in every rule. */
 @property --word-pt {
   syntax: "<length>";
   inherits: true;
-  initial-value: 0px;
-}
-
-/*
- * The width the composer's text needs beside its controls: the row wraps below it. A length, so
- * Composer's measureLayout reads it in pixels whichever layout the row is in.
- */
-@property --composer-text-least {
-  syntax: "<length>";
-  inherits: false;
   initial-value: 0px;
 }
 
@@ -624,53 +639,13 @@
     }
   }
 
-  /*
-   * Everything right of the sidebar (components/assistant/Workbench.tsx): the
-   * card, and the window's one assistant (#253) docked beside it, with the
-   * 8px line between them that resizes it, or floating over it. The card and
-   * the assistant keep their order in the page; only the direction changes,
-   * so nothing in them is remounted when the assistant moves.
-   */
+  /* Everything right of the sidebar (components/Workbench.tsx): the card. */
   .workbench {
     display: flex;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
     padding: 8px 8px 8px 0;
-  }
-  .workbench[data-dock="left"] {
-    flex-direction: row-reverse;
-  }
-  .workbench[data-dock="bottom"] {
-    flex-direction: column;
-  }
-  /* Folded beside the card: the gap stays, with nothing to drag in it. */
-  .workbench-gap {
-    flex: none;
-    width: 4px;
-    height: 4px;
-  }
-  /*
-   * Beside the docked assistant the gap is 4px, not the sidebar's 8px (#1099); its strip to grab
-   * still reaches 2px past each edge, 8px in all.
-   */
-  .workbench > .pane-divider--gap {
-    width: 4px;
-  }
-  .workbench > .pane-divider--gap-y {
-    height: 4px;
-  }
-  /* The assistant docked on the right takes the window's top-right corner, and Windows' buttons with it. */
-  .app-card[data-assistant-right] {
-    --window-buttons-right: max(
-      0px,
-      calc(
-        100vw -
-        env(titlebar-area-x, 0px) -
-        env(titlebar-area-width, 100vw) -
-        var(--assistant-right, 0px)
-      )
-    );
   }
 
   /*
@@ -683,7 +658,7 @@
   .title-bar {
     -webkit-app-region: drag;
   }
-  .title-bar :is(button, input, select, textarea, a, [role="tab"]),
+  .title-bar :is(button, input, select, textarea, a, [role="tab"], .tab-slot),
   .pane-divider,
   .pane-divider::after,
   [popover],
@@ -838,8 +813,7 @@
   :root[data-title-bar="inset"]:not([data-full-screen])
     .app-card[data-sidebar-hidden]
     .tab-strip[data-first-group] {
-    /* Less what the assistant takes on the window's left, when it is docked there. */
-    padding-left: max(0px, calc(var(--window-buttons-left) - 8px - var(--assistant-left, 0px)));
+    padding-left: max(0px, calc(var(--window-buttons-left) - 8px));
   }
   :root[data-title-bar="inset"] .app-card[data-sidebar-hidden] .tab-strip > .sidebar-toggle {
     margin-left: 0;
@@ -865,6 +839,7 @@
   }
   /* 10px at each end: room for the shown tab's feet when it is first or last. */
   .tab-list {
+    position: relative;
     display: flex;
     flex: 0 1 auto;
     align-items: flex-end;
@@ -882,6 +857,11 @@
       display: none;
     }
   }
+  .tab-list-aria {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
   /* Fades out on a side where tabs are scrolled out of sight. */
   .tab-list[data-hidden-before] {
     mask-image: linear-gradient(to right, transparent, #000 32px);
@@ -898,33 +878,25 @@
       transparent
     );
   }
-  .tab {
+  .tab-slot {
     position: relative;
     display: flex;
     flex: 0 1 220px;
-    align-items: center;
+    align-items: flex-end;
     /* As well as the basis: the strip sizes to its tabs' widths, which would otherwise be their text's. */
     width: 220px;
     /* Its chrome and the start of its name (#905): the strip scrolls rather than shrink a tab past it. */
     min-width: calc(70px + var(--tab-label-min, 0px));
     height: 34px;
-    color: var(--color-ink-secondary);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
-    cursor: default;
-    outline: none;
-    user-select: none;
     touch-action: none;
 
-    &[aria-selected="true"] {
+    &[data-selected] {
       z-index: 1;
       /* Its title stays readable while the others shrink. */
       min-width: max(min(132px, 100%), calc(70px + var(--tab-label-min, 0px)));
       height: 32px;
-      border-radius: 10px 10px 0 0;
-      background: var(--color-sheet);
-      /* The same in every group, as Chrome's (#1100): the caret shows which group the User is in. */
-      color: var(--color-ink);
     }
     /* A 1px divider on a tab's right edge; hidden by the tab pointed at, on both its sides. */
     &[data-divider]::after {
@@ -936,18 +908,38 @@
       width: 1px;
       background: var(--color-tab-divider);
     }
-    &[data-divider]:is(:hover, :has(+ .tab:hover))::after {
+    &[data-divider]:is(:hover, :has(+ .tab-slot:hover))::after {
       display: none;
     }
     &[data-dragging] {
       opacity: 0.45;
     }
   }
+  .tab {
+    position: relative;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    height: 100%;
+    color: var(--color-ink-secondary);
+    cursor: default;
+    outline: none;
+    user-select: none;
+
+    &[aria-selected="true"] {
+      border-radius: 10px 10px 0 0;
+      background: var(--color-sheet);
+      /* The same in every group, as Chrome's (#1100): the caret shows which group the User is in. */
+      color: var(--color-ink);
+    }
+  }
   /*
    * Set by useTabStripFit where the shown tab and a part of the names hidden beside it don't fit:
    * the shown tab gives up the start of its name and keeps the 132px the design gives it.
    */
-  .tab-list[data-squeezed] > .tab[aria-selected="true"] {
+  .tab-list[data-squeezed] > .tab-slot[data-selected] {
     min-width: min(132px, var(--tab-room));
   }
   /*
@@ -964,14 +956,14 @@
     min-width: 0;
     height: 28px;
     margin: 2px 4px 4px;
-    padding: 0 4px 0 8px;
+    padding: 0 calc(var(--tab-tail-w, 18px) + 12px) 0 8px;
     border-radius: 8px;
   }
   .tab[aria-selected="true"] .tab-inner {
     align-self: stretch;
     height: auto;
     margin: 0;
-    padding: 0 8px 4px 12px;
+    padding: 0 calc(var(--tab-tail-w, 18px) + 16px) 4px 12px;
     border-radius: 10px 10px 0 0;
   }
   /* The tab is the keyboard stop; its shape shows the focus. */
@@ -979,11 +971,30 @@
     outline: 2px solid var(--color-accent);
     outline-offset: -2px;
   }
-  .tab:not([aria-selected="true"]):hover .tab-inner {
+  .tab-slot:not([data-selected]):hover .tab-inner {
     background: var(--color-tab-hover);
   }
-  .tab:not([aria-selected="true"]):active .tab-inner {
+  .tab-slot:not([data-selected]):active .tab-inner {
     background: var(--color-tab-press);
+  }
+  .tab-tail {
+    position: absolute;
+    top: 2px;
+    right: 8px;
+    bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: default;
+    user-select: none;
+    pointer-events: none;
+
+    > * {
+      pointer-events: auto;
+    }
+  }
+  .tab-slot[data-selected] > .tab-tail {
+    top: 0;
   }
   /* The shown tab's feet: 10px concave curves outside its bottom corners, in the sheet. */
   .tab-foot {
@@ -1062,8 +1073,10 @@
     font-style: italic;
   }
   .tab-rename {
-    flex: 1 1 auto;
-    min-width: 0;
+    position: absolute;
+    top: 5px;
+    right: calc(var(--tab-tail-w, 18px) + 16px);
+    left: 36px;
     height: 22px;
     padding: 0 4px;
     border: 1px solid var(--color-accent);
@@ -1074,6 +1087,9 @@
     font-weight: 400;
     outline: none;
     user-select: text;
+  }
+  .tab-slot[data-selected] > .tab-rename {
+    top: 3px;
   }
   /* ✕ (or a pinned tab's pin), round and 18px: always on the shown tab; on the others while pointed at or focused. */
   .tab-close {
@@ -1093,7 +1109,14 @@
       color: var(--color-ink);
     }
   }
-  .tab:is([aria-selected="true"], [data-pinned], :hover, :focus-visible) .tab-close {
+  .tab-slot:is(
+      [data-selected],
+      [data-pinned],
+      :hover,
+      :has(> .tab:focus-visible),
+      :has(.tab-close:focus-visible)
+    )
+    .tab-close {
     opacity: 1;
   }
   /* The menu's button, out of sight at the tab's foot: a right-click opens the menu under the tab. */
@@ -1146,8 +1169,8 @@
     flex: 1 1 auto;
   }
   /*
-   * A Note's own controls, in one row with its tab (#3765): its check, comments and Show
-   * conversation, on the strip's centre line as Export and Split, in the strip's own colours.
+   * A Note's own controls, in one row with its tab (#3765): its check and comments, on the strip's
+   * centre line as Version, Export and ⋯, in the strip's own colours.
    */
   .tab-strip-note {
     display: flex;
@@ -1162,48 +1185,15 @@
     .note-head-badge {
       margin-right: 2px;
     }
-    .note-conversation-button {
-      color: var(--color-ink-strong);
-      &:hover,
-      &[aria-expanded="true"] {
-        background: var(--color-tab-hover);
-        color: var(--color-ink);
-      }
-    }
   }
-  /* The Tasks chip (#126; DESIGN.md, Finding Tasks): a pill in the band while a Task runs or needs the User. */
-  .tasks-chip {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    margin: 0 4px 6px;
-    padding: 0 10px 0 8px;
-    border-radius: 9999px;
-    background: var(--color-sheet);
-    font-size: var(--text-small);
-    line-height: 16px;
-    white-space: nowrap;
-    color: var(--color-ink);
-    outline: none;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-frame);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
+  .tab-strip > .version-chip {
+    margin: 0 2px 4px;
   }
   .tab-export {
-    gap: 6px;
+    width: 28px;
     margin: 0 2px 4px;
-    padding: 0 8px;
+    padding: 0;
     border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
   }
   /* Waiting for a Note to export: the same button, quiet and inert. */
   .tab-export[aria-disabled="true"] {
@@ -1214,14 +1204,11 @@
       color: var(--color-ink-placeholder);
     }
   }
-  /* An icon button, 28px square around the strip's 18px icon. */
+  /* An icon button, 28px square around the strip's icon. */
   .tab-strip-button {
     width: 28px;
     margin: 0 2px 4px;
     border-radius: 6px;
-  }
-  .tab-split {
-    display: contents;
   }
   /* The ⌄ after "+", shown only while a tab is hidden: round, as "+" is. */
   .tab-show-all {
@@ -1233,18 +1220,8 @@
   .tab-strip:where([data-fit="cut"]) .tab-show-all {
     display: flex;
   }
-  /*
-   * The room a full strip makes for its tabs, each step only while the one before isn't enough
-   * (#2244, set by useTabStripFit): Export's label first, then Split, which stays in every menu.
-   */
-  .tab-strip:where([data-fit]) .tab-export > span {
-    display: none;
-  }
-  .tab-strip:where([data-fit="split"], [data-fit="cut"]) .tab-split {
-    display: none;
-  }
-  /* Tight: the shown tab keeps its least width and the ⋯ stays (#3765). */
-  .tab-strip[data-tight] :is(.tab-export, .note-conversation-button) {
+  /* Tight: the shown tab keeps its least width, Check and ⋯ stay (#3765, #4189). */
+  .tab-strip[data-tight] :is(.tab-export, .version-chip) {
     display: none;
   }
   /* Short of the shown tab's icon and ✕, the Note's other controls give up their room, then the
@@ -1256,15 +1233,6 @@
     > :not(.note-head-badge) {
       min-width: 0;
       overflow: hidden;
-    }
-  }
-  /* A narrow group keeps Split in its ⋯ menu. */
-  @container group (width < 420px) {
-    .tab-split {
-      display: none;
-    }
-    .tab-export > span {
-      display: none;
     }
   }
   @keyframes tab-pulse {
@@ -1297,9 +1265,6 @@
     background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
     box-shadow: inset 0 0 0 2px var(--color-accent);
     pointer-events: none;
-    transition:
-      left 80ms ease-out,
-      width 80ms ease-out;
 
     > span {
       padding: 4px 10px;
@@ -1311,9 +1276,6 @@
       line-height: 16px;
       white-space: nowrap;
     }
-  }
-  :root:not([data-motion="on"]) .tab-drop-zone {
-    transition: none;
   }
 
   /*
@@ -1341,9 +1303,11 @@
     /*
      * The band above the first line is part of the 64px top margin: the page doesn't grow for it.
      * At its end, 160px above whatever stands over the Note's foot (`--note-ask-over`, the
-     * conversation open upward), so a change's bar docks between the last line and it.
+     * conversation open upward), so a change's bar docks between the last line and it; more
+     * while a narrow window's change card docks there (`--change-card-room`).
      */
-    padding-block: calc(64px - var(--mind-band)) calc(var(--note-ask-over, 0px) + 160px);
+    padding-block: calc(64px - var(--mind-band))
+      calc(var(--note-ask-over, 0px) + max(160px, var(--change-card-room, 0px)));
   }
   /*
    * The one line above a Mind, in the page's own top margin: the assistant's "Writing…" and the
@@ -1369,11 +1333,11 @@
   }
   /*
    * The same over the pill or the line at the Note's own foot, where its input can't show (#3764).
-   * The foot is asked from the sheet beside it, never from the page: a :has() over the page
-   * searches the whole Note, and every element added to it would restyle all of it (#3943).
+   * Driven by `data-foot-fade` on `.ask-pill-fade` rather than `:has()` on `.mind-tab-sheet`,
+   * because Blink invalidates the entire `.mind-tab-sheet` subtree (including a 600-turn live
+   * Transcript) whenever a descendant is inserted under a `:has()` subject (#3943, #4240).
    */
-  .ask-pill-fade[data-pill],
-  .mind-tab-sheet:has(~ .note-ask-foot .note-foot-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="foot"] {
     display: block;
     height: 116px;
     margin-top: -116px;
@@ -1384,7 +1348,7 @@
    * fade into it, so no line is cut off at the edge and none hides behind a blank band (#3759).
    * With the input in the window's column, the foot holds nothing and nothing fades.
    */
-  .mind-tab-sheet:has(~ .note-ask-foot .note-ask) .ask-pill-fade {
+  .ask-pill-fade[data-foot-fade="input"] {
     display: block;
     height: 24px;
     margin-top: -24px;
@@ -1394,7 +1358,12 @@
     width: 680px;
     margin-left: max(
       var(--mind-left-min, 0px),
-      calc((100% - 784px) / 2 + 56px - var(--comment-shift, 0px))
+      calc(
+        (100% - 784px) /
+        2 +
+        56px -
+        max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+      )
     );
   }
   /*
@@ -1409,12 +1378,12 @@
       .mind-measure {
       margin-left: max(
         var(--mind-left-min, 0px),
-        calc(56px - var(--comment-shift, 0px)),
+        calc(56px - max(var(--comment-shift, 0px), var(--change-card-shift, 0px))),
         calc(
           (100% - 784px - var(--note-column-width, 360px)) /
           2 +
           56px -
-          var(--comment-shift, 0px)
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
         )
       );
     }
@@ -1465,12 +1434,39 @@
 
   /* A verified document's references line (#818), in the Verify card. */
   .mind-verify {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
     min-width: 0;
     margin: -16px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
+  }
+  .mind-verify--sticky {
+    position: sticky;
+    top: -6px;
+    z-index: 2;
+    background: var(--color-sheet);
+    border-bottom: 1px solid var(--color-rule);
+    padding-bottom: 6px;
+  }
+  .mind-verify-done {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    row-gap: 2px;
+  }
+  .mind-verify-actions {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
   }
   .mind-verify-link {
     border-radius: 4px;
@@ -1484,21 +1480,62 @@
   .mind-verify-problem {
     margin: -8px 0 16px;
   }
-  /* A checked reference list's entries, under its line: those that need a look first. */
+  /* A checked reference list's entries, grouped by result: those that need a look first. */
   .mind-references {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 8px;
     margin: -8px 0 16px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
+  }
+  .mind-reference-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mind-reference-group-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 0 2px;
+    font-size: var(--text-small);
+    line-height: 16px;
+    color: var(--color-ink-meta);
+  }
+  .mind-reference-group-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .mind-reference-found-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+    text-align: left;
+
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
   }
   .mind-reference {
     display: flex;
     flex-direction: column;
     gap: 2px;
     width: 100%;
+    min-width: 0;
     padding: 6px 8px;
     margin-left: -8px;
     border-radius: 6px;
@@ -1509,24 +1546,24 @@
       background: var(--color-hover);
     }
   }
-  .mind-reference-mark {
-    display: flex;
-    align-items: center;
-    gap: 6px;
+  .mind-reference-text {
+    display: block;
+    width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-ink);
   }
-  .mind-reference-text {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
-  }
+  .mind-reference-reason,
   .mind-reference-detail {
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
   }
   .mind-reference-record {
-    margin: -4px 0 4px;
+    margin: -2px 0 4px;
+    font-size: var(--text-small);
+    line-height: 18px;
     color: var(--color-ink-meta);
     overflow-wrap: anywhere;
   }
@@ -1586,7 +1623,7 @@
    * as the outline opens under it, on the outline's frame then, else on the sheet, and above the
    * handle (z-index 10) of a Block scrolled under it.
    */
-  .mind-tab-row:has(> .note-outline-button-slot > .note-outline-button:not([data-open])) {
+  .note-outline-button-slot:has(> .note-outline-button:not([data-open])) ~ .mind-tab-page {
     --mind-left-min: 40px;
   }
   .note-outline-button-slot {
@@ -1783,8 +1820,7 @@
       outline-offset: -2px;
     }
   }
-  .review-card-initials,
-  .review-card-mark {
+  .review-card-initials {
     display: flex;
     flex: none;
     align-items: center;
@@ -1801,9 +1837,6 @@
     line-height: 18px;
     color: var(--color-ink-secondary);
   }
-  .review-card-mark {
-    color: var(--color-ink-meta);
-  }
   .review-card-body {
     display: flex;
     flex-direction: column;
@@ -1819,8 +1852,7 @@
     font-size: var(--text-small);
     line-height: 16px;
   }
-  .review-card-clause,
-  .review-card-name {
+  .review-card-clause {
     min-width: 0;
     color: var(--color-ink-secondary);
     font-weight: 400;
@@ -1913,6 +1945,10 @@
     padding: 0 max(16px, calc((100% - 784px) / 2)) 16px 16px;
     pointer-events: none;
 
+    &:not(:has(> :not(:empty))) {
+      padding-bottom: 0;
+    }
+
     &:has(.note-check, .mind-count)::before {
       content: "";
       position: absolute;
@@ -1920,10 +1956,6 @@
       height: 100px;
       background: linear-gradient(to top, var(--color-sheet) 44px, transparent);
     }
-  }
-  /* Above the Ask pill's 20px and 40px, when it may stand at this group's foot. */
-  .mind-foot-slot--over-pill {
-    padding-bottom: 68px;
   }
   .mind-foot-count {
     position: relative;
@@ -2048,6 +2080,10 @@
   .note-check-mark--wide {
     width: 18px;
   }
+  /* Word-only pills hide their icon at normal width; ultra-narrow compact strips show the circle mark. */
+  .note-check-mark--compact-only {
+    display: none;
+  }
   .note-check-short {
     display: none;
   }
@@ -2064,10 +2100,16 @@
       width: 6px;
       height: 6px;
       border-radius: 3px;
-      background: var(--color-accent);
+      background: var(--color-ink-secondary);
     }
   }
-  /* Sentences wait: the app's primary button. */
+  .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: mind-pulse 1.6s ease-in-out infinite;
+  }
+  :root:not([data-motion="on"]) .note-check-button[data-state="checking"] .note-check-dot::before {
+    animation: none;
+  }
+  /* Never checked or out of date after an edit: the app's primary button, one press. */
   .note-check-button[data-state="check"] {
     background: var(--color-ink);
     color: var(--color-on-primary);
@@ -2080,7 +2122,37 @@
       transform: scale(0.98);
     }
   }
-  /* What needs a look: the warning colour on its wash, as the margin marks it. */
+  /* Checking in progress: neutral framed pill with pulsing dot. */
+  .note-check-button[data-state="checking"] {
+    background: var(--color-chip);
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* All supported, failed, or passive status: quiet framed neutral pill, no colour. */
+  .note-check-button[data-state="checked"],
+  .note-check-button[data-state="failed"],
+  .note-check-button[data-state="said"] {
+    background: var(--color-sheet);
+    color: var(--color-ink-secondary);
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  /* Cannot be checked (empty, waiting changes, unreadable): stays in place, quiet and muted. */
+  .note-check-button[data-state="unavailable"] {
+    background: transparent;
+    color: var(--color-ink-meta);
+    box-shadow: inset 0 0 0 1px var(--color-rule);
+
+    &:disabled {
+      cursor: default;
+      opacity: 0.72;
+    }
+    &:disabled:hover,
+    &:disabled:active {
+      background: transparent;
+      color: var(--color-ink-meta);
+    }
+  }
+  /* What needs a look: warning wash and ink, as the margin marks it. */
   .note-check-button[data-state="look"] {
     background: var(--color-warning-wash);
     color: var(--color-warning);
@@ -2097,6 +2169,9 @@
   /* A mark of what is left, as the margin draws those sentences' own: never the checked green. */
   .note-check-button[data-tone="neutral"]:not([data-state="check"]) .note-check-mark {
     color: var(--color-ink-meta);
+  }
+  .note-check-button[data-state="failed"] .note-check-mark {
+    color: var(--color-ink-secondary);
   }
   .note-check-button[data-state="said"][data-tone="warning"] {
     color: var(--color-warning);
@@ -2150,6 +2225,9 @@
     .note-check-button {
       gap: 4px;
       padding: 0 8px;
+    }
+    .note-check-mark--compact-only {
+      display: inline-flex;
     }
     .note-check-words {
       position: absolute;
@@ -2230,17 +2308,10 @@
     & .mind-verify,
     & .mind-verify-problem,
     & .mind-references,
-    & .mind-unread,
-    & .answer-error {
+    & .mind-unread {
       margin: 0;
       padding: 4px 8px;
     }
-  }
-  .check-card-title {
-    padding: 6px 8px 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
   }
   .check-count {
     color: var(--color-ink);
@@ -2745,70 +2816,9 @@
       text-decoration-color: currentColor;
     }
   }
-
-  /*
-   * The composer (DESIGN.md, Composer), at the foot of the assistant (#253),
-   * its width: on the sheet with a 1px edge and radius 10, which turns accent
-   * while its text has the focus. One row: a Skill chip, the text (it grows a
-   * line at a time up to 8), then the model chip, the Search scope and the
-   * Ask button, which move under the text when the row has no room for them.
-   */
-  .composer {
-    position: relative;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    transition: border-color 80ms ease-out;
-
-    /* A Document dragged over it, to join the Search scope. */
-    &[data-dropping] {
-      border-color: var(--color-accent);
-      background: var(--color-hover);
-    }
-    &:has(> .composer-row > .composer-input:focus) {
-      border-color: var(--color-accent);
-    }
-  }
   .composer-problem {
     padding: 8px 12px 0 11px;
     user-select: none;
-  }
-  .composer-model-removed {
-    padding: 0 12px 8px 11px;
-    user-select: none;
-  }
-  .composer-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 4px 8px;
-    min-height: 44px;
-    /* The text sits 12px inside the box: its 1px edge and 11px. */
-    padding: 8px 8px 8px 11px;
-  }
-  .composer-input {
-    --composer-text-least: 14rem;
-
-    flex: 1 1 var(--composer-text-least);
-    min-width: 8rem;
-    min-height: 28px;
-    /* Eight lines, then it scrolls. */
-    max-height: 168px;
-    padding: 4px 0;
-    border: 0;
-    outline: none;
-    resize: none;
-    field-sizing: content;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-  }
-  .composer-row > .composer-input::placeholder {
-    color: var(--color-ink-placeholder);
   }
   /*
    * The Note's one input (#3627, #3677): one rounded box with its edges on the text's at the Note's
@@ -2847,6 +2857,11 @@
   .meeting-foot-ask {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  /* Hide the empty Note hint while the Transcript sheet covers it so no letter tip peeks above the sheet. */
+  .mind-tab-sheet[data-meeting-sheet-open] [data-testid="end-hint"],
+  .mind-tab-sheet[data-meeting-sheet-open] .ProseMirror .is-editor-empty::before {
+    visibility: hidden;
   }
   .meeting-sheet-place {
     position: absolute;
@@ -3128,7 +3143,7 @@
    * while the window is dragged. Each query is a width at which the row still holds its words in
    * either language, with room to spare: recording, then after Stop.
    */
-  @container sheet-foot (width < 552px) {
+  @container sheet-foot (width < 624px) {
     .meeting-sheet-foot[data-live] .meeting-button--words {
       justify-content: center;
       width: 24px;
@@ -3150,6 +3165,46 @@
   }
   .note-ask {
     position: relative;
+  }
+  /* Over the empty Note, so nothing moves when they go; icons on the edge where the input's words start. */
+  .note-ask-starters {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0 0 6px 18px;
+  }
+  .note-ask-starter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    max-width: calc(100% + 8px);
+    height: 28px;
+    padding: 0 8px;
+    margin-left: -8px;
+    border-radius: 6px;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink-secondary);
+    text-align: left;
+    > svg.app-icon {
+      flex-shrink: 0;
+      width: 14px;
+      height: 14px;
+      color: var(--color-ink-meta);
+    }
+    > span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
   }
   /*
    * An example's one line, just above its input, starting where the input's words start (#3791),
@@ -3347,6 +3402,14 @@
     min-width: 0;
     padding: 8px var(--note-ask-end) 0 var(--note-ask-start);
   }
+  /* Scope chips inside Home's ask box (#4275). */
+  .ask-scope-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
   /*
    * Under the words, one line that never wraps: what the request is about at its start, the model
    * and the mode at its end (#3900). The chip's fill stands 4px out from the words' edge.
@@ -3375,7 +3438,7 @@
     color: var(--color-ink);
     &::placeholder {
       overflow: hidden;
-      color: var(--color-ink-placeholder);
+      color: var(--color-ink-meta);
       text-overflow: ellipsis;
       white-space: nowrap;
     }
@@ -3390,20 +3453,32 @@
     display: flex;
     flex: 1 1 0;
     align-items: center;
+    gap: 6px;
     min-width: 4.5rem;
     min-height: 28px;
     max-width: max-content;
     margin-right: auto;
+    &:has(.note-ask-scope-chip) {
+      flex-basis: auto;
+    }
+    &:has(+ .note-ask-agent) {
+      margin-right: 0;
+    }
   }
   /*
    * Where a request runs in another Note, its chip says where and opens that Note, and the model
-   * can't be changed until it ends: the chip takes its whole width first and the model's name gives
-   * way before it, down to the chevron alone (#3900).
+   * can't be changed until it ends: the chip takes its whole width first, and the program's name
+   * then the model's name give way before it (#3900, #4442).
    */
   .note-ask-input-about--working {
     flex: 0 1 auto;
     min-width: 5rem;
-    & ~ .note-ask-model:not([data-mode]) {
+    & ~ .note-ask-agent {
+      flex: 1 100 42px;
+      min-width: 42px;
+      max-width: max-content;
+    }
+    & ~ .note-ask-model:not([data-mode]):not(.note-ask-agent) {
       flex: 1 0 34px;
       max-width: max-content;
     }
@@ -3425,6 +3500,71 @@
     font-size: var(--text-ui);
     line-height: 18px;
     color: var(--color-ink-secondary);
+  }
+  .ask-scope-chip {
+    flex: 0 1 auto;
+    max-width: min(200px, 100%);
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled],
+    &[data-scope-kind="all"] {
+      padding-right: 10px;
+    }
+  }
+  /* With 3 chips (+ optional count), let each chip share one line before wrapping at narrow widths. */
+  .ask-scope-chips[data-many] .ask-scope-chip {
+    max-width: min(176px, 100%);
+  }
+  .note-ask-scope-chip {
+    flex: 0 3 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    gap: 5px;
+    color: var(--color-ink);
+    &[data-walled],
+    &[data-scope-kind="all"] {
+      padding-right: 10px;
+    }
+  }
+  .note-ask-scope-text {
+    display: inline-flex;
+    flex: 0 1 auto;
+    align-items: baseline;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .note-ask-scope-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .note-ask-scope-suffix,
+  .note-ask-scope-noun,
+  .note-ask-scope-tail {
+    flex: none;
+    white-space: pre;
+  }
+  .ask-scope-chip--deleted {
+    color: var(--color-ink-meta);
+    text-decoration: line-through;
+  }
+  .ask-scope-more {
+    flex: none;
+    padding: 0 9px;
+    border: 0;
+    color: var(--color-ink-secondary);
+    cursor: pointer;
+    &:hover {
+      background: var(--color-hover);
+      color: var(--color-ink);
+    }
+    &:focus-visible {
+      outline: 2px solid var(--color-accent);
+      outline-offset: 1px;
+    }
   }
   .note-ask-input-chip {
     padding: 0 10px 0 9px;
@@ -3486,6 +3626,27 @@
     white-space: nowrap;
     color: var(--color-ink-meta);
   }
+  .note-ask-agent {
+    flex: 0 100 auto;
+    min-width: 42px;
+    max-width: 14em;
+    margin-right: auto;
+    padding: 0 6px;
+  }
+  .note-ask-agent-mark {
+    width: 14px;
+    height: 14px;
+    flex: none;
+  }
+  .note-ask-agent-chevron {
+    width: 12px;
+    height: 12px;
+    flex: none;
+    transform: rotate(90deg);
+  }
+  .note-ask-agent-chevron--hidden {
+    visibility: hidden;
+  }
   .note-ask-model[data-mode] {
     flex: none;
   }
@@ -3495,21 +3656,311 @@
     text-overflow: ellipsis;
   }
   .note-ask-model--button {
-    &:hover:not(:disabled),
+    &:hover:not(:disabled, [aria-disabled="true"]),
     &[aria-expanded="true"] {
       background: var(--color-hover);
       color: var(--color-ink);
     }
-    &:disabled {
+    &:disabled,
+    &[aria-disabled="true"] {
       color: var(--color-ink-placeholder);
       cursor: default;
+    }
+  }
+  /*
+   * Strict give-way order with readable character floors for `.note-ask-under` (#4392, #4442),
+   * driven by `useNoteAskUnderFit`:
+   * - One row while the five floors fit: 1) AI program to mark alone, 2) Note name to 8-letter
+   *   floor, 3) Folder/Document name in its middle to 6-letter+ending floor (<=12 letters and
+   *   fixed words stay whole), 4) model name to first-word/6-letter floor, 5) Note chip to icon.
+   * - No scope chip stays on one row (`model-arrow` only when 2 programs + longest mode overflow).
+   * - With a scope chip (or "Working in" when its minimum overflows), splits into two 28px rows
+   *   (`data-rows="2"`): Row 1 (Note/selection + scope, last step drops left-out noun), Row 2
+   *   (program + model + mode, last step collapses model button to its arrow alone).
+   */
+  .note-ask-under[data-fit] {
+    .note-ask-input-about {
+      min-width: 0;
+    }
+    .note-ask-agent {
+      flex: none;
+    }
+    .note-ask-scope-chip[data-scope-fixed] {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="full"],
+  .note-ask-under[data-fit="agent-mark"] {
+    .note-ask-input-about,
+    .note-ask-input-quote,
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="agent-mark"],
+  .note-ask-under[data-fit="cut-note"],
+  .note-ask-under[data-fit="cut-scope"],
+  .note-ask-under[data-fit="cut-model"],
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r2="agent-mark"],
+  .note-ask-under[data-rows="2"][data-fit-r2="cut-model"],
+  .note-ask-under[data-rows="2"][data-fit-r2="model-arrow"] {
+    .note-ask-agent {
+      gap: 0;
+      min-width: 0;
+      .note-ask-model-name {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .note-ask-agent-chevron--hidden {
+        display: none;
+      }
+      .note-ask-agent-chevron:not(.note-ask-agent-chevron--hidden) {
+        margin-left: 2px;
+      }
+    }
+  }
+  .note-ask-under[data-fit="cut-note"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-note-min, 0px);
+    }
+    .note-ask-scope-chip,
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="cut-scope"] {
+    .note-ask-input-about {
+      flex: 1 1 0;
+      min-width: 0;
+      max-width: max-content;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: none;
+      max-width: var(--note-ask-note-min, 100%);
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-scope-min, 0px);
+    }
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+    }
+  }
+  .note-ask-under[data-fit="cut-model"] {
+    .note-ask-input-about {
+      flex: none;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip) {
+      flex: none;
+      max-width: var(--note-ask-note-min, 100%);
+    }
+    .note-ask-scope-chip:not([data-scope-fixed]) {
+      flex: none;
+      max-width: var(--note-ask-scope-min, 100%);
+    }
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: 0 1 auto;
+      min-width: var(--note-ask-model-min, 34px);
+    }
+  }
+  .note-ask-under[data-fit="note-icon"],
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r1="note-icon"],
+  .note-ask-under[data-rows="2"][data-fit-r1="scope-short"] {
+    .note-ask-input-chip {
+      flex: none;
+      width: 24px;
+      padding: 0;
+      justify-content: center;
+      gap: 0;
+      .truncate {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+    }
+  }
+  .note-ask-under[data-fit="note-icon"] {
+    &:not([data-fit-trim]) {
+      .note-ask-input-about,
+      .note-ask-scope-chip,
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-trim="scope"] {
+      .note-ask-input-about {
+        flex: 1 1 0;
+        min-width: 0;
+        max-width: max-content;
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-trim="model"] {
+      .note-ask-input-about {
+        flex: none;
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: none;
+        max-width: var(--note-ask-scope-min, 100%);
+      }
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-model-min, 34px);
+      }
+    }
+  }
+  .note-ask-under[data-fit="model-arrow"],
+  .note-ask-under[data-rows="2"][data-fit-r2="model-arrow"] {
+    .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+      flex: none;
+      gap: 0;
+      min-width: 0;
+      .note-ask-model-name {
+        display: inline-block;
+        max-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+    }
+  }
+  .note-ask-under[data-fit="model-arrow"] {
+    .note-ask-input-about {
+      flex: none;
+    }
+    .note-ask-input-quote:not(.note-ask-scope-chip):not(.note-ask-input-chip) {
+      flex: 0 1 auto;
+      min-width: 0;
+    }
+  }
+  .note-ask-under[data-rows="2"] {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    .note-ask-input-about {
+      flex: 0 0 100%;
+      min-width: 0;
+      max-width: 100%;
+      height: 28px;
+      margin-right: 0;
+    }
+    .note-ask-input-about + .note-ask-model:not(.note-ask-agent) {
+      margin-left: auto;
+    }
+    .note-ask-agent {
+      flex: none;
+    }
+    .note-ask-scope-chip[data-scope-fixed] {
+      flex: none;
+    }
+    &[data-fit-r1="full"] {
+      .note-ask-input-quote:not(.note-ask-input-chip--working),
+      .note-ask-scope-chip {
+        flex: none;
+      }
+      .note-ask-input-chip--working {
+        flex: 0 1 auto;
+        min-width: 0;
+      }
+    }
+    &[data-fit-r1="cut-note"] {
+      .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-note-min, 0px);
+      }
+      .note-ask-scope-chip {
+        flex: none;
+      }
+    }
+    &[data-fit-r1="cut-scope"] {
+      .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: none;
+        max-width: var(--note-ask-note-min, 100%);
+      }
+      .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+    }
+    &[data-fit-r1="note-icon"],
+    &[data-fit-r1="scope-short"] {
+      &:not([data-fit-r1-trim]) .note-ask-scope-chip {
+        flex: none;
+      }
+      &[data-fit-r1-trim="scope"] .note-ask-scope-chip:not([data-scope-fixed]) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-scope-min, 0px);
+      }
+      &[data-fit-r1-trim="quote"] .note-ask-input-quote:not(.note-ask-scope-chip) {
+        flex: 0 1 auto;
+        min-width: 0;
+      }
+    }
+    &[data-fit-r1="scope-short"] .note-ask-scope-noun {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+      border: 0;
+    }
+    &[data-fit-r2="full"],
+    &[data-fit-r2="agent-mark"] {
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: none;
+      }
+    }
+    &[data-fit-r2="cut-model"] {
+      .note-ask-model:not([data-mode]):not(.note-ask-agent) {
+        flex: 0 1 auto;
+        min-width: var(--note-ask-model-min, 34px);
+      }
+    }
+  }
+  @container note-ask-input (width < 380px) {
+    .note-ask-under:not([data-fit]):not([data-rows])
+      .note-ask-input-about--working
+      ~ .note-ask-agent {
+      display: none;
     }
   }
   /* Where the model's name would leave the Note's chip no room, the chevron alone; its label names
      the model. The width is the box's, its rows' padding included. */
   @container note-ask-input (width < 300px) {
-    .note-ask-model-name {
-      display: none;
+    .note-ask-under:not([data-fit]):not([data-rows]) {
+      .note-ask-model-name {
+        display: none;
+      }
+      .note-ask-agent--plain {
+        min-width: 26px;
+        & .note-ask-model-name {
+          display: inline-block;
+          width: 0;
+          overflow: hidden;
+        }
+      }
+      .note-ask-agent-chevron--hidden {
+        display: none;
+      }
     }
   }
   .note-ask-round {
@@ -3524,7 +3975,6 @@
     border-radius: 14px;
     background: var(--color-ink);
     color: var(--color-on-primary);
-    transition: background-color 80ms ease-out;
     &::after {
       content: "";
       position: absolute;
@@ -3534,9 +3984,12 @@
     &:hover:not(:disabled) {
       background: var(--color-ink-strong);
     }
+    &:active:not(:disabled) {
+      transform: scale(0.98);
+    }
     &:disabled {
-      background: var(--color-frame);
-      color: var(--color-ink-placeholder);
+      background: var(--color-chip);
+      color: var(--color-ink-meta);
       cursor: default;
     }
   }
@@ -4058,6 +4511,13 @@
     white-space: pre;
     color: var(--color-ink-meta);
   }
+  .note-column-step-duration {
+    flex: none;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    color: var(--color-ink-meta);
+  }
   .note-column-step-toggle {
     width: fit-content;
     max-width: calc(100% + 6px);
@@ -4203,7 +4663,6 @@
     flex-direction: column;
     align-items: flex-start;
     gap: 4px;
-    margin-top: 4px;
     width: 100%;
   }
   .note-column-reading-toggle {
@@ -4581,9 +5040,13 @@
       var(--shadow-popover),
       0 -32px 16px var(--color-sheet);
   }
+  .note-ask[data-upward-open] > .note-ask-box:not(:has(.own-ask-card)) {
+    max-height: calc(100vh - 48px);
+  }
   .note-ask-panel {
     position: relative;
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
     min-height: 0;
     border-bottom: 1px solid var(--color-rule);
@@ -4735,17 +5198,18 @@
   .own-ask-card .approval-title {
     align-items: flex-start;
   }
+  .own-ask-card .approval-explanation {
+    margin-left: 0;
+  }
   /* Who asks, and for what, whole however narrow the card (#3942). */
   .own-ask-headline {
     flex: 1 1 auto;
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .own-ask-card .approval-dot {
-    margin-top: 7px;
-  }
   .own-ask-card .own-ask-details {
     gap: 8px;
+    padding-left: 16px;
     &:has(+ .own-ask-grants-box[data-open]) {
       padding-bottom: 8px;
     }
@@ -4957,12 +5421,18 @@
     align-items: stretch;
     gap: 8px;
     min-width: 0;
-    padding: 10px 16px 12px 32px;
+    padding: 10px 16px 12px 16px;
     /* Allow controls stay hidden and out of reach until what the card would do has been read
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .approval-button:not([data-testid="own-ask-deny"]) {
+      & .own-ask-option-warning,
+      &
+        .approval-button:not(
+          [data-testid="own-ask-deny"],
+          [data-option-kind="reject_once"],
+          [data-option-kind="reject_always"]
+        ) {
         visibility: hidden;
         pointer-events: none;
       }
@@ -5054,6 +5524,12 @@
         text-wrap: pretty;
       }
     }
+  }
+  .own-ask-option-warning {
+    margin: -2px 2px 2px;
+    font-size: var(--text-small);
+    line-height: 1.4;
+    color: var(--color-ink-secondary);
   }
   @media (max-height: 320px) {
     .note-ask-foot:has(.own-ask-card) {
@@ -5212,24 +5688,6 @@
   .own-ask-card :is(code, pre, .own-ask-value) {
     font-variant-ligatures: none;
   }
-  /* "Show conversation", at the Note's top right beside its menu. */
-  .note-conversation-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: var(--color-ink-secondary);
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
   .note-column-accept {
     display: flex;
     flex-wrap: wrap;
@@ -5268,243 +5726,6 @@
     width: 14px;
     padding-top: 2px;
     color: var(--color-ink);
-  }
-  /*
-   * Once the text runs past one line it takes the full width, and the controls
-   * wrap to a row of their own under it, at the right (Final-54). Nothing is
-   * reserved beside the text.
-   */
-  .composer-row[data-stacked] > .composer-input {
-    flex: 1 1 100%;
-  }
-  /* The Expand button (↗) sits at the top right, clear of the text. */
-  .composer-row:has(> .composer-expand) > .composer-input {
-    padding-right: 28px;
-  }
-  .composer-expand {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  /* Expanded: a tall editor over the lower 60% of the column; Esc returns. */
-  .composer--expanded .composer-row > .composer-input {
-    min-height: calc(60vh - 128px);
-    max-height: none;
-    overflow-y: auto;
-  }
-  /* Long pastes: chips above the text. */
-  .composer-pastes {
-    order: -2;
-    display: flex;
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    gap: 6px;
-    min-width: 0;
-    padding-right: 28px;
-  }
-  .paste-chip {
-    display: inline-flex;
-    align-items: center;
-    max-width: 100%;
-    height: 24px;
-    padding-right: 2px;
-    border-radius: 6px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-    user-select: none;
-  }
-  .paste-chip-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0 4px 0 8px;
-    border-radius: 6px 0 0 6px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      color: var(--color-ink);
-    }
-  }
-  .paste-chip-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .paste-menu {
-    position: fixed;
-    inset: auto;
-    width: 320px;
-    max-width: calc(100vw - 16px);
-    margin: 0;
-    padding: 4px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-    font-family: var(--font-sans);
-    color: var(--color-ink);
-  }
-  .paste-menu-item {
-    display: flex;
-    width: 100%;
-    padding: 6px 8px;
-    border-radius: 6px;
-    text-align: left;
-    outline: none;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--color-hover);
-    }
-  }
-  .paste-menu-name {
-    display: flex;
-    flex-direction: column;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  .paste-menu-hint {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .paste-menu-rule {
-    margin: 4px 8px;
-    border-top: 1px solid var(--color-rule);
-  }
-  /* View: the whole paste, read-only, above the composer. */
-  .composer-view {
-    position: absolute;
-    z-index: 20;
-    bottom: calc(100% + 8px);
-    left: 0;
-    width: 100%;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-  }
-  .composer-view-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 8px 0 16px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .composer-view-close {
-    flex-shrink: 0;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .composer-view-text {
-    max-height: 40vh;
-    margin: 0;
-    padding: 8px 16px 12px;
-    overflow: auto;
-    font: inherit;
-    white-space: pre-wrap;
-    color: var(--color-ink);
-  }
-  .composer-controls {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    height: 28px;
-    margin-left: auto;
-  }
-  /*
-   * The + (#2924) is the row's first item, level with Ask; once the text takes the full width it
-   * goes to the row under it, at the left, with the controls at the right.
-   */
-  .composer-plus {
-    order: -1;
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-end;
-    width: 24px;
-    height: 24px;
-    margin-bottom: 2px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .composer-row[data-stacked] > .composer-plus {
-    order: 1;
-  }
-  .composer-row[data-stacked] > .composer-controls {
-    order: 2;
-    max-width: calc(100% - 32px);
-  }
-  .composer-row:has(.composer-controls [data-stand-in]) > .composer-plus {
-    align-self: center;
-  }
-  /*
-   * When the controls don't fit they give way in this order (`useRowGivesWay`): the "· empty" on a
-   * Folder's chip goes whole, never cut to a letter; a chip's name shortens to about six characters
-   * (its tooltip has the name whole), which `useChipFloors` holds each chip and the list to; chips
-   * that can't keep that fold into the count; only then the model's name is cut, which tells the
-   * User nothing once it is short. + and Ask never change, and "All Documents" is never cut.
-   */
-  .composer-controls > .composer-scope {
-    flex-shrink: 100;
-    min-width: 0;
-  }
-  .composer-scope > li {
-    min-width: 0;
-  }
-  .composer-scope .scope-chip {
-    overflow: hidden;
-  }
-  .composer-scope > .scope-chips-back {
-    min-width: 3.25rem;
-  }
-  .composer-scope > .scope-chips-back > .scope-chip {
-    max-width: 100%;
-  }
-  .composer-scope .scope-chip-empty {
-    flex-shrink: 0;
-  }
-  .composer-scope > .scope-chips-more {
-    flex: none;
-  }
-  .composer-controls[data-model-shrinks] > .composer-model-anchor,
-  .composer-controls:has([data-stand-in]) > .composer-model-anchor {
-    flex-shrink: 1;
   }
   /*
    * Starting a meeting, inline in its Mind under the title (the canvas board
@@ -5761,145 +5982,30 @@
     width: 28px;
     height: 28px;
   }
-  /* Notes | Transcript, at the bar's far end; the Transcript carries the level bars (#138). */
-  .meeting-views {
-    margin-left: auto;
-  }
-  .meeting-view {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .meeting-button-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /*
-   * The meeting's Transcript in its Note's page, while it records: the bar stands where it stands
-   * over the notes, so switching moves nothing but the page under it.
-   */
-  .meeting-note-transcript-top {
-    flex-shrink: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-  }
-  @media (max-height: 640px) {
-    .workbench[data-dock="bottom"] .meeting-note-transcript-top {
-      padding-top: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript-top
-      .meeting-bar:not(:has(.meeting-line-over)) {
-      margin-bottom: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript:has(.meeting-note-transcript-top)
-      :is(.viewer-text-backdrop, .transcript-page) {
-      padding-block: 4px;
-    }
-  }
-  .meeting-beside {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    margin-left: auto;
-    padding: 0 6px;
-    border-radius: 6px;
-    white-space: nowrap;
-    color: var(--color-ink-secondary);
-
-    &:hover:not(:disabled) {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:disabled {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .meeting-more {
-    display: none;
-  }
   /*
    * As the bar narrows its buttons give up their words and keep their icons (their names and
-   * keys are in their tooltips), then Mark and Call help, then the details button fold into the
-   * ⋯; then "Recording" leaves the dot and the timer, and the Transcript its level bars. The
-   * state and timer, Pause my mic, Pause, Stop and Notes | Transcript stay. By the bar's own
-   * width, so nothing is measured and nothing moves while the window is dragged. A row needs, in
-   * English: 585px with words, 439px with icons, 413px without Mark and Call help (the ⋯ takes
-   * Mark's place), 387px without details, 317px without "Recording" and 291px without the level
-   * bars; in Chinese, whose words are shorter, 395px, 369px, 343px, 287px and 261px. Each query
-   * is the width that still fits.
+   * keys are in their tooltips), then Call help and the details button hide, then "Recording"
+   * leaves the dot and the timer. By the bar's own width, so nothing is measured and nothing
+   * moves while the window is dragged.
    */
-  @container meeting-bar (586px <= width < 746px) {
-    .meeting-controls:has([data-fold="template"])
-      .meeting-button--words:not([data-fold="template"]) {
-      justify-content: center;
-      width: 24px;
-      padding: 0;
-    }
-    .meeting-controls:has([data-fold="template"])
-      .meeting-button--words:not([data-fold="template"])
-      .meeting-button-word {
-      display: none;
-    }
-  }
-  @container meeting-bar (586px <= width < 610px) {
-    [data-fold="template"] {
-      max-width: 128px;
-    }
-  }
-  /* A folded template adds the 24px More button and its 2px gap before any command folds. */
-  @container meeting-bar (width < 466px) {
-    [data-fold="template"] {
-      display: none;
-    }
-    .meeting-controls:has([data-fold="template"]) .meeting-more {
-      display: inline-flex;
-    }
-    :root:not(:lang(zh)) .meeting-controls:has([data-fold="template"]) [data-fold="mark"] {
-      display: none;
-    }
-  }
-  @container meeting-bar (width < 422px) {
-    :root:lang(zh) .meeting-controls:has([data-fold="template"]) [data-fold="mark"] {
-      display: none;
-    }
-  }
   @container meeting-bar (width < 586px) {
     .meeting-button--words {
       justify-content: center;
       width: 24px;
       padding: 0;
     }
-    .meeting-button-word,
-    .meeting-button-label {
+    .meeting-button-word {
       display: none;
     }
   }
   @container meeting-bar (width < 440px) {
-    :root:not(:lang(zh)) {
-      & .meeting-more {
-        display: inline-flex;
-      }
-      & [data-fold="mark"],
-      & [data-fold="help"] {
-        display: none;
-      }
+    :root:not(:lang(zh)) [data-fold="help"] {
+      display: none;
     }
   }
   @container meeting-bar (width < 396px) {
-    :root:lang(zh) {
-      & .meeting-more {
-        display: inline-flex;
-      }
-      & [data-fold="mark"],
-      & [data-fold="help"] {
-        display: none;
-      }
+    :root:lang(zh) [data-fold="help"] {
+      display: none;
     }
   }
   @container meeting-bar (width < 414px) {
@@ -5931,90 +6037,6 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
-  }
-  @container meeting-bar (width < 318px) {
-    :root:not(:lang(zh)) .meeting-views .level-meter {
-      display: none;
-    }
-  }
-  @container meeting-bar (width < 288px) {
-    :root:lang(zh) .meeting-views .level-meter {
-      display: none;
-    }
-  }
-  /* A quiet 22px chip: no fill until pointed at (the model, "All Documents"). */
-  .composer-chip {
-    display: inline-flex;
-    flex-shrink: 1;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    max-width: 14rem;
-    height: 22px;
-    padding: 0 4px 0 6px;
-    border-radius: 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    transition:
-      background-color 80ms ease-out,
-      color 80ms ease-out;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .composer-scope-waiting {
-    visibility: hidden;
-  }
-  /* The Search scope is never cut short beside the model: the model's name gives way first. */
-  .composer-scope-all,
-  .composer-scope-waiting {
-    flex-shrink: 0;
-  }
-  .composer-chip-icon {
-    flex-shrink: 0;
-  }
-  /*
-   * Another model answers while the chosen one's plan limit is used up: filled, so it reads as a
-   * state. "All Documents" beside it gives up its room first, down to its icon, so the time shows:
-   * with no flex basis it only takes the room left, and the model chip shrinks only after it.
-   */
-  .composer-model[data-stand-in]:not(:hover, [aria-expanded="true"]) {
-    background: var(--color-hover);
-    color: var(--color-ink-secondary);
-  }
-  .composer-controls:has([data-stand-in]) > :is(.composer-scope-all, .composer-scope-waiting) {
-    flex: 1 1 0;
-    min-width: 22px;
-    max-width: max-content;
-  }
-  /* The stand-in's words carry the reset time, longer than a model's name: the chip takes the room
-     the scope gave up and wraps to a second line rather than the cap cutting the time off, so the
-     row grows as it needs; the chip still shrinks last (#400). */
-  .composer-controls:has([data-stand-in]) {
-    height: auto;
-    min-height: 28px;
-  }
-  .composer-controls:has([data-stand-in]) .composer-model {
-    max-width: none;
-    height: auto;
-    min-height: 22px;
-    padding-block: 3px;
-    white-space: normal;
-  }
-  .composer-model-anchor {
-    display: flex;
-    flex-shrink: 0;
-    min-width: 2rem;
-  }
-  .composer-model-chevron {
-    width: 10px;
-    height: 10px;
-    flex-shrink: 0;
   }
   /* Quiet while empty, the primary ink with a white arrow once there is text. */
   .composer-ask {
@@ -6055,13 +6077,6 @@
       100% 10px no-repeat scroll,
       var(--color-sheet);
   }
-  /* The "@" and "/" pickers: above the composer, at its left edge. */
-  .composer-picker {
-    position: absolute;
-    z-index: 20;
-    bottom: calc(100% + 8px);
-    left: 0;
-  }
 
   /* The model menu: over the composer, 336px, grouped by where models run. */
   .model-menu {
@@ -6084,96 +6099,11 @@
     flex-direction: column;
     padding: 4px;
   }
-  /* The chip's menu: what it chooses for and what new notes use stay while the models scroll. */
-  .composer-model-menu:popover-open {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-
-    .model-menu-list {
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-    }
-  }
-  /* What the menu chooses for: "This note uses". */
-  .model-menu-title {
-    flex: none;
-    padding: 10px 12px 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  /* "Use this for new notes too", then what new Notes start on. */
-  .model-menu-end {
-    flex: none;
-    padding: 4px;
-    border-top: 1px solid var(--color-rule);
-  }
-  .model-menu-default {
-    padding: 2px 8px 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   .model-menu-intro {
     padding: 6px 8px 2px;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
-  }
-  .model-menu-search {
-    width: calc(100% - 8px);
-    margin: 4px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: var(--color-hover);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-
-    &::placeholder {
-      color: var(--color-ink-meta);
-    }
-  }
-  .model-menu-heading {
-    padding: 8px 8px 2px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .model-menu-group-hint {
-    padding: 0 8px 2px;
-  }
-  .choice-option {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    padding: 6px 8px;
-    border-radius: 6px;
-    text-align: left;
-    color: var(--color-ink);
-
-    &:hover,
-    &:focus-visible,
-    &:focus-within {
-      background: var(--color-hover);
-    }
-    &[aria-checked="true"] {
-      background: var(--color-chip);
-    }
-  }
-  .choice-other input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    outline: none;
   }
   .model-menu-item {
     display: grid;
@@ -6215,16 +6145,6 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink);
-  }
-  .model-menu-hint {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .model-menu-provider {
-    font-size: var(--text-small);
-    line-height: 20px;
-    color: var(--color-ink-meta);
   }
   .model-menu-foot {
     padding: 8px 12px;
@@ -6658,9 +6578,24 @@
       border: 1px solid var(--color-rule);
       border-radius: 8px;
     }
+    .mind-editor-frame--word & {
+      --table-px: calc(var(--word-pt) * 0.75);
+    }
+    table[data-col-widths="true"] {
+      max-width: none;
+      table-layout: fixed;
+    }
+    table[data-table-align="center"] {
+      margin-left: auto;
+      margin-right: auto;
+    }
+    table[data-table-align="right"] {
+      margin-left: auto;
+    }
     :where(th, td) {
       position: relative;
       min-width: 6rem;
+      overflow-wrap: break-word;
       padding: 6px 12px;
       border-right: 1px solid var(--color-rule);
       border-bottom: 1px solid var(--color-rule);
@@ -6802,9 +6737,7 @@
   /*
    * A Question (DESIGN.md, Question): one quiet line in the system's font 14/20,
    * ink-meta, at the Mind's text edge. No band and no box: its spark and fold
-   * chevron sit in the left margin, and its meta (model, Search scope, a
-   * Skill) fills the rest of the line, shown on hover or focus. The meta never
-   * makes the line taller: it is cut where the line ends.
+   * chevron sit in the left margin.
    */
   .question-block {
     position: relative;
@@ -6878,157 +6811,7 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
   }
-  .question-placeholder {
-    position: absolute;
-    top: 0;
-    left: 0;
-    color: var(--color-ink-placeholder);
-    pointer-events: none;
-    user-select: none;
-  }
-  .question-meta {
-    display: flex;
-    flex: 1 1 0;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    height: 20px;
-    overflow: hidden;
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    user-select: none;
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .question-block:hover .question-meta,
-  .question-block:focus-within .question-meta,
-  .has-focus > .question-block .question-meta {
-    opacity: 1;
-  }
-  .question-meta-model {
-    flex-shrink: 0;
-    max-width: 14rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .question-problem {
-    user-select: none;
-  }
-  /* The Skill forced on a Question: a chip like the Search scope's, that takes it off again. */
-  .question-skill {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    max-width: 180px;
-    height: 20px;
-    padding: 0 4px 0 6px;
-    border-radius: 4px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-    user-select: none;
-  }
-  .question-skill-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .question-skill--unavailable {
-    color: var(--color-ink-placeholder);
-    text-decoration: line-through;
-  }
-  /* In the composer, level with the middle of its text's first line. */
-  .composer-row > .question-skill {
-    align-self: flex-start;
-    margin-top: 4px;
-  }
-  /*
-   * A Search scope as chips, 12/16 in ink-secondary, a 1px rule inside: on a
-   * Question's line (20px, in its meta) and in the composer (22px, each with
-   * its kind's icon and a name that opens the "@" picker).
-   */
-  .question-scope,
-  .composer-scope {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: var(--text-small);
-    line-height: 16px;
-    user-select: none;
-  }
-  .scope-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 14rem;
-    height: 20px;
-    padding: 0 2px 0 6px;
-    border-radius: 4px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    white-space: nowrap;
-    color: var(--color-ink-secondary);
-  }
-  .composer-scope .scope-chip {
-    height: 22px;
-    max-width: 12rem;
-    padding-left: 0;
-  }
-  /* A Folder that keeps its Question inside it has neither the name button nor the ×, which give a chip its side room. */
-  .scope-chip[data-walled] {
-    padding-inline: 6px;
-  }
-  /* A composer chip's name: its icon and words, a button that opens the "@" picker. */
-  .scope-chip-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0 2px 0 6px;
-    border-radius: 4px 0 0 4px;
-    color: inherit;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .scope-chip-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  /* "+N more" after the first chips of a long Search scope, and "Show fewer". */
-  .scope-chip-more {
-    padding: 0 8px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-    }
-  }
-  .composer-scope .scope-chip-more {
-    padding: 0 6px;
-  }
-  /* Deleted since: struck through, and ignored by the search. */
-  .scope-chip--deleted {
-    background: transparent;
-    box-shadow: none;
-    outline: 1px dashed var(--color-rule-strong);
-    outline-offset: -1px;
-    color: var(--color-ink-placeholder);
-  }
+  /* The × that takes a chip off a Search scope. */
   .scope-chip-remove {
     display: flex;
     flex-shrink: 0;
@@ -7044,10 +6827,10 @@
 
   /*
    * An Answer: no box, no label. Its text keeps the Mind's edge in ink-answer,
-   * one step softer than your writing. Its meta line (model, searches,
-   * Regenerate) in 12/20 ink-meta sits just under its last line, in the room
-   * before the next Block, so showing it moves nothing: on hover or focus,
-   * and always while it is being written (with Stop) or once stopped.
+   * one step softer than your writing. Its meta line (model, searches) in
+   * 12/20 ink-meta sits just under its last line, in the room before the
+   * next Block, so showing it moves nothing: on hover or focus, and always
+   * while it is being written or once stopped.
    */
   .answer-block {
     position: relative;
@@ -7153,8 +6936,8 @@
     + * {
     margin-top: 0;
   }
-  /* One line at a time in the band; the applied line comes back once the writing is over. */
-  .mind-editor:has(.mind-writing) .applied-line--band {
+  /* One line at a time in the band; driven by data-writing rather than :has() on .mind-editor (#1741). */
+  .mind-editor[data-writing="true"] .applied-line--band {
     visibility: hidden;
   }
   /* The paragraph the assistant is writing anew, until its change is in (#202). */
@@ -7214,8 +6997,10 @@
   .mind-editor > .mind-streamed-draft.proposal-node--insert.mind-streamed-draft--waiting {
     color: var(--color-ink-meta);
   }
-  .mind-editor-frame:has(.mind-streamed-draft) .end-hint,
-  .mind-editor:has(> .mind-streamed-draft) > :is(p, h1).is-empty::before {
+  /* Driven by data-streamed-draft rather than :has() on .mind-editor-frame / .mind-editor,
+   * which would force full-subtree style invalidation whenever an overlay mounts (#1741, #4240). */
+  .mind-editor-frame[data-streamed-draft="true"] .end-hint,
+  .mind-editor[data-streamed-draft="true"] > :is(p, h1).is-empty::before {
     display: none;
   }
   /* Being written: a pulsing accent dot. Waiting for approval: an attention dot. */
@@ -7424,14 +7209,8 @@
   /*
    * A Tool or Skill script waiting for the User: a ruled block in three
    * sections (what wants to run, what it would send, the choices), whose text
-   * all starts 32px in, after the attention dot.
+   * all starts 32px in.
    */
-  .answer-approvals {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    margin-top: 4px;
-  }
   .approval-card {
     border: 1px solid var(--color-rule);
     border-radius: 8px;
@@ -7464,25 +7243,11 @@
   .approval-title-text {
     min-width: 0;
   }
-  .approval-dot {
-    width: 8px;
-    height: 8px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-attention);
-  }
   .approval-explanation {
     margin-left: 16px;
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);
-  }
-  .approval-read-text {
-    margin-left: 16px;
-    overflow-wrap: anywhere;
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-details {
     display: flex;
@@ -7490,11 +7255,6 @@
     gap: 6px;
     padding: 10px 16px 12px 32px;
     border-top: 1px solid var(--color-rule);
-  }
-  .approval-label {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-args {
     display: grid;
@@ -7521,11 +7281,6 @@
       font-family: var(--font-mono);
       font-size: var(--text-small);
     }
-  }
-  .approval-empty {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
   }
   .approval-actions {
     display: flex;
@@ -7571,197 +7326,6 @@
       background: var(--color-chip);
       color: var(--color-ink);
     }
-  }
-  /* An approval's choices in one row at the card's right: Deny, then the wider consent, then the one to do. */
-  .approval-actions--row {
-    justify-content: flex-end;
-    padding-left: 16px;
-
-    & .approval-button--ghost {
-      margin-left: 0;
-    }
-  }
-  /* In the assistant's narrower column the choices take less room; when they don't fit in a row, a narrow tray or a wide system font wraps them (#400). */
-  .assistant-answer .approval-actions {
-    gap: 4px;
-    padding-right: 8px;
-  }
-  .assistant-answer .approval-button {
-    padding: 0 10px;
-  }
-  /* Deny has no frame: its padding is only its hit area, and the others need the room. */
-  .assistant-answer .approval-button--ghost {
-    padding-inline: 8px;
-  }
-  .assistant-answer .approval-button--primary {
-    padding: 0 12px;
-  }
-  /* "Always run": the risk, in the choices' section, before it can be confirmed. */
-  .approval-warning {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-  }
-  .approval-warning-title {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .approval-warning-body {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-  }
-  .choice-options {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px 6px 8px;
-    border-top: 1px solid var(--color-rule);
-  }
-  .choice-key {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin-top: 2px;
-    border-radius: 4px;
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    text-align: center;
-    color: var(--color-ink-meta);
-  }
-  .choice-box,
-  .choice-radio {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-top: 3px;
-    box-shadow: inset 0 0 0 1.5px var(--color-ink-meta);
-  }
-  .choice-box {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 3px;
-    color: var(--color-on-primary);
-
-    &[data-on] {
-      background: var(--color-accent);
-      box-shadow: none;
-    }
-  }
-  .choice-radio {
-    border-radius: 9999px;
-
-    &[data-on] {
-      box-shadow: inset 0 0 0 4px var(--color-accent);
-    }
-  }
-  .choice-label {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .choice-label-line {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .choice-label-text {
-    min-width: 0;
-    overflow: hidden;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .choice-recommended {
-    flex: none;
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--color-chip);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  .choice-description {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
-  }
-  .choice-hint {
-    margin-left: auto;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  /* A long question is cut short so its rows and buttons stay in reach (#1374); More reads it whole. */
-  .choice-card .approval-title {
-    align-items: flex-start;
-
-    .approval-dot {
-      margin-top: 7px;
-    }
-  }
-  .choice-card:not([data-open]) .choice-question {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-  .choice-card .choice-more {
-    flex: none;
-    margin-left: auto;
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .task-ask .choice-card {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .task-ask .choice-options {
-    flex: 1 1 auto;
-    min-height: 72px;
-    max-height: 40vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .answer-asked {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  /* The question the assistant asked, folded to its words in the Answer's ink (#2530); its options are gone. */
-  .answer-asked-question {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: 22px;
-    color: var(--color-ink-answer);
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-  }
-  .answer-asked-turn .assistant-question {
-    margin-top: 0;
-  }
-  .answer-asked-line {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .approval-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin-top: 8px;
   }
 
   /*
@@ -7967,9 +7531,34 @@
     opacity: 0;
     outline: none;
   }
-  /* The space an outside agent writes before a marker would stand alone before the full stop. */
-  .citation-lead-space:has(+ .node-citation .citation-marker--hidden) {
+  /*
+   * The space an outside agent writes before a marker would stand alone before punctuation once
+   * the marker hides (#4155, #4295), and with the editor's fixed line height a zero-size inline
+   * box still sits on the baseline and pushes the next line down (#4298). Marks on the preceding
+   * words (AI text, bold, checks) wrap `.citation-lead-space` inside their spans while
+   * `.node-citation` sits outside, so match both a direct sibling and a lead space at the trailing
+   * edge of nested mark wrappers.
+   */
+  .citation-lead-space:has(+ .node-citation .citation-marker--hidden),
+  :has(+ .node-citation .citation-marker--hidden) > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden) > :last-child > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child,
+  :has(+ .node-citation .citation-marker--hidden)
+    > :last-child
+    > :last-child
+    > :last-child
+    > :last-child
+    > .citation-lead-space:last-child {
     font-size: 0;
+    line-height: 0;
   }
   /* The words a press opens a card for, under the pointer; a hidden Citation's, with its focus. */
   ::highlight(cited-words) {
@@ -8021,6 +7610,19 @@
   .mind-editor .citation-marker.proposal-node--delete {
     opacity: 0.6;
     text-decoration: line-through 1px var(--color-ink-meta);
+  }
+  /*
+   * A new Block the User typed in, whose Reject keeps their words (#4392): only the AI's words are
+   * the change's, so only they carry its ink and underline.
+   */
+  .mind-editor .proposal-node--insert.proposal-typed:not(.citation-marker) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .mind-editor .proposal-typed .generated-text {
+    text-decoration: underline 1px var(--color-accent);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 5px;
   }
   /*
    * A picture or chart a change adds or takes out whole (#3429), marked as its words would be: one
@@ -8301,20 +7903,6 @@
     color: var(--color-ink-meta);
     white-space: nowrap;
   }
-  .change-bar-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .change-bar-notes {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding-inline-start: 6px;
-  }
   .change-bar-note {
     min-width: 0;
     overflow: hidden;
@@ -8352,13 +7940,29 @@
     color: var(--color-ink-secondary);
     background: transparent;
 
-    &:hover {
+    &:hover,
+    &:focus-visible {
       background: var(--color-tab-hover);
       color: var(--color-ink);
     }
     &:active {
       background: var(--color-tab-press);
       color: var(--color-ink);
+    }
+  }
+  .change-bar-btn--quiet-primary {
+    color: var(--color-ink);
+    background: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background: var(--color-ink);
+      color: var(--color-on-primary);
+    }
+    &:active {
+      background: var(--color-ink-strong);
+      color: var(--color-on-primary);
+      transform: scale(0.98);
     }
   }
   .change-bar-btn--primary {
@@ -8422,6 +8026,45 @@
     line-height: var(--text-small--line-height);
     color: var(--color-ink-secondary);
     white-space: nowrap;
+
+    &[data-narrow] {
+      gap: 6px;
+      padding-inline: 5px;
+    }
+  }
+  .changes-foot-sep {
+    width: 1px;
+    height: 14px;
+    flex-shrink: 0;
+    background: var(--color-rule);
+  }
+  .conversation-live-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    background: var(--color-accent);
+    animation: mind-pulse 1.6s ease-in-out infinite;
+
+    &[data-state="waiting"] {
+      background: var(--color-attention);
+      animation: none;
+    }
+  }
+  .conversation-ended-dot {
+    display: inline-block;
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: 6px;
+    border-radius: 9999px;
+    box-shadow: inset 0 0 0 1.5px var(--color-ink-meta);
+  }
+  :root:not([data-motion="on"]) .conversation-live-dot,
+  .sidebar-panel[data-hidden]:not([data-open]) .conversation-live-dot {
+    animation: none;
   }
   .changes-foot-nav {
     display: inline-flex;
@@ -8440,15 +8083,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--color-ink-meta);
-  }
-  .change-bar-why {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    padding: 2px 6px 4px;
-    color: var(--color-ink-meta);
-    white-space: normal;
   }
   .change-bar-drops {
     flex-shrink: 0;
@@ -8480,121 +8114,6 @@
     background: var(--color-accent);
     vertical-align: 1px;
     animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .composer-row > .composer-quote {
-    align-self: flex-start;
-    flex-shrink: 1;
-    max-width: 16rem;
-    margin-top: 4px;
-  }
-  /* A quote chip: “the words” · where they are from, a click shows the passage. */
-  .composer-quote--passage {
-    padding-left: 0;
-  }
-  .quote-chip-show {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 4px;
-    height: 100%;
-    padding: 0 0 0 6px;
-    border-radius: 4px 0 0 4px;
-    text-align: start;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .quote-chip-words {
-    flex: 0 1 auto;
-    color: var(--color-ink);
-  }
-  .quote-chip-from {
-    flex: 0 100 auto;
-    min-width: 0;
-    color: var(--color-ink-meta);
-  }
-  .quote-chip--where-first .quote-chip-words {
-    flex: 0 100 auto;
-    min-width: 4em;
-  }
-  .quote-chip--where-first .quote-chip-from {
-    flex: 0 1 auto;
-    min-width: 3em;
-  }
-  .quote-chip-where {
-    flex: 0 0 auto;
-    color: var(--color-ink-meta);
-  }
-  .composer-row > .quote-chip--where-first {
-    max-width: 100%;
-  }
-  /* A sheet range's chip: its preview, on hover, shows the cells with their header row (#118). */
-  .composer-quote--rows {
-    position: relative;
-    max-width: 100%;
-    padding-left: 4px;
-  }
-  .composer-table-preview {
-    display: none;
-    position: absolute;
-    bottom: calc(100% + 6px);
-    left: 0;
-    z-index: 30;
-    max-width: 340px;
-    max-height: 240px;
-    overflow: auto;
-    padding: 8px;
-    border-radius: 8px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-    color: var(--color-ink);
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-
-    table {
-      border-collapse: collapse;
-      font-size: var(--text-small);
-    }
-    th,
-    td {
-      padding: 2px 6px;
-      border-bottom: 1px solid var(--color-rule);
-      text-align: left;
-      white-space: nowrap;
-    }
-    th {
-      background: var(--color-frame);
-      font-weight: 500;
-    }
-  }
-  .composer-quote--rows:hover .composer-table-preview,
-  .composer-quote--rows:focus-within .composer-table-preview {
-    display: block;
-  }
-  .composer-table-preview-title {
-    display: block;
-    margin-bottom: 4px;
-    color: var(--color-ink-meta);
-    font-size: var(--text-small);
-  }
-  /* An area of a page: its thumbnail, then "Figure · p. 7" (#118). */
-  .composer-quote--area {
-    height: 26px;
-    max-width: 100%;
-    padding-left: 3px;
-  }
-  .composer-quote-thumb {
-    display: block;
-    width: 32px;
-    height: 20px;
-    flex-shrink: 0;
-    border-radius: 3px;
-    object-fit: cover;
-  }
-  .composer-quote-thumb--none {
-    background: var(--color-frame);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
   }
 
   /*
@@ -9382,10 +8901,9 @@
       animation: none;
     }
   }
-  /* An Answer just finished: its checks come in one after another, top to bottom. */
+  /* Arriving check marks fade in together with opacity only, no cascade (DESIGN.md, Motion). */
   .margin-check--reveal {
-    animation: margin-check-in 160ms ease-out backwards;
-    animation-delay: var(--reveal-delay, 0ms);
+    animation: margin-check-in 150ms ease-out backwards;
   }
   /* A mark whose whole sentence is selected is washed with it (see `.held-selection`). Driven by
      attributes on `.margin-checks` rather than `:has()` on `.mind-column`, which rescans the Note
@@ -9423,6 +8941,9 @@
     box-sizing: border-box;
     width: 360px;
     max-width: calc(100vw - 16px);
+    max-height: min(calc(100vh - 16px), var(--card-room, 100vh));
+    overflow-x: hidden;
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: var(--color-sheet);
@@ -9436,6 +8957,23 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+  }
+  .citation-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .citation-card-top > .citation-badge,
+  .citation-card-top > .citation-screen-where {
+    flex: 1;
+    min-width: 0;
+  }
+  .citation-run-pager {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
   }
   /* The card's ⋯: at its top right, after its actions in the reading order, so the first action keeps the focus. */
   .citation-card-menu {
@@ -9619,7 +9157,9 @@
     -webkit-box-decoration-break: clone;
   }
   /* A word read from a scan that may be misread (#397): a spellchecker's wavy line, in amber. */
+  /* Positioned, so its wavy line paints over the next line's wash in a quote that wraps. */
   .citation-card-unsure {
+    position: relative;
     text-decoration: underline wavy var(--color-attention);
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
@@ -9639,11 +9179,15 @@
     max-width: none;
     height: auto;
   }
+  /* The page picture is paper in both themes: its marks take the light colours, multiplied, so the
+     wash tints the paper and leaves the print it covers as it was scanned. */
   .citation-scan-marks {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    color-scheme: only light;
+    mix-blend-mode: multiply;
   }
   .citation-scan-quote {
     fill: var(--check-wash);
@@ -9793,6 +9337,9 @@
       ) {
       padding-left: 0;
     }
+    .citation-scan-picture {
+      margin-left: 0;
+    }
     .citation-card-head {
       gap: 8px;
     }
@@ -9913,22 +9460,6 @@
     line-height: 18px;
     color: var(--color-ink-meta);
   }
-  .claim-where-source {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    min-width: 0;
-    max-width: 100%;
-
-    /* The Citation's number right after the place, as the sentence shows it. */
-    .claim-card-cited {
-      display: inline-flex;
-      flex-shrink: 0;
-      width: auto;
-      margin: 0;
-      padding: 0;
-    }
-  }
   .claim-part-source {
     min-width: 0;
     color: var(--color-ink-meta);
@@ -9985,21 +9516,6 @@
   .claim-fold-what--before {
     font-weight: 400;
     color: var(--color-ink-meta);
-  }
-  .claim-sign {
-    margin-inline-start: auto;
-  }
-  .claim-sign-toggle {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-frame);
-    }
   }
   /* About this check, at the foot of the card's ⋯: where it looked, the model and the time. */
   .claim-about {
@@ -10412,6 +9928,14 @@
       margin-top: 4px;
     }
   }
+  .claim-group--replaced {
+    --check-ink: var(--color-ink-secondary);
+    --check-wash: var(--color-chip);
+
+    .claim-part-citation {
+      color: var(--color-ink-secondary);
+    }
+  }
   .claim-group-label,
   .claim-folded-group {
     display: inline-flex;
@@ -10713,7 +10237,7 @@
   .references-cite-as {
     box-sizing: border-box;
     width: min(440px, calc(100vw - 32px));
-    max-height: min(560px, calc(100vh - 32px));
+    max-height: min(560px, calc(100vh - 32px), var(--cite-as-room, 560px));
     overflow-y: auto;
     padding: 12px 16px;
     border-radius: 10px;
@@ -10794,9 +10318,25 @@
     border: 0;
     border-top: 1px solid var(--color-rule);
   }
+  .selection-types {
+    display: flex;
+    gap: 4px;
+    > button {
+      min-width: 0;
+      flex: 1;
+      gap: 4px;
+      &[aria-expanded="true"] {
+        background: var(--color-press);
+      }
+    }
+    > button + button {
+      flex: 0 0 auto;
+      width: auto;
+    }
+  }
   .selection-formats {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 2px;
     padding: 2px 4px;
   }
@@ -11419,45 +10959,19 @@
     font-size: var(--text-small);
     color: var(--color-ink-meta);
   }
-  /* The composer's "/" picker: each Skill's name over what it is for, the User's and the built-in ones apart. */
-  .skill-choices {
-    width: min(340px, calc(100vw - 32px));
-    max-height: min(340px, 40vh);
-    overflow-y: auto;
-  }
-  .skill-choice {
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: center;
-    gap: 0;
-    height: auto;
-    min-height: 44px;
-    padding-block: 4px;
-  }
-  .skill-choice-description {
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-  }
-  .skill-choice-manage {
-    margin-top: 4px;
-    border-top: 1px solid var(--color-rule);
-    border-radius: 0 0 6px 6px;
-    color: var(--color-ink-secondary);
-    &:hover {
-      background: var(--color-hover);
-    }
-  }
   .editor-menu-empty {
     padding: 4px 8px;
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
-  /* The "@" picker of a Question's Search scope: Folders, Tags and Documents, under labels. */
+  .suggestion-menu {
+    max-height: min(320px, var(--suggestion-room, 320px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  /* The "@" picker of Documents in a Note, under its label. */
   .scope-picker {
     width: 300px;
-    max-height: 320px;
-    overflow-y: auto;
   }
   .scope-picker-heading {
     padding: 8px 8px 4px;
@@ -11486,10 +11000,6 @@
   }
   /* An empty Folder or Tag stays pickable but reads as empty: its name greys, its hint says so. */
   .scope-picker-item--empty .truncate {
-    color: var(--color-ink-meta);
-  }
-  .scope-chip-empty {
-    flex-shrink: 0;
     color: var(--color-ink-meta);
   }
   .scope-picker-empty {
@@ -11624,7 +11134,12 @@
     .mind-measure {
       margin-left: max(
         var(--mind-left-min, 0px),
-        calc(40px + (100% - 760px) * 2 / 3 - var(--comment-shift, 0px))
+        calc(
+          40px +
+          (100% - 760px) *
+          2 / 3 -
+          max(var(--comment-shift, 0px), var(--change-card-shift, 0px))
+        )
       );
     }
     .margin-checks {
@@ -11660,325 +11175,11 @@
     }
   }
   @container mind (width < 240px) {
-    .mind-measure:has(.own-ask-card) {
+    .note-ask-foot > .mind-measure:has(.own-ask-card) {
       margin-inline: 8px;
       & .note-ask-panel-body {
         padding-inline: 4px;
       }
-    }
-  }
-
-  /*
-   * Moving it: a short accent bar on each edge it can dock to; the zone the
-   * pointer is near fills and names itself. They fade in, as the stand-in
-   * does, with reduced motion too (a fade isn't movement).
-   */
-  .assistant-snap-zone {
-    position: fixed;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 10px;
-    pointer-events: none;
-    animation: assistant-fade-in 120ms ease-out both;
-
-    &::after {
-      content: "";
-      position: absolute;
-      border-radius: 2px;
-      background: var(--color-accent);
-      opacity: var(--zone-bar, 0.55);
-      transition: opacity 120ms ease-out;
-    }
-    &[data-zone="right"]::after,
-    &[data-zone="left"]::after {
-      top: 50%;
-      width: 4px;
-      height: 96px;
-      margin-top: -48px;
-    }
-    &[data-zone="right"]::after {
-      right: 3px;
-    }
-    &[data-zone="left"]::after {
-      left: 3px;
-    }
-    &[data-zone="bottom"]::after {
-      bottom: 3px;
-      left: 50%;
-      width: 96px;
-      height: 4px;
-      margin-left: -48px;
-    }
-    > span {
-      position: relative;
-      padding: 4px 10px;
-      border-radius: 6px;
-      background: var(--color-sheet);
-      box-shadow: var(--shadow-popover);
-      color: var(--color-accent);
-      font-size: var(--text-small);
-      line-height: 16px;
-      white-space: nowrap;
-      opacity: 0;
-      transition: opacity 120ms ease-out;
-    }
-    &[data-active] {
-      --zone-bar: 0;
-      background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
-      box-shadow: inset 0 0 0 2px var(--color-accent);
-
-      > span {
-        opacity: 1;
-      }
-    }
-  }
-  .assistant-stand-in {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 60;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border-radius: 12px;
-    background: var(--color-sheet);
-    box-shadow:
-      0 0 0 2px var(--color-accent),
-      0 12px 32px var(--color-shadow);
-    opacity: 0.94;
-    pointer-events: none;
-    transition: opacity 80ms ease-out;
-    animation: assistant-fade-in 120ms ease-out both;
-
-    /* Over a zone it gives way, so the zone's name reads through it. */
-    &[data-over-zone] {
-      opacity: 0.4;
-    }
-  }
-  .assistant-stand-in-head {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--color-rule);
-    font-size: var(--text-ui);
-    color: var(--color-ink);
-    white-space: nowrap;
-  }
-  .assistant-stand-in-body {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--text-small);
-    color: var(--color-accent);
-  }
-  @keyframes assistant-fade-in {
-    from {
-      opacity: 0;
-    }
-  }
-
-  /*
-   * The assistant: a column on the sheet, radius 10 with a 1px rule edge, as
-   * the card is; floating, it has popover depth and radius 12. Its 36px header
-   * ends level with the card's tab strip, at y 44. Folded on a side, it is a
-   * 44px rail; at the bottom or floating, its header.
-   */
-  .assistant {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    /* Clip, not hidden: a picker wider than the composer mustn't scroll the panel sideways as it scrolls its choice into view. */
-    overflow: clip;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    container: assistant / inline-size;
-    -webkit-app-region: no-drag;
-    /* The side inset of everything in it: the header's contents, the thread and the composer's box (#612). */
-    --edge: 16px;
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 20;
-      border-radius: inherit;
-      box-shadow: inset 0 0 0 1px var(--color-rule);
-      pointer-events: none;
-    }
-  }
-  .assistant[data-dock="float"] {
-    position: fixed;
-    z-index: 28;
-    border-radius: 12px;
-    box-shadow: var(--shadow-popover);
-
-    &::after {
-      display: none;
-    }
-  }
-  .assistant-header {
-    /* Where its first button's box starts: its icon, 6px in, sits on the edge. */
-    --header-start: calc(var(--edge) - 6px);
-
-    position: relative;
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 2px;
-    height: 36px;
-    padding: 0 var(--header-start);
-    border-bottom: 1px solid var(--color-rule);
-    /* It looks movable: the move cursor, and a grip while pointed at. */
-    cursor: move;
-    user-select: none;
-    touch-action: none;
-  }
-  .assistant[data-folded] .assistant-header {
-    border-bottom: 0;
-  }
-  /* Its rule takes the band's last pixel; this one keeps the contents on the band's line, y 26 (#615). */
-  .assistant:not([data-folded]) .assistant-header {
-    padding-top: 1px;
-  }
-  /* In the margin left of the first button, so it takes no room from the edge. */
-  .assistant-grip {
-    position: absolute;
-    left: calc(var(--header-start) - 10px);
-    width: 10px;
-    height: 12px;
-    color: var(--color-ink-placeholder);
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .assistant-header:hover .assistant-grip {
-    opacity: 1;
-  }
-  .assistant-header > .assistant-title {
-    display: flex;
-    flex: 0 1 auto;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 28px;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: 20px;
-    color: var(--color-ink);
-    cursor: default;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .assistant .assistant-button {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-    cursor: default;
-
-    &:hover,
-    &[data-open] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .assistant-rail {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 0;
-    cursor: move;
-    user-select: none;
-    touch-action: none;
-  }
-  /* At the window's top-right corner, clear of Windows' buttons; at its top-left, of macOS's traffic lights. */
-  .assistant[data-dock="right"] .assistant-header {
-    padding-right: max(var(--header-start), calc(var(--window-buttons-right) - 8px));
-  }
-  :root[data-title-bar="overlay"] .assistant[data-dock="right"] .assistant-rail {
-    padding-top: 40px;
-  }
-  :root[data-title-bar="inset"]:not([data-full-screen]) .assistant[data-at-window-left] {
-    .assistant-header {
-      padding-left: max(var(--header-start), calc(var(--window-buttons-left) + 6px));
-    }
-    .assistant-rail {
-      padding-top: 40px;
-    }
-  }
-
-  .assistant-main {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-
-    &[hidden] {
-      display: none;
-    }
-  }
-  /* What the next Question reads and searches: one line, once, in an empty conversation (#391). */
-  .assistant-reads {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .assistant-reads-icon {
-    flex-shrink: 0;
-  }
-  .assistant-reads-text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  /*
-   * Its scrollbar is a fixed 8px that always has its room, so the 16px edge holds
-   * whatever the system's scrollbars are: the content ends where the composer's
-   * box does, and the scrollbar sits inside that edge (#612).
-   */
-  .assistant-thread {
-    --scrollbar: 8px;
-    --fade-bleed: 12px;
-
-    flex: 1 1 auto;
-    min-height: 0;
-    padding: 12px calc(var(--edge) - var(--scrollbar)) var(--fade-bleed) var(--edge);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-
-    &::-webkit-scrollbar {
-      width: var(--scrollbar);
-    }
-    &::-webkit-scrollbar-thumb {
-      border: 2px solid transparent;
-      border-radius: 4px;
-      background: var(--color-rule-strong) padding-box;
     }
   }
   /*
@@ -12006,85 +11207,6 @@
    */
   .scroll-fade {
     scroll-padding-bottom: 1.5lh;
-  }
-  .assistant-empty {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* Quick asks about the call, in a new conversation while its meeting records (#144). */
-  .assistant-starters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .assistant-starter {
-    padding: 3px 10px;
-    border: 1px solid var(--color-rule);
-    border-radius: 999px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-
-  /*
-   * Help during a call (the canvas boards Meet-Help-*): the buttons at the top of the assistant
-   * as a strip (the floating panel has its ask bar, meetingPanel.css); then a suggestion: one or
-   * two options, the recommended first and starred, each with what it leads to, read in a second
-   * or two.
-   */
-  .help-strip {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px var(--edge);
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .help-strip-label {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .help-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .help-buttons .help-button {
-    padding: 3px 10px;
-    border: 1px solid var(--color-rule);
-    border-radius: 999px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &[data-general="false"] {
-      border-color: var(--color-rule-strong);
-    }
-    &[aria-pressed="true"] {
-      border-color: var(--color-accent);
-      background: var(--color-accent-wash);
-      color: var(--color-accent);
-    }
-  }
-  .help-button-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .help-suggestion {
     display: flex;
@@ -12401,27 +11523,15 @@
   }
   .level-bar {
     width: 2px;
+    height: 12px;
     border-radius: 1px;
     background: currentColor;
+    transform-origin: center;
   }
   .level-warning {
     display: inline-flex;
     align-items: center;
     color: var(--color-warning);
-  }
-
-  /*
-   * The conversation (#201; DESIGN.md, Answer): Questions as
-   * bubbles at the right, Answers with no box, in one reading size (#391):
-   * 14px, Answers 14/22, the actions 13/18, Citation markers 10px; 8–12px
-   * between turns, so the note beside it stays the largest text on screen.
-   * Each Answer's checks sit in a margin at its right, as in a Mind.
-   */
-  /* Short, it starts at the top, so a Question holds its place while its Answer grows below it. */
-  .assistant-log {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
   }
   .assistant-question {
     display: flex;
@@ -12487,13 +11597,6 @@
   .assistant-question[data-pending] .assistant-question-bubble {
     color: var(--color-ink-secondary);
   }
-  .assistant-question-skill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-right: 6px;
-    color: var(--color-ink-secondary);
-  }
   .assistant-answer {
     --answer-line: 22px;
 
@@ -12505,8 +11608,7 @@
 
     .answer-info,
     [data-testid="answer-error"],
-    [role="alert"],
-    [role="status"]:not(.assistant-answer-added) {
+    [role="alert"] {
       font-size: var(--text-ui);
       line-height: var(--text-ui--line-height);
     }
@@ -12518,9 +11620,6 @@
   /* A folder just linked is washed the same way, where it now shows in the sidebar. */
   [data-just-linked] {
     animation: block-just-added 1600ms ease-in both;
-  }
-  .assistant-answer-first-line {
-    height: var(--answer-line);
   }
   .mind-editor.assistant-answer-text {
     --editor-gutter: 0px;
@@ -12753,285 +11852,6 @@
       display: block;
     }
   }
-  /*
-   * The card of the Minds an Answer changed or made (#202; the board
-   * Asst-Changes): a head on the frame, a ruled row for each Mind, then
-   * Accept all · Reject all.
-   */
-  .mind-changes {
-    margin: 8px 0 2px;
-    overflow: hidden;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 8px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    user-select: none;
-  }
-  .mind-changes-head,
-  .mind-changes-row {
-    display: flex;
-    align-items: center;
-    min-height: 34px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .mind-changes-head {
-    /* The icon stays beside the first line when the head wraps. */
-    align-items: flex-start;
-    gap: 6px;
-    padding: 7px 10px;
-    background: var(--color-frame);
-  }
-  .mind-changes-head:last-child {
-    border-bottom: 0;
-  }
-  .mind-changes-row {
-    gap: 8px;
-    padding: 4px 6px 4px 10px;
-  }
-  .mind-changes-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .mind-changes-head .mind-changes-icon {
-    margin-top: 3px;
-  }
-  .mind-changes-line {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-  }
-  /* The waiting row and the applied row in one cell: the head is as tall as the taller of the two,
-     and neither word change nor name can move what is under it. The one not shown is hidden from
-     sight and from the accessibility tree. */
-  .mind-changes-rows {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-  }
-  .mind-changes-rows > .mind-changes-line {
-    grid-area: 1 / 1;
-  }
-  .mind-changes-rows > .mind-changes-line[data-shown="false"] {
-    visibility: hidden;
-  }
-  .mind-changes-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .mind-changes-dot,
-  .mind-changes-count {
-    flex-shrink: 0;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-  }
-  .mind-changes-review {
-    flex-shrink: 0;
-    padding: 0 2px;
-    border-radius: 4px;
-    color: var(--color-accent);
-
-    &:hover {
-      color: var(--color-accent-strong);
-    }
-
-    /* Can't undo here, with its reason on hover. */
-    &[aria-disabled="true"] {
-      cursor: default;
-      color: var(--color-ink-meta);
-    }
-  }
-  .answer-coverage {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 22px;
-    color: var(--color-ink);
-  }
-  .mind-changes-no-mind {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin: 8px 0 2px;
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-  }
-  .mind-changes-foot {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px;
-  }
-  .mind-changes-action,
-  .mind-changes-accept {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .mind-changes-accept {
-    height: 26px;
-    padding: 0 10px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
-    color: var(--color-ink);
-
-    &:hover {
-      background: var(--color-frame);
-    }
-  }
-  /*
-   * Under an Answer: Copy · Add to note ▾; on hover or focus, and always on
-   * the newest, while it is written (empty then) and once it is added. Hidden
-   * ones keep their room and their place in the Tab order.
-   */
-  .assistant-answer-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 2px;
-    min-height: 24px;
-    margin-left: -6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    user-select: none;
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .assistant-answer:hover > .assistant-answer-actions,
-  .assistant-answer:focus-within > .assistant-answer-actions,
-  .assistant-answer[data-status="streaming"] > .assistant-answer-actions,
-  .assistant-answer:last-of-type > .assistant-answer-actions,
-  .assistant-answer-actions--added {
-    opacity: 1;
-  }
-  .assistant-answer .assistant-answer-action {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 5px;
-    height: 24px;
-    padding: 0 7px 0 6px;
-    border-radius: 6px;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .assistant-answer-add {
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-  .assistant-answer .assistant-answer-add-main {
-    padding-right: 4px;
-    border-radius: 6px 0 0 6px;
-  }
-  .assistant-answer .assistant-answer-add-more {
-    justify-content: center;
-    width: 20px;
-    padding: 0;
-    border-radius: 0 6px 6px 0;
-  }
-  .assistant-answer-add:hover > .assistant-answer-action {
-    background: var(--color-hover);
-  }
-  /* Named, Add to note comes first and its Mind's title gives way, cut with "…", before Copy does. */
-  .assistant-answer-actions[data-named] {
-    flex-wrap: nowrap;
-
-    & > .assistant-answer-add {
-      flex-shrink: 1;
-      min-width: 0;
-    }
-    & .assistant-answer-add-main {
-      flex-shrink: 1;
-      min-width: 0;
-    }
-  }
-  .assistant-answer-add-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* A narrow assistant keeps the words of Write as a note and the named Add to note: Copy drops its words and keeps its icon and name. */
-  @container assistant (max-width: 320px) {
-    .assistant-answer .assistant-answer-action--collapses {
-      justify-content: center;
-      width: 24px;
-      padding: 0;
-    }
-    .assistant-answer-action--collapses > .assistant-answer-action-label {
-      display: none;
-    }
-  }
-  .assistant-answer-actions > .assistant-answer-status {
-    padding: 0 6px;
-    color: var(--color-ink-meta);
-  }
-
-  /*
-   * A Task's progress in the thread (#657; DESIGN.md, Task progress in the
-   * thread): its head (dot, name, how far), a 3px bar, its latest steps with
-   * their marks, then quiet text actions.
-   */
-  .task-progress {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    margin: 4px 0 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .task-progress-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .task-progress-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .task-progress-meta {
-    flex-shrink: 0;
-    max-width: calc(100% - 6rem);
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    font-variant-numeric: tabular-nums;
-    color: var(--color-ink-meta);
-
-    .meta-part {
-      white-space: nowrap;
-    }
-  }
   .task-progress-bar {
     height: 3px;
     overflow: hidden;
@@ -13044,119 +11864,6 @@
       border-radius: 2px;
       background: var(--color-accent);
     }
-  }
-  .task-progress-more {
-    align-self: flex-start;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .task-progress-steps {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .task-progress-step {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    word-break: normal;
-  }
-  .task-progress-mark,
-  .task-progress-check {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 20px;
-  }
-  .task-progress-check {
-    height: 14px;
-    margin-top: 3px;
-    color: var(--color-success);
-  }
-  .task-progress-mark--failed {
-    font-size: var(--text-small);
-    color: var(--color-warning);
-  }
-  .task-progress-details {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .task-progress-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:empty {
-      display: none;
-    }
-  }
-  .task-progress-action {
-    border-radius: 4px;
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
-  }
-  .task-progress-action--strong {
-    color: var(--color-accent);
-
-    &:hover {
-      color: var(--color-accent-strong);
-    }
-  }
-  .task-progress-dot {
-    color: var(--color-ink-placeholder);
-  }
-  /* Done, what it made, before Review: "1 source saved · 2 changes proposed". */
-  .task-progress-summary {
-    color: var(--color-ink);
-  }
-  /* Stopped at a limit, the steps it has still to do (#130). */
-  .task-progress-remaining {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--color-ink-secondary);
-  }
-  .task-progress-remaining-label {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
-  }
-
-  /*
-   * An Answer's steps (#391; DESIGN.md, Answer › In the assistant): one
-   * 14/20 line, folded; the live step with its dot while it is written; and,
-   * unfolded, a timeline whose 16px icons a 1px rule joins. Folding and the
-   * chevron turning are instant.
-   */
-  .answer-steps {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
   }
   .answer-steps-line {
     display: inline-flex;
@@ -13174,366 +11881,16 @@
     color: var(--color-ink-meta);
     user-select: none;
   }
-  .assistant-answer .answer-steps-toggle:hover {
-    background: var(--color-hover);
-  }
-  .assistant-answer .answer-steps-toggle[aria-expanded="true"] {
-    color: var(--color-ink-secondary);
-  }
   .answer-steps-icon {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
-  }
-  /* A line that names the Mind: its words open and fold the steps, the name goes to the Mind. */
-  .assistant-answer .answer-steps-split {
-    gap: 0;
-
-    &:has(.answer-steps-part:hover) {
-      background: var(--color-hover);
-    }
-    &:has([aria-expanded="true"]) {
-      color: var(--color-ink-secondary);
-    }
-  }
-  .answer-steps-part {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    white-space: pre;
-  }
-  .answer-steps-part--end {
-    padding-left: 6px;
-  }
-  /* A Document named beside the Mind: a long name is cut, and the chevron stays. A count has no such class: it never shrinks, and the Mind's name gives way to it. */
-  .answer-steps-part--tail {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-  .answer-steps-tail {
-    min-width: 0;
-    overflow: hidden;
-    white-space: pre;
-    text-overflow: ellipsis;
-  }
-  /* The name gives way to the count, but never to nothing: “” says no Note was read (#3487). */
-  .answer-steps-mind {
-    min-width: 3ch;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .answer-steps-text {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  /* The live line with a summary: the step keeps its words, the summary gives way to the line's end. */
-  .answer-steps-label {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  .answer-steps-summary {
-    flex: 0 1 auto;
-  }
-  /* Seconds a step has taken, once it takes over two, before the chevron. */
-  .answer-steps-elapsed {
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-  }
-  /*
-   * The live line opens the steps from anywhere on it: the button covers the line. The line is the
-   * column's width and its chevron at the end, so the chevron stays where it is as the step's words
-   * change (a layout shift the feel check counts).
-   */
-  .answer-steps-live {
-    /* The wait takes the first form that fits (#2531): its own row when it cannot. */
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-    position: relative;
-    align-self: stretch;
-  }
-  .answer-steps-live-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-width: 0;
-  }
-  /* A wait on a second row sits under the step's words, in the smaller ink of a note. */
-  .answer-steps-live-row--second {
-    padding-left: 20px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-  }
-  .answer-steps-wait-measures {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .answer-steps-wait-measure {
-    position: absolute;
-    top: 0;
-    left: 0;
-    visibility: hidden;
-    white-space: nowrap;
-  }
-  .answer-steps-live-toggle {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    margin-left: auto;
-    border-radius: 6px;
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      border-radius: 6px;
-    }
-  }
-  /* The focus ring goes round the whole line, which the button covers. */
-  .answer-steps-live-toggle:focus-visible {
-    outline: none;
-  }
-  .answer-steps-live:has(.answer-steps-live-toggle:focus-visible) {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
-  }
-  .assistant-answer .answer-steps-live:has(.answer-steps-live-toggle:hover) {
-    background: var(--color-hover);
-  }
-  .assistant-answer .answer-steps-live:has([aria-expanded="true"]) {
-    color: var(--color-ink-secondary);
-  }
-  .answer-steps-chevron {
-    width: 12px;
-    height: 12px;
-    flex-shrink: 0;
-
-    [aria-expanded="true"] > & {
-      transform: rotate(90deg);
-    }
-  }
-  .answer-steps-dot {
-    width: 6px;
-    height: 6px;
-    margin: 0 4px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .answer-steps-dot--waiting {
-    background: var(--color-attention);
-    animation: none;
-  }
-  /*
-   * The wait that joins the live line after 15 seconds (#2530, #2531): never
-   * dropped; the form is measured so the step's own words stay whole.
-   */
-  .answer-steps-wait {
-    flex: none;
-    white-space: nowrap;
-  }
-  .answer-timeline {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: 100%;
-    margin: 6px 0 2px;
-    padding: 0;
-    list-style: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-  }
-  .answer-step {
-    position: relative;
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    column-gap: 10px;
-
-    /* The rule from this step's icon to the next one's. */
-    &:not(:last-child)::before {
-      content: "";
-      position: absolute;
-      top: 22px;
-      bottom: -10px;
-      left: 7.5px;
-      width: 1px;
-      background: var(--color-rule);
-    }
-  }
-  .answer-step-icon {
-    display: flex;
-    width: 16px;
-    height: 20px;
-    align-items: center;
-    color: var(--color-ink-meta);
-
-    > svg {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  .answer-step-body {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
-  }
-  .answer-step-title {
-    margin: 0;
-    overflow-wrap: break-word;
-  }
-  .answer-step-link {
-    text-align: left;
-    border-radius: 4px;
-  }
-  .assistant-answer .answer-step-link:hover {
-    color: var(--color-ink);
-    text-decoration: underline;
-    text-decoration-color: var(--color-rule-strong);
-    text-underline-offset: 3px;
-  }
-  .answer-step-detail {
-    margin: 0;
-    color: var(--color-ink-meta);
-  }
-  .answer-step-reasoning {
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-
-    &:not([data-whole]) {
-      display: -webkit-box;
-      overflow: hidden;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-    }
-  }
-  .answer-step-more {
-    margin-top: 4px;
-    border-radius: 4px;
-    color: var(--color-ink-secondary);
-    text-decoration: underline;
-    text-decoration-color: var(--color-rule-strong);
-    text-underline-offset: 3px;
-  }
-  .assistant-answer .answer-step-more:hover {
-    color: var(--color-ink);
-  }
-  .answer-step-queries {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .answer-step-sources {
-    width: 100%;
-    margin: 4px 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .answer-step-source {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    height: 28px;
-    margin-left: -6px;
-    padding: 0 6px;
-    border-radius: 6px;
-    text-align: left;
-    color: var(--color-ink-secondary);
-  }
-  .assistant-answer .answer-step-source:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .answer-step-source-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .answer-step-source-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .answer-step-source-where {
-    flex-shrink: 0;
-  }
-  .answer-step-check[data-check="found"] {
-    color: var(--color-success);
-  }
-  .answer-step-check[data-check="not-found"],
-  .answer-step-check[data-check="unsupported"] {
-    color: var(--color-warning);
-  }
-  .answer-step-check[data-check="not-checked"] {
-    color: var(--color-ink-meta);
-  }
-  .answer-step-check[data-check="contradicted"] {
-    color: var(--color-danger);
-  }
-  .assistant-answer .answer-step-problem {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  /* A Connector's, a Skill's or a script's own row, its icon in the timeline's column. */
-  .answer-step--call {
-    > .answer-call {
-      grid-column: 1 / -1;
-      padding: 0;
-      border-top: 0;
-    }
-    .answer-call-summary {
-      gap: 10px;
-      margin-left: 0;
-      padding: 0;
-    }
-    .answer-call-details,
-    .answer-call-files {
-      margin-left: 26px;
-    }
-  }
-  .answer-steps-regenerate {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 24px;
-    margin: 4px 0 0 20px;
-    padding: 0 7px 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-  }
-  .assistant-answer .answer-steps-regenerate:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .assistant-answer-actions--added {
-    flex-wrap: nowrap;
-    gap: 4px;
-    margin-left: 0;
-  }
-  .assistant-answer-added {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--color-ink);
   }
 
   /* The ▾ beside Add to note, as Notion's "Add to page". */
@@ -13653,720 +12010,6 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
-  /* The composer is drawn here, the panel's width: the Mind's it reads, or the one with none in focus. */
-  .assistant-composer {
-    flex: none;
-    padding: 0 var(--edge) 10px;
-
-    /*
-     * The card keeps the height its step needs while the Answer above it grows, and scrolls past
-     * the room it leaves the thread (#2147, #2310).
-     */
-    &[data-setup] {
-      display: flex;
-      flex: none;
-      flex-direction: column;
-      min-height: 0;
-      max-height: max(60%, calc(100% - 10rem));
-    }
-
-    &:empty {
-      display: none;
-    }
-  }
-  /* A short Question leaves the first setup choices its spare room (#2270). */
-  .assistant-main:has(> .assistant-composer [data-setup-title]) {
-    > .assistant-thread {
-      flex: 1 0 0;
-      min-height: calc-size(max-content, min(size, 10rem, 40%));
-    }
-
-    > .assistant-composer {
-      flex: 0 1 auto;
-      max-height: none;
-    }
-  }
-
-  /*
-   * The title and a form's action row stay in view as the short setup card scrolls. Their
-   * margins undo their padding, so nothing moves until the card does, and the padding covers
-   * the card's own, so no content shows past them. A row's side padding holds a focus ring. The
-   * title is above the rows: a row that scrolled up to the top passes under it. A rule shows only
-   * while content is under a part.
-   */
-  .setup-card {
-    --pad: 10px;
-    padding-block: var(--pad);
-    /* A control scrolled to the edge can end a fraction of a pixel past it, as the scroll offset snaps to a device pixel. */
-    scroll-padding-bottom: 2px;
-
-    /* Room for the title and for the tallest action row (it wraps) with its focus ring, so Tab never lands a control under them. */
-    &:has([data-setup-title]) {
-      scroll-padding-top: 3rem;
-    }
-    &:has([data-setup-foot]) {
-      scroll-padding-bottom: 6rem;
-    }
-    [data-setup-title],
-    [data-setup-foot] {
-      position: sticky;
-      z-index: 1;
-      background: var(--color-sheet);
-      container-type: scroll-state;
-
-      &::before {
-        content: "";
-        position: absolute;
-        inset-inline: -16px;
-        height: 1px;
-        background: var(--color-rule);
-        display: none;
-      }
-    }
-    [data-setup-title] {
-      z-index: 2;
-      top: calc(-1 * var(--pad));
-      margin-block: calc(-1 * var(--pad)) -6px;
-      padding-block: var(--pad) 6px;
-
-      &::before {
-        bottom: 0;
-      }
-    }
-    [data-setup-foot] {
-      bottom: calc(-1 * var(--pad));
-      margin: -8px -4px calc(-1 * var(--pad));
-      padding: 8px 4px var(--pad);
-
-      &::before {
-        top: 0;
-        inset-inline: -12px;
-      }
-    }
-    @container scroll-state(stuck: top) {
-      [data-setup-title]::before {
-        display: block;
-      }
-    }
-    @container scroll-state(stuck: bottom) {
-      [data-setup-foot]::before {
-        display: block;
-      }
-    }
-  }
-  /*
-   * The Task tray (#126, narrowed by #657; DESIGN.md, Task tray): joined to
-   * the top of the composer, its width, sharing its edge: the plan card, the
-   * one ask, its buttons pinned at the bottom while the rest scrolls, and
-   * queued messages, each section ruled from the one above it.
-   */
-  .task-tray {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--color-rule);
-    border-bottom: 0;
-    border-radius: 10px 10px 0 0;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-  }
-  .task-tray + .composer {
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
-  }
-  .task-dot {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .task-dot--attention {
-    background: var(--color-attention);
-    animation: none;
-  }
-  .task-dot--idle {
-    background: var(--color-ink-placeholder);
-    animation: none;
-  }
-  .tasks-popover {
-    width: 320px;
-    max-width: calc(100vw - 16px);
-
-    .model-menu-item {
-      align-items: start;
-      background: transparent;
-
-      &:hover,
-      &:focus-visible {
-        background: transparent;
-      }
-    }
-    .task-dot {
-      margin: 7px 0 0 5px;
-    }
-  }
-  /* A row with its actions beside it, the row taking the room the actions leave. */
-  .tasks-popover-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    border-radius: 6px;
-    padding-right: 4px;
-
-    &:hover,
-    &:focus-within {
-      background: var(--color-hover);
-    }
-  }
-  /* Every action the row offers, in one line beside it: Stop, and more when a Task has them. */
-  .tasks-popover-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-    margin: 5px 0 0 2px;
-  }
-  .tasks-popover-empty {
-    padding: 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* The chip's own slot in the band, for "Show Tasks" with no chip to show: it takes no room. */
-  .tasks-anchor {
-    flex: 0 0 auto;
-    width: 0;
-    height: 0;
-    padding: 0;
-    pointer-events: none;
-  }
-  .tasks-popover-title,
-  .tasks-popover-line {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .tasks-popover-title {
-    font-size: var(--text-ui);
-    line-height: 18px;
-  }
-  .tasks-popover-done {
-    width: 14px;
-    height: 14px;
-    margin-top: 2px;
-    color: var(--color-success);
-  }
-  /* The ask scrolls inside its card, so its buttons stay pinned at the card's foot. */
-  .task-ask {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    padding: 8px 8px 10px;
-
-    & + * {
-      border-top: 1px solid var(--color-rule);
-    }
-    .approval-card {
-      flex: 0 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    /* What it asks stays in view above the scrolled details, as the buttons stay below (#678). */
-    .approval-head {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      padding: 10px;
-      background: var(--color-sheet);
-    }
-    .approval-title {
-      font-size: var(--text-ui);
-      line-height: var(--text-ui--line-height);
-    }
-    /* In the short tray of the bottom dock the head is the title's one line, and the details scroll between it and the buttons. */
-    .assistant[data-dock="bottom"] & {
-      padding-block: 4px 6px;
-
-      .approval-actions {
-        padding-block: 4px;
-      }
-      .approval-head {
-        padding-block: 8px 4px;
-      }
-      /* A question's own words and its line say what the ticked rows are: its options scroll instead. */
-      .approval-card:not(.choice-card) .approval-title {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .approval-card:not(.choice-card) .approval-explanation {
-        display: none;
-      }
-      /* Where even the grown dock is short (#1400), the tallest row keeps its room under the question. */
-      .approval-card.choice-card {
-        .approval-head {
-          flex: none;
-        }
-        .approval-explanation {
-          display: -webkit-box;
-          -webkit-box-orient: vertical;
-          -webkit-line-clamp: 1;
-          overflow: hidden;
-        }
-        .choice-options {
-          min-height: var(--choice-row, 36px);
-        }
-        &[data-open] {
-          .approval-head {
-            flex: 0 1 auto;
-            min-height: 0;
-            overflow-y: auto;
-          }
-          .approval-explanation {
-            display: block;
-            -webkit-line-clamp: none;
-            overflow: visible;
-          }
-          /* Short of room, the rows give way first, down to the tallest row, and only then the opened question scrolls. */
-          .choice-options {
-            flex-shrink: 100;
-          }
-        }
-      }
-    }
-    .approval-details {
-      padding: 10px;
-    }
-    .approval-explanation {
-      margin-left: 0;
-    }
-    .approval-actions {
-      position: sticky;
-      bottom: 0;
-      gap: 4px;
-      padding: 8px 10px;
-      border-radius: 0 0 8px 8px;
-      background: var(--color-sheet);
-    }
-    .approval-button {
-      padding: 0 8px;
-    }
-    .approval-button--primary {
-      padding: 0 10px;
-    }
-  }
-  /* A Research Task in the thread: its topic as the Question, its progress under it (#130). */
-  .assistant-task {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  /*
-   * Research's plan card (#130; DESIGN.md, Task tray › Plan card): the steps,
-   * sources and where it writes scroll inside the tray; the estimate, Cancel
-   * and Start stay pinned at its foot.
-   */
-  .research-plan {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-
-    & + * {
-      border-top: 1px solid var(--color-rule);
-    }
-  }
-  .research-plan-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 12px 12px 4px;
-  }
-  /* At the foot of the steps as they scroll, so Sources and Write into stay in view while there is room. */
-  .research-plan-settings {
-    position: sticky;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: auto;
-    padding-top: 4px;
-    background: var(--color-sheet);
-  }
-  .research-plan-kind {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-title {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    overflow-wrap: break-word;
-  }
-  .research-plan-planning {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-steps {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .research-plan-step {
-    position: relative;
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    border-radius: 4px;
-
-    &:hover,
-    &:focus-within {
-      background: var(--color-frame);
-    }
-    &:hover .research-plan-remove,
-    &:focus-within .research-plan-remove {
-      opacity: 1;
-    }
-  }
-  .research-plan-step--fixed:hover {
-    background: none;
-  }
-  .research-plan-number {
-    flex: none;
-    min-width: 18px;
-    padding: 2px 0 2px 2px;
-    color: var(--color-ink-meta);
-    font-variant-numeric: tabular-nums;
-  }
-  .research-plan-field {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 2px 0;
-    border: 0;
-    background: transparent;
-    resize: none;
-    field-sizing: content;
-    font: inherit;
-    color: var(--color-ink);
-    overflow-wrap: break-word;
-
-    &:focus {
-      outline: none;
-    }
-    &:disabled {
-      color: var(--color-ink-meta);
-    }
-  }
-  .research-plan-fixed {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 2px 0;
-    color: var(--color-ink-meta);
-    overflow-wrap: break-word;
-  }
-  .research-plan-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    margin-top: -1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      opacity: 1;
-    }
-  }
-  .research-plan-add {
-    display: inline-flex;
-    align-self: flex-start;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 6px 0 2px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .research-plan-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
-    min-width: 0;
-  }
-  .research-plan-label {
-    flex: none;
-    min-width: 64px;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  .research-plan-sources {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .research-plan-source {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &[aria-pressed="true"] {
-      border-color: var(--color-rule-strong);
-      background: var(--color-frame);
-      color: var(--color-ink);
-    }
-    &:hover:not(:disabled) {
-      background: var(--color-hover);
-    }
-    &:disabled {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .research-plan-target {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    height: 24px;
-    padding: 0 6px;
-    margin-left: -6px;
-    border-radius: 6px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .research-plan-note {
-    margin: -2px 0 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-problem {
-    flex: none;
-    padding: 4px 12px 0;
-  }
-  .research-plan-foot {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 8px 8px 12px;
-  }
-  .research-plan-estimate {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-    overflow-wrap: break-word;
-  }
-  /* A running plan's steps read as text, not as fields to edit. */
-  .research-plan-fixed--ink {
-    color: var(--color-ink);
-  }
-  .research-plan-view-mind {
-    min-width: 0;
-    overflow-wrap: break-word;
-  }
-  /*
-   * What the User told a Task that it hasn't read yet (#130; DESIGN.md, Task
-   * tray › Queued messages), nearest the composer, wrapping rather than cut.
-   */
-  .task-queued {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    margin: 0;
-    padding: 4px 4px 4px 10px;
-    list-style: none;
-
-    & + * {
-      border-top: 1px solid var(--color-rule);
-    }
-  }
-  .task-queued-message {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    min-height: 24px;
-    padding: 3px 0;
-  }
-  .task-queued-arrow {
-    flex: none;
-    color: var(--color-ink-meta);
-  }
-  .task-queued-text {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    word-break: normal;
-  }
-  .task-queued-when {
-    color: var(--color-ink-meta);
-  }
-  .task-queued-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    margin-top: -1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .task-ask-count {
-    flex: none;
-    margin-bottom: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .approval-keys {
-    margin-left: 4px;
-    font-size: var(--text-small);
-    font-weight: 400;
-    opacity: 0.75;
-  }
-  /* In a narrow assistant the buttons keep one row without the hint; the key stays in the button's tooltip and name. */
-  @container assistant (max-width: 360px) {
-    .approval-keys {
-      display: none;
-    }
-  }
-  .assistant-no-mind {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 0 var(--edge) 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* At the bottom, the conversation and the composer keep to the Mind's column, 832px, which gutters the text 40px: the edge is where it starts. */
-  .assistant[data-dock="bottom"] {
-    --edge: max(40px, calc((100cqw - 812px) / 2));
-  }
-
-  /* A floating box's edges and corners resize it; its bottom-right corner also takes the keys. */
-  .assistant-resize {
-    position: absolute;
-    z-index: 30;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    touch-action: none;
-
-    &[data-handle="n"],
-    &[data-handle="s"] {
-      inset-inline: 14px;
-      height: 6px;
-      cursor: ns-resize;
-    }
-    &[data-handle="n"] {
-      top: 0;
-    }
-    &[data-handle="s"] {
-      bottom: 0;
-    }
-    &[data-handle="e"],
-    &[data-handle="w"] {
-      inset-block: 14px;
-      width: 6px;
-      cursor: ew-resize;
-    }
-    &[data-handle="e"] {
-      right: 0;
-    }
-    &[data-handle="w"] {
-      left: 0;
-    }
-    &[data-handle="ne"],
-    &[data-handle="nw"],
-    &[data-handle="se"],
-    &[data-handle="sw"] {
-      width: 14px;
-      height: 14px;
-    }
-    &[data-handle="ne"] {
-      top: 0;
-      right: 0;
-      cursor: nesw-resize;
-    }
-    &[data-handle="sw"] {
-      bottom: 0;
-      left: 0;
-      cursor: nesw-resize;
-    }
-    &[data-handle="nw"] {
-      top: 0;
-      left: 0;
-      cursor: nwse-resize;
-    }
-    &[data-handle="se"] {
-      right: 0;
-      bottom: 0;
-      border-radius: 0 0 12px 0;
-      cursor: nwse-resize;
-
-      &:focus-visible {
-        outline-offset: -2px;
-      }
-    }
-  }
 
   /* History: a popover under its clock or the title. */
   .assistant-history {
@@ -14399,36 +12042,6 @@
     overflow-y: auto;
     @apply thin-scrollbar;
     list-style: none;
-  }
-  .assistant-history-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 28px;
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    text-align: left;
-
-    > time {
-      font-size: var(--text-small);
-    }
-
-    &:hover {
-      background: var(--color-hover);
-    }
-    &:focus-visible {
-      outline-offset: -2px;
-    }
-    &:disabled {
-      cursor: default;
-      opacity: 0.5;
-    }
   }
   .assistant-history-empty {
     margin: 0;
@@ -14516,7 +12129,10 @@
     }
   }
   .note-history-row-title {
+    display: flex;
+    align-items: center;
     width: 100%;
+    min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -14615,309 +12231,6 @@
     }
     &::backdrop {
       background: transparent;
-    }
-  }
-  .history-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .history-meta {
-    color: var(--color-ink-meta);
-  }
-  .history-bar {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    flex-shrink: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: center;
-    height: 44px;
-    padding: 0 max(8px, var(--window-buttons-right)) 0 8px;
-  }
-  .history-bar-half {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    padding-left: max(8px, calc(var(--window-buttons-left) - 8px));
-
-    &[data-side="right"] {
-      padding-left: 56px;
-    }
-  }
-  .history-title {
-    display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    margin: 0 4px 0 0;
-    font-size: var(--text-ui);
-    line-height: 20px;
-    color: var(--color-ink-secondary);
-
-    > .history-icon {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  /* The chosen version's name (#1933), typed where it is shown; quiet until it has one. */
-  .history-name {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 360px;
-    height: 28px;
-    align-items: center;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    color: var(--color-ink-meta);
-    white-space: nowrap;
-
-    &[data-named] {
-      color: var(--color-ink);
-    }
-    &:hover {
-      background: var(--color-hover);
-    }
-  }
-  .history-version-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    min-height: 36px;
-    /* Its words start where the notes under it do; the button's own padding is 6px. */
-    margin: 8px 24px 0 50px;
-  }
-  .history-undo {
-    min-width: 0;
-    font-size: var(--text-ui);
-  }
-  .history-name-input {
-    width: 280px;
-    min-width: 0;
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    color: var(--color-ink);
-  }
-  .history-picker {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 6px 0 8px;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    white-space: nowrap;
-
-    /* Only the left one waits for versions to choose from. */
-    &[data-side="left"]:enabled:hover {
-      background: var(--color-frame);
-    }
-    &[data-side="left"]:disabled {
-      opacity: 0.5;
-    }
-    /* The Mind now, or another version: quiet, a label until it is pointed at. */
-    &[data-side="right"] {
-      border-color: transparent;
-      background: transparent;
-      color: var(--color-ink-secondary);
-    }
-    &[data-side="right"]:hover {
-      background: var(--color-chip);
-    }
-  }
-  .history-menu {
-    width: 300px;
-    max-width: calc(100vw - 16px);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  .history-time {
-    font-variant-numeric: tabular-nums;
-  }
-  .history-option {
-    color: var(--color-ink-secondary);
-
-    &[aria-checked="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .history-card {
-    position: relative;
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    margin: 0 8px 8px;
-    overflow: hidden;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-  }
-  .history-note {
-    margin: 16px 56px 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .history-scroller {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    /* The rule between the columns, the scroller's whole height. */
-    background: linear-gradient(var(--color-rule), var(--color-rule)) no-repeat center / 1px 100%;
-    background-attachment: local;
-  }
-  .history-rows {
-    padding: 40px 0 48px;
-    font-family: var(--writing-font, var(--font-system));
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink);
-    overflow-wrap: break-word;
-  }
-  .history-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .history-cell {
-    min-width: 0;
-    padding: 0 48px 16px 56px;
-  }
-  .history-block {
-    margin: 0;
-  }
-  .history-heading {
-    margin-top: 16px;
-    font-size: var(--text-heading);
-    font-weight: 600;
-    line-height: var(--text-heading--line-height);
-
-    &[data-level="2"] {
-      font-size: var(--text-heading);
-      line-height: 28px;
-    }
-    &:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
-      font-size: var(--text-body);
-      line-height: var(--text-body--line-height);
-    }
-  }
-  .history-question {
-    font-family: var(--font-sans);
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink-secondary);
-  }
-  /* A list item's bullet or number hangs in the 24px its indent keeps for it. */
-  .history-marker {
-    display: inline-block;
-    width: 24px;
-    margin-left: -24px;
-    font-variant-numeric: tabular-nums;
-  }
-  .history-quote {
-    padding-left: 16px;
-    border-left: 2px solid var(--color-rule-strong);
-    color: var(--color-ink-secondary);
-  }
-  .history-code {
-    font-family: var(--font-mono);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    white-space: pre-wrap;
-  }
-  .history-lines {
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 22px;
-    white-space: pre-line;
-  }
-  .history-label {
-    color: var(--color-ink-meta);
-  }
-  .history-rule {
-    height: 0;
-    margin: 12px 0;
-    border: 0;
-    border-top: 1px solid var(--color-rule-strong);
-  }
-  .history-citation {
-    display: inline-flex;
-    min-width: 18px;
-    height: 18px;
-    align-items: center;
-    justify-content: center;
-    margin: 0 1px 0 4px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--color-chip);
-    font-family: var(--font-sans);
-    font-size: var(--text-small);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-    vertical-align: 2px;
-  }
-  .history-rows del {
-    color: var(--color-ink-meta);
-    text-decoration: line-through 1px var(--color-ink-meta);
-  }
-  .history-rows ins {
-    padding: 2px 0;
-    border-radius: 2px;
-    background: var(--color-tab-strip);
-    color: var(--color-ink-answer);
-    text-decoration: underline 1px var(--color-ink-placeholder);
-    text-underline-offset: 4px;
-    box-decoration-break: clone;
-  }
-  @container history (width <= 900px) {
-    .history-bar {
-      grid-template-columns: minmax(0, 1fr);
-      row-gap: 8px;
-      height: auto;
-      padding-top: 8px;
-      padding-bottom: 8px;
-    }
-    .history-bar-half[data-side="right"] {
-      padding-left: 8px;
-    }
-    .history-scroller {
-      background: none;
-    }
-    .history-row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .history-row:not([data-changed]) > [data-side="left"],
-    .history-cell:empty {
-      display: none;
-    }
-    .history-cell {
-      padding-right: 24px;
-      padding-left: 24px;
-    }
-    .history-note {
-      margin-right: 24px;
-      margin-left: 24px;
-    }
-    .history-version-line {
-      margin-left: 18px;
     }
   }
 
@@ -15511,18 +12824,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--color-ink);
-    cursor: text;
-  }
-  .comparison-name-field {
-    min-width: 120px;
-    max-width: 340px;
-    padding: 1px 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 4px;
-    background: var(--color-sheet);
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
   }
   .comparison-sep {
     flex: none;
@@ -15553,7 +12854,6 @@
       text-decoration: none;
     }
   }
-  .comparison-progress,
   .comparison-proposal {
     display: inline-flex;
     flex: none;
@@ -15569,8 +12869,7 @@
   }
   .comparison-action,
   .comparison-back,
-  .comparison-export,
-  .comparison-add-question {
+  .comparison-export {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -15614,32 +12913,8 @@
       color: var(--color-ink);
     }
   }
-  .comparison-problem {
-    margin: -2px 0 6px;
-  }
   .comparison-frame {
     position: relative;
-  }
-  /*
-   * "+ Question" stands beside the heading row, outside the table, where the card leaves
-   * the margin room for it; otherwise, and expanded, in the title line.
-   */
-  .comparison-add-question--side {
-    position: absolute;
-    top: 6px;
-    left: calc(100% + 8px);
-    display: none;
-    color: var(--color-ink-meta);
-  }
-  @container mind (width >= 1240px) {
-    .comparison-table:not([data-expanded]) {
-      .comparison-add-question--side {
-        display: inline-flex;
-      }
-      .comparison-add-question--head {
-        display: none;
-      }
-    }
   }
   .comparison-scroll {
     display: grid;
@@ -15682,103 +12957,12 @@
     gap: 4px;
     user-select: none;
   }
-  .comparison-question[tabindex] {
-    cursor: grab;
-  }
-  .comparison-question[data-dragging] {
-    cursor: grabbing;
-    opacity: 0.6;
-  }
-  /* Where a dragged column would land: a rule at the edge it lands against. */
-  .comparison-question[data-drop="before"]::before,
-  .comparison-question[data-drop="after"]::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 4;
-    width: 2px;
-    background: var(--color-accent);
-  }
-  .comparison-question[data-drop="before"]::before {
-    left: -1px;
-  }
-  .comparison-question[data-drop="after"]::after {
-    right: -1px;
-  }
-  /* The shared pane divider, on the heading's edge: its rule and grip show while it is used. */
-  .comparison-column-resize {
-    position: absolute;
-    top: 0;
-    right: -4px;
-    bottom: 0;
-    z-index: 3;
-    display: flex;
-    justify-content: center;
-    width: 9px;
-    pointer-events: none;
-  }
-  .comparison-column-resize > .pane-divider {
-    height: 100%;
-    background: transparent;
-    pointer-events: auto;
-  }
-  .comparison-column-resize > .pane-divider:hover,
-  .comparison-column-resize > .pane-divider:active,
-  .comparison-column-resize > .pane-divider:focus-visible {
-    background: var(--color-accent);
-  }
-  html[data-comparison-column-drag] {
-    cursor: grabbing;
-    user-select: none;
-  }
-  .comparison-question:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: -2px;
-  }
   .comparison-question-label {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .comparison-question-menu {
-    flex: none;
-    margin: -2px -4px -2px 0;
-    padding: 1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-  }
-  .comparison-question:hover .comparison-question-menu,
-  .comparison-question:focus-within .comparison-question-menu,
-  .comparison-question-menu:focus-visible {
-    opacity: 1;
-  }
-  .comparison-question-menu:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .comparison-question-fields,
-  .comparison-question-new {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-    width: 100%;
-  }
-  .comparison-question-fields input,
-  .comparison-question-new input {
-    width: 100%;
-    padding: 2px 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 4px;
-    background: var(--color-sheet);
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
   }
   /* The Document column stays as the table scrolls sideways. */
   .comparison-corner,
@@ -15820,8 +13004,7 @@
     gap: 1px;
     margin-left: auto;
   }
-  .comparison-row-open,
-  .comparison-row-menu {
+  .comparison-row-open {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -15838,29 +13021,12 @@
     }
   }
   .comparison-document:hover .comparison-row-open,
-  .comparison-document:hover .comparison-row-menu,
   .comparison-document:focus-within .comparison-row-open,
-  .comparison-document:focus-within .comparison-row-menu,
-  .comparison-row-open:focus-visible,
-  .comparison-row-menu:focus-visible {
+  .comparison-row-open:focus-visible {
     opacity: 1;
   }
   .comparison-row[hidden] {
     display: none;
-  }
-  .comparison-row[data-dragging="true"] > .comparison-document {
-    opacity: 0.55;
-  }
-  .comparison-row[data-drop="before"] > .comparison-document,
-  .comparison-row[data-drop="before"] > .comparison-row-cells > .comparison-cell {
-    box-shadow: inset 0 2px 0 var(--color-accent);
-  }
-  .comparison-row[data-drop="after"] > .comparison-document,
-  .comparison-row[data-drop="after"] > .comparison-row-cells > .comparison-cell {
-    box-shadow: inset 0 -2px 0 var(--color-accent);
-  }
-  html[data-comparison-row-drag] {
-    cursor: grabbing;
   }
   .comparison-document-removed {
     font-weight: 400;
@@ -15897,8 +13063,6 @@
     }
   }
   /* Its text, or what it says in its place: never an empty cell. */
-  .comparison-cell-running,
-  .comparison-cell-reading,
   .comparison-cell-stopped,
   .comparison-cell-problem {
     display: none;
@@ -15910,54 +13074,11 @@
   .comparison-cell:not([data-status="done"]) > .comparison-cell-content {
     display: none;
   }
-  /* Words arriving, while the table fills: a table that is not filling hides what a quit left half written. */
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="writing"][data-streaming]
-    > .comparison-cell-content {
-    display: block;
-  }
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="waiting"]
-    > .comparison-cell-running,
-  .comparison-table[data-waiting]
-    .comparison-cell:is([data-status="waiting"], [data-status="writing"])
-    > .comparison-cell-running,
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="writing"]:not([data-streaming])
-    > .comparison-cell-reading,
-  .comparison-table:not([data-filling], [data-waiting])
-    .comparison-cell:is([data-status="waiting"], [data-status="writing"])
-    > .comparison-cell-stopped,
+  .comparison-cell:is([data-status="waiting"], [data-status="writing"]) > .comparison-cell-stopped,
   .comparison-cell[data-status="failed"] > .comparison-cell-problem {
     display: flex;
     align-items: flex-start;
     gap: 6px;
-  }
-  /* A reworded column's old Answer, greyed until its new one arrives. */
-  .comparison-cell-stale {
-    display: none;
-    white-space: pre-wrap;
-    color: var(--color-ink-meta);
-  }
-  .comparison-cell[data-stale="true"] > .comparison-cell-stale {
-    display: block;
-  }
-  .comparison-cell[data-stale="true"] > .comparison-cell-content,
-  .comparison-cell[data-stale="true"] > .comparison-cell-running,
-  .comparison-cell[data-stale="true"] > .comparison-cell-reading,
-  .comparison-cell[data-stale="true"] > .comparison-cell-stopped,
-  .comparison-cell[data-stale="true"] > .comparison-cell-problem {
-    display: none;
-  }
-  .comparison-cell-reading::before {
-    content: "";
-    flex: none;
-    margin-top: 9px;
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
   }
   /* On the reason's first line, however many it takes. */
   .comparison-cell-mark {
@@ -16031,311 +13152,6 @@
       z-index: 3;
     }
   }
-
-  /* The Compare Documents sheet, docked at the foot of the Mind in its column's measure. */
-  /* Its gutter as the note's, which keeps room for a scrollbar, so the two measures line up. */
-  .compare-sheet-dock {
-    container: mind / inline-size;
-    flex: none;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-  }
-  .compare-sheet-dock:empty {
-    display: none;
-  }
-  .compare-sheet {
-    margin-bottom: 16px;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 12px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .compare-sheet-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 24px;
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .compare-sheet-documents {
-    /* Drawn first, though after the Questions in the Tab order: Tab from a Question reaches select all. */
-    order: -1;
-  }
-  .compare-sheet-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 24px;
-    margin-bottom: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  .compare-sheet-count {
-    flex: none;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-scope {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-  }
-  .compare-sheet-select-all {
-    flex: none;
-    width: 15px;
-    height: 15px;
-    accent-color: var(--color-ink);
-  }
-  .compare-sheet-hint {
-    margin-top: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-source {
-    display: inline-flex;
-    min-width: 0;
-    align-items: center;
-    gap: 4px;
-    margin-left: -4px;
-    padding: 2px 4px;
-    border-radius: 4px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .compare-sheet-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 16px;
-    max-height: 168px;
-    overflow-y: auto;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .compare-sheet-document {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    height: 28px;
-    cursor: default;
-
-    input {
-      flex: none;
-      width: 15px;
-      height: 15px;
-      accent-color: var(--color-ink);
-    }
-  }
-  .compare-sheet-question-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .compare-sheet-question {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 28px;
-    border-bottom: 1px solid var(--color-rule);
-
-    input {
-      flex: 1 1 auto;
-      min-width: 0;
-      border: 0;
-      background: transparent;
-      font: inherit;
-      color: var(--color-ink);
-      outline: none;
-    }
-    input::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-    &:focus-within {
-      border-bottom-color: var(--color-accent);
-    }
-  }
-  .compare-sheet-number {
-    flex: none;
-    width: 12px;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-
-    .compare-sheet-question:is(:hover, :focus-within) > & {
-      opacity: 1;
-    }
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .compare-sheet-add {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    margin-left: -4px;
-    padding: 0 4px;
-    border-radius: 4px;
-    font-size: var(--text-ui);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .compare-sheet-instruction {
-    display: block;
-    width: 100%;
-    height: 40px;
-    padding: 0 16px;
-    border: 0;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
-
-    &::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .compare-sheet-problem {
-    padding: 0 16px 4px;
-  }
-  .compare-sheet-estimate {
-    padding: 0 16px 8px;
-    text-align: end;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-
-    &[aria-hidden="true"] {
-      visibility: hidden;
-    }
-  }
-  .compare-sheet-foot {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 8px 8px 12px;
-  }
-  .compare-sheet-ask {
-    padding: 0 8px 8px;
-  }
-  .compare-sheet-chip {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    margin-right: auto;
-    height: 26px;
-    padding: 0 4px 0 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 6px;
-    background: var(--color-frame);
-    font-size: var(--text-ui);
-
-    button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 4px;
-      color: var(--color-ink-meta);
-    }
-    button:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  @container mind (width < 760px) {
-    .compare-sheet-body {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 14px;
-    }
-    .compare-sheet-list {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  /* "Add Documents…" (#1837): the sheet's Document list, in a picker beside the table. */
-  .comparison-add-documents {
-    display: flex;
-    flex-direction: column;
-    width: 360px;
-    max-width: calc(100vw - 16px);
-    padding: 10px 12px 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-
-    .compare-sheet-list {
-      grid-template-columns: minmax(0, 1fr);
-      max-height: 248px;
-      margin: 4px 0 6px;
-    }
-    .compare-sheet-document input:disabled + span {
-      color: var(--color-ink-meta);
-    }
-  }
-  .comparison-add-heading {
-    padding: 0 2px 4px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-    outline: none;
-  }
-  .comparison-add-empty {
-    padding: 6px 2px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-  }
-  .comparison-add-hint {
-    padding: 2px 2px 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-warning);
-  }
-  .comparison-add-estimate {
-    padding: 0 2px 6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-    text-align: end;
-
-    &[hidden] {
-      display: none;
-    }
-  }
-  .comparison-add-foot {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-  }
 }
 
 @keyframes mind-pulse {
@@ -16344,10 +13160,51 @@
   }
 }
 
+.palette-loading-bar {
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--color-ink-meta) 18%, transparent);
+  pointer-events: none;
+}
+
+.palette-loading-bar::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 40%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--color-ink-secondary) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: palette-shimmer 2s linear infinite;
+}
+
+@keyframes palette-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(350%);
+  }
+}
+
+:root:not([data-motion="on"]) .palette-loading-bar::after {
+  animation: none;
+  width: 100%;
+  transform: none;
+  opacity: 0.45;
+}
+
 @keyframes margin-check-in {
   from {
     opacity: 0;
-    transform: translateX(-4px);
   }
 }
 
@@ -16367,10 +13224,7 @@
 /* Reduced motion: checks appear at once, and nothing pulses. */
 :root:not([data-motion="on"]) :is(.margin-check-icon, .margin-check--reveal),
 :root:not([data-motion="on"]) .edit-pending-dot,
-:root:not([data-motion="on"]) .answer-writing::before,
-:root:not([data-motion="on"]) .comparison-cell-reading::before,
-:root:not([data-motion="on"]) .answer-steps-dot,
-:root:not([data-motion="on"]) .task-dot {
+:root:not([data-motion="on"]) .answer-writing::before {
   animation: none;
 }
 /* Washed while it lasts, with no fade. */
@@ -16385,13 +13239,6 @@
 /* macOS's traffic lights take the app mark's place in the sidebar's header (see "The title bar"). */
 :root[data-title-bar="inset"]:not([data-full-screen]) .app-mark {
   display: none;
-}
-
-/* While the assistant is dragged: no text is selected, and the pointer says so (last, so it wins). */
-body.assistant-dragging,
-body.assistant-dragging * {
-  cursor: grabbing;
-  user-select: none;
 }
 
 /*
@@ -16672,11 +13519,6 @@ svg.app-icon[data-size="18"] {
   width: 18px;
   height: 18px;
 }
-/* The answer's step line keeps its 12px chevron: at the default 320px assistant, the wait joins the step's words only with that room (#2531). */
-svg.app-icon.answer-steps-chevron {
-  width: 12px;
-  height: 12px;
-}
 /*
  * A chip's × keeps a 12px icon beside the chip's 12px words, in a chip 20px high; a highlight's note
  * mark keeps one in its 16px box in a Document's line; a table's Add row bar is 14px high, in the gap
@@ -16689,11 +13531,21 @@ svg.app-icon.answer-steps-chevron {
   height: 12px;
 }
 /* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file; Send and Stop sit in a 28px disk. */
-svg.app-icon.row-file-mark,
 svg.app-icon.note-column-saved-check-icon,
 .note-ask-round > svg.app-icon {
   width: 14px;
   height: 14px;
+}
+/* All's per-kind mark: 22px tile (15px icon) on a grid card, 26px tile (17px icon) on a list row. */
+.all-kind-tile--card > svg.app-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+.all-kind-tile--row > svg.app-icon {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
 }
 
 /* A menu opened with the pointer shows no item in focus until a key is pressed (DESIGN.md, Menus; #3761, #3815). */
@@ -16702,4 +13554,310 @@ svg.app-icon.note-column-saved-check-icon,
 }
 [role="menu"][data-pointer-open] :focus-visible:not(:hover) {
   background-color: transparent;
+}
+
+/*
+ * Change Cards beside the Note (#3655): live in the right margin clear of `.margin-checks`
+ * (which caps at 56px when `data-margin-cards` is set) and fold cleanly in a narrow window.
+ */
+.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot])
+.applied-line[data-applied-kind="applied"] {
+  display: none;
+}
+
+.proposals-bar-applied {
+  color: var(--color-ink-meta);
+}
+
+.mind-editor .applied-change-block {
+  position: relative;
+
+  &::before {
+    content: "";
+    position: absolute;
+    left: -10px;
+    top: 3px;
+    bottom: 3px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--color-accent);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+}
+
+.mind-editor-frame[data-margin-cards] {
+  min-height: var(--change-cards-height, 0px);
+}
+
+.change-cards-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  font-family: var(--font-sans);
+  pointer-events: none;
+}
+
+.change-card-place {
+  position: absolute;
+  left: calc(100% + 64px);
+  width: 256px;
+  pointer-events: auto;
+}
+
+.change-card-narrow {
+  position: fixed;
+  z-index: 31;
+  width: min(320px, calc(100vw - 16px));
+  font-family: var(--font-sans);
+  border-radius: 8px;
+
+  & > .change-card {
+    position: relative;
+    z-index: 31;
+    gap: 4px;
+    padding: 7px 10px;
+    max-height: inherit;
+    overflow-y: auto;
+  }
+
+  & .change-card-summary {
+    -webkit-line-clamp: 2;
+  }
+
+  & .change-card-followup {
+    padding-top: 4px;
+  }
+}
+
+.change-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 9px;
+  border: 1px solid light-dark(var(--color-rule), var(--color-rule-strong));
+  border-radius: 8px;
+  background: var(--color-sheet);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-ink);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-rule-strong);
+  }
+}
+
+.change-card--open {
+  border-color: var(--color-accent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent),
+    var(--shadow-popover);
+
+  &:hover {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card--applied {
+  border-inline-start: 2px solid var(--color-accent);
+}
+
+.change-card-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  color: var(--color-ink-meta);
+  line-height: 16px;
+}
+
+.change-card-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.change-card-when {
+  flex: none;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.change-card-parts,
+.change-card-applied-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-chip);
+  color: var(--color-ink-secondary);
+  font-size: var(--text-small);
+  line-height: 16px;
+}
+
+.change-card-summary {
+  margin: 0;
+  color: var(--color-ink-secondary);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/*
+ * Notes side by side, a "·" in the gap before each. A dot never ends a line: each note carries its
+ * own, and the row is clipped where a line starts, so a note that wraps below shows none.
+ */
+.change-card-notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+  margin-inline-start: -16px;
+  clip-path: inset(-4px -4px -4px 16px);
+  color: var(--color-ink-meta);
+}
+.change-card-notes > * {
+  position: relative;
+  margin-inline-start: 16px;
+}
+.change-card-notes > *::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: -10px;
+  color: var(--color-ink-meta);
+  text-decoration: none;
+  pointer-events: none;
+}
+
+.change-card-note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.change-card-why {
+  margin: 0;
+  color: var(--color-ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.change-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.change-card-no-undo {
+  margin: 0;
+  color: var(--color-ink-meta);
+  overflow-wrap: anywhere;
+}
+
+.change-card-no-undo-link {
+  color: var(--color-ink-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--color-rule);
+  text-underline-offset: 3px;
+
+  &:hover {
+    color: var(--color-ink);
+    text-decoration-color: currentColor;
+  }
+}
+
+.change-card-stale-label {
+  margin-right: auto;
+  color: var(--color-warning);
+  font-weight: 500;
+}
+
+.change-card-followup {
+  padding-top: 6px;
+  border-top: 1px solid var(--color-rule);
+}
+
+.change-card-followup-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.change-card-followup-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-rule);
+  border-radius: 6px;
+  background: var(--color-sheet);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-small);
+  outline: none;
+
+  &::placeholder {
+    color: var(--color-ink-meta);
+  }
+  &:focus {
+    border-color: var(--color-accent);
+  }
+}
+
+.change-card-followup-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 6px;
+  background: var(--color-ink);
+  color: var(--color-on-primary);
+  outline: none;
+
+  &:hover:not(:disabled) {
+    background: var(--color-ink-strong);
+  }
+  &:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+.change-card-followup-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-secondary);
+  line-height: 18px;
+}
+
+.change-card-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--color-accent);
+}
+
+.change-card-dot--waiting {
+  background: var(--color-ink-meta);
+}
+
+.change-card-followup-error {
+  margin: 4px 0 0;
+  color: var(--color-warning);
+  overflow-wrap: anywhere;
 }

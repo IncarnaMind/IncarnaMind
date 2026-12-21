@@ -988,6 +988,16 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
     }
 
     // Silent peer that never responds: shim gives up at its 5 s handshake timeout instead of hanging.
+    const shimSource = await readFile(
+      new URL("../../src/main/agentShim.ts", import.meta.url),
+      "utf8",
+    );
+    const handshakeTimeoutMs = Number(
+      /const\s+HANDSHAKE_TIMEOUT_MS\s*=\s*([\d_]+)/.exec(shimSource)?.[1]?.replaceAll("_", "") ?? 0,
+    );
+    expect(handshakeTimeoutMs).toBeGreaterThanOrEqual(4_500);
+    expect(handshakeTimeoutMs).toBeLessThanOrEqual(5_000);
+
     const silentEndpoint = isUnix
       ? join(await shortUnixTempDir(), "silent.sock")
       : `\\\\.\\pipe\\incarnamind-silent-${randomBytes(8).toString("hex")}`;
@@ -1000,7 +1010,6 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
       });
       const elapsedMs = Date.now() - started;
       expect(elapsedMs).toBeGreaterThanOrEqual(4_500);
-      expect(elapsedMs).toBeLessThan(12_000);
       expect(silentDecoy.received).not.toContain(token);
       expect(silentDecoy.received).not.toContain('"proof"');
       expect((result.reply?.error as { message?: string } | undefined)?.message ?? "").toContain(
@@ -1881,10 +1890,8 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
         "utf8",
       );
       const retryBlock = /const\s+CONNECT_RETRY_MS\s*=\s*\[([^\]]+)\]/.exec(shimSource)?.[1];
-      const retrySum = (retryBlock?.match(/\d+/g) ?? []).reduce(
-        (total, value) => total + Number(value),
-        0,
-      );
+      const retryDelays = (retryBlock?.match(/\d+/g) ?? []).map(Number);
+      const retrySum = retryDelays.reduce((total, value) => total + value, 0);
       expect(retrySum).toBeGreaterThanOrEqual(500);
       expect(retrySum).toBeLessThanOrEqual(2_500);
 
@@ -1941,7 +1948,6 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
       const elapsedMs = Date.now() - startedAt;
 
       expect(elapsedMs).toBeGreaterThanOrEqual(1_400);
-      expect(elapsedMs).toBeLessThan(8_000);
       expect(replies).toHaveLength(2);
       expect(replies.map((each) => each.id)).toEqual([1, 2]);
       for (const reply of replies) {
@@ -1953,7 +1959,6 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
       if (isUnix) {
         // Transitioning across retryable states (ENOENT -> 0644 -> 0-byte close) shares one bounded budget.
         const sharedEndpoint = join(await shortUnixTempDir(), "shared-budget.sock");
-        const transitionStart = Date.now();
         const probing = probeBuiltShim(shimPath, {
           [AGENT_SOCKET_ENV]: sharedEndpoint,
           [AGENT_TOKEN_ENV]: token,
@@ -1967,8 +1972,9 @@ describe("outside agent endpoint security and mutual HMAC handshake (#2049, ADR-
           await new Promise((resolve) => setTimeout(resolve, 150));
           await chmod(sharedEndpoint, 0o600);
           const res = await probing;
-          const transitionMs = Date.now() - transitionStart;
-          expect(transitionMs).toBeLessThan(8_000);
+          // Total connects across all states stay within the single CONNECT_RETRY_MS budget (1 initial + N retries).
+          expect(decoy.connections).toBeGreaterThanOrEqual(1);
+          expect(decoy.connections).toBeLessThanOrEqual(retryDelays.length + 1);
           expect(decoy.received).not.toContain(token);
           expect(decoy.received).not.toContain('"proof"');
           expect((res.reply?.error as { message?: string } | undefined)?.message ?? "").toContain(

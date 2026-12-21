@@ -176,7 +176,7 @@ test("no title row of the system's: the traffic lights sit in the sidebar's head
   for (const control of [
     tabNamed(window, "Alpha"),
     tabNamed(window, "Gamma"),
-    tabNamed(window, "Gamma").getByTestId("tab-close"),
+    tabNamed(window, "Gamma").locator("..").getByTestId("tab-close"),
     window.getByTestId("export-mind"),
   ]) {
     expect(await regionOf(window, control)).toBe("no-drag");
@@ -195,7 +195,7 @@ test("no title row of the system's: the traffic lights sit in the sidebar's head
   await dragTab(window, tabNamed(window, "Alpha"), tabNamed(window, "Gamma"), "after");
   await expect(titlesOf(window)).toHaveText(["Beta", "Gamma", "Alpha"]);
   await window.mouse.move(400, 400, { steps: 4 });
-  await slideAndClick(window, tabNamed(window, "Beta").getByTestId("tab-close"));
+  await slideAndClick(window, tabNamed(window, "Beta").locator("..").getByTestId("tab-close"));
   await expect(titlesOf(window)).toHaveText(["Gamma", "Alpha"]);
 
   // However narrow the sidebar, the tabs start right of the lights' room.
@@ -225,13 +225,13 @@ test("no title row of the system's: the traffic lights sit in the sidebar's head
 
   // The Library opens as a tab in the same band (#119): past the tabs the band still drags,
   // and the Library's tab and its ✕ don't.
-  await slideAndClick(window, window.getByTestId("open-library"));
+  await slideAndClick(window, window.getByTestId("sidebar-all"));
   const libraryTab = window.getByTestId("library-tab");
   await expect(libraryTab).toHaveAttribute("aria-selected", "true");
   const plusNow = await boxOf(newTab);
   expect(await regionAt(window, plusNow.x + plusNow.width + 40, 22)).toBe("drag");
   expect(await regionOf(window, libraryTab.getByTestId("tab-title"))).toBe("no-drag");
-  expect(await regionOf(window, libraryTab.getByTestId("tab-close"))).toBe("no-drag");
+  expect(await regionOf(window, libraryTab.locator("..").getByTestId("tab-close"))).toBe("no-drag");
   await app.close();
 });
 

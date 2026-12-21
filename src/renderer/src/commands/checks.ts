@@ -12,9 +12,10 @@ import {
 } from "../checks";
 import { chooseCitationIn, requestCitationPicker } from "../citationPick";
 import { applyCorrection, correctionAt } from "../correctionFixes";
-import { markKeyOf, type ShownClaim, shownClaims } from "../editor/claimChecks";
+import { type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { selectionForEdit } from "../editor/editSelection";
 import { checkOpinion, opinionAt } from "../editor/opinionChecks";
+import { showClaimCard } from "../editor/showClaimCard";
 import { useFindSources } from "../findSources";
 import { fixableAt, fixSentence } from "../fixSentence";
 import { startMindCheck } from "../mindCheck";
@@ -61,13 +62,6 @@ function withClaimAtCaret() {
     claims.find((each) => each.sentence.from <= head && head <= each.sentence.to) ??
     null;
   return claim ? { ...note, claim } : null;
-}
-
-function showClaimCard(at: NonNullable<ReturnType<typeof withClaimAtCaret>>): void {
-  const key = markKeyOf(at.editor.state, at.claim);
-  setCheckCardOpen(at.place, false);
-  setOpenClaim(at.place, key);
-  setClaimFocus(at.place, key);
 }
 
 /** Check against Documents (#96), on the selected sentences, from ⌘K; "find support" finds it too. */

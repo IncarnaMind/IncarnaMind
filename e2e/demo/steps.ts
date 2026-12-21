@@ -12,14 +12,6 @@ import type { DemoScript } from "./script";
 export const bridgeOf = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
 
-/** Unfolds the assistant when it is folded, so its Answer and its buttons are on screen. */
-export async function openAssistant(window: Page): Promise<void> {
-  const assistant = window.getByTestId("assistant");
-  if ((await assistant.getAttribute("data-folded")) !== "true") return;
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(assistant).not.toHaveAttribute("data-folded", "true");
-}
-
 /** Opens a Mind by its name from ⌘K, as a person does. */
 export async function openMind(window: Page, title: string): Promise<void> {
   await window.keyboard.press("ControlOrMeta+k");
@@ -40,7 +32,8 @@ export async function dismissNotice(window: Page): Promise<void> {
 /** Closes the Documents opened beside the Mind, and the card and the notice that follow them. */
 export async function clearAside(window: Page): Promise<void> {
   const tabs = window.getByTestId("document-tab");
-  while ((await tabs.count()) > 0) await tabs.first().getByTestId("tab-close").click();
+  while ((await tabs.count()) > 0)
+    await tabs.first().locator("..").getByTestId("tab-close").click();
   await window.keyboard.press("Escape");
   // A click on nothing puts away the Citation's card, which Esc leaves open. Only then: with the
   // sidebar folded the click lands on whatever its rows are under it.
@@ -74,8 +67,8 @@ export async function command(
 }
 
 /**
- * Runs Check this note with no one watching and waits until every sentence has its mark. The
- * question that comes with its estimate is answered, as a person does.
+ * Runs Check this note with no one watching and waits until every sentence has its mark.
+ * With the User's own AI connected, Check starts straight away without an estimate dialog.
  */
 export async function checkTheMind(window: Page, script: DemoScript): Promise<void> {
   await window.keyboard.press("ControlOrMeta+k");
@@ -86,10 +79,12 @@ export async function checkTheMind(window: Page, script: DemoScript): Promise<vo
   ).toBeVisible();
   await window.keyboard.press("Enter");
   const ask = window.getByTestId("mind-check-check");
-  await expect(ask).toBeVisible({ timeout: 90_000 });
-  await ask.click();
-  await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 240_000 });
-  await expect(window.getByTestId("claim-mark").first()).toBeAttached();
+  const stop = window.getByTestId("note-check-stop");
+  const mark = window.getByTestId("claim-mark").first();
+  await expect(ask.or(stop).or(mark).first()).toBeVisible({ timeout: 60_000 });
+  if (await ask.isVisible()) await ask.click();
+  await expect(stop).toHaveCount(0, { timeout: 240_000 });
+  await expect(mark).toBeAttached({ timeout: 60_000 });
   await window.keyboard.press("Escape");
 }
 

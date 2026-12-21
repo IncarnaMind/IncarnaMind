@@ -1,18 +1,16 @@
 import { fingerprintOfMind } from "../../../shared/mindState";
 import { OpinionMenu } from "../editor/OpinionMenu";
-import { checkOpinion, opinionAt } from "../editor/opinionChecks";
 import "katex/dist/katex.min.css";
 import type { Editor } from "@tiptap/core";
-import Collaboration from "@tiptap/extension-collaboration";
-import { Focus, Placeholder } from "@tiptap/extensions";
 import { Selection, TextSelection } from "@tiptap/pm/state";
-import { EditorContent, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react";
+import { EditorContent, useEditorState } from "@tiptap/react";
 import {
   absolutePositionToRelativePosition,
   relativePositionToAbsolutePosition,
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -23,28 +21,17 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type * as Y from "yjs";
-import {
-  ANSWER_BLOCK,
-  type EditPart,
-  MIND_CONTENT_FIELD,
-  MIND_PROPOSAL_REQUESTS_FIELD,
-  NOTE_TAB_NODE,
-} from "../../../core/api";
-import { writingTime } from "../../../shared/blockTimes";
-import type { CitationForm } from "../../../shared/citationStyles";
+import { type EditPart, MIND_PROPOSAL_REQUESTS_FIELD } from "../../../core/api";
 import type { CitationLive } from "../../../shared/citations";
 import type { NoteFooting } from "../../../shared/claimChecks";
-import { figureRunsFor } from "../../../shared/figureRuns";
 import { footingOfRows } from "../../../shared/figureSchedule";
-import { type MessageKey, translate } from "../../../shared/i18n";
+import type { MessageKey } from "../../../shared/i18n";
+import { lengthUnitFor } from "../../../shared/lengthUnits";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { mindScopeOf, setMindScope } from "../../../shared/mindScope";
-import { chosenScope } from "../../../shared/searchScope";
+import { mindScopeOf } from "../../../shared/mindScope";
 import { verificationOf } from "../../../shared/verification";
 import { takeClosedAgentChange } from "../agentNotes";
 import { showClosedAgentLine, syncHeldOutsideProposals } from "../appliedEdits";
-import { askedInThisWindow } from "../askedChanges";
-import { checkSentences, useChecks } from "../checks";
 import {
   citationForm,
   useCitationFormattingFor,
@@ -55,156 +42,83 @@ import {
 } from "../citationFormatting";
 import { noteHandle, readMindHandle } from "../commands/handles";
 import { shortcutLabel } from "../commands/keymap";
-import { citationNumbersShown } from "../commands/page";
 import { commands } from "../commands/registry";
-import { commentIdsOf, commentOnSelection } from "../comments";
-import { startCompareDocuments, useComparisons } from "../comparisons";
-import { useComposer } from "../composer";
-import { useConversations } from "../conversations";
+import { commentOnSelection } from "../comments";
 import { core } from "../core";
-import { AnalysisTableView } from "../editor/AnalysisTableView";
-import { AnswerView } from "../editor/AnswerView";
-import { holdsAiText } from "../editor/aiText";
-import { AppliedEditLine, appliedLineIn } from "../editor/appliedEditLine";
+import { appliedLineIn } from "../editor/appliedEditLine";
 import { BlockHandle } from "../editor/BlockHandle";
-import { BlockCommands } from "../editor/blockCommands";
-import { BlockOrigins } from "../editor/blockOrigins";
-import { CalculatedFigureView } from "../editor/CalculatedFigureView";
-import { ChartView } from "../editor/ChartView";
 import { CheckBadge } from "../editor/CheckBadge";
 import { CitationStylePrompt } from "../editor/CitationStylePrompt";
-import { CitationView } from "../editor/CitationView";
 import { CiteSearch } from "../editor/CiteSearch";
-import { CodeBlockView } from "../editor/CodeBlockView";
 import { AskedComment, CommentLayer, CommentsButton, DraftComment } from "../editor/CommentLayer";
-import { comparisonCellView } from "../editor/ComparisonCellView";
-import { ComparisonRowView } from "../editor/ComparisonRowView";
-import { ComparisonTableView } from "../editor/ComparisonTableView";
-import { checklistLabel } from "../editor/checklistLabel";
 import { useCardPlace } from "../editor/checkPlace";
-import { CitationClusters } from "../editor/citationClusters";
-import { CitationNumbers, redrawFootnotes, setCitationForm } from "../editor/citationNumbers";
-import { CitedWords } from "../editor/citedWords";
+import { redrawFootnotes, setCitationForm } from "../editor/citationNumbers";
 import { type CitePlace, offerCite } from "../editor/citeRequest";
-import {
-  ClaimChecks,
-  type ClaimContext,
-  figurePlacesOf,
-  setClaimContext,
-} from "../editor/claimChecks";
+import { type ClaimContext, figurePlacesOf, setClaimContext } from "../editor/claimChecks";
 import { useClickBelowNote } from "../editor/clickBelowNote";
-import { commentDecorations } from "../editor/commentSchema";
-import { CopyCitations } from "../editor/copyCitations";
-import { DocumentChipView } from "../editor/DocumentChipView";
-import { useDefaultStyleNotice } from "../editor/defaultStyleNotice";
-import { DocumentChipKeys } from "../editor/documentChipKeys";
 import {
+  citationView,
+  createMindEditor,
+  editorPropsFor,
+  type MindEditorHost,
+} from "../editor/createMindEditor";
+import { useDefaultStyleNotice } from "../editor/defaultStyleNotice";
+import {
+  buildNoteHintText,
   EndHint,
   type HintPlace,
   type HintText,
   isEmptyMind,
-  isTitleLine,
 } from "../editor/EndHint";
-import { selectionForEdit } from "../editor/editSelection";
-import { explainSelection } from "../editor/explainSelection";
 import { FindBar } from "../editor/FindBar";
 import { FootnoteArea } from "../editor/FootnoteArea";
 import { FootnotePopover } from "../editor/FootnotePopover";
-import { type FootnoteLabel, footnoteView } from "../editor/FootnoteView";
-import { FigureEvidence } from "../editor/figureEvidence";
-import { FindInMind } from "../editor/findInMind";
-import { FootnoteKeys, focusNow } from "../editor/footnoteSchema";
-import { HeldSelection } from "../editor/heldSelection";
-import { InlineImageView } from "../editor/InlineImageView";
+import type { FootnoteLabel } from "../editor/FootnoteView";
+import { focusAtEdge, focusNow } from "../editor/footnoteSchema";
 import { drawHistory } from "../editor/keptHistories";
 import { LinkBubble } from "../editor/LinkBubble";
 import { useLibraryListsVersion } from "../editor/libraryVersion";
-import { ListKeys } from "../editor/listKeys";
 import { MarginChecks } from "../editor/MarginChecks";
-import { MathEditing, MathEditor } from "../editor/MathEditor";
-import { MissingNumberView, missingNumberWordsNow } from "../editor/MissingNumberView";
-import { MeetingFillPlace } from "../editor/meetingFillPlace";
-import { MeetingNotes } from "../editor/meetingNotes";
+import { MathEditor } from "../editor/MathEditor";
+import type { MathVisit } from "../editor/mathVisit";
+import { registerMeetingNote } from "../editor/meetingNotes";
 import {
-  CompareSheetSlotContext,
-  ComposerDockContext,
   MindIdContext,
   PageSlotsContext,
   SignOffsContext,
   WordPageContext,
 } from "../editor/mindContext";
-import {
-  MyNotes,
-  MyNotesHistory,
-  type MyNotesStep,
-  myNotesEmpty,
-  showMyNotes,
-} from "../editor/myNotes";
+import { type MyNotesStep, myNotesEmpty, showMyNotes } from "../editor/myNotes";
 import { NoteOutline } from "../editor/NoteOutline";
 import { ListMenu } from "../editor/NumberingMenu";
-import { NoteKeymap } from "../editor/noteKeymap";
-import { noteExtensions } from "../editor/noteSchema";
-import { NoteTabs } from "../editor/noteTabs";
-import { NoteUndoKeys } from "../editor/noteUndoKeys";
 import { registerMindEditor } from "../editor/openEditors";
-import { pageBreakView, relabelBreaks } from "../editor/PageBreakView";
+import { relabelBreaks } from "../editor/PageBreakView";
 import { PageMenu } from "../editor/PageMenu";
-import { PictureView } from "../editor/PictureView";
 import { ProposalBars, ProposalControls } from "../editor/ProposalBars";
-import { PageCaret } from "../editor/pageCaret";
 import { EXPORT_PICTURE_MAX_WIDTH, exportPictureMaxWidth } from "../editor/pictureResize";
-import { Pictures } from "../editor/pictures";
-import { editorDoc, ProposalReview, relabelProposals } from "../editor/proposalReview";
-import { ProposalRewrites } from "../editor/proposalRewrites";
-import { QuestionView } from "../editor/QuestionView";
-import { askInEditor, QuestionCommands } from "../editor/questionCommands";
-import { QuestionFold } from "../editor/questionFold";
+import { editorDoc, relabelProposals } from "../editor/proposalReview";
 import { ReferencesBlock } from "../editor/ReferencesBlock";
 import { ReviewFold, ReviewPane } from "../editor/ReviewPane";
-import { ReviewPick } from "../editor/reviewPick";
-import { ScopePicker } from "../editor/ScopePicker";
-import { type SelectionAction, SelectionMenu } from "../editor/SelectionMenu";
-import { SlashMenu } from "../editor/SlashMenu";
-import { ShiftClickSelection } from "../editor/shiftClickSelection";
+import { SelectionMenu } from "../editor/SelectionMenu";
 import { type CursorAtLeaving, cursorAtLeaving, cursorToKeep } from "../editor/shownSelection";
 import { useSignOffs } from "../editor/signOffActions";
-import {
-  citeWhileWritingItems,
-  compareSlashItem,
-  noteSlashItems,
-  skillSlashItems,
-} from "../editor/slashItems";
-import { deckSlides, SlideBreaks } from "../editor/slideBreaks";
-import { StreamedDraft } from "../editor/streamedDraft";
-import { Suggestions } from "../editor/suggestions";
 import { TableGridPicker } from "../editor/TableGridPicker";
 import { TableMenu } from "../editor/TableMenu";
-import { TableOfContentsView } from "../editor/TableOfContentsView";
-import { TableKeys } from "../editor/tableCommands";
 import { reviewItemsIn } from "../editor/theirChanges";
-import { TitleLine } from "../editor/titleLine";
-import { SmartTypography } from "../editor/typography";
-import { UncheckedFigures } from "../editor/uncheckedFigures";
-import type { EditWithAiField } from "../editor/useEditField";
 import { useMenuEditLine } from "../editor/useMenuEditLine";
 import { useVerification } from "../editor/useVerification";
-import { wordAtomView, wordBlockView } from "../editor/WordAtomView";
 import { useCountSettings, WordCount } from "../editor/WordCount";
 import { OriginalNotAdded, useWordFile, WordImportProgress } from "../editor/WordOrigin";
 import { WordTableFades } from "../editor/WordTableFades";
 import { useWordLookStyle } from "../editor/wordLookStyle";
-import { WordMarkerKeys } from "../editor/wordMarkerKeys";
-import { WordPaste } from "../editor/wordPaste";
-import { setWritingPlace, WritingPlace } from "../editor/writingPlace";
-import { requestEdit, startEditing, TRANSLATE_LANGUAGES, useEdits } from "../editWithAi";
+import { setWritingPlace } from "../editor/writingPlace";
+import { useEdits } from "../editWithAi";
 import { clearFigureRows, publishFigureRows, useFigureSchedule } from "../figures";
 import { useFirstOpen } from "../firstOpen";
 import { translateNow, useT } from "../i18n";
 import { useJudgedNow } from "../judgedNow";
 import { useKeptScope, useMindScope } from "../keptScope";
-import { markSelectionAsMine } from "../markAsMine";
-import { fillNextIn, fillStateIn } from "../meetingFillSteps";
-import { useMeetingOf, useMeetings } from "../meetings";
+import { useMeetingOf } from "../meetings";
 import {
   focusTaken,
   meetingNoteViewFor,
@@ -214,19 +128,15 @@ import {
 } from "../meetingViews";
 import { openMindCopy } from "../mindCopies";
 import { mindExplained, rememberMindExplained } from "../mindExplained";
-import { isWritingIn } from "../mindStatus";
 import { followMindStyle } from "../mindStyles";
 import { useMindTools } from "../mindTools";
 import { onMindWriting, writingPartOf, writingPlaceOf } from "../mindWriting";
 import { forgetNewMindKeys, takeNewMindKeys } from "../newMindKeys";
 import { firstOpenOf } from "../nudges";
-import { writingAsAsked } from "../ownAiInNote";
-import { hiddenForOwnAiNow, ownAiOnlyNow, useHiddenForOwnAi, useOwnAiOnly } from "../ownAiPanel";
+import { useNoteAskShown } from "../ownAiInNote";
 import { holdReviewable, useReviewPanes } from "../reviewPane";
 import { holdShownPage } from "../shownPages";
-import { skillDescription, skillTitle } from "../skills";
 import { useAppStore } from "../store";
-import { askForSuggestion, describeSuggestion } from "../suggestions";
 import {
   holdTabCopy,
   type NotePlace,
@@ -235,25 +145,17 @@ import {
   type TabCopy,
   tabCopyNow,
 } from "../tabCopies";
+import { acquireTabEditor, attachEditorHost, holdMountedTabEditor } from "../tabEditors";
 import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
-import { hasWallOutsideFolder, keptInsideName, type WallLibrary, wallsOf } from "../walls";
-import { forgetReadMind, publishReadMindEmpty } from "./assistant/readMind";
-import { CompareSheet } from "./CompareSheet";
+import { keptInsideName, type WallLibrary, wallsOf } from "../walls";
+import { ExampleLine } from "./ExampleLine";
 import { StartGuide, useIsExample } from "./GettingStarted";
-import {
-  CircleCheckIcon,
-  ExplainIcon,
-  ImproveIcon,
-  MineLineIcon,
-  ShortenIcon,
-  TranslateIcon,
-} from "./icons";
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
-import { meetingTemplateSlashItems } from "./meetings/MeetingTemplatePicker";
-import { NoteAsk, NoteConversationButton } from "./noteAsk/NoteAsk";
+import { NoteAsk } from "./noteAsk/NoteAsk";
+import { forgetReadMind, publishReadMindEmpty } from "./readMind";
 import { setNoteMoreFilled } from "./tabs/noteControls";
 import { useTabPlace } from "./tabs/tabItems";
 
@@ -456,13 +358,13 @@ function holdBlockAtTop(editor: Editor, view: HTMLElement, top: NonNullable<Note
       stop();
       return;
     }
-    const block = [...editor.view.dom.children].find(
-      (child) => child instanceof HTMLElement && child.dataset.id === top.blockId,
-    );
-    if (!block) return;
-    view.scrollTop +=
-      block.getBoundingClientRect().top - view.getBoundingClientRect().top + top.into;
-    held = view.scrollTop;
+    for (const block of editor.view.dom.children) {
+      if (!(block instanceof HTMLElement) || block.dataset.id !== top.blockId) continue;
+      view.scrollTop +=
+        block.getBoundingClientRect().top - view.getBoundingClientRect().top + top.into;
+      held = view.scrollTop;
+      break;
+    }
   };
   const moved = () => {
     if (held !== null && Math.abs(view.scrollTop - held) > 1) stop();
@@ -488,9 +390,14 @@ function holdBlockAtTop(editor: Editor, view: HTMLElement, top: NonNullable<Note
  * view, which putting the cursor back doesn't move; a click on the tab, or a shortcut that showed
  * it, puts the focus there. On the Transcript view the notes don't show, so the focus stays put.
  */
-function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefined): void {
+function useTabPlaceKept(
+  editor: Editor,
+  mindId: string,
+  tabId: string | undefined,
+  ready: boolean,
+): void {
   useLayoutEffect(() => {
-    if (!tabId || editor.isDestroyed) return;
+    if (!tabId || !ready || editor.isDestroyed) return;
     const scroller = () => editor.view.dom.closest<HTMLElement>(".mind-scroller");
     const binding = ySyncPluginKey.getState(editor.state)?.binding;
     const place = placeIn(tabId, mindId);
@@ -503,13 +410,13 @@ function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefin
       const size = editor.state.doc.content.size;
       if (anchor !== null && head !== null && anchor <= size && head <= size) {
         const { doc } = editor.state;
-        const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
-        editor.view.dispatch(
-          editor.state.tr.setSelection(selection).setMeta("addToHistory", false),
-        );
+        const next = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+        if (!next.eq(editor.state.selection)) {
+          editor.view.dispatch(editor.state.tr.setSelection(next).setMeta("addToHistory", false));
+        }
       }
       const shown = scroller();
-      if (shown) {
+      if (shown && place.scrollTop > 0) {
         shown.scrollTop = place.scrollTop;
         if (place.top) release = holdBlockAtTop(editor, shown, place.top);
       }
@@ -527,25 +434,25 @@ function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefin
     return () => {
       stopFocus();
       release();
-      editor.view.dom.removeEventListener("focusout", leaving);
+      if (!editor.isDestroyed) editor.view.dom.removeEventListener("focusout", leaving);
       const bound = editor.isDestroyed ? null : ySyncPluginKey.getState(editor.state)?.binding;
       if (!bound) return;
       const relative = (position: number) =>
         absolutePositionToRelativePosition(position, bound.type, bound.mapping);
       const { anchor, head } = cursorToKeep(editor, left);
       const view = scroller();
+      const scrollTop = view?.scrollTop ?? 0;
       rememberPlace(tabId, mindId, {
         anchor: relative(anchor),
         head: relative(head),
-        scrollTop: view?.scrollTop ?? 0,
-        top: view ? blockAtTop(editor, view) : null,
+        scrollTop,
+        top: view && scrollTop > 0 ? blockAtTop(editor, view) : null,
       });
     };
-  }, [editor, mindId, tabId]);
+  }, [editor, mindId, tabId, ready]);
 }
 
 /** Stands in for the hint's button in its translated words, which are split around it. */
-const ASK = "\uE000";
 
 /**
  * A local copy of the Mind's Yjs document, kept in step with the core's
@@ -618,106 +525,12 @@ export function MindEditor({ mindId }: { mindId: string }) {
   );
 }
 
-const editorPropsFor = (label: string, emptyFormula: string) => ({
-  attributes: {
-    "data-testid": "mind-editor",
-    "aria-label": label,
-    class: "mind-editor",
-    // Shown in a formula that has no LaTeX yet (see styles.css).
-    style: `--empty-formula: ${JSON.stringify(emptyFormula)}`,
-  },
-  // The cursor scrolled into view stays clear of the bar of changes at the Mind's top (ProposalBars).
-  scrollMargin: { top: 48, right: 5, bottom: 5, left: 5 },
-});
-
-/**
- * A Citation redraws when it changes, and when an edit renumbers it (its
- * number comes in a decoration, see `CitationNumbers`), not on every edit.
- */
-const citationView = ReactNodeViewRenderer(CitationView, {
-  as: "span",
-  update: ({ oldNode, newNode, oldDecorations, newDecorations, updateProps }) => {
-    if (newNode.type !== oldNode.type) return false;
-    if (newNode !== oldNode || oldDecorations !== newDecorations) updateProps();
-    return true;
-  },
-});
-
-/**
- * A chart takes its own pointer and keys (its menus, its values' focus and
- * cards), so the editor doesn't select or type over it; a press on its edge
- * still selects it as a Block, and ⌘Z / ⌘⇧Z reach the editor's undo from it.
- */
-const chartEvents: Parameters<typeof ReactNodeViewRenderer>[1] = {
-  stopEvent: ({ event }) => {
-    const target = event.target;
-    if (!(target instanceof Element) || !target.closest("[data-chart-ui]")) return false;
-    if (event.type.startsWith("drag") || event.type === "drop") return false;
-    if (event.type === "copy" || event.type === "cut" || event.type === "paste") return false;
-    const undo =
-      event instanceof KeyboardEvent &&
-      (event.metaKey || event.ctrlKey) &&
-      /^[zy]$/i.test(event.key) &&
-      !(target instanceof HTMLInputElement);
-    return !undo;
-  },
-};
-
-const isPictureControl = ({ event }: { event: Event }) => {
-  const target = event.target;
-  return (
-    target instanceof Element &&
-    (target.closest("[data-picture-alt]") !== null ||
-      target.closest("[data-picture-resize]") !== null)
-  );
-};
-
-/**
- * A picture pasted into the Note (#1937): it takes its own pointer over the
- * alt text's line and corner resize handles, so the editor doesn't type into
- * or drag-select over them; the picture itself is the editor's to select and
- * drag like any Block.
- */
-const pictureView = ReactNodeViewRenderer(PictureView, {
-  stopEvent: isPictureControl,
-});
-
-const inlineImageView = ReactNodeViewRenderer(InlineImageView, {
-  as: "span",
-  stopEvent: isPictureControl,
-});
-
-/**
- * A comparison table (#98): its title line, heading row and "+ Question" take
- * their own pointer and keys, so the editor doesn't select or type over them;
- * its cells are content the editor draws, never typed in.
- */
-const comparisonStopEvent = ({ event }: { event: Event }) => {
-  const target = event.target;
-  if (!(target instanceof Element) || !target.closest("[data-comparison-ui]")) return false;
-  if (event.type.startsWith("drag") || event.type === "drop") return false;
-  const undo =
-    event instanceof KeyboardEvent &&
-    (event.metaKey || event.ctrlKey) &&
-    /^[zy]$/i.test(event.key) &&
-    !(target instanceof HTMLInputElement);
-  return !undo;
-};
-
-const comparisonViews = {
-  table: ReactNodeViewRenderer(ComparisonTableView, { stopEvent: comparisonStopEvent }),
-  // A row's head takes its own pointer and keys: its menu, Open, Delete and its drag.
-  row: ReactNodeViewRenderer(ComparisonRowView, { stopEvent: comparisonStopEvent }),
-  cell: comparisonCellView,
-};
-
 /**
  * Notes (see `noteExtensions`), Questions and Answers in the Mind's Yjs
  * document, with the slash menu, the "@" picker of a Question's Search scope,
  * the drag handle, the formatting menu, the table menu, smart typography, the LaTeX field,
  * suggestions as the User writes (see `Suggestions`),
- * the margin column of Citation checks, and the composer, where Questions
- * are asked (drawn in the assistant, when it reads this Mind: `ComposerDockContext`).
+ * and the margin column of Citation checks.
  *
  * Every text starts at one edge: the column (styles.css, `.mind-column`) has
  * a left margin for the controls (the block handle, a Question's spark and
@@ -739,13 +552,7 @@ function MindEditorView({
   const t = useT();
   const isExample = useIsExample(mindId);
   const place = useCardPlace(mindId);
-  const dock = useContext(ComposerDockContext);
   const slots = useContext(PageSlotsContext);
-  // The check badge stands with the Note's own controls at its top right (#3677).
-  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
-  const badgeTarget = headSlot ?? slots.badge ?? null;
-  const sheetSlot = useContext(CompareSheetSlotContext);
-  const comparing = useComparisons((state) => state.sheets[mindId] !== undefined);
   /**
    * Whether the Mind's cursor is where Add to note puts an Answer (#201): since
    * the editor last had the focus, only the assistant (its composer, its
@@ -779,29 +586,20 @@ function MindEditorView({
   const notesFocus = notesAsked ?? mineAsked;
   // The example Mind invites a Question of one's own at its end.
   const [explained, setExplained] = useState(mindExplained);
-  const hintText = (place: HintPlace): HintText => {
-    if (place === "empty" && meetingKind) {
-      return {
-        before: t(
-          meetingKind === "memo"
-            ? "memos.hint"
-            : meeting?.status === "stopped"
-              ? "meetings.hint.notes"
-              : "meetings.hint.agenda",
-        ),
-        ask: "",
-        after: "",
-      };
-    }
-    const key =
-      place === "empty"
-        ? explained
-          ? "editor.hint.empty"
-          : "editor.hint.first"
-        : "editor.hint.afterAnswer";
-    const [before = "", after = ""] = t(key, { ask: ASK }).split(ASK);
-    return { before, ask: t(`${key}.ask`, { shortcut: shortcutLabel("composer.focus") }), after };
-  };
+  const noteAskShown = useNoteAskShown(mindId);
+  const hintText = useCallback(
+    (place: HintPlace): HintText =>
+      buildNoteHintText({
+        t,
+        place,
+        meetingKind,
+        meetingStopped: meeting?.status === "stopped",
+        explained,
+        noteAskShown,
+        shortcut: shortcutLabel("composer.focus"),
+      }),
+    [t, meetingKind, meeting?.status, explained, noteAskShown],
+  );
   const label = t("mind.editor.label");
   const emptyFormula = t("editor.math.empty");
   /** How a footnote's marker is named, in the interface's language as it is now. */
@@ -814,13 +612,21 @@ function MindEditorView({
       : text
         ? t("editor.footnote.labelWithText", { number, text })
         : t("editor.footnote.label", { number });
-  const [exportWidth, setExportWidth] = useState(EXPORT_PICTURE_MAX_WIDTH);
+  const [pageFrame, setPageFrame] = useState(() => ({
+    width: EXPORT_PICTURE_MAX_WIDTH,
+    unit: lengthUnitFor(navigator.language),
+  }));
   useEffect(() => {
     let active = true;
     void core
       .getPageSetup(mindId)
       .then((setup) => {
-        if (active) setExportWidth(exportPictureMaxWidth(setup));
+        if (active) {
+          setPageFrame({
+            width: exportPictureMaxWidth(setup),
+            unit: setup.unit ?? lengthUnitFor(navigator.language),
+          });
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -828,215 +634,104 @@ function MindEditorView({
     };
   }, [mindId]);
 
-  /** The position of the formula whose LaTeX is being edited. */
-  const [editingMath, setEditingMath] = useState<number | null>(null);
+  /** The formula whose LaTeX is being edited, and the visit that made it, if one did. */
+  const [editingMath, setEditingMath] = useState<{ pos: number; visit?: MathVisit } | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */
   const wordState = useWordFile(doc);
   const importing = wordState.progress !== null;
   /** The Mind's citation style, followed as it changes (#289). */
   const styleChoice = useMindStyleChoice(doc);
-  const formRef = useRef<CitationForm>(citationForm(styleChoice.chosen ?? "numbered", undefined));
-  const liveRef = useRef<CitationLive>({ documents: null });
-  const initialClaimContextRef = useRef<ClaimContext>(initialClaimContextOf(mindId, doc));
-  initialClaimContextRef.current = initialClaimContextOf(mindId, doc);
 
-  const editor = useEditor(
-    {
-      editable: !readOnly,
-      // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
-      // serializer never bypasses `transformCopied` by reading raw `editor.state.doc` (#4059).
-      enableCoreExtensions: { clipboardTextSerializer: false },
-      editorProps: editorPropsFor(label, emptyFormula),
-      shouldRerenderOnTransaction: false,
-      extensions: [
-        ...noteExtensions({
-          checklistLabel,
-          onEditMath: setEditingMath,
-          codeBlockView: ReactNodeViewRenderer(CodeBlockView),
-          questionView: ReactNodeViewRenderer(QuestionView),
-          answerView: ReactNodeViewRenderer(AnswerView),
-          citationView,
-          underWall: () => {
-            const state = useAppStore.getState();
-            const folderId = state.minds.find((each) => each.id === mindId)?.folderId ?? null;
-            return hasWallOutsideFolder(state.library ?? null, folderId);
-          },
-          calculatedFigureView: ReactNodeViewRenderer(
-            (props) => <CalculatedFigureView {...props} doc={doc} />,
-            { as: "span" },
-          ),
-          missingNumberView: ReactNodeViewRenderer(MissingNumberView, { as: "span" }),
-          missingNumberWords: missingNumberWordsNow,
-          analysisTableView: ReactNodeViewRenderer(
-            (props) => <AnalysisTableView {...props} doc={doc} />,
-            { as: "span" },
-          ),
-          footnoteView: footnoteView(() => footnoteLabel.current),
-          documentChipView: ReactNodeViewRenderer(DocumentChipView, { as: "span" }),
-          comparisonViews,
-          chartView: ReactNodeViewRenderer(
-            (props) => <ChartView {...props} doc={doc} />,
-            chartEvents,
-          ),
-          wordAtomView,
-          wordBlockView,
-          pageBreakView,
-          tableOfContentsView: ReactNodeViewRenderer(TableOfContentsView),
-          pictureView,
-          inlineImageView,
-        }),
-        // Footnotes are numbered as the Mind's citation style counts its Citations (#289), their
-        // checks settled as the live Documents have them (#2292).
-        CitationNumbers.configure({
-          form: () => formRef.current,
-          live: () => liveRef.current,
-        }),
-        // Pressed words open their Citations' or check's card, so numbers can hide (#4155).
-        CitedWords.configure({ numbersShown: citationNumbersShown }),
-        // Pictures pasted or dropped into the Note, and the picture chosen with "/" (#1937).
-        Pictures,
-        CitationClusters,
-        ClaimChecks.configure({ context: () => initialClaimContextRef.current }),
-        // The quiet underline of each live comment, and where a click on it finds the card (#328).
-        commentDecorations(() => commentIdsOf(doc)),
-        // A figure an Answer read from a scan's unsure word shows quietly, with a "?" (#535).
-        UncheckedFigures,
-        SlideBreaks.configure({
-          slides: () => (doc ? deckSlides(doc) : null),
-          label: (n) => translateNow("verify.slide", { n }),
-        }),
-        CopyCitations.configure({
-          figureRuns: (selected) => (doc ? figureRunsFor(doc, selected) : []),
-          folderId: () =>
-            useAppStore.getState().minds.find((each) => each.id === mindId)?.folderId ?? null,
-          mindId: () => mindId,
-        }),
-        FootnoteKeys,
-        DocumentChipKeys,
-        WordMarkerKeys,
-        ListKeys,
-        MeetingFillPlace,
-        MeetingNotes.configure({
-          mindId,
-          doc,
-          time: () =>
-            writingTime(
-              useMeetings.getState().meetings.find((each) => each.mindId === mindId),
-              Date.now(),
-            ),
-        }),
-        Collaboration.configure({
-          document: doc,
-          field: MIND_CONTENT_FIELD,
-          ...(history && { yUndoOptions: { undoManager: history } }),
-        }),
-        NoteUndoKeys,
-        // One tab of the Note shown at a time (#3414).
-        NoteTabs.configure({ mindId }),
-        MyNotes,
-        MyNotesHistory.configure({
-          fillNext: fillNextIn,
-          fillState: fillStateIn,
-          tell: (said) => tellMyNotes.current(said),
-        }),
-        FigureEvidence.configure({ doc }),
-        // Notes added from an Answer, with their links back to it (#201).
-        BlockOrigins.configure({ doc }),
-        Placeholder.configure({
-          // An empty Mind's line and the line after an Answer have their hint drawn over them (EndHint).
-          placeholder: ({ editor: current, node, pos }) => {
-            // A Note's title line opens its first tab, after the tab's own Block (#3414).
-            const first = current.state.doc.firstChild;
-            const titleAt = first?.type.name === NOTE_TAB_NODE ? first.nodeSize : 0;
-            if (pos === titleAt && isTitleLine(node)) return placeholder.current.title;
-            if (isEmptyMind(current.state.doc)) return "";
-            const before = current.state.doc.resolve(pos).nodeBefore;
-            return before?.type.name === ANSWER_BLOCK ? "" : placeholder.current.body;
-          },
-        }),
-        Focus.configure({ className: "has-focus", mode: "shallowest" }),
-        TitleLine,
-        WordPaste,
-        SmartTypography,
-        SlashMenu.configure({
-          items: (place) => {
-            const { skills: all, settings } = useAppStore.getState();
-            const language = settings?.language ?? "en";
-            const skills = skillSlashItems(
-              all.filter((skill) => !skill.meetingTemplate),
-              (skill) => skillDescription(skill, (key, params) => translate(language, key, params)),
-              (skill) => {
-                // For the Question asked next, from the composer, which goes on this line.
-                useComposer.getState().update(mindId, { skill });
-                useComposer.getState().requestFocus();
-              },
-              (skill) => skillTitle(skill.name, (key, params) => translate(language, key, params)),
-            );
-            const compare = compareSlashItem(
-              (afterBlockId) => void startCompareDocuments(mindId, afterBlockId),
-            );
-            const writing = citeWhileWritingItems(
-              translateNow("editor.slash.citeHint"),
-              (current, range) => setCite({ editor: current, from: range.from, to: range.to }),
-            );
-            // A Skill is the panel's, which a User with only their own AI never sees (#3612).
-            const offered = ownAiOnlyNow() ? [] : skills;
-            if (place === "question") return offered;
-            const meeting = useMeetings.getState().meetings.find((item) => item.mindId === mindId);
-            const templates = meetingTemplateSlashItems(meeting, all, language);
-            return [
-              ...writing,
-              ...noteSlashItems,
-              ...(ownAiOnlyNow() ? [] : [compare]),
-              ...templates,
-              ...offered,
-            ];
-          },
-        }),
-        ScopePicker,
-        MathEditing.configure({ onEdit: setEditingMath }),
-        BlockCommands,
-        FindInMind,
-        HeldSelection,
-        ShiftClickSelection,
-        PageCaret,
-        TableKeys,
-        NoteKeymap,
-        QuestionCommands.configure({
-          onAsk: (current, questionId) => void askInEditor(current, mindId, questionId),
-        }),
-        QuestionFold.configure({ mindId }),
-        ProposalReview.configure({
-          translate: translateNow,
-          asked: (current, request) =>
-            askedInThisWindow(current, request, useConversations.getState().messages) ||
-            writingAsAsked(doc, mindId, request),
-        }),
-        ReviewPick,
-        ProposalRewrites.configure({ translate: translateNow }),
-        AppliedEditLine.configure({
-          translate: translateNow,
-          undoKeys: () => shortcutLabel("edit.undo"),
-        }),
-        WritingPlace,
-        StreamedDraft.configure({ mindId, doc }),
-        Suggestions.configure({
-          request: (request) => askForSuggestion(mindId, doc, request),
-          cancel: (requestId) =>
-            void core.cancelSuggestion(requestId).catch(useAppStore.getState().reportError),
-          accepted: (suggestionId, characters) =>
-            void core
-              .acceptSuggestion({ suggestionId, characters })
-              .catch(useAppStore.getState().reportError),
-          busy: () => isWritingIn(mindId),
-          describe: describeSuggestion,
-          reportError: (error) => useAppStore.getState().reportError(error),
-        }),
-      ],
-    },
-    [doc, readOnly, history],
+  const initialValues = useRef({
+    label,
+    emptyFormula,
+    suspended: slots.suspended,
+    chosen: styleChoice.chosen,
+  });
+  initialValues.current = {
+    label,
+    emptyFormula,
+    suspended: slots.suspended,
+    chosen: styleChoice.chosen,
+  };
+
+  const { editor, host } = useMemo(() => {
+    const build = () => {
+      const init = initialValues.current;
+      const store = useAppStore.getState();
+      const initialForm = citationForm(init.chosen ?? "numbered", undefined);
+      const initialLive: CitationLive = {
+        documents: store.status.kind === "ready" ? store.documents : null,
+        kept: store.keptCitationTexts,
+      };
+      const nextHost: MindEditorHost = {
+        placeholder: placeholder.current,
+        footnoteLabel: footnoteLabel.current,
+        form: initialForm,
+        live: initialLive,
+        initialClaimContext: initialClaimContextOf(mindId, doc),
+        tellMyNotes: tellMyNotes.current,
+        onEditMath: (pos, visit) => setEditingMath({ pos, visit }),
+        onCite: (next) => setCite(next),
+        dragHandleElement: null,
+        dragHandle: null,
+        appliedLabel: init.label,
+        appliedEmptyFormula: init.emptyFormula,
+        appliedForm: initialForm,
+        appliedLive: initialLive,
+      };
+      const nextEditor = createMindEditor({
+        mindId,
+        doc,
+        readOnly,
+        editable: !readOnly && !init.suspended,
+        history,
+        host: nextHost,
+      });
+      return { editor: nextEditor, host: nextHost };
+    };
+    if (tabId) return acquireTabEditor(tabId, mindId, { doc, readOnly, history }, build);
+    const created = build();
+    attachEditorHost(created.editor, created.host);
+    return created;
+  }, [tabId, mindId, doc, readOnly, history]);
+
+  host.placeholder = placeholder.current;
+  host.footnoteLabel = footnoteLabel.current;
+  host.tellMyNotes = tellMyNotes.current;
+  host.onEditMath = (pos, visit) => setEditingMath({ pos, visit });
+  host.onCite = (next) => setCite(next);
+
+  useLayoutEffect(() => {
+    if (tabId) {
+      const release = holdMountedTabEditor(tabId, mindId, editor);
+      return () => {
+        host.onEditMath = () => undefined;
+        host.onCite = () => undefined;
+        release();
+      };
+    }
+    return () => {
+      host.onEditMath = () => undefined;
+      host.onCite = () => undefined;
+      if (!editor.isDestroyed) {
+        const { view } = editor;
+        const setProps = view.setProps.bind(view);
+        view.setProps = (props) => {
+          if (props.nodeViews && Object.keys(props.nodeViews).length === 0) return;
+          setProps(props);
+        };
+        editor.destroy();
+      }
+    };
+  }, [tabId, mindId, editor, host]);
+  // Hold through passive effect unmount too so child useEffect cleanups finish before destroy.
+  useEffect(
+    () => (tabId ? holdMountedTabEditor(tabId, mindId, editor, false) : undefined),
+    [tabId, mindId, editor],
   );
+
   // Before the effects of what the editor holds, which find the history's steps by it.
   useLayoutEffect(() => {
     if (!history) return;
@@ -1047,11 +742,12 @@ function MindEditorView({
       history.stopCapturing();
     };
   }, [history, editor]);
-  useTabPlaceKept(editor, mindId, tabId);
+  useTabPlaceKept(editor, mindId, tabId, slots.top !== null);
 
+  const nextEditable = !readOnly && !importing && !slots.suspended;
   useEffect(() => {
-    if (!editor.isDestroyed) editor.setEditable(!readOnly && !importing);
-  }, [editor, readOnly, importing]);
+    if (!editor.isDestroyed && editor.isEditable !== nextEditable) editor.setEditable(nextEditable);
+  }, [editor, nextEditable]);
 
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
@@ -1064,22 +760,30 @@ function MindEditorView({
   const textLanguage = useMindTextLanguage(editor);
   const style = useMindCitationStyle(editor, styleChoice, textLanguage);
   const form = citationForm(style, useMindFormatting(mindId));
-  formRef.current = form;
+  host.form = form;
   useDefaultStyleNotice({ mindId, doc, style, chosen: styleChoice.chosen, readOnly });
   useCitationFormattingFor(editor, style, mindId, textLanguage, doc);
   useEffect(() => {
+    if (host.appliedForm === form) return;
+    host.appliedForm = form;
     if (!editor.isDestroyed) setCitationForm(editor.view, form);
-  }, [editor, form]);
+  }, [editor, host, form]);
   // A Citation's check, and so its footnote's place in the numbering, follows the live Documents
   // and the text kept of those unlinked (#2292).
   useEffect(() => {
-    liveRef.current = { documents, kept: keptCitationTexts };
+    if (host.appliedLive.documents === documents && host.appliedLive.kept === keptCitationTexts) {
+      return;
+    }
+    const nextLive: CitationLive = { documents, kept: keptCitationTexts };
+    host.live = nextLive;
+    host.appliedLive = nextLive;
     if (!editor.isDestroyed) redrawFootnotes(editor.view);
-  }, [editor, documents, keptCitationTexts]);
+  }, [editor, host, documents, keptCitationTexts]);
 
   useEffect(() => {
     if (readOnly) return;
     const unregister = registerMindEditor(mindId, editor);
+    const unregisterMeeting = registerMeetingNote(mindId, editor, doc);
     if (appliedLineIn(editor.state) === null) {
       const closed = takeClosedAgentChange(mindId);
       if (closed) showClosedAgentLine(editor, closed.change, closed.undoable);
@@ -1114,6 +818,7 @@ function MindEditorView({
       requestsMap.unobserve(onRequestsChange);
       doc.off("afterTransaction", onAfterTransaction);
       editor.off("transaction", onTransaction);
+      unregisterMeeting();
       unregister();
     };
   }, [editor, doc, mindId, readOnly]);
@@ -1130,7 +835,7 @@ function MindEditorView({
 
   // The commands on the Mind's text (⌘K, ⌘↵ and ⌘⌫ on its changes) act on the Mind last written in.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || slots.suspended) return;
     const lend = () => {
       noteHandle.current = { editor, mindId, doc, place };
     };
@@ -1140,11 +845,10 @@ function MindEditorView({
       editor.off("focus", lend);
       if (noteHandle.current?.editor === editor) noteHandle.current = null;
     };
-  }, [editor, mindId, doc, place, readOnly]);
+  }, [editor, mindId, doc, place, readOnly, slots.suspended]);
 
-  // The Mind the assistant reads (it draws this Mind's composer): Add to note puts an Answer
-  // here through this editor, and a second Esc in the assistant comes back here.
-  const reads = dock !== null && !readOnly;
+  // The Mind in front: Add to note puts an Answer here through this editor.
+  const reads = (slots.front ?? false) && !readOnly && !slots.suspended;
   useEffect(() => {
     if (!reads) return;
     const handle = {
@@ -1177,124 +881,25 @@ function MindEditorView({
     };
   }, [reads, editor, mindId, doc, meetingKind, tabId, revealEditor]);
 
-  // The selection menu's AI section: each applies at once (#880), as Mark as mine does.
-  const hasDocuments = useAppStore((state) => state.documents.length > 0);
-  const aiActions = useMemo((): SelectionAction[] => {
-    const available = (current: typeof editor) => selectionForEdit(current.state) !== null;
-    const run = (action: "improve" | "shorten", from?: "menu") => (current: typeof editor) =>
-      void requestEdit(current, mindId, doc, action, undefined, undefined, from);
-    return [
-      {
-        id: "improve",
-        label: "editor.ai.improve",
-        icon: <ImproveIcon />,
-        available,
-        run: run("improve", "menu"),
-      },
-      {
-        id: "shorten",
-        label: "editor.ai.shorten",
-        icon: <ShortenIcon />,
-        available,
-        run: run("shorten", "menu"),
-      },
-      {
-        id: "translate",
-        label: "editor.ai.translate",
-        icon: <TranslateIcon />,
-        available,
-        choices: TRANSLATE_LANGUAGES.map((language) => ({
-          id: language.id,
-          label: language.name,
-          run: (current) =>
-            void requestEdit(current, mindId, doc, "translate", language.prompt, undefined, "menu"),
-        })),
-        run: () => undefined,
-      },
-      {
-        id: "explain",
-        label: "editor.ai.explain",
-        icon: <ExplainIcon />,
-        available,
-        // Answered in the assistant, with the selection as a chip: the Note is left as it is (#2348).
-        run: (current) => void explainSelection(current, mindId, doc),
-      },
-      {
-        id: "check-anyway",
-        label: "claim.checkAnyway",
-        icon: <CircleCheckIcon />,
-        available: (current) =>
-          !useChecks.getState().running[mindId] && opinionAt(current, doc) !== undefined,
-        run: (current) => {
-          const opinion = opinionAt(current, doc);
-          if (opinion) checkOpinion(current, mindId, doc, opinion, place);
-        },
-      },
-      {
-        id: "check-against-documents",
-        label: hasDocuments ? "editor.ai.checkAgainstDocuments" : "editor.ai.addDocumentsToCheck",
-        icon: <CircleCheckIcon />,
-        available,
-        run: (current) =>
-          hasDocuments
-            ? void checkSentences(current, mindId, doc, "check-against-documents")
-            : void useAppStore.getState().pickDocuments(),
-      },
-      {
-        id: "mark-as-mine",
-        label: "editor.ai.markAsMine",
-        icon: <MineLineIcon />,
-        available: (current) => holdsAiText(current.state),
-        run: (current) => void markSelectionAsMine(current),
-      },
-    ];
-  }, [mindId, doc, hasDocuments, place]);
-
   useMenuEditLine(editor, mindId, readOnly);
-  const hiddenForOwnAi = useHiddenForOwnAi();
-  // As in the User's AI app's own page, the bar over a selection only formats and comments: the
-  // words go to the Note's input as its quote, and ⌘J puts the caret there (#3764).
-  const formatsOnly = useOwnAiOnly() === true;
-  const editField = useMemo(
-    (): EditWithAiField => ({
-      mindId,
-      send: (current, instruction) =>
-        void requestEdit(current, mindId, doc, "instruction", instruction, undefined, "menu"),
-      ...(reads &&
-        !hiddenForOwnAi && {
-          handOff(current: typeof editor, typed: string) {
-            if (!startEditing(current, mindId)) return;
-            const composer = useComposer.getState();
-            const draft = composer.draft(mindId).text;
-            if (typed.trim() !== "") {
-              composer.update(mindId, {
-                text: draft === "" ? typed.trim() : `${draft} ${typed.trim()}`,
-              });
-            }
-            composer.requestFocus();
-          },
-        }),
-    }),
-    [mindId, doc, reads, hiddenForOwnAi],
-  );
-
   // When the language changes: relabel. Setting the props also redraws the placeholder,
   // and the footnotes' markers, checklist boxes, breaks and changes' words are named anew.
   useEffect(() => {
+    if (host.appliedLabel === label && host.appliedEmptyFormula === emptyFormula) return;
+    host.appliedLabel = label;
+    host.appliedEmptyFormula = emptyFormula;
     editor.setOptions({ editorProps: editorPropsFor(label, emptyFormula) });
     if (editor.isDestroyed) return;
     redrawFootnotes(editor.view);
     relabelBreaks(editor.view.dom);
     relabelProposals(editor.view);
-  }, [editor, label, emptyFormula]);
+  }, [editor, host, label, emptyFormula]);
 
-  // The cursor is where Add to note puts an Answer while the focus is in the editor, or has gone
-  // from it only to the assistant the composer is in (its Answers, its menus, its header);
+  // The cursor is where Add to note puts an Answer while the focus is in the editor;
   // anywhere else, Answers go at the end of the Mind. A dialog that asks something on the way
   // (consent to send, say) gives the focus back: it doesn't count. A layout effect, so it is
   // listening before a Mind made with ⌘T takes the focus before its first frame (#2000).
   useLayoutEffect(() => {
-    const assistant = dock?.closest("[data-assistant]") ?? dock;
     const onFocusIn = (event: FocusEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
@@ -1302,8 +907,10 @@ function MindEditorView({
         cursorInMind.current = true;
         cursorPlaced.current = true;
       } else if (
-        !assistant?.contains(target) &&
-        !(target instanceof Element && target.closest("dialog"))
+        !(
+          target instanceof Element &&
+          target.closest('dialog, .note-ask-foot, [data-testid="note-column"]')
+        )
       ) {
         cursorInMind.current = false;
       }
@@ -1315,19 +922,9 @@ function MindEditorView({
     }
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
-  }, [editor, dock]);
+  }, [editor]);
 
   useKeptScope(mindId, doc);
-  // The assistant's one composer asks in this Mind while it reads it (`Assistant`).
-  const asksHere = dock !== null && !readOnly;
-  useEffect(() => {
-    if (!asksHere) return;
-    useComposer.setState({ seat: { editor, doc, mindId } });
-    return () => {
-      if (useComposer.getState().seat?.mindId === mindId) useComposer.setState({ seat: null });
-    };
-  }, [asksHere, editor, doc, mindId]);
-
   // The assistant writing changes into this Mind as they come (#202): "Writing…" where the next goes.
   // An edit asked in the selection menu changes the text in place, with no line that moves it.
   useEffect(() => {
@@ -1366,42 +963,15 @@ function MindEditorView({
   const importedFromWord = wordState.file !== null;
   useEffect(() => {
     if (!bodyHere || readOnly || editor.isDestroyed || tookTypedKeys.current) return;
-    editor.commands.focus(importedFromWord ? "start" : "end");
+    focusAtEdge(editor, importedFromWord ? "start" : "end");
     useAppStore.getState().bodyFocused();
   }, [bodyHere, readOnly, editor, importedFromWord]);
 
-  // A Question asked for from outside the editor, e.g. "Ask your own Question" in Get
-  // started, or "Ask about this Folder" in the Library, which gives its Search scope:
-  // the composer takes the focus, the Question to go at the end of the Mind.
-  const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
-  const composerShown = dock !== null;
-  useEffect(() => {
-    if (!questionHere || !composerShown) return;
-    const scope = useAppStore.getState().questionToStart?.scope;
-    if (scope) {
-      const folderId =
-        useAppStore.getState().minds.find((each) => each.id === mindId)?.folderId ?? null;
-      const kept = chosenScope(scope, folderId);
-      useComposer.getState().update(mindId, { scope: kept });
-      if (!readOnly) setMindScope(doc, kept);
-    }
-    useComposer.getState().requestFocus();
-    useAppStore.getState().questionStarted();
-  }, [questionHere, composerShown, mindId, readOnly, doc]);
-
-  /** The hint's "press ⌘J…": the composer takes the focus, the Question to go on the hint's line. */
-  const askOnLine = (pos: number) => {
+  /** The hint's "press ⌘J…": their own AI is asked about the Note (#3612). */
+  const askOnLine = useCallback(() => {
     if (editor.isDestroyed) return;
-    // With only their own AI, ⌘J asks it about the Note (#3612).
-    if (hiddenForOwnAiNow()) {
-      void commands.run("composer.focus");
-      return;
-    }
-    editor.commands.setTextSelection(pos + 1);
-    cursorInMind.current = true;
-    cursorPlaced.current = true;
-    useComposer.getState().requestFocus();
-  };
+    void commands.run("composer.focus");
+  }, [editor]);
 
   const empty = useEditorState({
     editor,
@@ -1467,23 +1037,6 @@ function MindEditorView({
     setCite(null);
   }, [doc]);
 
-  // The editor leaves with its tab's view, and Tiptap's content unmount first resets the editor's
-  // node views, which draws every paragraph of the Note again for an editor that is about to go:
-  // 40 ms or more of a very long Note's tab switch (#3115). That reset is skipped; the editor's
-  // own end, a tick later, lets the node views go without drawing anything.
-  useLayoutEffect(
-    () => () => {
-      if (editor.isDestroyed) return;
-      const { view } = editor;
-      const setProps = view.setProps.bind(view);
-      view.setProps = (props) => {
-        if (props.nodeViews && Object.keys(props.nodeViews).length === 0) return;
-        setProps(props);
-      };
-    },
-    [editor],
-  );
-
   useLayoutEffect(() => {
     if (!tabId || !slots.more) return;
     setNoteMoreFilled(tabId, true);
@@ -1508,9 +1061,10 @@ function MindEditorView({
               {reviewing && slots.reviewShown !== "beside" && (
                 <ReviewFold editor={editor} mindId={mindId} />
               )}
-              <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
+              <div data-testid="note-head-badge" className="note-head-badge">
+                <CheckBadge editor={editor} doc={doc} mindId={mindId} />
+              </div>
               <CommentsButton editor={editor} mindId={mindId} doc={doc} />
-              {!readOnly && <NoteConversationButton mindId={mindId} />}
             </>,
             slots.menu,
           )}
@@ -1538,73 +1092,33 @@ function MindEditorView({
           countShown &&
           !(firstOpen && isExample) &&
           createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
+        {slots.example &&
+          createPortal(<ExampleLine place={place} editor={editor} />, slots.example)}
         {!readOnly &&
           slots.ask &&
-          createPortal(<NoteAsk mindId={mindId} editor={editor} />, slots.ask)}
-        {badgeTarget &&
-          createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, badgeTarget)}
+          createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}
+        {!slots.menu &&
+          slots.badge &&
+          createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, slots.badge)}
         {readOnly && <MindNotice kind="read-only" />}
-        <div
-          ref={frame}
-          data-export-width={exportWidth}
-          className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
-        >
-          {wordLook && <style>{wordLook.css}</style>}
-          {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} />}
-          {typedNone && (
-            <p data-testid="my-notes-empty" className="my-notes-empty">
-              {t("meetings.mine.empty")}
-            </p>
-          )}
-          <BlockHandle editor={editor} enabled={!readOnly}>
-            <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
-              <EditorContent editor={editor} />
-            </OpinionMenu>
-          </BlockHandle>
-          {!readOnly && <ProposalControls editor={editor} mindId={mindId} />}
-          {meeting?.kind === "meeting" && (
-            <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
-          )}
-          {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
-          {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
-          <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
-          <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          {!readOnly && <TableMenu editor={editor} />}
-          {!readOnly && <TableGridPicker editor={editor} />}
-          {!readOnly && <ListMenu editor={editor} />}
-          <FootnoteArea editor={editor} citationView={citationView} />
-          {(style !== "numbered" || styleChoice.bibliography) && (
-            <ReferencesBlock
-              mindId={mindId}
-              editor={editor}
-              readOnly={readOnly}
-              byDefault={styleChoice.chosen === null && style !== "numbered"}
-            />
-          )}
-          {!readOnly &&
-            styleChoice.chosen === null &&
-            style === "numbered" &&
-            !styleChoice.promptDismissed && (
-              <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
-            )}
-        </div>
-        {guide && <StartGuide mindId={mindId} />}
-        {sheetSlot &&
-          comparing &&
-          !readOnly &&
-          createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
-        {!readOnly && (
-          <SelectionMenu
-            editor={editor}
-            ai={formatsOnly ? undefined : aiActions}
-            edit={formatsOnly ? undefined : editField}
-            comment={{
-              run: (current) => commentOnSelection(current, mindId, doc),
-            }}
-          />
-        )}
+        <MindEditorBody
+          frame={frame}
+          pageFrame={pageFrame}
+          guide={guide}
+          wordLook={wordLook}
+          readOnly={readOnly}
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          typedNone={typedNone}
+          meeting={meeting}
+          myNotes={myNotes}
+          isExample={isExample}
+          hintText={hintText}
+          askOnLine={askOnLine}
+          style={style}
+          styleChoice={styleChoice}
+        />
         {!readOnly && cite && (
           <CiteSearch
             key={`${cite.from}:${cite.to}`}
@@ -1634,9 +1148,10 @@ function MindEditorView({
         <FootnotePopover editor={editor} citationView={citationView} />
         {editingMath !== null && (
           <MathEditor
-            key={editingMath}
+            key={editingMath.pos}
             editor={editor}
-            pos={editingMath}
+            pos={editingMath.pos}
+            visit={editingMath.visit}
             onClose={() => setEditingMath(null)}
           />
         )}
@@ -1644,3 +1159,104 @@ function MindEditorView({
     </MindIdContext.Provider>
   );
 }
+
+interface MindEditorBodyProps {
+  frame: { current: HTMLDivElement | null };
+  pageFrame: { width: number; unit: string };
+  guide: boolean;
+  wordLook: ReturnType<typeof useWordLookStyle>;
+  readOnly: boolean;
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+  typedNone: boolean;
+  meeting: ReturnType<typeof useMeetingOf>;
+  myNotes: boolean;
+  isExample: boolean;
+  hintText: (place: HintPlace) => HintText;
+  askOnLine: () => void;
+  style: ReturnType<typeof useMindCitationStyle>;
+  styleChoice: ReturnType<typeof useMindStyleChoice>;
+}
+
+/**
+ * Memoized editor surface so portal slot attachment on mount doesn't re-render the editor body
+ * and its overlays a second time (#3188).
+ */
+const MindEditorBody = memo(function MindEditorBody({
+  frame,
+  pageFrame,
+  guide,
+  wordLook,
+  readOnly,
+  editor,
+  mindId,
+  doc,
+  typedNone,
+  meeting,
+  myNotes,
+  isExample,
+  hintText,
+  askOnLine,
+  style,
+  styleChoice,
+}: MindEditorBodyProps) {
+  const t = useT();
+  const commentAction = useMemo(
+    () => ({ run: (current: Editor) => commentOnSelection(current, mindId, doc) }),
+    [mindId, doc],
+  );
+  return (
+    <>
+      <div
+        ref={frame}
+        data-export-width={pageFrame.width}
+        data-length-unit={pageFrame.unit}
+        className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
+      >
+        {wordLook && <style>{wordLook.css}</style>}
+        {wordLook && <WordTableFades frame={frame} />}
+        {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
+        {typedNone && (
+          <p data-testid="my-notes-empty" className="my-notes-empty">
+            {t("meetings.mine.empty")}
+          </p>
+        )}
+        <BlockHandle editor={editor} enabled={!readOnly}>
+          <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
+            <EditorContent editor={editor} />
+          </OpinionMenu>
+        </BlockHandle>
+        {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
+        {meeting?.kind === "meeting" && (
+          <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
+        )}
+        {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
+        {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
+        <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
+        <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+        <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+        {!readOnly && <TableMenu editor={editor} />}
+        {!readOnly && <TableGridPicker editor={editor} />}
+        {!readOnly && <ListMenu editor={editor} />}
+        <FootnoteArea editor={editor} citationView={citationView} />
+        {(style !== "numbered" || styleChoice.bibliography) && (
+          <ReferencesBlock
+            mindId={mindId}
+            editor={editor}
+            readOnly={readOnly}
+            byDefault={styleChoice.chosen === null && style !== "numbered"}
+          />
+        )}
+        {!readOnly &&
+          styleChoice.chosen === null &&
+          style === "numbered" &&
+          !styleChoice.promptDismissed && (
+            <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
+          )}
+      </div>
+      {guide && <StartGuide />}
+      {!readOnly && <SelectionMenu editor={editor} comment={commentAction} />}
+    </>
+  );
+});

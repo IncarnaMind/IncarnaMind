@@ -66,7 +66,10 @@ import {
   type WordSource,
 } from "../../api";
 import { emuToPixels } from "../../pageDefaults";
+import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { headingLevelOf, paragraphHeadingLevel, textIn } from "./docx";
+import { CommentPlaces } from "./docxCommentPlaces";
+import { readWordComments } from "./docxComments";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
   NS_STRICT,
@@ -380,78 +383,6 @@ function readNumbering(xml: string | undefined, styles: Styles): Numbering {
     if (levels && (abstracts.get(abstract)?.size ?? 0) === 0) abstracts.set(abstract, levels);
   }
   return { abstracts, nums };
-}
-
-/** A comment's author, date and text, and its place in the file (#328). */
-interface Comment {
-  author: string;
-  date: string;
-  text: string;
-  /** Its last paragraph's `w14:paraId`, which `commentsExtended.xml` names; null when it has none. */
-  paraId: string | null;
-  /** The `w14:paraId` of the comment it replies to; null for a comment of its own. */
-  parentParaId: string | null;
-  /** `w15:done`: the file marks it resolved. */
-  done: boolean;
-}
-
-/**
- * The file's comments as the Mind's own (#328): one record per thread, its
- * replies in the file's order, and the resolved state `commentsExtended.xml`
- * gives. Each record's id names it in the comment mark on its words.
- */
-function commentThreads(comments: Map<string, Comment>): {
-  records: MindComment[];
-  idOfWord: Map<string, string>;
-} {
-  const idOfWord = new Map<string, string>();
-  const byWord = new Map<string, MindComment>();
-  const byParaId = new Map<string, MindComment>();
-  for (const [wordId, comment] of comments) {
-    // Derived from the file's id, so reading the package again gives the same marks: a commented
-    // paragraph read for its look isn't taken for one the User edited (#328).
-    const id = `word-comment-${wordId}`;
-    // Word's dates are UTC: a file that leaves its zone off is read as one, never as this computer's time.
-    const zone = /(?:Z|[+-]\d{2}:?\d{2})$/iu.test(comment.date.trim());
-    const parsed = Date.parse(zone ? comment.date : `${comment.date}Z`);
-    const date = Number.isNaN(parsed) ? new Date().toISOString() : new Date(parsed).toISOString();
-    const record: MindComment = {
-      id,
-      author: comment.author,
-      createdAt: date,
-      text: comment.text,
-      resolvedAt: comment.done ? date : null,
-      replies: [],
-    };
-    idOfWord.set(wordId, id);
-    byWord.set(wordId, record);
-    if (comment.paraId) byParaId.set(comment.paraId, record);
-  }
-  const records: MindComment[] = [];
-  for (const [wordId, comment] of comments) {
-    const record = byWord.get(wordId);
-    if (!record) continue;
-    const parent = comment.parentParaId ? byParaId.get(comment.parentParaId) : undefined;
-    const idNumber = Number(wordId);
-    const word =
-      Number.isInteger(idNumber) && idNumber >= 0
-        ? { word: { id: idNumber, paraId: comment.paraId } }
-        : {};
-    if (parent && parent !== record) {
-      // Word gives a reply its own range around its parent's words: the mark names the thread.
-      idOfWord.set(wordId, parent.id);
-      parent.replies.push({
-        id: record.id,
-        author: record.author,
-        createdAt: record.createdAt,
-        text: record.text,
-        ...word,
-      });
-    } else {
-      records.push({ ...record, ...word });
-    }
-  }
-  return { records, idOfWord };
 }
 
 /** The text of a part, or of an element in it: its paragraphs, a line each; a table row's cells by tabs. */
@@ -841,6 +772,7 @@ class Reader {
   private field: OpenField | null = null;
   /** The comments whose range the text being read is inside, by the file's `w:id` (#328). */
   private readonly openComments = new Set<string>();
+  private readonly commentPlaces = new CommentPlaces();
   /** Body-level marks (bookmarks, ranges) waiting for the next paragraph to hold them. */
   private pending: NodeJSON[] = [];
   /** The content of the paragraph read last, which takes marks no paragraph follows. */
@@ -931,37 +863,7 @@ class Reader {
         document,
       });
     const look = lookReader();
-    const comments = new Map<string, Comment>();
-    // `commentsExtended.xml` says which comment replies to which, and which the file marks done (#328).
-    const extended = new Map<string, { parent: string | null; done: boolean }>();
-    const extendedXml = await read("/commentsExtended");
-    for (const each of extendedXml ? elements(parseXml(extendedXml)) : []) {
-      if (each.name !== "w15:commentEx") continue;
-      const paraId = each.attrs["w15:paraId"];
-      if (!paraId) continue;
-      extended.set(paraId, {
-        parent: each.attrs["w15:paraIdParent"] ?? null,
-        done: each.attrs["w15:done"] === "1" || each.attrs["w15:done"] === "true",
-      });
-    }
-    const commentsXml = await read("/comments");
-    for (const comment of commentsXml ? elements(parseXml(commentsXml)) : []) {
-      const id = comment.attrs["w:id"];
-      if (comment.name !== "w:comment" || id === undefined) continue;
-      // A comment is named by its last paragraph's `w14:paraId`, which commentsExtended names.
-      const paragraphs = [...walk(comment)].filter((each) => each.name === "w:p");
-      const paraId = paragraphs.at(-1)?.attrs["w14:paraId"] ?? null;
-      const link = paraId ? extended.get(paraId) : undefined;
-      comments.set(id, {
-        author: comment.attrs["w:author"]?.trim() ?? "",
-        date: comment.attrs["w:date"] ?? "",
-        text: blockText(comment),
-        paraId,
-        parentParaId: link?.parent ?? null,
-        done: link?.done ?? false,
-      });
-    }
-    const { records: mindComments, idOfWord: commentIds } = commentThreads(comments);
+    const { records: mindComments, idOfWord: commentIds } = await readWordComments(read, blockText);
     const noteNumbering = noteNumberingOf(readableXml(settingsXml), child(document, "w:body"));
     const noteParts: Record<NoteKind, NotesReading | null> = { footnote: null, endnote: null };
     // A note's runs are read with the file's styles, but the Mind's look draws only its body.
@@ -1164,6 +1066,7 @@ class Reader {
       else blocks.push({ ...paragraphNode("paragraph", {}), content: this.pending });
       this.pending = [];
     }
+    this.commentPlaces.place(blocks, this.commentIds);
     this.wholeChanges(blocks);
     this.countKeptChanges();
     const { header, footer } = this.pageFurniture(body);
@@ -1532,6 +1435,7 @@ class Reader {
     this.fieldDepth = 0;
     this.field = null;
     this.inline(p, [], node.content);
+    this.commentPlaces.paragraph(node.content);
     const unfinished = this.takeField();
     if (unfinished) {
       node.content.push(
@@ -1708,7 +1612,7 @@ class Reader {
           column = end;
         }
       }
-      const rowNode: NodeJSON = { type: "tableRow", content: cells };
+      const rowNode: NodeJSON = { type: "tableRow", ...importedRowAttrs(trPr), content: cells };
       const tr = rows[r]?.element;
       if (tr) this.origins.set(rowNode, tr);
       return rowNode;
@@ -1717,14 +1621,7 @@ class Reader {
     const id = newId();
     this.sources.set(id, { n: this.place(tbl) });
     this.report.tables++;
-    return {
-      type: "table",
-      attrs: {
-        [BLOCK_ID_ATTRIBUTE]: id,
-        [WORD_LOOK_ATTRIBUTE]: tableLook.key,
-      },
-      content: tableRows,
-    };
+    return importedTableNode(id, tableLook.key, tbl, tableRows);
   }
 
   // -------------------------------------------------------------------------
@@ -1758,6 +1655,7 @@ class Reader {
             if (element.name === "w:commentRangeStart") this.openComments.add(id);
             else this.openComments.delete(id);
           }
+          if (element.name === "w:commentRangeStart") this.commentPlaces.seen(id);
           break;
         }
         case "w:r":
@@ -2023,6 +1921,7 @@ class Reader {
         break;
       case "w:commentReference":
         // The comment itself is the Mind's comment (#328), on the words its range covers.
+        this.commentPlaces.seen(element.attrs["w:id"]);
         break;
       case "w:sym":
         out.push(this.atom("symbol", this.place(element), {}));

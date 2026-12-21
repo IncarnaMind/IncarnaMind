@@ -29,9 +29,6 @@ const filed = (documentId: string, groupId: string): DocumentGroupAssignment => 
   documentId,
   groupId,
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 });
 const document = (id: string, status: Document["status"] = "ready") => ({
   id,
@@ -85,14 +82,6 @@ describe("A Document a Note's sentence may take now", () => {
         deletedGroups: [],
         assignments: [],
         documentWalls: { transcript: { wallId: "wall", byUser: true } },
-        settings: {
-          classifier: { kind: "automatic" },
-          automatic: false,
-          organizeWith: null,
-          taggingStopped: [],
-        },
-        asksFor: [],
-        reviewCount: 0,
       },
     });
     expect(readableNow("meeting", { kind: "document", id: "transcript" })).toBe(true);

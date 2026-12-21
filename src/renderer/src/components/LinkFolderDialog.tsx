@@ -63,21 +63,25 @@ function LinkFolderForm({ linking, onCancel }: { linking: LinkingFolder; onCance
   const confirm = useAppStore((state) => state.confirmLinkedFolder);
   const { path, preview, error } = linking;
   const inside = preview?.insideLinkedFolderId != null;
+  const shownPath = preview?.path ?? path;
+  const end = shownPath.replace(/[\\/]+$/, "");
+  const split = Math.max(0, end.lastIndexOf("/"), end.lastIndexOf("\\"));
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex min-w-0 items-start gap-3">
         <FolderLineIcon className="mt-0.5 shrink-0 text-ink-meta" />
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p data-testid="link-folder-name" className="truncate text-ui text-ink">
             {folderName(path)}
           </p>
           <p
             data-testid="link-folder-path"
-            title={preview?.path ?? path}
-            className="text-small leading-[18px] break-all text-ink-meta"
+            title={shownPath}
+            className="flex min-w-0 text-small leading-[18px] text-ink-meta"
           >
-            {preview?.path ?? path}
+            <span className="min-w-0 truncate">{shownPath.slice(0, split)}</span>
+            <span className="max-w-[60%] shrink-0 truncate">{shownPath.slice(split)}</span>
           </p>
         </div>
       </div>
@@ -158,12 +162,15 @@ function PreviewFacts({ preview }: { preview: LinkedFolderPreview }) {
                 : "linkedFolders.preview.files.other",
               { count: count(preview.files), size: formatBytes(preview.bytes, t) },
             )}
+        {preview.files > 0 && estimatedSeconds !== null && (
+          <>
+            {" · "}
+            <span data-testid="link-folder-time">
+              {t("linkedFolders.preview.time", { time: formatDuration(estimatedSeconds, t) })}
+            </span>
+          </>
+        )}
       </p>
-      {preview.files > 0 && estimatedSeconds !== null && (
-        <p data-testid="link-folder-time" className={`py-2 ${factClass}`}>
-          {t("linkedFolders.preview.time", { time: formatDuration(estimatedSeconds, t) })}
-        </p>
-      )}
       {onlineOnly.files > 0 && (
         <p data-testid="link-folder-online-only" className={`py-2 ${factClass}`}>
           {onlineOnly.files === 1

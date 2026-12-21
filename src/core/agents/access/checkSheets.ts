@@ -1,0 +1,224 @@
+import { mindName } from "../../../shared/naming";
+import type {
+  CheckShare,
+  CheckTask,
+  SheetDeliveryRecord,
+} from "../../answers/checks/judgedOutside";
+import type { Mind } from "../../api";
+import { keywordTerms } from "../../documents/keywords";
+import { notReadSummary } from "../../documents/notRead";
+import type { WindowedPassage } from "../../documents/search";
+import type { CallHears } from "../askedChecks";
+import { citeTag } from "../citations";
+import { allDocumentsOfGrant } from "../conversationFilesSession";
+import { fitCheckTaskPassages } from "../fitWorkbookPassages";
+import { RULES_GIVEN } from "../ownCheck";
+import { resolveCitedForTask } from "../preloadCheckPassages";
+import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
+import type { SheetFramingPlan } from "../sheetParts";
+import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
+import type { AccessStage3 } from "./base";
+import type { createCallFormat } from "./callFormat";
+import type { createCheckTargets } from "./checkTargets";
+import type { AgentCheckTask, DrawnPart } from "./checkTypes";
+import type { createCitationCore } from "./citationCore";
+import type { AdmittedPairing } from "./noteTypes";
+import type { createAccessScope } from "./scope";
+
+export function createCheckSheets(
+  base: AccessStage3,
+  callFormatMod: ReturnType<typeof createCallFormat>,
+  scopeMod: ReturnType<typeof createAccessScope>,
+  citationCoreMod: ReturnType<typeof createCitationCore>,
+  checkTargetsMod: ReturnType<typeof createCheckTargets>,
+) {
+  const {
+    asResult,
+    batchWindowFor,
+    bound,
+    deps,
+    formatPassageWindow,
+    grant,
+    pairingId,
+    refs,
+    resultFits,
+    t,
+  } = base;
+  const { clipLabel } = callFormatMod;
+  const { findPassageInScope, partialFor, scopeOf } = scopeMod;
+  const { checkReach, mint } = citationCoreMod;
+  const { noteToCheck } = checkTargetsMod;
+  const citedResolverFor = (pairing: AdmittedPairing, inScope: ReadonlySet<string>) => ({
+    findPassage: (passageId: string) => findPassageInScope(pairing, inScope, passageId),
+    formatPassage: (passage: WindowedPassage, quote: string) =>
+      // Its words alone find a like sentence first in a Passage that repeats itself (#3946).
+      asResult(pairing, passage, keywordTerms(quote), true, quote),
+    mintCiteToken: (passage: WindowedPassage, quote: string) => {
+      if (deps.notCited(passage.passageId)) return null;
+      const citation = deps.citing.citeQuote(passage.passageId, quote);
+      return citation?.check === "found" ? citeTag(mint(pairing, citation).token) : null;
+    },
+  });
+  /**
+   * A drawn task's sentences with the Passages a check reads first (#3946): those their Citations
+   * quote and the best a search of the Note's Documents finds for their words, and the [cite:…]
+   * of each quote it cites, with the Passage that shows it. Refused when the agent no longer
+   * reaches the Note once the searches end.
+   */
+  const withPassages = async (
+    mindId: string,
+    task: CheckTask,
+  ): Promise<WorkbookSentencePassages[]> => {
+    const scope = task.drawn?.documentIds ?? [];
+    const frameById = new Map((task.frames ?? []).map((each) => [each.id, each]));
+    const publicSentences = task.sentences.map(({ id: _id, ...pub }) => pub);
+    return resolveCheckTaskPassages(publicSentences, {
+      scope,
+      frameById,
+      search: (query, ids, params) => deps.search(query, ids, params),
+      windowFor: batchWindowFor(),
+      refreshScope: () => {
+        const pairing = deps.admit(pairingId);
+        noteToCheck(pairing, mindId);
+        const reach = checkReach(pairing);
+        const inScope = new Set(scope.filter((id) => reach.has(id)));
+        return {
+          inScope,
+          formatWindow: (passage, win, loc) =>
+            formatPassageWindow(pairing, passage, win, true, loc),
+          resolveCited: (sentences) =>
+            resolveCitedForTask(sentences, task.drawn?.cited, citedResolverFor(pairing, inScope)),
+        };
+      },
+    });
+  };
+  const fitted: typeof fitCheckTaskPassages = (
+    found,
+    build,
+    frameById,
+    alone,
+    fits = resultFits,
+    allowDropRequired = true,
+  ) => fitCheckTaskPassages(found, build, frameById, alone, fits, allowDropRequired);
+  const shareOf = (
+    hears: CallHears | null,
+    mindId: string,
+    create: boolean,
+  ): CheckShare | undefined =>
+    grant?.kind === "check"
+      ? grant.share
+      : grant?.kind === "conversation"
+        ? hears?.checkShare?.(mindId, create)
+        : undefined;
+  /**
+   * A line for each sheet whose rows past the cap are left to read with `sheetsFrom`, within a
+   * quarter of the bound: past that, one line names how many more and where they start (#3974).
+   */
+  const omittedSheetLines = (plan: SheetFramingPlan | undefined): string[] => {
+    const omitted = plan?.omittedCrossSheet ?? [];
+    const lines = omitted.map((item) =>
+      t("agents.check.sheetsOmitted", { sheet: item.sheet, rows: item.rows, from: item.from }),
+    );
+    const linesOf = (count: number) => {
+      const rest = omitted.length - count;
+      const first = omitted[count];
+      return rest > 0 && first
+        ? [
+            ...lines.slice(0, count),
+            t(
+              rest === 1
+                ? "agents.check.sheetsOmittedMore.one"
+                : "agents.check.sheetsOmittedMore.other",
+              { count: rest, from: first.from },
+            ),
+          ]
+        : lines;
+    };
+    return fitWhileBound(lines.length, linesOf, {
+      tokens: Math.floor(bound.tokens / 4),
+      bytes: Math.floor(bound.bytes / 4),
+    }).result;
+  };
+  /** `how` with what is left of a workbook's sheets to read before judging, first (#3974). */
+  const withSheetNotes = (
+    how: string,
+    sheetsNext: number | undefined,
+    notes: readonly string[] = [],
+  ): string => {
+    const prefixes = [
+      ...(sheetsNext !== undefined ? [t("agents.check.sheetsMore", { from: sheetsNext })] : []),
+      ...notes,
+    ];
+    return prefixes.length > 0 ? `${prefixes.join("\n")}\n\n${how}` : how;
+  };
+  /** What a check of `mind` tells of its Folder's Documents read only in part (#3962). */
+  const notReadOfCheck = (
+    pairing: AdmittedPairing,
+    mind: Mind,
+  ): { text: string | null; ids: string[] } => {
+    const scopedIds =
+      mind.folderId !== null && !allDocumentsOfGrant(grant)
+        ? scopeOf(pairing, [mind.folderId])
+        : scopeOf(pairing, undefined);
+    const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
+    return {
+      text: notReadSummary(partials),
+      ids: partials.map((each) => each.id),
+    };
+  };
+  /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
+  const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
+    mindId: mind.id,
+    title: clipLabel(mindName(mind)),
+    task: part.task,
+    ...(part.frames && part.frames.length > 0 && { frames: part.frames }),
+    sentences: part.sentences,
+    ...(part.references && { references: part.references }),
+    ...(part.passages !== undefined && { passages: part.passages }),
+    left: part.left,
+    how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
+    ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
+    ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
+    ...(notRead !== null && { notRead }),
+  });
+  const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
+    delivery.plan as SheetFramingPlan | undefined;
+  /**
+   * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
+   * at most half of what `fixed` leaves go whole beside them; larger ones leave the sentences half
+   * of it, and are given in parts in the rest.
+   */
+  const sentencesBesideSheets = (
+    fixed: object,
+    sheets: readonly string[],
+  ): { whole: boolean; within: ResultBound } => {
+    const used = resultSize(fixed);
+    const room = {
+      tokens: Math.max(0, bound.tokens - used.tokens),
+      bytes: Math.max(0, bound.bytes - used.bytes),
+    };
+    const size = resultSize(sheets);
+    if (size.tokens <= room.tokens / 2 && size.bytes <= room.bytes / 2) {
+      return { whole: true, within: bound };
+    }
+    return {
+      whole: false,
+      within: {
+        tokens: bound.tokens - Math.ceil(room.tokens / 2),
+        bytes: bound.bytes - Math.ceil(room.bytes / 2),
+      },
+    };
+  };
+  return {
+    citedResolverFor,
+    withPassages,
+    fitted,
+    shareOf,
+    omittedSheetLines,
+    withSheetNotes,
+    notReadOfCheck,
+    drawnTask,
+    planOfDelivery,
+    sentencesBesideSheets,
+  };
+}

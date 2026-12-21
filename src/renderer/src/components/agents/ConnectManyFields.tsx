@@ -154,7 +154,8 @@ export function ConnectManyFields({
   const [previews, setPreviews] = useState<Partial<Record<AgentClientId, AgentSetupPreview>>>({});
   const reportError = useAppStore((state) => state.reportError);
   const clientKey = clients.map((client) => client.id).join(",");
-  const { storage, canKeepKey, accept: acceptPlainText } = useSecretStorage(clientKey);
+  const secretState = useSecretStorage(clientKey);
+  const { canKeepKey } = secretState;
   const fileClientIds = useMemo(
     () => clients.filter((client) => client.setup === "file").map((client) => client.id),
     [clients],
@@ -202,6 +203,9 @@ export function ConnectManyFields({
   const opencode = selectedClients.find((client) => client.id === "opencode");
   const qwenCode = selectedClients.find((client) => client.id === "qwen-code");
   const kimiCode = selectedClients.find((client) => client.id === "kimi-code");
+  const antigravity = selectedClients.find((client) => client.id === "antigravity");
+  const geminiCli = selectedClients.find((client) => client.id === "gemini-cli");
+  const goose = selectedClients.find((client) => client.id === "goose");
 
   return (
     <>
@@ -284,6 +288,21 @@ export function ConnectManyFields({
           {t("agents.connect.background.kimi")}
         </p>
       )}
+      {antigravity && (
+        <p data-testid="connect-many-background-antigravity" className={dialogTextClass}>
+          {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {geminiCli && (
+        <p data-testid="connect-many-background-gemini" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {goose && (
+        <p data-testid="connect-many-background-goose" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
+        </p>
+      )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>
       <details data-testid="connect-many-details" className="flex flex-col">
         <summary className="cursor-pointer text-ui leading-5 text-ink-secondary">
@@ -347,7 +366,7 @@ export function ConnectManyFields({
       {selectedClients.length === 0 && (
         <p className={hintClass}>{t("agents.connectAll.pickApp")}</p>
       )}
-      <AgentSecretNotice storage={storage} onAccept={acceptPlainText} />
+      <AgentSecretNotice state={secretState} />
       {problem && (
         <p data-testid="connect-many-problem" role="alert" className={errorTextClass}>
           <ProblemMark />

@@ -12,21 +12,19 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { type SourceServices, startSourceServices } from "../tests/helpers/sourceServices";
+import { documentInAll, watchFolderAnnouncements } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   interceptOpenExternal,
   launchApp,
-  newMind,
-  openSteps,
   removeDataFolder,
   setWindowSize,
   urlsOpened,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
@@ -80,7 +78,7 @@ async function allowProviders(
   }
 }
 
-test("Add Documents ▾ → Find sources… asks each provider once, then adds an open-access paper as a Document in the Folder, a paywalled one as a reference and one open as a web page as a web page", async () => {
+test("+ → More → Find sources… asks each provider once, then adds an open-access paper as a Document in the Folder, a paywalled one as a reference and one open as a web page as a web page", async () => {
   // The source stand-in serves the open copy as the site's page too, so it is the web stand-in.
   const { app, window } = await launchApp(dataDir, {
     sources: services.url,
@@ -88,26 +86,17 @@ test("Add Documents ▾ → Find sources… asks each provider once, then adds a
   });
   try {
     await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
     await interceptOpenExternal(app);
     await newFolder(window, "Thesis");
     await listADocument(window);
-    await window.getByTestId("open-library").click();
+    await window.getByTestId("sidebar-all").click();
 
-    // The Library's Add Documents is a menu of the ways in, Find sources among them; with no
-    // model set up it offers no Connect an app… (#3537).
-    const add = window.getByTestId("library-add-documents");
-    await add.hover();
-    await add.click();
-    await expect(
-      window.getByTestId("library-add-documents-items").getByRole("menuitem"),
-    ).toHaveText([
-      /Add Documents…/,
-      /Link a folder…/,
-      /A web page…/,
-      /Find sources…/,
-      /Import references…/,
-    ]);
-    await window.getByTestId("library-find-sources").click();
+    // The sidebar's + has Find sources under More; it opens in All.
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await expect(window.getByTestId("plus-find-sources")).toHaveText(/Find sources…/);
+    await window.getByTestId("plus-find-sources").click();
     const panel = window.getByTestId("find-sources");
     await expect(panel).toBeVisible();
     await expect(panel.getByTestId("find-sources-query")).toBeFocused();
@@ -167,15 +156,14 @@ test("Add Documents ▾ → Find sources… asks each provider once, then adds a
       await window.screenshot({ path: join(SCREENSHOTS, "find-sources-en-1280.png") });
 
     // An open-access paper: downloaded and added as a Document, in the Folder.
+    const announcements = await watchFolderAnnouncements(window);
     const addPaper = nature.getByTestId("find-sources-add");
     await expect(addPaper).toHaveText("Add");
     await addPaper.hover();
     await addPaper.click();
     await expect(nature.getByTestId("find-sources-added")).toHaveText("Added to “Thesis” · Open");
     await expect(
-      window
-        .getByTestId("library-document")
-        .filter({ hasText: "Improving the sensitivity of in vivo CRISPR" }),
+      documentInAll(window, "Improving the sensitivity of in vivo CRISPR"),
     ).toBeVisible();
 
     // A paywalled paper: its reference only, and "Get the PDF…" opens its publisher's page.
@@ -208,9 +196,8 @@ test("Add Documents ▾ → Find sources… asks each provider once, then adds a
     await page.getByTestId("find-sources-add").click();
     await expect(page.getByTestId("find-sources-added")).toHaveText("Added to “Thesis” · Open");
     await expect(page.getByTestId("find-sources-get-pdf")).toHaveCount(0);
-    await expect(
-      window.getByTestId("library-document").filter({ hasText: "CHOPOFF" }),
-    ).toBeVisible();
+    await expect(documentInAll(window, "CHOPOFF")).toBeVisible();
+    await announcements.assertFolderFirst("Thesis", 2);
 
     // Asked once: another search asks nothing more. Esc closes the panel.
     await panel.getByTestId("find-sources-query").fill("base editing");
@@ -254,14 +241,14 @@ test("in Chinese at the narrowest window, Find sources from + fits and speaks Ch
       result(panel, "Advances in Off-Target Detection").getByTestId("find-sources-add"),
     ).toHaveText("添加引用信息");
 
-    // It fits in the Library: nothing runs off to the side, and titles wrap by word.
-    const library = window.getByTestId("library");
-    const libraryBox = await library.boundingBox();
+    // It fits in All: nothing runs off to the side, and titles wrap by word.
+    const all = window.getByTestId("all-page");
+    const allBox = await all.boundingBox();
     const panelBox = await panel.boundingBox();
-    expect(panelBox && libraryBox && panelBox.x + panelBox.width).toBeLessThanOrEqual(
-      (libraryBox?.x ?? 0) + (libraryBox?.width ?? 0),
+    expect(panelBox && allBox && panelBox.x + panelBox.width).toBeLessThanOrEqual(
+      (allBox?.x ?? 0) + (allBox?.width ?? 0),
     );
-    const scroller = library.locator(".overflow-y-auto").first();
+    const scroller = window.getByTestId("all-scroller");
     expect(
       await scroller.evaluate((element) => element.scrollWidth - element.clientWidth),
     ).toBeLessThanOrEqual(0);
@@ -283,60 +270,15 @@ test("in Chinese at the narrowest window, Find sources from + fits and speaks Ch
   }
 });
 
-test("an Answer asked to find papers searches the providers, and Show results opens them in the Library to add", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, sources: services.url });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  try {
-    await newMind(window);
-    const editor = window.getByTestId("mind-editor");
-    await editor.click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("Find papers since 2021 on CRISPR off-target detection");
-    await window.keyboard.press("Enter");
-
-    await allowProviders(
-      window,
-      ["OpenAlex", "arXiv", "PubMed"],
-      "What you or an Answer search for: the words and filters, such as years",
-    );
-    const answer = assistantAnswers(window).last();
-    await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-    await expect(answer).toContainText("I found these papers:");
-    const call = (await openSteps(window, answer)).getByTestId("answer-sources-call");
-    await expect(call).toContainText("Found sources for “CRISPR off-target detection”");
-    await expect(call).toContainText("9 found");
-    if (SCREENSHOTS)
-      await window.screenshot({ path: join(SCREENSHOTS, "find-sources-answer-en.png") });
-
-    // The same results, in the Library: nothing is sent again.
-    const sent = services.requests.length;
-    await call.getByTestId("answer-sources-show").click();
-    const panel = window.getByTestId("find-sources");
-    await expect(panel.getByTestId("find-sources-count")).toHaveText("9 results");
-    await expect(panel.getByTestId("find-sources-query")).toHaveValue(
-      "CRISPR off-target detection",
-    );
-    await expect(panel.getByTestId("find-sources-since")).toHaveValue("2021");
-    expect(services.requests).toHaveLength(sent);
-    // The Mind stays open in its tab beside the Library.
-    await expect(window.getByTestId("mind-tab")).toHaveCount(1);
-  } finally {
-    await app.close();
-  }
-});
-
 test("choosing openFDA finds a drug label and shows its disclaimer; an openFDA key is kept without being shown again", async () => {
   const { app, window } = await launchApp(dataDir, { sources: services.url });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);
     await listADocument(window);
-    await window.getByTestId("open-library").click();
-    const add = window.getByTestId("library-add-documents");
-    await add.hover();
-    await add.click();
-    await window.getByTestId("library-find-sources").click();
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await window.getByTestId("plus-find-sources").click();
     const panel = window.getByTestId("find-sources");
     const openfda = panel.getByTestId("find-sources-provider").filter({ hasText: "openFDA" });
 
@@ -392,11 +334,9 @@ test("choosing the eCFR finds a regulation marked as an unofficial compilation; 
     // Linux runners have no keyring: the key is kept in plain text, as the User would accept.
     await acceptPlainTextKeys(window);
     await listADocument(window);
-    await window.getByTestId("open-library").click();
-    const add = window.getByTestId("library-add-documents");
-    await add.hover();
-    await add.click();
-    await window.getByTestId("library-find-sources").click();
+    await window.getByTestId("plus-menu").click();
+    await window.getByTestId("plus-more").click();
+    await window.getByTestId("plus-find-sources").click();
     const panel = window.getByTestId("find-sources");
     const ecfr = panel.getByTestId("find-sources-provider").filter({ hasText: "eCFR" });
     const govinfoKey = panel.locator('[data-provider="govinfo"]');
@@ -468,7 +408,7 @@ test("choosing the eCFR finds a regulation marked as an unofficial compilation; 
     await expect(unofficial.getByTestId("find-sources-result-facts")).toContainText(
       "非官方汇编，不是官方版本",
     );
-    const scroller = window.getByTestId("library").locator(".overflow-y-auto").first();
+    const scroller = window.getByTestId("all-scroller");
     expect(
       await scroller.evaluate((element) => element.scrollWidth - element.clientWidth),
     ).toBeLessThanOrEqual(0);

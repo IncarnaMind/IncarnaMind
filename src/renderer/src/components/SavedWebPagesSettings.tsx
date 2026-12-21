@@ -1,11 +1,12 @@
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { SwitchSetting } from "./SwitchSetting";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 export function SavedWebPagesSettings() {
   const t = useT();
   const on = useAppStore((state) => state.settings?.user.keepWebPageLook);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   if (on === undefined) return null;
   return (
     <SwitchSetting
@@ -15,7 +16,9 @@ export function SavedWebPagesSettings() {
       description={t("webPages.keepLook.body")}
       switchTestId="keep-web-page-look-switch"
       on={on}
-      onChange={(next) => void updateSettings({ user: { keepWebPageLook: next } })}
-    />
+      onChange={(next) => void save({ user: { keepWebPageLook: next } })}
+    >
+      <SettingSaveProblem failed={failed} setting={t("web.settings.keepLook")} />
+    </SwitchSetting>
   );
 }

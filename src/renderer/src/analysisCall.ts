@@ -1,5 +1,6 @@
 import type { AnswerToolCall, EmbeddingModelError, EmbeddingModelStatus } from "../../core/api";
-import { ANALYSIS_TIME_LIMIT_MS, CRASHED_LINE, UNAVAILABLE_LINES } from "../../shared/analysis";
+import { ANALYSIS_TIME_LIMIT_MS, CRASHED_LINE } from "../../shared/analysis";
+import { UNAVAILABLE_LINES } from "../../shared/analysisUnavailable";
 import type { MessageKey } from "../../shared/i18n";
 import { downloadProgress } from "./modelDownload";
 import type { Translate } from "./objects";
@@ -55,24 +56,4 @@ export function analysisCallText(
         ? t("analysis.unavailable.python", { reason: t(PYTHON_FAILURES[ran.python]) })
         : t(UNAVAILABLE_LINES[ran.reason ?? "start"].text);
   }
-}
-
-/**
- * Why an Answer's `run_code` couldn't get Python, in its step's words, for the line under the
- * Answer: the step itself is folded away. Null when it never missed, or a later call got Python.
- */
-export function pythonProblem(t: Translate, calls: readonly AnswerToolCall[]): string | null {
-  const at = calls.findLastIndex(({ analysis }) => analysis?.python !== undefined);
-  const missed = calls[at];
-  if (!missed) return null;
-  const gotIt = calls
-    .slice(at + 1)
-    .some(
-      (call) =>
-        call.tool === "run_code" &&
-        call.input.language !== "bash" &&
-        call.analysis !== undefined &&
-        call.analysis.end !== "unavailable",
-    );
-  return gotIt ? null : analysisCallText(t, missed);
 }

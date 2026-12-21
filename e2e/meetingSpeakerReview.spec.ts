@@ -8,10 +8,10 @@ import type {
   TranscriptSpeakers,
 } from "../src/core/api";
 import { readVtt } from "../src/core/documents/formats/vtt";
-import { paddedClockTime } from "../src/shared/clock";
+import { clockTime } from "../src/shared/clock";
 import { lineKey } from "../src/shared/speakers";
+import { openFromAllByKey } from "./all";
 import {
-  useLocalChatModel as chooseLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -26,6 +26,7 @@ import {
   stopMeeting,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 type AudioRead = Parameters<CoreBridge["readMeetingAudio"]>[0];
 
@@ -146,13 +147,25 @@ async function savedMeeting(window: Page): Promise<Meeting> {
     .toBeGreaterThanOrEqual(8);
   await stopMeeting(window);
   await expect
-    .poll(async () => (await meetings(window))[0]?.fill?.state, { timeout: 30_000 })
-    .toBe("filled");
+    .poll(async () => (await meetings(window))[0]?.transcript?.state, { timeout: 30_000 })
+    .toBe("saved");
   await expect(window.getByTestId("meeting-sheet")).toBeHidden();
   const meeting = (await meetings(window))[0];
   if (!meeting?.transcript?.savedPath || !meeting.transcript.documentId) {
     throw new Error("The meeting transcript was not saved.");
   }
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (id) => {
+          const doc = (
+            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
+          ).find((entry) => entry.id === id);
+          return doc?.status === "ready" && Boolean(doc.contentHash);
+        }, meeting.transcript?.documentId ?? ""),
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   return meeting;
 }
 
@@ -161,11 +174,11 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
   const dataDir = await createDataFolder();
   const artifacts = process.env.INCARNAMIND_SCREENSHOTS;
   let stopFilming: (() => Promise<void>) | undefined;
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    await chooseLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     const meeting = await savedMeeting(window);
     const documentId = meeting.transcript?.documentId;
     const savedPath = meeting.transcript?.savedPath;
@@ -304,7 +317,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       };
       reviewAudioSources[0]?.dispatchEvent(new Event("ended"));
     });
-    const end = paddedClockTime(listened.endMs);
+    const end = clockTime(listened.endMs);
     await expect(player.getByTestId("transcript-player-time")).toHaveText(`${end} / ${end}`);
     await expect(player).not.toHaveAttribute("data-playing", "true");
     const togglePlayer = player.getByTestId("transcript-player-toggle");
@@ -329,7 +342,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       .getByRole("button", { name: "Keep current speaker" })
       .press("Enter");
     await expect(external.getByRole("listitem").nth(2)).toContainText("Current speaker kept");
-    await expect(window.getByTestId("undo-line")).toContainText("Speaker 2");
+    await expect(window.getByTestId("undo-message")).toContainText("Speaker 2");
     await window.keyboard.press("ControlOrMeta+z");
     const kept = () =>
       window.evaluate(async (id) => {
@@ -373,10 +386,7 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
       await api.restore([{ kind: "mind", id: mindId }], { reopen: true });
     }, meeting.mindId);
     await expect.poll(async () => (await meetings(window)).length).toBe(1);
-    const note = window
-      .getByTestId("mind-list-item")
-      .and(window.locator(`[data-mind-id="${meeting.mindId}"]`));
-    await pointAndClick(window, note);
+    await openFromAllByKey(window, `mind:${meeting.mindId}`);
     const restored = await openMeetingSheet(window);
     await restored.getByRole("button", { name: "复核发言人…" }).press("Enter");
     await expect(restored.getByRole("button", { name: "发送给 Soniox 并复核" })).toBeVisible();
@@ -403,10 +413,10 @@ test("A saved Meeting asks before speaker review and shares its per-line choices
 
 test("a saved room meeting with silent computer audio offers local review and plays the microphone line", async () => {
   const dataDir = await createDataFolder();
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, computerSound: "silent" });
+  const { app, window } = await launchApp(dataDir, { computerSound: "silent" });
   try {
     await dismissChatSetup(window);
-    await chooseLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     const meeting = await savedMeeting(window);
     const { documentId, savedPath } = meeting.transcript ?? {};
     if (!documentId || !savedPath) throw new Error("Missing room transcript.");

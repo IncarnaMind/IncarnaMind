@@ -11,9 +11,6 @@ const TEXT_FIELD: Readonly<Record<string, string>> = {
   create_mind: "markdown",
 };
 
-/** The Tools whose input quotes a Passage by its id, one quote after another. */
-const QUOTES: ReadonlySet<string> = new Set(["cite"]);
-
 /** Incremental update extracted from newly arrived `propose_changes` JSON bytes. */
 export interface StreamedChangeDelta {
   index: number;
@@ -552,24 +549,4 @@ export function writingNow(tool: string, json: string): string | null {
   const last = lines.at(-1);
   if (last === undefined) return null;
   return last.length >= SAYS_FROM ? last : (lines.at(-2) ?? null);
-}
-
-/**
- * Words being written, up to where they say something: all of them once the sentence or paragraph
- * being written has a few words, else up to the end of the one before; null for none yet.
- */
-export function sayingNow(text: string): string | null {
-  const ends = [...text.matchAll(/[.!?]["”’)）」]*\s+|[。！？]["”’)）」]*|\n\s*\n/g)];
-  const last = ends.at(-1);
-  const end = last ? last.index + last[0].length : 0;
-  if (text.length - end >= SAYS_FROM) return text;
-  return end > 0 ? text.slice(0, end).trimEnd() : null;
-}
-
-/** The Passage of the last quote a call that quotes has named whole so far; null for none. */
-export function quotingNow(tool: string, json: string): string | null {
-  if (!QUOTES.has(tool)) return null;
-  const ids = [...json.matchAll(/"passageId"\s*:\s*"((?:[^"\\]|\\.)*)"/g)];
-  const id = ids.at(-1)?.[1];
-  return id === undefined ? null : stringSoFar(id);
 }

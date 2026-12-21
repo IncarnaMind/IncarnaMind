@@ -1,14 +1,14 @@
 import type { Editor, Range } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type { ReactNode } from "react";
-import { QUESTION_BLOCK, type Skill } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import { ImageLineIcon, SkillIcon, TableLineIcon } from "../components/icons";
+import { ImageLineIcon, TableLineIcon } from "../components/icons";
 import { matchName, queryWords } from "../matcher";
 import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
-import { insertFootnote } from "./footnoteSchema";
+import { focusNow, insertFootnote } from "./footnoteSchema";
 import { insertBlock } from "./insertBlock";
+import { openNewMath } from "./mathVisit";
 import { insertEmptyTable } from "./tableCommands";
 
 /**
@@ -35,7 +35,8 @@ export interface SlashItem {
 const turnInto =
   (type: string, attrs?: Record<string, unknown>) =>
   (editor: Editor, range: Range): void => {
-    editor.chain().focus().deleteRange(range).setNode(type, attrs).run();
+    editor.chain().deleteRange(range).setNode(type, attrs).run();
+    focusNow(editor);
   };
 
 /** The slash menu's entries for writing Notes. */
@@ -73,28 +74,40 @@ export const noteSlashItems: readonly SlashItem[] = [
     label: "editor.slash.bulletList",
     keywords: ["bullet", "ul", "unordered", "list"],
     icon: "•",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleBulletList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleBulletList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "numbered-list",
     label: "editor.slash.numberedList",
     keywords: ["number", "ol", "ordered", "list"],
     icon: "1.",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleOrderedList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleOrderedList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "checklist",
     label: "editor.slash.checklist",
     keywords: ["todo", "task", "checkbox", "check"],
     icon: "☑",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleTaskList().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleTaskList().run();
+      focusNow(editor);
+    },
   },
   {
     id: "quote",
     label: "editor.slash.quote",
     keywords: ["blockquote", "citation"],
     icon: "❝",
-    run: (editor, range) => editor.chain().focus().deleteRange(range).toggleBlockquote().run(),
+    run: (editor, range) => {
+      editor.chain().deleteRange(range).toggleBlockquote().run();
+      focusNow(editor);
+    },
   },
   {
     id: "picture",
@@ -103,7 +116,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["image", "photo", "picture", "screenshot", "tupian"],
     icon: <ImageLineIcon />,
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
+      editor.commands.deleteRange(range);
       editor.commands.choosePicture();
     },
   },
@@ -118,9 +131,10 @@ export const noteSlashItems: readonly SlashItem[] = [
       if (pos !== null) {
         editor
           .chain()
-          .focus()
           .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1), 1).from)
+          .scrollIntoView()
           .run();
+        focusNow(editor);
       }
     },
   },
@@ -131,7 +145,7 @@ export const noteSlashItems: readonly SlashItem[] = [
     icon: <TableLineIcon />,
     run(editor, range) {
       if (editor.storage.tableKeys?.openGridPicker) {
-        editor.chain().focus().deleteRange(range).run();
+        editor.commands.deleteRange(range);
         editor.storage.tableKeys.openGridPicker();
         return;
       }
@@ -148,9 +162,10 @@ export const noteSlashItems: readonly SlashItem[] = [
       if (pos !== null) {
         editor
           .chain()
-          .focus()
           .setTextSelection(TextSelection.near(editor.state.doc.resolve(pos + 1), 1).from)
+          .scrollIntoView()
           .run();
+        focusNow(editor);
       }
     },
   },
@@ -167,8 +182,9 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["math", "equation", "formula", "latex", "katex", "tex"],
     icon: "∑",
     run(editor, range) {
-      const pos = insertBlock(editor, range, { type: "blockMath", attrs: { latex: "" } });
-      if (pos !== null) editor.commands.editMath(pos);
+      openNewMath(editor, () =>
+        insertBlock(editor, range, { type: "blockMath", attrs: { latex: "" } }),
+      );
     },
   },
   {
@@ -177,12 +193,14 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["math", "equation", "formula", "latex", "katex", "tex", "inline"],
     icon: "x²",
     run(editor, range) {
-      editor
-        .chain()
-        .deleteRange(range)
-        .insertContent({ type: "inlineMath", attrs: { latex: "" } })
-        .run();
-      editor.commands.editMath(range.from);
+      openNewMath(editor, () => {
+        editor
+          .chain()
+          .deleteRange(range)
+          .insertContent({ type: "inlineMath", attrs: { latex: "" } })
+          .run();
+        return range.from;
+      });
     },
   },
   {
@@ -203,30 +221,12 @@ export const noteSlashItems: readonly SlashItem[] = [
     keywords: ["sources", "references", "citations", "cankao", "wenxian"],
     icon: "§",
     run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
+      editor.commands.deleteRange(range);
+      focusNow(editor);
       showBibliography(editor);
     },
   },
 ];
-
-/**
- * "Compare Documents…" (#98): the slash and what was typed after it go, and
- * the sheet opens at the foot of the Mind, its table to go where they were.
- */
-export function compareSlashItem(onCompare: (afterBlockId: string | null) => void): SlashItem {
-  return {
-    id: "compare",
-    label: "command.compareDocuments",
-    keywords: ["comparison", "table", "documents"],
-    icon: <TableLineIcon />,
-    run(editor, range) {
-      editor.chain().focus().deleteRange(range).run();
-      const { $from } = editor.state.selection;
-      const block = $from.depth > 0 ? $from.node(1) : null;
-      onCompare(typeof block?.attrs.id === "string" ? block.attrs.id : null);
-    },
-  };
-}
 
 /**
  * The two things writing a Note does with its Documents (#281), first in its
@@ -252,51 +252,14 @@ export function citeWhileWritingItems(
     {
       id: "link-document",
       label: "editor.slash.linkDocument",
-      // "document" stays Compare Documents…'s, which it finds, as before #281.
       keywords: ["link", "file", "mention", "lianjie", "wendang", "文档"],
       icon: "@",
       run(editor, range) {
-        editor.chain().focus().deleteRange(range).run();
+        editor.commands.deleteRange(range);
         openDocumentPicker(editor, range.from);
       },
     },
   ];
-}
-
-/**
- * The slash menu's entries for the enabled Skills, labelled with their titles.
- * Choosing one forces the Skill on the Question the cursor is in; in a Note, it goes to the composer as a chip, for the Question asked
- * there next (`onComposer`), and the composer takes the focus.
- */
-export function skillSlashItems(
-  skills: readonly Skill[],
-  describe: (skill: Skill) => string = (skill) => skill.description,
-  onComposer: (skill: string) => void = () => undefined,
-  titleOf: (skill: Skill) => string = (skill) => skill.name,
-): SlashItem[] {
-  return skills
-    .filter((skill) => skill.enabled)
-    .map((skill) => ({
-      id: `skill-${skill.name}`,
-      label: { text: titleOf(skill) },
-      hint: describe(skill),
-      keywords: ["skill"],
-      icon: <SkillIcon />,
-      run(editor, range) {
-        const inQuestion = editor.state.selection.$from.parent.type.name === QUESTION_BLOCK;
-        if (!inQuestion) {
-          editor.chain().focus().deleteRange(range).run();
-          onComposer(skill.name);
-          return;
-        }
-        editor
-          .chain()
-          .focus()
-          .deleteRange(range)
-          .updateAttributes(QUESTION_BLOCK, { forcedSkill: skill.name })
-          .run();
-      },
-    }));
 }
 
 /**

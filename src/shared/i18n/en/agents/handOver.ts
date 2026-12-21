@@ -3,6 +3,8 @@ export const messages = {
     "The User’s Library holds this file already, and IncarnaMind keeps one copy of a file: change it before you hand it over.",
   "agents.handOver.kind":
     "IncarnaMind takes a deck (.pptx), a workbook (.xlsx), a Word file (.docx) or a PDF.",
+  "agents.handOver.libraryCopy":
+    "That file is a copy of a Document or note already in the Library and can’t be handed over as a new file.",
   "agents.handOver.left.one":
     "One more item from the check isn’t listed, to keep this answer short: read_mind with mindId “{mindId}” reads the full check note.",
   "agents.handOver.left.other":

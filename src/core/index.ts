@@ -75,7 +75,6 @@ export type {
   ScreenPermission,
   ScreenSession,
   ScreenSink,
-  ScriptRuntimes,
   SpawnOptions,
   SpeakerModelFiles,
   SpeakerSeparator,
@@ -92,7 +91,7 @@ export type {
 } from "./adapters";
 export { MEETING_SAMPLE_RATE, SCREEN_THUMBNAIL_WIDTH, ScreenCaptureError } from "./adapters";
 export * from "./api";
-export { CITED_PAGES_FOLDER, type CitedPlace } from "./citedPages";
+export { CITED_PAGE_SLICES_FOLDER, CITED_PAGES_FOLDER, type CitedPlace } from "./citedPages";
 export { type Core, createCore, DATABASE_FILE } from "./core";
 export type { DocumentFile, DocumentImage } from "./documents";
 export { ExtractionError } from "./documents/formats/errors";
@@ -123,7 +122,6 @@ export {
 } from "./errors";
 export * from "./language";
 export type { AnswerPathsOverride } from "./providers/catalog/answerPaths";
-export type { CheckPathsOverride } from "./providers/catalog/checkPaths";
 export type { ChatGptPlanEndpoints } from "./providers/chatgpt/plan";
 export type { EmbeddingModelFactory, EmbeddingModelSpec } from "./providers/embeddings";
 export {
@@ -143,9 +141,6 @@ export type { RerankingModelFactory, RerankingModelSpec } from "./providers/rera
 export { dataUseForService } from "./providers/serviceDataUse";
 export { blockReference, messageReference, parseReference } from "./references";
 export { BUILT_IN_RERANKING_MODEL, type RerankingModelDefinition } from "./reranking";
-export { fileWrite } from "./runs/effects";
-export type { TaskApprovalCall } from "./runs/journal";
-export type { TaskEnd, TaskKind, TaskRun, TaskTurn } from "./runs/tasks";
 export { BUILT_IN_SKILLS_PACKAGED, BUILT_IN_SKILLS_SOURCE } from "./skills/builtIn";
 export {
   AI_PROGRAMS,

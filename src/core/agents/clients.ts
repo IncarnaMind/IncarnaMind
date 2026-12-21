@@ -191,9 +191,10 @@ export async function isCommandInstalled(
   client: ClientDefinition,
   places: Pick<InstallPlaces, "home" | "platform" | "commandFolders">,
   look: Pick<InstallLook, "runnable">,
+  commands = client.noteCommands ?? client.commands,
 ): Promise<boolean> {
   const candidates: string[] = [
-    ...(client.commands ?? []).flatMap((command) =>
+    ...(commands ?? []).flatMap((command) =>
       (places.platform === "win32"
         ? WINDOWS_COMMAND_ENDINGS.map((end) => command + end)
         : [command]
@@ -201,9 +202,7 @@ export async function isCommandInstalled(
     ),
     ...(client.homePrograms ?? []).map((segments) => join(places.home, ...segments)),
   ];
-  for (const path of candidates) {
-    if (await look.runnable(path)) return true;
-  }
+  for (const path of candidates) if (await look.runnable(path)) return true;
   return false;
 }
 
@@ -224,7 +223,7 @@ export async function isInstalled(
       if (await look.exists(join(folder, ...segments))) return true;
     }
   }
-  if (await isCommandInstalled(client, places, look)) return true;
+  if (await isCommandInstalled(client, places, look, client.commands)) return true;
   if (!client.extension) return false;
   return extensionInstalled(client.extension, places.home, look);
 }
@@ -233,9 +232,9 @@ export async function isInstalled(
 const tomlString = (value: string) => JSON.stringify(value);
 
 /**
- * Codex's table for IncarnaMind. `ask` writes a whole Answer (47 s at the
- * 95th percentile under load in the agent evaluation), close to Codex's
- * default Tool timeout of 60 s, so IncarnaMind's Tools get 2 minutes.
+ * Codex's table for IncarnaMind. A Tool that runs a model or a program (`check_mind`,
+ * `run_analysis`) can pass Codex's default Tool timeout of 60 s, so IncarnaMind's Tools get
+ * 2 minutes.
  */
 export function codexTable(launch: AgentLaunch): string {
   const env = Object.entries(launch.env)

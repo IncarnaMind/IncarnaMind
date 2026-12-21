@@ -4,7 +4,6 @@ import { topModalNow } from "../components/useModal";
 import { files } from "../core";
 import type { ObjectRef } from "../objects";
 import { useAppStore } from "../store";
-import { taskAt } from "../taskFocus";
 import { nextToRedo, nextToUndo, typesText, useUndo } from "../undo";
 import { keysLabel, keysOn, pressed } from "./keys";
 import { menuKinds } from "./menus";
@@ -22,7 +21,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Lists whose items can be selected, where a list's own keys act. */
 const SELECTABLE_LIST =
-  '[role="listbox"], [role="tree"], [role="treegrid"], [role="grid"], [role="tablist"]';
+  '[role="listbox"], [role="tree"], [role="treegrid"], [role="grid"], [role="tablist"], [role="tab"]';
 
 /** A row of an object (a Document, a Folder) counts as a list's, the sidebar's and the Library's having no roles. */
 const ROW = "[data-object-row]";
@@ -53,6 +52,15 @@ export function objectAt(target: EventTarget | null): ObjectRef | null {
   return named && kind ? { kind, id: named.slice(colon + 1) } : null;
 }
 
+/**
+ * Whether the focus is among the rows of the list that holds the selection, by the list's own
+ * mark: the Figure schedule holds a selection without being a command surface. An object beside
+ * the list's rows, such as the line of the Folder All shows, is its own.
+ */
+export const amongSelectedRows = (target: Element | null, surface: string): boolean =>
+  target?.closest<HTMLElement>("[data-surface]")?.dataset.surface === surface &&
+  (objectAt(target) === null || target.closest("[data-select-ref]") !== null);
+
 const isSurface = (value: string | undefined): value is Surface =>
   (SURFACES as readonly (string | undefined)[]).includes(value);
 
@@ -69,7 +77,6 @@ const contextAt = (target: EventTarget | null): CommandContext => ({
   selection: [],
   focus: null,
   surface: surfaceOf(target),
-  task: taskAt(target),
 });
 
 const dialogOpen = () => document.querySelector("dialog[open]") !== null;

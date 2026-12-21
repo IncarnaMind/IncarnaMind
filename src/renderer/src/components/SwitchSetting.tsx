@@ -14,6 +14,7 @@ export function SwitchSetting({
   switchTestId,
   on,
   onChange,
+  children,
 }: {
   sectionTestId: string;
   heading: string;
@@ -23,6 +24,7 @@ export function SwitchSetting({
   switchTestId: string;
   on: boolean;
   onChange(on: boolean): void;
+  children?: ReactNode;
 }) {
   return (
     <SettingsSection title={heading} testId={sectionTestId}>
@@ -34,7 +36,9 @@ export function SwitchSetting({
           checked={on}
           onChange={onChange}
           switchTestId={switchTestId}
-        />
+        >
+          {children}
+        </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
   );

@@ -1,7 +1,7 @@
 import type { messages as english } from "../en/privacy";
 
 export const messages = {
-  "privacy.aiUse.body": "记录 AI 写了什么、核对了什么。",
+  "privacy.aiUse.body": "记录 AI 的写入、回答、搜索和核对。",
   "privacy.aiUse.clear": "清除记录",
   "privacy.aiUse.cleared": "已清除 AI 使用记录。",
   "privacy.aiUse.entries": "共 {count} 条",
@@ -50,9 +50,6 @@ export const messages = {
   "privacy.screen.sendsText": "你提问时，屏幕文字可能发给所选模型。",
   "privacy.screen.stop": "停止会议录音后，截取的画面和识别出的文字会被删除。",
   "privacy.screen.title": "共享屏幕",
-  "privacy.skills.body":
-    "技能脚本在这台电脑上运行，可发送它读取的内容。每个脚本运行前都会询问，除非你设为“始终允许”。",
-  "privacy.skills.title": "技能脚本",
 
   "privacy.tabs.general": "通用",
   "privacy.tabs.privacy": "隐私",
@@ -79,12 +76,6 @@ export const messages = {
   "privacy.traffic.ollama-pull": "下载本地模型",
   "privacy.traffic.ollama-pull.tip": "当你选择本地模型时，Ollama 会从它的模型库下载这个模型。",
   "privacy.traffic.on": "开",
-  "privacy.traffic.python-runtime": "下载数据分析用的 Python",
-  "privacy.traffic.python-runtime.tip":
-    "对整个文件运行数据分析时所用的 Python，只在第一次运行时从此版本的发布地址下载一次。你的文件不会发送出去。",
-  "privacy.traffic.remote-connectors": "远程连接器及其登录",
-  "privacy.traffic.remote-connectors.tip":
-    "连接你的远程连接器的服务器以列出工具，并连接它们指定的登录服务。发送给工具的内容属于上面的连接器数据流。",
   "privacy.traffic.reranking-model": "下载重排序模型",
   "privacy.traffic.reranking-model.tip":
     "有文档可搜索时下载一次内置排序模型；如果这台电脑能用 GPU，还会下载它的 GPU 版本。",

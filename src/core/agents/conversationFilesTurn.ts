@@ -1,0 +1,258 @@
+import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
+import { resolveLibraryLook } from "./conversationFilesLook";
+import type { ConversationFileLookup } from "./conversationFilesPlan";
+import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
+import type { OwnAiProgress } from "./ownAiProgress";
+import { FILE_READ_EVENT_CLIENTS, type RunReadTracker } from "./readCoverage";
+
+export {
+  clearMindConversationFiles,
+  clearPairingAfterStop,
+  clearPairingConversationFiles,
+  clearPairingFilesWithRetry,
+  conversationFilesCleanup,
+} from "./conversationFilesCleanup";
+export { wholeNoteCheckForTurn } from "./conversationFilesPrompt";
+export {
+  type ConversationFilesCleaner,
+  type ConversationFilesTurnHooks,
+  cleanConversationText,
+  conversationInstructions,
+  conversationPrompt,
+  previewTurnReply,
+  resolveTurnReply,
+  safeFinalizeTurnReading,
+} from "./conversationFilesReply";
+export {
+  applySentFiles,
+  createTurnFilesSession,
+  filesTurnHears,
+  isAllDocumentsTurn,
+  prepareTurnFiles,
+  type SentFilesEntry,
+  sentFilesHooks,
+  sentFilesPromptOpts,
+  withExamplesLine,
+} from "./conversationFilesSession";
+export { createConversationFilesTyping } from "./conversationFilesTyping";
+
+export interface MirroredTurnTarget {
+  steps: NoteStep[];
+  doing: NoteDoing | null;
+  tracker: RunReadTracker;
+  readDocIds: Set<string>;
+  found: Set<string>;
+  calledSince: boolean;
+}
+
+interface TurnFileReadState {
+  readingUnknown: boolean;
+  opaqueActivity: boolean;
+  recordedDocs: Set<string>;
+}
+
+/**
+ * Maps program file-read steps targeting `<conversation>/library/` into clean Document/Note/Index
+ * `call` steps (showing Document names, never paths), updates reading coverage and Activity, and
+ * tracks when opaque commands or programs without file-read events require `"unknown"` coverage.
+ */
+export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps: {
+  files: ConversationFilesTurnHooks | undefined;
+  client: string;
+  conversationId: string;
+  pairingId: string;
+  ownSteps: Map<string, { step: Extract<NoteStep, { kind: "own" }>; of: TTurn }>;
+  noteRead(documentIds: readonly string[]): void;
+  doingCall(of: TTurn, tool: AgentToolName, summary: string, documentIds?: readonly string[]): void;
+  keepsDoing(of: TTurn): boolean;
+  remainingDoing(of: TTurn): NoteDoing | null;
+}) {
+  const byTurn = new WeakMap<TTurn, TurnFileReadState>();
+  const mirrored = new Map<
+    string,
+    {
+      step: Extract<NoteStep, { kind: "call" | "libraryIndex" }>;
+      of: TTurn;
+      target: ConversationFileLookup;
+      startedAt: number;
+    }
+  >();
+
+  const stateOf = (of: TTurn): TurnFileReadState => {
+    let state = byTurn.get(of);
+    if (!state) {
+      state = { readingUnknown: false, opaqueActivity: false, recordedDocs: new Set() };
+      byTurn.set(of, state);
+    }
+    return state;
+  };
+
+  const isInFolderLook = (action: NoteAction): boolean =>
+    (action.kind === "read" || action.kind === "find" || action.kind === "list") &&
+    action.inFolder === true;
+
+  const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
+    if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
+      return null;
+    }
+    return deps.files.lookup(deps.conversationId, step.action.value, {
+      allowRelative: step.action.inFolder === true,
+    });
+  };
+
+  const buildMirroredStep = (
+    target: ConversationFileLookup,
+  ): Extract<NoteStep, { kind: "call" | "libraryIndex" }> => {
+    if (target.kind === "document") {
+      return {
+        kind: "call",
+        tool: "read_passages",
+        summary: target.name,
+        documentId: target.documentId,
+        documentIds: [target.documentId],
+        going: true,
+      };
+    }
+    if (target.kind === "note") {
+      return {
+        kind: "call",
+        tool: "read_mind",
+        summary: target.title,
+        mindId: target.mindId,
+        going: true,
+      };
+    }
+    return { kind: "libraryIndex", going: true };
+  };
+
+  return {
+    isMirroredRead(step: OwnAiProgress): boolean {
+      return lookupStep(step) !== null;
+    },
+
+    actionFor(action: NoteAction): NoteAction {
+      if (!deps.files) return action;
+      const library = resolveLibraryLook(action, deps.files, deps.conversationId);
+      return library ? { ...action, library } : action;
+    },
+
+    handleOwn(now: TTurn, step: Extract<OwnAiProgress, { kind: "own" }>): boolean {
+      if (!deps.files) return false;
+      const existing = mirrored.get(step.id);
+      const target = existing?.target ?? lookupStep(step);
+      if (!target) {
+        if (step.state === "dropped") {
+          const priorOwn = deps.ownSteps.get(step.id);
+          if (priorOwn) {
+            const idx = priorOwn.of.steps.indexOf(priorOwn.step);
+            if (idx >= 0) priorOwn.of.steps.splice(idx, 1);
+            deps.ownSteps.delete(step.id);
+            if (priorOwn.of === now && !deps.keepsDoing(now)) {
+              now.doing = deps.remainingDoing(now);
+            }
+          }
+          return true;
+        }
+        if (!step.preview && step.conversationOnly !== true) {
+          const st = stateOf(now);
+          st.opaqueActivity = true;
+          if (!isInFolderLook(step.action)) {
+            st.readingUnknown = true;
+          } else {
+            now.tracker.recordDocumentTool();
+          }
+        }
+        return false;
+      }
+      if (step.state === "dropped") {
+        if (existing) {
+          const idx = existing.of.steps.indexOf(existing.step);
+          if (idx >= 0) existing.of.steps.splice(idx, 1);
+          mirrored.delete(step.id);
+          if (existing.of === now && !deps.keepsDoing(now)) {
+            now.doing = deps.remainingDoing(now);
+          }
+        }
+        return true;
+      }
+      let entry = existing;
+      if (!entry) {
+        const mappedStep = buildMirroredStep(target);
+        const priorOwn = deps.ownSteps.get(step.id);
+        if (priorOwn) {
+          const idx = priorOwn.of.steps.indexOf(priorOwn.step);
+          if (idx >= 0) priorOwn.of.steps[idx] = mappedStep;
+          else priorOwn.of.steps.push(mappedStep);
+          deps.ownSteps.delete(step.id);
+          entry = { step: mappedStep, of: priorOwn.of, target, startedAt: performance.now() };
+        } else {
+          now.steps.push(mappedStep);
+          entry = { step: mappedStep, of: now, target, startedAt: performance.now() };
+        }
+        mirrored.set(step.id, entry);
+      }
+      if (step.preview) {
+        entry.step.going = true;
+        return true;
+      }
+      if (step.state === "going") {
+        entry.step.going = true;
+        if (entry.of === now) {
+          if (entry.step.kind === "call") {
+            deps.doingCall(now, entry.step.tool, entry.step.summary, entry.step.documentIds);
+          } else {
+            now.doing = { kind: "libraryIndex" };
+          }
+        }
+      } else if (step.state === "done" || step.state === "failed" || step.state === "refused") {
+        delete entry.step.going;
+        if (entry.step.durationMs === undefined) {
+          entry.step.durationMs = Math.max(0, Math.round(performance.now() - entry.startedAt));
+        }
+        entry.step.done = step.state === "done";
+        if (step.state === "done") {
+          const st = stateOf(entry.of);
+          if (target.kind === "document") {
+            entry.of.readDocIds.add(target.documentId);
+            entry.of.found.add(target.documentId);
+            entry.of.tracker.recordRead({
+              documentId: target.documentId,
+              contentHash: target.contentHash,
+              totalParts: 1,
+              whole: target.incomplete !== true,
+              ...(target.incomplete === true && { incomplete: true }),
+            });
+            deps.noteRead([target.documentId]);
+            if (!st.recordedDocs.has(target.documentId)) {
+              st.recordedDocs.add(target.documentId);
+              deps.files.recordFileRead(deps.pairingId, target.documentId, target.name);
+            }
+          } else if (target.kind === "note") {
+            entry.of.tracker.recordNoteTool(true);
+          } else {
+            entry.of.tracker.recordListedDocuments();
+          }
+        }
+        if (entry.of === now && !deps.keepsDoing(now)) {
+          now.doing = deps.remainingDoing(now);
+        }
+      }
+      return true;
+    },
+
+    readingFlags(of: TTurn): { readingUnknown?: boolean; opaqueActivity?: boolean } {
+      if (!deps.files) return {};
+      const st = byTurn.get(of);
+      const hasOpaqueAsk = of.steps.some(
+        (step) => step.kind === "own" && step.by !== undefined && !isInFolderLook(step.action),
+      );
+      const readingUnknown =
+        !FILE_READ_EVENT_CLIENTS.has(deps.client) || st?.readingUnknown === true || hasOpaqueAsk;
+      const opaqueActivity = st?.opaqueActivity === true || hasOpaqueAsk;
+      return {
+        ...(readingUnknown && { readingUnknown: true }),
+        ...(opaqueActivity && { opaqueActivity: true }),
+      };
+    },
+  };
+}

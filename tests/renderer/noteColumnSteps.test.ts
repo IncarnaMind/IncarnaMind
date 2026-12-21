@@ -9,6 +9,7 @@ import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../src/core/api";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const page = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -52,8 +53,6 @@ const methods = new Proxy(
       return { state: Y.encodeStateAsUpdate(doc), access: "edit" as const };
     },
     applyMindUpdate: async () => undefined,
-    watchComparisonMind: async () => undefined,
-    unwatchComparisonMind: async () => undefined,
     wallOfTurn: async () => null,
   },
   {
@@ -122,6 +121,17 @@ const {
     className: string;
   }) => unknown;
 } = await import(noteColumnPath);
+
+const stepRowsPath = "../../src/renderer/src/components/noteAsk/StepRows.tsx";
+const {
+  stepText,
+}: {
+  stepText: (
+    step: NoteStep,
+    t: (key: MessageKey, params?: MessageParams) => string,
+    going: boolean,
+  ) => string;
+} = await import(stepRowsPath);
 
 const MIND_ID = "mind-harbour";
 const PAIRING_ID = "pairing-claude";
@@ -382,6 +392,20 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
               writeProblem: "too-long",
             },
             {
+              kind: "call",
+              tool: "propose_changes",
+              summary: "",
+              done: false,
+              writeProblem: "table-align",
+            },
+            {
+              kind: "call",
+              tool: "create_mind",
+              summary: "",
+              done: false,
+              writeProblem: "no-folders",
+            },
+            {
               kind: "own",
               action: { kind: "command", value: "python3 totals.py" },
               failed: true,
@@ -410,6 +434,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(visibleFailures?.textContent).toContain(
       "Couldn’t change the note. The AI sent too much text at once. Ask it to write one section at a time.",
     );
+    expect(visibleFailures?.textContent).toContain("The table’s alignment wasn’t changed.");
+    expect(visibleFailures?.textContent).toContain("Share a Folder with it in Settings › AI");
     expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
     expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
     expect(
@@ -649,8 +675,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       {
         kind: "call",
         tool: "read_passages",
-        summary: "",
-        readBatch: { names: ["North Pier log"], total: 1 },
+        summary: "North Pier log",
         going: true,
       },
       { kind: "call", tool: "propose_changes", summary: "Harbour notes", going: true },
@@ -1147,196 +1172,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     ).toContain("Couldn’t add “Outside” to your Library");
   });
 
-  // protects=opened step labels for read_passages(documentIds) stay bounded to two names plus the rest at 1, 2, 3 and 40 Documents in both EN and zh-CN, without quoting the remainder (#3977); fails_when=40 names render or the count falls inside quotes
-  test.each([
-    {
-      language: "en" as const,
-      expected: [
-        "Read “Report 01”",
-        "Read “Report 01” and “Report 02”",
-        "Read “Report 01”, “Report 02” and 1 more",
-        "Read “Report 01”, “Report 02” and 38 more",
-      ],
-      grouped40: "Report 01, Report 02 and 38 more",
-      live40: "Reading “Report 01”, “Report 02” and 38 more",
-    },
-    {
-      language: "zh-CN" as const,
-      expected: [
-        "读了“Report 01”",
-        "读了“Report 01”和“Report 02”",
-        "读了“Report 01”、“Report 02”等 3 个文档",
-        "读了“Report 01”、“Report 02”等 40 个文档",
-      ],
-      grouped40: "Report 01、Report 02 等 40 个文档",
-      live40: "正在读“Report 01”、“Report 02”等 40 个文档",
-    },
-  ])(
-    "renders bounded read_passages(documentIds) step labels at 1, 2, 3 and 40 Documents in $language",
-    async ({ language, expected, grouped40, live40 }) => {
-      setLanguage(language);
-      const batch40Ids = Array.from({ length: 40 }, (_, i) => `doc-${i + 1}`);
-      const batch40: Extract<NoteStep, { kind: "call" }> = {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Report 01, Report 02 and 38 more",
-        done: true,
-        documentIds: batch40Ids,
-        readBatch: { names: ["Report 01", "Report 02"], total: 40 },
-      };
-      const cases: Extract<NoteStep, { kind: "call" }>[] = [
-        { kind: "call", tool: "read_passages", summary: "Report 01", documentId: "doc-1" },
-        {
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report 01, Report 02",
-          done: true,
-          documentIds: ["doc-1", "doc-2"],
-          readBatch: { names: ["Report 01", "Report 02"], total: 2 },
-        },
-        {
-          kind: "call",
-          tool: "read_passages",
-          summary: "Report 01, Report 02 and 1 more",
-          done: true,
-          documentIds: ["doc-1", "doc-2", "doc-3"],
-          readBatch: { names: ["Report 01", "Report 02"], total: 3 },
-        },
-        batch40,
-      ];
-
-      for (const [index, step] of cases.entries()) {
-        const turnId = `turn-batch-${language}-${index}`;
-        const turn = makeTurn(turnId, { outcome: "landed", reply: "Done." });
-        await act(async () => {
-          useNoteTrails.setState({
-            byTurn: {
-              [turnId]: {
-                conversationId: CONV_ID,
-                mindId: MIND_ID,
-                state: "landed",
-                doing: null,
-                steps: [step],
-                model: null,
-                startedAt: "2026-11-29T10:00:00.000Z",
-                endedAt: "2026-11-29T10:00:05.000Z",
-                fresh: false,
-                renewed: false,
-                documentsFound: step.readBatch?.total ?? 1,
-                mode: null,
-                askingSince: null,
-                waitedMs: 0,
-                changed: 0,
-              },
-            },
-          });
-        });
-        await renderTurns([turn]);
-        await act(async () => {
-          (
-            container.querySelector(
-              '[data-testid="note-column-steps-toggle"]',
-            ) as HTMLButtonElement | null
-          )?.click();
-        });
-        const label = container.querySelector(
-          '[data-testid="note-column-steps-list"] .note-column-step-label',
-        )?.textContent;
-        expect(label).toBe(expected[index]);
-      }
-
-      // Grouped multi-step read row also uses the bounded batch label inside its expanded list,
-      // and the live working line formats the 40-Document batch identically while running.
-      const turnGroup = makeTurn(`turn-group-${language}`, { outcome: "working" });
-      await act(async () => {
-        useNoteTrails.setState({
-          byTurn: {
-            [turnGroup.id]: {
-              conversationId: CONV_ID,
-              mindId: MIND_ID,
-              state: "working",
-              doing: {
-                kind: "call",
-                tool: "read_passages",
-                summary: "Report 01, Report 02 and 38 more",
-                count: 40,
-                documentIds: batch40Ids,
-                readBatch: { names: ["Report 01", "Report 02"], total: 40 },
-              },
-              steps: [],
-              model: null,
-              startedAt: "2026-11-29T10:00:00.000Z",
-              endedAt: null,
-              fresh: false,
-              renewed: false,
-              documentsFound: 0,
-              mode: null,
-              askingSince: null,
-              waitedMs: 0,
-              changed: 0,
-            },
-          },
-        });
-      });
-      await renderTurns([turnGroup]);
-      expect(container.querySelector(".note-column-live-text")?.textContent).toBe(live40);
-
-      const turnGroupedDone = makeTurn(`turn-grouped-done-${language}`, {
-        outcome: "landed",
-        reply: "Done.",
-      });
-      await act(async () => {
-        useNoteTrails.setState({
-          byTurn: {
-            [turnGroupedDone.id]: {
-              conversationId: CONV_ID,
-              mindId: MIND_ID,
-              state: "landed",
-              doing: null,
-              steps: [
-                batch40,
-                { kind: "call", tool: "read_passages", summary: "Appendix", documentId: "doc-41" },
-              ],
-              model: null,
-              startedAt: "2026-11-29T10:00:00.000Z",
-              endedAt: "2026-11-29T10:00:06.000Z",
-              fresh: false,
-              renewed: false,
-              documentsFound: 41,
-              mode: null,
-              askingSince: null,
-              waitedMs: 0,
-              changed: 0,
-            },
-          },
-        });
-      });
-      await renderTurns([turnGroupedDone]);
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-steps-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      const header = container.querySelector(
-        '[data-testid="note-column-reads-toggle"] .note-column-step-label',
-      )?.textContent;
-      expect(header).toBe(language === "en" ? "Read 41 Documents" : "读了 41 个文档");
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-reads-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      const items = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
-        (el) => el.textContent,
-      );
-      expect(items).toEqual([grouped40, "Appendix"]);
-    },
-  );
-
   // protects=a stopped turn reads like a settled one, live and reopened: "Stopped after Ns" opening to every step in order with its mark, then one "Stopped." line; fails_when=the reads come back as a sentence, the failed read sits outside the list, or the top row is missing
   test.each([
     {
@@ -1428,228 +1263,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       });
     }
   });
-
-  // protects=a mixed run of a 2-part 11-Document Folder read, a single read, and a 40-Document batch sums to 52 unique Documents in the header, keeps Folder count on its row, keeps two same-prefix batches separate, and separates clippable names from non-shrinking counts (#3977); fails_when=header counts calls, Folder loses its count, distinct batches collapse, or long names clip the count
-  test.each(["en", "zh-CN"] as const)(
-    "renders mixed Folder+single+batch counts, distinct same-prefix batches, and clippable long names in %s",
-    async (language) => {
-      setLanguage(language);
-      const folderPart1: NoteStep = {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Harbour · 6 Documents",
-        done: true,
-        documentIds: Array.from({ length: 6 }, (_, i) => `f-${i + 1}`),
-        readBatch: {
-          names: ["Harbour 01", "Harbour 02"],
-          total: 6,
-          folderId: "folder-harbour",
-          folder: "Harbour",
-        },
-      };
-      const folderPart2: NoteStep = {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Harbour · 6 Documents",
-        done: true,
-        documentIds: Array.from({ length: 6 }, (_, i) => `f-${i + 6}`),
-        readBatch: {
-          names: ["Harbour 06", "Harbour 07"],
-          total: 6,
-          folderId: "folder-harbour",
-          folder: "Harbour",
-        },
-      };
-      const singleRead: NoteStep = {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Appendix",
-        documentId: "doc-single",
-      };
-      const batch40: NoteStep = {
-        kind: "call",
-        tool: "read_passages",
-        summary: "Report 01, Report 02 and 38 more",
-        done: true,
-        documentIds: Array.from({ length: 40 }, (_, i) => `b-${i + 1}`),
-        readBatch: { names: ["Report 01", "Report 02"], total: 40 },
-      };
-
-      const turnMixed = makeTurn(`turn-mixed-${language}`, { outcome: "landed", reply: "Done." });
-      await act(async () => {
-        useNoteTrails.setState({
-          byTurn: {
-            [turnMixed.id]: {
-              conversationId: CONV_ID,
-              mindId: MIND_ID,
-              state: "landed",
-              doing: null,
-              steps: [folderPart1, folderPart2, singleRead, batch40],
-              model: null,
-              startedAt: "2026-11-29T10:00:00.000Z",
-              endedAt: "2026-11-29T10:00:07.000Z",
-              fresh: false,
-              renewed: false,
-              documentsFound: 52,
-              mode: null,
-              askingSince: null,
-              waitedMs: 0,
-              changed: 0,
-            },
-          },
-        });
-      });
-      await renderTurns([turnMixed]);
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-steps-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      expect(
-        container.querySelector('[data-testid="note-column-reads-toggle"] .note-column-step-label')
-          ?.textContent,
-      ).toBe(language === "en" ? "Read 52 Documents" : "读了 52 个文档");
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-reads-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      expect(
-        [...container.querySelectorAll('[data-testid="note-column-read-doc"]')].map(
-          (el) => el.textContent,
-        ),
-      ).toEqual(
-        language === "en"
-          ? ["Harbour · 11 Documents", "Appendix", "Report 01, Report 02 and 38 more"]
-          : ["Harbour · 11 个文档", "Appendix", "Report 01、Report 02 等 40 个文档"],
-      );
-
-      // Two distinct batches with the same first two names keep separate rows and count 6 Documents.
-      const samePrefixTurn = makeTurn(`turn-same-prefix-${language}`, {
-        outcome: "landed",
-        reply: "Done.",
-      });
-      await act(async () => {
-        useNoteTrails.setState({
-          byTurn: {
-            [samePrefixTurn.id]: {
-              conversationId: CONV_ID,
-              mindId: MIND_ID,
-              state: "landed",
-              doing: null,
-              steps: [
-                {
-                  kind: "call",
-                  tool: "read_passages",
-                  summary: "Meeting, Meeting and 1 more",
-                  done: true,
-                  documentIds: ["m1", "m2", "m3"],
-                  readBatch: { names: ["Meeting", "Meeting"], total: 3 },
-                },
-                {
-                  kind: "call",
-                  tool: "read_passages",
-                  summary: "Meeting, Meeting and 1 more",
-                  done: true,
-                  documentIds: ["m4", "m5", "m6"],
-                  readBatch: { names: ["Meeting", "Meeting"], total: 3 },
-                },
-              ],
-              model: null,
-              startedAt: "2026-11-29T10:00:00.000Z",
-              endedAt: "2026-11-29T10:00:04.000Z",
-              fresh: false,
-              renewed: false,
-              documentsFound: 6,
-              mode: null,
-              askingSince: null,
-              waitedMs: 0,
-              changed: 0,
-            },
-          },
-        });
-      });
-      await renderTurns([samePrefixTurn]);
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-steps-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      expect(
-        container.querySelector('[data-testid="note-column-reads-toggle"] .note-column-step-label')
-          ?.textContent,
-      ).toBe(language === "en" ? "Read 6 Documents" : "读了 6 个文档");
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-reads-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      expect(container.querySelectorAll('[data-testid="note-column-read-doc"]')).toHaveLength(2);
-
-      // Two 60-character names sit in .note-read-name spans while the trailing count sits in .note-read-fixed.
-      const longFirst = "Quarterly Harbour Traffic Operations Audit Summary Report 01";
-      const longSecond = "Quarterly Harbour Traffic Operations Audit Summary Report 02";
-      expect(longFirst.length).toBe(60);
-      expect(longSecond.length).toBe(60);
-      const longTurn = makeTurn(`turn-long-${language}`, { outcome: "landed", reply: "Done." });
-      await act(async () => {
-        useNoteTrails.setState({
-          byTurn: {
-            [longTurn.id]: {
-              conversationId: CONV_ID,
-              mindId: MIND_ID,
-              state: "landed",
-              doing: null,
-              steps: [
-                {
-                  kind: "call",
-                  tool: "read_passages",
-                  summary: `${longFirst}, ${longSecond} and 38 more`,
-                  done: true,
-                  documentIds: Array.from({ length: 40 }, (_, i) => `l-${i + 1}`),
-                  readBatch: { names: [longFirst, longSecond], total: 40 },
-                },
-              ],
-              model: null,
-              startedAt: "2026-11-29T10:00:00.000Z",
-              endedAt: "2026-11-29T10:00:05.000Z",
-              fresh: false,
-              renewed: false,
-              documentsFound: 40,
-              mode: null,
-              askingSince: null,
-              waitedMs: 0,
-              changed: 0,
-            },
-          },
-        });
-      });
-      await renderTurns([longTurn]);
-      await act(async () => {
-        (
-          container.querySelector(
-            '[data-testid="note-column-steps-toggle"]',
-          ) as HTMLButtonElement | null
-        )?.click();
-      });
-      const clipped = [...container.querySelectorAll(".note-read-name")].map(
-        (el) => el.textContent,
-      );
-      const fixed = [...container.querySelectorAll(".note-read-fixed")]
-        .map((el) => el.textContent)
-        .join("");
-      expect(clipped).toEqual([longFirst, longSecond]);
-      expect(fixed).toContain(language === "en" ? "and 38 more" : "等 40 个文档");
-    },
-  );
 
   test("renders persisted steps, worked duration, and reading coverage line across reload in EN and zh-CN with unread breakdown on press", async () => {
     setLanguage("en");
@@ -1768,12 +1381,24 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(reading0?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
       "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
     );
+    const turnOrder = (turnEl: Element | undefined) =>
+      [
+        ...(turnEl?.querySelectorAll(
+          '[data-testid="note-column-steps-toggle"], [data-testid="note-column-reading"], [data-testid="note-column-reply"], [data-testid="note-column-interrupted"]',
+        ) ?? []),
+      ].map((el) => el.getAttribute("data-testid"));
+    expect(turnOrder(turns[0])).toEqual([
+      "note-column-steps-toggle",
+      "note-column-reading",
+      "note-column-reply",
+    ]);
 
     const reading1 = turns[1]?.querySelector('[data-testid="note-column-reading"]');
     expect(reading1?.hasAttribute("data-incomplete")).toBe(false);
     expect(reading1?.querySelector('[data-testid="note-column-reading-toggle"]')?.textContent).toBe(
       "Read all 4 Documents",
     );
+    expect(turnOrder(turns[1])).toEqual(["note-column-reading", "note-column-reply"]);
 
     // Single-Document full read hides the reading line.
     expect(turns[2]?.querySelector('[data-testid="note-column-reading"]')).toBeNull();
@@ -1896,7 +1521,12 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       }),
     ]);
     const withReply = container.querySelector('[data-testid="note-column-turn"]') ?? undefined;
-    expect(orderIn(withReply)).toEqual(["note-column-reading", "note-column-interrupted"]);
+    expect(turnOrder(withReply)).toEqual([
+      "note-column-steps-toggle",
+      "note-column-reading",
+      "note-column-reply",
+      "note-column-interrupted",
+    ]);
   });
 
   // protects=an empty own change step (such as a reopened persisted change) never shows a bare "Changing " / "Changed " line, in EN or zh-CN (#4179); fails_when=empty change renders trailing space or omits the noun
@@ -2607,6 +2237,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(changeLayout).toHaveBeenCalledWith({
       type: "open",
       item: { kind: "canvas", canvasId: "canvas-delays" },
+      preview: false,
       where: { in: "place" },
     });
 
@@ -2877,6 +2508,75 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(card?.querySelector(".note-column-made-open")?.textContent).toBe("Open");
   });
 
+  // protects=on the conversation-files path, where no reply carries a Citation, a landed reply with words offers Check and Put it in the note in English and Chinese, one line with nothing to check shows the Note's nothing-to-check words, a reply that changed the Note offers neither, and with the switch off an uncited reply still offers neither (#4392); fails_when=a files-path reply needs a Citation for its controls, or the switch-off rule changes
+  test.each([
+    { language: "en", check: "Check", put: "Put it in the note", nothing: "Nothing to check yet" },
+    { language: "zh-CN", check: "核对", put: "放入笔记", nothing: "还没有可核对的内容" },
+  ] as const)(
+    "offers Check and Put it in the note on an uncited reply on the conversation-files path, in $language",
+    async (want) => {
+      setLanguage(want.language);
+      const facts = "The ferry carried 212,000 passengers in 2025. The second ramp opens in 2029.";
+      const controls = () => ({
+        check: container.querySelector('[data-testid="reply-check"]'),
+        put: container.querySelector('[data-testid="note-column-put-in-note"]'),
+      });
+
+      await renderTurns([
+        makeTurn(`turn-files-${want.language}`, {
+          outcome: "landed",
+          reply: facts,
+        }),
+      ]);
+      expect(controls().check?.textContent).toBe(want.check);
+      expect(controls().put?.textContent).toBe(want.put);
+
+      await renderTurns([
+        makeTurn(`turn-files-short-${want.language}`, {
+          outcome: "landed",
+          reply: "Hello!",
+        }),
+      ]);
+      expect(controls().put?.textContent).toBe(want.put);
+      const nothing = controls().check?.querySelector("button");
+      expect(nothing?.getAttribute("title")).toBe(want.nothing);
+      expect(nothing?.hasAttribute("disabled")).toBe(true);
+
+      await renderTurns([
+        makeTurn(`turn-files-changed-${want.language}`, {
+          outcome: "landed",
+          reply: facts,
+          changedCount: 2,
+        }),
+      ]);
+      expect(controls()).toEqual({ check: null, put: null });
+    },
+  );
+
+  // protects=the column offers Check on a reply exactly where the core takes its Check: landed, or failed with its background work stopped, with words; never on a stopped reply or a reply failed any other way, and Put it in the note never on a reply of only spaces (#4392); fails_when=an enabled Check is drawn whose press the core refuses, or Put it in the note stands alone on an empty reply
+  test("offers Check only where the core takes it", async () => {
+    const reply = "Fares rose by eight percent. The ramp opens in 2029.";
+    const offered = async (overrides: Partial<NoteTurn>) => {
+      await renderTurns([makeTurn(`turn-${JSON.stringify(overrides)}`, { reply, ...overrides })]);
+      return container.querySelector('[data-testid="reply-check"]') !== null;
+    };
+    expect(await offered({ outcome: "landed" })).toBe(true);
+    expect(await offered({ outcome: "failed", problem: "background-stopped" })).toBe(true);
+    expect(await offered({ outcome: "stopped" })).toBe(false);
+    for (const problem of [
+      "plan-limit",
+      "kept-yours",
+      "newer-version",
+      "app-closed",
+      null,
+    ] as const) {
+      expect(await offered({ outcome: "failed", problem }), String(problem)).toBe(false);
+    }
+
+    await renderTurns([makeTurn("turn-blank", { outcome: "landed", reply: "  \n " })]);
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
+  });
+
   // protects=Check and Put it in the note stay visible on a cited reply when its Note card has zero landed and zero waiting count (restored draft or migration-177 name-and-Open card), and hide only when a card changed or left changes waiting in a Note; fails_when=canCheckReply hides Check and Put it in the note whenever any Note card is shown
   test("keeps Check and Put it in the note on a cited reply with a zero-change or migration-177 card", async () => {
     const cited: NoteTurn["citations"] = [
@@ -2981,5 +2681,236 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="note-column-made"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="reply-check"]')).toBeNull();
     expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
+  });
+
+  // protects=in-library listing, file search (general, single-file with word, single-file without word), and Document read render plain Library wording with distinct icons in EN and zh-CN, reveal the raw command/path when opened, and leave outside/switch-off wording unchanged (#4392); fails_when=library/ paths leak onto closed rows, icons stay open-book, or opened steps hide the raw command/path
+  test("words in-library listing, search, and read steps with Library wording and distinct icons in EN and zh-CN (#4392)", async () => {
+    const turn = makeTurn("turn-search-list-read", {
+      outcome: "landed",
+      reply: "Alpha berth depth is 11.4 metres.",
+      steps: [
+        {
+          kind: "own",
+          action: {
+            kind: "list",
+            value: "library/Harbour",
+            inFolder: true,
+            command: "ls library/Harbour",
+            library: { kind: "folder", name: "Harbour" },
+          },
+          output: "Alpha.txt\nBeta.txt",
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "list",
+            value: "library",
+            inFolder: true,
+            library: { kind: "library" },
+          },
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour berth",
+            inFolder: true,
+            command: "rg berth library/Harbour",
+            library: { kind: "documents", query: "berth" },
+          },
+          output: "Alpha.txt:1:Alpha berth depth is 11.4 metres.",
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour/Alpha.txt 11.4",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha", query: "11.4" },
+          },
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          },
+        },
+        readStep("doc-alpha", "Alpha"),
+        {
+          kind: "own",
+          action: { kind: "list", value: "/outside/notes", inFolder: false },
+        },
+        {
+          kind: "own",
+          action: { kind: "find", value: "/outside/notes berth", inFolder: false },
+        },
+        { kind: "call", tool: "list_sorting", summary: "", done: true },
+        { kind: "call", tool: "search", summary: "berth", done: true },
+      ],
+      workedMs: 3000,
+    });
+    await renderTurns([turn]);
+
+    const toggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      (toggle as HTMLElement).click();
+    });
+
+    const stepRows = () =>
+      Array.from(
+        container.querySelectorAll('[data-testid="note-column-steps-list"] .note-column-step-row'),
+      ).map((row) => ({
+        icon: row.querySelector("[data-step-icon]")?.getAttribute("data-step-icon"),
+        text: (row.querySelector(":scope > .note-column-step-label")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      }));
+
+    expect(stepRows()).toEqual([
+      { icon: "list", text: "Looked through “Harbour”" },
+      { icon: "list", text: "Looked through your Library" },
+      { icon: "search", text: "Searched your Documents for “berth”" },
+      { icon: "search", text: "Searched “Alpha” for “11.4”" },
+      { icon: "search", text: "Searched “Alpha”" },
+      { icon: "read", text: "Read “Alpha”" },
+      { icon: "list", text: "Listed /outside/notes" },
+      { icon: "search", text: "Searched /outside/notes berth" },
+      { icon: "list", text: "Looked through your Library" },
+      { icon: "search", text: "Searched your Documents for “berth”" },
+    ]);
+    expect(
+      container.querySelector('[data-testid="note-column-steps-list"]')?.textContent,
+    ).not.toContain("library/");
+
+    // Opening an in-library step reveals its raw command/path and output.
+    const firstToggle = container.querySelector(
+      '[data-testid="note-column-steps-list"] button.note-column-step-toggle',
+    ) as HTMLButtonElement | null;
+    expect(firstToggle).not.toBeNull();
+    await act(async () => {
+      firstToggle?.click();
+    });
+    expect(container.querySelector('[data-testid="note-column-command-code"]')?.textContent).toBe(
+      "ls library/Harbour",
+    );
+    expect(container.querySelector(".note-column-step-output")?.textContent).toContain("Alpha.txt");
+
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(stepRows()).toEqual([
+      { icon: "list", text: "查看了“Harbour”" },
+      { icon: "list", text: "查看了你的资料库" },
+      { icon: "search", text: "在你的文档中搜索了“berth”" },
+      { icon: "search", text: "在“Alpha”中搜索了“11.4”" },
+      { icon: "search", text: "搜索了“Alpha”" },
+      { icon: "read", text: "读了“Alpha”" },
+      { icon: "list", text: "查看了目录 /outside/notes" },
+      { icon: "search", text: "搜索了 /outside/notes berth" },
+      { icon: "list", text: "查看了你的资料库" },
+      { icon: "search", text: "在你的文档中搜索了“berth”" },
+    ]);
+  });
+
+  // protects=persisted pre-#4811 read_passages steps render their readBatch folder/multi-Document label via ReadLabel, both as a single row and inside an expanded ReadGroupRow (#4818, #4840); fails_when=old read_passages steps fall back to raw summary or omit ReadLabel parts on collapsed or expanded batch rows
+  test("renders persisted pre-#4811 read_passages readBatch detail via ReadLabel", async () => {
+    const singleTurn = makeTurn("turn-old-read-batch", {
+      outcome: "landed",
+      reply: "Summarised.",
+      steps: [
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw summary",
+          documentIds: ["d1", "d2", "d3"],
+          readBatch: {
+            names: ["Harbour.md", "Ferry.md"],
+            total: 3,
+            folderId: "f-harbour",
+            folder: "Harbour",
+          },
+          part: 50,
+          next: "p-next",
+        },
+      ],
+    });
+    await renderTurns([singleTurn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    const singleLabel = list?.querySelector(".note-read-parts");
+    expect(singleLabel?.textContent).toBe("Read “Harbour” · 3 Documents");
+    expect(list?.textContent).not.toContain("raw summary");
+
+    // Multiple pre-#4811 batch reads collapse into a ReadGroupRow whose expanded items use ReadLabel.
+    const groupedTurn = makeTurn("turn-old-read-group", {
+      outcome: "landed",
+      reply: "Compared.",
+      steps: [
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw folder summary",
+          documentIds: ["d1", "d2", "d3"],
+          readBatch: {
+            names: ["Harbour.md", "Ferry.md"],
+            total: 3,
+            folderId: "f-harbour",
+            folder: "Harbour",
+          },
+        },
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw pair summary",
+          documentIds: ["d4", "d5"],
+          readBatch: {
+            names: ["Budget.xlsx", "Schedule.pdf"],
+            total: 2,
+          },
+        },
+      ],
+    });
+    await renderTurns([groupedTurn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const readsToggle = container.querySelector(
+      '[data-testid="note-column-reads-toggle"]',
+    ) as HTMLButtonElement | null;
+    expect(readsToggle?.textContent).toBe("Read 5 Documents");
+    await act(async () => {
+      readsToggle?.click();
+    });
+    const items = [...container.querySelectorAll('[data-testid="note-column-read-doc"]')];
+    expect(items).toHaveLength(2);
+    expect(items[0]?.querySelector(".note-read-parts")?.textContent).toBe("Harbour · 3 Documents");
+    expect(items[1]?.querySelector(".note-read-parts")?.textContent).toBe(
+      "Budget.xlsx, Schedule.pdf",
+    );
+    expect(items.map((el) => el.textContent).join(" ")).not.toContain("raw");
+
+    // Plain-text label from stepText (StepRows.tsx) uses noteReadText for persisted readBatch steps.
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const batchStep = singleTurn.steps?.[0];
+    expect(batchStep).toBeDefined();
+    if (batchStep) {
+      expect(stepText(batchStep, t, false)).toBe("Read “Harbour” · 3 Documents");
+      expect(stepText(batchStep, t, true)).toBe("Reading “Harbour” · 3 Documents");
+    }
   });
 });

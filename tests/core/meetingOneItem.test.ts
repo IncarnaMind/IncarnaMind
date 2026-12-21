@@ -4,21 +4,12 @@ import { type Core, DATABASE_FILE, type SearchScope } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { type Migration, migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
-import { askAndFinish, citationsIn, citingModel } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel, proposedFor } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
-import { scriptedModels } from "../helpers/models";
-import { proposedTagNamesOf, taggingModel, tagNamesOf, waitForTagging } from "../helpers/tags";
-import {
-  recordedMeeting,
-  stoppedMeeting,
-  transcribingCore,
-  transcriptRead,
-  until,
-} from "../helpers/transcription";
+import { seedTag } from "../helpers/tags";
+import { recordedMeeting, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
 
 /*
  * One meeting is one item (#2528): a Meeting's Transcript belongs to its Note. It has no Folder,
@@ -172,16 +163,14 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     },
   );
 
-  test("a move, a drag's filing, Tags and Organize leave it with its Note; another Document files as before", async () => {
-    const fake = classifierModel();
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, () => fake.model);
+  test("a move and a drag's filing leave it with its Note; another Document files as before", async () => {
+    const { core, dataDir, meeting } = await recordedMeeting("en");
     const { document } = await stoppedMeeting(core, dataDir, meeting.id);
     const [own] = await addAndProcess(core, [
       await writeSourceFile(await createTempDataFolder(), "tide-tables.txt", "High water at noon."),
     ]);
     if (!own) throw new Error("No Document added.");
     const harbour = await core.createLibraryGroup({ name: "Harbour works", description: "" });
-    const tag = await core.createTag({ name: "Tides" });
 
     await expect(
       core.moveToFolder({ documentIds: [document.id], folderId: harbour.id }),
@@ -189,61 +178,14 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     await expect(core.assignDocumentGroup(document.id, harbour.id)).rejects.toMatchObject({
       wording: { key: "error.transcript.withNote" },
     });
-    await expect(core.addDocumentTag(document.id, tag.id)).rejects.toMatchObject({
-      wording: { key: "error.transcript.tagWithNote" },
-    });
-    await expect(core.addTagToDocuments([own.id, document.id], tag.id)).rejects.toMatchObject({
-      wording: { key: "error.transcript.tagWithNote" },
-    });
     expect(await filedTranscripts(core, document.id)).toEqual([]);
     expect((await core.listDocuments()).find((each) => each.id === document.id)?.tags).toEqual([]);
 
-    // Another Document moves and is tagged as ever.
+    // Another Document moves as ever.
     await core.moveToFolder({ documentIds: [own.id], folderId: harbour.id });
-    await core.addDocumentTag(own.id, tag.id);
     expect((await filedTranscripts(core, own.id)).map((each) => each.groupId)).toEqual([
       harbour.id,
     ]);
-
-    // Organize proposes a Folder for the User's Documents and leaves the Transcript where its Note is.
-    const loose = await addAndProcess(core, [
-      await writeSourceFile(await createTempDataFolder(), "pier-survey.txt", "The pier survey."),
-    ]);
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "small" } },
-      automatic: true,
-    });
-    await core.classifyDocuments();
-    await vi.waitFor(async () =>
-      expect(await proposedFor(core, loose[0]?.id ?? "")).toBe(harbour.id),
-    );
-    await core.classifyDocuments([document.id]);
-    expect(await filedTranscripts(core, document.id)).toEqual([]);
-    expect(await proposedFor(core, document.id)).toBeNull();
-  });
-});
-
-describe("A meeting's Transcript has no Tags of its own", { timeout: 60_000 }, () => {
-  test("automatic tagging proposes Tags for the User's new Document and none for the Transcript, read before it", async () => {
-    const tagging = taggingModel(["Pier"]);
-    const models = scriptedModels(tagging.model);
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, models.createChatModel);
-    await core.createTag({ name: "Pier", description: "Work on the pier." });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await core.stopMeeting(meeting.id);
-    const { documentId } = await until(core, meeting.id, (each) => each.state === "saved");
-    const transcript = await transcriptRead(core, dataDir, meeting.id, documentId as string);
-
-    const [own] = await addAndProcess(core, [
-      await writeSourceFile(await createTempDataFolder(), "pier-minutes.txt", "Pier minutes."),
-    ]);
-    if (!own) throw new Error("No Document added.");
-    await waitForTagging(core, [own.id]);
-
-    expect(await proposedTagNamesOf(core, own.id)).toEqual(["Pier"]);
-    expect(await proposedTagNamesOf(core, transcript.id)).toEqual([]);
-    expect(await tagNamesOf(core, transcript.id)).toEqual([]);
   });
 });
 
@@ -313,7 +255,7 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const behind = await core.createMind({ title: "Harbour vault notes" });
     await core.moveToFolder({ mindIds: [behind.id], folderId: vault.id });
     const outside = await core.createMind({ title: "Ferry timetable" });
-    const tag = await core.createTag({ name: "Calls" });
+    const tag = seedTag(dataDir, { name: "Calls" });
     core.close();
     // The Transcript filed on its own behind the wall, and tagged, as a drag or Organize could.
     asBefore(dataDir, (db) => {
@@ -364,14 +306,6 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const apart = (await again.listDocuments()).find((each) => each.id === document.id);
     expect(apart?.meetingMindId).toBeNull();
     expect(apart?.tags.map((each) => each.tagId)).toEqual([tag.id]);
-    // Left apart, its Tags are its own: the refusal is only for a joined Transcript (#2579 pin).
-    const later = await again.createTag({ name: "Later filing" });
-    await again.addDocumentTag(document.id, later.id);
-    expect(
-      (await again.listDocuments())
-        .find((each) => each.id === document.id)
-        ?.tags.map((each) => each.tagId),
-    ).toEqual(expect.arrayContaining([tag.id, later.id]));
     expect((await filedTranscripts(again, document.id)).map((each) => each.groupId)).toEqual([
       vault.id,
     ]);
@@ -435,7 +369,7 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const behind = await core.createMind({ title: "Harbour vault notes" });
     await core.moveToFolder({ mindIds: [behind.id], folderId: vault.id });
     const outside = await core.createMind({ title: "Ferry timetable" });
-    const tag = await core.createTag({ name: "Calls" });
+    const tag = seedTag(dataDir, { name: "Calls" });
     core.close();
     asBefore(dataDir, (db) => {
       db.run(
@@ -538,40 +472,6 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
       meetingMindId: meeting.mindId,
     });
     expect(await foundFrom(again, meeting.mindId)).toEqual([document.id]);
-  });
-});
-
-describe("Don't cite the Transcript", { timeout: 60_000 }, () => {
-  test("keeps a meeting's Transcript out of an Answer's Citations and a check's evidence, while it is still read", async () => {
-    const model = citingModel({
-      query: "eighteenth of November",
-      records: (passages) =>
-        passages.map((passage, index) => ({
-          marker: index + 1,
-          passage: passage.id,
-          quote: "The launch moves to the eighteenth of November",
-        })),
-      answer: "The launch moves to the eighteenth of November.[^1]",
-    });
-    const models = scriptedModels(model);
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, models.createChatModel);
-    const { document } = await stoppedMeeting(core, dataDir, meeting.id);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const asker = await core.createMind({ title: "Launch plan" });
-    const client = await connectToMind(core, asker.id);
-
-    const before = await askAndFinish(core, client, asker.id, "When does the launch move to?");
-    expect(citationsIn(client, before.answerId).map((each) => each.documentId)).toEqual([
-      document.id,
-    ]);
-
-    await core.setNotCited(document.id, true);
-    const after = await askAndFinish(core, client, asker.id, "When does the launch move to, now?");
-    expect(citationsIn(client, after.answerId)).toEqual([]);
-    expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt ?? [])).toContain('cite=\\"never\\"');
-    const evidence = await core.searchEvidence("eighteenth of November");
-    expect(evidence.passages).toEqual([]);
-    expect(evidence.excluded).toMatchObject([{ documentId: document.id, reason: "own-workings" }]);
   });
 });
 

@@ -6,6 +6,7 @@
  * tells the model so in a call's result, and the window holds them back, by
  * this one measure.
  */
+
 import * as Y from "yjs";
 import {
   type AnswerToolCall,
@@ -16,7 +17,6 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-  type SentenceChanges,
 } from "../core/api";
 import { diffSteps, splitWords } from "../core/proposals/diff";
 import { hasMarkIn, markValueOf } from "./markKeys";
@@ -25,18 +25,12 @@ import {
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
-  removesOnlyAsked,
   widerThanAsked,
 } from "./proposals";
-import {
-  changedText,
-  sentenceChanges,
-  takesOnlyOut,
-  writtenAgain,
-  writtenBy,
-} from "./sentenceChanges";
+import { isRecord } from "./record";
 
-const MOST_OF_YOUR_TEXT = 0.5;
+/** The share of the User's own text a change takes out above which it is "most of" it. */
+export const MOST_OF_YOUR_TEXT = 0.5;
 
 const TRANSLATION =
   /\btranslat|\bin(?:to)? (?:chinese|english)\b|翻译|译成|(?:改成|用)(?:中文|英文)/i;
@@ -45,9 +39,6 @@ interface Run {
   insert: string;
   attributes: Record<string, unknown>;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function runsOf(text: Y.XmlText): Run[] {
   const delta: unknown = text.toDelta();
@@ -71,10 +62,11 @@ interface OwnTextMeasurement {
   removed: number;
 }
 
-const wordCharacters = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+/** Letters, digits and Han characters: what the User's text is measured in, English and Chinese alike. */
+export const wordCharacters = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
 /** How many word characters of `out` the words of `back` don't write again, in order. */
-function notWrittenBack(out: string, back: string): number {
+export function notWrittenBack(out: string, back: string): number {
   if (back === "") return wordCharacters(out);
   const old = splitWords(out);
   let at = 0;
@@ -168,6 +160,42 @@ export function ownTextLength(blocks: Y.XmlFragment | Y.XmlElement, mindId?: str
   return measureOwnText(blocks, new Set(), mindId).own;
 }
 
+/** Whether any change in `requests` strikes any of the User's own text (not AI or inserted text). */
+export function removesOwnText(
+  blocks: Y.XmlFragment | Y.XmlElement,
+  requests: ReadonlySet<string>,
+  mindId?: string,
+): boolean {
+  const generatedTitle = syntheticTitleHeading(blocks, mindId);
+  let strikes = false;
+  const visit = (parent: Y.XmlFragment | Y.XmlElement, goes: boolean) => {
+    if (strikes) return;
+    for (const child of parent.toArray()) {
+      if (strikes) return;
+      if (child instanceof Y.XmlText) {
+        for (const run of runsOf(child)) {
+          if (marked(run, GENERATED_MARK) || hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)) {
+            continue;
+          }
+          if (run.insert.length === 0) continue;
+          const deleted = readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes));
+          if (goes || (deleted && requests.has(deleted.request))) {
+            strikes = true;
+            return;
+          }
+        }
+      } else if (child instanceof Y.XmlElement) {
+        if (child === generatedTitle) continue;
+        const proposal = readProposalAttribute(child.getAttribute(PROPOSAL_ATTRIBUTE));
+        if (proposal?.kind === "insert") continue;
+        visit(child, goes || (proposal?.kind === "delete" && requests.has(proposal.request)));
+      }
+    }
+  };
+  visit(blocks, false);
+  return strikes;
+}
+
 /** How much of the User's own text in the Mind, not AI text, the requests' changes take out: a share from 0 to 1. */
 export function ownTextRemoved(
   blocks: Y.XmlFragment | Y.XmlElement,
@@ -205,9 +233,8 @@ export function translationRequested(doc: Y.Doc, requests: ReadonlySet<string>):
 
 /**
  * Why the requests' changes wait for the User, or null when they apply: they take out most of the
- * User's own text, or one the assistant said was asked only to take text out does more (#2356),
- * as `changes` says, or the reply's other changes there write back what it takes out
- * (`writtenAgain`).
+ * User's own text, or an edit took out paragraphs wider than asked, or an Update the sentence
+ * rewrote past the app's own sentence (#4637).
  */
 export function whyItWaits(
   doc: Y.Doc,
@@ -216,9 +243,14 @@ export function whyItWaits(
 ):
   | { why: "most-of-their-text" }
   | { why: "wider-than-asked" }
-  | { why: "more-than-taken-out"; changes: SentenceChanges; writtenAgain: string[] }
+  | { why: "past-the-sentence" }
   | null {
   if (requests.size === 0) return null;
+  const pastSentence = (request: string) => {
+    const made = proposalRequestOf(doc, request);
+    return made?.source === "outside-agent" && made.pastSentence === true;
+  };
+  if ([...requests].some(pastSentence)) return { why: "past-the-sentence" };
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   if (
     !translationRequested(doc, requests) &&
@@ -228,19 +260,6 @@ export function whyItWaits(
   }
   if ([...requests].some((request) => widerThanAsked(doc, request))) {
     return { why: "wider-than-asked" };
-  }
-  for (const request of requests) {
-    if (!removesOnlyAsked(doc, request)) continue;
-    const { before, after } = changedText(blocks, request);
-    // A removal the reply revised in place left no Proposals of its own: its revision is judged instead.
-    if (before.length === 0 && after.length === 0) continue;
-    const changes = sentenceChanges(before, after);
-    // The reply's other changes may write back what this one takes out: together they do more.
-    const others = new Set([...requests].filter((each) => each !== request));
-    const again = others.size === 0 ? [] : writtenAgain(before, writtenBy(blocks, others));
-    if (!takesOnlyOut(changes) || again.length > 0) {
-      return { why: "more-than-taken-out", changes, writtenAgain: again };
-    }
   }
   return null;
 }

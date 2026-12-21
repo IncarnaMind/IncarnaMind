@@ -211,7 +211,7 @@ async function oneSentenceCheck(
       ...check,
       state: result.verdict === "supported" ? "supported" : "not-checked",
       reason: result.verdict === "not-checked" ? result.reason : null,
-      evidence: "evidence" in result ? result.evidence : null,
+      evidence: "evidence" in result ? (result.evidence ?? null) : null,
     }),
     ...(keepEvidence && { keepEvidence }),
     retainEvidence: () => undefined,
@@ -2732,6 +2732,7 @@ describe("Check integrity after marks (#3961)", () => {
             sheet: "Data",
             from: 1050,
             to: 1050,
+            columns: { from: 0, to: 2 },
           });
         } else {
           expect(rechecked.check, span.label).toBe("not-found");
@@ -2750,7 +2751,13 @@ describe("Check integrity after marks (#3961)", () => {
       });
       if ("keptInside" in aboveRecheck) throw new Error("Expected CitationRecheck.");
       expect(aboveRecheck.check).toBe("found");
-      expect(aboveRecheck.location).toEqual({ kind: "rows", sheet: "Data", from: 1050, to: 1050 });
+      expect(aboveRecheck.location).toEqual({
+        kind: "rows",
+        sheet: "Data",
+        from: 1050,
+        to: 1050,
+        columns: { from: 0, to: 2 },
+      });
     } finally {
       await core.close();
     }

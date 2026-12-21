@@ -4,6 +4,7 @@ export const messages = {
   "agents.settings.connectAnother": "连接其他智能体\u2026",
   "agents.settings.connectButton": "连接",
   "agents.settings.connectFirst": "连接智能体\u2026",
+  "agents.settings.connectNamed": "连接 {agent}",
   "agents.settings.disconnectAll": "全部断开…",
   "agents.settings.disconnectAll.ask":
     "断开全部 {count} 个？它们在 IncarnaMind 中写下的内容会保留。",

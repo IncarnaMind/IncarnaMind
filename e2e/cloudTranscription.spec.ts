@@ -111,7 +111,7 @@ test("with a Soniox key and nothing chosen, the first recording says it transcri
   await stopMeeting(window);
   const firstTab = window.getByTestId("mind-tab").filter({ hasText: "Meeting" });
   await firstTab.hover();
-  await firstTab.getByTestId("tab-close").click();
+  await firstTab.locator("..").getByTestId("tab-close").click();
   await expect(firstTab).toHaveCount(0);
 
   // Settings › AI says what choosing a cloud service sends; choosing Soniox there is the consent,
@@ -205,7 +205,7 @@ test("with the Qwen key from Models and nothing chosen, the first recording send
   await stopMeeting(window);
   const firstTab = window.getByTestId("mind-tab").filter({ hasText: "Meeting" });
   await firstTab.hover();
-  await firstTab.getByTestId("tab-close").click();
+  await firstTab.locator("..").getByTestId("tab-close").click();
   await expect(firstTab).toHaveCount(0);
 
   // Settings › AI offers Qwen on that key; choosing it is the consent, for the service at the

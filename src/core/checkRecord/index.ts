@@ -18,13 +18,13 @@ import type {
   ChatProvider,
   CheckRecordFormat,
   CitationAttributes,
-  Document,
   FigureScheduleRow,
   KeptCitationText,
   Mind,
   UnreadFile,
 } from "../api";
 import { describeModel } from "../chatModelNames";
+import type { CheckRecordDocument } from "../documents/sideTables";
 import { TranslatableError } from "../errors";
 import { gatedFigureText } from "../exports/figures";
 import { printedPdf } from "../exports/printedPdf";
@@ -35,6 +35,7 @@ import { renderCsv } from "./csv";
 import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
+import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
 import {
   createWallGate,
   gateFigureScheduleRow,
@@ -48,10 +49,14 @@ export interface CheckRecordDependencies {
   /** Reads a Mind's Blocks; the Mind is left as it is. */
   read<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T;
   providers(): Promise<ChatProvider[]>;
-  documents(): readonly Document[];
+  documents(): readonly CheckRecordDocument[];
+  /** Loads only the Documents referenced by the Note when `reach === null` and `hasWall` is known (#4411). */
+  documentsFor?(refs: DocumentRefs): readonly CheckRecordDocument[];
   keptCitationTexts(): readonly KeptCitationText[];
   /** A Citation's quote as its Document's text reads it, or null when the Document or the quote isn't there. */
   readableQuote(attributes: Partial<CitationAttributes>): string | null;
+  /** Per-build cached `readableQuote` reader when available (#4376). */
+  readableQuoteReader?(): (attributes: Partial<CitationAttributes>) => string | null;
   /** A Folder's, Tag's or Document's name; null for one that isn't there. */
   scopeItemName(kind: ScopeKind, id: string): string | null;
   localMode(): boolean;
@@ -60,7 +65,14 @@ export interface CheckRecordDependencies {
   paper(): PrintPaper;
   now(): string;
   /** The note's Figure schedule: the figures of its one Check (#1932). */
-  figures(mindId: string): readonly FigureScheduleRow[];
+  figures(
+    mindId: string,
+    known?: {
+      documents: readonly CheckRecordDocument[];
+      libraryVersion: string | (() => string | null | undefined) | null;
+      blocks?: Y.XmlFragment;
+    },
+  ): readonly FigureScheduleRow[];
   /** The User, whose own check marks are theirs (#1933); null before they make one. */
   personId(): string | null;
   /** The version of the Library's own lists on this Note's side of the Folder walls (#2525). */
@@ -120,80 +132,113 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
     const mind = deps.mind(mindId);
     const language = deps.language();
     const providers = await deps.providers();
-    const documents = deps.documents();
     const t = translatorFor(language);
     const keptInside = deps.keptInside
       ? (documentId: string) => deps.keptInside?.(mind.id, documentId) ?? null
       : null;
     const hasWall = deps.hasWall ? deps.hasWall(mind.id) : undefined;
-    const gate = createWallGate({
-      documents,
-      reach,
-      keptInside,
-      ...(hasWall !== undefined && { hasWall }),
-    });
-    const resolvedLibraryVersion =
-      reach === null ? (libraryVersion ?? deps.libraryVersion?.(mind.id) ?? null) : libraryVersion;
-    const figureWriting = {
-      gate,
-      withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
-      partsSeparator: t("export.parts.separator"),
+    let cachedLibraryVersion: string | null | undefined;
+    const resolveLibraryVersion = () => {
+      if (cachedLibraryVersion === undefined) {
+        cachedLibraryVersion = deps.libraryVersion?.(mind.id) ?? null;
+      }
+      return cachedLibraryVersion;
     };
+    const resolvedLibraryVersion =
+      reach === null
+        ? (libraryVersion ?? (deps.libraryVersion ? resolveLibraryVersion : null))
+        : libraryVersion;
     let resolvedTitle = mindName(mind);
-    const { sentences, citations, recordCites, unread, unreadUnnamed, notChecked } = deps.read(
-      mind.id,
-      (fragment) => {
-        if (!gate.seesAllDocuments && mind.title === "") {
-          resolvedTitle =
-            mind.autoTitle !== ""
-              ? firstLineOf(fragment, {
-                  figureText: (element) => gatedFigureText(element, figureWriting),
-                })
-              : "";
+    const {
+      documents,
+      gate,
+      sentences,
+      citations,
+      recordCites,
+      unread,
+      unreadUnnamed,
+      notChecked,
+      rawFigures,
+    } = deps.read(mind.id, (fragment) => {
+      const refs =
+        reach === null && hasWall !== undefined && deps.documentsFor
+          ? collectDocumentRefs(fragment)
+          : null;
+      const loadedDocuments =
+        refs && deps.documentsFor ? deps.documentsFor(refs) : deps.documents();
+      const loadedGate = createWallGate({
+        documents: loadedDocuments,
+        reach,
+        keptInside,
+        ...(hasWall !== undefined && { hasWall }),
+      });
+      const figureWriting = {
+        gate: loadedGate,
+        withheldLabel: (folder: string) => withheldDocumentLabel(folder, t),
+        partsSeparator: t("export.parts.separator"),
+      };
+      if (!loadedGate.seesAllDocuments && mind.title === "") {
+        resolvedTitle =
+          mind.autoTitle !== ""
+            ? firstLineOf(fragment, {
+                figureText: (element) => gatedFigureText(element, figureWriting),
+              })
+            : "";
+      }
+      const record = readRecord({
+        fragment,
+        language,
+        documents: loadedDocuments,
+        kept: deps.keptCitationTexts(),
+        folderId: mind.folderId,
+        title: resolvedTitle,
+        t,
+        model: (providerId, modelId, agent) => describeModel(providers, providerId, modelId, agent),
+        readQuote: (() => {
+          const read = deps.readableQuoteReader?.() ?? deps.readableQuote;
+          return (attributes: Partial<CitationAttributes>) =>
+            attributes.quote ? (read(attributes) ?? readableQuoteText(attributes.quote)) : null;
+        })(),
+        personId: deps.personId(),
+        reach,
+        libraryVersion: resolvedLibraryVersion,
+        keptInside,
+        ...(hasWall !== undefined && { hasWall }),
+        gate: loadedGate,
+      });
+      const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
+      const gatedUnread: UnreadFile[] = [];
+      let unnamed = 0;
+      for (const file of rawUnread) {
+        if (!file.documentId) {
+          if (loadedGate.hasWall) unnamed += 1;
+          else gatedUnread.push(file);
+          continue;
         }
-        const record = readRecord({
-          fragment,
-          language,
-          documents,
-          kept: deps.keptCitationTexts(),
-          folderId: mind.folderId,
-          title: resolvedTitle,
-          t,
-          model: (providerId, modelId) => describeModel(providers, providerId, modelId),
-          readQuote: (attributes) =>
-            attributes.quote
-              ? (deps.readableQuote(attributes) ?? readableQuoteText(attributes.quote))
-              : null,
-          personId: deps.personId(),
-          reach,
-          libraryVersion: resolvedLibraryVersion,
-          keptInside,
-          ...(hasWall !== undefined && { hasWall }),
-          gate,
-        });
-        const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
-        const gatedUnread: UnreadFile[] = [];
-        let unnamed = 0;
-        for (const file of rawUnread) {
-          if (!file.documentId) {
-            if (gate.hasWall) unnamed += 1;
-            else gatedUnread.push(file);
-            continue;
-          }
-          const outcome = gate.checkId(file.documentId);
-          if (outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall) {
-            gatedUnread.push(file);
-          } else {
-            unnamed += 1;
-          }
+        const outcome = loadedGate.checkId(file.documentId);
+        if (outcome.walledFolder === null && !outcome.outsideReach && !outcome.goneUnderWall) {
+          gatedUnread.push(file);
+        } else {
+          unnamed += 1;
         }
-        return {
-          ...record,
-          unread: gatedUnread,
-          unreadUnnamed: unnamed,
-        };
-      },
-    );
+      }
+      const loadedFigures =
+        reach === null
+          ? deps.figures(mind.id, {
+              documents: loadedDocuments,
+              libraryVersion: deps.libraryVersion ? resolveLibraryVersion : null,
+              blocks: fragment,
+            })
+          : null;
+      return {
+        documents: loadedDocuments,
+        gate: loadedGate,
+        ...record,
+        unread: gatedUnread,
+        unreadUnnamed: unnamed,
+        rawFigures: loadedFigures,
+      };
+    });
 
     const searched = new Set<string>();
     const models = new Map<string, number>();
@@ -224,7 +269,9 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
       for (const label of labels) models.set(label, (models.get(label) ?? 0) + 1);
     }
 
-    const figures = deps.figures(mind.id).map((row) => gateFigureScheduleRow(row, gate, reach, t));
+    const figures = (rawFigures ?? deps.figures(mind.id, undefined)).map((row) =>
+      gateFigureScheduleRow(row, gate, reach, t),
+    );
 
     return {
       mind: resolvedTitle || t("mind.untitled"),

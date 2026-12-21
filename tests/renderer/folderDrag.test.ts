@@ -23,15 +23,14 @@ const doc = (id: string): ObjectRef => ({ kind: "document", id });
 const at = { x: 0, y: 0 };
 const library = (assignments: { documentId: string; groupId: string }[]) =>
   ({ groups: [{ id: "f", name: "Finance" }], assignments }) as never;
-const tagged = (id: string, tagId: string | null) =>
-  ({ id, tags: tagId ? [{ tagId, source: "user", needsReview: false }] : [] }) as never;
+const document = (id: string) => ({ id, tags: [] }) as never;
 
-describe("the Folder and Tag targets", () => {
+describe("the Folder targets", () => {
   test("answer from the Library as it is now, for the same drag, after it changes mid-drag", () => {
     const dragged: Dragged = { kind: "objects", refs: [doc("a"), doc("b")] };
     store.setState({
       minds: [],
-      documents: [tagged("a", null), tagged("b", null)],
+      documents: [document("a"), document("b")],
       library: library([]),
     });
     expect(targets.folderTarget("f").accepts(dragged, at)).not.toBeNull();
@@ -45,19 +44,6 @@ describe("the Folder and Tag targets", () => {
     });
     expect(targets.folderTarget("f").accepts(dragged, at)).toBeNull();
     expect(targets.folderTarget(null).accepts(dragged, at)).not.toBeNull();
-  });
-
-  test("a Tag takes Documents that don't have it yet, and nothing once they all do", () => {
-    const dragged: Dragged = { kind: "objects", refs: [doc("a"), doc("b")] };
-    store.setState({ documents: [tagged("a", "t"), tagged("b", null)] });
-    expect(targets.tagTarget("t").accepts(dragged, at)).not.toBeNull();
-    store.setState({ documents: [tagged("a", "t"), tagged("b", "t")] });
-    expect(targets.tagTarget("t").accepts(dragged, at)).toBeNull();
-    expect(
-      targets
-        .tagTarget("t")
-        .accepts({ kind: "objects", refs: [doc("a"), { kind: "mind", id: "m" }] }, at),
-    ).toBeNull();
   });
 });
 
@@ -153,7 +139,7 @@ describe("a Folder dragged onto another (#246)", () => {
     );
   });
 
-  test("a Folder already inside one takes no drop there, and one going out changes where it is", () => {
+  test("a Folder already inside one takes no drop there", () => {
     // Chapter 2 is already in Thesis: its middle is no move, and nothing is refused.
     const thesis = targets.folderTarget("thesis", rect);
     const chapter = { kind: "objects" as const, refs: [folder("chapter")] };
@@ -163,11 +149,6 @@ describe("a Folder dragged onto another (#246)", () => {
     const other = { kind: "objects" as const, refs: [folder("other")] };
     expect(thesis.accepts(other, topEdge)).toBeNull();
     expect(thesis.refuses?.(other, topEdge)).toBeNull();
-    // The top level takes a Folder out of its Folder.
-    expect(targets.folderTopTarget().accepts(chapter, middle)).toMatchObject({ kind: "move" });
-    expect(
-      targets.folderTopTarget().accepts({ kind: "objects", refs: [folder("thesis")] }, middle),
-    ).toBeNull();
   });
 
   test("several selected Folders drag together into one, and one inside itself refuses them all", () => {
@@ -178,13 +159,6 @@ describe("a Folder dragged onto another (#246)", () => {
     store.setState({ moveFolders });
     thesis.drop({ kind: "objects", refs: dragged.refs }, { kind: "move", place: "into" });
     expect(moveFolders).toHaveBeenCalledWith(["other", "notes"], "thesis");
-
-    // The top level takes them all out: Chapter 2 is inside Thesis, so it accepts the two.
-    expect(
-      targets
-        .folderTopTarget()
-        .accepts({ kind: "objects", refs: [folder("chapter"), folder("other")] }, middle),
-    ).toMatchObject({ kind: "move" });
 
     // With Chapter 2's own Folder among them, into Chapter 2 is inside itself: refused, not moved.
     const insideItself = { kind: "objects" as const, refs: [folder("thesis"), folder("chapter")] };

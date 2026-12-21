@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { gradientPng } from "../tests/helpers/png";
+import { openFromAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -14,7 +13,6 @@ import {
   motionSettled,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
 } from "./app";
@@ -104,7 +102,7 @@ async function seedNote(window: Page, title: string): Promise<void> {
     },
     { name: title, update: Array.from(Y.encodeStateAsUpdate(doc)) },
   );
-  await pointAndClick(window, window.getByTestId("mind-list-item").filter({ hasText: title }));
+  await openFromAll(window, title, false);
   await expect(frontMindName(window)).toHaveText(title);
   await expect(window.getByTestId("mind-picture")).toHaveCount(4);
 }
@@ -377,99 +375,5 @@ test("an Answer's plot opens on a click at 900 px in Chinese, and a drag still s
     expect(await window.evaluate(() => globalThis.getSelection()?.toString() ?? "")).not.toBe("");
   } finally {
     await app.close();
-  }
-});
-
-const PAGE = `<!DOCTYPE html><html lang="en"><head><title>Harbour trade in 2026</title></head><body>
-<article><h1>Harbour trade in 2026</h1><h2>Results</h2>
-<p>The harbour handled more cargo in the first half of 2026 than in any half year since records began, the port authority said on Monday. Container traffic rose fastest, while bulk cargo held steady through the spring.</p>
-<figure><img src="http://images.harbour.example/charts/revenue.png" alt="Revenue by quarter" width="64" height="64"></figure>
-<p>The new deep-water berth opened in May, a month ahead of plan, and shipping lines added two weekly services. The authority expects the second half to be busier still as the autumn harvest is shipped.</p>
-<p>Revenue grew in every quarter, and the chart above shows it by quarter, with the container share marked. Shares of the port operator rose after the figures were published.</p>
-<figure><img src="http://cdn.harbour.example/harbour/berth.png" alt="The new deep-water berth at dawn" width="64" height="64"></figure>
-<h2>Outlook</h2>
-<p>The authority expects cargo volumes to keep growing next year, helped by the new berth and by a rail link to the inland terminal that opens in the spring. It will publish its full-year figures in February.</p>
-</article></body></html>`;
-
-test("a Document's picture opens at full size with its figure, and a drag still selects an area to ask about", async () => {
-  const picture = gradientPng(64, 30);
-  const server: Server = createServer((request, response) => {
-    const url = request.url ?? "";
-    if (url === "/report") {
-      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(PAGE);
-      return;
-    }
-    if (url === "/charts/revenue.png" || url === "/harbour/berth.png") {
-      response.writeHead(200, { "Content-Type": "image/png", Connection: "close" });
-      response.end(picture);
-      return;
-    }
-    response.writeHead(404, { Connection: "close" });
-    response.end("Not found");
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as AddressInfo).port;
-  const running = await launchApp(dataDir, { web: port });
-  const { app, window } = running;
-  try {
-    await setWindowSize(app, window, 1600, 900);
-    await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await window.getByTestId("plus-menu").click();
-    await window.getByTestId("plus-more").click();
-    await window.getByTestId("plus-add-web-page").click();
-    const dialog = window.getByTestId("add-web-page-dialog");
-    await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}/report`);
-    await dialog.getByTestId("add-web-page-confirm").click();
-    await expect(dialog).toBeHidden({ timeout: 30_000 });
-    const row = window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Harbour trade in 2026" });
-    await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-    await pointAndClick(window, row.getByTestId("open-document"));
-
-    const pictures = window.getByTestId("web-picture");
-    await expect(pictures).toHaveCount(2);
-    await pointAndClick(window, pictures.nth(0));
-    await expect(viewer(window)).toBeVisible();
-    await motionSettled(window);
-    await expect(source(window)).toHaveText("Harbour trade in 2026 · figure 1");
-    await expect(count(window)).toHaveText("1 of 2");
-    await window.keyboard.press("ArrowRight");
-    await expect(source(window)).toHaveText("Harbour trade in 2026 · figure 2");
-    await shot(window, "picture-viewer-document-en");
-    await window.keyboard.press("Escape");
-    await expect(viewer(window)).toBeHidden();
-
-    // The keyboard reaches the picture too: focus its button, and Enter opens it.
-    const pictureButton = window
-      .getByTestId("viewer-web-article")
-      .locator("[data-picture-button]")
-      .nth(0);
-    await pictureButton.focus();
-    await expect(pictureButton).toBeFocused();
-    await window.keyboard.press("Enter");
-    await expect(viewer(window)).toBeVisible();
-    await expect(source(window)).toHaveText("Harbour trade in 2026 · figure 1");
-    await window.keyboard.press("Escape");
-    await expect(viewer(window)).toBeHidden();
-
-    // ⌥ drag over the picture still selects an area to ask about, and opens nothing.
-    const box = await pictures.nth(0).boundingBox();
-    if (!box) throw new Error("The page's picture isn't in view.");
-    await window.keyboard.down("Alt");
-    await window.mouse.move(box.x + 2, box.y + 2);
-    await window.mouse.down();
-    await window.mouse.move(box.x + box.width - 2, box.y + box.height - 2, { steps: 12 });
-    await window.mouse.up();
-    await window.keyboard.up("Alt");
-    await expect(window.getByTestId("composer-area-chip")).toBeVisible();
-    await expect(viewer(window)).toBeHidden();
-  } finally {
-    await app.close();
-    server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
   }
 });

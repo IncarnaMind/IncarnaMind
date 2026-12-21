@@ -141,6 +141,7 @@ function purge(
   const list = JSON.stringify(ids);
   const IN = "IN (SELECT value FROM json_each(?))";
   if (kind === "mind") {
+    db.run(`DELETE FROM ai_use WHERE mind_id ${IN}`, [list]);
     db.run(`DELETE FROM mind_updates WHERE mind_id ${IN}`, [list]);
     // Its Checkpoints hold its content too, and no longer keep the Document versions they quote.
     db.run(
@@ -202,15 +203,15 @@ function purge(
     );
   }
   if (kind === "document") {
-    db.run(`DELETE FROM passages WHERE document_id ${IN} AND deleted_at IS NOT NULL`, [list]);
+    const byDoc = `document_id ${IN}`;
+    db.run(`DELETE FROM passages WHERE ${byDoc} AND deleted_at IS NOT NULL`, [list]);
     documentText(ids);
     // The trigger on the table clears the keyword index as these rows go.
-    db.run(`DELETE FROM document_annotations WHERE document_id ${IN}`, [list]);
-    db.run(`DELETE FROM document_tags WHERE document_id ${IN}`, [list]);
-    db.run(`DELETE FROM web_pages WHERE document_id ${IN} AND deleted_at IS NOT NULL`, [list]);
-    db.run(`DELETE FROM web_page_pictures WHERE document_id ${IN} AND deleted_at IS NOT NULL`, [
-      list,
-    ]);
+    db.run(`DELETE FROM document_annotations WHERE ${byDoc}`, [list]);
+    db.run(`DELETE FROM document_tags WHERE ${byDoc}`, [list]);
+    db.run(`DELETE FROM web_pages WHERE ${byDoc} AND deleted_at IS NOT NULL`, [list]);
+    db.run(`DELETE FROM web_page_pictures WHERE ${byDoc} AND deleted_at IS NOT NULL`, [list]);
+    db.run(`DELETE FROM deck_version_actors WHERE ${byDoc}`, [list]);
   }
   if (kind === "tag") db.run(`DELETE FROM document_tags WHERE tag_id ${IN}`, [list]);
   if (kind === "folder") db.run(`DELETE FROM deleted_folder_items WHERE folder_id ${IN}`, [list]);
@@ -240,13 +241,8 @@ export function purgeExpired(db: Database, now: string, documentText: DocumentTe
         `SELECT id FROM ${TABLES[kind]} WHERE deleted_at < ? AND purged_at IS NULL`,
         [before],
       );
-      purge(
-        db,
-        kind,
-        ids.map((row) => row.id),
-        now,
-        documentText,
-      );
+      const list = ids.map((row) => row.id);
+      purge(db, kind, list, now, documentText);
     }
   });
 }
@@ -388,7 +384,8 @@ export function createRecentlyDeleted(options: {
               `SELECT id, ${NAMES[kind]} AS name, deleted_at,
                  COALESCE(folder_id, ${wasIn(kind, TABLES[kind])}) AS group_id
                FROM ${TABLES[kind]}
-               WHERE deleted_at >= ? AND purged_at IS NULL`,
+               WHERE deleted_at >= ? AND purged_at IS NULL
+                 ${kind === "mind" ? "AND discarded_at IS NULL" : ""}`,
               [since],
             )
             .map((row) => item(kind, row)),
@@ -572,9 +569,8 @@ export function createRecentlyDeleted(options: {
       if (done.documents.length > 0) {
         documents.restored(done.documents);
         // Their assignments are as they were: said again for a client that read the Library while
-        // they waited, and Organize goes on with one it was already working on. Never claimed anew (#1433).
+        // they waited. Never claimed anew (#1433).
         library.announce(done.documents);
-        library.resume();
       }
       if (done.folderIds.length > 0) library.restored();
       if (done.canvases) options.canvases.announce();
@@ -596,15 +592,6 @@ export function createRecentlyDeleted(options: {
      */
     expire(): void {
       purgeExpired(db, now(), documentText);
-    },
-
-    /** See `CoreApi.revertDocumentTags`. Returns the Documents whose Tags changed. */
-    revertTags(input: unknown): string[] {
-      const links = parseTagLinkStates(input);
-      return db.transaction(() => {
-        checkLinks(links);
-        return tags.revert(links);
-      });
     },
 
     /** See `CoreApi.deletePermanently`. Returns the Minds it deleted permanently. */

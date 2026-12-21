@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { onTestFinished } from "vitest";
 import {
@@ -26,6 +26,7 @@ import { createFakeCrossEncoder } from "../../src/core/reranking/fake";
 import { migrate, migrations, openDatabase, type SqlValue } from "../../src/core/storage";
 import { ensureWorkspace } from "../../src/core/workspace";
 import { createAgentSkillFiles } from "../../src/main/agentSkillFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 
 /** The citation-style engine, styles and locales the app ships (ADR-0016). */
 export const CITATION_STYLES = fileURLToPath(
@@ -52,7 +53,8 @@ const NOWHERE = "http://127.0.0.1:9";
 /** A fresh, empty data folder, deleted when the current test finishes. */
 export async function createTempDataFolder(): Promise<string> {
   const dataDir = await mkdtemp(join(tmpdir(), "incarnamind-test-"));
-  onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
+  // A conversation's files can still be being written just after `close` (#1741).
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5 }));
   return dataDir;
 }
 
@@ -184,6 +186,34 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     mkdirSync(dataDir, { recursive: true });
     copyFileSync(migratedDatabase(), database);
   }
+  let ownAi = rest.ownAi;
+  let conversationFilesStore = rest.conversationFilesStore;
+  if (ownAi && !("conversationFilesStore" in overrides)) {
+    const rawOwnAi = ownAi;
+    const convRoot = join(dataDir, "conversation-files");
+    const defaultFolderOf = async (key: string) => {
+      const dir = join(convRoot, key);
+      mkdirSync(dir, { recursive: true });
+      return dir;
+    };
+    let seenParent: string | null = null;
+    const folderOf = async (key: string) => {
+      const dir = rawOwnAi.folder ? await rawOwnAi.folder(key) : await defaultFolderOf(key);
+      if (rawOwnAi.folder && dir && !seenParent) seenParent = dirname(dir);
+      return dir;
+    };
+    ownAi = new Proxy(rawOwnAi, {
+      get(target, prop, receiver) {
+        if (prop === "folder") return folderOf;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    conversationFilesStore = createConversationFilesStore({
+      folderOf,
+      conversationsRoot: () => seenParent ?? convRoot,
+      stateFile: join(dataDir, "conversation-files-dirs.json"),
+    });
+  }
   const core = createCore({
     build: "tests",
     systemLanguages: () => ["en-US"],
@@ -205,13 +235,11 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     // Nothing asks the LM Studio or Unsloth Studio on this computer: neither runs.
     localServers: scriptedLocalServers(),
     // Nothing asks the Ollama on this computer: it runs, and its models get the default settings.
-    // Automatic tagging finds no local decision models unless a test gives some.
     ollamaModels: {
       describe: async () => null,
       loaded: async () => null,
       running: async () => true,
     },
-    localModels: async () => [],
     embedder: createFakeEmbedder(),
     embeddingModelSource: NO_MODEL_FILES,
     crossEncoder: createFakeCrossEncoder(),
@@ -239,6 +267,8 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
     // The agents' skills folders are in the test's own home, below.
     agentSkillFiles: createAgentSkillFiles(),
     ...rest,
+    ...(ownAi !== undefined && { ownAi }),
+    ...(conversationFilesStore !== undefined && { conversationFilesStore }),
     // A home and a Documents folder of its own, so a test never reads or writes the User's.
     paths: Object.defineProperties(
       {
@@ -258,7 +288,11 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
       ...overrides.linkedFolders,
     },
   });
-  onTestFinished(() => core.close());
+  // As the app quits: what is still removing or writing conversation files finishes first (#1741).
+  onTestFinished(async () => {
+    await core.closingFiles();
+    core.close();
+  });
   return core;
 }
 
@@ -381,13 +415,4 @@ export async function saveProviderUnasked(
     for (const flow of CHOSEN_PROVIDER_FLOWS) await core.revokeConsent(flow, service.id);
   }
   return provider;
-}
-
-/**
- * Turns on tagging and sorting new Documents by themselves, which a cloud model starts without
- * (#1617), as the switch in Settings does: where a line says what goes, that is the consent too.
- */
-export async function turnOnAutomaticTagging(core: Core): Promise<void> {
-  const { settings } = await core.getLibrary();
-  await core.saveLibrarySettings({ ...settings, automatic: true, turnOn: true });
 }

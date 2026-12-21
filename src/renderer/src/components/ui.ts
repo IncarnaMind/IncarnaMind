@@ -25,8 +25,9 @@ const buttonVariants: Record<ButtonVariant, string> = {
   primary:
     "bg-ink font-medium text-on-primary hover:bg-ink-strong active:scale-[0.98] disabled:hover:bg-ink disabled:active:scale-100",
   secondary:
-    "border border-rule-strong bg-sheet text-ink-strong hover:bg-frame disabled:hover:bg-sheet",
-  ghost: "text-ink-secondary hover:bg-chip hover:text-ink disabled:hover:bg-transparent",
+    "border border-rule-strong bg-sheet text-ink-strong hover:bg-frame enabled:active:bg-press disabled:hover:bg-sheet",
+  ghost:
+    "text-ink-secondary hover:bg-chip hover:text-ink enabled:active:bg-press disabled:hover:bg-transparent",
   danger: "bg-danger text-on-primary hover:bg-danger-strong disabled:hover:bg-danger",
 };
 
@@ -39,9 +40,12 @@ export const buttonClass = buttonStyle("secondary");
 export const ghostButtonClass = buttonStyle("ghost");
 export const dangerButtonClass = buttonStyle("danger");
 
+export const keyCapClass =
+  "shrink-0 rounded-sm border border-rule bg-frame px-1 font-sans text-small leading-4 text-ink-meta";
+
 /** A square ghost button around a 16px icon. */
 export const iconButtonClass =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-meta hover:bg-hover hover:text-ink focus-visible:outline-offset-0 disabled:opacity-50";
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-meta hover:bg-hover hover:text-ink enabled:active:bg-press [&[aria-haspopup][aria-expanded=true]]:bg-chip [&[aria-haspopup][aria-expanded=true]]:text-ink focus-visible:outline-offset-0 disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-ink-meta";
 
 /**
  * A field's box: radius 4, a 1px edge, blue when focused, `warning` while its
@@ -80,6 +84,9 @@ export const errorTextClass = "text-ui leading-5 break-words text-ink";
 
 /** Something that worked, e.g. a connection test: in ink, as green is for Citation checks. */
 export const successTextClass = "text-ui leading-5 text-ink-secondary";
+
+/** The sidebar's box: the sidebar, the shell drawn before it, and its stand-in when it fails (#1732). */
+export const sidebarFrameClass = "flex min-w-[165px] shrink flex-col bg-frame";
 
 // Dialogs ------------------------------------------------------------------
 
@@ -135,7 +142,7 @@ export const choiceTextClass = "text-ui leading-5 text-ink-secondary";
 
 /** A page in Settings' list on the left: a 28px row, selected like a sidebar row. */
 export const navRowClass = (selected: boolean) =>
-  `flex h-7 w-full shrink-0 items-center rounded-md px-2 text-left text-ui focus-visible:-outline-offset-2 ${
+  `flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-ui [&+button]:mt-1 focus-visible:-outline-offset-2 ${
     selected
       ? "bg-sheet text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)]"
       : "text-ink-secondary hover:bg-row-hover"
@@ -147,40 +154,11 @@ export const pageIntroClass = "max-w-[560px] text-ui leading-[22px] text-ink-sec
 /** A section's title on a Settings page. */
 export const sectionTitleClass = "text-ui leading-[22px] text-ink";
 
-/** The line under a section's title. */
-export const sectionNoteClass = "mt-0.5 mb-2 text-ui leading-5 text-ink-meta";
-
 /**
  * Rows split by rules: a rule above each, and one under the last. Each row
  * puts its words on the left and its status or switch on the right.
  */
 export const ruledListClass = "flex flex-col border-b border-rule [&>*]:border-t [&>*]:border-rule";
-
-/**
- * One ruled row: words left, status right, lined up at the top, the middle or
- * the bottom. A one-line row is a little shorter.
- */
-export const ruledRow = (align: "start" | "center" | "end" = "start", oneLine = false) =>
-  `grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 ${oneLine ? "py-2.5" : "py-3.5"} ${
-    align === "start" ? "items-start" : align === "center" ? "items-center" : "items-end"
-  }`;
-
-export const ruledRowClass = ruledRow();
-
-/**
- * A ruled row's buttons, on the right: their 32px are centred on the row's
- * first 20px line, so they line up with its name.
- */
-export const rowButtonsClass = "-my-1.5 flex flex-wrap items-center justify-end gap-2";
-
-/** The name in a ruled row. */
-export const rowTitleClass = "text-ui text-ink";
-
-/** What a ruled row is about. */
-export const rowTextClass = "text-ui leading-5 text-ink-secondary";
-
-/** A row's status, on the right. */
-export const rowStatusClass = "text-ui leading-5 text-ink-meta";
 
 /**
  * A few choices side by side, one chosen (radio buttons that look like a

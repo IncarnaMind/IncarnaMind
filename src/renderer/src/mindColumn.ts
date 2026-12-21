@@ -6,7 +6,13 @@
  * parts that live in script read.
  */
 export const MIND_FOLD = 760;
-export const MIND_GUTTER = 40;
 
 /** Whether a column this wide has folded its margins, the checks moving into the text. */
 export const mindFolded = (columnWidth: number) => columnWidth < MIND_FOLD;
+
+/**
+ * The column's layout width, unaffected by ancestor CSS transform springs (`slideSidebar`), so it
+ * agrees with `@container mind (width < 760px)`. Falls back to the bounding box in DOM stubs.
+ */
+export const mindColumnWidth = (column: Element): number =>
+  column.clientWidth || column.getBoundingClientRect().width;

@@ -1,7 +1,6 @@
 import type { messages as english } from "../../en/agents/problem";
 
 export const messages = {
-  "agents.problem.answer-failed": "IncarnaMind 无法回答：{message}",
   "agents.problem.busy": "IncarnaMind 正在写入 {paragraph}。写完后再试。",
   "agents.problem.callMarkup":
     "{argument} 里有调用本身的标记 {markup}，不是笔记的文字：没有写入。请重新调用，每个参数各放在自己的字段里。",
@@ -12,10 +11,6 @@ export const messages = {
     "你读取这篇笔记后，用户修改了它。用 named 重新读取，再做你的修改。",
   "agents.problem.changedByYou":
     "你读取这篇笔记后，你自己的修改让它有了新版本。用 propose_changes 返回的 version，或用 named 重新读取笔记，再做这次修改。",
-  "agents.problem.chat-consent":
-    "IncarnaMind 的 AI 模型尚未获得允许。在 IncarnaMind 中提一个问题即可允许。",
-  "agents.problem.chat-not-ready":
-    "IncarnaMind 还没有可用的 AI 模型。在“设置 › AI”中设置一个，或改为搜索并引用。",
   "agents.problem.checkRun":
     "这次核对只能核对它自己的笔记，只能用 check_mind_yourself、search、read_passages、cite、run_analysis 和 report_check。",
   "agents.problem.checkRunPath":
@@ -35,6 +30,11 @@ export const messages = {
     "这次对话已经包含用户的请求，这里不提供 read_request。",
   "agents.problem.documentChanged": "你开始读取后，“{document}”有了改动。请从开头重新读取。",
   "agents.problem.failed": "IncarnaMind 出了点问题。再试一次。",
+  "agents.problem.files-clear-failed": "IncarnaMind 未能清除对话中的文档副本。",
+  "agents.problem.hostedIndeterminate":
+    "IncarnaMind 无法判断这个请求来自哪里，因此未运行。请稍后再试。如果反复出现，请重启这个程序。",
+  "agents.problem.hostedStanding":
+    "IncarnaMind 未运行此请求。它来自 IncarnaMind 正在运行的对话或核对，只能使用该对话或核对已有的 IncarnaMind 工具。请使用那些工具。如果是你自己打开这个程序的，请关闭它，等对话或核对结束后再重新打开。",
   "agents.problem.invalid": "IncarnaMind 无法读取这个请求。",
   "agents.problem.local-mode":
     "智能体已暂停：已开启“所有内容都留在这台电脑上”。要继续，请在“设置 → 隐私”中关闭。",

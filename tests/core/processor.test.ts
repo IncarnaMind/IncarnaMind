@@ -12,7 +12,7 @@ const handlersWith = (
 ): ProcessorHandlers => ({
   onStart: () => undefined,
   onWaiting() {},
-  onHead() {},
+  onEarly() {},
   onResult() {},
   onMetadata() {},
   onKeywords() {},
@@ -130,5 +130,81 @@ describe("Processing jobs on workers", { timeout: 30_000 }, () => {
 
     await expect.poll(() => ended.length).toBe(4);
     expect(ended).toEqual(["locked", "text: text", "waiting 1", "waiting 2"]);
+  });
+
+  test("only a priority Transcript runs ahead of queued Documents and while held; an ordinary Transcript waits in line (#462)", async () => {
+    const { password, release } = heldPassword();
+    const started: string[] = [];
+    const ended: string[] = [];
+    const processor = createProcessor(
+      handlersWith(password, {
+        onStart(job) {
+          started.push(job.documentId);
+          return undefined;
+        },
+        onResult(job) {
+          ended.push(job.documentId);
+        },
+      }),
+    );
+    onTestFinished(() => processor.close());
+    const tides = await tidesPdf();
+    const vtt = await writeSourceFile(
+      await createSourceFolder(),
+      "call.vtt",
+      "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\n<v Me>Hello.\n",
+    );
+    const transcript = (documentId: string, priority?: true): ProcessingJob => ({
+      task: "process",
+      documentId,
+      kind: "transcript",
+      file: vtt,
+      ...(priority && { priority }),
+    });
+
+    processor.enqueue(pdf("locked", tides));
+    await expect.poll(() => started).toEqual(["locked"]);
+    processor.enqueue(pdf("waiting 1", tides));
+    processor.enqueue(transcript("saved-transcript"));
+    processor.enqueue(pdf("waiting 2", tides));
+    processor.enqueue(transcript("live-transcript", true));
+    release(undefined);
+
+    await expect.poll(() => ended.length).toBe(5);
+    expect(ended).toEqual([
+      "locked",
+      "live-transcript",
+      "waiting 1",
+      "saved-transcript",
+      "waiting 2",
+    ]);
+
+    ended.length = 0;
+    const holdLock = heldPassword();
+    const holdProcessor = createProcessor(
+      handlersWith(holdLock.password, {
+        onStart(job) {
+          started.push(job.documentId);
+          return undefined;
+        },
+        onResult(job) {
+          ended.push(job.documentId);
+        },
+      }),
+    );
+    onTestFinished(() => holdProcessor.close());
+    started.length = 0;
+    holdProcessor.enqueue(pdf("locked", tides));
+    await expect.poll(() => started).toEqual(["locked"]);
+    holdProcessor.hold(true);
+    holdProcessor.enqueue(pdf("held-pdf", tides));
+    holdProcessor.enqueue(transcript("held-ordinary"));
+    holdProcessor.enqueue(transcript("held-live", true));
+    holdLock.release(undefined);
+
+    await expect.poll(() => ended).toEqual(["locked", "held-live", "held-ordinary"]);
+    expect(holdProcessor.has("held-pdf")).toBe(true);
+    holdProcessor.hold(false);
+    await expect.poll(() => ended).toEqual(["locked", "held-live", "held-ordinary", "held-pdf"]);
   });
 });

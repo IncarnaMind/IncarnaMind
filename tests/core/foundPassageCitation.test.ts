@@ -3,7 +3,6 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
 import {
   CITATION_NODE,
-  type CitationAttributes,
   CLAIM_CHECK_MARK,
   type Core,
   type Document,
@@ -12,14 +11,11 @@ import {
 import { claimsOf, foundElsewhere } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { pendingProposals } from "../../src/shared/proposals";
-import { askAssistant } from "../helpers/assistant";
-import { checkingModel, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import { setUpWithDocuments, shownPassages } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, readMind, resolveChanges, writeMind } from "../helpers/minds";
-import { judgesNothing, type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
+import { checkingModel, type Plan } from "../helpers/checks";
+import { setUpWithDocuments } from "../helpers/citations";
+import type { MindClient } from "../helpers/mindClient";
+import { editMind, readMind, writeMind } from "../helpers/minds";
+import type { ModelCall } from "../helpers/models";
 
 /*
  * A Passage a check finds that the sentence's Citations don't hold becomes a Citation in the
@@ -271,89 +267,3 @@ function storedAsBefore(block: JSONContent): JSONContent {
     })),
   };
 }
-
-/** A model that answers by writing `SENTENCE` into the Note with a Citation of `OTHER`, and checks as `PLANS` say. */
-function writingModel() {
-  return scriptedModel(
-    (call) => {
-      if (isCheckRun(call)) return checkReply(call, PLANS);
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search) return { calls: [{ tool: "search_documents", input: { query: "tides" } }] };
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const passage = shownPassages(search.text).find((each) => each.text.includes(OTHER));
-        return {
-          calls: [
-            {
-              tool: "cite",
-              input: { citations: [{ marker: 1, passage: passage?.id, quote: OTHER }] },
-            },
-          ],
-        };
-      }
-      if (!call.results.some((result) => result.tool === "add_to_mind"))
-        return {
-          calls: [{ tool: "add_to_mind", input: { content: `${SENTENCE.slice(0, -1)}[^1].` } }],
-        };
-      return { text: "Added it." };
-    },
-    { generate: judgesNothing },
-  );
-}
-
-async function assistantWrites() {
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(writingModel()).createChatModel,
-  });
-  await core.updateSettings({ user: { checkAssistantWrites: true } });
-  core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-  const saved = await core.saveChatProvider({
-    kind: "anthropic",
-    apiKey: "sk-ant-test",
-    modelId: "claude-haiku-5-5",
-  });
-  for (const flow of ["chat", "checks"] as const)
-    if (saved.service) await core.allowDataFlow(flow, saved.service.id);
-  const sources = await createTempDataFolder();
-  await addAndProcess(core, [await writeSourceFile(sources, TIDES.name, TIDES.contents)]);
-  const mind = await core.createMind({ title: "Harbour" });
-  const client = await connectToMind(core, mind.id);
-  await askAssistant(core, { text: "Add a line on tides to this Note", mindId: mind.id });
-  await client.settled();
-  return { core, client };
-}
-
-const citationsIn = (client: MindClient): CitationAttributes[] => {
-  const found: CitationAttributes[] = [];
-  readMind(client).descendants((node) => {
-    if (node.type.name === CITATION_NODE) found.push(node.attrs as CitationAttributes);
-  });
-  return found;
-};
-
-describe("Inside the assistant's own change", { timeout: 30_000 }, () => {
-  // protects=the Passage the check of a sentence the assistant wrote found becomes that part's Citation inside the same change, after the writer's own, said to be the check's, so the part reads ✓; rejecting the change takes it with the sentence, and accepting keeps the ✓ (#3019); fails_when=the found Passage is left out, lands outside the change, survives a reject, or the ✓ needs another request; no_claim=where a model places its own Citations.
-  test.each([["reject"], ["accept"]] as const)("%s the change", async (outcome) => {
-    const { client } = await assistantWrites();
-    expect(pendingProposals(client.blocks).length).toBeGreaterThan(0);
-    const quotes = citationsIn(client).map((each) => [each.quote, each.foundByCheck ?? null]);
-    expect(quotes).toEqual([
-      [OTHER, null],
-      [expect.stringContaining(LINE), true],
-    ]);
-    // Before the sentence's stop, as the writer's own Citation is.
-    expect(textOf(readMind(client))[0]).toMatch(
-      /^Tides turn twice in a day here\[[^\]]+\]\[[^\]]+\]\.$/,
-    );
-    expect(shownIn(client)[0]?.shown).toEqual({ state: "supported" });
-
-    await resolveChanges(client, outcome);
-    await client.settled();
-    if (outcome === "reject") {
-      expect(citationsIn(client)).toEqual([]);
-      expect(shownIn(client)).toEqual([]);
-    } else {
-      expect(citationsIn(client).map((each) => each.foundByCheck ?? null)).toEqual([null, true]);
-      expect(shownIn(client)[0]?.shown).toEqual({ state: "supported" });
-    }
-  });
-});

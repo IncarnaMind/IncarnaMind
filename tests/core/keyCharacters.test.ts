@@ -10,7 +10,6 @@ import {
   requestsTo,
   setUp as setUpSources,
 } from "../helpers/findSourcesTesting";
-import { JEV_KEY, startFakeJev } from "../helpers/jev";
 import { replyingModel, scriptedModels } from "../helpers/models";
 import { transcribingCore, until } from "../helpers/transcription";
 
@@ -44,7 +43,7 @@ describe("A key pasted now is refused on every route, with nothing stored", () =
         }),
     ],
     ["Ordering results", (core) => core.saveRerankSettings({ kind: "cohere", apiKey: BAD_KEY })],
-    ["Tagging with Jev", (core) => core.saveJevSettings({ apiKey: BAD_KEY })],
+    ["Jev", (core) => core.saveJevSettings({ apiKey: BAD_KEY })],
     [
       "Meeting transcription",
       (core) => core.setTranscriptionKey({ route: "soniox", apiKey: BAD_KEY }),
@@ -105,19 +104,6 @@ describe("A key saved earlier is refused before anything is sent", () => {
       step: "list",
       error: { kind: "auth", wording: SAID },
     });
-  });
-
-  test("for Tagging with Jev, which would have retried and then said it can't reach the server", async () => {
-    const jev = await startFakeJev();
-    const keychain = createMemoryKeychain();
-    const core = startCore(await createTempDataFolder(), { keychain, jevHostedUrl: jev.url });
-    await core.saveJevSettings({ apiKey: JEV_KEY, endpoint: jev.url });
-    await keychain.set("jev:api-key", BAD_KEY);
-
-    const result = await core.testJevConnection();
-
-    expect(result).toMatchObject({ ok: false, error: { kind: "auth", wording: SAID } });
-    expect(jev.requests).toEqual([]);
   });
 
   test("for Tagging with Jev, not after its retries", async () => {

@@ -1,26 +1,25 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { openFromAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
-  askInAssistant,
-  assistantAnswers,
   createDataFolder,
   launchApp,
   mindWrittenBefore,
-  newMind,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
 
 /*
- * Offline, an Answer says so and shows what the Documents do say, from a search on this
- * computer (#763); online, a lost connection names the company, as before. Try again is the one
- * action both ways. English and Chinese, at 900 and 1,600 px.
+ * Offline, an Answer written into a Note says so and shows what the Documents do say, from a
+ * search on this computer (#763); online, a lost connection names the company, as before.
+ * English and Chinese, at 900 and 1,600 px, including Folder scope and walled Folders (#1934).
  */
 
 let dataDir: string;
@@ -50,6 +49,113 @@ async function setOnline(page: Page, online: boolean): Promise<void> {
   }, online);
 }
 
+/** A model saved with a key, and the files added, each to be read by the search on this computer. */
+async function seededWith(
+  window: Page,
+  files: string[],
+  language: "en" | "zh-CN" = "en",
+): Promise<string> {
+  await acceptPlainTextKeys(window);
+  const providerId = await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const saved = await core.saveChatProvider({
+      kind: "openai",
+      modelId: "gpt-6.1-sol",
+      apiKey: "key-not-real",
+    });
+    return saved.id;
+  });
+  await setLanguage(window, language);
+  await addDocuments(window, files);
+  return providerId;
+}
+
+/** Puts a Document in a new Folder, walled or not, through the core as the Library does. */
+async function groupDocument(
+  window: Page,
+  document: string,
+  name: string,
+  keepInside: boolean,
+): Promise<string> {
+  const groupId = await window.evaluate(
+    async (wanted) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const found = (await core.listDocuments()).find((each) => each.name === wanted.document);
+      const group = await core.createLibraryGroup({
+        name: wanted.name,
+        description: "",
+        keepInside: wanted.keepInside,
+      });
+      if (found) await core.assignDocumentGroup(found.id, group.id);
+      return group.id;
+    },
+    { document, name, keepInside },
+  );
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async () => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const library = await core.getLibrary();
+          return library.assignments.filter((each) => each.groupId !== null).length;
+        }),
+      { timeout: 15_000 },
+    )
+    .toBe(1);
+  return groupId;
+}
+
+/**
+ * Seeds a Note containing one stored failed network Answer (with optional Folder placement and
+ * Question Folder scope) through the core bridge, then opens it.
+ */
+async function openFailedAnswerNote(
+  window: Page,
+  options: {
+    title: string;
+    question: string;
+    providerId: string;
+    folderId?: string | null;
+    scopeFolderIds?: string[];
+  },
+) {
+  const doc = new Y.Doc();
+  const fragment = doc.getXmlFragment("blocks");
+  const questionId = crypto.randomUUID();
+  const question = new Y.XmlElement("question");
+  question.setAttribute("id", questionId);
+  if (options.scopeFolderIds) {
+    question.setAttribute("scopeFolderIds", options.scopeFolderIds as unknown as string);
+  }
+  question.insert(0, [new Y.XmlText(options.question)]);
+  const answer = new Y.XmlElement("answer");
+  answer.setAttribute("id", crypto.randomUUID());
+  answer.setAttribute("questionId", questionId);
+  answer.setAttribute("status", "failed");
+  answer.setAttribute("errorKind", "network");
+  answer.setAttribute("errorMessage", "Cannot connect to API: fetch failed");
+  answer.setAttribute("providerId", options.providerId);
+  answer.setAttribute("modelId", "gpt-6.1-sol");
+  const empty = new Y.XmlElement("paragraph");
+  empty.setAttribute("id", crypto.randomUUID());
+  answer.insert(0, [empty]);
+  fragment.push([question, answer]);
+  const update = Array.from(Y.encodeStateAsUpdate(doc));
+  await window.evaluate(
+    async ([title, folderId, change]) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const mind = await core.createMind({ title, folderId });
+      await core.applyMindUpdate(mind.id, new Uint8Array(change));
+      await core.closeMind(mind.id);
+    },
+    [options.title, options.folderId ?? null, update] as const,
+  );
+  await openFromAll(window, options.title, false);
+  const error = window.getByTestId("mind-editor").getByTestId("answer-error");
+  await expect(error).toHaveAttribute("data-error-kind", "network");
+  return error;
+}
+
 for (const language of ["en", "zh-CN"] as const) {
   test(`offline, the Answer says so and shows what the Documents say, in ${language}`, async () => {
     test.setTimeout(120_000);
@@ -64,46 +170,16 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     try {
       await setWindowSize(app, window, 900, 700);
-      await acceptPlainTextKeys(window);
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.saveChatProvider({
-          kind: "openai",
-          modelId: "gpt-6.1-sol",
-          apiKey: "key-not-real",
-        });
-      });
-      await setLanguage(window, language);
-      await addDocuments(window, [path, lease]);
+      const providerId = await seededWith(window, [path, lease], language);
       // The lease is kept inside a walled Folder; the Note is in no Folder, so it is not read.
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const found = (await core.listDocuments()).find((each) => each.name === "Lease");
-        const group = await core.createLibraryGroup({
-          name: "Client work",
-          description: "",
-          keepInside: true,
-        });
-        if (found) await core.assignDocumentGroup(found.id, group.id);
-      });
-      await expect
-        .poll(
-          () =>
-            window.evaluate(async () => {
-              const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              const library = await core.getLibrary();
-              return library.assignments.filter((each) => each.groupId !== null).length;
-            }),
-          { timeout: 15_000 },
-        )
-        .toBe(1);
-      await newMind(window);
+      await groupDocument(window, "Lease", "Client work", true);
 
       // Online, the same lost connection names OpenAI and says what to check.
-      const answer = await askInAssistant(window, QUESTION);
-      await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-      const error = answer.getByTestId("answer-error");
-      await expect(error).toHaveAttribute("data-error-kind", "network");
+      const error = await openFailedAnswerNote(window, {
+        title: "Offline tide note",
+        question: QUESTION,
+        providerId,
+      });
       await expect(error.getByRole("alert")).toContainText(
         translate(language, "answer.error.network", { service: "OpenAI" }),
       );
@@ -121,9 +197,6 @@ for (const language of ["en", "zh-CN"] as const) {
       const passage = error.getByTestId("found-passage").first();
       await expect(passage.getByTestId("found-passage-document")).toContainText("Tide");
       await expect(passage.getByTestId("found-passage-text")).toContainText("tide tables");
-      await expect(error.getByTestId("answer-error-action")).toHaveText(
-        translate(language, "answer.error.retry"),
-      );
       await shot(window, `offline-${language}-900`);
 
       // The line and its passages stay inside a wide window too.
@@ -146,7 +219,6 @@ for (const language of ["en", "zh-CN"] as const) {
         translate(language, "answer.error.network", { service: "OpenAI" }),
       );
       await expect(error.getByTestId("found-passages")).toHaveCount(0);
-      await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "failed");
     } finally {
       await app.close();
     }
@@ -165,24 +237,13 @@ for (const language of ["en", "zh-CN"] as const) {
     });
     try {
       await setWindowSize(app, window, 900, 700);
-      await acceptPlainTextKeys(window);
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.saveChatProvider({
-          kind: "openai",
-          modelId: "gpt-6.1-sol",
-          apiKey: "key-not-real",
-        });
+      const providerId = await seededWith(window, [path], language);
+      const error = await openFailedAnswerNote(window, {
+        title: "No match note",
+        question: "What is the capital of Finland? No connection.",
+        providerId,
       });
-      await setLanguage(window, language);
-      await addDocuments(window, [path]);
-      await newMind(window);
-      // The scripted model fails as a request that never reaches the provider does, and the words
-      // share nothing with the Document.
-      const answer = await askInAssistant(window, "What is the capital of Finland? No connection.");
-      await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
       await setOnline(window, false);
-      const error = answer.getByTestId("answer-error");
       await expect(error.getByRole("alert")).toContainText(
         translate(language, "answer.offline.line"),
       );
@@ -236,7 +297,7 @@ test("an Answer written into a Note says it is offline, with its own Question's 
     await mindWrittenBefore(window, "Whale note", [
       { question: "Where do the whales sing?", answer: "", failed: failedAnswer },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Offline note" }).click();
+    await openFromAll(window, "Offline note", false);
     const failed = window.getByTestId("mind-editor").getByTestId("answer-error");
     await expect(failed).toHaveAttribute("data-error-kind", "network");
     await setOnline(window, false);
@@ -248,71 +309,6 @@ test("an Answer written into a Note says it is offline, with its own Question's 
     await app.close();
   }
 });
-
-/** A model saved with a key, and the files added, each to be read by the search on this computer. */
-async function seededWith(window: Page, files: string[]): Promise<void> {
-  await acceptPlainTextKeys(window);
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.saveChatProvider({ kind: "openai", modelId: "gpt-6.1-sol", apiKey: "key-not-real" });
-  });
-  await setLanguage(window, "en");
-  await addDocuments(window, files);
-}
-
-/** Puts a Document in a new Folder, walled or not, through the core as the Library does. */
-async function groupDocument(
-  window: Page,
-  document: string,
-  name: string,
-  keepInside: boolean,
-): Promise<string> {
-  const groupId = await window.evaluate(
-    async (wanted) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const found = (await core.listDocuments()).find((each) => each.name === wanted.document);
-      const group = await core.createLibraryGroup({
-        name: wanted.name,
-        description: "",
-        keepInside: wanted.keepInside,
-      });
-      if (found) await core.assignDocumentGroup(found.id, group.id);
-      return group.id;
-    },
-    { document, name, keepInside },
-  );
-  await expect
-    .poll(
-      () =>
-        window.evaluate(async () => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          const library = await core.getLibrary();
-          return library.assignments.filter((each) => each.groupId !== null).length;
-        }),
-      { timeout: 15_000 },
-    )
-    .toBe(1);
-  return groupId;
-}
-
-/** Asks in the assistant, scoped to a Folder when one is named, and waits for the failed Answer. */
-async function askFailing(window: Page, question: string, scope?: string) {
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  if (scope !== undefined) {
-    await window.keyboard.type(`@${scope}`);
-    await expect(window.getByTestId("scope-picker")).toBeVisible();
-    await window.keyboard.press("Enter");
-  }
-  await window.keyboard.type(question);
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-  await setOnline(window, false);
-  const error = answer.getByTestId("answer-error");
-  await expect(error.getByRole("alert")).toContainText(translate("en", "answer.offline.line"));
-  return error;
-}
 
 test("offline, a Folder scope narrows the passages to what it holds (#763)", async () => {
   test.setTimeout(120_000);
@@ -327,10 +323,16 @@ test("offline, a Folder scope narrows the passages to what it holds (#763)", asy
   });
   try {
     await setWindowSize(app, window, 900, 700);
-    await seededWith(window, [tide, recipe]);
-    await groupDocument(window, "Tide", "Work", false);
-    await newMind(window);
-    const error = await askFailing(window, QUESTION, "Work");
+    const providerId = await seededWith(window, [tide, recipe]);
+    const workId = await groupDocument(window, "Tide", "Work", false);
+    const error = await openFailedAnswerNote(window, {
+      title: "Scoped offline note",
+      question: QUESTION,
+      providerId,
+      scopeFolderIds: [workId],
+    });
+    await setOnline(window, false);
+    await expect(error.getByRole("alert")).toContainText(translate("en", "answer.offline.line"));
     const passages = error.getByTestId("found-passage");
     await expect(passages).toHaveCount(1);
     await expect(passages.first().getByTestId("found-passage-document")).toContainText("Tide");
@@ -352,20 +354,16 @@ test("offline, a Note inside a wall reads the work kept inside it, and not the o
   });
   try {
     await setWindowSize(app, window, 900, 700);
-    await seededWith(window, [tide, lease]);
+    const providerId = await seededWith(window, [tide, lease]);
     const groupId = await groupDocument(window, "Lease", "Client work", true);
-    await window.evaluate(async (folderId) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await core.createMind({ title: "Inside work", folderId });
-    }, groupId);
-    // A Folder made through the core starts folded: unfold it to reach the Note inside.
-    const folder = window.getByTestId("library-folder").filter({ hasText: "Client work" });
-    await folder.click();
-    await expect(folder).toHaveAttribute("data-expanded", "true");
-    await window.getByTestId("mind-list-item").filter({ hasText: "Inside work" }).click();
-    await expect(window.getByTestId("mind-editor")).toBeVisible();
-    await window.getByTestId("mind-editor").focus();
-    const error = await askFailing(window, "Do the tide tables and the lease say no connection?");
+    const error = await openFailedAnswerNote(window, {
+      title: "Inside work",
+      question: "Do the tide tables and the lease say no connection?",
+      providerId,
+      folderId: groupId,
+    });
+    await setOnline(window, false);
+    await expect(error.getByRole("alert")).toContainText(translate("en", "answer.offline.line"));
     // The Note is in the walled Folder: only the lease is read, not the tide outside it.
     const passages = error.getByTestId("found-passage");
     await expect(passages).toHaveCount(1);

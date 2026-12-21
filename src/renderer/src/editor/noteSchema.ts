@@ -4,7 +4,6 @@ import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import Highlight from "@tiptap/extension-highlight";
 import { TaskList } from "@tiptap/extension-list";
 import { BlockMath, InlineMath } from "@tiptap/extension-mathematics";
-import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
 import UniqueID from "@tiptap/extension-unique-id";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -40,7 +39,6 @@ import { ClaimCheck } from "./claimChecks";
 import { lowlight } from "./codeLanguages";
 import { Comment } from "./commentSchema";
 import { ComparisonCell, ComparisonRow, ComparisonTable } from "./comparisonSchema";
-import { ComparisonStructureLock } from "./comparisonStructureLock";
 import { CopiedBlocks } from "./copiedBlocks";
 import { DocumentChip } from "./documentChipSchema";
 import { Footnote } from "./footnoteSchema";
@@ -61,13 +59,13 @@ import { ProposalAttributes, ProposalDelete, ProposalInsert } from "./proposalSc
 import { Answer, MindDocument, Question, QuestionContextFlag } from "./questionSchema";
 import { TableOfContents } from "./tableOfContents";
 import {
-  InlineImage,
-  WordAtom,
-  WordBlock,
-  WordLookAttribute,
-  WordLookTableView,
-  WordRun,
-} from "./wordSchema";
+  ResizableTable,
+  ResizableTableCell,
+  ResizableTableHeader,
+  ResizableTableRow,
+  ResizableTableView,
+} from "./tableView";
+import { InlineImage, WordAtom, WordBlock, WordLookAttribute, WordRun } from "./wordSchema";
 import { WordTab } from "./wordTabs";
 
 /** The attribute each Block keeps its UUID in. It is stored in the Mind's Yjs document. */
@@ -117,7 +115,7 @@ const InlineCode = Code.extend({
 /** The node types that hold a formula, written in LaTeX. */
 export const MATH_TYPES: readonly string[] = ["blockMath", "inlineMath"];
 
-const ReadOnlyTable = Table.extend({
+const ReadOnlyTable = ResizableTable.extend({
   addProseMirrorPlugins: () => [],
 });
 
@@ -241,7 +239,6 @@ export function noteExtensions({
     }),
     InlineCode,
     MindDocument,
-    ComparisonStructureLock,
     Numbering,
     // One colour: a `highlight` mark with no attributes. Mod-Shift-H, or `==text==` typed or pasted.
     Highlight,
@@ -253,10 +250,13 @@ export function noteExtensions({
     // A checklist: its items hold a box and Blocks, as list items do.
     TaskList,
     checklistItem(checklistLabel),
-    (uniqueIds ? Table : ReadOnlyTable).configure({ resizable: false, View: WordLookTableView }),
-    TableRow,
-    TableHeader,
-    TableCell,
+    (uniqueIds ? ResizableTable : ReadOnlyTable).configure({
+      resizable: false,
+      View: ResizableTableView,
+    }),
+    ResizableTableRow,
+    ResizableTableHeader,
+    ResizableTableCell,
     Question.configure({ view: questionView ?? null }),
     Answer.configure({ view: answerView ?? null }),
     Citation.configure({ view: citationView ?? null, ...(underWall && { underWall }) }),

@@ -36,6 +36,8 @@ export const setupLinkClass =
 export interface StepPlace {
   steps: readonly SetupStep[];
   at: number;
+  /** Completed step summaries shown beside their step names on later steps (e.g. connected AI). */
+  done?: Partial<Record<SetupStep, string>>;
   next(): void;
   /** Absent on the first step shown. */
   back?(): void;
@@ -49,6 +51,7 @@ export interface StepPlace {
 export function SetupPanel({
   place,
   view,
+  ready = true,
   title,
   lead,
   crumb,
@@ -57,6 +60,8 @@ export function SetupPanel({
 }: {
   place: StepPlace;
   view: string;
+  /** False while the view's choices are still loading, so focus lands once they arrive. */
+  ready?: boolean;
   title: string;
   lead?: string;
   crumb?: { label: string; onClick(): void };
@@ -64,6 +69,7 @@ export function SetupPanel({
   children: ReactNode;
 }) {
   const t = useT();
+  const panel = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const [stuck, setStuck] = useState(false);
   // Suppresses stale :hover on a foot button that landed under a stationary pointer after stepping
@@ -89,10 +95,7 @@ export function SetupPanel({
     observer.observe(foot);
     return () => observer.disconnect();
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new step or view takes the focus once.
-  useEffect(() => {
-    setFreshStep(true);
-    setQuietFocus(!trackModality());
+  const focusFirstChoice = useCallback(() => {
     const within = body.current;
     if (!within) return;
     const chosen = within.querySelector<HTMLElement>("input:checked");
@@ -106,9 +109,23 @@ export function SetupPanel({
       ) ??
       within.querySelector<HTMLElement>("button:not([data-testid=setup-crumb])");
     first?.focus({ preventScroll: true });
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each new step or view resets quiet focus once.
+  useEffect(() => {
+    setFreshStep(true);
+    setQuietFocus(!trackModality());
+    if (ready) focusFirstChoice();
   }, [view]);
+  // When a view's choices arrive after the panel mounted, focus the first choice unless the User
+  // has already moved focus into the panel or its foot (#4316).
+  useEffect(() => {
+    if (!ready) return;
+    if (panel.current?.contains(document.activeElement)) return;
+    focusFirstChoice();
+  }, [ready, focusFirstChoice]);
   return (
     <section
+      ref={panel}
       data-testid="setup-panel"
       data-step={place.steps[place.at]}
       data-quiet-focus={quietFocus || undefined}
@@ -127,22 +144,36 @@ export function SetupPanel({
           className="grid flex-1 gap-1.5"
           style={{ gridTemplateColumns: `repeat(${place.steps.length}, minmax(0, 1fr))` }}
         >
-          {place.steps.map((step, index) => (
-            <li
-              key={step}
-              data-testid="setup-progress-step"
-              aria-current={index === place.at ? "step" : undefined}
-              className={`flex min-w-0 flex-col gap-[7px] text-small leading-4 ${
-                index === place.at ? "text-ink" : "text-ink-meta"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-[3px] rounded-full ${index <= place.at ? "bg-ink" : "bg-rule-strong"}`}
-              />
-              <span className="truncate">{t(STEP_NAMES[step])}</span>
-            </li>
-          ))}
+          {place.steps.map((step, index) => {
+            const done = index < place.at ? place.done?.[step] : undefined;
+            const label = done ? `${t(STEP_NAMES[step])} · ${done}` : t(STEP_NAMES[step]);
+            return (
+              <li
+                key={step}
+                data-testid="setup-progress-step"
+                data-step={step}
+                aria-current={index === place.at ? "step" : undefined}
+                className={`flex min-w-0 flex-col gap-[7px] text-small leading-4 ${
+                  index === place.at ? "text-ink" : "text-ink-meta"
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-[3px] rounded-full ${index <= place.at ? "bg-ink" : "bg-rule-strong"}`}
+                />
+                <span className="flex min-w-0 items-center gap-1" title={done ? label : undefined}>
+                  {done && (
+                    <CheckLineIcon
+                      aria-hidden="true"
+                      data-testid="setup-progress-done"
+                      className="size-3.5 shrink-0 text-ink"
+                    />
+                  )}
+                  <span className="truncate">{label}</span>
+                </span>
+              </li>
+            );
+          })}
         </ol>
       </div>
       <div ref={body} className="flex flex-1 flex-col gap-4 px-6 pt-5 pb-1">
@@ -161,7 +192,11 @@ export function SetupPanel({
           <h1 id="setup-title" className="text-heading leading-7 font-semibold text-ink">
             {title}
           </h1>
-          {lead && <p className="text-ui text-ink-secondary">{lead}</p>}
+          {lead !== undefined && (
+            <p aria-hidden={lead === "" || undefined} className="text-ui text-ink-secondary">
+              {lead || "\u00a0"}
+            </p>
+          )}
         </div>
         {children}
       </div>
@@ -213,7 +248,9 @@ export function SetupChoice({
       data-testid={testId}
       data-value={value}
       className={`flex min-w-0 cursor-pointer rounded-lg shadow-[inset_0_0_0_1px_var(--color-rule-strong)] hover:bg-hover has-[input:checked]:shadow-[inset_0_0_0_2px_var(--color-ink)] ${
-        icon ? "items-center gap-3 px-3.5 py-3" : "items-start gap-2.5 px-3 py-[11px]"
+        icon
+          ? "items-center gap-3 px-3.5 py-4 has-checked:bg-frame [@media(max-height:620px)]:py-3"
+          : "items-start gap-2.5 px-3 py-[11px]"
       }`}
     >
       <input
@@ -227,14 +264,20 @@ export function SetupChoice({
       {icon && (
         <span
           aria-hidden="true"
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-chip text-ink-secondary"
+          className={`inline-flex size-9 shrink-0 items-center justify-center rounded-lg ${checked ? "bg-ink text-on-primary" : "bg-chip text-ink-secondary"}`}
         >
           {icon}
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-ui text-ink">{title}</span>
-        {line && <span className="text-ui leading-5 text-ink-secondary">{line}</span>}
+        {line && (
+          <span
+            className={`text-ink-secondary ${icon ? "mt-0.5 text-small leading-[18px]" : "text-ui leading-5"}`}
+          >
+            {line}
+          </span>
+        )}
       </span>
     </label>
   );

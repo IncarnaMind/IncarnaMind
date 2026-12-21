@@ -129,13 +129,24 @@ const PROBLEMS = {
     problem: { kind: "engine", message: "" },
     recording: "behind",
     afterStop: "failed",
-    line: { en: "Transcription stopped. · Try again", "zh-CN": "转写已停止。· 重试" },
+    line: {
+      en: "Transcription stopped — still recording. Try again transcribes what was missed. · Try again",
+      "zh-CN": "转写已停止，仍在录制。重试会从录音补全漏掉的部分。· 重试",
+    },
+    stoppedLine: {
+      en: "Transcription stopped; recording ended (kept for a day). Try again finishes it. · Try again",
+      "zh-CN": "转写中途停止，录制已结束，录音保留一天。重试会补全漏掉的部分。· 重试",
+    },
   },
   "the speech model can't be downloaded": {
     problem: { kind: "download", message: "offline" },
     recording: "preparing",
     afterStop: "finishing",
     line: {
+      en: "The speech model couldn’t be downloaded: offline · Try again",
+      "zh-CN": "无法下载语音模型：offline · 重试",
+    },
+    stoppedLine: {
       en: "The speech model couldn’t be downloaded: offline · Try again",
       "zh-CN": "无法下载语音模型：offline · 重试",
     },
@@ -348,7 +359,7 @@ describe("The line at the head of a Meeting's Transcript (#1031)", () => {
   ] as const)(
     "while %s an empty Transcript says when lines appear, not that they come as people speak (%s)",
     async (name, language) => {
-      const { problem, recording, afterStop, line } = PROBLEMS[name];
+      const { problem, recording, afterStop, line, stoppedLine } = PROBLEMS[name];
       const says = EMPTY_SAYS[language];
       const sentence = () => part("transcript-empty")?.textContent ?? null;
 
@@ -369,7 +380,7 @@ describe("The line at the head of a Meeting's Transcript (#1031)", () => {
 
       const stopped = meetingOf("stopped", afterStop, true, 0, problem);
       await setMeeting(stopped, language);
-      expect(await barLine(stopped)).toBe(line[language]);
+      expect(await barLine(stopped)).toBe(stoppedLine[language]);
       expect(sentence()).toBe(says.nothing);
 
       file = ONE_LINE;
@@ -421,4 +432,29 @@ describe("The line at the head of a Meeting's Transcript (#1031)", () => {
     expect(text?.contains(head())).toBe(false);
     expect(head()?.textContent).toBe(WHOLE);
   });
+
+  // protects=when Stop saves the final VTT and announces transcript.state === "saved" before the Document's contentHash is re-indexed, both TranscriptView and MeetingTranscriptView reload the saved file right away so muted-gap marks written on Stop show without waiting for re-indexing (#1741); fails_when=the open view keeps the pre-save VTT while contentHash and line count are unchanged; no_claim=how documents.checkNow updates contentHash afterwards.
+  test.each(["tab", "page"] as const)(
+    "reloads the saved VTT when transcript state becomes saved before contentHash updates (%s)",
+    async (view) => {
+      const withMutedGap = [TWO_LINES, "NOTE gap 00:00:04.000 to 00:00:06.000 muted", ""].join(
+        "\n",
+      );
+      const recording = meetingOf("recording", "live", true, 2);
+      await setMeeting(recording);
+      await show(view, view === "page" ? recording : null);
+      expect(
+        container.querySelectorAll('[data-testid="transcript-gap"][data-reason="muted"]'),
+      ).toHaveLength(0);
+
+      // Stop writes the final VTT with the muted gap and emits state === "saved" before contentHash changes.
+      file = withMutedGap;
+      const saved = meetingOf("stopped", "saved", true, 2);
+      await setMeeting(saved);
+      if (view === "page") await show(view, saved);
+      expect(
+        container.querySelectorAll('[data-testid="transcript-gap"][data-reason="muted"]'),
+      ).toHaveLength(1);
+    },
+  );
 });

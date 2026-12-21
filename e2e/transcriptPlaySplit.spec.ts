@@ -16,9 +16,9 @@ import {
   setWindowSize,
   stopMeeting,
   turnOf,
-  useLocalChatModel,
 } from "./app";
 import { encode, film } from "./feel";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /**
  * A saved Meeting's Transcript plays from a clicked word while its audio is kept, and a line
@@ -72,7 +72,7 @@ const WORDS = {
   },
   "zh-CN": {
     what: "自动转写，人名、数字和“不”字可能听错。",
-    tell: "告诉所有人你正在录音。",
+    tell: "告诉所有人你正在录制。",
     whole: "自动转写，人名、数字和“不”字可能听错。点一个词，从那里开始播放。",
     playHere: "从这里播放",
     pause: "暂停（空格）",
@@ -132,13 +132,12 @@ for (const language of ["en", "zh-CN"] as const) {
     test("a word plays from where it was said, and a line splits at a word with one Undo", async () => {
       const words = WORDS[language];
       const { app, window } = await launchApp(dataDir, {
-        fakeChat: true,
         switches: ["--mute-audio"],
       });
       await setWindowSize(app, window, 1100, 720);
       await recordOnClose(app, window, `transcript-play-split-${language}`);
       await dismissChatSetup(window);
-      await useLocalChatModel(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, language);
 
       await recordMeeting(window);
@@ -163,8 +162,8 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await stopMeeting(window);
       await expect
-        .poll(async () => (await meetingsOf(window))[0]?.fill?.state, { timeout: 30_000 })
-        .toBe("filled");
+        .poll(async () => (await meetingsOf(window))[0]?.transcript?.state, { timeout: 30_000 })
+        .toBe("saved");
       await expect(transcript).toBeHidden();
       await runCommand(window, "meeting.showTranscript", words.showTranscript);
       const lines = transcript.getByTestId("transcript-line");

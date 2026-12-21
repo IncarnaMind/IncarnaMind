@@ -7,10 +7,9 @@ import { OBJECT_KINDS, type ObjectKind } from "../src/renderer/src/objects";
 import type { TestHooks } from "../src/shared/testHooks";
 import { NO_MENU_YET } from "../tests/helpers/conformance";
 import { buildPdf } from "../tests/helpers/pdf";
+import { openAll, openFolderInAll, openFromAllByKey } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   coreOf,
   coreState,
   createDataFolder,
@@ -28,6 +27,7 @@ import {
   nameMind,
   newMind,
   openDocumentAt,
+  openLinkedFolder,
   openMoreMenu,
   pointAndClick,
   pointAt,
@@ -35,10 +35,15 @@ import {
   showSourceLocations,
   stubClipboard,
   tokenColor,
-  useLocalChatModel,
   useOutputLocation,
 } from "./app";
 import { connectCanvasAgent, publishCanvas } from "./canvases";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * What docs/agents/interaction.md asks of every object, checked on the built app for each kind of
@@ -71,6 +76,8 @@ interface Run {
   window: Page;
   /** A folder of files to make Documents and Linked folders from. */
   sources: string;
+  /** Scenario directory read by noteOwnAiDriver.mjs. */
+  scenario: string;
 }
 
 /**
@@ -93,27 +100,21 @@ interface Stage {
   hit?(run: Run): Locator;
   /** Where a double-click and F2 start a rename, when it isn't the row. */
   renameFrom?: { doubleClick(run: Run): Locator; focus(run: Run): Locator };
+  /** False where a click opens the item in place of the list, as in All: F2 alone starts a rename. */
+  doubleClickRenames?: false;
 }
 
 /**
  * Commands that change things and are not taken back by ⌘Z yet, each with the issue that ends
  * that. A fix takes its line out: the check fails for a command that is taken back now.
  */
-const NO_UNDO_YET: Record<string, string> = {
-  "answer.regenerate": "an AI change is taken back from History (#113), not by the note's ⌘Z",
-};
+const NO_UNDO_YET: Record<string, string> = {};
 
 /** Commands that add what the system's open sheet gives: the stub answers each with a new file. */
 const ADDS_A_PICKED_FILE = new Set(["folder.addDocuments"]);
 
 /** Commands that only make a Mind: it gets no undo line and no ⌘Z step, because Delete takes it back (#1191). */
-const MAKES_A_MIND = new Set([
-  "document.ask",
-  "document.startMind",
-  "folder.ask",
-  "folder.newMind",
-  "mind.aiUseStatement",
-]);
+const MAKES_A_MIND = new Set(["document.startMind", "folder.newMind", "mind.aiUseStatement"]);
 
 /** Commands that make a Mind and put words in it: the note's Undo takes the words back, then the Mind goes. */
 const MAKES_A_MIND_WITH_A_NOTE = new Set(["annotation.addToNote", "annotation.collect"]);
@@ -121,15 +122,21 @@ const MAKES_A_MIND_WITH_A_NOTE = new Set(["annotation.addToNote", "annotation.co
 let dataDir: string;
 let homeDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   homeDir = await createDataFolder();
   sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(homeDir);
   await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 /** Reads the core through the bridge (or changes it, as from another window). */
@@ -154,20 +161,16 @@ const registryOf = (window: Page): Promise<Registry> =>
     return hooks.registry();
   });
 
-/** The sidebar shows all its sections at once; Tags, which folds, is unfolded first. */
-async function showView(window: Page, name: "Folders" | "Tags"): Promise<void> {
-  if (name !== "Tags") return;
-  const toggle = window.getByTestId("tags-toggle");
-  await expect(toggle).toBeVisible();
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-expanded", "true");
-}
-
 /** Shows an object, and says where it is: its row, the part a click lands on, its ⋯ button and its menu. */
 async function placeOf(run: Run, kind: ObjectKind, stage: Stage, key: string) {
   const { window } = run;
   const id = await stage.show(run, key);
-  const button = window.locator(`[data-object-menu="${kind}:${id}"]`).first();
+  // A Folder's row in the sidebar has a shorter menu of its own (sidebarFolders.spec.ts).
+  const button = window
+    .locator(
+      `xpath=//*[@data-object-menu="${kind}:${id}"][not(ancestor::*[@data-testid="sidebar-folders"])]`,
+    )
+    .first();
   await expect(button).toBeAttached({ timeout: 15_000 });
   const row = button.locator("xpath=ancestor::*[@data-object-row][1]");
   const inner = row.locator("[data-row-main], [data-tree-row]");
@@ -201,15 +204,16 @@ const stateOf = (run: Run, stage: Stage, key: string): Promise<unknown> =>
   stage.inNote ? noteState(run.window, key) : coreState(run.window);
 
 /**
- * Reads until two reads in a row agree and no Answer is still being written: what a command did,
- * once it has finished.
+ * Reads until two reads in a row agree and no Answer is still being written or Linked folder
+ * scanning: what a command did, once it has finished.
  */
 async function settled(window: Page, readState: () => Promise<unknown>): Promise<unknown> {
   let last = JSON.stringify(await readState());
   for (const giveUp = Date.now() + 30_000; Date.now() < giveUp; ) {
     await motionSettled(window);
     const now = JSON.stringify(await readState());
-    if (now === last && !now.includes('status=\\"streaming\\"')) return JSON.parse(now);
+    const busy = now.includes('status=\\"streaming\\"') || now.includes('"status":"scanning"');
+    if (now === last && !busy) return JSON.parse(now);
     last = now;
   }
   throw new Error(`The core kept changing: ${last.slice(-600)}`);
@@ -374,11 +378,16 @@ async function checkRename(run: Run, kind: ObjectKind, stage: Stage, key: string
   // The row swaps itself for the field while it renames, so the field is the one in focus.
   const field = window.locator("input:focus");
 
-  // A double-click starts it; Esc keeps the old name.
+  // A double-click starts it (F2 where a click opens it); Esc keeps the old name.
   const place = await placeOf(run, kind, stage, key);
   await asPersonDoes(async () => {
-    const point = await pointAt(window, stage.renameFrom?.doubleClick(run) ?? place.hit);
-    await window.mouse.dblclick(point.x, point.y);
+    if (stage.doubleClickRenames === false) {
+      await place.hit.focus();
+      await window.keyboard.press("F2");
+    } else {
+      const point = await pointAt(window, stage.renameFrom?.doubleClick(run) ?? place.hit);
+      await window.mouse.dblclick(point.x, point.y);
+    }
     await expect(field).toBeFocused({ timeout: 2_000 });
   });
   await noQuestion(window);
@@ -621,18 +630,21 @@ const mindTitle = (run: Run, mindId: string) =>
     mindId,
   );
 
+const folderName = (run: Run, folderId: string) =>
+  read(
+    run.window,
+    async (core, id) => (await core.getLibrary()).groups.find((each) => each.id === id)?.name ?? "",
+    folderId,
+  );
+
 const mindTab = (window: Page, mindId: string) =>
   window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`);
 
-/** Opens a Mind from the sidebar unless its tab is there, and gives that tab's ID. */
+/** Opens a Mind from All unless its tab is there, and gives that tab's ID. */
 async function showMind(window: Page, mindId: string): Promise<string> {
-  await showView(window, "Folders");
   const tab = mindTab(window, mindId).first();
   if ((await tab.count()) === 0) {
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-list-item"][data-mind-id="${mindId}"]`),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(tab).toBeVisible();
   }
   return (await tab.getAttribute("data-tab-id")) ?? "";
@@ -760,47 +772,6 @@ async function mindWithComparison(window: Page): Promise<string> {
   }, update);
 }
 
-/** A Mind holding a comparison table of two real Documents, for its rows' menus (#1837). */
-async function mindWithComparisonRows(window: Page, dir: string): Promise<string> {
-  await writeFile(join(dir, "Corvane.txt"), "Termination notice: 90 days.\n");
-  await writeFile(join(dir, "Halvard.txt"), "Termination notice: 6 months.\n");
-  await addDocuments(window, [join(dir, "Corvane.txt"), join(dir, "Halvard.txt")]);
-  const documents = await read(window, (core) =>
-    core.listDocuments().then((all) => all.map(({ id, name }) => ({ id, name }))),
-  );
-  const doc = new Y.Doc();
-  const paragraph = new Y.XmlElement("paragraph");
-  paragraph.setAttribute("id", crypto.randomUUID());
-  paragraph.insert(0, [new Y.XmlText("Supplier terms.")]);
-  const table = new Y.XmlElement("comparisonTable");
-  table.setAttribute("id", crypto.randomUUID());
-  const question = { id: crypto.randomUUID(), text: "Termination notice" };
-  table.setAttribute("questions", [question] as never);
-  for (const document of documents) {
-    const row = new Y.XmlElement("comparisonRow");
-    row.setAttribute("documentId", document.id);
-    row.setAttribute("documentName", document.name);
-    const cell = new Y.XmlElement("comparisonCell");
-    cell.setAttribute("questionId", question.id);
-    cell.setAttribute("status", "failed");
-    cell.setAttribute("problem", "not-found");
-    const line = new Y.XmlElement("paragraph");
-    line.setAttribute("id", crypto.randomUUID());
-    cell.insert(0, [line]);
-    row.insert(0, [cell]);
-    table.insert(table.length, [row]);
-  }
-  doc.getXmlFragment("blocks").push([paragraph, table]);
-  const update = Array.from(Y.encodeStateAsUpdate(doc));
-  return window.evaluate(async (change) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const mind = await core.createMind({ title: "Suppliers" });
-    await core.applyMindUpdate(mind.id, new Uint8Array(change));
-    await core.closeMind(mind.id);
-    return mind.id;
-  }, update);
-}
-
 /** A Mind holding one checked sentence the check found nothing in the Documents for (#1608). */
 async function mindWithCheck(window: Page): Promise<string> {
   const doc = new Y.Doc();
@@ -851,10 +822,11 @@ const STAGES: Record<Staged, Stage> = {
     make: ({ window }) =>
       read(window, async (core) => (await core.createMind({ title: "Shortlist" })).id),
     async show({ window }, key) {
-      await showView(window, "Folders");
+      await openAll(window);
       return key;
     },
     name: mindTitle,
+    doubleClickRenames: false,
     opened: ({ window }, key) => mindTab(window, key).and(window.locator('[aria-selected="true"]')),
   },
   document: {
@@ -865,7 +837,7 @@ const STAGES: Record<Staged, Stage> = {
       return read(window, async (core) => (await core.listDocuments())[0]?.id ?? "");
     },
     async show({ window }, key) {
-      await showView(window, "Folders");
+      await openAll(window);
       return key;
     },
     name: ({ window }, key) =>
@@ -874,18 +846,19 @@ const STAGES: Record<Staged, Stage> = {
         async (core, id) => (await core.listDocuments()).find((each) => each.id === id)?.name ?? "",
         key,
       ),
+    doubleClickRenames: false,
     opened: ({ window }) => window.getByTestId("viewer-header"),
   },
   // Published by the User's own agent, as Claude Code would (#3406), into no Folder.
   canvas: {
     async make({ window }) {
-      const agent = await connectCanvasAgent(window);
+      const agent = await connectCanvasAgent(window, "Canvas helper");
       const id = await publishCanvas(agent, "Tide chart", "<p>Spring tides follow the Moon.</p>");
       await agent.close();
       return id;
     },
     async show({ window }, key) {
-      await showView(window, "Folders");
+      await openAll(window);
       return key;
     },
     name: ({ window }, key) =>
@@ -894,6 +867,7 @@ const STAGES: Record<Staged, Stage> = {
         async (core, id) => (await core.listCanvases()).find((each) => each.id === id)?.title ?? "",
         key,
       ),
+    doubleClickRenames: false,
     opened: ({ window }, key) =>
       window.locator(`[data-testid="canvas-tab"][data-canvas-id="${key}"][aria-selected="true"]`),
   },
@@ -963,44 +937,18 @@ const STAGES: Record<Staged, Stage> = {
         return folder.id;
       });
     },
-    async show({ window }, key) {
-      await showView(window, "Folders");
+    // A Folder shows as All's line while All is filtered to it, from Filter and sort.
+    async show(run, key) {
+      const name = await folderName(run, key);
+      const line = run.window.getByTestId("all-folder-line");
+      if ((await line.getAttribute("data-folder-id").catch(() => null)) !== key) {
+        await openFolderInAll(run.window, name);
+      }
       return key;
     },
-    name: ({ window }, key) =>
-      read(
-        window,
-        async (core, id) =>
-          (await core.getLibrary()).groups.find((each) => each.id === id)?.name ?? "",
-        key,
-      ),
-    // In the sidebar a Folder opens by unfolding, as a click does; "Open in the Library" is in its menu.
-    opened: ({ window }) => window.locator('[data-testid="folder-row"][aria-expanded="true"]'),
-  },
-  tag: {
-    // The Tags section is there once a Document has a Tag.
-    async make({ window, sources: dir }) {
-      const path = join(dir, "Tides.txt");
-      await writeFile(path, "Neap tides are the smallest of the month.\n");
-      await addDocuments(window, [path]);
-      return read(window, async (core) => {
-        const tag = await core.createTag({ name: "Tides" });
-        const [document] = await core.listDocuments();
-        if (document) await core.addDocumentTag(document.id, tag.id);
-        return tag.id;
-      });
-    },
-    async show({ window }, key) {
-      await showView(window, "Tags");
-      return key;
-    },
-    name: ({ window }, key) =>
-      read(
-        window,
-        async (core, id) => (await core.listTags()).find((each) => each.id === id)?.name ?? "",
-        key,
-      ),
-    opened: ({ window }) => window.getByTestId("library"),
+    name: (run, key) => folderName(run, key),
+    opened: ({ window }, key) =>
+      window.locator(`[data-testid="all-folder-line"][data-folder-id="${key}"]`),
   },
   // Its own row shows once its filing as one Folder is off; on, it is a Folder's row (#3613).
   linkedFolder: {
@@ -1014,8 +962,12 @@ const STAGES: Record<Staged, Stage> = {
     },
     async show({ window }, key) {
       await showSourceLocations(window);
+      if ((await window.getByTestId("all-linked-line").count()) === 0) {
+        await openLinkedFolder(window, "Library");
+      }
       return key;
     },
+    hit: ({ window }) => window.getByTestId("all-linked-line").locator("[data-object-menu]"),
   },
   deleted: {
     make: ({ window }) =>
@@ -1024,7 +976,7 @@ const STAGES: Record<Staged, Stage> = {
         return (await core.listDeleted())[0]?.id ?? "";
       }),
     async show({ window }, key) {
-      await pointAndClick(window, window.getByTestId("open-library"));
+      await pointAndClick(window, window.getByTestId("sidebar-all"));
       // Recently deleted is a folded section at the foot of the Library's page.
       const heading = window.getByTestId("deleted-heading");
       await expect(heading).toBeVisible();
@@ -1062,14 +1014,30 @@ const STAGES: Record<Staged, Stage> = {
   },
   citation: {
     inNote: true,
-    async make({ window, sources: dir }) {
+    async make({ window, sources: dir, scenario }) {
       await writeFile(join(dir, "Tides.pdf"), TIDES);
       await addDocuments(window, [join(dir, "Tides.pdf")]);
+      const tidesDocId = await read(
+        window,
+        async (core) => (await core.listDocuments()).find((each) => each.name === "Tides")?.id,
+      );
+      expect(tidesDocId).toBeTruthy();
+      await writeOwnAiScenario(scenario, {
+        mode: "cite-script",
+        target: "note",
+        entries: [
+          {
+            docId: tidesDocId,
+            quoteMatch: "Spring tides happen at new moon and at full moon.",
+            citeQuote: "Spring tides happen at new moon and at full moon.",
+            text: "Spring tides happen at new moon and at full moon {{H}}.",
+          },
+        ],
+      });
       await newMind(window);
       await nameMind(window, "Cited notes");
       const editor = window.getByTestId("mind-editor");
-      await editor.click();
-      await addToNote(window, await askInAssistant(window, "When do spring tides happen?"));
+      await askNoteOwnAi(window, "When do spring tides happen?");
       await expect(editor.getByTestId("citation")).toHaveCount(1);
       return read(window, async (core) => (await core.listMinds())[0]?.id ?? "");
     },
@@ -1113,19 +1081,7 @@ const STAGES: Record<Staged, Stage> = {
       focus: ({ window }) => window.getByTestId("chart").getByTestId("chart-show-table"),
     },
   },
-  // The key is the Mind's; its first column's heading names the object.
-  comparisonColumn: {
-    inNote: true,
-    make: ({ window }) => mindWithComparison(window),
-    show: ({ window }, key) => showInNote(window, key, "comparisonColumn"),
-    // Its key is the Mind's; the first column's heading is the one its menu acts on.
-    name: ({ window }) =>
-      window
-        .locator('[data-testid="comparison-question"] .comparison-question-label')
-        .first()
-        .innerText(),
-  },
-  // The key is the Mind's; the table's own name is what its menu renames.
+  // The key is the Mind's; the table's own name is what ⌘K finds it by.
   comparisonTable: {
     inNote: true,
     make: ({ window }) => mindWithComparison(window),
@@ -1135,17 +1091,6 @@ const STAGES: Record<Staged, Stage> = {
       // Yjs writes a node's name in lowercase: <comparisontable …>.
       return /<comparisontable [^>]*\btitle="([^"]*)"/i.exec(note)?.[1] ?? "";
     },
-    renameFrom: {
-      doubleClick: ({ window }) => window.getByTestId("comparison-name").first(),
-      focus: ({ window }) => window.getByTestId("comparison-head").first(),
-    },
-  },
-  // The key is the Mind's; the first row's head is the one its menu acts on.
-  comparisonRow: {
-    inNote: true,
-    make: ({ window, sources: dir }) => mindWithComparisonRows(window, dir),
-    show: ({ window }, key) => showInNote(window, key, "comparisonRow"),
-    opened: ({ window }) => window.getByTestId("viewer-header"),
   },
   comparisonCell: {
     inNote: true,
@@ -1207,7 +1152,12 @@ for (const kind of OBJECT_KINDS) {
   const stage = STAGES[kind as Staged];
   test(`${kind}: one menu, rename in place, every command and Undo`, async () => {
     test.setTimeout(240_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, home: homeDir });
+    const claudeBin = await installOwnAiDriverShim(binDir);
+    const { app, window } = await launchApp(dataDir, {
+      home: homeDir,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await interceptOpenPath(app);
     await interceptShowItemInFolder(app);
     await interceptOpenExternal(app);
@@ -1218,19 +1168,9 @@ for (const kind of OBJECT_KINDS) {
       navigator.clipboard.writeText = async () => undefined;
     });
     await dismissChatSetup(window);
-    // The scripted model answers the Questions a kind asks.
-    await useLocalChatModel(window);
-    // Organize runs when asked, not by itself, and not into Settings for want of a model.
-    await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const provider = await core.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
-      await core.saveLibrarySettings({
-        classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "fake-model" } },
-        automatic: false,
-      });
-    });
+    await connectOwnAiStandIn(window);
     // Exports save where the User chose, without asking again.
     await useOutputLocation(window, sources);
-    await conform({ app, window, sources }, kind, stage);
+    await conform({ app, window, sources, scenario: scenarioDir }, kind, stage);
   });
 }

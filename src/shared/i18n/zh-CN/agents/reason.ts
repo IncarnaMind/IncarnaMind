@@ -5,6 +5,7 @@ export const messages = {
   "agents.reason.chat-not-ready": "没有可用的 AI 模型",
   "agents.reason.consent": "它未获允许",
   "agents.reason.failed": "出了点问题",
+  "agents.reason.files-clear-failed": "未能清除对话中的文档副本",
   "agents.reason.invalid": "IncarnaMind 无法读取这个请求",
   "agents.reason.local-mode": "所有内容都留在这台电脑上",
   "agents.reason.no-folders": "它没有可读取的文件夹",

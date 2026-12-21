@@ -1,11 +1,15 @@
-import { resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
-import { askAssistant } from "../helpers/assistant";
+import {
+  type Core,
+  DATABASE_FILE,
+  InvalidInputError,
+  type PassageSearchPlace,
+} from "../../src/core";
+import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel, proposedFor } from "../helpers/library";
-import { scriptedModel } from "../helpers/models";
 
 /** The example Documents the app ships. */
 const EXAMPLES = resolve(__dirname, "../../resources/examples");
@@ -33,6 +37,41 @@ function named(documents: readonly { id: string; name: string }[], wanted: strin
   const found = documents.find((document) => document.name === wanted);
   if (!found) throw new Error(`No ${wanted} Document.`);
   return found;
+}
+
+/** Records a Question (and its Answer) in SQLite, as an earlier Conversation stores it. */
+function seedAskedQuestion(
+  dataDir: string,
+  spec: { askedFromMindId: string | null; folderAskedIn?: string | null },
+) {
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  try {
+    const conversationId = randomUUID();
+    const questionId = randomUUID();
+    const answerId = randomUUID();
+    const at = "2026-03-01T10:00:00.000Z";
+    db.run(
+      `INSERT INTO conversations (id, title, auto_title, folder_id, created_at, updated_at)
+       VALUES (?, '', 'Question', ?, ?, ?)`,
+      [conversationId, spec.folderAskedIn || null, at, at],
+    );
+    db.run(
+      `INSERT INTO conversation_messages (
+         id, conversation_id, position, kind, text, asked_from_mind_id, folder_asked_in,
+         created_at, updated_at
+       ) VALUES (?, ?, 1, 'question', 'What does it say?', ?, ?, ?, ?)`,
+      [questionId, conversationId, spec.askedFromMindId, spec.folderAskedIn ?? null, at, at],
+    );
+    db.run(
+      `INSERT INTO conversation_messages (
+         id, conversation_id, position, kind, question_id, text, status, created_at, updated_at
+       ) VALUES (?, ?, 2, 'answer', ?, '', 'failed', ?, ?)`,
+      [answerId, conversationId, questionId, at, at],
+    );
+    return { conversationId, questionId, answerId };
+  } finally {
+    db.close();
+  }
 }
 
 describe("a search on this computer keeps to the Folder walls (#1934)", () => {
@@ -108,49 +147,9 @@ describe("a search on this computer keeps to the Folder walls (#1934)", () => {
     core.close();
   });
 
-  test("does not read Organize's suggestion inside a wall until the User files it there", async () => {
-    const dataDir = await createTempDataFolder();
-    const fake = classifierModel();
-    const core = startCore(dataDir, { createChatModel: () => fake.model });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const documents = await files(core);
-    const lease = named(documents, "Lease");
-    const suggested = named(documents, "Suggested");
-    const wall = await core.createLibraryGroup({
-      name: "Client work",
-      description: "",
-      keepInside: true,
-    });
-    await core.assignDocumentGroup(lease.id, wall.id);
-    await core.saveLibrarySettings({
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "small-classifier" },
-      },
-      automatic: false,
-    });
-    await core.classifyDocuments([suggested.id]);
-    await vi.waitFor(async () => expect(await proposedFor(core, suggested.id)).toBe(wall.id));
-    const inside = await core.createMind({ title: "Inside", folderId: wall.id });
-    const outside = await core.createMind({ title: "Outside" });
-    const from = (mindId: string) => ({ kind: "turn" as const, mindId, conversationId: null });
-
-    // Proposed for the wall, it is in no Folder until the User confirms it (#1569): the wall
-    // doesn't read it, and work outside every wall does.
-    expect(
-      await core.searchPassages("suggested", { mode: "keyword", place: from(inside.id) }),
-    ).toEqual([]);
-    expect(
-      names(await core.searchPassages("suggested", { mode: "keyword", place: from(outside.id) })),
-    ).toEqual(["Suggested"]);
-    expect(
-      names(await core.searchPassages("lease", { mode: "keyword", place: from(inside.id) })),
-    ).toEqual(["Lease"]);
-    core.close();
-  });
-
   test("an asked Question reads its Note while it can, and the Folder recorded with it after", async () => {
-    const core = startCore(await createTempDataFolder());
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
     const documents = await files(core);
     const wall = await core.createLibraryGroup({
       name: "Client work",
@@ -160,73 +159,172 @@ describe("a search on this computer keeps to the Folder walls (#1934)", () => {
     await core.assignDocumentGroup(named(documents, "Lease").id, wall.id);
     const inside = await core.createMind({ title: "Inside", folderId: wall.id });
     const outside = await core.createMind({ title: "Outside" });
-    const asked = (mindId: string, folderAskedIn: string, deleted?: true) => ({
-      kind: "asked" as const,
-      askedFrom: { mindId, ...(deleted && { deleted }) },
-      folderAskedIn,
+    const qInside = seedAskedQuestion(dataDir, { askedFromMindId: inside.id, folderAskedIn: "" });
+    const qOutside = seedAskedQuestion(dataDir, {
+      askedFromMindId: outside.id,
+      folderAskedIn: wall.id,
     });
-    const at = async (place: ReturnType<typeof asked>, word: string) =>
-      names(await core.searchPassages(word, { mode: "keyword", place }));
+    const at = async (questionId: string, word: string) =>
+      names(
+        await core.searchPassages(word, {
+          mode: "keyword",
+          place: { kind: "asked", questionId },
+        }),
+      );
 
     // Asked from the Note in the wall, recorded outside it: the Note is read, so only its wall.
-    expect(await at(asked(inside.id, ""), "lease")).toEqual(["Lease"]);
-    expect(await at(asked(inside.id, ""), "tide")).toEqual([]);
+    expect(await at(qInside.questionId, "lease")).toEqual(["Lease"]);
+    expect(await at(qInside.questionId, "tide")).toEqual([]);
 
     // Asked from the Note outside, recorded inside: the Note is read, so never the wall.
-    expect(await at(asked(outside.id, wall.id), "tide")).toEqual(["Tide"]);
-    expect(await at(asked(outside.id, wall.id), "lease")).toEqual([]);
+    expect(await at(qOutside.questionId, "tide")).toEqual(["Tide"]);
+    expect(await at(qOutside.questionId, "lease")).toEqual([]);
 
-    // Recorded as deleted when it was asked: the Folder recorded with it decides, not the Note now.
-    expect(await at(asked(outside.id, wall.id, true), "lease")).toEqual(["Lease"]);
-    expect(await at(asked(outside.id, wall.id, true), "tide")).toEqual([]);
+    // Once its Note is deleted, the Folder recorded with the Question decides.
+    await core.deleteMind(outside.id);
+    expect(await at(qOutside.questionId, "lease")).toEqual(["Lease"]);
+    expect(await at(qOutside.questionId, "tide")).toEqual([]);
     core.close();
   });
 
   test("reads nothing when an asked Question's Folder wasn't recorded", async () => {
-    const core = startCore(await createTempDataFolder());
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
     await files(core);
-    const unknown = { kind: "asked" as const, askedFrom: null };
-    expect(await core.searchPassages("tide", { mode: "keyword", place: unknown })).toEqual([]);
+    const unrecorded = seedAskedQuestion(dataDir, {
+      askedFromMindId: null,
+      folderAskedIn: null,
+    });
+    expect(
+      await core.searchPassages("tide", {
+        mode: "keyword",
+        place: { kind: "asked", questionId: unrecorded.questionId },
+      }),
+    ).toEqual([]);
 
     // Recorded as outside every wall, the same words read the Documents outside them.
+    const open = seedAskedQuestion(dataDir, { askedFromMindId: null, folderAskedIn: "" });
     expect(
       names(
         await core.searchPassages("tide", {
           mode: "keyword",
-          place: { kind: "asked", askedFrom: null, folderAskedIn: "" },
+          place: { kind: "asked", questionId: open.questionId },
         }),
       ),
     ).toEqual(["Tide"]);
     core.close();
   });
 
-  test("follows the conversation a Question was typed in when no Note is open", async () => {
-    const model = scriptedModel(() => ({ text: "Noted." }));
+  test("a forged place cannot read another wall, and an unknown id reads nothing (#2451)", async () => {
     const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir, { createChatModel: () => model });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const core = startCore(dataDir);
     const documents = await files(core);
-    const wall = await core.createLibraryGroup({
-      name: "Client work",
+    const wallA = await core.createLibraryGroup({
+      name: "Client A",
       description: "",
       keepInside: true,
     });
-    await core.assignDocumentGroup(named(documents, "Lease").id, wall.id);
-    const note = await core.createMind({ title: "Inside", folderId: wall.id });
-    const asked = await askAssistant(core, { mindId: note.id, text: "What does the lease say?" });
-    const conversation = (await core.listConversations()).find(
-      (each) => each.id === asked.conversationId,
+    const wallB = await core.createLibraryGroup({
+      name: "Client B",
+      description: "",
+      keepInside: true,
+    });
+    await core.assignDocumentGroup(named(documents, "Lease").id, wallA.id);
+    await core.assignDocumentGroup(named(documents, "Suggested").id, wallB.id);
+    const noteA = await core.createMind({ title: "Note A", folderId: wallA.id });
+    const deletedA = await core.createMind({ title: "Deleted A", folderId: wallA.id });
+    const qWallA = seedAskedQuestion(dataDir, {
+      askedFromMindId: noteA.id,
+      folderAskedIn: wallA.id,
+    });
+    const qDeletedA = seedAskedQuestion(dataDir, {
+      askedFromMindId: deletedA.id,
+      folderAskedIn: wallA.id,
+    });
+    const qOpen = seedAskedQuestion(dataDir, { askedFromMindId: null, folderAskedIn: "" });
+    await core.deleteMind(deletedA.id);
+
+    // Extra fields from the window naming another wall are ignored; only the recorded Question's wall is read.
+    const forgedLive = {
+      kind: "asked",
+      questionId: qWallA.questionId,
+      askedFrom: { mindId: noteA.id, deleted: true },
+      folderAskedIn: wallB.id,
+    } as unknown as PassageSearchPlace;
+    expect(await core.searchPassages("suggested", { mode: "keyword", place: forgedLive })).toEqual(
+      [],
     );
-    expect(conversation?.folderId).toBe(wall.id);
-    const place = {
-      kind: "turn" as const,
-      mindId: null,
-      conversationId: asked.conversationId,
-    };
-    expect(names(await core.searchPassages("lease", { mode: "keyword", place }))).toEqual([
-      "Lease",
-    ]);
-    expect(await core.searchPassages("tide", { mode: "keyword", place })).toEqual([]);
+    expect(await core.searchPassages("tide", { mode: "keyword", place: forgedLive })).toEqual([]);
+    expect(
+      names(await core.searchPassages("lease", { mode: "keyword", place: forgedLive })),
+    ).toEqual(["Lease"]);
+
+    // Same when the Question's Note is deleted: forged folderAskedIn cannot redirect to wallB or outside.
+    const forgedDeleted = {
+      kind: "asked",
+      questionId: qDeletedA.questionId,
+      askedFrom: null,
+      folderAskedIn: wallB.id,
+    } as unknown as PassageSearchPlace;
+    expect(
+      await core.searchPassages("suggested", { mode: "keyword", place: forgedDeleted }),
+    ).toEqual([]);
+    expect(await core.searchPassages("tide", { mode: "keyword", place: forgedDeleted })).toEqual(
+      [],
+    );
+    expect(
+      names(await core.searchPassages("lease", { mode: "keyword", place: forgedDeleted })),
+    ).toEqual(["Lease"]);
+
+    // A Question recorded outside every wall cannot be widened into a wall through scope either.
+    expect(
+      await core.searchPassages("suggested", {
+        mode: "keyword",
+        scope: { folderIds: [wallB.id], tagIds: [], documentIds: [] },
+        place: { kind: "asked", questionId: qOpen.questionId },
+      }),
+    ).toEqual([]);
+
+    // An unknown id (with or without forged fields), an Answer's id, or a deleted conversation reads nothing.
+    const unknown = {
+      kind: "asked",
+      questionId: "not-a-recorded-question",
+      askedFrom: null,
+      folderAskedIn: wallB.id,
+    } as unknown as PassageSearchPlace;
+    expect(await core.searchPassages("lease", { mode: "keyword", place: unknown })).toEqual([]);
+    expect(await core.searchPassages("suggested", { mode: "keyword", place: unknown })).toEqual([]);
+    expect(await core.searchPassages("tide", { mode: "keyword", place: unknown })).toEqual([]);
+    expect(
+      await core.searchPassages("lease", {
+        mode: "keyword",
+        place: { kind: "asked", questionId: qWallA.answerId },
+      }),
+    ).toEqual([]);
+
+    await core.deleteConversation(qWallA.conversationId);
+    expect(
+      await core.searchPassages("lease", {
+        mode: "keyword",
+        place: { kind: "asked", questionId: qWallA.questionId },
+      }),
+    ).toEqual([]);
+
+    // A fabricated place without a Question id is refused.
+    const withoutId = {
+      kind: "asked",
+      askedFrom: { mindId: noteA.id, deleted: true },
+      folderAskedIn: wallB.id,
+    } as unknown as PassageSearchPlace;
+    await expect(
+      core.searchPassages("suggested", { mode: "keyword", place: withoutId }),
+    ).rejects.toThrow(InvalidInputError);
+    await expect(
+      core.searchPassages("suggested", {
+        mode: "keyword",
+        place: { kind: "asked", questionId: "" },
+      }),
+    ).rejects.toThrow(InvalidInputError);
     core.close();
   });
 

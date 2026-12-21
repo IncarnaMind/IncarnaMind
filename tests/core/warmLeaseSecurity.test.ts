@@ -15,6 +15,7 @@ import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { type AgentLaunch, ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -76,7 +77,7 @@ function makeRunner() {
   };
 }
 
-async function setupEnv() {
+async function setupEnv(files?: boolean) {
   const dataDir = await createTempDataFolder();
   const home = await createTempDataFolder();
   const applications = await createTempDataFolder();
@@ -86,7 +87,7 @@ async function setupEnv() {
   const run = makeRunner();
   const core = startCore(dataDir, {
     paths: { dataDir, home, documents: join(dataDir, "Documents"), tempDir },
-    ownAi: run.adapter,
+    ...(files === undefined ? { ownAi: run.adapter } : await ownAiWithFiles(run.adapter, files)),
     agents: {
       ...(await agentsAdapter(dataDir)),
       shimScript: shim,
@@ -127,71 +128,79 @@ async function setupEnv() {
 
 describe("warm Note session turn-gated MCP lease security", () => {
   // protects=an idle warm MCP connection holds zero ambient authority between turns and re-binds cleanly on the next turn; fails_when=any MCP tool succeeds while no turn is active or fails to work once Turn 2 binds
-  it("refuses every MCP tool call between turns and re-enables them when the next turn binds", async () => {
-    const { core, noteA, run, waitForTurns } = await setupEnv();
-    try {
-      await core.setOwnAiProgram("codex", true);
-      let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
-      let turn1Passages = 0;
-      let turn2Passages = 0;
-      let callCount = 0;
-      run.setOnRun(async (request) => {
-        callCount += 1;
-        if (!persistedClient) {
-          persistedClient = await connectLegacyAgent(request.server);
-        }
-        const found = await persistedClient.callTool({
-          name: "search",
-          arguments: { query: "212,000 riders" },
+  it.each([true])(
+    "refuses every MCP tool call between turns and re-enables them when the next turn binds (conversation files %s)",
+    async (files) => {
+      const { core, noteA, run, waitForTurns } = await setupEnv(files);
+      try {
+        await core.setOwnAiProgram("codex", true);
+        let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+        let turn1Title = "";
+        let turn2Title = "";
+        let turn1Passages = 0;
+        let turn2Passages = 0;
+        const read = files
+          ? { name: "read_mind", arguments: { mindId: noteA.id } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
+        let callCount = 0;
+        run.setOnRun(async (request) => {
+          callCount += 1;
+          if (!persistedClient) {
+            persistedClient = await connectLegacyAgent(request.server);
+          }
+          const found = await persistedClient.callTool(read);
+          expect(found.isError).not.toBe(true);
+          const title = (found.structuredContent as { title?: string })?.title ?? "";
+          const passages =
+            (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
+          if (callCount === 1) {
+            turn1Title = title;
+            turn1Passages = passages.length;
+          } else {
+            turn2Title = title;
+            turn2Passages = passages.length;
+          }
+          return { kind: "finished", reply: `Turn ${callCount} ok.` };
         });
-        const passages =
-          (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
-        if (callCount === 1) turn1Passages = passages.length;
-        else turn2Passages = passages.length;
-        return { kind: "finished", reply: `Turn ${callCount} ok.` };
-      });
 
-      const first = await core.askInNote({ mindId: noteA.id, words: "Turn 1" });
-      expect(first.kind).toBe("started");
-      await waitForTurns(1);
-      expect(turn1Passages).toBeGreaterThan(0);
-      expect(run.runs[0]?.leaseKey).toBeTruthy();
-      expect(persistedClient).not.toBeNull();
+        const first = await core.askInNote({ mindId: noteA.id, words: "Turn 1" });
+        expect(first.kind).toBe("started");
+        await waitForTurns(1);
+        if (files) expect(turn1Title).toBe("Harbour Note A");
+        else expect(turn1Passages).toBeGreaterThan(0);
+        expect(run.runs[0]?.leaseKey).toBeTruthy();
+        expect(persistedClient).not.toBeNull();
 
-      // Between turns, the warm connection stays open but every tool call is refused.
-      const getClient = () => persistedClient;
-      const idleClient = getClient();
-      if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
-      const idleSearch = await idleClient.callTool({
-        name: "search",
-        arguments: { query: "212,000 riders" },
-      });
-      expect(idleSearch.isError).toBe(true);
-      const idleCreate = await idleClient.callTool({
-        name: "create_mind",
-        arguments: { title: "Unauthorized while idle", content: "Should be refused." },
-      });
-      expect(idleCreate.isError).toBe(true);
+        // Between turns, the warm connection stays open but every tool call is refused.
+        const getClient = () => persistedClient;
+        const idleClient = getClient();
+        if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
+        const idleRead = await idleClient.callTool(read);
+        expect(idleRead.isError).toBe(true);
+        const idleCreate = await idleClient.callTool({
+          name: "create_mind",
+          arguments: { title: "Unauthorized while idle", content: "Should be refused." },
+        });
+        expect(idleCreate.isError).toBe(true);
 
-      // Turn 2 reuses the same warm lease and re-binds active access for the turn.
-      const second = await core.askInNote({ mindId: noteA.id, words: "Turn 2" });
-      expect(second.kind).toBe("started");
-      await waitForTurns(2);
-      expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
-      expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
-      expect(turn2Passages).toBeGreaterThan(0);
+        // Turn 2 reuses the same warm lease and re-binds active access for the turn.
+        const second = await core.askInNote({ mindId: noteA.id, words: "Turn 2" });
+        expect(second.kind).toBe("started");
+        await waitForTurns(2);
+        expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
+        expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
+        if (files) expect(turn2Title).toBe("Harbour Note A");
+        else expect(turn2Passages).toBeGreaterThan(0);
 
-      // Immediately after Turn 2 ends, authority drops back to zero.
-      const idleAfter2 = await idleClient.callTool({
-        name: "search",
-        arguments: { query: "212,000 riders" },
-      });
-      expect(idleAfter2.isError).toBe(true);
-      await idleClient.close();
-    } finally {
-      core.close();
-    }
-  });
+        // Immediately after Turn 2 ends, authority drops back to zero.
+        const idleAfter2 = await idleClient.callTool(read);
+        expect(idleAfter2.isError).toBe(true);
+        await idleClient.close();
+      } finally {
+        core.close();
+      }
+    },
+  );
 
   // protects=two concurrent Notes on the same pairing never share an active warm lease so the second falls back to an isolated one-shot grant; fails_when=concurrent turns share one leaseKey or token
   it("never shares an active warm lease across two concurrent Notes on the same pairing", async () => {
@@ -357,10 +366,17 @@ describe("warm Note session turn-gated MCP lease security", () => {
   });
 
   // protects=a retained MCP connection from Note A never receives the turn authority of a later turn in Note B (including cross-Note continuation of the same conversation) on Codex or OpenCode; fails_when=Note A's retained connection can call tools while Note B's turn is active
-  it.each(["codex", "opencode"] as const)(
-    "never grants a retained %s connection from Note A the authority of a later turn in Note B",
-    async (client) => {
-      const { core, noteA, noteB, run, waitForTurns } = await setupEnv();
+  it.each([
+    ["codex", true],
+    ["opencode", true],
+  ] as const)(
+    "never grants a retained %s connection from Note A the authority of a later turn in Note B (conversation files %s)",
+    async (client, files) => {
+      const { core, noteA, noteB, run, waitForTurns } = await setupEnv(files);
+      const read = (mindId: string) =>
+        files
+          ? { name: "read_mind", arguments: { mindId } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
       const openClients: Awaited<ReturnType<typeof connectLegacyAgent>>[] = [];
       let connA: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
       let connB: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
@@ -377,10 +393,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
           if (turnNum === 1) {
             connA = await connectLegacyAgent(request.server);
             openClients.push(connA);
-            const ok = await connA.callTool({
-              name: "search",
-              arguments: { query: "212,000 riders" },
-            });
+            const ok = await connA.callTool(read(noteA.id));
             expect(ok.isError).not.toBe(true);
             return { kind: "finished", reply: "Note A done." };
           }
@@ -419,15 +432,9 @@ describe("warm Note session turn-gated MCP lease security", () => {
         const retainedA = getConnA();
         const activeB = getConnB();
         if (!retainedA || !activeB) throw new Error("Expected both MCP clients connected.");
-        const rogueOnA = await retainedA.callTool({
-          name: "search",
-          arguments: { query: "212,000 riders" },
-        });
+        const rogueOnA = await retainedA.callTool(read(noteB.id));
         expect(rogueOnA.isError).toBe(true);
-        const validOnB = await activeB.callTool({
-          name: "search",
-          arguments: { query: "212,000 riders" },
-        });
+        const validOnB = await activeB.callTool(read(noteB.id));
         expect(validOnB.isError).not.toBe(true);
 
         releaseNoteB.resolve();
@@ -442,7 +449,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
         expect(crossAsk.kind).toBe("started");
         await crossNoteActive.promise;
         const rogueCross = await retainedA
-          .callTool({ name: "search", arguments: { query: "212,000 riders" } })
+          .callTool(read(noteB.id))
           .catch(() => ({ isError: true }));
         expect(rogueCross.isError).toBe(true);
         releaseCrossNote.resolve();
@@ -706,7 +713,7 @@ rl.on("line", (line) => {
     }
   });
 
-  // protects=a model-picker preflightFresh check never lets a later held turn skip fresh Codex sign-in verification after external sign-out; fails_when=the held turn reuses the warm codex app-server instead of reporting signed-out
+  // protects=a model-picker preflightFresh check never lets a later held turn skip fresh Codex sign-in verification after external sign-out; fails_when=the held turn reuses the warm codex app-server instead of being kept as never sent
   it("rechecks Codex sign-in before warm reuse when a held turn starts after a model-picker check and external sign-out", async () => {
     const dataDir = await createTempDataFolder();
     const home = await createTempDataFolder();
@@ -833,12 +840,17 @@ rl.on("line", (line) => {
       // External sign-out happens after the picker check and before Turn 3 starts.
       await rm(signedInFile, { force: true });
 
-      // Release Turn 2 so held Turn 3 starts directly without preflight.
+      // Release Turn 2: held Turn 3 passes the check every request passes before it begins
+      // (#4213), which finds Codex signed out, so it is kept as never sent, as a new one would be.
       await rm(holdFile, { force: true });
       await expect.poll(() => events.length).toBe(3);
 
       const thirdEvent = events.find((e) => e.turnId === third.turnId);
-      expect(thirdEvent).toMatchObject({ state: "failed", problem: "signed-out" });
+      expect(thirdEvent).toMatchObject({ state: "stopped", problem: null });
+      const thirdRow = (await core.noteConversation(first.conversationId)).find(
+        (row) => row.id === third.turnId,
+      );
+      expect(thirdRow?.outcome).toBe("unsent");
 
       const readEvents = async () =>
         (await readFile(logFile, "utf8").catch(() => ""))
@@ -1603,88 +1615,89 @@ if (args.includes("app-server")) {
   });
 
   // protects=stopping a live Note turn immediately drops MCP authority to zero even during the graceful stop grace window, keeps the warm lease alive only when the runner retains its warm process, and re-binds on the next turn; fails_when=an MCP call succeeds during grace or while idle after user Stop
-  it("keeps the warm lease with zero idle authority during grace and after user Stop, and re-binds on the next turn", async () => {
-    const { core, noteA, run, waitForTurns } = await setupEnv();
-    try {
-      await core.setOwnAiProgram("codex", true);
-      let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
-      const enteredTurn1 = Promise.withResolvers<void>();
-      const graceEntered = Promise.withResolvers<void>();
-      const finishGrace = Promise.withResolvers<void>();
-      let turn2Passages = 0;
-      let calls = 0;
-      run.setOnRun(async (request) => {
-        calls += 1;
-        if (!persistedClient) {
-          persistedClient = await connectLegacyAgent(request.server);
-        }
-        if (calls === 1) {
-          request.started?.();
-          enteredTurn1.resolve();
-          await new Promise<void>((resolve) => {
-            request.signal.addEventListener("abort", () => resolve(), { once: true });
-          });
-          graceEntered.resolve();
-          await finishGrace.promise;
-          throw new DOMException("Stopped", "AbortError");
-        }
-        const found = await persistedClient.callTool({
-          name: "search",
-          arguments: { query: "212,000 riders" },
+  it.each([true])(
+    "keeps the warm lease with zero idle authority during grace and after user Stop, and re-binds on the next turn (conversation files %s)",
+    async (files) => {
+      const { core, noteA, run, waitForTurns } = await setupEnv(files);
+      try {
+        await core.setOwnAiProgram("codex", true);
+        let persistedClient: Awaited<ReturnType<typeof connectLegacyAgent>> | null = null;
+        const enteredTurn1 = Promise.withResolvers<void>();
+        const graceEntered = Promise.withResolvers<void>();
+        const finishGrace = Promise.withResolvers<void>();
+        let turn2Title = "";
+        let turn2Passages = 0;
+        const read = files
+          ? { name: "read_mind", arguments: { mindId: noteA.id } }
+          : { name: "search", arguments: { query: "212,000 riders" } };
+        let calls = 0;
+        run.setOnRun(async (request) => {
+          calls += 1;
+          if (!persistedClient) {
+            persistedClient = await connectLegacyAgent(request.server);
+          }
+          if (calls === 1) {
+            request.started?.();
+            enteredTurn1.resolve();
+            await new Promise<void>((resolve) => {
+              request.signal.addEventListener("abort", () => resolve(), { once: true });
+            });
+            graceEntered.resolve();
+            await finishGrace.promise;
+            throw new DOMException("Stopped", "AbortError");
+          }
+          const found = await persistedClient.callTool(read);
+          expect(found.isError).not.toBe(true);
+          turn2Title = (found.structuredContent as { title?: string })?.title ?? "";
+          turn2Passages =
+            (found.structuredContent as { passages?: { passageId: string }[] })?.passages?.length ??
+            0;
+          return { kind: "finished", reply: "Recovered after Stop." };
         });
-        const passages =
-          (found.structuredContent as { passages?: { passageId: string }[] })?.passages ?? [];
-        turn2Passages = passages.length;
-        return { kind: "finished", reply: "Recovered after Stop." };
-      });
 
-      const first = await core.askInNote({ mindId: noteA.id, words: "Stop me" });
-      expect(first.kind).toBe("started");
-      if (first.kind !== "started") return;
-      await enteredTurn1.promise;
-      run.closedWarms.length = 0;
-      const stopPromise = core.stopInNote(first.conversationId);
-      await graceEntered.promise;
+        const first = await core.askInNote({ mindId: noteA.id, words: "Stop me" });
+        expect(first.kind).toBe("started");
+        if (first.kind !== "started") return;
+        await enteredTurn1.promise;
+        run.closedWarms.length = 0;
+        const stopPromise = core.stopInNote(first.conversationId);
+        await graceEntered.promise;
 
-      // Even DURING the grace window before the runner finishes settling, MCP calls MUST be refused!
-      const getClient = () => persistedClient;
-      const idleClient = getClient();
-      if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
-      const duringGraceSearch = await idleClient.callTool({
-        name: "search",
-        arguments: { query: "212,000 riders" },
-      });
-      expect(duringGraceSearch.isError).toBe(true);
+        // Even DURING the grace window before the runner finishes settling, MCP calls MUST be refused!
+        const getClient = () => persistedClient;
+        const idleClient = getClient();
+        if (!idleClient) throw new Error("Expected warm MCP client to be connected.");
+        const duringGraceRead = await idleClient.callTool(read);
+        expect(duringGraceRead.isError).toBe(true);
 
-      finishGrace.resolve();
-      await stopPromise;
-      await waitForTurns(1);
+        finishGrace.resolve();
+        await stopPromise;
+        await waitForTurns(1);
 
-      // User Stop did not tear down the warm lease/pool, yet idle authority remains zero.
-      expect(run.closedWarms).toHaveLength(0);
-      const idleSearch = await idleClient.callTool({
-        name: "search",
-        arguments: { query: "212,000 riders" },
-      });
-      expect(idleSearch.isError).toBe(true);
+        // User Stop did not tear down the warm lease/pool, yet idle authority remains zero.
+        expect(run.closedWarms).toHaveLength(0);
+        const idleRead = await idleClient.callTool(read);
+        expect(idleRead.isError).toBe(true);
 
-      // Next prompt reuses the SAME warm lease and re-binds active access cleanly.
-      const second = await core.askInNote({
-        mindId: noteA.id,
-        conversationId: first.conversationId,
-        words: "Continue after Stop",
-      });
-      expect(second.kind).toBe("started");
-      await waitForTurns(2);
-      expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
-      expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
-      expect(turn2Passages).toBeGreaterThan(0);
+        // Next prompt reuses the SAME warm lease and re-binds active access cleanly.
+        const second = await core.askInNote({
+          mindId: noteA.id,
+          conversationId: first.conversationId,
+          words: "Continue after Stop",
+        });
+        expect(second.kind).toBe("started");
+        await waitForTurns(2);
+        expect(run.runs[1]?.leaseKey).toBe(run.runs[0]?.leaseKey);
+        expect(run.runs[1]?.token).toBe(run.runs[0]?.token);
+        if (files) expect(turn2Title).toBe("Harbour Note A");
+        else expect(turn2Passages).toBeGreaterThan(0);
 
-      await idleClient.close().catch(() => undefined);
-    } finally {
-      core.close();
-    }
-  });
+        await idleClient.close().catch(() => undefined);
+      } finally {
+        core.close();
+      }
+    },
+  );
 
   // protects=Finding 4: when a hard Stop evicts the warm server, the core closes the old MCP lease so a surviving connection cannot regain authority when the next turn starts; fails_when=a hard Stop retains the old leaseKey/token and grants the surviving connection Turn 2 authority
   it("closes the warm MCP lease on hard Stop when the runner evicts the server so a surviving connection cannot regain authority", async () => {

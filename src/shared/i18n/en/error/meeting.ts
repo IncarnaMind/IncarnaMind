@@ -11,11 +11,12 @@ export const messages = {
     "The model could not prepare three questions. Try preparing the brief again.",
   "error.meeting.briefTooLong":
     "The meeting sources are too long for this model. Choose a model with a larger context window for this note.",
+  "error.meeting.callHelpAgentConsent":
+    "Allow your AI in Settings › Privacy, or choose another in Meetings settings.",
   "error.meeting.callHelpAgentDenied":
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
   "error.meeting.callHelpAgentFailed":
     "The selected AI could not answer. Try again from Call Help.",
-  "error.meeting.callHelpAgentRetry": "Ask again from Call Help while the meeting is open.",
   "error.meeting.callHelpQuestionTooLong": "Shorten the question and ask again.",
   "error.meeting.candidateReviewFailed":
     "Your AI couldn’t check the transcript. Try again to request a new check.",

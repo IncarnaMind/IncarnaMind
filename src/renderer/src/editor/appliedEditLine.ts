@@ -28,6 +28,7 @@ import {
 import { iconMarkup } from "../components/icons";
 import type { EstimateLine } from "../cost";
 import { anchorOf } from "./arrivedChanges";
+import { countRemovedBlocks } from "./blockProposalParts";
 import { type LineSight, lineSight } from "./lineSight";
 import { fromDocument } from "./proposalReview";
 import { blockAt } from "./writingPlace";
@@ -52,6 +53,10 @@ export interface ChangePlace {
   removed: Fragment;
   /** Whole Blocks, added or taken out; `to` of added ones is just inside the last one's end. */
   block: "added" | "removed" | null;
+  /** The Proposal that made this block change, so multi-block replacements stay grouped. */
+  proposalId?: string;
+  /** Part of a whole-block replacement, even on sibling inserts whose own `removed` is empty. */
+  replaced?: true;
   /**
    * The paragraph it wrote anew, by Block id (#1028): its place is all that
    * paragraph's text, as the positions before its old words went with them.
@@ -220,7 +225,14 @@ function endsOf(state: EditorState, change: ChangePlace): Ends | null {
   const from = at(change.from);
   const inside = at(change.to);
   const end = inside === null || inside > state.doc.content.size ? null : state.doc.resolve(inside);
-  const to = change.block !== "added" ? inside : end && end.depth > 0 ? end.after() : null;
+  const to =
+    change.block !== "added"
+      ? inside
+      : from !== null && inside === from && end?.nodeAfter?.isLeaf
+        ? inside + end.nodeAfter.nodeSize
+        : end && end.depth > 0
+          ? end.after()
+          : null;
   return { from, to };
 }
 
@@ -442,38 +454,24 @@ export function changedBlocksOf(
       if (reached !== null && textBetween(state.doc, reached, place.from)) kinds.push("kept");
       reached = place.to;
     } else reached = null;
-    if (change.block === "removed") {
-      let blocks = 0;
-      let wholeTables = 0;
-      let emptyLines = 0;
-      change.removed.descendants((node) => {
-        if (node.type.name === "table") {
-          wholeTables++;
-          kinds.push("table-removed");
-          return false;
-        }
-        // An empty line taken out is no paragraph, as the core counts it (#3759).
-        if (COUNTED.has(node.type.name) && node.content.size === 0) emptyLines++;
-        else if (COUNTED.has(node.type.name)) {
-          blocks++;
-          kinds.push(node.type.name === "heading" ? "title-removed" : "removed");
-          if (node.type.name !== "heading") removedTexts.push(node.textContent);
-        }
-        return !node.isTextblock;
-      });
-      removedTables += wholeTables;
-      if (blocks === 0 && wholeTables === 0 && emptyLines === 0) kinds.push("removed");
-      continue;
+    const replaced =
+      change.block === "added" && (change.replaced === true || change.removed.size > 0);
+    if (change.block === "removed" || (replaced && change.removed.size > 0)) {
+      removedTables += countRemovedBlocks(change.removed, kinds, removedTexts);
+      if (!replaced) continue;
     }
     state.doc.nodesBetween(place.from, Math.max(place.to, place.from + 1), (node, pos) => {
-      if (node.type.name === "table" && change.block === "added") {
+      if (node.type.name === "table" && change.block === "added" && pos >= place.from) {
         if (!tables.has(pos)) kinds.push("table-added");
         tables.add(pos);
         return false;
       }
       if (COUNTED.has(node.type.name) && !counted.has(pos)) {
         counted.add(pos);
-        touched.push({ start: paragraphStart(node.textContent), added: change.block !== null });
+        touched.push({
+          start: paragraphStart(node.textContent),
+          added: change.block !== null && !replaced,
+        });
         if (change.block === null) kinds.push("edited");
         else kinds.push(node.type.name === "heading" ? "title-added" : "added");
       }
@@ -630,12 +628,12 @@ function mainLine(line: AppliedLine, options: Options): HTMLElement {
       line.facts ? "applied-line applied-line--band" : "applied-line",
       parts,
     );
+    element.dataset.appliedKind = "applied";
     if (line.reason) element.title = t("proposal.why", { reason: line.reason });
     if (line.turn) element.dataset.turn = line.turn;
     return element;
   }
-  const neverLine: never = line;
-  return neverLine;
+  return line;
 }
 
 function keptLine(kept: KeptLine, t: Translate): HTMLElement {

@@ -26,15 +26,20 @@ import { findQuoteInPieces, type TextRange } from "../../../shared/quoteMatch";
 import { useViewerHandle, ViewerTabContext } from "../commands/handles";
 import { ChatLineIcon } from "../components/icons";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
-import { core, files } from "../core";
-import { translateNow, useT } from "../i18n";
+import { core } from "../core";
+import { useT } from "../i18n";
 import { useNoAiConnected } from "../ownAiPanel";
-import { preparePicture } from "../pictureFile";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import { useAppStore, type ViewerTarget } from "../store";
-import { visiblePartOf } from "./captureRect";
+import {
+  asCaptureError,
+  captureVisiblePicture,
+  createSerialQueue,
+  visibleSlideCapture,
+} from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
+import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { HighlightedText } from "./highlightedText";
 import {
@@ -67,7 +72,8 @@ import { type DeckEditing, useDeckEditing } from "./slides/deckEditing";
 import { findInDrawing, pictureParts, rangesByKey } from "./slides/pieces";
 import { SlideCanvas } from "./slides/SlideCanvas";
 import { SlideEditor } from "./slides/SlideEditor";
-import { useDocumentFile } from "./useDocumentFile";
+import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
+import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
 
 interface Loaded {
@@ -101,12 +107,6 @@ function useDeckRefusal(document: Document): DeckRefusal | null {
     };
   }, [document.id, document.contentHash, document.kind, document.web, document.fileStatus]);
   return refusal?.version === document.contentHash ? refusal.why : null;
-}
-
-/** The SHA-256 of `bytes` in hex, as the core's `hashBytes` gives it. */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const read = async (bytes: Uint8Array): Promise<Loaded> => {
@@ -145,7 +145,7 @@ const MARK_GAP = 8;
 export function SlidesView({ document, target }: { document: Document; target: ViewerTarget }) {
   const editing = useDeckEditing(document, useContext(ViewerTabContext));
   // A version this window's hand edits wrote is drawn from what they wrote, not read again.
-  const { loaded, reload } = useDocumentFile(document.id, editing.steady, read);
+  const { loaded, reload, readOnly } = useDocumentFile(document.id, editing.steady, read);
   editing.read.current = loaded.kind === "ready" ? loaded.value.hash : null;
   editing.loadedBytes.current = loaded.kind === "ready" ? loaded.value.bytes : null;
   const refusal = useDeckRefusal(document);
@@ -165,10 +165,7 @@ export function SlidesView({ document, target }: { document: Document; target: V
   // What a hand edit or accepted AI proposal wrote is drawn at once, until the viewer reads the file again.
   useEffect(() => {
     const bytes = proposedBytes ?? editing.written;
-    if (!bytes) {
-      setWritten(null);
-      return;
-    }
+    if (!bytes) return setWritten(null);
     let live = true;
     void read(bytes).then((value) => {
       if (live) setWritten(value);
@@ -191,11 +188,11 @@ export function SlidesView({ document, target }: { document: Document; target: V
       lines={waitingLine}
       ready={(value) => (
         <Slides
-          loaded={written ?? value}
+          loaded={readOnly ? value : (written ?? value)}
           document={document}
           target={target}
-          editing={editable ? editing : null}
-          waitingLine={waitingLine}
+          editing={editable && !readOnly ? editing : null}
+          waitingLine={readOnly ? null : waitingLine}
           refusal={refusal}
           onProposedBytes={(bytes) => {
             setProposed(bytes ? { key: versionKey, bytes } : null);
@@ -260,10 +257,12 @@ function Slides({
   /** Draws bytes written by an accepted/undone AI deck Proposal right away. */
   onProposedBytes(bytes: Uint8Array | null): void;
 }) {
+  const readOnly = useVersionContentHash() !== null;
   const t = useT();
   // As over words, no Ask with no AI of the User's to take it (#3764).
   const noAi = useNoAiConnected();
   const scroller = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: scroller });
   const [selectedShape, setSelectedShape] = useState<SelectedDeckShape | null>(null);
   const [clearSelectionTick, setClearSelectionTick] = useState(0);
   const [shortenTrigger, setShortenTrigger] = useState<DeckAskTrigger | null>(null);
@@ -277,7 +276,7 @@ function Slides({
     onAccepted: (accepted) => onProposedBytes(accepted.bytes),
     onUndone: (bytes) => onProposedBytes(bytes),
   });
-  const activeProposal = proposalsState.activeProposal;
+  const { activeProposal } = proposalsState;
   const activeProposalId = activeProposal?.id ?? null;
   useEffect(() => {
     const bytes = proposalsState.previewBytes;
@@ -359,85 +358,69 @@ function Slides({
     return number;
   }, [slides]);
 
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const askQueue = useRef(createSerialQueue());
+
   /**
    * Asks about a whole slide (#118): its own text as the quote, cited to the slide; a slide with
    * no text is its picture, cited to the slide, and that Citation can't be checked.
    */
   const askSlide = useCallback(
-    async (number: number) => {
-      const unit = loaded.deck.units.find((each) => each.page === number);
-      const text = unit?.text ?? "";
-      try {
-        let picture: AskedPictureData | undefined;
-        let area = { x: 0, y: 0, width: 1, height: 1 };
-        if (text.trim() === "") {
-          const element = slideElements.current.get(number);
-          if (!element) throw new Error(translateNow("viewer.area.outOfView"));
-          const sheet = element.querySelector<HTMLElement>(".viewer-deck-sheet");
-          if (!sheet) throw new Error(translateNow("viewer.area.outOfView"));
-          const visible = visiblePartOf(sheet);
-          if (visible.width < 8 || visible.height < 8) {
-            throw new Error(translateNow("viewer.area.outOfView"));
+    (number: number) =>
+      askQueue.current(async () => {
+        if (!mounted.current) return;
+        const unit = loaded.deck.units.find((each) => each.page === number);
+        const text = unit?.text ?? "";
+        try {
+          let picture: AskedPictureData | undefined;
+          let area = { x: 0, y: 0, width: 1, height: 1 };
+          if (text.trim() === "") {
+            const element = slideElements.current.get(number);
+            const { visible, area: measuredArea } = visibleSlideCapture(element);
+            area = measuredArea;
+            // The slide's drawing, not its frame: the number, its shadow and the hover button stay out.
+            const ask = element?.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
+            const was = ask?.style.visibility ?? "";
+            if (ask) ask.style.visibility = "hidden";
+            try {
+              // Main-side capture waits for Chromium to redraw and present this hidden state (#1741).
+              picture = await captureVisiblePicture(visible);
+            } catch (error) {
+              throw asCaptureError(error);
+            } finally {
+              if (ask) ask.style.visibility = was;
+            }
           }
-          const box = element.getBoundingClientRect();
-          area = {
-            x: (visible.left - box.left) / Math.max(1, box.width),
-            y: (visible.top - box.top) / Math.max(1, box.height),
-            width: visible.width / Math.max(1, box.width),
-            height: visible.height / Math.max(1, box.height),
-          };
-          // The slide's drawing, not its frame: the number, its shadow and the hover button stay out.
-          const ask = element.querySelector<HTMLElement>('[data-testid="viewer-slide-ask"]');
-          const was = ask?.style.visibility ?? "";
-          if (ask) ask.style.visibility = "hidden";
-          try {
-            // Let the hidden button be painted before the picture is taken, as the area path waits.
-            await new Promise<void>((done) =>
-              requestAnimationFrame(() => requestAnimationFrame(() => done())),
-            );
-            const bytes = await files.captureArea({
-              x: visible.left,
-              y: visible.top,
-              width: visible.width,
-              height: visible.height,
-            });
-            const buffer = new ArrayBuffer(bytes.byteLength);
-            new Uint8Array(buffer).set(bytes);
-            const prepared = await preparePicture(new Blob([buffer], { type: "image/png" }));
-            if ("problem" in prepared) throw new Error(translateNow("viewer.area.failed"));
-            picture = {
-              src: prepared.picture.src,
-              width: prepared.picture.width,
-              height: prepared.picture.height,
-            };
-          } catch (error) {
-            throw new Error(translateNow("viewer.area.failed"), { cause: error });
-          } finally {
-            if (ask) ask.style.visibility = was;
-          }
+          if (!mounted.current) return;
+          const cited = await core.citeSelection({
+            documentId: document.id,
+            parts: text.trim() === "" ? [] : [{ unit: number, text }],
+            unit: number,
+            ...(text.trim() === "" && { area }),
+          });
+          if (!mounted.current) return;
+          putQuoteInComposer({
+            documentId: document.id,
+            documentName: document.name,
+            quote: cited.quote,
+            pageFrom: cited.pageFrom,
+            pageTo: cited.pageTo,
+            location: withoutArea(cited.location),
+            pick: "slide",
+            picture,
+            check: cited.check,
+            checkReason: cited.checkReason,
+          });
+        } catch (error) {
+          if (mounted.current) useAppStore.getState().reportError(error);
         }
-        const cited = await core.citeSelection({
-          documentId: document.id,
-          parts: text.trim() === "" ? [] : [{ unit: number, text }],
-          unit: number,
-          ...(text.trim() === "" && { area }),
-        });
-        putQuoteInComposer({
-          documentId: document.id,
-          documentName: document.name,
-          quote: cited.quote,
-          pageFrom: cited.pageFrom,
-          pageTo: cited.pageTo,
-          location: withoutArea(cited.location),
-          pick: "slide",
-          picture,
-          check: cited.check,
-          checkReason: cited.checkReason,
-        });
-      } catch (error) {
-        useAppStore.getState().reportError(error);
-      }
-    },
+      }),
     [document, loaded.deck.units],
   );
   const slideActions = useMemo<{ ask?: () => void }>(
@@ -679,6 +662,7 @@ function Slides({
           )
         }
         placeGone={citedPlaceGone(target, slides.length)}
+        find={find}
       />
       <QuoteStepsLine stepper={stepper} />
       {editing ? <DeckLines editing={editing} /> : waitingLine}
@@ -694,7 +678,8 @@ function Slides({
       <QuoteStepContext.Provider value={step}>
         <div className="flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {find.bar}
             <div
               ref={scroller}
               data-testid="viewer-slides"
@@ -749,7 +734,7 @@ function Slides({
                       onNotesToggle={(open) =>
                         setNotesToggled((before) => new Map(before).set(slide.number, open))
                       }
-                      {...(!noAi && { onAsk: () => void askSlide(slide.number) })}
+                      {...(!noAi && !readOnly && { onAsk: () => void askSlide(slide.number) })}
                       setElement={setElement(slide.number)}
                       editing={showingProposed ? null : editing}
                       proposedShapeIds={proposedBySlide.get(slide.number) ?? null}
@@ -766,37 +751,39 @@ function Slides({
                   );
                 })}
             </div>
-            <div
-              className="viewer-deck-foot"
-              data-deck-ask-foot=""
-              style={drawing ? { paddingLeft: padding, paddingRight: gutter } : undefined}
-            >
+            {!readOnly && (
               <div
-                className="viewer-deck-foot-inner"
-                style={slideColumnWidth !== undefined ? { width: slideColumnWidth } : undefined}
+                className="viewer-deck-foot"
+                data-deck-ask-foot=""
+                style={drawing ? { paddingLeft: padding, paddingRight: gutter } : undefined}
               >
-                <DeckAskBox
-                  document={document}
-                  slide={current ?? slides[0]?.number ?? 1}
-                  selection={selectedShape}
-                  onClearSelection={() => {
-                    setSelectedShape(null);
-                    setClearSelectionTick((n) => n + 1);
-                  }}
-                  proposalsState={proposalsState}
-                  canAsk={refusal === null}
-                  externalTrigger={shortenTrigger}
-                  {...(!noAi && {
-                    onAskShorten: (targetShape: DeckShapeTarget) =>
-                      setShortenTrigger({
-                        id: Date.now(),
-                        ...targetShape,
-                        instruction: t("viewer.deck.ask.shortenPrompt"),
-                      }),
-                  })}
-                />
+                <div
+                  className="viewer-deck-foot-inner"
+                  style={slideColumnWidth !== undefined ? { width: slideColumnWidth } : undefined}
+                >
+                  <DeckAskBox
+                    document={document}
+                    slide={current ?? slides[0]?.number ?? 1}
+                    selection={selectedShape}
+                    onClearSelection={() => {
+                      setSelectedShape(null);
+                      setClearSelectionTick((n) => n + 1);
+                    }}
+                    proposalsState={proposalsState}
+                    canAsk={refusal === null}
+                    externalTrigger={shortenTrigger}
+                    {...(!noAi && {
+                      onAskShorten: (targetShape: DeckShapeTarget) =>
+                        setShortenTrigger({
+                          id: Date.now(),
+                          ...targetShape,
+                          instruction: t("viewer.deck.ask.shortenPrompt"),
+                        }),
+                    })}
+                  />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </QuoteStepContext.Provider>

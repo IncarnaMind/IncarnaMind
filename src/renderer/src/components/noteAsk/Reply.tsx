@@ -28,11 +28,13 @@ import { InReplyContext, MindIdContext, ReplyCitationOpensContext } from "../../
 import { noteExtensions } from "../../editor/noteSchema";
 import { useEveryCheckResult } from "../../editor/useEveryCheckResult";
 import { itemKey } from "../../itemCheck";
+import { showCitedInTranscript } from "../../meetingSheet";
 import { parseReplyContent } from "../../replyDoc";
 import { useAppStore } from "../../store";
 import { useKeptInsideOf } from "../../turnWall";
-import { showCitedInTranscript } from "../meetings/MeetingFoot";
 import { blocksToProseMirrorDoc, patchReplyDoc } from "./patchReplyDoc";
+
+const NO_CITATIONS: readonly NoteCitation[] = [];
 
 /** A Citation redraws when it changes, and when its number does, as in a Note. */
 const citationView = ReactNodeViewRenderer(CitationView, {
@@ -98,20 +100,20 @@ const checkDocKey = (checkDoc: Uint8Array | null | undefined): string => {
 };
 
 /**
- * A reply of the User's own AI as it wrote it, drawn by a Note's own schema and node views, read
- * only: its paragraphs, lists and bold, each Citation as the Note's own chip, and once checked,
- * the Note's own inline ClaimMarks and ClaimCheckCards (#3677, #3765, #3889).
+ * A reply of the User's own AI as it wrote it, drawn by a Note's own schema, read only: its
+ * paragraphs, lists and bold, and once checked, the Note's own inline ClaimMarks and
+ * ClaimCheckCards (#3677, #3765, #3889, #4392).
  */
 export function Reply({
   text,
-  citations,
+  citations = NO_CITATIONS,
   mindId,
   turnId,
   checkDoc = null,
   streaming = false,
 }: {
   text: string;
-  citations: readonly NoteCitation[];
+  citations?: readonly NoteCitation[];
   mindId?: string;
   turnId?: string;
   checkDoc?: Uint8Array | null;

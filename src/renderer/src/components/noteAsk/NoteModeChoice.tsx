@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NOTE_MODES, type NoteMode } from "../../../../core/api";
+import { type AgentClientId, NOTE_MODES, type NoteMode } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { core } from "../../core";
 import { useT } from "../../i18n";
@@ -8,6 +8,7 @@ import { useAppStore } from "../../store";
 import { CheckLineIcon, ChevronRightLineIcon } from "../icons";
 import { menuClass, menuTitleClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
+import { pairingRunnerName } from "./turnAgent";
 
 /** The modes Claude Code names, each with its own word on the pill. */
 const NAMED = new Set(["default", "auto", "plan", "acceptEdits", "bypassPermissions", "dontAsk"]);
@@ -19,15 +20,13 @@ const REFUSED = new Set([
   "auto_mode_fast_mode",
 ]);
 
-const isOffered = (mode: string): mode is NoteMode =>
-  (NOTE_MODES as readonly string[]).includes(mode);
-
 /**
  * Whether the User's own AI asks before it acts or works on its own, by the input after the model
  * (#3765, #3731). It starts on the User's own settings for the AI and names the mode they say,
  * whichever it is; a choice holds for this conversation only (following across Notes) and writes
  * nothing into the AI's own settings, and while a request runs the AI takes it from its next step.
- * Nothing until a request has named the AI's mode.
+ * Nothing until a request has named the AI's mode; after a restart, Your setting until one names it
+ * again, as the mode it named before may have changed since (#4392).
  */
 export function NoteModeChoice({
   mindId,
@@ -46,14 +45,26 @@ export function NoteModeChoice({
         : (Object.values(state.pendingByPairing).find((each) => each.mindId === mindId)?.agent ??
           state.pendingByPairing[mindId]?.agent),
     ) ||
-    activePairing?.name ||
+    (activePairing ? pairingRunnerName(activePairing) : "") ||
     "Claude Code";
   const menu = usePopoverMenu({ align: "end", side: "above" });
   const [seen, setSeen] = useState<{
+    pairingId: string | null;
+    client: AgentClientId | null;
     mode: string | null;
     chosen: boolean;
+    yours: boolean;
     refused: string | null;
-  }>({ mode: null, chosen: false, refused: null });
+    offeredModes: readonly NoteMode[];
+  }>({
+    pairingId: null,
+    client: null,
+    mode: null,
+    chosen: false,
+    yours: false,
+    refused: null,
+    offeredModes: NOTE_MODES,
+  });
   const [reads, setReads] = useState(0);
   // The mode a running request is in, as it names it, and each request's end bring it again.
   const running = useNoteAsks((state) => {
@@ -64,28 +75,84 @@ export function NoteModeChoice({
   useEffect(
     () =>
       core.on("agents.noteMode", (changed) => {
-        if (changed.conversationId === conversationId) setReads((count) => count + 1);
+        if (
+          (changed.conversationId === null && changed.mindId === "") ||
+          (changed.conversationId === conversationId &&
+            (conversationId !== null || changed.mindId === mindId))
+        ) {
+          setReads((count) => count + 1);
+        }
       }),
-    [conversationId],
+    [mindId, conversationId],
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as a run names its mode, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
+    if (activePairingId === null) {
+      setSeen({
+        pairingId: null,
+        client: null,
+        mode: null,
+        chosen: false,
+        yours: false,
+        refused: null,
+        offeredModes: NOTE_MODES,
+      });
+      return;
+    }
+    setSeen((prev) =>
+      prev.pairingId === activePairingId
+        ? prev
+        : {
+            pairingId: activePairingId,
+            client: null,
+            mode: null,
+            chosen: false,
+            yours: false,
+            refused: null,
+            offeredModes: NOTE_MODES,
+          },
+    );
     let current = true;
-    core.noteModels(mindId, conversationId).then(({ mode, chosen, refused }) => {
-      if (current) setSeen({ mode, chosen, refused });
-    }, useAppStore.getState().reportError);
+    core
+      .noteModels(mindId, conversationId, activePairingId)
+      .then(({ pairingId, client, mode, chosen, yours, refused, offeredModes }) => {
+        if (current) {
+          setSeen({
+            pairingId: pairingId ?? null,
+            client: client ?? null,
+            mode,
+            chosen,
+            yours: yours === true,
+            refused,
+            offeredModes: offeredModes ?? NOTE_MODES,
+          });
+        }
+      }, useAppStore.getState().reportError);
     return () => {
       current = false;
     };
   }, [mindId, conversationId, activePairingId, running, reads]);
   const mode = seen.mode;
-  if (mode === null) return null;
+  if (mode === null && !seen.yours) return null;
+  const isClaude =
+    seen.pairingId !== null
+      ? seen.client === null || seen.client === "claude-code"
+      : (activePairing?.client ?? "claude-code") === "claude-code";
+  const offered = seen.offeredModes;
   const nameOf = (each: string) =>
-    NAMED.has(each) ? t(`noteAsk.mode.${each}` as MessageKey) : each;
+    each === "never"
+      ? t("noteAsk.mode.dontAsk")
+      : NAMED.has(each)
+        ? t(`noteAsk.mode.${each}` as MessageKey)
+        : each;
+  const aboutOf = (each: NoteMode) =>
+    each === "auto" && !isClaude
+      ? t("noteAsk.mode.auto.about.direct")
+      : t(`noteAsk.mode.${each}.about` as MessageKey);
   const choose = (next: NoteMode | null) => {
     menu.close();
     core
-      .chooseNoteMode(mindId, conversationId, next)
+      .chooseNoteMode(mindId, conversationId, next, activePairingId)
       .then(() => setReads((count) => count + 1))
       .catch(useAppStore.getState().reportError);
   };
@@ -126,12 +193,14 @@ export function NoteModeChoice({
         {...menu.buttonProps}
         type="button"
         data-testid="note-ask-mode-choice"
-        data-mode={mode}
+        data-mode={mode ?? ""}
         title={t("noteAsk.mode.title", { agent })}
         onMouseDown={(event) => event.preventDefault()}
         className="note-ask-model note-ask-model--button"
       >
-        <span className="note-ask-model-name">{nameOf(mode)}</span>
+        <span className="note-ask-model-name">
+          {mode === null ? t("noteAsk.mode.yours") : nameOf(mode)}
+        </span>
         <ChevronRightLineIcon className="flex-none rotate-90" aria-hidden="true" />
       </button>
       <div
@@ -145,19 +214,21 @@ export function NoteModeChoice({
           <>
             <p className={menuTitleClass}>{t("noteAsk.mode.title", { agent })}</p>
             {!seen.chosen &&
-              !isOffered(mode) &&
+              (mode === null || !(offered as readonly string[]).includes(mode)) &&
               row(
                 "note-ask-mode-yours",
-                `${nameOf(mode)} · ${t("noteAsk.mode.yours")}`,
+                mode === null
+                  ? t("noteAsk.mode.yours")
+                  : `${nameOf(mode)} · ${t("noteAsk.mode.yours")}`,
                 t("noteAsk.mode.yours.about", { agent }),
                 true,
                 () => menu.close(),
               )}
-            {NOTE_MODES.map((each) =>
+            {offered.map((each) =>
               row(
                 `note-ask-mode-${each}`,
                 nameOf(each),
-                t(`noteAsk.mode.${each}.about` as MessageKey),
+                aboutOf(each),
                 mode === each,
                 () => choose(each),
                 each === "auto" ? refused : null,

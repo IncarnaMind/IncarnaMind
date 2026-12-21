@@ -2,8 +2,8 @@ import { type BrowserWindow, Notification } from "electron";
 import type { SystemNotifications } from "../core";
 
 /**
- * The system's notifications (#126), for a Task that needs the User or has
- * finished while its Mind isn't on screen. Every app window is the core's
+ * The system's notifications (#126), for work that finished while its Mind
+ * isn't on screen. Every app window is the core's
  * "main" window. Until the first window shows, nothing is decided: at start,
  * it may be about to show the very Mind a notification is about.
  */

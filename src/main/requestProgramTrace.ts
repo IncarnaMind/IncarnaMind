@@ -1,10 +1,104 @@
 import type { ChildProcess } from "node:child_process";
 import type { Writable } from "node:stream";
-import type { RequestTrace, RequestTraceChannel } from "../core/agents/requestTrace";
+import {
+  LOG_PROGRAM_KINDS,
+  type RequestTrace,
+  type RequestTraceChannel,
+} from "../core/agents/requestTrace";
+import { AGENT_TOOLS } from "../core/api";
+import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
+import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { recordStderr } from "./requestTraceStderr";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+const CLAUDE_TOOL_KIND: Readonly<Record<string, string>> = {
+  Bash: "execute",
+  Read: "read",
+  Edit: "edit",
+  Write: "edit",
+  MultiEdit: "edit",
+  NotebookEdit: "edit",
+  Grep: "search",
+  Glob: "search",
+  LS: "search",
+  WebFetch: "fetch",
+  WebSearch: "fetch",
+  Task: "subagent",
+  Agent: "subagent",
+  TodoWrite: "think",
+  Think: "think",
+};
+
+const CODEX_ITEM_KIND: Readonly<Record<string, string>> = {
+  commandExecution: "execute",
+  command_execution: "execute",
+  fileChange: "edit",
+  file_change: "edit",
+  webSearch: "fetch",
+  web_search: "fetch",
+  imageView: "read",
+  image_view: "read",
+  collabToolCall: "subagent",
+  collab_tool_call: "subagent",
+  mcpToolCall: "mcpToolCall",
+  mcp_tool_call: "mcpToolCall",
+};
+
+const acpKind = (raw: string): string => (LOG_PROGRAM_KINDS.has(raw) ? raw : "other");
+
+const OUR_ACP_SERVERS = [NOTE_SESSION_SERVER, "incarnamind-note", "incarnamind"] as const;
+const OUR_ACP_SERVER_SET: ReadonlySet<string> = new Set(OUR_ACP_SERVERS);
+const KNOWN_AGENT_TOOLS: ReadonlySet<string> = new Set<string>(AGENT_TOOLS);
+const GEMINI_CALL_ID_SUFFIX = /^([a-z][a-z0-9_]*)__mcp_(.+)_\d+_\d+$/;
+
+function isOurStructuredToolName(name: string): boolean {
+  if (name === "") return false;
+  for (const server of OUR_ACP_SERVERS) {
+    for (const prefix of [
+      `mcp__${server}__`,
+      `mcp_${server}_`,
+      `${server}__`,
+      `${server}_`,
+      `${server}.`,
+      `${server}:`,
+    ]) {
+      if (name.startsWith(prefix) && KNOWN_AGENT_TOOLS.has(name.slice(prefix.length))) return true;
+    }
+  }
+  return false;
+}
+
+/** Identifies our own MCP server on ACP updates from server/tool/callId fields, never `title` (#4213). */
+function isOurAcpToolCall(update: Message): boolean {
+  const meta = object(update._meta);
+  if (OUR_ACP_SERVER_SET.has(text(meta.mcpServer))) return true;
+  const gooseMeta = object(object(meta.goose).toolCall);
+  if (OUR_ACP_SERVER_SET.has(text(gooseMeta.extensionName))) return true;
+  const geminiMcp = geminiCliMcpMetaOf(update);
+  if (geminiMcp && OUR_ACP_SERVER_SET.has(geminiMcp.server)) return true;
+
+  const structuredName =
+    text(update.name) ||
+    text(meta.toolName) ||
+    text(meta.tool) ||
+    text(gooseMeta.toolName) ||
+    text(object(update.rawInput).tool);
+  if (isOurStructuredToolName(structuredName)) return true;
+
+  const callId = text(update.toolCallId);
+  for (const server of OUR_ACP_SERVERS) {
+    if (callId.startsWith(`mcp__${server}__`)) return true;
+    const geminiPrefix = `mcp_${server}_`;
+    if (callId.startsWith(geminiPrefix)) {
+      const match = GEMINI_CALL_ID_SUFFIX.exec(callId.slice(geminiPrefix.length));
+      const tool = match?.[1];
+      if (tool && match[2] === `${server}_${tool}` && KNOWN_AGENT_TOOLS.has(tool)) return true;
+    }
+  }
+  return false;
+}
 
 type Message = Record<string, unknown>;
 type Protocol = "claude" | "codex" | "codex-exec" | "acp";
@@ -14,6 +108,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
   const pending = new Map<string, ReturnType<RequestTrace["step"]>>();
   const responses = new Set<string>();
   const steps = new Set<string>();
+  const ourCalls = new Set<string>();
   const usageByScope = new Map<string, string>();
   const reportedClaudeModel = new WeakSet<RequestTrace>();
   const prompted = new WeakSet<RequestTrace>();
@@ -37,8 +132,11 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     if (part.type === "text" && text(part.text).trim()) trace.firstText();
     if (part.type === "tool_use" || part.type === "server_tool_use") {
       const name = text(part.name);
-      if (name.startsWith("mcp__incarnamind__")) trace.firstTool();
-      else step(trace, text(part.id), name || "tool", part.input);
+      if (name.startsWith("mcp__incarnamind__") || name.startsWith("mcp__incarnamind_note__")) {
+        trace.firstTool();
+      } else {
+        step(trace, text(part.id), CLAUDE_TOOL_KIND[name] ?? "other", part.input);
+      }
     }
     if (part.type === "tool_result" || String(part.type).endsWith("_tool_result")) {
       done(text(part.tool_use_id), part.is_error !== true, part.content);
@@ -95,6 +193,9 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       const report = object(params.tokenUsage);
       if (report.last) usage(trace, text(params.threadId), report.total ?? report.last);
     }
+    if (protocol === "codex-exec" && method === "turn.completed") {
+      if (Object.keys(object(params.usage)).length > 0) usage(trace, "exec", params.usage);
+    }
     if (!["item/started", "item/completed", "item.started", "item.completed"].includes(method))
       return;
     const item = object(params.item);
@@ -112,8 +213,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       return;
     }
     const id = `${text(params.threadId)}:${text(item.id)}`;
-    const name = text(item.tool) || kind;
-    step(trace, id, name, item.arguments ?? item.command);
+    step(trace, id, CODEX_ITEM_KIND[kind] ?? "other", item.arguments ?? item.command);
     if (method.endsWith("completed")) {
       done(
         id,
@@ -149,20 +249,22 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     if (!child && kind === "agent_message_chunk" && text(object(update.content).text).trim())
       trace.firstText();
     if (kind !== "tool_call" && kind !== "tool_call_update") return;
-    const meta = object(update._meta);
-    const raw = object(update.rawInput);
-    const name =
-      text(update.name) || text(meta.toolName) || text(raw.tool) || text(update.kind) || "tool";
-    if (name.startsWith("incarnamind_") || name.startsWith("mcp__incarnamind__")) {
+    const callId = text(update.toolCallId);
+    const id = callId ? `${session}:${callId}` : "";
+    const status = text(update.status);
+    const terminal = status === "completed" || status === "failed" || status === "cancelled";
+    if ((id !== "" && ourCalls.has(id)) || isOurAcpToolCall(update)) {
+      if (id !== "") {
+        if (terminal) ourCalls.delete(id);
+        else ourCalls.add(id);
+      }
       trace.firstTool();
       return;
     }
-    const callId = text(update.toolCallId);
     if (!callId) return;
-    const id = `${session}:${callId}`;
-    step(trace, id, name, update.rawInput);
-    if (["completed", "failed", "cancelled"].includes(text(update.status))) {
-      done(id, update.status === "completed", update.rawOutput ?? update.content);
+    step(trace, id, acpKind(text(update.kind)), update.rawInput);
+    if (terminal) {
+      done(id, status === "completed", update.rawOutput ?? update.content);
     }
   };
 
@@ -197,7 +299,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       channel.current()?.record("program.output", line);
     },
     stderr(child: ChildProcess) {
-      if (child.stderr) {
+      if (channel.recording !== false && child.stderr) {
         return recordStderr(child.stderr, (line) =>
           channel.current()?.record("program.stderr", line),
         );

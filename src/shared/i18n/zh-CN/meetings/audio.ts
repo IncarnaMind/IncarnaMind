@@ -17,7 +17,6 @@ export const messages = {
   "meetings.audio.keptLine": "已保留这场会议的音频",
   "meetings.audio.keptToDelete": "只存在这台电脑上，直到你删除。",
   "meetings.audio.keptToDeleteCloud": "录音本身只存在这台电脑上，直到你删除。",
-  "meetings.audio.keptUntil": "音频保存在这台电脑上，{time} 删除",
   "meetings.audio.keptUntilShort": "音频保留到 {time}",
   "meetings.audio.keptUntilToday": "音频保留到今天 {time}",
   "meetings.audio.keptUntilTomorrow": "音频保留到明天 {time}",

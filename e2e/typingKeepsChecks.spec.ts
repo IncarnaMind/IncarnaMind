@@ -1,6 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -124,7 +125,7 @@ for (const [language, first, second, gap, typed] of [
       await send(window, mindId, Y.encodeStateAsUpdate(made));
       await (await coreOf(window)).evaluate(async (core, id) => core.closeMind(id), mindId);
 
-      await window.getByTestId("mind-list-item").filter({ hasText: "Results" }).click();
+      await openFromAll(window, "Results", false);
       const editor = window.getByTestId("mind-editor");
       await expect(editor).toContainText(second);
       const secondMark = window.locator('[data-testid="claim-mark"][data-claim="second"]');

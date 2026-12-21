@@ -1,8 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
-import type { SecretStorageStatus, TranscriptionServiceStatus } from "../../../../core/api";
+import type { TranscriptionServiceStatus } from "../../../../core/api";
 import { typedServerChecksKey } from "../../../../shared/deepgram";
-import { core } from "../../core";
-import { errorMessage } from "../../errors";
+import { errorMessage, settingSaveMessage } from "../../errors";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { ROUTE_LABELS, useTranscriptionServices } from "../../transcriptionServices";
@@ -12,6 +11,7 @@ import { ProblemLine } from "../ProblemLine";
 import { SecretStorageNotice } from "../providers/ProviderForm";
 import { useProviderKey } from "../providers/shared";
 import { buttonStyle, fieldLabelClass, hintClass, inputClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 
 const fieldClass = `${inputClass} max-w-[26rem]`;
 const linkClass = "underline decoration-rule-strong underline-offset-2 hover:text-ink";
@@ -32,7 +32,12 @@ export function TranscriptionKeyForm({
 }: {
   service: TranscriptionServiceStatus;
   /** `consent`: where the audio goes, as the server typed (Deepgram's) makes it. */
-  choosing?: { consent(server: string): ReactNode; choose(): Promise<boolean> };
+  choosing?: {
+    consent(server: string): ReactNode;
+    choose(): Promise<boolean>;
+    /** Setting label shown if saving the chosen route fails (#2008). */
+    setting?: string;
+  };
   /** `unchecked`: kept in Local mode without the check Save would make. */
   onSaved(saved: { unchecked: boolean; chosen: boolean }): void;
   onCancel(): void;
@@ -44,14 +49,12 @@ export function TranscriptionKeyForm({
   const key = useProviderKey();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage, accept: acceptPlainText } = secretState;
   const localMode = useAppStore((state) => state.embedding?.localOnly === true);
   const keyField = useRef<HTMLInputElement>(null);
   const mounted = useMounted();
   useEffect(() => {
-    core.getSecretStorage().then(setStorage, (failure: unknown) => {
-      console.error("The keychain's state couldn't be read.", failure);
-    });
     keyField.current?.focus({ preventScroll: true });
     keyField.current?.scrollIntoView({ block: "nearest" });
   }, []);
@@ -68,6 +71,7 @@ export function TranscriptionKeyForm({
     setBusy(true);
     setProblem(null);
     const unchecked = localMode && checksKey && key.text !== "";
+    let choosingRoute = false;
     try {
       await useTranscriptionServices
         .getState()
@@ -75,19 +79,19 @@ export function TranscriptionKeyForm({
       // The User left the form while the key was checked: it is kept, nothing is chosen.
       if (!mounted()) return;
       key.clear();
-      onSaved({ unchecked, chosen: choosing ? await choosing.choose() : false });
+      choosingRoute = Boolean(choosing);
+      const chosen = choosing ? await choosing.choose() : false;
+      onSaved({ unchecked, chosen });
     } catch (failure) {
-      if (mounted()) setProblem(errorMessage(failure, t));
+      if (mounted()) {
+        setProblem(
+          choosingRoute && choosing?.setting
+            ? settingSaveMessage(failure, choosing.setting, t)
+            : errorMessage(failure, t),
+        );
+      }
     } finally {
       if (mounted()) setBusy(false);
-    }
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setProblem(errorMessage(failure, t));
     }
   };
 
@@ -159,6 +163,7 @@ export function TranscriptionKeyForm({
           )}
         </span>
       </div>
+      <SecretStorageProblem state={secretState} />
       {storage && !storage.canSave && (
         <SecretStorageNotice status={storage} onAccept={() => void acceptPlainText()} />
       )}

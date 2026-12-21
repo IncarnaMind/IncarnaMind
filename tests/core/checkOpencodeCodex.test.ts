@@ -200,13 +200,158 @@ async function setupCore(client: "opencode" | "codex") {
 }
 
 describe("public-interface Check on OpenCode and Codex", () => {
+  it.each([
+    [
+      "en",
+      "settings-unreadable",
+      "The settings of Codex couldn’t be read, so the check didn’t start. Try again.",
+    ],
+    ["zh-CN", "settings-unreadable", "无法读取 Codex 的设置，核对没有开始。再试一次。"],
+    [
+      "en",
+      "settings-invalid",
+      "Codex can’t start with its current settings. Fix them in Codex, then try again.",
+    ],
+    ["zh-CN", "settings-invalid", "Codex 无法用当前的设置启动。在 Codex 中修正后再试一次。"],
+  ] as const)(
+    "uses the same settings words for a Note, file and Canvas (%s)",
+    (language, problem, words) => {
+      for (const item of [false, true]) {
+        expect(
+          translate(language, ownCheckProblemKey(problem, "codex", { item }), { agent: "Codex" }),
+        ).toBe(words);
+      }
+    },
+  );
+
+  it.each([
+    ["config-read-fail", {}, "settings-unreadable"],
+    [
+      "check",
+      { model_provider: "custom", model_providers: { custom: "invalid" } },
+      "settings-invalid",
+    ],
+    [
+      "check",
+      { model_provider: "custom", model_providers: { custom: { env_key: "MISSING_TEST_KEY" } } },
+      "settings-invalid",
+    ],
+    [
+      "signed-out",
+      { model_provider: "custom", model_providers: { custom: { requires_openai_auth: true } } },
+      "settings-invalid",
+    ],
+    [
+      "signed-out",
+      { model_provider: "custom", model_providers: { custom: { env_key: "MISSING_TEST_KEY" } } },
+      "settings-invalid",
+    ],
+    [
+      "signed-out",
+      {
+        model_provider: "custom",
+        model_providers: { custom: { env_key: "", auth: { command: "/bin/tok" } } },
+      },
+      "settings-invalid",
+    ],
+    [
+      "signed-out",
+      {
+        model_provider: "custom",
+        model_providers: {
+          custom: { auth: { command: "/bin/tok", cwd: "scripts/auth" } },
+        },
+      },
+      "settings-invalid",
+    ],
+  ])(
+    "reports the Codex settings problem: %s",
+    async (mode, config, problem) => {
+      await writeFile(codexModeFile, "check");
+      const ctx = await setupCore("codex");
+      try {
+        await writeFile(join(bin, "user-config.json"), JSON.stringify(config));
+        await writeFile(codexModeFile, mode);
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
+          kind: "problem",
+          problem,
+        });
+        expect(capturedSpawns.some((s) => s.args[0] === "exec")).toBe(false);
+      } finally {
+        ctx.core.close();
+      }
+    },
+    30_000,
+  );
+
+  it.each(["debug-fail-once", "debug-missing-once"])(
+    "retries a transient OpenCode permission listing failure: %s",
+    async (mode) => {
+      await writeFile(ocModeFile, "check-ok");
+      const ctx = await setupCore("opencode");
+      try {
+        capturedSpawns = [];
+        await writeFile(ocModeFile, mode);
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
+          kind: "started",
+        });
+        await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
+        expect(ctx.noteEnds[0]).toMatchObject({ outcome: "landed", problem: null });
+        expect(
+          capturedSpawns.filter((s) => s.args[0] === "debug" && s.args[1] === "agents"),
+        ).toHaveLength(2);
+        capturedSpawns = [];
+        await writeFile(ocModeFile, "check-perm-leak");
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
+          kind: "problem",
+          problem: "isolation",
+        });
+        expect(
+          capturedSpawns.filter((s) => s.args[0] === "debug" && s.args[1] === "agents"),
+        ).toHaveLength(1);
+      } finally {
+        ctx.core.close();
+      }
+    },
+    30_000,
+  );
+
+  it.each([
+    ["debug-fail", "check-unsupported", 2],
+    ["debug-missing-agent", "isolation", 2],
+  ])(
+    "stops safely after an OpenCode permission failure: %s",
+    async (mode, problem, calls) => {
+      await writeFile(ocModeFile, "check-ok");
+      const ctx = await setupCore("opencode");
+      try {
+        capturedSpawns = [];
+        await writeFile(ocModeFile, mode);
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
+          kind: "problem",
+          problem,
+        });
+        expect(
+          capturedSpawns.filter((s) => s.args[0] === "debug" && s.args[1] === "agents"),
+        ).toHaveLength(calls);
+      } finally {
+        ctx.core.close();
+      }
+    },
+    30_000,
+  );
+
   // protects=pressing Check on a Note with OpenCode runs the sealed ACP check using the recorded OpenCode 2.4.2 stream, lands marks on the Note, deletes its ephemeral session, and reports plain-word problems (never link) when OpenCode is too old or has invalid config; fails_when=OpenCode Note Check hangs on "Asked OpenCode", leaves sessions behind, or drops marks
   it("lands Note Check marks on OpenCode >= 2.4.2 and reports plain-word failures instead of link", async () => {
     await writeFile(ocModeFile, "check-ok");
     const ctx = await setupCore("opencode");
     try {
       const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
-      expect(start).toEqual({ kind: "started", pairing: ctx.pairing });
+      expect(start).toEqual({
+        kind: "started",
+        pairing: ctx.pairing,
+        progress: { done: 0, total: 1 },
+      });
       await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
       expect(ctx.noteEnds[0]).toMatchObject({
         mindId: ctx.mindId,
@@ -263,7 +408,11 @@ describe("public-interface Check on OpenCode and Codex", () => {
     const ctx = await setupCore("codex");
     try {
       const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
-      expect(start).toEqual({ kind: "started", pairing: ctx.pairing });
+      expect(start).toEqual({
+        kind: "started",
+        pairing: ctx.pairing,
+        progress: { done: 0, total: 1 },
+      });
       await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
       expect(ctx.noteEnds[0]).toMatchObject({
         mindId: ctx.mindId,
@@ -307,14 +456,10 @@ describe("public-interface Check on OpenCode and Codex", () => {
       const ctx = await setupCore(client);
       try {
         await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many ferry passengers?" });
-        await vi.waitFor(
-          () =>
-            expect(ctx.turns.some((t) => t.state === "landed" && t.citations.length > 0)).toBe(
-              true,
-            ),
-          { timeout: 15_000 },
-        );
-        const cited = ctx.turns.find((t) => t.state === "landed" && t.citations.length > 0);
+        await vi.waitFor(() => expect(ctx.turns.some((t) => t.state === "landed")).toBe(true), {
+          timeout: 15_000,
+        });
+        const cited = ctx.turns.find((t) => t.state === "landed");
         expect(cited).toBeDefined();
 
         const started = await ctx.core.checkReplyWithOwnAi(cited?.turnId ?? "", ctx.pairing.id);
@@ -343,7 +488,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
         ).toMatchObject({
           kind: "problem",
           pairing: { id: ctx.pairing.id },
-          problem: "check-unsupported",
+          problem: client === "codex" ? "settings-invalid" : "managed-settings",
         });
       } finally {
         ctx.core.close();
@@ -421,7 +566,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
       expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
         kind: "problem",
         pairing: { id: ctx.pairing.id },
-        problem: "check-unsupported",
+        problem: "managed-settings",
       });
       expect(capturedSpawns.some((s) => s.args[0] === "acp")).toBe(false);
     } finally {
@@ -474,7 +619,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
       expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
         kind: "problem",
         pairing: { id: ctx.pairing.id },
-        problem: "check-unsupported",
+        problem: "settings-invalid",
       });
       expect(capturedSpawns.some((s) => s.args[0] === "exec")).toBe(false);
     } finally {
@@ -552,7 +697,7 @@ describe("public-interface Check on OpenCode and Codex", () => {
       expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
         kind: "problem",
         pairing: { id: ctx.pairing.id },
-        problem: "check-unsupported",
+        problem: "managed-settings",
       });
       expect(capturedSpawns.some((s) => s.args[0] === "exec")).toBe(false);
     } finally {
@@ -561,113 +706,135 @@ describe("public-interface Check on OpenCode and Codex", () => {
   }, 30_000);
 
   // protects=default Note Check skips OpenCode 2.4.1 listed first and runs Claude Code instead, showing OpenCode's version message only when the User chose OpenCode by name; fails_when=OpenCode 2.4.1 blocks a default Note Check from reaching Claude Code
-  it("skips OpenCode 2.4.1 on default Note Check to run Claude Code, and shows version message only when chosen by name", async () => {
-    await writeFile(ocModeFile, "old-version");
-    const conversations = join(bin, "conversations");
-    const realOpenCode = createOwnAi({
-      command: null,
-      codexCommand: null,
-      opencodeCommand: "opencode",
-      conversations,
-    });
-    const ownAi: OwnAiRunner = {
-      choosesModes: (client) => client === "claude-code",
-      installed: async (client) =>
-        client === "claude-code" ? true : realOpenCode.installed(client),
-      status: async (client) =>
-        client === "claude-code" ? { kind: "ready" } : realOpenCode.status(client),
-      purge: async () => true,
-      async run(request) {
-        if (request.client !== "claude-code") return realOpenCode.run(request);
-        request.started?.();
-        const agent = await connectLegacyAgent(request.server);
-        try {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          const given = (await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId },
-          })) as { structuredContent?: { task: string; sentences: { n: number }[] } };
-          await agent.callTool({
-            name: "report_check",
-            arguments: {
-              mindId,
-              task: given.structuredContent?.task ?? "",
-              results: (given.structuredContent?.sentences ?? []).map(({ n }) => ({
-                n,
-                verdict: "not found",
-                explanation: "No Document says so.",
-              })),
-            },
+  it.each(["old-version", "bad-config", "codex-settings-invalid"])(
+    "skips an unavailable OpenCode on default Check: %s",
+    async (mode) => {
+      await writeFile(ocModeFile, mode === "old-version" ? "old-version" : "check-ok");
+      if (mode === "codex-settings-invalid") {
+        await writeFile(codexModeFile, "check");
+        await writeFile(
+          join(bin, "user-config.json"),
+          JSON.stringify({ model_provider: "custom", model_providers: { custom: "invalid" } }),
+        );
+      }
+      const conversations = join(bin, "conversations");
+      const realOpenCode = createOwnAi({
+        command: null,
+        codexCommand: mode === "codex-settings-invalid" ? "codex" : null,
+        opencodeCommand: "opencode",
+        conversations,
+      });
+      const ownAi: OwnAiRunner = {
+        choosesModes: (client) => client === "claude-code",
+        installed: async (client) =>
+          client === "claude-code" ? true : realOpenCode.installed(client),
+        status: async (client) =>
+          client === "claude-code" ? { kind: "ready" } : realOpenCode.status(client),
+        purge: async () => true,
+        async run(request) {
+          if (request.client !== "claude-code") return realOpenCode.run(request);
+          request.started?.();
+          const agent = await connectLegacyAgent(request.server);
+          try {
+            const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+            const given = (await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId },
+            })) as { structuredContent?: { task: string; sentences: { n: number }[] } };
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: given.structuredContent?.task ?? "",
+                results: (given.structuredContent?.sentences ?? []).map(({ n }) => ({
+                  n,
+                  verdict: "not found",
+                  explanation: "No Document says so.",
+                })),
+              },
+            });
+            return { kind: "finished", reply: "Checked by Claude." };
+          } finally {
+            await agent.close();
+          }
+        },
+      };
+      const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
+      const started = await startAgentsCore(
+        checkingModel({}, []),
+        { canvasFiles, ownAi },
+        { modelSetUp: false },
+      );
+      const { core } = started;
+      core.on("consent.requested", (req) => {
+        void core.respondToConsent(req.requestId, true);
+      });
+      try {
+        const sources = await createSourceFolder();
+        const [doc] = await addAndProcess(core, [
+          await writeSourceFile(sources, "Harbour Report.md", `# Harbour Report\n\n${FERRY}\n`),
+        ]);
+        if (!doc) throw new Error("Document wasn't added.");
+        const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+        await core.assignDocumentGroup(doc.id, folder.id);
+        await core.setAgentsEnabled(true);
+        const claude = await core.connectAgent({
+          name: "Claude Code",
+          client: "claude-code",
+          folderIds: [folder.id],
+          propose: false,
+        });
+        // Connected last so OpenCode 2.4.1 is listed first in askable().
+        const opencode = await core.connectAgent({
+          name: mode === "codex-settings-invalid" ? "Codex" : "OpenCode",
+          client: mode === "codex-settings-invalid" ? "codex" : "opencode",
+          folderIds: [folder.id],
+          propose: false,
+        });
+        const mind = await core.createMind({ title: "Harbour Note", folderId: folder.id });
+        const mindClient = await connectToMind(core, mind.id);
+        writeMind(mindClient, [note(CLAIM)]);
+        await mindClient.settled();
+        const noteEnds: OwnAiCheckEnd[] = [];
+        core.on("agents.ownCheck", (end) => noteEnds.push(end));
+
+        if (mode === "bad-config") shell.OPENCODE_CONFIG_CONTENT = "{bad-json";
+
+        // Default Check (no pairingId) moves to the next available program.
+        expect(await core.checkWithOwnAi(mind.id)).toMatchObject({
+          kind: "started",
+          pairing: { id: claude.pairing.id },
+        });
+        await vi.waitFor(() => expect(noteEnds).toHaveLength(1), { timeout: 15_000 });
+        expect(noteEnds[0]).toMatchObject({
+          mindId: mind.id,
+          pairingId: claude.pairing.id,
+          outcome: "landed",
+          problem: null,
+        });
+
+        // Choosing OpenCode 2.4.1 by name surfaces its version message.
+        expect(await core.checkWithOwnAi(mind.id, opencode.pairing.id)).toMatchObject({
+          kind: "problem",
+          pairing: { id: opencode.pairing.id },
+          ...(mode === "old-version"
+            ? { problem: "too-old", versions: { found: "2.4.1", lowest: "2.4.2" } }
+            : { problem: mode === "bad-config" ? "bad-config" : "settings-invalid" }),
+        });
+        if (mode !== "old-version") {
+          await core.disconnectAgent(claude.pairing.id);
+          expect(await core.checkWithOwnAi(mind.id)).toMatchObject({
+            kind: "problem",
+            pairing: { id: opencode.pairing.id },
+            problem: mode === "bad-config" ? "bad-config" : "settings-invalid",
           });
-          return { kind: "finished", reply: "Checked by Claude." };
-        } finally {
-          await agent.close();
         }
-      },
-    };
-    const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
-    const started = await startAgentsCore(
-      checkingModel({}, []),
-      { canvasFiles, ownAi },
-      { modelSetUp: false },
-    );
-    const { core } = started;
-    core.on("consent.requested", (req) => {
-      void core.respondToConsent(req.requestId, true);
-    });
-    try {
-      const sources = await createSourceFolder();
-      const [doc] = await addAndProcess(core, [
-        await writeSourceFile(sources, "Harbour Report.md", `# Harbour Report\n\n${FERRY}\n`),
-      ]);
-      if (!doc) throw new Error("Document wasn't added.");
-      const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
-      await core.assignDocumentGroup(doc.id, folder.id);
-      await core.setAgentsEnabled(true);
-      const claude = await core.connectAgent({
-        name: "Claude Code",
-        client: "claude-code",
-        folderIds: [folder.id],
-        propose: false,
-      });
-      // Connected last so OpenCode 2.4.1 is listed first in askable().
-      const opencode = await core.connectAgent({
-        name: "OpenCode",
-        client: "opencode",
-        folderIds: [folder.id],
-        propose: false,
-      });
-      const mind = await core.createMind({ title: "Harbour Note", folderId: folder.id });
-      const mindClient = await connectToMind(core, mind.id);
-      writeMind(mindClient, [note(CLAIM)]);
-      await mindClient.settled();
-      const noteEnds: OwnAiCheckEnd[] = [];
-      core.on("agents.ownCheck", (end) => noteEnds.push(end));
-
-      // Default Check (no pairingId) skips OpenCode 2.4.1 and runs Claude Code.
-      expect(await core.checkWithOwnAi(mind.id)).toMatchObject({
-        kind: "started",
-        pairing: { id: claude.pairing.id },
-      });
-      await vi.waitFor(() => expect(noteEnds).toHaveLength(1), { timeout: 15_000 });
-      expect(noteEnds[0]).toMatchObject({
-        mindId: mind.id,
-        pairingId: claude.pairing.id,
-        outcome: "landed",
-        problem: null,
-      });
-
-      // Choosing OpenCode 2.4.1 by name surfaces its version message.
-      expect(await core.checkWithOwnAi(mind.id, opencode.pairing.id)).toMatchObject({
-        kind: "problem",
-        pairing: { id: opencode.pairing.id },
-        problem: "too-old",
-        versions: { found: "2.4.1", lowest: "2.4.2" },
-      });
-    } finally {
-      core.close();
-    }
-  }, 30_000);
+      } finally {
+        core.close();
+      }
+    },
+    30_000,
+  );
 
   // protects=every OpenCode launch during a Check (including the cold status probe --version and acp initialize, debug config/agents, and the sealed acp run) runs strictly inside an isolated temp home/config/data dir with OPENCODE_CONFIG and OPENCODE_CONFIG_DIR cleared and user plugins/instructions/MCP stripped; fails_when=the status probe or any other Check launch starts OpenCode outside an isolated temp home
   it("makes only isolated OpenCode launches across status probe and sealed Check", async () => {
@@ -734,6 +901,146 @@ describe("public-interface Check on OpenCode and Codex", () => {
       // Every temporary isolated home created for status probing and the sealed run is cleaned up.
       for (const tempHome of isolatedHomes) {
         expect(existsSync(tempHome)).toBe(false);
+      }
+    } finally {
+      ctx.core.close();
+    }
+  }, 30_000);
+
+  // protects=a custom Codex provider with command-backed [model_providers.<id>.auth] is treated as ready when requires_openai_auth !== true, passes auth through unchanged into the 0o600 temp CODEX_HOME/config.toml (zero secrets in argv, temp home cleaned up), and fails closed with settings-invalid before preflight/exec when auth cannot be serialized safely (#4110); fails_when=auth is dropped, secrets leak to argv, or an unserializable auth block starts preflight or exec
+  it("passes Codex command-backed provider auth via 0o600 temp CODEX_HOME/config.toml and fails closed on invalid auth (#4110)", async () => {
+    const cmdSecret = "secret-auth-arg-4110";
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({
+        model: "corp-fast",
+        model_provider: "my.corp",
+        model_providers: {
+          "my.corp": {
+            name: "My Corp",
+            base_url: "https://api.corp.test/v1",
+            wire_api: "responses",
+            auth: {
+              command: "/usr/local/bin/corp-token",
+              args: ["--token-secret", cmdSecret],
+              timeout_ms: 5000,
+              refresh_interval_ms: 60000,
+              cwd: "/var/run/corp",
+              env: { CORP_PROFILE: "prod" },
+              optional_unset: null,
+            },
+          },
+        },
+      }),
+    );
+    await writeFile(codexModeFile, "signed-out");
+    const ctx = await setupCore("codex");
+    try {
+      const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
+      expect(start).toMatchObject({ kind: "started", pairing: { id: ctx.pairing.id } });
+      await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
+      expect(ctx.noteEnds[0]).toMatchObject({ outcome: "landed", problem: null });
+
+      const codexSpawns = capturedSpawns.filter(
+        (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+      );
+      expect(codexSpawns.length).toBeGreaterThanOrEqual(2);
+      for (const spawn of codexSpawns) {
+        const joined = spawn.args.join(" ");
+        expect(joined).not.toContain(cmdSecret);
+        expect(joined).not.toContain("/usr/local/bin/corp-token");
+        expect(spawn.configToml).toContain('[model_providers."my.corp"]');
+        expect(spawn.configToml).toContain('[model_providers."my.corp".auth]');
+        expect(spawn.configToml).toContain('command = "/usr/local/bin/corp-token"');
+        expect(spawn.configToml).toContain(`args = ["--token-secret", "${cmdSecret}"]`);
+        expect(spawn.configToml).toContain("timeout_ms = 5000");
+        expect(spawn.configToml).toContain("refresh_interval_ms = 60000");
+        expect(spawn.configToml).toContain('cwd = "/var/run/corp"');
+        expect(spawn.configToml).toContain('env = { CORP_PROFILE = "prod" }');
+        expect(spawn.configToml).not.toContain("optional_unset");
+        if (process.platform !== "win32") expect(spawn.configTomlMode).toBe(0o600);
+      }
+      const execHome = codexSpawns.find((s) => s.args[0] === "exec")?.env.CODEX_HOME ?? "";
+      expect(execHome).toMatch(/codex-home$/);
+      expect(existsSync(execHome)).toBe(false);
+
+      // Invalid or unserializable auth blocks (including over-nested values) fail closed as settings-invalid before preflight or exec.
+      let overNested: Record<string, unknown> = { leaf: "x" };
+      for (let i = 0; i < 8; i++) overNested = { n: overNested };
+      for (const [label, badAuth] of [
+        ["non-object", "not-a-table"],
+        ["empty table", {}],
+        ["null in array", { command: "/usr/local/bin/corp-token", args: ["--ok", null] }],
+        ["null in nested table", { command: "/usr/local/bin/corp-token", env: { TOKEN: null } }],
+        ["over-nested table", { command: "/usr/local/bin/corp-token", deep: overNested }],
+      ] as const) {
+        for (const mode of ["signed-out", "check"] as const) {
+          capturedSpawns = [];
+          await writeFile(
+            join(bin, "user-config.json"),
+            JSON.stringify({
+              model: "corp-fast",
+              model_provider: "my.corp",
+              model_providers: {
+                "my.corp": {
+                  name: "My Corp",
+                  base_url: "https://api.corp.test/v1",
+                  requires_openai_auth: false,
+                  auth: badAuth,
+                },
+              },
+            }),
+          );
+          await writeFile(codexModeFile, mode);
+          expect(
+            await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id),
+            `${label} (${mode})`,
+          ).toMatchObject({
+            kind: "problem",
+            pairing: { id: ctx.pairing.id },
+            problem: "settings-invalid",
+          });
+          expect(
+            capturedSpawns.some(
+              (s) =>
+                s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+            ),
+            `${label} (${mode})`,
+          ).toBe(false);
+        }
+      }
+
+      // requires_openai_auth: true or env_key beside auth fails closed as settings-invalid (matching Codex's ModelProviderInfo::validate).
+      for (const [label, extra] of [
+        ["requires_openai_auth", { requires_openai_auth: true }],
+        ["env_key unset", { env_key: "UNSET_CORP_API_KEY" }],
+      ] as const) {
+        capturedSpawns = [];
+        await writeFile(
+          join(bin, "user-config.json"),
+          JSON.stringify({
+            model: "corp-fast",
+            model_provider: "my.corp",
+            model_providers: {
+              "my.corp": {
+                name: "My Corp",
+                base_url: "https://api.corp.test/v1",
+                ...extra,
+                auth: { command: "/usr/local/bin/corp-token" },
+              },
+            },
+          }),
+        );
+        await writeFile(codexModeFile, "signed-out");
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id), label).toMatchObject({
+          kind: "problem",
+          pairing: { id: ctx.pairing.id },
+          problem: "settings-invalid",
+        });
+        expect(
+          capturedSpawns.some((s) => s.args[0] === "exec"),
+          label,
+        ).toBe(false);
       }
     } finally {
       ctx.core.close();

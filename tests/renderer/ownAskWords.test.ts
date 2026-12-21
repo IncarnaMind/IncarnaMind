@@ -6,6 +6,7 @@
  * acts (#3762).
  */
 import { describe, expect, it, test } from "vitest";
+import { NOTE_CONVERSATION_CLIENTS } from "../../src/core/agents/clients";
 import { AGENT_TOOLS, type NoteAction, type NoteSuggested } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import {
@@ -207,6 +208,8 @@ const STEPS: NoteAction[] = [
   { kind: "write", value: "/Users/dana/Kestrel Bay/drafts/late-crossings.md" },
   { kind: "change", value: "/Users/dana/Documents/board/ferry-review.md" },
   { kind: "read", value: "/Users/dana/Documents/timetable-2026.csv" },
+  { kind: "find", value: "library/Harbour berth" },
+  { kind: "list", value: "library/Harbour" },
   {
     kind: "web",
     value: "https://kestrelbay-harbour.example/notices",
@@ -238,6 +241,8 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "Writing a file",
             "Changing a file",
             "Reading a file",
+            "Searching files",
+            "Listing files",
             "Opening a web page",
             "Searching the web",
             "Using a tool",
@@ -249,6 +254,8 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "正在写入文件",
             "正在修改文件",
             "正在读取文件",
+            "正在搜索文件",
+            "正在查看目录",
             "正在打开网页",
             "正在联网搜索",
             "正在调用工具",
@@ -256,6 +263,64 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "处理中",
           ],
     );
+  });
+
+  // protects=in-library search and listing steps use Library doing wording in EN and zh-CN while running, never showing library/ paths (#4392); fails_when=raw paths appear in the working line
+  test.each([
+    [
+      "en",
+      [
+        "Looking through “Harbour”",
+        "Looking through your Library",
+        "Searching your Documents for “berth”",
+        "Searching your Documents",
+        "Searching “Alpha” for “11.4”",
+        "Searching “Alpha”",
+      ],
+    ],
+    [
+      "zh-CN",
+      [
+        "正在查看“Harbour”",
+        "正在查看你的资料库",
+        "正在你的文档中搜索“berth”",
+        "正在搜索你的文档",
+        "正在“Alpha”中搜索“11.4”",
+        "正在搜索“Alpha”",
+      ],
+    ],
+  ] as const)("in-library search and listing doing wording, %s", (language, expected) => {
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const actions: NoteAction[] = [
+      {
+        kind: "list",
+        value: "library/Harbour",
+        inFolder: true,
+        library: { kind: "folder", name: "Harbour" },
+      },
+      { kind: "list", value: "library", inFolder: true, library: { kind: "library" } },
+      {
+        kind: "find",
+        value: "library/Harbour berth",
+        inFolder: true,
+        library: { kind: "documents", query: "berth" },
+      },
+      { kind: "find", value: "library", inFolder: true, library: { kind: "documents" } },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt 11.4",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha", query: "11.4" },
+      },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha" },
+      },
+    ];
+    expect(actions.map((action) => ownDoingWords(t, action))).toEqual(expected);
   });
 
   // protects=every IncarnaMind Tool has a plain localized working and completed step label in both English and Chinese (#3918); fails_when=any Tool falls back to a raw name or leaves an unfilled placeholder
@@ -480,6 +545,36 @@ describe("a done step with no name", () => {
     expect(ownToolText("constructor", false, false, t)).toBe(t("noteColumn.done.ownTool"));
     for (const name of ["ToolSearch", "Agent", "TodoWrite"]) {
       expect(ownToolText(name, false, false, t)).not.toBe(t("noteAsk.pill.working"));
+    }
+  });
+});
+
+describe("what a note's request sends, once taken back", () => {
+  // protects=every program's words for what a note's request sends say that taking it back can't recall a request already sent, or what it carried, such as a Transcript put into it (#4341); fails_when=a program's line leaves that out
+  test.each([
+    ["en", /Taking this back [^.]*can’t recall a request already sent, or what it carried/],
+    ["zh-CN", /在这里撤回[^。]*无法收回已经发出的请求及其附带的内容/],
+  ] as const)("%s", (language, words) => {
+    for (const client of NOTE_CONVERSATION_CLIENTS) {
+      expect(translate(language, dataKindKey("hosted-agents", "note-requests", client))).toMatch(
+        words,
+      );
+    }
+  });
+
+  // protects=for a program whose conversations IncarnaMind deletes, the line says taking it back stops running and queued requests and keeps saved conversations, as the core does (#4088); fails_when=it names taking it back among what deletes a conversation
+  test.each([
+    [
+      "en",
+      "Taking this back stops running and queued requests and keeps saved conversations",
+      "take this back",
+    ],
+    ["zh-CN", "在这里撤回会停止正在运行和排队中的请求，但不会删除已保存的对话", "或在这里撤回"],
+  ] as const)("keeps saved conversations in %s", (language, stops, deletes) => {
+    for (const client of ["claude-code", "codex", "opencode"] as const) {
+      const line = translate(language, dataKindKey("hosted-agents", "note-requests", client));
+      expect(line, client).toContain(stops);
+      expect(line, client).not.toContain(deletes);
     }
   });
 });

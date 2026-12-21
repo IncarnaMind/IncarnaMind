@@ -28,6 +28,7 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { laidOutFile } from "./laidOutFile.mjs";
 
 let traceServer;
 const modeFile = process.env.INCARNAMIND_TEST_OWN_AI_MODE_FILE ?? "";
@@ -244,10 +245,24 @@ async function act(mode, prompt) {
         turnId: turn,
         tokenUsage: { total: { totalTokens: 10 }, last: { totalTokens: 10 } },
       });
-      await client.callTool({
-        name: "read_passages",
-        arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
-      });
+      const file = laidOutFile(cwd);
+      if (file) {
+        const read = {
+          type: "commandExecution",
+          id: "exec-read",
+          command: `/bin/zsh -lc 'cat "${file.path}"'`,
+          cwd,
+          status: "inProgress",
+          commandActions: [{ type: "read", command: `cat "${file.path}"`, path: file.path }],
+        };
+        item(true, read);
+        item(false, { ...read, status: "completed", aggregatedOutput: file.text, exitCode: 0 });
+      } else {
+        await client.callTool({
+          name: "read_passages",
+          arguments: { documentId: process.env.INCARNAMIND_TEST_TRACE_DOCUMENT },
+        });
+      }
       await command("echo scripted", ["accept", "cancel"]);
       reply("Scripted reply.");
     } finally {
@@ -548,6 +563,7 @@ async function act(mode, prompt) {
     notify("turn/started", { threadId: sub, turn: { id: "sub-turn-left", status: "inProgress" } });
     reply("Started a helper to read the rest.");
     setTimeout(() => {
+      note("subagent-late.jsonl", { completed: true });
       notify("turn/completed", {
         threadId: sub,
         turn: { id: "sub-turn-left", status: "completed" },
@@ -562,7 +578,7 @@ async function act(mode, prompt) {
           agentThreadId: sub,
         },
       });
-    }, 300);
+    }, 3_000);
   } else if (mode === "conv-subagent-wait") {
     const sub = "sub-thread-wait";
     item(false, {
@@ -623,6 +639,14 @@ async function act(mode, prompt) {
     ended("failed", {
       message: "You've hit your usage limit.",
       codexErrorInfo: "usageLimitExceeded",
+    });
+    return false;
+  } else if (mode === "conv-no-connection" || mode === "conv-server-error") {
+    ended("failed", {
+      message: "stream disconnected before completion: error sending request",
+      codexErrorInfo: {
+        httpConnectionFailed: { httpStatusCode: mode === "conv-no-connection" ? null : 502 },
+      },
     });
     return false;
   } else if (mode === "conv-too-long") {
@@ -710,6 +734,10 @@ lines.on("line", async (line) => {
     answer({ userAgent: "fake/0.170.0", codexHome: process.env.CODEX_HOME ?? "" });
   else if (message.method === "initialized") return;
   else if (message.method === "config/read") {
+    if (mode === "config-read-fail") {
+      fail("Could not read settings");
+      return;
+    }
     let config = { model: null, model_provider: null, model_providers: {} };
     try {
       config = JSON.parse(readFileSync(beside("user-config.json"), "utf8"));

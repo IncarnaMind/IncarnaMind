@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LINUX_SANDBOX_HELP_URL } from "../../shared/analysis";
+import { LINUX_SANDBOX_HELP_URL } from "../../shared/analysisUnavailable";
 import { files } from "./core";
 
 let asked: Promise<boolean> | null = null;

@@ -17,11 +17,10 @@ import { createTempDataFolder, startCore } from "./core";
 import { addAndProcess, writeSourceFile } from "./documents";
 import { turnOnEmbeddings } from "./embedding";
 import { connectToMind, type MindClient } from "./mindClient";
-import { answerIn, editMind, question, readMind, writeMind } from "./minds";
+import { answerIn, readMind } from "./minds";
 import {
   lastAnswerCall,
   type ModelCall,
-  promptOf,
   type ScriptedReply,
   scriptedModel,
   scriptedModels,
@@ -183,26 +182,6 @@ export async function setUpWithDocuments(
   return { core, dataDir: folder, documents, mind, client, models };
 }
 
-/** Asks a Question at the end of the Mind and gives back what the model was sent for it. */
-export async function contextOfNextQuestion(
-  core: Core,
-  client: MindClient,
-  mindId: string,
-  model: MockLanguageModelV4,
-  text = "Which quarter grew most?",
-): Promise<string> {
-  const calls = model.doStreamCalls.length;
-  const asked = question(text);
-  editMind(client, (blocks) => [...blocks, asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error("The Question wasn't asked.");
-  await answerEnded(core, result.answerId);
-  return promptOf(model, calls)
-    .map((message) => message.text)
-    .join("\n\n");
-}
-
 /**
  * Resolves with the next "answer.finished" or "answer.failed" event for this Answer, an Answer in
  * a conversation once its sentences are judged; rejects when they never are.
@@ -266,37 +245,6 @@ export async function answerJudged(
     },
     { timeout, interval: 20 },
   );
-}
-
-/** Writes a Question into the Mind and asks it; returns the Answer's id. */
-export async function askNew(
-  core: Core,
-  client: MindClient,
-  mindId: string,
-  text: string,
-): Promise<string> {
-  const asked = question(text);
-  writeMind(client, [asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  return result.answerId;
-}
-
-/** Writes a Question into the Mind, asks it, and waits for its Answer to finish. */
-export async function askAndFinish(
-  core: Core,
-  client: MindClient,
-  mindId: string,
-  text: string,
-): Promise<{ answerId: string; finished: CoreEvents["answer.finished"] }> {
-  const answerId = await askNew(core, client, mindId, text);
-  const ended = await answerEnded(core, answerId);
-  if (ended.event !== "finished") {
-    throw new Error(`The Answer failed: ${JSON.stringify(ended.payload.error)}`);
-  }
-  // The core writes the Answer before it emits the event, and pushes each change to clients as it stores it.
-  return { answerId, finished: ended.payload };
 }
 
 function citationsUnder(root: ProseMirrorNode): CitationAttributes[] {

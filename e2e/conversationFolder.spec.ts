@@ -77,7 +77,9 @@ const launched = (data: string, { command }: Client) =>
     ...(command === "claude" && { ownAi: join(bin, command) }),
     ...(command === "codex" && { ownCodex: join(bin, command) }),
     ...(command === "opencode" && { ownOpenCode: join(bin, command) }),
-    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
   });
 
 /** "Harbour notes" in "Kestrel Bay", with `client` connected to the folder: its id. */
@@ -246,8 +248,21 @@ for (const each of CLIENTS) {
       );
       const now = (await ranIn()).slice(ranBefore);
       expect(now.length).toBeGreaterThan(0);
-      for (const folder of now)
-        expect(await realpath(folder)).toBe(await realpath(join(conversations, key)));
+      const expectedRoot = await realpath(conversations);
+      const expectedOwn = await realpath(join(conversations, key));
+      if (each.client === "claude-code") {
+        for (const folder of now) expect(await realpath(folder)).toBe(expectedOwn);
+      } else {
+        // Shared Codex / ACP server pools spawn in the parent conversations folder so deleting one
+        // conversation never orphans cwd, while every thread/session opens in its own folder.
+        expect(now.length % 2).toBe(0);
+        for (let i = 0; i < now.length; i += 2) {
+          const serverCwd = await realpath(now[i] ?? "");
+          const sessionCwd = await realpath(now[i + 1] ?? "");
+          expect(serverCwd).toBe(expectedRoot);
+          expect(sessionCwd).toBe(expectedOwn);
+        }
+      }
       if (each.client === "claude-code") {
         const sessions = (await readFile(join(bin, "mode.sessions"), "utf8")).split("\n");
         expect(sessions.filter(Boolean).at(-1)).toMatch(/^resume /);
@@ -297,7 +312,7 @@ test("a conversation whose folder can't be made says so in the Note", async () =
   }
 });
 
-// protects=a conversation whose files can't leave the data folder (a folder there it can't write) is refused alone, before the AI starts, with a line saying its files are still in the data folder, each file kept where it was, and a new conversation of the Note runs at once (#3959); fails_when=it runs without its files, the problem is a generic error, a file is lost, or every conversation of the Note is stuck
+// protects=a conversation whose files can't leave the data folder (a folder there it can't write) is refused alone, before the AI starts, with a line saying its files are still in the data folder, each file kept where it was, and a new conversation of the Note runs at once (#3959), with the conversation's files on (#4392); fails_when=it runs without its files, the problem is a generic error, a file is lost, or every conversation of the Note is stuck
 test("a conversation whose files can't leave the data folder says so, and a new one works", async () => {
   test.skip(
     process.platform === "win32",

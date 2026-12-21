@@ -1,13 +1,21 @@
+import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
+import { listOf } from "../../../shared/i18n/join";
+import { ownCheckProblemKey } from "../components/agents/agentWords";
+import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";
+import type { NoteState } from "../noteState";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
+
+export type FileCheckNext = "again" | "settings" | "connect" | "add-documents";
 
 /** What a file's check that gave nothing says, and what helps: null when its results say it all. */
 export function fileCheckProblem(
   outcome: FileCheckOutcome,
   t: Translate,
-): { words: string; next: "again" | "settings" | "connect" } | null {
+  language: Language,
+): { words: string; next: FileCheckNext; folderId?: string } | null {
   switch (outcome.kind) {
     case "checked":
       return null;
@@ -24,14 +32,32 @@ export function fileCheckProblem(
     case "busy":
       return { words: t("checks.file.busy"), next: "again" };
     case "no-folder":
-    case "only-cited":
       return { words: t("verify.noDocuments.folder"), next: "again" };
-    case "no-documents":
+    case "only-cited":
       return {
-        words: outcome.unsearchable
-          ? t(`checks.problem.no-documents.${outcome.unsearchable}`)
-          : t(outcome.folderId === null ? "verify.noDocuments.all" : "verify.noDocuments.folder"),
-        next: "again",
+        words: t("verify.noDocuments.folder"),
+        next: "add-documents",
+        folderId: outcome.folderId,
+      };
+    case "no-documents":
+      if (outcome.unsearchable) {
+        return { words: t(`checks.problem.no-documents.${outcome.unsearchable}`), next: "again" };
+      }
+      return outcome.folderId === null
+        ? { words: t("verify.noDocuments.all"), next: "add-documents" }
+        : {
+            words: t("verify.noDocuments.folder"),
+            next: "add-documents",
+            folderId: outcome.folderId,
+          };
+    case "own-ai-refused":
+      return {
+        words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
+          agent: outcome.agent,
+          found: outcome.versions?.found ?? "",
+          lowest: outcome.versions?.lowest ?? "",
+        }),
+        next: outcome.problem === "missing" ? "settings" : "again",
       };
     case "not-asked":
       switch (outcome.reason) {
@@ -44,7 +70,91 @@ export function fileCheckProblem(
         case "beyond-reach":
           return { words: t("checks.file.beyondReach"), next: "settings" };
         case "no-documents":
-          return { words: t("verify.noDocuments.all"), next: "again" };
+          return { words: t("verify.noDocuments.all"), next: "add-documents" };
+        case "conversation-only": {
+          const names = listOf(outcome.can, language, "disjunction");
+          const key = outcome.installed
+            ? "checks.file.conversationOnly"
+            : "checks.file.conversationOnly.none";
+          return { words: t(key, { agent: outcome.agent, names }), next: "settings" };
+        }
       }
   }
+}
+
+/**
+ * Maps a file's or Canvas's check state and last outcome into its CheckButtonView.
+ * Only a real failure (`outcome.kind === "failed"` or a failed external AI ask) shows the Failed
+ * pill; non-failure problems (no other Documents, busy, local mode, not ready, not asked) keep the
+ * Check pill and explain in the card. A file with no checkable sentences gets the quiet
+ * not-pressable state; one whose check left out its reference list too, pressable to open its
+ * card, which counts them (#4244).
+ */
+export function itemCheckButtonView(
+  input: {
+    state: NoteState | null;
+    wholeCheck: boolean;
+    hasCheckDoc: boolean;
+    referenceCount: number;
+    /** The entries of its reference list its check left out, none when not given. */
+    referencesLeftOut?: number;
+    running: { words: string; done: number; total: number; short?: string } | null;
+    asked: { short: string; words: string; failed: boolean } | null;
+    outcome: FileCheckOutcome | undefined;
+    appRunning: boolean;
+  },
+  t: Translate,
+  language: Language,
+): CheckButtonView {
+  const problem =
+    input.outcome && !input.appRunning ? fileCheckProblem(input.outcome, t, language) : null;
+  const askedFailed = input.asked?.failed === true;
+  const checkFailed = input.outcome?.kind === "failed" && problem !== null;
+  const leftOut = input.referencesLeftOut ?? 0;
+  const nothingToCheck =
+    !input.appRunning &&
+    input.running === null &&
+    !askedFailed &&
+    !checkFailed &&
+    (input.referenceCount === 0 || leftOut > 0) &&
+    (input.outcome?.kind === "nothing" || (input.hasCheckDoc && input.state === null));
+  if (nothingToCheck) {
+    return {
+      kind: "unavailable",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t("checkButton.nothingToCheck"),
+      tone: "neutral",
+      mark: "check",
+      disabled: leftOut === 0,
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  return (
+    checkButtonOf(
+      {
+        state: input.state,
+        running: input.running,
+        asked: input.asked,
+        failed: checkFailed ? problem.words : null,
+        waiting: problem !== null || askedFailed,
+        justChecked: false,
+        wholeCheck: input.wholeCheck,
+      },
+      t,
+      language,
+    ) ?? {
+      kind: "check",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t("mindCheck.command"),
+      tone: "neutral",
+      mark: "check",
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    }
+  );
 }

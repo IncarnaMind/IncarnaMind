@@ -1,15 +1,9 @@
 import type { ReactNode } from "react";
 import { shortcutLabel } from "../commands/keymap";
-import { useOwnMinds } from "../home";
 import { useGap, useT } from "../i18n";
-import { useLaterPromptsAllowed } from "../laterPrompts";
-import { useMindInFront } from "../mindInFront";
-import { useSettingsPageOffered } from "../settingsOffered";
 import { allExamples, useAppStore } from "../store";
-import { closeTip, useFeatureTip } from "../tips";
-import { AskIcon, CheckMarkIcon, PlugIcon } from "./icons";
+import { AskIcon, CheckMarkIcon } from "./icons";
 import { SLOT, Slotted } from "./Slotted";
-import { Tip } from "./Tip";
 import { buttonStyle } from "./ui";
 
 /** Whether a Mind is the example one. */
@@ -17,19 +11,6 @@ export const useIsExample = (mindId: string | undefined) =>
   useAppStore(
     (state) => mindId !== undefined && allExamples(state).some((each) => each.mindId === mindId),
   );
-
-/** "Example", after the example Mind's name and its Linked folder's. */
-export function ExampleChip() {
-  const t = useT();
-  return (
-    <span
-      data-testid="example-chip"
-      className="h-[18px] shrink-0 rounded-sm bg-chip px-1.5 text-small leading-[18px] text-ink-secondary"
-    >
-      {t("examples.chip")}
-    </span>
-  );
-}
 
 /** A step of the three, numbered: filled while it is the one to do, a green tick once done. */
 function GuideStep({
@@ -67,24 +48,16 @@ function GuideStep({
 
 /**
  * Under an empty Mind's first line, while the checklist is shown: the three
- * steps, add Documents or connect apps, ask, and check where each claim comes
+ * steps, add Documents, ask, and check where each claim comes
  * from, and the example Mind to see it first. Typing in the Mind puts it away.
  */
-export function StartGuide({ mindId }: { mindId: string }) {
+export function StartGuide() {
   const t = useT();
-  const later = useLaterPromptsAllowed();
-  const inFront = useMindInFront(mindId);
-  // The guide of an older note is still mounted when a new one opens: only the newest offers,
-  // or a tip the User never saw would use up one of its two shows.
-  const latest = useOwnMinds()[0]?.id === mindId;
-  const connectors = useSettingsPageOffered("connectors");
-  const connect = useFeatureTip("connect-app", "guide", later && inFront && latest && connectors);
   const gap = useGap();
   const progress = useAppStore((state) => state.settings?.device.gettingStarted);
   const examplesAvailable = useAppStore((state) => state.examples?.available === true);
   const addLinkedFolder = useAppStore((state) => state.addLinkedFolder);
   const pickDocuments = useAppStore((state) => state.pickDocuments);
-  const openSettings = useAppStore((state) => state.openSettings);
   const openExamples = useAppStore((state) => state.openExamples);
   if (!progress) return null;
 
@@ -124,23 +97,6 @@ export function StartGuide({ mindId }: { mindId: string }) {
               {t("startGuide.documents.addFiles")}
             </button>
           </div>
-          {connect && (
-            <Tip id="connect-app" onClose={() => closeTip("connect-app")}>
-              {t("startGuide.documents.apps")}{" "}
-              <button
-                type="button"
-                data-testid="start-connect-app"
-                onClick={() => {
-                  closeTip("connect-app");
-                  openSettings("connectors");
-                }}
-                className="inline-flex items-center gap-1 rounded-sm text-accent underline-offset-2 hover:underline"
-              >
-                <PlugIcon />
-                {t("startGuide.documents.connectApp")}
-              </button>
-            </Tip>
-          )}
         </GuideStep>
 
         <GuideStep number={2} state={stateOf(1)} title={t("startGuide.ask.title")}>

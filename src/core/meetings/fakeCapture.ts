@@ -62,6 +62,8 @@ export interface FakeCapture extends AudioCapture {
    * device's, as the desktop capture does.
    */
   changeDevice(pauseMs?: number): void;
+  /** The next capture to start gets nothing from the microphone for its first `ms`, as a headset still waking gives. */
+  holdMicrophone(ms: number): void;
   /** How many captures have started, and whether one runs now. */
   readonly started: number;
   readonly running: boolean;
@@ -83,6 +85,7 @@ export function createFakeCapture(options: FakeCaptureOptions = {}): FakeCapture
   const made: Record<AudioSource, number> = { microphone: 0, system: 0 };
   let wanted: Record<AudioSource, boolean> = { microphone: false, system: false };
   let micQuietUntil = 0;
+  let heldMs = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   const settingsOpened: AudioSource[] = [];
 
@@ -135,6 +138,8 @@ export function createFakeCapture(options: FakeCaptureOptions = {}): FakeCapture
     start(request, given) {
       started++;
       sink = given;
+      if (heldMs > 0) micQuietUntil = Date.now() + heldMs;
+      heldMs = 0;
       micOn = true;
       systemWanted = request.systemAudio && system !== "denied";
       wanted = {
@@ -197,6 +202,10 @@ export function createFakeCapture(options: FakeCaptureOptions = {}): FakeCapture
 
     changeDevice(pauseMs = 1500) {
       micQuietUntil = Date.now() + pauseMs;
+    },
+
+    holdMicrophone(ms) {
+      heldMs = ms;
     },
   };
 }

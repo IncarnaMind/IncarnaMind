@@ -73,7 +73,7 @@ const bridge = (window: Page) => ({
         modelId: "claude-haiku-5-5",
       });
       if (provider.service) {
-        for (const flow of ["chat", "tagging", "checks"] as const) {
+        for (const flow of ["chat", "checks"] as const) {
           await core.allowDataFlow(flow, provider.service.id);
         }
       }
@@ -101,8 +101,12 @@ async function citedClaim(window: Page): Promise<Locator> {
   await window.keyboard.type(CLAIM);
   const line = editor.locator(":scope > p").first();
   await slideSelect(window, line, "Harbours publish", { line, words: "6 months." });
-  const menu = window.getByTestId("selection-menu");
-  await pointAndClick(window, menu.getByTestId("selection-action-check-against-documents"));
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(">Check against Documents");
+  const item = window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]');
+  await expect(item).toBeVisible();
+  await pointAndClick(window, item);
   const mark = window.getByTestId("claim-mark");
   await expect(mark).toHaveAttribute("data-check", "supported");
   await markShownFor(window, mark);

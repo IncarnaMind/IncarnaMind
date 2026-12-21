@@ -19,16 +19,16 @@ export const messages = {
   "setupPage.ai.consent.one.write":
     "{agent} 可以读取你的全部文档和笔记，也可以新建笔记和提出修改，读到的内容会发给 {agent} 使用的 AI 模型。",
   "setupPage.ai.details.metadata":
-    "列出内容时会发送每个文件夹的名称、内部 ID 和层级位置，每个文档的名称、类型和内部 ID，每篇笔记的名称、内部 ID 和最后修改时间（会议笔记含开始时间），每个页面的标题、内部 ID、版本号、最后修改时间、HTML 及文件大小，以及整理时所用标签的名称和内部 ID。",
+    "列出内容时会发送每个文件夹的名称、内部 ID 和层级位置，每个文档的名称、类型和内部 ID，每篇笔记的名称、内部 ID 和最后修改时间（会议笔记含开始时间），每个页面的标题、内部 ID、版本号、最后修改时间、HTML 及文件大小。",
   "setupPage.ai.details.reads.many":
     "{agents} 可以读取你的每个文件夹（包括以后新建的文件夹和笔记），以及其中的会议、转写稿和页面。只在本文件夹内工作的文件夹不会自动共享；示例也只在你在其中提问或核对后才会被读取。",
   "setupPage.ai.details.reads.one":
     "{agent} 可以读取你的每个文件夹（包括以后新建的文件夹和笔记），以及其中的会议、转写稿和页面。只在本文件夹内工作的文件夹不会自动共享；示例也只在你在其中提问或核对后才会被读取。",
   "setupPage.ai.details.technical": "技术细节",
   "setupPage.ai.details.where.many":
-    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给这些应用。每个应用读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。让它们整理文档时，会读取文档开头和已有标签，所有建议都会等你确认。",
+    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给这些应用。每个应用读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
   "setupPage.ai.details.where.one":
-    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给 {agent}。{agent} 读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。让它整理文档时，会读取文档开头和已有标签，所有建议都会等你确认。",
+    "IncarnaMind 可以在这台电脑上对表格、CSV 和统计数据运行代码，只把结果发给 {agent}。{agent} 读取的内容会发给对应服务的 AI 模型，适用该服务的条款，部分套餐可能用于训练。",
   "setupPage.ai.install": "安装",
   "setupPage.ai.install.downloading": "正在从 Anthropic 下载…",
   "setupPage.ai.install.installing": "正在安装到你的用户文件夹…",
@@ -43,6 +43,7 @@ export const messages = {
   "setupPage.ai.lead.none": "IncarnaMind 要搭配你自己的 AI 应用使用。",
   "setupPage.ai.left.many": "还差几步。",
   "setupPage.ai.left.one": "还差一步，在{agent}里完成。",
+  "setupPage.ai.loading": "正在查找这台电脑上的 AI 应用…",
   "setupPage.ai.moreFound": "还找到 {count} 个",
   "setupPage.ai.notInstalled": "这台电脑未安装{agent}，可在 {site} 安装。",
   "setupPage.ai.ready.many": "现在就能继续，下面的步骤是可选的。",

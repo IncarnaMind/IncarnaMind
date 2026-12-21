@@ -3,13 +3,8 @@ import { expect, test } from "@playwright/test";
 import * as Y from "yjs";
 import { CONTENT_SCHEMA_VERSION, type CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
-import {
-  createDataFolder,
-  dismissChatSetup,
-  launchApp,
-  removeDataFolder,
-  saveProvider,
-} from "./app";
+import { openFromAll } from "./all";
+import { createDataFolder, dismissChatSetup, launchApp, removeDataFolder } from "./app";
 
 /*
  * A Mind a newer version wrote opens read-only, with a notice, and is never
@@ -40,8 +35,6 @@ function newerContent(): number[] {
 test("a Mind written by a newer version opens read-only with a notice, and its stored state is unchanged", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   const mindId = await window.evaluate(async (update) => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const mind = await core.createMind({ title: "From the other computer" });
@@ -56,17 +49,12 @@ test("a Mind written by a newer version opens read-only with a notice, and its s
     }, mindId);
   const before = await stored();
 
-  await window.getByTestId("mind-list-item").filter({ hasText: "From the other computer" }).click();
+  await openFromAll(window, "From the other computer", false);
   const editor = window.getByTestId("mind-editor");
   await expect(editor).toContainText("Written on another computer");
   await expect(window.getByTestId("mind-notice-read-only")).toContainText("Read-only");
   await expect(window.getByTestId("mind-notice-read-only")).toContainText("Update to edit it");
   await expect(editor).toHaveAttribute("contenteditable", "false");
-  // The assistant's composer asks of every Document, not of this Mind, which it can't read.
-  await expect(window.getByTestId("assistant")).toBeVisible();
-  await expect(window.getByTestId("composer")).toHaveCount(1);
-  await expect(window.getByTestId("assistant-reads")).toHaveText("Searches All Documents");
-
   // Typing does nothing, and the stored state is exactly what it was.
   await editor.click();
   await window.keyboard.type("Lost words");
@@ -88,7 +76,7 @@ test("a Mind of a kind this version doesn't know opens as Update IncarnaMind to 
   db.close();
 
   const { app, window } = await launchApp(dataDir);
-  await window.getByTestId("mind-list-item").filter({ hasText: "A deck" }).click();
+  await openFromAll(window, "A deck", false);
 
   await expect(window.getByTestId("mind-notice-update")).toContainText(
     "Update IncarnaMind to open this",

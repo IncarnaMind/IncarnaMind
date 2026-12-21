@@ -42,6 +42,8 @@ export interface CheckItemInput {
   model?: ChatModelChoice | null;
   /** The User's own AI to run it on, in place of the first that can. */
   pairingId?: string;
+  /** Check every sentence again, even those that already hold a result. */
+  again?: boolean;
 }
 
 /** What making a file's check document did (#4170). */
@@ -62,7 +64,41 @@ export type FileCheckResult =
   | {
       kind: "not-asked";
       reason: "not-ready" | "consent-needed" | "local-mode" | "beyond-reach" | "no-documents";
-    };
+    }
+  /** Only a program that checks in a Note's conversation is set up, which a file has none of (#4343). */
+  | ({ kind: "not-asked"; reason: "conversation-only" } & ConversationOnly);
+
+/** The User's program that checks only in a Note's conversation, and the programs that check files. */
+export interface ConversationOnly {
+  agent: string;
+  /** The programs that check files: those installed or seen before, else every one. */
+  can: string[];
+  /** False when none of `can` is installed or was seen before. */
+  installed: boolean;
+}
+
+/** Options for starting a whole-Note check on the User's own AI. */
+export type OwnAiNoteCheckStart = (
+  targetId: string,
+  pairingId?: string,
+  again?: boolean,
+  allDocuments?: boolean,
+) => Promise<OwnAiCheckStart>;
+
+/** The Check in a Note's conversation, where no program of the User's runs a background Check. */
+export interface ConversationChecks {
+  /** After the background Check's answer `before`; null when that answer stands. */
+  checkWhole(
+    mindId: string,
+    pairingId: string | undefined,
+    again: boolean,
+    before: OwnAiCheckStart,
+    allDocuments?: boolean,
+  ): Promise<OwnAiCheckStart | null>;
+  stopWhole(mindId: string): void;
+  runningWhole(): readonly { mindId: string }[];
+  conversationOnly(targetId: string, pairingId?: string): Promise<ConversationOnly | null>;
+}
 
 /**
  * Who checks an item, as `checkItem` decided (#4170): IncarnaMind's own model when one is set up,
@@ -76,8 +112,11 @@ export type CheckItemStart =
   | { kind: "app"; targetId: string; result: FileCheckResult | null }
   /** The User's own AI, in the background, with nothing opened in its app. */
   | { kind: "own-ai"; targetId: string; start: OwnAiCheckStart }
-  /** No model is set up and no AI of the User's runs in the background: the window asks one. */
-  | { kind: "ask"; targetId: string }
+  /**
+   * No model is set up and no AI of the User's runs in the background: the window asks one. For a
+   * file, `conversationOnly` when the User's program checks only in a Note's conversation.
+   */
+  | { kind: "ask"; targetId: string; conversationOnly?: ConversationOnly }
   /** The file's check couldn't be made: nothing was checked. */
   | { kind: "refused"; made: Exclude<FileCheckMade, { ok: true }> };
 

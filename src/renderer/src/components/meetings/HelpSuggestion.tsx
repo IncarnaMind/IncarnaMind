@@ -22,6 +22,7 @@ import {
   plainLine,
   RECOMMENDED_MARK,
 } from "../../../../shared/meetingHelp";
+import { QUOTE_REASONS } from "../../../../shared/quoteReasons";
 import { isTheirs, SPEAKER_ME } from "../../../../shared/speakers";
 import { useAnswers } from "../../answers";
 import { useCallStarts } from "../../callStarts";
@@ -81,16 +82,7 @@ export function useHelpAnswer(
  * Why a quote wasn't found or can't be checked, where the Citation card says it in one line: a
  * Folder kept inside or a word a scan may have misread the card says otherwise.
  */
-const SAID_WHY = [
-  "quote-not-on-pages",
-  "quoted-words-not-on-pages",
-  "pages-outside-passage",
-  "too-many-pages",
-  "in-several-places",
-  "no-text",
-  "picture",
-  "document-removed",
-] as const satisfies readonly CitationCheckReason[];
+const SAID_WHY = [...QUOTE_REASONS, "picture"] as const satisfies readonly CitationCheckReason[];
 
 /**
  * A Citation's number in a line the model wrote: a plain source, never a ✓ (#2847). Its quote's

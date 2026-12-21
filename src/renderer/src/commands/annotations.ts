@@ -16,6 +16,7 @@ import {
 import { useNoteEditor } from "../annotationNote";
 import { useAnnotations } from "../annotations";
 import { useAppStore } from "../store";
+import { findTab } from "../tabs";
 import { addsWithoutAsking } from "../viewer/selectionActions";
 import { viewerTabOf } from "../viewerTab";
 
@@ -62,6 +63,16 @@ const documentOf = (ctx: CommandContext): string | null => {
   return ctx.focus.id;
 };
 
+const explicitViewerTab = (ctx: CommandContext, documentId: string): string | null => {
+  const candidate = ctx.tabId ?? (ctx.focus?.kind === "tab" ? ctx.focus.id : undefined);
+  if (!candidate) return null;
+  const tab = findTab(useAppStore.getState().layout, candidate);
+  return tab?.item.kind === "document" && tab.item.documentId === documentId ? tab.id : null;
+};
+
+const targetViewerTab = (ctx: CommandContext, documentId: string): string | null =>
+  explicitViewerTab(ctx, documentId) ?? viewerTabOf(documentId);
+
 export const annotationCommands: readonly Command[] = [
   ...COLLECT_COLOUR,
   {
@@ -86,7 +97,7 @@ export const annotationCommands: readonly Command[] = [
       const documentId = documentOf(ctx);
       return (
         (documentId !== null &&
-          useAnnotations.getState().room[viewerTabOf(documentId) ?? ""] !== false) || {
+          useAnnotations.getState().room[targetViewerTab(ctx, documentId) ?? ""] !== false) || {
           reason: "annotations.needsRoom",
         }
       );
@@ -95,6 +106,14 @@ export const annotationCommands: readonly Command[] = [
     run: async (ctx) => {
       const documentId = documentOf(ctx);
       if (!documentId) return;
+      const explicit = explicitViewerTab(ctx, documentId);
+      if (explicit) {
+        const layout = useAppStore.getState().layout;
+        const shown = layout?.groups.some((group) => group.activeTabId === explicit) ?? false;
+        if (!shown) await useAppStore.getState().changeLayout({ type: "show", tabId: explicit });
+        useAnnotations.getState().togglePanel(true, explicit);
+        return;
+      }
       await useAppStore.getState().openDocument({ documentId }, { as: "list" });
       const tab = viewerTabOf(documentId);
       if (tab) useAnnotations.getState().togglePanel(true, tab);

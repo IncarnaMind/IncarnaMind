@@ -26,7 +26,7 @@ import {
   usePeek,
 } from "../peek";
 import { PEEK_WIDTH, placePeek } from "../peekPlace";
-import { scanningStatus } from "../scanStatus";
+import { scanWords } from "../scanStatus";
 import { refOfKey } from "../selectionModel";
 import { useAppStore } from "../store";
 import { ChevronDownLineIcon, DocumentLineIcon } from "./icons";
@@ -34,7 +34,6 @@ import { KeyCap } from "./KeyCap";
 import { MoveToPicker } from "./MoveToPicker";
 import { PathText } from "./PathText";
 import { PeekPage } from "./PeekPage";
-import { DocumentTagChips } from "./TagChips";
 import { buttonStyle } from "./ui";
 
 /** How long the peek rests on a Document before its page is drawn: stepping with a held key skips the ones in between. */
@@ -43,7 +42,7 @@ const SETTLE_MS = 100;
 /**
  * Peek: a quick look at a Document beside the list (Space on its row, in the
  * sidebar or the Library; see `usePeekKey`). Its name and facts show at once,
- * its first page follows; its Tags and Folder can be changed here. While it is
+ * its first page follows; its Folder can be changed here. While it is
  * open the focus stays on the list: ↑ and ↓ move it to the next or previous
  * Document, Space or Esc puts it away, Enter opens the Document in the viewer.
  * It floats over the card and never replaces the Mind. Mounted once.
@@ -215,12 +214,11 @@ function PeekCard({ target }: { target: PeekTarget }) {
 
   if (!document) return null;
   const name = displayName(document);
-  const scanning =
-    document.status === "extracting" && document.scan
-      ? scanningStatus(document.scan, t).full
-      : null;
+  const scanning = scanWords(document, t)?.full ?? null;
   const progress =
-    document.status === "ready" ? null : documentStatusText(document, t, language, scanning);
+    document.status === "ready" && !scanning
+      ? null
+      : documentStatusText(document, t, language, scanning);
   const peekCommand = commands.get("document.peek");
   const key = peekCommand ? menuKeysLabel(peekCommand) : null;
 
@@ -296,11 +294,6 @@ function PeekCard({ target }: { target: PeekTarget }) {
             <span className="block truncate">{folder?.name ?? t("library.unsorted")}</span>
           )}
         </Fact>
-        {isListedDocument(document) && (
-          <Fact label={t("info.tags")} testId="peek-tags">
-            <DocumentTagChips document={document} variant="peek" />
-          </Fact>
-        )}
         <Fact label={t("info.added")} testId="peek-added">
           <span className="flex min-w-0 items-baseline gap-1">
             <span className="shrink-0">{addedDate(document.createdAt, language)}</span>

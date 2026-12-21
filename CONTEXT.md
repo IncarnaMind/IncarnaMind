@@ -1,6 +1,6 @@
 # IncarnaMind
 
-A notebook where people write Notes and ask Questions that are answered from their own Documents.
+A notebook where people write Notes with their own AI, checked against their own Documents.
 
 ## Language
 
@@ -19,7 +19,7 @@ A named part of a Note, such as a report and its appendix: the Blocks from the t
 _Avoid_: page, section, sheet
 
 **Your text**:
-A Block the User writes, as opposed to one the assistant wrote.
+A Block the User writes, as opposed to one an AI wrote.
 _Avoid_: Note, text block
 
 **Chart**:
@@ -27,35 +27,33 @@ A Block in a Note that draws values from a table or from cited figures (a bar, l
 _Avoid_: graph, plot, figure (a figure is a number)
 
 **Question**:
-What the User asks for an Answer: a Block in a Note, or a message in a Conversation.
+What the User asks in Call help during a Meeting; earlier versions also stored Question Blocks in Notes and messages in assistant Conversations, which stay readable (#4689).
 _Avoid_: query, prompt
 
 **Answer**:
-What is generated in response to exactly one Question, right after it: a Block in a Note, or a message in a Conversation.
+A reply to a Question in Call help during a Meeting, or an Answer Block or earlier Conversation message kept from a previous version, which stays readable, foldable and exportable (#4689).
 _Avoid_: output, response, reply
 
 **Question context**:
-What an Answer is generated from: in a Note, every Block above its Question, except the Blocks of your text the User has excluded; in a Conversation, its earlier Questions and Answers, the Note in focus when the Question was asked, the names of the Documents open on screen then, and the words the User selected in Documents to ask about, as each Document has them where they were selected. Plus Passages from the Documents in the Question's Search scope.
+What a reply draws on: in Call help during a Meeting, the live Transcript (and Documents in its Search scope where the action asks for them); in a Note's conversation, the Note, the User's selection, the Documents open on screen and the Note's Search scope.
 _Avoid_: prompt, history
 
 **Search scope**:
-The Folders, Tags and individual Documents that a Question's Document search is limited to, resolved when the Question is asked: a Document filed into a Folder since is in it, one filed out is not. A Question in a Folder's Note starts with the Folder as its Search scope while the Folder holds a Document, and with every Document while it holds none; the User can remove the Folder; a Question with no Search scope searches all Documents. The Search scope the User sets in a Note's composer stays with the Note, and checks of its sentences look there too; text added from an Answer brings its Question's Search scope to a Note that has none. A Folder with **Keep this Folder's work inside it** is the exception: its own Notes cannot widen past it, and every other Note leaves its Documents and Notes out, including an All Documents search. A Document waiting in Suggestions counts in no Folder proposed for it until the User confirms it.
+The Folders and individual Documents (plus any Tag kept on a stored scope from an earlier version, #4672) that a Note's checks, a Note's conversation or Call help searches, resolved when it runs: a Document filed into a Folder since is in it, one filed out is not. A Note in a Folder starts with the Folder as its Search scope while the Folder holds a Document, and with every Document while it holds none; the User can remove the Folder; a Note with no Search scope searches all Documents. The Search scope the User sets in a Note's composer stays with the Note, and checks of its sentences look there too. A Folder with **Keep this Folder's work inside it** is the exception: its own Notes cannot widen past it, and every other Note leaves its Documents and Notes out, including an All Documents search.
 _Avoid_: filter, context
 
-### The assistant
-
-**Assistant**:
-The one place in each window where the User asks Questions and reads their Answers, beside the Note in focus and outside any tab; it reads that Note and keeps its Conversations as its own history.
-_Avoid_: chat panel, thread, copilot, bot
+**Comparison table**:
+A table in a Note from an earlier version with one Document in each row and cited Answers in its cells. Making and filling new Comparison tables (Compare Documents) was removed in #4693; existing tables in Notes still show and export.
+_Avoid_: grid, spreadsheet
 
 **Conversation**:
-The assistant's history of one exchange: its messages, each a Question or an Answer, in order. It belongs to the Folder of the Note its first Question was asked from, or to none; each Question records the Note it was asked from. A Conversation is not a Note: it is listed only in the assistant's History, never in the sidebar or a tab, and exists once it has a Question. New chat starts one. A Conversation follows the User between Notes, but it never carries earlier turns across a work wall.
-_Avoid_: chat (except in "New chat"), thread, session
+An assistant chat history from earlier versions (#4257, #4689), kept readable in SQLite (ADR-0017), or a Meeting's Call help history. Earlier assistant Conversations can still be opened, searched and deleted, but no new Questions are asked in them. Not a Note's conversation with the User's own AI.
+_Avoid_: chat, thread, session
 
 ### Documents
 
 **Document**:
-A file the User keeps, in a Linked folder or added on its own, that IncarnaMind has indexed for Answers to draw on, or a Web page. A file stays where the User keeps it; IncarnaMind keeps the text it read from it. A Web page's snapshot is kept in IncarnaMind's data folder. A Document is known by its Linked folder and its path inside it, or as a file of its own, never by where it is on one computer, so it stays the same Document when its Linked folder moves or is on another of the User's computers. Each version of its file is known by its content. The same file in two places is two Documents.
+A file the User keeps, in a Linked folder or added on its own, that IncarnaMind has indexed for checks, Meetings and connected AIs to draw on, or a Web page. A file stays where the User keeps it; IncarnaMind keeps the text it read from it. A Web page's snapshot is kept in IncarnaMind's data folder. A Document is known by its Linked folder and its path inside it, or as a file of its own, never by where it is on one computer, so it stays the same Document when its Linked folder moves or is on another of the User's computers. Each version of its file is known by its content. The same file in two places is two Documents.
 _Avoid_: file, doc, source
 
 **Highlight**:
@@ -70,7 +68,7 @@ _Avoid_: note (a Note is the notebook), annotation, remark (and 评论 in Chines
 The pane on the right of a Document's tab, listing every Highlight and Comment in that Document. On screen the feature is never called annotations.
 
 **Web page**:
-A Document saved from a web address: a snapshot of the page's readable text, fetched from the User's computer when it is added (by the User, or by an Answer that read it in a web search), and again only when the User asks. Its Citations point at the snapshot, never at the live page, so they can always be checked.
+A Document saved from a web address: a snapshot of the page's readable text, fetched from the User's computer when it is added, and again only when the User asks. Its Citations point at the snapshot, never at the live page, so they can always be checked.
 _Avoid_: link, bookmark, clipping
 
 **Missing Document**:
@@ -98,19 +96,19 @@ A short span of a Document that can be retrieved and cited.
 _Avoid_: chunk, snippet
 
 **Own workings**:
-A Document the User marks with "Don't cite this Document", such as a spreadsheet of figures copied from a report, with their own ratios. It is still searched and read to understand a Question, but an Answer never cites it and no check uses it as evidence, so it can't corroborate the report it was copied from. A check that finds only an own working file stating a claim says so. The interface says "Not cited" beside its name.
+A Document the User marks with "Don't cite this Document", such as a spreadsheet of figures copied from a report, with their own ratios. It is still searched and read for context, but no check uses it as evidence and a connected AI is told not to cite it as corroboration, so it can't corroborate the report it was copied from. A check that finds only an own working file stating a claim says so. The interface says "Not cited" beside its name.
 _Avoid_: private Document, hidden Document, excluded Document
 
 **Citation**:
-A reference, anchored in the text of an Answer, to the Passage a claim was drawn from: the Location it cites, and a quote from the Passage that is checked against the text at that Location. Copied into your text, it stays a Citation; Question context shows it as a reference to its Document with an id, by which an Answer keeps it as the same Citation. It names its Document as the Document is named now, so a rename shows in every Citation of it, on screen, in exports and in what a model or an outside agent reads; the name it was made with is kept, never rewritten, and shown only when the Document can't be found. A History comparison keeps each Checkpoint's own names.
+A reference, anchored in a Note or in a Call help reply, to the Passage a claim was drawn from: the Location it cites, and a quote from the Passage that is checked against the text at that Location. It names its Document as the Document is named now, so a rename shows in every Citation of it, on screen, in exports and in what a model or an outside agent reads; the name it was made with is kept, never rewritten, and shown only when the Document can't be found. A History comparison keeps each Checkpoint's own names.
 _Avoid_: source, reference
 
 **Calculated figure**:
-A number in an Answer or in your text that IncarnaMind worked out from numbers quoted from Documents, by a formula (or, later, an Analysis), rather than the AI working it out itself. It keeps its Inputs, each with its Citation, its formula and its result as shown. The AI writes a marker where it goes and never the number; the interface says "Calculated". A workbook's cell that holds text, a covenant's "OK" or "Breach", is a calculated figure too, its result that text (#2389).
+A number in a Note or in a Call help reply that IncarnaMind worked out from numbers quoted from Documents, by a formula or an Analysis, rather than the AI working it out itself. It keeps its Inputs, each with its Citation, its formula and its result as shown. The AI writes a marker where it goes and never the number; the interface says "Calculated". A workbook's cell that holds text, a covenant's "OK" or "Breach", is a calculated figure too, its result that text (#2389).
 _Avoid_: computed figure, calculated citation, derived number, formula
 
 **What-if**:
-A Calculated figure worked out again from an Excel workbook's own formulas with one or more Inputs changed ("2027 EBITDA if growth is 3%", or "if growth is 3% and the margin 25%"), in memory, never in the User's file. It names each Input it changed and the value it was given, and the figure the workbook has as it is. It is refused when the figure depends on a formula IncarnaMind can't work out, rather than mixing worked-out and saved values.
+A Calculated figure worked out again from an Excel workbook's own formulas with one or more Inputs changed ("2027 EBITDA if growth is 3%", or "if growth is 3% and the margin 25%"), in memory, never in the User's file. It names each Input it changed and the value it was given, and the figure the workbook has as it is. It is refused when the figure depends on a formula IncarnaMind can't work out, rather than mixing worked-out and saved values. The built-in assistant's `what_if` Tool was removed in #4741; existing what-if figures in Notes stay recalculated and checked.
 _Avoid_: scenario, sensitivity (a table of several), simulation
 
 **Formula chain**:
@@ -135,7 +133,7 @@ _Avoid_: footnote for one, EndNote (the reference manager)
 
 **Reference record**:
 What a citation style needs to cite a Document: its type, title, authors, date, where it was published, volume, issue, pages, publisher, DOI, URL and language. It is read from the Document's file (its properties, and what a PDF's first page prints: title, authors, institution and year), the User can edit every field (an edit is never replaced by a later read), and Look up can fill its empty fields from the Document's DOI or arXiv ID. What was read from the file "needs checking" until the User marks it checked or edits it. A record of a known type that lacks its title, authors or date "needs details". A file exported from Zotero, EndNote or Mendeley (CSL JSON, BibTeX or RIS) can be imported: each reference is matched to a Document, or kept as a record with no Document until its PDF is added; the User's edits win over an import.
-_Avoid_: metadata, bibliographic entry, citation (a Citation is the reference in an Answer)
+_Avoid_: metadata, bibliographic entry, citation (a Citation is the reference in a Note)
 
 **Citation style**:
 How a Note's Citations read, in its text and its exports, and how its Bibliography lists their Documents: any style of the Citation Style Language's repository, such as APA 7, IEEE, Nature or GB/T 7714—2015, or a journal's, which formats as the style it follows, written from the Documents' reference records, or Numbered, IncarnaMind's own (numbered markers, each a footnote naming its Document and Location). Each Note has one; one that hasn't chosen is Numbered, or GB/T 7714—2015 when the interface and the Note are in Chinese and it cites a paper or a book, and a new Note starts in the style last chosen for a Note in its Folder. A style changes how a Citation reads, never its check.
@@ -170,22 +168,18 @@ A Folder bound to a folder on disk: a Linked folder, or a folder inside one (ADR
 _Avoid_: workspace, project and bound Folder (in the interface)
 
 **Work wall**:
-What a Folder has while **Keep this Folder's work inside it** is on. Its own Notes search only what is filed in it and its sub-Folders, and cannot widen past it. Work outside it never searches its Documents or Notes, an All Documents search included, though the Library, Search and ⌘K still show and open them. What the assistant makes behind a wall is filed behind it.
+What a Folder has while **Keep this Folder's work inside it** is on. Its own Notes search only what is filed in it and its sub-Folders, and cannot widen past it. Work outside it never searches its Documents or Notes, an All Documents search included, though the Library, Search and ⌘K still show and open them. What a connected AI writes behind a wall stays behind it.
 _Avoid_: matter wall, information barrier, restricted Folder
 
 **Not in a Folder**:
 The one place for every Document and Note in no Folder. A Note there searches every Document except those inside a work wall.
 _Avoid_: Unsorted, Uncategorised, Inbox
 
-**Suggestions**:
-What Organize and tagging propose that the User hasn't confirmed yet (建议 in Chinese): for each Document, the Folder to put it in (one of the User's or a new one by name) or left out with its reason, and the Tags to add. Every run adds to the Library's one set, whoever started it, and it is kept across restarts. Nothing in it counts until the User confirms: no Document moves, no Folder is made and no Tag is added, and a waiting Document is in no Folder proposed for it, for listings, Search scope and walls. The interface shows them on the Library's page as "Suggested Folders" ("Suggested Tags" when only Tags were asked for), opened with Review from the count that says how many wait. Confirm makes the Folders, files the ticked Documents as the User's own choice and adds their Tags, in one step with one Undo; Not Now keeps them; Discard drops them, with Undo. What the User unticks or takes off isn't proposed again for that Document for 30 days, and a run in the background never proposes changing what the User filed or tagged.
-_Avoid_: Suggested Folder and To review (the earlier names), Review as a noun (Review changes is a Note's), automatic Folder, inbox, queue, pending
-
 **Source location**:
 The original file or Linked folder from which IncarnaMind reads Documents. Its folders mirror the disk and are independent of the Folders used to organise Documents inside IncarnaMind; the sidebar lists a Linked folder as its Folder (a Project), or, its filing as one Folder turned off, as a row of its own among the Folders.
 
 **Tag**:
-A label with a short description that a Document can carry. A Document can have many Tags. IncarnaMind proposes Tags, which wait in Suggestions until the User confirms them, and the User can add or remove them.
+A Document label from earlier versions, removed from the interface and from connected AIs (#4672). The core still reads the list of Tags and a stored Search scope's Tags so an earlier conversation or Note scoped to a Tag still opens, shows its Tag chip's name and searches those Documents.
 _Avoid_: category, label, class
 
 **Topic**:
@@ -193,53 +187,45 @@ The earlier design for a generated two-level subject tree. The current Library u
 _Avoid_: cluster, category, collection, group
 
 **Library**:
-The view of all of a User's Documents, organised into Folders with visible Tags. Users can search names or Tags, manage Folders, and organise Documents with Organize, whose Suggestions wait for the User to confirm, or by hand; manual choices are kept.
+The view of all of a User's Documents, organised into Folders by hand. Users can search Document names and manage Folders.
 _Avoid_: archive, index, vault
 
 **Peek**:
-A quick preview of a Document beside the list, opened with Space on its row in the sidebar or the Library, without opening the viewer: its first page, slide or sheet drawn small, its facts, and its Tags and Folder, which can be changed there. ↑ and ↓ move it to the next or previous Document; Space or Esc closes it, and Enter opens the Document in the viewer. It floats over the window and never replaces the Note.
+A quick preview of a Document beside the list, opened with Space on its row in the sidebar or the Library, without opening the viewer: its first page, slide or sheet drawn small, its facts, and its Folder, which can be changed there. ↑ and ↓ move it to the next or previous Document; Space or Esc closes it, and Enter opens the Document in the viewer. It floats over the window and never replaces the Note.
 _Avoid_: Quick Look, preview (a preview Tab is another thing), hover card
 
 ### Tools
 
 **Tool**:
-A single action an Answer can call while it is being generated, provided by Document search, a Connector or a Skill.
+A single action a model or Outside agent can call: Document search, citing and calculation Tools in Checks and Call help, and the MCP Tools IncarnaMind exposes to a connected AI.
 _Avoid_: function, action
 
+**Run**:
+One go of the Tool-calling loop, with its instructions, Tools and model, used by Checks, Call help and a Meeting's notes (general built-in Answers and background Tasks were removed in #4697, #4723 and #4741).
+_Avoid_: job, execution, session
+
 **Effect**:
-What a Tool call can do beyond the conversation it is part of: read data, write (change something), run code on a computer, or send data over the network, and where (some of the User's folders, a web host, a Connector's service, the Documents, a Note). Whether a call asks the User first depends on its Effects.
+What a Tool call does beyond the reply it is part of: read data, write (change a Note or publish a Canvas), run sandboxed code, or send data over the network, and where (the Documents, a Note, the Library).
 _Avoid_: permission, capability, side effect
 
 **Analysis**:
-Python (or, on macOS and Linux, a shell command) an Answer wrote and IncarnaMind ran in a sandbox, with no network, reading the files it was given and everything outside the home folders (the system's own files, and what apps installed outside a home keep there) but no one's home folder, over Inputs cited from Documents, kept in a Note with its steps, Inputs, code and results. Its results are figures, tables, charts and pictures of the plots it drew; a figure names the rows of its Input it was worked out from, and a sum, average, lowest, highest or count is worked out again by IncarnaMind from those cells before the Answer may use it. A table it gives reaches a Note as one calculated object: a caption line ending with one marker in the one number series, its cells judged from the Analysis's run, never against the Documents' text.
-_Avoid_: notebook, script, code interpreter (in the interface), Skill script
+Python a connected AI or a Check wrote and IncarnaMind ran in Pyodide (a sandboxed hidden window with no network and no host files, ADR-0023), over Inputs cited from Documents or the Library's lists, kept with its steps, Inputs, code and results (OS-sandbox shell and native Python `run_code` were removed in #4777). Its results are figures, tables, charts and pictures of the plots it drew; a figure names the rows of its Input it was worked out from, and a sum, average, lowest, highest or count is worked out again by IncarnaMind from those cells. A table it gives reaches a Note as one calculated object: a caption line ending with one marker in the one number series, its cells judged from the Analysis's run, never against the Documents' text.
+_Avoid_: notebook, script, code interpreter (in the interface)
 
 **Third-party text**:
-Text someone other than the User wrote that a Run reads: a saved Web page, the document being checked, or text in a Note or Conversation that came from them (imported from someone else's file, a quote added from a Web page, or an Answer written from such text). Once a Run has read some, a call that writes or sends data asks even where the User chose "always". The User's other Documents don't count, though their text is untrusted too, and neither does text pasted from other apps, which can't be traced.
+Text someone other than the User wrote: a saved Web page, a document being checked, or text in a Note that came from them (imported from someone else's file, a quote added from a Web page, or text written by an Outside agent). Text pasted from other apps can't be traced and counts as the User's.
 _Avoid_: external content, untrusted content (which also covers the User's own Documents)
 
-**Connector**:
-An external service the User has connected, through which Answers can look things up or make changes.
-_Avoid_: MCP server, plugin, integration, connection
-
-**Web search**:
-Searching the web from an Answer, through the provider of the model it is asked with, when the User has turned it on and the Question asks for the web. Each page the Answer reads is saved as a Web page and cited like any Document; a page it didn't read is never cited.
-_Avoid_: browsing, grounding, online mode
-
 **Skill**:
-A packaged description of how to do a particular task, optionally with reference files and scripts, that an Answer can follow.
+A packaged set of instructions in `SKILL.md` form: IncarnaMind installs a Skill into a connected Outside agent's skills folder telling it when and how to use IncarnaMind's Tools, and stores Meeting note templates as Skills (general in-app Skills and Skill scripts were removed in #4724 and #4747).
 _Avoid_: plugin, command
-
-**Skill script**:
-A script that comes with a Skill, which an Answer can run on the User's computer with the User's approval.
-_Avoid_: tool script, code execution
 
 **Outside agent**:
 An AI agent the User runs themselves, such as Claude Code or Codex, connected to IncarnaMind so it can search and read what the User shares with it and cite it with Citations IncarnaMind checks: all of their Documents and Notes, those added later too, which is every Folder outside a work wall and what is in no Folder at the time of each call, but not the examples, whose Note and own Documents it reads only once the User asks it something in one or presses Check there with it (#3791); or the Folders the User chooses, with the Folders inside them up to a work wall (a walled Folder, a Project among them, is shared only on its own, and never with all) (or the Documents in no Folder at the time of each call). If the User allows it, it can also write new Notes there and change Notes in those Folders: changes from the agent's own app apply at once (with ⌘Z Undo and a Checkpoint in History), holding for Apply / Discard only when a change would rewrite more than half of the User's own text (#3839); in a Note's conversation, a change to a different User Note still waits as Proposals. Given the Documents in no Folder, it writes its Notes there too, and reaches the Notes in no Folder that it wrote itself, never another (the owner's decision of 2026-11-19, #3364). Given all, it reaches the User's Notes in no Folder too. When the User has a Folder, Document or Note it wasn't given, its search, its list and its refusal of what it can't read say so in one line that names and counts nothing (#3544). The User connects each one in Settings, with what it reads (all of it until they choose Folders instead, the owner's decision of 2026-11-21, #3544; a connection made before keeps its Folders), its own consent and a list of every call it made; disconnecting it stops it at once, and Local mode pauses it. Where the agent reads Skills, connecting it also installs a Skill in the agent's own skills folder that tells it when to use IncarnaMind; IncarnaMind keeps it up to date and disconnecting removes it, as long as the User hasn't changed it. With no AI model set up, a Check the User presses runs on their own Claude Code in the background: IncarnaMind starts it once for that Note, with nothing opened in its app and no chat kept (ADR-0032).
 _Avoid_: harness, plugin, client, bot
 
 **The Note's conversation**:
-The requests the User typed in the box at a Note's foot and their replies, kept for that Note with their own command-line AI (ADR-0034): the first request starts it and every later one continues it. It is not a Conversation of the assistant: it is shown only from its Note, out of sight until the User opens it, and goes when the Note is deleted for good. In it the AI keeps its own tools too, on the User's own settings for it, and what it asks before using one shows there as a card (#3653).
+The requests the User typed in the box at a Note's foot and their replies, kept for that Note with their own command-line AI (ADR-0034): the first request starts it and every later one continues it. It is not an earlier assistant Conversation: it is shown only from its Note, out of sight until the User opens it, and goes when the Note is deleted for good. In it the AI keeps its own tools too, on the User's own settings for it, and what it asks before using one shows there as a card (#3653).
 _Avoid_: session, thread, chat
 
 **Canvas** (页面):
@@ -247,17 +233,17 @@ A page an Outside agent wrote and published to IncarnaMind, such as a report wit
 _Avoid_: page (a PDF's page), artifact, preview, web page (a Document saved from an address), app
 
 **Built-in Skill**:
-A Skill that ships with IncarnaMind and is updated with it: summarise a Document, a literature review across Documents, a Note to report, a covenant summary, CIM red flags, an earnings review, a credit memo outline, a deposition summary and a chronology. The User can turn one off, remove it and restore it, or duplicate it as their own, but not change it.
+A meeting note template Skill that ships with IncarnaMind (`resources/skills/`) and is updated with it (general built-in assistant Skills were removed in #4747). The User can duplicate one as their own template or restore the built-in templates.
 _Avoid_: default Skill, system Skill
 
 ### Changes
 
 **Proposal**:
-A change to a Note, made by the AI, held back from an outside agent (for instance, rewriting most of the User's own text or targeting another Note from a Note's conversation) or brought in from another person's Word file, that waits for the User to accept or reject it. Until it is accepted it does not count as part of the Note, though the assistant reads every one as a change (the AI's as waiting, another person's with who made each) and exports show another person's, and it is out of date once the text it changes has changed. The assistant revises its own while they wait, rather than adding a second version. Each Proposal is one change in one place (the words it removes and those it adds there, or a whole Block), accepted or rejected on its own; one request, such as an Edit with AI, can make several. The interface calls them changes: "3 changes waiting".
-_Avoid_: suggestion (Suggestions are what Organize and tagging propose), edit, draft, diff
+A change to a Note, held back from an outside agent (for instance, rewriting most of the User's own text or targeting another Note from a Note's conversation), made by Edit with AI, or brought in from another person's Word file, that waits for the User to accept or reject it. Until it is accepted it does not count as part of the Note, though exports show another person's, and it is out of date once the text it changes has changed. Each Proposal is one change in one place (the words it removes and those it adds there, or a whole Block), accepted or rejected on its own; one request can make several. The interface calls them changes: "3 changes waiting".
+_Avoid_: suggestion, edit, draft, diff
 
 **AI text**:
-The words the AI wrote into a Note that the User hasn't made their own: in Answers, Answers added to a note, accepted changes and accepted suggestions. They are drawn a step softer than the User's writing. What the User types, even inside AI text, is theirs, and "Mark as mine" makes selected AI text theirs. Exports and Question context read it as any other text; a Word export can mark it with a comment.
+The words an AI wrote into a Note that the User hasn't made their own: accepted changes from a connected AI, Edit with AI, accepted writing suggestions, and Answer Blocks from earlier versions. They are drawn a step softer than the User's writing. What the User types, even inside AI text, is theirs, and "Mark as mine" makes selected AI text theirs. Exports read it as any other text; a Word export can mark it with a comment.
 _Avoid_: AI content, machine text
 
 **Checkpoint**:
@@ -269,7 +255,7 @@ The hand edits of one deck made in one go, from the first gesture on its slides 
 _Avoid_: session, editing session
 
 **Recently deleted**:
-Where a deleted Note, Conversation, Document, Folder, Tag or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
+Where a deleted Note, Conversation, Document, Folder or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
 _Avoid_: trash, bin, archive
 
 **Undo line**:
@@ -291,7 +277,7 @@ The test of whether a Calculated figure still holds: each Input's quote is found
 _Avoid_: verification, validation
 
 **Unchecked figure**:
-A number in an Answer that is neither in a quote of its sentence's Citations nor a Calculated figure: the AI worked it out or wrote it without a source. It is marked as quietly as a sentence without a Citation.
+A number in a Note or a Call help reply that is neither in a quote of its sentence's Citations nor a Calculated figure: the AI worked it out or wrote it without a source. It is marked as quietly as a sentence without a Citation.
 _Avoid_: hallucinated number, unsupported (a claim check's result)
 
 **Quote not found**:
@@ -299,7 +285,7 @@ The result of a Citation check when the Citation's quote, or words its sentence 
 _Avoid_: broken, invalid, failed
 
 **Unsupported**:
-The result for a sentence when Check against Documents, Verify or note health finds nothing in the Documents that backs it up, or, for a sentence of an Answer in the assistant that cites nothing, when the Answer's own judgement finds the Passages it read don't back it (#3410). It is not a finding that the sentence is wrong. Its card is headed Unsupported when the check found a Passage about the sentence that doesn't back it: one that says something different, states only part of it, or names another party, period or duty. When nothing in the scope is about the sentence, the card is headed Not found instead. A sentence that cites a court decision none of the Documents holds is unsupported too, and its card says the case can't be checked here.
+The result for a sentence when Check against Documents, Verify or note health finds nothing in the Documents that backs it up. It is not a finding that the sentence is wrong. Its card is headed Unsupported when the check found a Passage about the sentence that doesn't back it: one that says something different, states only part of it, or names another party, period or duty. When nothing in the scope is about the sentence, the card is headed Not found instead. A sentence that cites a court decision none of the Documents holds is unsupported too, and its card says the case can't be checked here.
 _Avoid_: unverified, false
 
 **Not found**:
@@ -320,7 +306,7 @@ _Avoid_: inferred, likely, estimated, Calculated figure (the app's own recorded 
 
 **Not examined**:
 A sentence the check couldn't tell is a Claim or not, because the model said nothing of it when the check named the Claims, even when asked again. The Note says "Couldn’t tell whether 1 sentence needs checking". A sentence with a figure, a Citation, a record cite or a court decision never ends here: it is checked. The next Check asks about it again.
-_Avoid_: unsorted (Sort files Documents), Not checked (a Claim whose check failed or hasn't run)
+_Avoid_: unsorted, Not checked (a Claim whose check failed or hasn't run)
 
 **Part**:
 One piece of a sentence that a reader can check on its own: a fact, or the writer's own opinion. A sentence's check keeps its parts in order under its one Mark; the sentence is supported only when every factual part is, and its worst part's result is the sentence's. A view the sentence gives to someone else ("The minister said…") is a fact about who said it. A number inside the writer's opinion is a fact inside that opinion, which stays one part. The card shows a row for each part, and Covers counts a quantified part's members ("Covers 3 of the 4 quarters", 覆盖 4 项中的 3 项). Counted with 处 in Chinese.
@@ -337,24 +323,6 @@ _Avoid_: stale, outdated, expired
 **Mark**:
 The small sign beside a sentence that shows its check result: found, quote not found, unsupported or contradicted. In a Meeting, a Mark is also a flag the User sets at a moment in the Transcript.
 _Avoid_: badge, flag, tick
-
-### Tasks
-
-**Run**:
-One go of the Tool-calling loop, with its instructions, Tools and model. An Answer is one kind of Run; a Task is another.
-_Avoid_: job, execution, session
-
-**Task**:
-A Run that goes on in the background, keeps its place if IncarnaMind is quit, and can be steered, paused or scheduled. Its results come back as Proposals or as new Documents.
-_Avoid_: job, agent, process, background Answer
-
-**Comparison table**:
-A table in a Note with one Document in each row and one Question in each column, whose cells are cited Answers. The command that builds one is Compare Documents.
-_Avoid_: grid, spreadsheet
-
-**Memory**:
-What IncarnaMind has been asked to remember about the User, kept only when the User says so and open to read, change and delete.
-_Avoid_: history, profile, learned preferences
 
 ### Cost
 
@@ -377,7 +345,7 @@ What the User records alone, with the microphone, to think out loud: recorded an
 _Avoid_: dictation, voice note, audio note, recording
 
 **Transcript**:
-The words of a Meeting, in order and with times, kept as a Document that belongs to the Meeting's Note, so that a Citation can point at it; its file is IncarnaMind's own, inside the data folder, never one the User keeps. A meeting is one item: the Transcript has no row, Folder or Tags of its own, and is reached through its Note; it goes where its Note goes, into its Folder, behind its wall and to Recently deleted, and words found inside it are its Note's. One that an earlier version left with a wall between it and its Note stays a Document of its own, where it was. A `.vtt` file the User adds is their own file, as any Document is. Its Location is a range of time.
+The words of a Meeting, in order and with times, kept as a Document that belongs to the Meeting's Note, so that a Citation can point at it; its file is IncarnaMind's own, inside the data folder, never one the User keeps. A meeting is one item: the Transcript has no row or Folder of its own, and is reached through its Note; it goes where its Note goes, into its Folder, behind its wall and to Recently deleted, and words found inside it are its Note's. One that an earlier version left with a wall between it and its Note stays a Document of its own, where it was. A `.vtt` file the User adds is their own file, as any Document is. Its Location is a range of time.
 _Avoid_: captions, subtitles, minutes
 
 **Speaker**:
@@ -385,17 +353,13 @@ A person in a Transcript who is told apart from the others. A Speaker is named b
 _Avoid_: voice, participant, user
 
 **Words to know**:
-Names and terms the User lists in Settings › Meetings so that a Meeting's Transcript writes them as the User does. At a Meeting's start the transcriber is told them, with the User's name, the Meeting's Folder name, and the names and other capitalised words in its Note, its calendar event and its Folder's Documents: the one on this computer, or the cloud route chosen, in that service's own field. They are two lists, because what leaves the computer and what is used on it differ. A cloud route is sent one once the User has allowed it the words (a route chosen before the words were sent gets only the audio until then), gathered when the Meeting's transcription first starts and kept for the Meeting until IncarnaMind quits; a Meeting recorded on after IncarnaMind is reopened has it gathered again. This computer's holds, besides, the single capitalised words that are a name as often as an ordinary word, and is gathered from the Note again when the Note changes during the call, so a name written there then, by the User or by the assistant, is told to this computer's transcriber for the lines that follow. A line writes an English name as this computer's list spells it where the words heard sound the same (Katherine for Catherine), and keeps no record of what the transcriber wrote there.
+Names and terms the User lists in Settings › Meetings so that a Meeting's Transcript writes them as the User does. At a Meeting's start the transcriber is told them, with the User's name, the Meeting's Folder name, and the names and other capitalised words in its Note, its calendar event and its Folder's Documents: the one on this computer, or the cloud route chosen, in that service's own field. They are two lists, because what leaves the computer and what is used on it differ. A cloud route is sent one once the User has allowed it the words (a route chosen before the words were sent gets only the audio until then), gathered when the Meeting's transcription first starts and kept for the Meeting until IncarnaMind quits; a Meeting recorded on after IncarnaMind is reopened has it gathered again. This computer's holds, besides, the single capitalised words that are a name as often as an ordinary word, and is gathered from the Note again when the Note changes during the call, so a name written there then, by the User or by an AI, is told to this computer's transcriber for the lines that follow. A line writes an English name as this computer's list spells it where the words heard sound the same (Katherine for Catherine), and keeps no record of what the transcriber wrote there.
 _Avoid_: hotwords, vocabulary, dictionary
 
 ### Files
 
-**Granted folder**:
-A folder the User has allowed an Answer or a Task to read, once. It is not a Linked folder: its files do not become Documents unless the User keeps them.
-_Avoid_: shared folder, workspace, permission
-
 **Output location**:
-The folder the files IncarnaMind creates go in, such as exports and Documents a Task saves. Until the User picks one, it is IncarnaMind in their Documents folder (Documents › IncarnaMind; in Chinese, 文稿 › IncarnaMind on a Mac and 文档 › IncarnaMind on Windows and Linux): the first save goes there without asking and says where. IncarnaMind writes nowhere else without asking: a Linked folder asks first, and if the default can't be made or written to, the save asks where instead.
+The folder the files IncarnaMind creates go in, such as exports. Until the User picks one, it is IncarnaMind in their Documents folder (Documents › IncarnaMind; in Chinese, 文稿 › IncarnaMind on a Mac and 文档 › IncarnaMind on Windows and Linux): the first save goes there without asking and says where. IncarnaMind writes nowhere else without asking: a Linked folder asks first, and if the default can't be made or written to, the save asks where instead.
 _Avoid_: export folder, downloads, save path
 
 **Workspace**:

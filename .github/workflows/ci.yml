@@ -97,10 +97,20 @@ jobs:
         run: |
           only=()
           if [ "$EVENT" = pull_request ] && ! git diff --name-only HEAD^1 HEAD \
-            | grep -qE '^(package(-lock)?\.json|vitest\.config\.ts|tests/setup/|\.github/workflows/ci\.yml)|\.md$'; then
+            | grep -qE '^(package(-lock)?\.json|vitest\.config\.ts|tests/setup/|\.github/workflows/ci\.yml|scripts/changed-dynamic-unit-tests\.mjs)|\.md$'; then
             only=(--changed=HEAD^1 --passWithNoTests)
           fi
           npm test -- --shard=${{ matrix.shard }}/8 "${only[@]}"
+          # Vitest's --changed follows static and literal dynamic imports, but misses renderer
+          # component tests that pass a variable to import(path) so the Node typecheck skips DOM
+          # code. Run any such test that reaches a changed file, sharded across the 8 jobs.
+          if [ "${#only[@]}" -gt 0 ]; then
+            dynamic_list=$(git diff --name-only HEAD^1 HEAD | node scripts/changed-dynamic-unit-tests.mjs)
+            if [ -n "$dynamic_list" ]; then
+              mapfile -t dynamic_tests <<< "$dynamic_list"
+              npm test -- --shard=${{ matrix.shard }}/8 --passWithNoTests "${dynamic_tests[@]}"
+            fi
+          fi
           # This test reads the screens and the audit's scripts as text, which --changed doesn't
           # follow (#2680).
           if [ "$EVENT" = pull_request ] && [ "${{ matrix.shard }}" = 1 ] \
@@ -112,6 +122,26 @@ jobs:
           if [ "$EVENT" = pull_request ] && [ "${{ matrix.shard }}" = 1 ] \
             && git diff --name-only HEAD^1 HEAD | grep -qE '^(src|eval)/'; then
             npm test -- tests/shared/keyedMarkReaders.test.ts
+          fi
+          # Dry-run profile tests spawn eval/ownAiLive/profile.ts and the scripted AI driver as
+          # child processes, so --changed never reaches them from source or eval edits; spread
+          # across the 8 shards because the 9 files total ~12.4 min on the runner (#1741).
+          if [ "$EVENT" = pull_request ] && [ "${#only[@]}" -gt 0 ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if grep -qE '^(src/core/agents/|src/core/ownAi|src/core/answers/checks/|src/main/|eval/|e2e/stress/(noteOwnAiDriver|checkDriverHelper|meetingDriverHelpers)\.mjs$)' <<< "$changed"; then
+              mapfile -t profile_tests < <(find tests/eval -type f \( -name '*Profile*.test.ts' -o -name 'liveShapeRegistry.test.ts' \) | sort)
+              if [ "${#profile_tests[@]}" -gt 0 ]; then
+                npm test -- --shard=${{ matrix.shard }}/8 --passWithNoTests "${profile_tests[@]}"
+              fi
+            fi
+          fi
+          # Smoke jobs only run changed specs, so a helper, config or dependency change that breaks
+          # spec loading goes unseen until nightly; --list needs no Electron or browser binary (#1741).
+          if [ "$EVENT" = pull_request ] && [ "${{ matrix.shard }}" = 1 ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD)
+            if grep -qE '^(e2e/|package(-lock)?\.json$|\.github/workflows/ci\.yml$)|(^|/)playwright(\.[^/]+)?\.config\.[cm]?[jt]s$' <<< "$changed"; then
+              npx --no-install playwright test --list
+            fi
           fi
 
   main-failure-summary:

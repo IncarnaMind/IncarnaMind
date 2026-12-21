@@ -52,7 +52,6 @@ export interface DemoScript {
   call: { lines: readonly CallLine[]; voices: { them: string; me: string } };
   captions: {
     hook: string;
-    organize: string;
     ask: string;
     click: string;
     working: string;
@@ -89,11 +88,9 @@ export interface DemoScript {
     /** The template's command in ⌘K, in this language. */
     templateCommand: string;
     checkCommand: string;
-    compareCommand: string;
     recordCommand: string;
-    foldCommand: string;
     /** What is typed in ⌘K to find each command: the start of its name. */
-    typed: { check: string; compare: string; record: string };
+    typed: { check: string; record: string };
   };
 }
 
@@ -176,7 +173,6 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
     },
     captions: {
       hook: "The memo says 36.8%. The Q3 results say 38.6%.",
-      organize: "Monday. Files everywhere. Link the folders, and it reads and sorts them.",
       ask: "What was the online margin? Don’t take its word. Click.",
       click: "Click it. The quote lights up on the page.",
       fixed: "Wrong figure caught. Fixed in one click.",
@@ -209,10 +205,8 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
         name: translate("en", "meetings.template.interview"),
       }),
       checkCommand: "Check",
-      compareCommand: "Compare Documents…",
       recordCommand: "Record a meeting",
-      foldCommand: "Assistant: Fold",
-      typed: { check: "Check", compare: "Compare", record: "Record a" },
+      typed: { check: "Check", record: "Record a" },
     },
   },
   "zh-CN": {
@@ -289,7 +283,6 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
     },
     captions: {
       hook: "报告里写 36.8%，Q3 业绩里是 38.6%。",
-      organize: "周一，文件散在各处。关联文件夹，它读进来并分好类。",
       ask: "线上毛利率是多少？别信它说的，点开看。",
       click: "点一下，引文在原页上亮起来。",
       fixed: "错数被拦下，一键改正。",
@@ -322,10 +315,8 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
         name: translate("zh-CN", "meetings.template.interview"),
       }),
       checkCommand: "核对",
-      compareCommand: "对比文档…",
       recordCommand: "录制会议",
-      foldCommand: "助手：收起",
-      typed: { check: "核对", compare: "对比文档", record: "录制会议" },
+      typed: { check: "核对", record: "录制会议" },
     },
   },
 };

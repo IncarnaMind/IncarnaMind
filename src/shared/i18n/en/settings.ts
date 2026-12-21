@@ -52,9 +52,17 @@ export const messages = {
   "settings.openAtLogin.openSettings": "Open System Settings",
   "settings.pages.ai": "AI",
   "settings.pages.meetings": "Meetings",
-  "settings.taskNotifications": "Task notifications",
-  "settings.taskNotifications.tip":
-    "When a Task needs you or finishes, unless its note is on screen.",
+  "settings.saveFailed.busy": "Couldn’t save “{setting}”: another program is using {path}.",
+  "settings.saveFailed.corrupt": "Couldn’t save “{setting}”: {path} is damaged.",
+  "settings.saveFailed.dataFolder": "Couldn’t save “{setting}”: IncarnaMind couldn’t open {path}.",
+  "settings.saveFailed.diskError": "Couldn’t save “{setting}”: couldn’t write to {path}.",
+  "settings.saveFailed.full": "Couldn’t save “{setting}”: the disk holding {path} is full.",
+  "settings.saveFailed.gone": "Couldn’t save “{setting}”: {path} isn’t there any more.",
+  "settings.saveFailed.notAllowed":
+    "Couldn’t save “{setting}”: IncarnaMind isn’t allowed to change {path}.",
+  "settings.saveFailed.path": "Couldn’t save “{setting}”: IncarnaMind couldn’t change {path}.",
+  "settings.saveFailed.plain": "Couldn’t save “{setting}”.",
+  "settings.saveFailed.reason": "Couldn’t save “{setting}”. {reason}",
 
   "settings.title": "Settings",
 } as const satisfies Record<string, string>;

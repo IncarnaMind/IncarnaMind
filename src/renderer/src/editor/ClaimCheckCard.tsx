@@ -56,14 +56,8 @@ import { unreadFiguresOf } from "../../../shared/unreadFigures";
 import { verificationOf } from "../../../shared/verification";
 import { savedPageSource } from "../../../shared/webSource";
 import { useAddedDocuments } from "../addedDocuments";
-import { askToFix, useFixingSentence } from "../askAboutNote";
-import {
-  askedAbout,
-  askFirstAgent,
-  useAgentRequests,
-  useAgentsToAsk,
-  useNoModel,
-} from "../askYourAi";
+import { askToFix, searchWebWithOwnAi, useFixingSentence } from "../askAboutNote";
+import { askedAbout, useAgentRequests, useAgentsToAsk, useNoModel } from "../askYourAi";
 import {
   addAsCitation,
   addPartCitations,
@@ -104,7 +98,6 @@ import {
 import { MetaLine } from "../components/MetaLine";
 import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
-import { askInAssistant } from "../conversations";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
 import { useEdits } from "../editWithAi";
@@ -120,10 +113,9 @@ import { useNotices } from "../notices";
 import { citationStepOpen } from "../nudges";
 import { openCited } from "../openCited";
 import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
-import { ownAiOnlyNow } from "../ownAiPanel";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
-import { useScopeName } from "../scopeDocuments";
+import { useNotReadLine, useScopeName } from "../scopeDocuments";
 import { useAppStore } from "../store";
 import {
   applyDocumentWording,
@@ -160,6 +152,7 @@ import { CheckWorkingView } from "./CheckWorkingView";
 import { ChooseCitationAction } from "./ChooseCitationAction";
 import { CardButtons, CardMenu } from "./ClaimCardActions";
 import { ClaimOutline } from "./ClaimOutline";
+import { ClaimOwnAiStatus, useClaimCardBox, useOwnCheckRunningLine } from "./ClaimOwnAiStatus";
 import {
   type CardPart,
   cardParts,
@@ -178,6 +171,8 @@ import {
   QuoteSource,
   showsEveryQuote,
 } from "./ClaimPartRows";
+import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
+import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
 import { ClaimSentence } from "./ClaimSentence";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import { type CardAction, splitActions } from "./cardActions";
@@ -195,7 +190,9 @@ import { useCardPlace } from "./checkPlace";
 import type { NumberedCitation } from "./citationNumbers";
 import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
+import { claimCardProblem } from "./claimCardProblem";
 import {
+  claimByKey,
   claimNow,
   claimPartRows,
   firstReadingShown,
@@ -220,8 +217,9 @@ import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { isQuietFocus } from "./quietFocus";
-import { quoteGroups } from "./quoteGroups";
+import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
+import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
 import { signOffWords } from "./SignOff";
 import {
@@ -303,13 +301,6 @@ function rowAt(editor: Editor, at: number): string | null {
     return cells.join(" | ");
   }
   return null;
-}
-
-function searchTheWeb(mindId: string, sentence: string): void {
-  const text = translateNow("claim.webQuestion", { sentence });
-  // With only their own AI, it searches the web itself (#3612).
-  if (ownAiOnlyNow()) void askFirstAgent(mindId, { kind: "question", text });
-  else void askInAssistant({ text, mindId });
 }
 
 /** Lazily allocated interaction state for a mark once the pointer or keyboard touches it (#3943). */
@@ -555,6 +546,8 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
   const heading = t(checkStateKey(editor, claim));
   const editing = useEdits((store) => store.pending[mindId] !== undefined);
   const noModel = useNoModel();
+  const ownCheckRunningLine = useOwnCheckRunningLine(mindId, noModel);
+  const ownCheckRunning = ownCheckRunningLine !== null;
   // The Note checks a file an agent handed over: no change to its words reaches the file, which is
   // the agent's to fix, so asking it is the card's first action (#3493).
   const fileOnly = useHandedFile(mindId, doc) !== null;
@@ -708,7 +701,8 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             heading={heading}
             doc={doc}
             onSourcePickerChange={sourcePickerChanged}
-            checking={state === "checking" || running}
+            checking={state === "checking" || running || ownCheckRunning}
+            ownCheckRunningLine={ownCheckRunningLine}
             verified={verificationOf(doc)?.documentId ?? null}
             cited={live.cited}
             fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
@@ -765,8 +759,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               },
             }}
             onCheckAgain={(allDocuments) => {
-              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments);
-              done();
+              void checkAgain(editor, mindId, doc, currentClaim(), allDocuments, place);
             }}
             onUseWording={(part) => {
               applyDocumentWording(editor, currentClaim(), part);
@@ -804,7 +797,8 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               done();
             }}
             onSearchWeb={() => {
-              searchTheWeb(mindId, sentenceOf(editor, currentClaim()));
+              const sentence = sentenceOf(editor, currentClaim());
+              void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
               done();
             }}
             onTurnOnWebSearch={() => {
@@ -815,6 +809,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               removeClaimMark(editor, currentClaim());
               done();
             }}
+            onMatchesPage={(quote) =>
+              confirmScanQuote(editor, claimByKey(editor.state, markKey), quote)
+            }
             onCut={() => {
               void cutUnsupported(editor, mindId, doc, currentClaim());
               done();
@@ -1543,6 +1540,7 @@ export function ClaimCard({
   doc,
   onSourcePickerChange,
   checking,
+  ownCheckRunningLine = null,
   verified,
   cited,
   fixes,
@@ -1566,6 +1564,7 @@ export function ClaimCard({
   onSearchWeb,
   onTurnOnWebSearch,
   onRemove,
+  onMatchesPage,
   onCut,
   onCutSentence,
   onKeep,
@@ -1588,6 +1587,7 @@ export function ClaimCard({
   doc: Y.Doc;
   onSourcePickerChange(open: boolean): void;
   checking: boolean;
+  ownCheckRunningLine?: string | null;
   /** The Document a Verify Mind checks: left out of every check, as itself, never as a copy. */
   verified: string | null;
   cited: readonly NumberedCitation[];
@@ -1614,6 +1614,8 @@ export function ClaimCard({
   onSearchWeb(): void;
   onTurnOnWebSearch(): void;
   onRemove(): void;
+  /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
+  onMatchesPage(quote: CitationAttributes): void;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
@@ -1638,9 +1640,6 @@ export function ClaimCard({
   const t = useT();
   const mindId = useContext(MindIdContext);
   const language = useLanguage();
-  const webSearchOn = useAppStore((store) => store.settings?.user.webSearch === true);
-  // Search the web with web search off says why, and where to turn it on, before anything else happens.
-  const [webOffShown, setWebOffShown] = useState(false);
   // Opened on an opinion the User asked to see (the opinions line's Show), its row shows.
   const [foldedShown, setFoldedShown] = useState(() => {
     const { from, to } = editor.state.selection;
@@ -1705,8 +1704,10 @@ export function ClaimCard({
       ? check.unsupported
       : null;
   const awaiting = foundElsewhere(claim);
+  const scanCantCheck = scanNotChecked(shown, check);
+  const toConfirm = quoteToConfirm(claim);
   const evidence =
-    (decided && fromPassage) || differs
+    (decided && fromPassage) || differs || scanCantCheck !== null
       ? check.evidence
       : awaiting
         ? claim.check.evidence
@@ -1729,7 +1730,8 @@ export function ClaimCard({
   const resting = restsOnPassage(awaiting ? claim.check : check);
   // The quote is always the verdict's own, the one it opens: a Citation the sentence already holds
   // at that place is its number beside it, never its words in place of the verdict's (#3587).
-  const citedQuote = resting || property || library ? null : evidence;
+  const citedQuote =
+    resting || property || library || scanCantCheck === "no-text" ? null : evidence;
   const quote = useReadableQuote(citedQuote);
   const documents = useAppStore((store) => store.documents);
   const where =
@@ -1753,6 +1755,12 @@ export function ClaimCard({
     where !== null;
   const looked = useScopeName(checkedScope(check.scope));
   const lookedIn = looked?.name ?? t("composer.scope.all");
+  const notReadLine = useNotReadLine(check.scope);
+  const notReadNote = notReadLine && (
+    <p key="notRead" data-testid="claim-not-read" className="citation-card-note">
+      {notReadLine}
+    </p>
+  );
   // A carried check that read only its sentence's Citations names their Documents, never the
   // scope its Answer's Question searched (#2809).
   const citedNames = check.citedOnly
@@ -1791,6 +1799,7 @@ export function ClaimCard({
   const ownConclusion = shown.state === "not-checked" && shown.reason === "assistant-conclusion";
   // Checked again in the same Search scope, a cited Document outside it is left out again (#3083).
   const leftOut = shown.state === "not-checked" && shown.reason === "outside-scope";
+  const beyondReach = shown.state === "not-checked" && shown.reason === "beyond-reach";
   const searchesAll =
     leftOut ||
     (state === "unsupported" && searchedLess(claim) && !decisionMissing && !misnamesFigure(claim));
@@ -1839,56 +1848,6 @@ export function ClaimCard({
         : shown.state === "needs-recheck"
           ? t(`claim.recheck.${shown.why}`)
           : null;
-  // Opened while its own sentence is still being checked, the card keeps the height it opened
-  // with, so verdicts landing in its rows do not make it jump; content that needs more room
-  // scrolls, and the next open fits the result (#2313). A card opened on a settled result sizes
-  // to it as its parts load, even while the Note's other sentences are still checked.
-  const [heldHeight, setHeldHeight] = useState<number | null>(null);
-  const holdHeight = state === "checking" && Boolean(mindId);
-  // Measured once the Popover holding the card has shown it: a layout effect here runs before the
-  // Popover's own, while the card is still a closed popover, and held a height of 0.
-  useEffect(() => {
-    if (!holdHeight || heldHeight !== null) return;
-    const height = rootRef.current?.offsetHeight ?? 0;
-    if (height > 0) setHeldHeight(height);
-  }, [holdHeight, heldHeight, rootRef]);
-
-  // The quotes are ruled off from the top and the foot only while they scroll (#3715).
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const [scrolls, setScrolls] = useState(false);
-  useEffect(() => {
-    const area = scrollRef.current;
-    if (!area || typeof ResizeObserver !== "function") return;
-    const measure = () => setScrolls(area.scrollHeight > area.clientHeight + 1);
-    const observer = new ResizeObserver(measure);
-    observer.observe(area);
-    const observed = new Set<Element>();
-    const syncChildren = () => {
-      const current = new Set(area.children);
-      for (const prev of observed) {
-        if (!current.has(prev)) {
-          observer.unobserve(prev);
-          observed.delete(prev);
-        }
-      }
-      for (const child of current) {
-        if (!observed.has(child)) {
-          observer.observe(child);
-          observed.add(child);
-        }
-      }
-    };
-    syncChildren();
-    const children = new MutationObserver(() => {
-      syncChildren();
-      measure();
-    });
-    children.observe(area, { childList: true });
-    return () => {
-      observer.disconnect();
-      children.disconnect();
-    };
-  }, []);
 
   // A figure written as bare digits names the unit its Document states, which it was read in (#2864).
   const statedUnits =
@@ -1988,6 +1947,7 @@ export function ClaimCard({
       ? onlyRow
       : null;
   const partsShown = partRows !== undefined && soleRow === null;
+  const { heldHeight, scrollRef, scrolls } = useClaimCardBox(rootRef, state, partsShown, mindId);
   // The Note outlines the sentence while its card is open: the card repeats it only to mark its
   // parts (#3715).
   const sentenceShown =
@@ -2035,9 +1995,10 @@ export function ClaimCard({
     !partRows && evidence?.documentId && !property && !library
       ? () => {
           if (!evidence.documentId) return;
+          const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            { origin, check: "found", withQuote: true, label: where },
+            { ...how, check: evidenceCheck(claim, evidence, how.check), inReply: !canEdit },
           );
           onOpen();
         }
@@ -2124,7 +2085,8 @@ export function ClaimCard({
         testId: "claim-open",
         icon: OpenBesideLineIcon,
         label: t(`citation.open.${openKind(location)}`),
-        menuOnly: true,
+        primary: scanCantCheck !== null,
+        menuOnly: scanCantCheck === null,
         onClick: openEvidence,
       },
       unread && {
@@ -2165,6 +2127,7 @@ export function ClaimCard({
           icon: SearchLineIcon,
           label: t("claim.searchAll"),
           primary: !(cuttable || check.citedOnly),
+          disabled: checking,
           onClick: () => onCheckAgain(true),
         },
       canEdit &&
@@ -2203,7 +2166,7 @@ export function ClaimCard({
           testId: "claim-search-web",
           icon: FindSourcesLineIcon,
           label: t("claim.searchWeb"),
-          onClick: () => (webSearchOn || ownAiOnlyNow() ? onSearchWeb() : setWebOffShown(true)),
+          onClick: onSearchWeb,
         },
       canEdit &&
         state === "unsupported" &&
@@ -2215,6 +2178,15 @@ export function ClaimCard({
           label: t("claim.removeMark"),
           onClick: onRemove,
         },
+      canEdit &&
+        toConfirm && {
+          key: "matches-page",
+          testId: "claim-matches-page",
+          icon: CheckLineIcon,
+          label: t("citation.pageChecked"),
+          primary: true,
+          onClick: () => onMatchesPage(toConfirm),
+        },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
         (state === "needs-recheck" ||
@@ -2225,12 +2197,14 @@ export function ClaimCard({
             !described &&
             !awaiting &&
             !ownConclusion &&
-            !leftOut)) && {
+            !leftOut &&
+            !beyondReach)) && {
           key: "check-again",
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
-          primary: true,
+          primary: scanCantCheck === null || (scanCantCheck === "unsure-word" && !check.given),
+          disabled: checking,
           onClick: () => onCheckAgain(),
         },
       canEdit &&
@@ -2239,6 +2213,7 @@ export function ClaimCard({
           testId: "claim-check-again",
           icon: RetryLineIcon,
           label: t("claim.checkAgain"),
+          disabled: checking,
           onClick: () => onCheckAgain(),
         },
       ...(canEdit && !askFirst ? asks : []),
@@ -2305,6 +2280,7 @@ export function ClaimCard({
           : t("claim.checkedIn", { scope: lookedIn })}
       </p>
     ),
+    checkedIn && !nothingFound && !check.citedOnly && notReadNote,
     wholeRead && (
       <p key="read" data-testid="claim-read-documents" className="citation-card-note">
         {t("claim.readDocuments", { documents: wholeRead })}
@@ -2374,6 +2350,7 @@ export function ClaimCard({
       key={row.key}
       editor={editor}
       row={row}
+      claim={claim}
       stale={stale}
       checking={checking}
       lookedIn={lookedIn}
@@ -2421,60 +2398,40 @@ export function ClaimCard({
       />
     );
 
-  const problem: { text: string; testId: string } | null =
-    reason !== null
-      ? lineAction || sentenceStopped
-        ? null
-        : { text: reason, testId: "claim-reason" }
-      : partsShown
-        ? null
-        : soleRow
-          ? (() => {
-              const why = partReason(t, language, soleRow, {
-                stale,
-                lookedIn,
-                read: pickRead ?? undefined,
-              });
-              return why ? { text: why, testId: "claim-part-reason" } : null;
-            })()
-          : state === "contradicted" && check.says
-            ? { text: check.says, testId: "claim-says" }
-            : ownView
-              ? {
-                  text: check.unsupported?.reason || t("claim.ownView.nothing"),
-                  testId: "claim-own-view-why",
-                }
-              : state === "unsupported" &&
-                  !differs &&
-                  !fixes &&
-                  !covers &&
-                  !unconfirmed &&
-                  !ownWorkings &&
-                  !decisionMissing &&
-                  (check.unsupported?.reason || (check.unsupported?.found && !nothingFound))
-                ? {
-                    text:
-                      (check.unsupported?.kind === "units" && check.unsupported.units
-                        ? t(
-                            check.unsupported.units === "another"
-                              ? "claim.unsupported.unitsDiffer"
-                              : "claim.unsupported.unitsNotGiven",
-                          )
-                        : check.unsupported?.kind === "sign"
-                          ? t("claim.unsupported.signDiffers")
-                          : check.unsupported?.reason) || t("claim.unsupported.noReason"),
-                    testId: "claim-why",
-                  }
-                : null;
-
   const soleQuotes = soleRow ? partQuotes(soleRow.part) : [];
+  const replaced = useVisibleReplaced(
+    check,
+    state === "supported" && !partsShown,
+    soleRow?.part.says,
+  );
+  const problem = claimCardProblem({
+    t,
+    language,
+    check,
+    state,
+    reason,
+    lineAction: Boolean(lineAction),
+    sentenceStopped,
+    partsShown,
+    soleRow,
+    stale,
+    lookedIn,
+    pickRead,
+    replacedExplanation: replaced.explanation,
+    ownView,
+    differs,
+    fixes,
+    covers,
+    unconfirmed,
+    ownWorkings,
+    decisionMissing,
+    nothingFound,
+  });
+
+  const hasQuote = citedQuote?.quote || resting || property || library || scanCantCheck !== null;
   const groups = soleRow
     ? quoteGroups(check, state, soleQuotes)
-    : quoteGroups(
-        check,
-        state,
-        citedQuote?.quote || resting || property || library ? (evidence ? [evidence] : []) : [],
-      );
+    : quoteGroups(check, state, hasQuote && evidence ? [evidence] : []);
   const named = groups.flatMap((group) =>
     group.role ? [{ role: group.role, count: group.quotes.length }] : [],
   );
@@ -2492,17 +2449,10 @@ export function ClaimCard({
     return (
       soleRow && (
         <PartQuote
-          key={
-            citation.id ??
-            JSON.stringify([
-              citation.documentId,
-              citation.contentHash,
-              citation.location,
-              citation.quote,
-            ])
-          }
+          key={citation.id ?? quotePlace(citation)}
           editor={editor}
           citation={citation}
+          claim={claim}
           part={soleRow.part}
           decision={
             decision?.kind === "already" || citation === soleFirstCiting ? decision : undefined
@@ -2515,91 +2465,100 @@ export function ClaimCard({
       )
     );
   };
-  const oneQuote = (
-    <>
-      {citedQuote?.quote && (
-        <figure className="citation-card-quote">
-          <figcaption className="sr-only">{t("citation.quote")}</figcaption>
-          {openEvidence ? (
-            <button
-              type="button"
-              data-testid="claim-open-quote"
-              className="claim-quote-open"
-              title={t(`citation.open.${openKind(location)}`)}
-              onClick={openEvidence}
-            >
-              <span data-testid="claim-quote" className="citation-card-wash">
-                {quote}
-              </span>
-            </button>
-          ) : (
-            <blockquote>
-              <span data-testid="claim-quote" className="citation-card-wash">
-                {quote}
-              </span>
-            </blockquote>
-          )}
-        </figure>
-      )}
-      {evidence && property && (
-        <PropertySource
-          citation={evidence}
-          location={property}
-          className="citation-card-source claim-property"
-          testId="claim-property"
-          onOpen={onOpen}
-        />
-      )}
-      {evidence && library && (
-        <LibrarySource
-          location={library}
-          className="citation-card-source claim-property"
-          testId="claim-library"
-        />
-      )}
-      {evidence && !property && !library && (
-        <QuoteSource
-          citation={evidence}
-          location={location}
-          documents={documents}
-          testId="claim-source"
-          lineTestId="claim-where"
-          extras={[
-            resting && openEvidence && (
-              <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>
-                {t(`citation.open.${openKind(location)}`)}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "add" && (
-              <QuoteLink key="add" testId="claim-add-citation" onClick={onAdd}>
-                {t("claim.addAsCitation")}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "widen" && (
-              <QuoteLink key="widen" testId="claim-widen-citation" onClick={onWiden}>
-                {t("claim.widenCitation")}
-              </QuoteLink>
-            ),
-            canEdit && decision.kind === "replace" && (
-              <QuoteLink key="replace" testId="claim-replace-citation" onClick={onReplace}>
-                {t("claim.replaceCitation")}
-              </QuoteLink>
-            ),
-          ]}
-        >
-          {already && (
-            <OpenCitation
-              citation={already}
-              label={t("claim.alreadyCited.open", { number: already.number })}
-              onOpen={onOpen}
-            >
-              <CitationChip citation={already} testId="claim-already-chip" />
-            </OpenCitation>
-          )}
-        </QuoteSource>
-      )}
-    </>
-  );
+  const oneQuote =
+    scanCantCheck === "unsure-word" && evidence ? (
+      <ClaimScanEvidence
+        evidence={evidence}
+        quote={quote}
+        location={location}
+        documents={documents}
+        onOpen={openEvidence}
+      />
+    ) : (
+      <>
+        {citedQuote?.quote && (
+          <figure className="citation-card-quote">
+            <figcaption className="sr-only">{t("citation.quote")}</figcaption>
+            {openEvidence ? (
+              <button
+                type="button"
+                data-testid="claim-open-quote"
+                className="claim-quote-open"
+                title={t(`citation.open.${openKind(location)}`)}
+                onClick={openEvidence}
+              >
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  {quote}
+                </span>
+              </button>
+            ) : (
+              <blockquote>
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  {quote}
+                </span>
+              </blockquote>
+            )}
+          </figure>
+        )}
+        {evidence && property && (
+          <PropertySource
+            citation={evidence}
+            location={property}
+            className="citation-card-source claim-property"
+            testId="claim-property"
+            onOpen={onOpen}
+          />
+        )}
+        {evidence && library && (
+          <LibrarySource
+            location={library}
+            className="citation-card-source claim-property"
+            testId="claim-library"
+          />
+        )}
+        {evidence && !property && !library && (
+          <QuoteSource
+            citation={evidence}
+            location={location}
+            documents={documents}
+            testId="claim-source"
+            lineTestId="claim-where"
+            extras={[
+              resting && openEvidence && (
+                <QuoteLink key="open" testId="claim-open-place" onClick={openEvidence}>
+                  {t(`citation.open.${openKind(location)}`)}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "add" && (
+                <QuoteLink key="add" testId="claim-add-citation" onClick={onAdd}>
+                  {t("claim.addAsCitation")}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "widen" && (
+                <QuoteLink key="widen" testId="claim-widen-citation" onClick={onWiden}>
+                  {t("claim.widenCitation")}
+                </QuoteLink>
+              ),
+              canEdit && decision.kind === "replace" && (
+                <QuoteLink key="replace" testId="claim-replace-citation" onClick={onReplace}>
+                  {t("claim.replaceCitation")}
+                </QuoteLink>
+              ),
+            ]}
+          >
+            {already && (
+              <OpenCitation
+                citation={already}
+                label={t("claim.alreadyCited.open", { number: already.number })}
+                onOpen={onOpen}
+              >
+                <CitationChip citation={already} testId="claim-already-chip" />
+              </OpenCitation>
+            )}
+          </QuoteSource>
+        )}
+      </>
+    );
   const quoteGroupsShown = foldedLine ? (
     <FoldedQuotes groups={named} mark={mark} onShow={() => setQuotesFolded(false)} />
   ) : (
@@ -2652,7 +2611,12 @@ export function ClaimCard({
               })
             : t("claim.noPassage", { scope: lookedIn }),
         searchOnLine && (
-          <QuoteLink key="all" testId="claim-search-all" onClick={() => onCheckAgain(true)}>
+          <QuoteLink
+            key="all"
+            testId="claim-search-all"
+            disabled={checking}
+            onClick={() => onCheckAgain(true)}
+          >
             {t("claim.searchAll")}
           </QuoteLink>
         ),
@@ -2734,10 +2698,22 @@ export function ClaimCard({
             className="claim-card-problem"
             parts={[
               reason,
-              <LineAction key="now" action={{ ...lineAction, onClick: () => onCheckAgain() }} />,
+              <LineAction
+                key="now"
+                action={{ ...lineAction, disabled: checking, onClick: () => onCheckAgain() }}
+              />,
             ]}
           />
         )}
+        <ClaimOwnAiStatus
+          key={check.id}
+          mindId={mindId}
+          runningLine={ownCheckRunningLine}
+          markReason={shown.state === "not-checked" ? shown.reason : null}
+          markAgent={check.detail}
+          onRetry={() => onCheckAgain()}
+          onClose={onOpen}
+        />
         {partsShown ? (
           <>
             {decisionMissing && (
@@ -2875,7 +2851,11 @@ export function ClaimCard({
               </p>
             )}
             {quoteGroupsShown}
+            <ScanQuotesBeside check={check} documents={documents} />
+            <ReplacedQuotes quotes={replaced.quotes} onOpen={onOpen} />
             {noneLine}
+            {/* Not found is where an unread Document may hold the answer, so it shows here (#4292). */}
+            {noneLine && notReadNote}
             {soleRow?.part.citedCaseUnchecked && soleRow.part.verdict === "unsupported" && (
               <p className="citation-card-note" data-testid="claim-part-court-decision">
                 {t("claim.courtDecision.body")}
@@ -2970,19 +2950,6 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
-        {webOffShown && !webSearchOn && (
-          <p data-testid="claim-web-off" className="citation-card-note">
-            {t("claim.webSearchOff")}{" "}
-            <button
-              type="button"
-              data-testid="claim-web-off-settings"
-              className="text-accent underline-offset-2 hover:underline"
-              onClick={onTurnOnWebSearch}
-            >
-              {t("claim.webSearchOff.action")}
-            </button>
-          </p>
-        )}
         {added > 0 && (
           <div className="citation-card-note">
             <MetaLine
@@ -2996,6 +2963,7 @@ export function ClaimCard({
                   action={{
                     label: t("claim.checkAgain"),
                     testId: "claim-added-check",
+                    disabled: checking,
                     onClick: () => onCheckAgain(),
                   }}
                 />,

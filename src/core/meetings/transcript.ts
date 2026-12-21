@@ -39,10 +39,12 @@
  * and in "<meeting>.json" its Document, how far live text got and what is
  * left to transcribe.
  */
+
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { messageOf } from "../../shared/errorMessage";
 import {
   isTheirs,
   numberedVoice,
@@ -87,10 +89,11 @@ import { whileOpen } from "../whileOpen";
 import type { AudioPart } from "./audioFiles";
 import { echoedBy, isEcho, repeats } from "./echoLines";
 import type { CaptureHealthRecords } from "./health";
-import { addRange, type Range } from "./ranges";
+import { addRange, partsIn, type Range } from "./ranges";
 import { SonioxReplay } from "./sonioxReplay";
 import { isCall, type SpeakerPass } from "./speakerPass";
 import { createTracks, type TrackedAudio, type Tracks } from "./tracks";
+import { afterStop, unfinishedAfterStop } from "./transcriptState";
 import type { MeetingWords } from "./words";
 
 /** Live text this far behind the audio has fallen behind. */
@@ -275,6 +278,8 @@ export interface TranscriptDocuments {
   check(path: string): Promise<void>;
   /** Reads the file again, and resolves once the Document's text is this file's. */
   checkNow(documentId: string | null, path: string): Promise<void>;
+  /** Marks a live Transcript Document queued if its file changed, returning the superseded hash (#462). */
+  refresh(documentId: string, path: string, waitForPassages?: boolean): Promise<string | null>;
   /** The live Document, or null once deleted. */
   find(id: string): Document | null;
   /**
@@ -341,8 +346,6 @@ export interface TranscriptsOptions {
   changed(): void;
   log: Logger;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const NO_WORDS: MeetingWords = { sent: [], here: [], parts: [] };
 
@@ -457,14 +460,6 @@ export function createTranscripts(options: TranscriptsOptions) {
   const canReopen = (state: State) =>
     !state.unreadable && (state.savedPath === null || state.savedPath === vttPath(state.meetingId));
 
-  /** The Meeting stopped since this Transcript was last recorded: its Stop's work is under way or done. */
-  const afterStop = (state: State) =>
-    state.savedPath !== null ||
-    state.state === "finishing" ||
-    state.state === "saved" ||
-    state.state === "empty" ||
-    state.state === "failed";
-
   /**
    * A stopped Meeting records again (#3762): its Transcript takes the lines that follow in the same
    * file and Document, its own kept as they are, and is saved again at the next Stop. What that
@@ -531,12 +526,13 @@ export function createTranscripts(options: TranscriptsOptions) {
     persist(state);
     if (!state.documentId) {
       const id = randomUUID();
+      state.documentId = id;
       try {
         documents.add(state.meetingId, id, file);
-        state.documentId = id;
         state.lastIndexed = timers.now();
         persist(state);
       } catch (error) {
+        state.documentId = null;
         log.error("transcript.documentFailed", {
           meetingId: state.meetingId,
           message: messageOf(error),
@@ -1446,13 +1442,21 @@ export function createTranscripts(options: TranscriptsOptions) {
     for (const state of states.values()) {
       if (state.live && !state.live.started) startEngine(state);
       if (state.state === "finishing" && !state.finishing) {
-        state.finishing = finish(state, state.reopened);
+        startFinish(state);
       }
     }
     options.changed();
   });
 
   // ---- Finishing ----
+
+  function startFinish(state: State): void {
+    const started = Promise.resolve();
+    state.finishing = started;
+    const running = finish(state, state.reopened);
+    // A finish that waits for the model returned at once and set this back to null, for `onReady`.
+    if (state.finishing === started) state.finishing = running;
+  }
 
   /** Adds a gap, merging one that overlaps a gap of its reason: a stall both sources saw is one gap. */
   function addGap(state: State, gap: TranscriptGap): void {
@@ -1469,6 +1473,15 @@ export function createTranscripts(options: TranscriptsOptions) {
     state.gaps.push({ fromMs, toMs, reason: gap.reason });
   }
 
+  function recordGap(meetingId: string, gap: TranscriptGap): void {
+    const state = load(meetingId);
+    if (state.savedPath) return;
+    if (gap.reason === "muted") state.gaps.push(gap);
+    else addGap(state, gap);
+    writeLines(state, { now: true });
+    options.changed();
+  }
+
   /** Ends a wait for the system's permission at `toMs`: the stretch it took is a gap that says so. */
   function closeWaiting(state: State, toMs: number): void {
     const fromMs = state.waitingFrom;
@@ -1479,14 +1492,7 @@ export function createTranscripts(options: TranscriptsOptions) {
 
   /** Transcribes a stretch from the audio on disk, each source on its own; the part with no audio left is a gap. */
   async function catchUp(state: State, range: Range): Promise<void> {
-    const parts = options
-      .partsOf(state.meetingId)
-      .filter(
-        (part) =>
-          (range.source !== "system" || part.source === "system") &&
-          part.offsetMs < range.toMs &&
-          part.offsetMs + part.durationMs > range.fromMs,
-      );
+    const parts = partsIn(options.partsOf(state.meetingId), range);
     // Microphone recovery still needs the computer's audio to cancel its echo.
     const toTranscribe =
       range.source === "microphone" ? parts.filter((part) => part.source === "microphone") : parts;
@@ -1599,13 +1605,16 @@ export function createTranscripts(options: TranscriptsOptions) {
     if (closed || reopened()) return;
     try {
       if (state.pending.length > 0) {
-        if (model.status().state !== "ready") {
+        // With no audio left to read, what is left becomes gaps without the engine (#687).
+        const audio = options.partsOf(state.meetingId);
+        const heard = state.pending.some((range) => partsIn(audio, range).length > 0);
+        if (heard && model.status().state !== "ready") {
           model.ensure();
           state.finishing = null;
           options.changed();
           return; // goes on when the model is ready (`onReady`)
         }
-        if (!(await whileOpen(isClosed, model.load()))) {
+        if (heard && !(await whileOpen(isClosed, model.load()))) {
           throw new EngineError(model.status().error?.message ?? "");
         }
         const done: Range[] = [];
@@ -1862,16 +1871,15 @@ export function createTranscripts(options: TranscriptsOptions) {
 
     /**
      * Indexes a recording Meeting's Transcript again now, for a Question asked during the call
-     * (#144): what was said up to now can be found and cited. Resolves once its file is checked
-     * (a changed one is then processed). Nothing for a Meeting with no lines or one saved.
+     * (#144, #462): leaves the Document marked waiting before returning and returns the superseded
+     * hash (or null when unchanged, empty, or saved).
      */
-    async refresh(meetingId: string, { waitForPassages = false } = {}): Promise<void> {
+    async refresh(meetingId: string, { waitForPassages = false } = {}): Promise<string | null> {
       const state = states.get(meetingId);
-      if (closed || !state?.documentId || state.savedPath || state.cues.length === 0) return;
+      if (closed || !state?.documentId || state.savedPath || state.cues.length === 0) return null;
       stopWaiting(state);
       state.lastIndexed = timers.now();
-      if (waitForPassages) await documents.checkNow(state.documentId, vttPath(meetingId));
-      else await documents.check(vttPath(meetingId));
+      return await documents.refresh(state.documentId, vttPath(meetingId), waitForPassages);
     },
 
     /**
@@ -2047,12 +2055,12 @@ export function createTranscripts(options: TranscriptsOptions) {
     },
 
     markMicrophonePause(meetingId: string, fromMs: number, toMs: number): void {
-      if (toMs <= fromMs) return;
-      const state = load(meetingId);
-      if (state.savedPath) return;
-      state.gaps.push({ fromMs, toMs, reason: "muted" });
-      writeLines(state, { now: true });
-      options.changed();
+      if (toMs > fromMs) recordGap(meetingId, { fromMs, toMs, reason: "muted" });
+    },
+
+    /** Marks a point in the Meeting's time where recording paused for sleep or an interruption. */
+    markInterruption(meetingId: string, atMs: number, reason: "sleep" | "interrupted"): void {
+      recordGap(meetingId, { fromMs: atMs, toMs: atMs, reason });
     },
 
     /** The capture began waiting for the system's permission at `atMs`: nothing is captured until it is answered. */
@@ -2072,11 +2080,9 @@ export function createTranscripts(options: TranscriptsOptions) {
      * stalled, and the gap says so rather than that the audio went.
      */
     captureStalled(meetingId: string, fromMs: number, toMs: number): void {
-      const state = states.get(meetingId);
-      if (!state || state.savedPath || toMs - fromMs < MIN_GAP_MS) return;
-      addGap(state, { fromMs, toMs, reason: "stalled" });
-      writeLines(state, { now: true });
-      options.changed();
+      if (states.has(meetingId) && toMs - fromMs >= MIN_GAP_MS) {
+        recordGap(meetingId, { fromMs, toMs, reason: "stalled" });
+      }
     },
 
     /** Audio stopped being captured, at `endMs` in the Meeting's time: paused, asleep or stopped. */
@@ -2115,6 +2121,11 @@ export function createTranscripts(options: TranscriptsOptions) {
       persist(state);
     },
 
+    /** The stopped Meetings whose Transcripts couldn't be finished and aren't being now (#687). */
+    unfinished(): string[] {
+      return [...states.values()].filter(unfinishedAfterStop).map((each) => each.meetingId);
+    },
+
     isFinishing(meetingId: string): boolean {
       return Boolean(states.get(meetingId)?.finishing);
     },
@@ -2132,7 +2143,7 @@ export function createTranscripts(options: TranscriptsOptions) {
       if (state.savedPath || state.state === "empty") return;
       if (state.cues.length === 0 && state.pending.length === 0) return;
       state.state = "finishing";
-      state.finishing = finish(state, state.reopened);
+      startFinish(state);
     },
 
     /**
@@ -2174,7 +2185,7 @@ export function createTranscripts(options: TranscriptsOptions) {
         startEngine(state);
       } else if ((state.state === "failed" || state.state === "finishing") && !state.finishing) {
         state.state = "finishing";
-        state.finishing = finish(state, state.reopened);
+        startFinish(state);
       }
       options.changed();
     },

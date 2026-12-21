@@ -49,8 +49,28 @@ const mindOf = (id: string): Mind => ({
   folderId: null,
 });
 
+let askedWith: unknown;
+
 beforeAll(async () => {
-  const bridge = new Proxy({}, { get: () => () => () => undefined });
+  const pairing = {
+    id: "agent-1",
+    name: "Claude",
+    client: "claude-desktop",
+    folderIds: [],
+    propose: true,
+  };
+  const handlers: Record<string, (...args: unknown[]) => unknown> = {
+    listNoteAgents: async () => [],
+    listAgentsToAsk: async () => [pairing],
+    askAgent: async (request: unknown) => {
+      askedWith = request;
+      return { line: "Asked Claude", opened: true };
+    },
+  };
+  const bridge = new Proxy(handlers, {
+    get: (target, prop) =>
+      typeof prop === "string" && prop in target ? target[prop] : () => () => undefined,
+  });
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
@@ -70,7 +90,7 @@ describe("a selection of Documents", () => {
   test("is offered what applies to every one, and not what opens or renames one", () => {
     const ids = idsIn(buildMenu("document", { ...ctx, here }));
     expect(ids).toEqual(
-      expect.arrayContaining(["document.ask", "document.startMind", "document.tags"]),
+      expect.arrayContaining(["document.ask", "document.startMind", "document.delete"]),
     );
     for (const one of [
       "document.open",
@@ -142,19 +162,11 @@ describe("a selection of Documents", () => {
   });
 
   test("asks about all of them, not the first", async () => {
-    const { useAppStore } = await import("../../src/renderer/src/store");
-    let asked: unknown;
-    useAppStore.setState({
-      askAbout: ((bridge: unknown) => {
-        asked = bridge;
-        return undefined;
-      }) as never,
-    });
+    askedWith = undefined;
     await commands.run("document.ask", ctx);
-    expect(asked).toMatchObject({
-      kind: "documents",
-      count: 3,
-      scope: { documentIds: ["a", "b", "c"] },
+    expect(askedWith).toMatchObject({
+      pairingId: "agent-1",
+      scope: { folderIds: [], tagIds: [], documentIds: ["a", "b", "c"] },
     });
   });
 });
@@ -226,6 +238,46 @@ test("Read hidden sheets too is offered for a workbook whose hidden sheets were 
     useAppStore.setState({ documents: [{ ...workbook, status: "queued" }] });
     expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
     useAppStore.setState({ documents: [{ ...workbook, unreadParts: null }] });
+    expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
+  } finally {
+    useAppStore.setState(before);
+  }
+});
+
+// protects=a workbook read with its hidden sheets shows it as a ticked row, which turns it off, also after a restart (#2338); fails_when=the row is gone once they are read, or doesn't turn them off; no_claim=the re-read itself, tested in the core.
+test("Read hidden sheets too stays, ticked, once they are read, and turns them off", async () => {
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  const before = useAppStore.getState();
+  const readHiddenSheets = vi.fn(async () => undefined);
+  const one = selectionOf([doc("w")], "library");
+  const read: Document = {
+    ...documentOf("w"),
+    kind: "xlsx",
+    readHiddenSheets: true,
+    unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] },
+    properties: { created: null, modified: null, author: null, sheets: { count: 3, hidden: 1 } },
+  };
+  const command = commands.get("document.readHiddenSheets");
+  try {
+    useAppStore.setState({ documents: [read], readHiddenSheets });
+    expect(idsIn(buildMenu("document", one))).toContain("document.readHiddenSheets");
+    expect(command?.checked?.(one)).toBe(true);
+    await commands.run("document.readHiddenSheets", one);
+    expect(readHiddenSheets).toHaveBeenCalledExactlyOnceWith("w", false);
+
+    const unread = {
+      ...read,
+      readHiddenSheets: false,
+      unreadParts: { ...read.unreadParts, hiddenSheets: ["Q3 raw"] },
+    };
+    useAppStore.setState({ documents: [unread as Document] });
+    expect(command?.checked?.(one)).toBe(false);
+
+    // A version with no hidden sheets left has nothing to turn on or off.
+    const none = { ...read, properties: { ...read.properties, sheets: { count: 2, hidden: 0 } } };
+    useAppStore.setState({ documents: [none as Document] });
+    expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
+    useAppStore.setState({ documents: [{ ...read, fileStatus: "missing" }] });
     expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
   } finally {
     useAppStore.setState(before);

@@ -42,8 +42,10 @@ test.afterEach(async () => {
 const nextRun = (mode: string) => writeFile(join(bin, "mode"), mode);
 
 function longFilingMarkdown(): string {
+  // Exceeds the 288 kB single-part bound for started Note conversations (#3970) so one read_passages
+  // call genuinely leaves the rest unread.
   const sections = Array.from(
-    { length: 260 },
+    { length: 1500 },
     (_, i) =>
       `## Section ${i + 1}: Pier ${i + 1} inspection\n\n` +
       `During week ${i + 1} at Kestrel Bay, the 07:40 ferry loaded freight vans ahead of foot passengers, ` +
@@ -153,7 +155,7 @@ test("shows true Document reading coverage under the reply, persists across rest
     await expect(reading0).toBeVisible();
     await expect(reading0).toHaveAttribute("data-incomplete", "");
     await expect(reading0.getByTestId("note-column-reading-toggle")).toHaveText(
-      "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
+      "Read 2 of 6 Documents · 4 not read",
     );
 
     // Turn 2: read all 6 Documents in full.
@@ -187,7 +189,7 @@ test("shows true Document reading coverage under the reply, persists across rest
     const reloadedReadings = reloadedColumn.getByTestId("note-column-reading");
     await expect(reloadedReadings).toHaveCount(2, { timeout: 15_000 });
     await expect(reloadedReadings.first().getByTestId("note-column-reading-toggle")).toHaveText(
-      "Read 2 of 6 Documents · 1 in part · 1 only searched · 2 not read",
+      "Read 2 of 6 Documents · 4 not read",
     );
     await expect(reloadedReadings.nth(1).getByTestId("note-column-reading-toggle")).toHaveText(
       "Read all 6 Documents",

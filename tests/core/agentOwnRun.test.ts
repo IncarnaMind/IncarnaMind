@@ -15,6 +15,7 @@ import type { AgentLaunch, OwnAiCheckEnd } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
+import { HOSTED_SESSION_ARG } from "../../src/shared/agentSocket";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -208,10 +209,11 @@ async function written(ownAi?: OwnAiRunner, { codex = false }: { codex?: boolean
   const ends: OwnAiCheckEnd[] = [];
   core.on("agents.ownCheck", (end) => ends.push(end));
   const ended = () =>
-    expect
-      .poll(() => ends.length)
-      .toBeGreaterThan(0)
-      .then(() => ends[0]);
+    vi.waitFor(() => {
+      const [first] = ends;
+      if (!first) throw new Error("The Check has not ended.");
+      return first;
+    });
   const marks = async () => {
     await client.settled();
     const versions = new Map(
@@ -245,6 +247,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     expect(started).toEqual({
       kind: "started",
       pairing: expect.objectContaining({ id: claude.pairing.id }),
+      progress: { done: 0, total: 2 },
     });
     expect(await ended()).toEqual({
       mindId,
@@ -270,9 +273,10 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     );
     expect(request?.prompt).not.toContain(SPRING);
     // The same launcher as a written connection's (from an AppImage, the script in the data folder),
+    // tagged with --hosted-session so it stays active when INCARNAMIND_HOSTED_RUN=1 suppresses standing shims,
     // with a grant of its own in place of the pairing's token.
     expect(request?.server.command).toBe(claude.launch.command);
-    expect(request?.server.args).toEqual(claude.launch.args);
+    expect(request?.server.args).toEqual([...claude.launch.args, HOSTED_SESSION_ARG]);
     expect(request?.server.env.INCARNAMIND_AGENT_SOCKET).toBe(
       claude.launch.env.INCARNAMIND_AGENT_SOCKET,
     );
@@ -320,8 +324,11 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     const none = await written();
     expect(await none.core.checkWithOwnAi(none.mindId)).toEqual({ kind: "link" });
 
-    const missing = await written(runner(checks, { kind: "missing" }).adapter);
-    expect(await missing.core.checkWithOwnAi(missing.mindId)).toEqual({ kind: "link" });
+    const installedButBroken = await written(runner(checks, { kind: "missing" }).adapter);
+    expect(await installedButBroken.core.checkWithOwnAi(installedButBroken.mindId)).toMatchObject({
+      kind: "problem",
+      problem: "unreachable",
+    });
 
     const absent = runner(checks, { kind: "missing" }, false);
     const older = await written(absent.adapter);
@@ -612,7 +619,7 @@ describe("a Check run on the User's own Claude Code in the background (#3606)", 
     await again.core.checkWithOwnAi(again.mindId);
     expect(await again.ended()).toMatchObject({ outcome: "landed" });
     await again.core.checkWithOwnAi(again.mindId);
-    await expect.poll(() => again.ends.length).toBe(2);
+    await vi.waitFor(() => expect(again.ends).toHaveLength(2));
     expect(again.ends[1]).toMatchObject({ outcome: "failed", problem: "too-much", marked: true });
 
     // A report that marked nothing, then the limit: nothing stays to speak of.
@@ -844,6 +851,7 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     expect(await core.checkWithOwnAi(mindId)).toEqual({
       kind: "started",
       pairing: expect.objectContaining({ id: chatgpt?.pairing.id }),
+      progress: { done: 0, total: 2 },
     });
     expect(await ended()).toMatchObject({ pairingId: chatgpt?.pairing.id, outcome: "landed" });
     expect(await marks()).toEqual([
@@ -974,7 +982,7 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     const run = preflightFails(["codex"], gate);
     const { core, mindId, ends } = await written(run.adapter, { codex: true });
     const first = core.checkWithOwnAi(mindId);
-    await expect.poll(() => run.runs.length).toBe(1);
+    await vi.waitFor(() => expect(run.runs).toHaveLength(1));
     const second = core.checkWithOwnAi(mindId);
     open();
     expect(await Promise.all([first, second])).toEqual([{ kind: "link" }, { kind: "link" }]);
@@ -1359,6 +1367,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     expect(await started.core.checkWithOwnAi(started.mindId, oc.pairing.id)).toEqual({
       kind: "started",
       pairing: oc.pairing,
+      progress: { done: 0, total: 2 },
     });
     expect((await started.ended())?.outcome).toBe("landed");
     expect(receivedWait).toEqual([true]);

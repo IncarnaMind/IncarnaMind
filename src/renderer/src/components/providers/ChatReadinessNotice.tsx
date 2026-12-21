@@ -4,7 +4,6 @@ import {
   SIGN_IN_ROUTES,
   wayBackLabel,
 } from "../../../../core/providers/signInRoutes";
-import { useAgentsToAskRead, useReadAgentsToAsk } from "../../askYourAi";
 import { signInAgain } from "../../chatGptSignIn";
 import { useClaudeCodeInstallAvailability } from "../../claudeCodeInstall";
 import { useLanguage, useT } from "../../i18n";
@@ -197,39 +196,5 @@ export function ReadinessLine({
     >
       <ReadinessExplanation readiness={readiness} inLine />
     </ProblemLine>
-  );
-}
-
-/**
- * Shown in a Mind while Questions can't be asked, with a way to fix it.
- * Answers (#29) disable asking with the same explanation. With no model and the User's own AI
- * connected, the page stays bare: that AI is asked from the Note's foot and a check's card (#3373,
- * #3764).
- */
-export function ChatReadinessNotice({ mindId }: { mindId: string }) {
-  const t = useT();
-  const readiness = useAppStore((state) => state.chatReadiness);
-  useReadAgentsToAsk(mindId);
-  const agents = useAgentsToAskRead(mindId);
-  const installAvailability = useClaudeCodeInstallAvailability();
-  if (!readiness || readiness.ready) return null;
-  // Local mode's refusal is said once, in the composer where the Question was asked (#1511): a
-  // second line above the page would move the page.
-  if (readiness.reason === "local-mode") return null;
-  // Until agents and installer availability are read, hold the line back rather than showing one
-  // that could disappear or wrap taller a moment later.
-  if (
-    readiness.reason === "no-provider" &&
-    (agents?.length !== 0 || installAvailability === null)
-  ) {
-    return null;
-  }
-  return (
-    <ReadinessLine
-      readiness={readiness}
-      testId="chat-readiness"
-      className="mb-3"
-      setUpLabel={t("providers.readiness.setUp")}
-    />
   );
 }

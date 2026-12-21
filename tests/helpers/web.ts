@@ -3,8 +3,8 @@ import { type AddressInfo, connect, type LookupFunction } from "node:net";
 import { MockLanguageModelV4 } from "ai/test";
 import type { buildConnector } from "undici";
 import { onTestFinished } from "vitest";
-import type { Resolve } from "../../src/core/tools/web/addresses";
-import type { PublicFetchOptions } from "../../src/core/tools/web/fetcher";
+import type { Resolve } from "../../src/core/documents/web/addresses";
+import type { PublicFetchOptions } from "../../src/core/documents/web/fetcher";
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
 type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;

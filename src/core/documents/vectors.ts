@@ -94,7 +94,7 @@ export function createVectorIndex(db: Database, model: { readonly id: string }):
     const rows = db.all<{ seq: number; document_id: string; embedding: Uint8Array }>(
       `SELECT p.seq, p.document_id, p.embedding
        FROM passages p JOIN documents d ON d.id = p.document_id
-       WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND p.embedding IS NOT NULL
+       WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 AND p.embedding IS NOT NULL
          AND d.embedding_model = ? ${documentId === undefined ? "" : "AND d.id = ?"}
        ORDER BY p.document_id, p.position`,
       documentId === undefined ? [model.id] : [model.id, documentId],

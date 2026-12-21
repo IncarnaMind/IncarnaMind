@@ -46,12 +46,12 @@ vi.mock("../../src/renderer/src/core", () => ({
         throw new Error("The reply was lost.");
       }
     },
-    watchComparisonMind: async () => undefined,
-    unwatchComparisonMind: async () => undefined,
   },
 }));
 
-const { openMindCopy, setComposingGate } = await import("../../src/renderer/src/mindCopies");
+const { asOneMindUpdate, flushMindUpdates, openMindCopy, setComposingGate } = await import(
+  "../../src/renderer/src/mindCopies"
+);
 
 const textOf = (state: Uint8Array) => {
   const doc = new Y.Doc();
@@ -81,6 +81,7 @@ async function openCopy(dataDir: string) {
   bridge.calls = 0;
   return {
     core,
+    doc,
     mindId: mind.id,
     failures,
     held,
@@ -94,6 +95,30 @@ async function afterRestart(dataDir: string, mindId: string): Promise<string> {
 }
 
 describe("A window's copy after a change the core couldn't take (#1119)", () => {
+  test("an interrupted acceptance restores the Note before saving and later typing still saves", async () => {
+    const dataDir = await createTempDataFolder();
+    const copy = await openCopy(dataDir);
+    const blocks = copy.doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const aside = {};
+    expect(() =>
+      asOneMindUpdate(copy.doc, [aside], () => {
+        copy.doc.transact(() => blocks.delete(0, 1), aside);
+        throw new Error("Cannot write the accepted text");
+      }),
+    ).toThrow("Cannot write the accepted text");
+    expect(await flushMindUpdates(copy.mindId)).toBe(true);
+    expect(await copy.held()).toBe("<paragraph>BASE</paragraph>");
+    expect(copy.localText()).toBe("<paragraph>BASE</paragraph>");
+    const first = blocks.get(0);
+    const text = first instanceof Y.XmlElement ? first.get(0) : null;
+    if (!(text instanceof Y.XmlText)) throw new Error("Missing restored text");
+    text.insert(text.length, " AFTER");
+    expect(await flushMindUpdates(copy.mindId)).toBe(true);
+    expect(copy.failures).toEqual([]);
+    copy.core.close();
+    expect(await afterRestart(dataDir, copy.mindId)).toBe("<paragraph>BASE AFTER</paragraph>");
+  });
+
   // protects=the issue's case: storage refuses a write, comes back, and the typing after it is stored with the refused change, there after a restart; the window isn't told a change failed, as the core keeps it; fails_when=the later typing shows in the window but is gone after a restart; no_claim=a real full disk.
   test("typing after a refused write is stored with it", async () => {
     const dataDir = await createTempDataFolder();

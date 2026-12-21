@@ -1,4 +1,3 @@
-import { shift } from "@floating-ui/dom";
 import { Extension } from "@tiptap/core";
 import { type EditorState, PluginKey } from "@tiptap/pm/state";
 import { ReactRenderer } from "@tiptap/react";
@@ -7,6 +6,7 @@ import { Fragment, type Ref, useEffect, useImperativeHandle, useRef, useState } 
 import { QUESTION_BLOCK } from "../../../core/api";
 import { useT } from "../i18n";
 import { matchSlashItems, noteSlashItems, type SlashItem } from "./slashItems";
+import { suggestionMenu } from "./suggestionMenu";
 
 /** Where the menu opens: in a Note, or in a Question, where only Skills make sense. */
 export type SlashPlace = "note" | "question";
@@ -35,7 +35,7 @@ const slashMenuKey = new PluginKey("slashMenu");
  */
 export const SlashMenu = Extension.create<SlashMenuOptions>({
   name: "slashMenu",
-  // Before Enter asks a Question (see QuestionCommands): while the menu is open, Enter chooses.
+  // Before the Note's own Enter: while the menu is open, Enter chooses.
   priority: 1100,
 
   addOptions() {
@@ -62,7 +62,7 @@ export const SlashMenu = Extension.create<SlashMenuOptions>({
           // An item that leaves the text as it was (Cite…) would leave the menu open over it.
           editor.view.dispatch(editor.state.tr.setMeta(slashMenuKey, { exit: true }));
         },
-        floatingUi: { strategy: "fixed", middleware: [shift({ padding: 8 })] },
+        floatingUi: suggestionMenu,
         render: () => {
           let renderer: ReactRenderer<SlashMenuHandle, SlashMenuListProps> | null = null;
           let unmount: (() => void) | null = null;
@@ -138,7 +138,7 @@ function SlashMenuList({ items, query, command, ref }: SlashMenuListProps) {
       role="listbox"
       data-testid="slash-menu"
       aria-label={t("editor.slash.label")}
-      className="editor-menu max-h-[320px] w-[240px] overflow-y-auto"
+      className="editor-menu suggestion-menu w-[240px]"
     >
       {shown.length === 0 && <p className="editor-menu-empty">{t("editor.slash.empty")}</p>}
       {shown.map((item, index) => (

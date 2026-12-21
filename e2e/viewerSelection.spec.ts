@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf, type PdfPage } from "../tests/helpers/pdf";
+import { openDocumentBeside } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -14,12 +15,12 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   stubClipboard,
   wordsBox,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /**
  * Selecting text in a PDF (#101): the menu under it adds it to the note as a
@@ -68,18 +69,13 @@ test.afterEach(async () => {
 });
 
 /** The app with the paper beside a new Mind of two paragraphs, typed so the cursor has been in it. */
-async function paperBesideMind({ mind = true, model = false } = {}) {
+async function paperBesideMind({ mind = true, ownAi = false } = {}) {
   const path = join(sources, "Rate cuts.pdf");
   await writeFile(path, PAPER);
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  if (model) {
-    // Before the paper is drawn: the assistant that arrives narrows the pane, and the page redraws.
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await expect(window.getByTestId("composer")).toBeVisible();
-    await motionSettled(window);
-  }
+  if (ownAi) await connectOwnAiStandIn(window);
   await addDocuments(window, [path]);
   await expectReadyDocuments(window, 1);
   if (mind) {
@@ -88,13 +84,7 @@ async function paperBesideMind({ mind = true, model = false } = {}) {
     await window.keyboard.press("Enter");
     await window.keyboard.type("Recovery");
   }
-  await pointAndClick(
-    window,
-    window
-      .getByTestId("document-list-item")
-      .filter({ hasText: "Rate cuts" })
-      .getByTestId("open-document"),
-  );
+  await openDocumentBeside(window, "Rate cuts");
   const viewer = window.getByTestId("viewer");
   const layer = (page: number) => viewer.locator(`[data-page-number="${page}"] .textLayer`);
   await expect(layer(1)).toContainText("Grocers studied");
@@ -181,7 +171,7 @@ test("selected text goes into the note at its cursor as a quote whose Citation i
   await expect(citation).toHaveAttribute("data-check", "found");
   await expect(citation).toHaveAttribute("aria-label", /p\. 2/);
   await expect(menuOf(window)).toHaveCount(0);
-  await expect(window.getByTestId("undo-line")).toContainText("Added a quote to");
+  await expect(window.getByTestId("undo-message")).toContainText("Added a quote to");
   expect(await blockKinds(window)).toEqual(["p", "blockquote", "p"]);
 
   // ⌘Z in the Mind takes it back.
@@ -217,8 +207,8 @@ test("across a page break, the quote leaves out the footer and header, and copie
 });
 
 test("the keys reach the menu: ⌘/ moves into it, the arrows go through it, and ⌘K has its actions", async () => {
-  // Ask is in the menu only where an AI can take the words: a model in IncarnaMind here (#3767).
-  const { window, layer } = await paperBesideMind({ model: true });
+  // Ask is in the menu only where an AI of the User's can take the words (#3764).
+  const { window, layer } = await paperBesideMind({ ownAi: true });
   const copied = await stubClipboard(window);
   await dragOver(window, layer(1), "Grocers studied across the eleven chains.");
   await expect(menuOf(window)).toBeVisible();
@@ -292,6 +282,11 @@ test("with no Mind open, Add to note asks which Mind, and a new one opens beside
 
 test("words over more than two pages aren't added, and the notice says why", async () => {
   const { window, viewer, layer } = await paperBesideMind();
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   for (const page of [1, 2, 3]) {
     await viewer
       .locator(`[data-page-number="${page}"]`)
@@ -364,10 +359,7 @@ test("on a scanned page, the text read from its picture is selected across lines
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Terms");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  await openDocumentBeside(window, /./);
   const layer = (page: number) =>
     window.getByTestId("viewer").locator(`[data-page-number="${page}"] .textLayer`);
 
@@ -423,10 +415,7 @@ test("a scanned selection that covers a word its reading may have misread is add
   await expectReadyDocuments(window, 1);
   await newMind(window);
   await window.keyboard.type("Terms");
-  await pointAndClick(
-    window,
-    window.getByTestId("document-list-item").getByTestId("open-document"),
-  );
+  await openDocumentBeside(window, /./);
   const layer = window.getByTestId("viewer").locator('[data-page-number="1"] .textLayer');
   await dragOver(window, layer, "each undisputed invoice", {
     layer,

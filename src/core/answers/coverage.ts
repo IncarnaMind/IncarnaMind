@@ -8,6 +8,7 @@
  * is named with an offer of those others.
  */
 import { displayName } from "../../shared/documentNames";
+import { escapeRegExp } from "../../shared/escaping";
 import type { AnswerCoverage } from "../api";
 import { keywordTerms, keywordText } from "../documents/keywords";
 
@@ -189,6 +190,26 @@ export function namedCoverage(
   return null;
 }
 
+/** Runs `namedCoverage` only when at least one Document was used and two are searchable (#4411). */
+export function namedCoverageOf(
+  question: string,
+  used: readonly string[],
+  excluded: readonly string[],
+  searchable: () => readonly SizedDocument[],
+  names: () => readonly { id: string; title?: string | null }[],
+): AnswerCoverage | null {
+  if (used.length === 0) return null;
+  const sized = searchable();
+  if (sized.length < 2) return null;
+  const withTitles = sized.some((each) => each.title === undefined)
+    ? (() => {
+        const titles = new Map(names().map((each) => [each.id, each.title]));
+        return sized.map((each) => ({ ...each, title: titles.get(each.id) }));
+      })()
+    : sized;
+  return namedCoverage(question, used, excluded, withTitles);
+}
+
 const quotedList = (names: readonly string[]) =>
   names.length < 2
     ? `“${names[0] ?? ""}”`
@@ -196,8 +217,6 @@ const quotedList = (names: readonly string[]) =>
         .slice(0, -1)
         .map((name) => `“${name}”`)
         .join(", ")} and “${names.at(-1)}”`;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Whether `reply` names `field`: as a whole word when it is Latin script, anywhere in it when it is Han. */
 function namedFieldIn(reply: string, field: string): boolean {

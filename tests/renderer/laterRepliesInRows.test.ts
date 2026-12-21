@@ -138,6 +138,51 @@ const pairing = (folderIds: string[]): AgentPairing => ({
 });
 
 describe("A connected agent's Folders", () => {
+  test("a refused Note write shows its own reason in Activity", async () => {
+    calls.set("listAgentActivity", async () => [
+      {
+        id: "a",
+        pairingId: "pairing",
+        tool: "create_mind",
+        summary: "",
+        outcome: "refused",
+        problem: "no-folders",
+        writeProblem: "no-folders",
+        count: null,
+        request: null,
+        documentIds: [],
+        effects: [],
+        durationMs: 0,
+        at: "2026-10-31T09:00:00.000Z",
+      },
+    ]);
+    const rowPath = "../../src/renderer/src/components/agents/AgentPairingRow.tsx";
+    const { AgentPairingRow } = (await import(rowPath)) as {
+      AgentPairingRow: ComponentType<Record<string, unknown>>;
+    };
+    await act(() =>
+      root?.render(
+        createElement(AgentPairingRow, {
+          pairing: pairing([]),
+          skillInstalled: false,
+          folders: [],
+          justSetUp: null,
+          onUndone: () => undefined,
+        }),
+      ),
+    );
+    await act(async () => {
+      container
+        .querySelector('[data-testid="agent-activity-toggle"]')
+        ?.dispatchEvent(new window.Event("click", { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="agent-activity-call"]')?.textContent).toContain(
+      "Share a Folder with it in Settings › AI",
+    );
+    expect(
+      container.querySelector('[data-testid="agent-activity-call"]')?.textContent,
+    ).not.toContain("Refused");
+  });
   test("a refused change goes back to the Folders the core said last, not those it was asked with", async () => {
     const folders = [
       folder("tides", "Tides"),
@@ -203,7 +248,7 @@ const skill = (name: string): Skill => ({
   compatibility: null,
   enabled: true,
   builtIn: false,
-  meetingTemplate: false,
+  meetingTemplate: true,
   files: [{ path: "SKILL.md", size: 120, script: false }],
   createdAt: "2026-11-01T09:00:00.000Z",
   updatedAt: "2026-11-01T09:00:00.000Z",
@@ -215,9 +260,9 @@ const draftOf = (name: string): SkillDraft => ({
   steps: "Read the table.",
 });
 
-describe("Settings › Skills", () => {
-  /** Shows Skills with the User's own Skills, each draft read when it is edited as given. */
-  async function showSkills(drafts: Record<string, Promise<SkillDraft>>) {
+describe("Settings › Meetings › Meeting templates", () => {
+  /** Shows Meeting templates with the User's own templates, each draft read when it is edited as given. */
+  async function showTemplates(drafts: Record<string, Promise<SkillDraft>>) {
     // The editor puts the cursor in it and scrolls it into view, which this document can't do.
     Object.assign(window.HTMLElement.prototype, {
       scrollIntoView: () => undefined,
@@ -229,16 +274,18 @@ describe("Settings › Skills", () => {
     calls.set("listRemovedBuiltInSkills", async () => []);
     const { useAppStore } = await import("../../src/renderer/src/store");
     useAppStore.setState({ skills: Object.keys(drafts).map(skill) });
-    const settingsPath = "../../src/renderer/src/components/SkillsSettings.tsx";
-    const { SkillsSettings } = (await import(settingsPath)) as { SkillsSettings: ComponentType };
-    await act(async () => root?.render(createElement(SkillsSettings)));
+    const settingsPath = "../../src/renderer/src/components/MeetingTemplatesSettings.tsx";
+    const { MeetingTemplatesSettings } = (await import(settingsPath)) as {
+      MeetingTemplatesSettings: ComponentType;
+    };
+    await act(async () => root?.render(createElement(MeetingTemplatesSettings)));
   }
   const press = async (selector: string) => {
     const button = container.querySelector(selector);
     if (!button) throw new Error(`Nothing to press: ${selector}.`);
     await act(async () => button.dispatchEvent(new window.Event("click", { bubbles: true })));
   };
-  /** Edit in a Skill's ⋯ menu. */
+  /** Edit in a template's ⋯ menu. */
   const edit = async (name: string) => {
     const row = `[data-skill-name="${name}"]`;
     // The browser shows the popover; this document can't, so the menu hears that it opens.
@@ -249,29 +296,31 @@ describe("Settings › Skills", () => {
     await act(async () => menu.dispatchEvent(opens));
     await press(`${row} [data-testid="skill-edit"]`);
   };
-  /** Each Skill editor shown, by its title. */
+  /** Each template editor shown, by its title. */
   const editors = () =>
-    [...container.querySelectorAll('[data-testid="skill-editor"]')].map(
-      (each) => each.querySelector("span")?.textContent,
-    );
+    [
+      ...container.querySelectorAll(
+        '[data-testid="skill-editor"], [data-testid="meeting-template-editor"]',
+      ),
+    ].map((each) => each.querySelector("span")?.textContent);
 
-  test("a Skill's draft read before New Skill was pressed doesn't replace the new one's editor", async () => {
+  test("a template's draft read before New meeting template was pressed doesn't replace the new one's editor", async () => {
     const reading = Promise.withResolvers<SkillDraft>();
-    await showSkills({ "tide-tables": reading.promise });
+    await showTemplates({ "tide-tables": reading.promise });
     await edit("tide-tables");
-    await press('[data-testid="skill-new"]');
-    expect(editors()).toEqual(["New Skill"]);
+    await press('[data-testid="meeting-template-new"]');
+    expect(editors()).toEqual(["New meeting template…"]);
 
     await act(async () => reading.resolve(draftOf("tide-tables")));
 
-    expect(editors()).toEqual(["New Skill"]);
+    expect(editors()).toEqual(["New meeting template…"]);
   });
 
   test.each(["before", "after"] as const)(
-    "a save that lands %s the next Skill's draft is read leaves that Skill's editor open",
+    "a save that lands %s the next template's draft is read leaves that template's editor open",
     async (when) => {
       const reading = Promise.withResolvers<SkillDraft>();
-      await showSkills({
+      await showTemplates({
         "tide-tables": Promise.resolve(draftOf("tide-tables")),
         "harbour-charts": reading.promise,
       });
@@ -290,8 +339,8 @@ describe("Settings › Skills", () => {
     },
   );
 
-  test("Edit opens the Skill's editor with its draft when nothing was opened meanwhile", async () => {
-    await showSkills({ "tide-tables": Promise.resolve(draftOf("tide-tables")) });
+  test("Edit opens the template's editor with its draft when nothing was opened meanwhile", async () => {
+    await showTemplates({ "tide-tables": Promise.resolve(draftOf("tide-tables")) });
     await edit("tide-tables");
 
     expect(editors()).toEqual(["Edit tide-tables"]);

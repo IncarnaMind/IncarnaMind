@@ -24,16 +24,12 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { DrawnPage, PageArea, PageText } from "../shared/citedPage";
+import { type DrawnPage, type PageText, pageAreaOf, parsePageArea } from "../shared/citedPage";
 import { parseLocation } from "../shared/locations";
+import { parseColumnSpan } from "../shared/rowsCited";
 import type { CapturePage, Logger } from "./adapters";
 import type { CitationFields, CitedUnits } from "./answers/citedVersions";
-import {
-  type CitationAttributes,
-  type CitationLocation,
-  type Document,
-  RECENTLY_DELETED_DAYS,
-} from "./api";
+import { type CitationAttributes, type Document, RECENTLY_DELETED_DAYS } from "./api";
 import type { BackgroundCall, BackgroundJob, BackgroundQueue } from "./backgroundQueue";
 import { hashFile, isGone } from "./documents/files";
 import type { createVersionRetention } from "./documents/retention";
@@ -42,6 +38,8 @@ import type { Database } from "./storage";
 
 /** The data folder's folder of cited pages' pictures, each `<id>.png` or `<id>.jpg`. */
 export const CITED_PAGES_FOLDER = "Cited pages";
+/** Sibling folder for column-aware sheet cited pages, out of reach of older builds' sweep (#3963). */
+export const CITED_PAGE_SLICES_FOLDER = "Cited page slices";
 
 /** The largest picture kept, in bytes. */
 const MAX_BYTES = 32 * 1024 * 1024;
@@ -60,15 +58,6 @@ export type CitedPlace = Pick<
   "documentId" | "contentHash" | "pageFrom" | "pageTo" | "location"
 >;
 
-/** What a Location's picture shows: a sheet's cited rows, or else all of its Units. */
-function areaOf(
-  location: Exclude<CitationLocation, { kind: "properties" | "library" | "screen" }>,
-): PageArea {
-  return location.kind === "rows"
-    ? { kind: "rows", sheet: location.sheet, from: location.from, to: location.to }
-    : { kind: location.kind };
-}
-
 /** A Citation's place, as saved pages are kept by. */
 interface Place {
   documentId: string;
@@ -78,6 +67,8 @@ interface Place {
   pageTo: number;
   /** `areaOf` its Location, as stored; null for a Citation made before Locations. */
   area: string | null;
+  /** True when `area` carries column bounds and lives in `cited_page_slices` (#3963). */
+  sliced: boolean;
 }
 
 const isUnit = (value: unknown): value is number =>
@@ -92,45 +83,26 @@ function placeOf(citation: CitationFields): Place | null {
   if (location?.kind === "screen") return null;
   // A file's properties are on no page of it (#2458), and the Library's facts on no page (#2525).
   if (location?.kind === "properties" || location?.kind === "library") return null;
+  const area = location ? pageAreaOf(location) : null;
   return {
     documentId,
     contentHash: typeof contentHash === "string" && contentHash !== "" ? contentHash : null,
     pageFrom: Math.min(pageFrom, to),
     pageTo: Math.max(pageFrom, to),
-    area: location ? JSON.stringify(areaOf(location)) : null,
+    area: area ? JSON.stringify(area) : null,
+    sliced: area?.kind === "rows" && area.columns !== undefined,
   };
 }
 
 /** What one saved page is for: Citations with the same key share it. Null if a Citation can't have one. */
 export function citedPageKey(citation: CitationFields): string | null {
   const place = placeOf(citation);
-  return place?.contentHash && place.area !== null ? JSON.stringify(place) : null;
+  if (!place?.contentHash || place.area === null) return null;
+  const { documentId, contentHash, pageFrom, pageTo, area } = place;
+  return JSON.stringify({ documentId, contentHash, pageFrom, pageTo, area });
 }
 
-function parseArea(stored: string): PageArea {
-  const value: unknown = JSON.parse(stored);
-  if (isRecord(value)) {
-    const { kind, sheet, from, to } = value;
-    if (
-      kind === "rows" &&
-      isUnit(from) &&
-      isUnit(to) &&
-      (sheet === null || typeof sheet === "string")
-    ) {
-      return { kind, sheet, from, to };
-    }
-    if (
-      kind === "page" ||
-      kind === "slide" ||
-      kind === "section" ||
-      kind === "lines" ||
-      kind === "time"
-    ) {
-      return { kind };
-    }
-  }
-  throw new Error("A cited page's area couldn't be read.");
-}
+const parseArea = (stored: string) => parsePageArea(stored, parseColumnSpan);
 
 const isBox = (value: unknown): boolean =>
   isRecord(value) &&
@@ -168,7 +140,10 @@ function checked(page: DrawnPage): DrawnPage {
   return page;
 }
 
+type PageTable = "cited_pages" | "cited_page_slices";
+
 interface Row {
+  tbl: PageTable;
   id: string;
   document_id: string;
   content_hash: string;
@@ -237,7 +212,19 @@ export interface CitedPagesOptions {
 
 export function createCitedPages(options: CitedPagesOptions) {
   const { db, now, retention, log } = options;
-  const folder = join(options.dataDir, CITED_PAGES_FOLDER);
+  const stores = [
+    { table: "cited_pages" as const, folder: join(options.dataDir, CITED_PAGES_FOLDER) },
+    {
+      table: "cited_page_slices" as const,
+      folder: join(options.dataDir, CITED_PAGE_SLICES_FOLDER),
+    },
+  ] as const;
+  const storeOf = (sliced: boolean) => stores[sliced ? 1 : 0];
+  const storeFor = (table: PageTable) => stores[table === "cited_page_slices" ? 1 : 0];
+  const selectBoth = (where: string, extra = "", order = "") =>
+    `${stores
+      .map((s) => `SELECT '${s.table}' AS tbl, ${COLUMNS}${extra} FROM ${s.table} WHERE ${where}`)
+      .join(" UNION ALL ")}${order}`;
   const lifetime = new AbortController();
   /** The turn in the background queue, while one is queued or running. */
   let turn: BackgroundJob | null = null;
@@ -255,10 +242,12 @@ export function createCitedPages(options: CitedPagesOptions) {
   const waiting = () =>
     db
       .all<Row>(
-        `SELECT ${COLUMNS} FROM cited_pages
-         WHERE deleted_at IS NULL AND image_type IS NULL AND tries < ?
-         ORDER BY created_at, rowid`,
-        [MAX_TRIES],
+        selectBoth(
+          "deleted_at IS NULL AND image_type IS NULL AND tries < ?",
+          ", created_at",
+          " ORDER BY created_at",
+        ),
+        [MAX_TRIES, MAX_TRIES],
       )
       .find((row) => !resting.has(row.id));
 
@@ -297,12 +286,13 @@ export function createCitedPages(options: CitedPagesOptions) {
 
   /** Writes the picture whole under a name of its own, then records it. */
   async function save(row: Row, page: DrawnPage): Promise<void> {
-    await mkdir(folder, { recursive: true });
+    const store = storeFor(row.tbl);
+    await mkdir(store.folder, { recursive: true });
     const name = fileName(row.id, page.type);
-    const writing = join(folder, `${name}.${randomUUID()}.writing`);
+    const writing = join(store.folder, `${name}.${randomUUID()}.writing`);
     try {
       await writeFile(writing, page.data, { flush: true });
-      await rename(writing, join(folder, name));
+      await rename(writing, join(store.folder, name));
     } catch (error) {
       await rm(writing, { force: true });
       throw error;
@@ -311,11 +301,11 @@ export function createCitedPages(options: CitedPagesOptions) {
     if (lifetime.signal.aborted) return;
     const at = now();
     db.transaction(() => {
-      if (!db.get("SELECT 1 FROM cited_pages WHERE id = ? AND deleted_at IS NULL", [row.id])) {
+      if (!db.get(`SELECT 1 FROM ${store.table} WHERE id = ? AND deleted_at IS NULL`, [row.id])) {
         return;
       }
       db.run(
-        `UPDATE cited_pages SET image_type = ?, width = ?, height = ?, text = ?, saved_at = ?,
+        `UPDATE ${store.table} SET image_type = ?, width = ?, height = ?, text = ?, saved_at = ?,
            updated_at = ?
          WHERE id = ?`,
         [page.type, page.width, page.height, JSON.stringify(page.text), at, at, row.id],
@@ -336,15 +326,16 @@ export function createCitedPages(options: CitedPagesOptions) {
    * have failed. One whose file didn't have the version cited isn't counted.
    */
   function notSaved(row: Row, error: unknown): void {
+    const table = storeFor(row.tbl).table;
     const counted = !(error instanceof NotTheVersionCited);
     // Counted where it is stored: a Citation made during the drawing set the count back.
     const stored = counted
       ? db.get<{ tries: number }>(
-          `UPDATE cited_pages SET tries = tries + 1, updated_at = ?
+          `UPDATE ${table} SET tries = tries + 1, updated_at = ?
            WHERE id = ? AND deleted_at IS NULL RETURNING tries`,
           [now(), row.id],
         )
-      : db.get<{ tries: number }>("SELECT tries FROM cited_pages WHERE id = ?", [row.id]);
+      : db.get<{ tries: number }>(`SELECT tries FROM ${table} WHERE id = ?`, [row.id]);
     const tries = stored?.tries ?? row.tries;
     log.warn("citedPage.notSaved", {
       documentId: row.document_id,
@@ -433,6 +424,7 @@ export function createCitedPages(options: CitedPagesOptions) {
           ) {
             continue;
           }
+          const store = storeOf(place.sliced);
           const params = [
             place.documentId,
             place.contentHash,
@@ -441,7 +433,7 @@ export function createCitedPages(options: CitedPagesOptions) {
             place.area,
           ];
           const known = db.get<Pick<Row, "id" | "image_type">>(
-            `SELECT id, image_type FROM cited_pages
+            `SELECT id, image_type FROM ${store.table}
              WHERE document_id = ? AND content_hash = ? AND page_from = ? AND page_to = ?
                AND area = ? AND deleted_at IS NULL`,
             params,
@@ -449,7 +441,7 @@ export function createCitedPages(options: CitedPagesOptions) {
           if (known) {
             if (known.image_type === null) {
               db.run(
-                "UPDATE cited_pages SET tries = 0, updated_at = ? WHERE id = ? AND tries > 0",
+                `UPDATE ${store.table} SET tries = 0, updated_at = ? WHERE id = ? AND tries > 0`,
                 [at, known.id],
               );
               resting.delete(known.id);
@@ -459,7 +451,7 @@ export function createCitedPages(options: CitedPagesOptions) {
             continue;
           }
           db.run(
-            `INSERT INTO cited_pages (id, document_id, content_hash, page_from, page_to, area,
+            `INSERT INTO ${store.table} (id, document_id, content_hash, page_from, page_to, area,
                created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
             [randomUUID(), ...params, at, at],
@@ -483,8 +475,9 @@ export function createCitedPages(options: CitedPagesOptions) {
       if (!isRecord(citation)) throw new InvalidInputError("A Citation must be an object.");
       const place = placeOf(citation);
       if (!place?.contentHash || place.area === null) return null;
+      const store = storeOf(place.sliced);
       const row = db.get<Row>(
-        `SELECT ${COLUMNS} FROM cited_pages
+        `SELECT '${store.table}' AS tbl, ${COLUMNS} FROM ${store.table}
          WHERE document_id = ? AND content_hash = ? AND page_from = ? AND page_to = ?
            AND area = ? AND deleted_at IS NULL`,
         [place.documentId, place.contentHash, place.pageFrom, place.pageTo, place.area],
@@ -494,7 +487,7 @@ export function createCitedPages(options: CitedPagesOptions) {
       if (!row || !type || !row.width || !row.height) return null;
       let data: Buffer;
       try {
-        data = await readFile(join(folder, fileName(row.id, type)));
+        data = await readFile(join(store.folder, fileName(row.id, type)));
       } catch (error) {
         if (!isGone(error)) throw error;
         log.warn("citedPage.missing", { documentId: row.document_id });
@@ -515,7 +508,7 @@ export function createCitedPages(options: CitedPagesOptions) {
      * the rest go. Null when no page is saved or waiting.
      */
     collector(): { cite(citation: CitationFields): void; collect(): void } | null {
-      const rows = db.all<Row>(`SELECT ${COLUMNS} FROM cited_pages WHERE deleted_at IS NULL`);
+      const rows = db.all<Row>(selectBoth("deleted_at IS NULL"));
       if (rows.length === 0) return null;
       const byDocument = new Map<string, Row[]>();
       for (const row of rows) {
@@ -527,7 +520,9 @@ export function createCitedPages(options: CitedPagesOptions) {
       const keep = (place: Place, overlapping: boolean) => {
         for (const row of byDocument.get(place.documentId) ?? []) {
           if (place.contentHash !== null && row.content_hash !== place.contentHash) continue;
-          if (place.area !== null && row.area !== place.area) continue;
+          if (place.area !== null) {
+            if (row.tbl !== storeOf(place.sliced).table || row.area !== place.area) continue;
+          }
           const same = overlapping
             ? row.page_from <= place.pageTo && row.page_to >= place.pageFrom
             : row.page_from === place.pageFrom && row.page_to === place.pageTo;
@@ -548,14 +543,14 @@ export function createCitedPages(options: CitedPagesOptions) {
           for (const unit of units) {
             const pageFrom = unit.pageFrom ?? 1;
             const pageTo = unit.pageTo ?? Number.MAX_SAFE_INTEGER;
-            keep({ ...unit, pageFrom, pageTo, area: null }, true);
+            keep({ ...unit, pageFrom, pageTo, area: null, sliced: false }, true);
           }
           const gone = rows.filter((row) => !kept.has(row.id));
           if (gone.length === 0) return;
           const at = now();
           db.transaction(() => {
             for (const row of gone) {
-              db.run("UPDATE cited_pages SET deleted_at = ?, updated_at = ? WHERE id = ?", [
+              db.run(`UPDATE ${row.tbl} SET deleted_at = ?, updated_at = ? WHERE id = ?`, [
                 at,
                 at,
                 row.id,
@@ -572,26 +567,28 @@ export function createCitedPages(options: CitedPagesOptions) {
      * quit left half written. At start-up, before any page is drawn.
      */
     sweep(): void {
-      let names: string[];
-      try {
-        names = readdirSync(folder);
-      } catch (error) {
-        if (!isGone(error)) log.warn("citedPage.sweep", { reason: reasonOf(error) });
-        return;
-      }
-      const named = new Set<string>();
-      for (const row of db.all<{ id: string; image_type: string | null }>(
-        "SELECT id, image_type FROM cited_pages WHERE deleted_at IS NULL AND image_type IS NOT NULL",
-      )) {
-        const type = imageType(row.image_type);
-        if (type) named.add(fileName(row.id, type));
-      }
-      for (const name of names) {
-        if (named.has(name)) continue;
+      for (const store of stores) {
+        let names: string[];
         try {
-          rmSync(join(folder, name), { force: true });
+          names = readdirSync(store.folder);
         } catch (error) {
-          log.warn("citedPage.sweep", { reason: reasonOf(error) });
+          if (!isGone(error)) log.warn("citedPage.sweep", { reason: reasonOf(error) });
+          continue;
+        }
+        const named = new Set<string>();
+        for (const row of db.all<{ id: string; image_type: string | null }>(
+          `SELECT id, image_type FROM ${store.table} WHERE deleted_at IS NULL AND image_type IS NOT NULL`,
+        )) {
+          const type = imageType(row.image_type);
+          if (type) named.add(fileName(row.id, type));
+        }
+        for (const name of names) {
+          if (named.has(name)) continue;
+          try {
+            rmSync(join(store.folder, name), { force: true });
+          } catch (error) {
+            log.warn("citedPage.sweep", { reason: reasonOf(error) });
+          }
         }
       }
     },
@@ -601,7 +598,11 @@ export function createCitedPages(options: CitedPagesOptions) {
       const before = new Date(
         Date.parse(now()) - RECENTLY_DELETED_DAYS * 24 * 60 * 60 * 1000,
       ).toISOString();
-      db.run("DELETE FROM cited_pages WHERE deleted_at IS NOT NULL AND deleted_at < ?", [before]);
+      for (const store of stores) {
+        db.run(`DELETE FROM ${store.table} WHERE deleted_at IS NOT NULL AND deleted_at < ?`, [
+          before,
+        ]);
+      }
     },
 
     /** Stops: a drawing under way is dropped, to be drawn again at the next start. */

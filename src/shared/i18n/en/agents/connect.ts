@@ -5,6 +5,8 @@ export const messages = {
   // The consent to start the agent for a check in the background (#3606).
   "agents.connect.background":
     "Checks and note requests run {agent} in the background on your Claude plan or API key.",
+  "agents.connect.background.antigravity":
+    "Note requests run Antigravity in the note’s conversation; ask for a check there.",
   // The consent to start Codex for a check in the background, and what it reads of its own (#3639).
   "agents.connect.background.codex":
     "Checks run Codex in the background on your ChatGPT plan or API key.",
@@ -12,6 +14,10 @@ export const messages = {
     "Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else.",
   "agents.connect.background.details":
     "Only while no AI model is set up here: nothing opens and no chat is added. A check works only through IncarnaMind; in a note’s conversation it also uses its own tools, as its own settings allow.",
+  "agents.connect.background.gemini":
+    "Note requests run Gemini CLI in the note’s conversation; ask for a check there.",
+  "agents.connect.background.goose":
+    "Note requests run Goose in the note’s conversation; ask for a check there.",
   "agents.connect.background.kimi":
     "Note requests run Kimi Code in the note’s conversation; ask for a check there.",
   "agents.connect.background.managedSettings":
@@ -21,7 +27,7 @@ export const messages = {
   "agents.connect.backup":
     "It keeps a copy of that file as it is now at {path}, until you disconnect.",
   "agents.connect.body":
-    "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds, Folders and Tags of what it may read, sending it only the numbers. Everything it lists or reads goes to the AI model {agent} uses, under that service’s terms; some plans may train on it. When you ask it to organize Documents, it can read their opening text and the names and ids of Tags used on Documents in its shared Folders. Its suggestions wait for your confirmation.",
+    "It can read the Folders you share, with the Folders inside them, and the notes, meetings and Canvases in them, with each meeting’s Transcript and the speakers’ names it holds; with Not in a Folder, also the notes and Canvases it writes there. All your Documents and notes means every Folder, those you make later too, and what is in no Folder, your notes there included, but not the examples: once you ask it something in an example or press Check there with it, it reads that example’s note, with anything you typed in it, and the example’s own Documents, for as long as IncarnaMind keeps that request. A Folder that keeps its work inside it is never part of that, and is shared only on its own. Listing them sends each Folder’s name, internal id and place among them, the name, kind and internal id of each Document in it, each note’s name, internal id and last-change time, with when a meeting started, and each Canvas’s title, internal id, version and last-change time; reading a Canvas sends its HTML and its files’ names, kinds and sizes. IncarnaMind can also run code for it on this computer: over a sheet or CSV file in those Folders, sending it what the code gives, and over the names, kinds and Folders of what it may read, sending it only the numbers. Everything it lists or reads goes to the AI model {agent} uses, under that service’s terms; some plans may train on it.",
   "agents.connect.cancel": "Cancel",
   "agents.connect.codexInstructions":
     "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",

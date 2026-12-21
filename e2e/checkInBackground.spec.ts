@@ -6,6 +6,7 @@ import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { processRunning } from "../tests/helpers/processRunning";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   agentsToConnect,
@@ -26,7 +27,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   urlsOpened,
   writeNote,
 } from "./app";
@@ -69,7 +69,15 @@ test.afterEach(async () => {
 
 /** What the stand-in does at its next start. */
 const nextRun = (
-  mode: "check" | "wait" | "signed-out" | "limit" | "outside" | "extra-tool" | "old",
+  mode:
+    | "check"
+    | "wait"
+    | "signed-out"
+    | "limit"
+    | "outside"
+    | "extra-tool"
+    | "old"
+    | "config-read-fail",
 ) => writeFile(join(bin, "mode"), mode);
 
 /** Saves a screenshot when INCARNAMIND_SCREENSHOTS names a folder for them. */
@@ -110,14 +118,7 @@ async function connected(
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -182,7 +183,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await button.focus();
     await window.keyboard.press("Enter");
     await expect(button).toHaveAttribute("data-state", "checking");
-    await expect(button.locator(".note-check-words")).toHaveText("Checking…");
+    await expect(button.locator(".note-check-words")).toHaveText("Checking… 0 of 2");
     await expect(button).toHaveAttribute("title", "Checking this note in Claude Code.");
     await expect(window.getByTestId("check-card")).toHaveCount(0);
     const stop = window.getByTestId("note-check-stop");
@@ -194,9 +195,9 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await expect(asked).toHaveText("Checking this note in Claude Code.");
     await expect(asked).toHaveClass(/\bsr-only\b/);
     const card = window.getByTestId("check-card");
-    await expect(card.getByTestId("check-card-head")).toHaveText(
-      "Checking this note in Claude Code.",
-    );
+    await expect(card.getByTestId("check-card-head")).toHaveAttribute("data-stage", "checking");
+    await expect(card.getByTestId("check-card-head")).toContainText("Checking…");
+    await expect(card.getByTestId("check-card-head-aside")).toHaveText("0 of 2");
     await expect(card.getByTestId("check-card-foot")).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
     await expect(card.getByRole("button", { name: "Check", exact: true })).toHaveCount(0);
@@ -258,7 +259,7 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await both(app, window, "background-signed-out", async () => {
       await expect(asked).toHaveText("Claude Code 尚未在这台电脑上登录。");
       await expect(window.getByTestId("checks-asked-sign-in")).toHaveText("登录");
-      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("再次核对");
+      await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("重新核对");
       await expect(window.getByTestId("check-card")).not.toContainText("设置 AI 模型");
     });
     await nextRun("limit");
@@ -394,8 +395,25 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       { folderId },
     );
     await open(window, second);
-    await nextRun("limit");
+    await nextRun("config-read-fail");
     await checkNote(window);
+    await expect(asked).toHaveText(
+      "The settings of Codex couldn’t be read, so the check didn’t start. Try again.",
+    );
+    await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("Try again");
+    await test.info().attach("codex-settings-unreadable-en", {
+      body: await window.screenshot({ animations: "disabled" }),
+      contentType: "image/png",
+    });
+    await both(app, window, "codex-settings-unreadable", async () => {
+      await expect(asked).toHaveText("无法读取 Codex 的设置，核对没有开始。再试一次。");
+      await test.info().attach("codex-settings-unreadable-zh-CN", {
+        body: await window.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      });
+    });
+    await nextRun("limit");
+    await pointAndClick(window, window.getByTestId("checks-asked-line-ask"));
     await expect(asked).toHaveText(
       "Codex stopped before finishing. Check your sign-in and usage in Codex.",
     );

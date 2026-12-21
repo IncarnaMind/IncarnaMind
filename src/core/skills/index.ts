@@ -26,14 +26,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { translate } from "../../shared/i18n";
 import { skillNameFrom } from "../../shared/skillName";
 import {
   SKILL_LIMITS,
   type Skill,
-  type SkillAvailability,
   type SkillDraft,
   type SkillFile,
   type SkillImportCheck,
@@ -43,7 +42,7 @@ import {
 } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { type BuiltInSkill, readBuiltInSkills } from "./builtIn";
+import * as builtInSkills from "./builtIn";
 import {
   editSkillMd,
   MAX_NAME_LENGTH,
@@ -55,7 +54,6 @@ import {
   INSTRUCTIONS_FILE,
   inSkillOrder,
   insidePath,
-  isWithin,
   readSkillSource,
   type SkillLimits,
   type SkillSourceFile,
@@ -64,78 +62,6 @@ import { composeSkillMd, MAX_DESCRIPTION_LENGTH, oneLine, skillZip } from "./wri
 
 /** Previews kept for importing; an older one is forgotten when a newer one comes. */
 const MAX_PENDING_IMPORTS = 3;
-
-/** The most of one file `readFile` gives the model, in characters. */
-const MAX_SKILL_FILE_CHARS = 60_000;
-
-/** File types that are scripts wherever they are in a Skill. */
-const SCRIPT_EXTENSIONS = new Set([
-  "py",
-  "sh",
-  "bash",
-  "zsh",
-  "js",
-  "mjs",
-  "cjs",
-  "ts",
-  "rb",
-  "pl",
-  "ps1",
-  "bat",
-  "cmd",
-]);
-
-const isScript = (path: string): boolean =>
-  path.startsWith("scripts/") || SCRIPT_EXTENSIONS.has(path.split(".").at(-1)?.toLowerCase() ?? "");
-
-/** A Skill as the system prompt lists it: its name and description only. */
-export interface SkillSummary {
-  name: string;
-  description: string;
-}
-
-/** A Skill's full instructions (SKILL.md without its frontmatter) and its files. */
-export interface LoadedSkill {
-  name: string;
-  instructions: string;
-  files: SkillFile[];
-}
-
-/** One of a Skill's scripts, found for running. */
-export interface SkillScript {
-  skillId: string;
-  skillName: string;
-  /** The Skill's folder in the data folder: absolute, links resolved. */
-  skillDir: string;
-  /** The script's path inside the Skill, "/" between folders, e.g. "scripts/convert.py". */
-  path: string;
-}
-
-/** What one Answer may use. Release it when the Answer ends. */
-export interface SkillSession {
-  /** The enabled Skills other than the forced one, by name. */
-  listed: SkillSummary[];
-  /** The Skill the Question forces, loaded up front, or null. */
-  forced: LoadedSkill | null;
-  /** Whether any Skill this Answer may use has scripts. */
-  hasScripts: boolean;
-  /**
-   * The Skill named `name`, if this Answer may use it: its id and its folder
-   * in the data folder (absolute), for what a call naming it can do (its
-   * Effects, see ./tools). Null for any other name.
-   */
-  skill(name: string): Pick<SkillScript, "skillId" | "skillDir"> | null;
-  /** A Skill's instructions (`use_skill`). Throws for a Skill this Answer can't use. */
-  load(name: string): Promise<LoadedSkill>;
-  /** One of a Skill's files, as text (`read_skill_file`). Throws for anything outside the Skill. */
-  readFile(name: string, path: string): Promise<string>;
-  /**
-   * One of a Skill's scripts, to run (`run_skill_script`). Throws for a Skill
-   * this Answer can't use, or a path that isn't one of its scripts.
-   */
-  script(name: string, path: string): Promise<SkillScript>;
-  release(): void;
-}
 
 interface SkillRow {
   id: string;
@@ -188,12 +114,8 @@ const toSkill = (row: SkillRow): Skill => ({
   updatedAt: row.updated_at,
 });
 
-const templateMetadata = { "incarnamind-kind": "meeting-template" };
-const isMeetingTemplate = (frontmatter: SkillFrontmatter) =>
-  frontmatter.metadata["incarnamind-kind"] === templateMetadata["incarnamind-kind"];
-
 const describe = (files: readonly SkillSourceFile[]): SkillFile[] =>
-  files.map((file) => ({ path: file.path, size: file.data.length, script: isScript(file.path) }));
+  files.map((file) => ({ path: file.path, size: file.data.length, script: false }));
 
 function parseId(value: unknown, what: string): string {
   if (typeof value !== "string" || value === "") {
@@ -291,10 +213,6 @@ export function createSkills(options: SkillsOptions) {
   const incoming = join(directory, ".incoming");
   const folderOf = (skillId: string) => join(directory, skillId);
   const pending = new Map<string, Staged>();
-  /** Sessions using each Skill, by id. */
-  const references = new Map<string, number>();
-  /** Removed Skills whose folders wait for their last session to end. */
-  const doomed = new Set<string>();
 
   // Imports and removals one at a time, so two imports of one name can't both add it.
   let queue: Promise<unknown> = Promise.resolve();
@@ -307,8 +225,9 @@ export function createSkills(options: SkillsOptions) {
   const rows = (where = LIVE, params: string[] = []) =>
     db.all<SkillRow>(`SELECT ${COLUMNS} FROM skills WHERE ${where} ${ORDER}`, params);
 
-  /** The live Skill with this name: the oldest, should a sync ever bring two. */
-  const rowNamed = (name: string) => rows(`${LIVE} AND name = ?`, [name])[0];
+  /** The live meeting template with this name: the oldest, should a sync ever bring two. */
+  const rowNamed = (name: string) =>
+    rows(`${LIVE} AND meeting_template != 0 AND name = ?`, [name])[0];
 
   const rowOf = (skillId: unknown): SkillRow => {
     const row = db.get<SkillRow>(`SELECT ${COLUMNS} FROM skills WHERE id = ? AND ${LIVE}`, [
@@ -378,60 +297,6 @@ export function createSkills(options: SkillsOptions) {
     return parsed.body;
   }
 
-  async function readSkillFile(row: SkillRow, path: unknown): Promise<string> {
-    const segments = typeof path === "string" ? insidePath(path) : null;
-    if (!segments || segments.length === 0) {
-      throw new Error(
-        `Give a path inside the Skill "${row.name}", such as one of its files listed by use_skill.`,
-      );
-    }
-    const wanted = segments.join("/");
-    const files = filesOf(row);
-    if (!files.some((file) => file.path === wanted)) {
-      throw new Error(
-        `The Skill "${row.name}" has no file ${wanted}. Its files: ${files.map((file) => file.path).join(", ")}.`,
-      );
-    }
-    let text: string | null;
-    try {
-      const base = await realpath(folderOf(row.id));
-      const real = await realpath(join(base, ...segments));
-      // The folder holds no links, but a file read must never leave it.
-      if (!isWithin(base, real)) throw new Error("outside");
-      text = asText(await readFile(real));
-    } catch {
-      throw new Error(`${wanted} can't be read from the Skill "${row.name}".`);
-    }
-    if (text === null) throw new Error(`${wanted} isn't a text file, so it can't be read.`);
-    if (text.length <= MAX_SKILL_FILE_CHARS) return text;
-    return `${text.slice(0, MAX_SKILL_FILE_CHARS)}\n\n[… cut: ${wanted} is ${text.length} characters long; this is the first ${MAX_SKILL_FILE_CHARS}.]`;
-  }
-
-  /** One of the Skill's scripts, checked to be a script file listed for it, inside its folder. */
-  async function scriptOf(row: SkillRow, path: unknown): Promise<SkillScript> {
-    const scripts = filesOf(row).filter((file) => file.script);
-    const listed = scripts.map((file) => file.path).join(", ") || "none";
-    const segments = typeof path === "string" ? insidePath(path) : null;
-    if (!segments || segments.length === 0) {
-      throw new Error(
-        `Give the path of a script inside the Skill "${row.name}". Its scripts: ${listed}.`,
-      );
-    }
-    const wanted = segments.join("/");
-    if (!scripts.some((file) => file.path === wanted)) {
-      throw new Error(`The Skill "${row.name}" has no script ${wanted}. Its scripts: ${listed}.`);
-    }
-    try {
-      const skillDir = await realpath(folderOf(row.id));
-      const real = await realpath(join(skillDir, ...segments));
-      // The folder holds no links, but a script run must never be outside it.
-      if (!isWithin(skillDir, real)) throw new Error("outside");
-      return { skillId: row.id, skillName: row.name, skillDir, path: wanted };
-    } catch {
-      throw new Error(`${wanted} can't be found in the Skill "${row.name}".`);
-    }
-  }
-
   /**
    * Makes `files` the folder of the Skill `skillId`, then writes its row with
    * `writeRow`; puts the old files back if that fails. Synchronous: built-in
@@ -479,7 +344,7 @@ export function createSkills(options: SkillsOptions) {
    * and so is a removed built-in Skill unless `restoring`. Returns the Skill
    * installed or updated, or null if nothing changed.
    */
-  function installBuiltIn(skill: BuiltInSkill, restoring: boolean): SkillRow | null {
+  function installBuiltIn(skill: builtInSkills.BuiltInSkill, restoring: boolean): SkillRow | null {
     const { frontmatter, digest } = skill;
     const files = JSON.stringify(describe(skill.files));
     const at = now();
@@ -498,7 +363,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.compatibility,
             files,
             digest,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             live.id,
           ],
@@ -521,7 +386,7 @@ export function createSkills(options: SkillsOptions) {
           frontmatter.compatibility,
           files,
           digest,
-          Number(isMeetingTemplate(frontmatter)),
+          Number(builtInSkills.isMeetingTemplate(frontmatter)),
           at,
           at,
         ],
@@ -535,7 +400,7 @@ export function createSkills(options: SkillsOptions) {
   const builtIns =
     options.builtInSkills === undefined
       ? []
-      : readBuiltInSkills(options.builtInSkills, options.reportError);
+      : builtInSkills.readBuiltInSkills(options.builtInSkills, options.reportError);
   for (const skill of builtIns) {
     try {
       installBuiltIn(skill, false);
@@ -585,7 +450,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.license,
             frontmatter.compatibility,
             files,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             skillId,
           ],
@@ -601,7 +466,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.license,
             frontmatter.compatibility,
             files,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             at,
           ],
@@ -618,8 +483,8 @@ export function createSkills(options: SkillsOptions) {
   }
 
   return {
-    /** Live Skills, in name order. */
-    list: (): Skill[] => rows().map(toSkill),
+    /** Live meeting templates, in name order. Non-template Skills stay in SQLite, unlisted. */
+    list: (): Skill[] => rows(`${LIVE} AND meeting_template != 0`).map(toSkill),
 
     get: (skillId: unknown): Skill => toSkill(rowOf(skillId)),
 
@@ -665,7 +530,7 @@ export function createSkills(options: SkillsOptions) {
         pending.delete(old);
       }
       const preview: SkillImportPreview = {
-        meetingTemplate: isMeetingTemplate(parsed.frontmatter),
+        meetingTemplate: builtInSkills.isMeetingTemplate(parsed.frontmatter),
         importId,
         source: path,
         name,
@@ -688,6 +553,9 @@ export function createSkills(options: SkillsOptions) {
         }
         pending.delete(importId);
         const { frontmatter } = staged;
+        if (!builtInSkills.isMeetingTemplate(frontmatter)) {
+          throw new InvalidInputError({ key: "error.meeting.template" });
+        }
         const existing = rowNamed(frontmatter.name);
         // Restored since it was previewed: the built-in Skill's files stay as they are.
         if (existing && existing.built_in !== 0) {
@@ -739,8 +607,7 @@ export function createSkills(options: SkillsOptions) {
         const row = rowOf(id);
         const at = now();
         db.run("UPDATE skills SET deleted_at = ?, updated_at = ? WHERE id = ?", [at, at, row.id]);
-        if ((references.get(row.id) ?? 0) > 0) doomed.add(row.id);
-        else await removeFolder(row.id);
+        await removeFolder(row.id);
       });
     },
 
@@ -803,16 +670,17 @@ export function createSkills(options: SkillsOptions) {
       return { name: row.name, description: row.description, steps: await instructionsOf(row) };
     },
 
-    /** Saves a new Skill from a draft. A name another Skill has is refused. */
+    /** Saves a new meeting template from a draft. A name another template has is refused. */
     create(input: unknown): Promise<SkillSaveResult> {
       const draft = parseDraft(input);
       return serially(async () => {
         const checked = checkDraft(draft, (name) => rowNamed(name) !== undefined);
         if (!checked.ok) return checked;
-        const meetingTemplate = isRecord(input) && input.meetingTemplate === true;
-        const kept = meetingTemplate
-          ? { license: null, compatibility: null, metadata: templateMetadata }
-          : undefined;
+        const kept = {
+          license: null,
+          compatibility: null,
+          metadata: builtInSkills.templateMetadata,
+        };
         const skill = await commit(stagedFrom(checked.draft, kept), undefined);
         return { ok: true, skill };
       });
@@ -867,14 +735,17 @@ export function createSkills(options: SkillsOptions) {
      * The built-in Skills that aren't installed, by name: those the User
      * removed. A name the User's own Skill has taken isn't among them.
      */
-    removedBuiltIns: (): string[] =>
-      builtIns.filter((skill) => rowNamed(skill.name) === undefined).map((skill) => skill.name),
+    removedBuiltIns: (options?: builtInSkills.BuiltInScope): string[] =>
+      builtInSkills
+        .builtInsInScope(builtIns, options)
+        .filter((skill) => rowNamed(skill.name) === undefined)
+        .map((skill) => skill.name),
 
     /** Installs the removed built-in Skills again, turned on, from the app's copy. Returns them. */
-    restoreBuiltIns(): Promise<Skill[]> {
+    restoreBuiltIns(options?: builtInSkills.BuiltInScope): Promise<Skill[]> {
       return serially(async () => {
         const restored: Skill[] = [];
-        for (const skill of builtIns) {
+        for (const skill of builtInSkills.builtInsInScope(builtIns, options)) {
           if (rowNamed(skill.name)) continue;
           const row = installBuiltIn(skill, true);
           if (row) restored.push(toSkill(row));
@@ -883,86 +754,7 @@ export function createSkills(options: SkillsOptions) {
       });
     },
 
-    /** Whether a Skill that is on has scripts: Answers could then run them (unless turned off). */
-    anyEnabledWithScripts: (): boolean =>
-      rows(`${LIVE} AND enabled = 1`).some((row) => filesOf(row).some((file) => file.script)),
-
-    /** Whether the Skill named `name` can be used now. */
-    availability(name: string): SkillAvailability {
-      const row = rowNamed(name);
-      return !row ? "removed" : row.enabled ? "enabled" : "disabled";
-    },
-
-    /**
-     * What an Answer may use: the enabled Skills, and the forced one (which
-     * must be enabled), loaded. Throws if the forced Skill can't be used.
-     */
-    async openSession(forcedName: string | null): Promise<SkillSession> {
-      const usable = new Map<string, SkillRow>();
-      for (const row of rows(`${LIVE} AND enabled = 1`)) {
-        if (!usable.has(row.name)) usable.set(row.name, row);
-      }
-      const forcedRow = forcedName === null ? null : usable.get(forcedName);
-      if (forcedName !== null && !forcedRow) {
-        throw new Error(`The Skill "${forcedName}" is turned off or has been removed.`);
-      }
-
-      const held = [...usable.values()].map((row) => row.id);
-      for (const id of held) references.set(id, (references.get(id) ?? 0) + 1);
-      let released = false;
-      const release = () => {
-        if (released) return;
-        released = true;
-        for (const id of held) {
-          const left = (references.get(id) ?? 1) - 1;
-          if (left > 0) {
-            references.set(id, left);
-            continue;
-          }
-          references.delete(id);
-          if (doomed.delete(id)) void removeFolder(id);
-        }
-      };
-
-      const load = async (row: SkillRow): Promise<LoadedSkill> => ({
-        name: row.name,
-        instructions: await instructionsOf(row),
-        files: filesOf(row),
-      });
-      const usableRow = (name: unknown): SkillRow => {
-        const row = typeof name === "string" ? usable.get(name) : undefined;
-        if (row) return row;
-        const names = [...usable.keys()];
-        throw new Error(
-          names.length
-            ? `There is no Skill named "${String(name)}". The Skills are: ${names.join(", ")}.`
-            : "There are no Skills to use.",
-        );
-      };
-
-      try {
-        return {
-          listed: [...usable.values()]
-            .filter((row) => row !== forcedRow)
-            .map((row) => ({ name: row.name, description: row.description })),
-          forced: forcedRow ? await load(forcedRow) : null,
-          hasScripts: [...usable.values()].some((row) => filesOf(row).some((file) => file.script)),
-          skill: (name) => {
-            const row = usable.get(name);
-            return row ? { skillId: row.id, skillDir: folderOf(row.id) } : null;
-          },
-          load: (name) => load(usableRow(name)),
-          readFile: (name, path) => readSkillFile(usableRow(name), path),
-          script: (name, path) => scriptOf(usableRow(name), path),
-          release,
-        };
-      } catch (error) {
-        release();
-        throw error;
-      }
-    },
-
-    /** Forgets previews. The files of Skills in use stay until the next start sweeps them. */
+    /** Forgets previews. */
     close(): void {
       pending.clear();
     },

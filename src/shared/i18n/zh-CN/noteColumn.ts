@@ -1,9 +1,10 @@
 import type { messages as english } from "../en/noteColumn";
 
 export const messages = {
+  "noteColumn.analysis.busy": "Python 正在处理其他分析",
+  "noteColumn.analysis.stillStarting": "Python 仍在启动中",
   "noteColumn.changed.one": "修改了 1 个段落",
   "noteColumn.changed.other": "修改了 {count} 个段落",
-  "noteColumn.citation": "引用 {number}",
   "noteColumn.close": "隐藏对话",
   "noteColumn.command.closed": "未运行命令：回答前 IncarnaMind 已关闭",
   "noteColumn.command.closedWith": "未运行，回答前 IncarnaMind 已关闭：{purpose}",
@@ -26,6 +27,7 @@ export const messages = {
   "noteColumn.discard": "舍弃",
   "noteColumn.discarded": "已舍弃这条消息。",
   "noteColumn.discarded.alreadyBack": "这条消息已经恢复了。",
+  "noteColumn.discarded.couldNotBringBack": "无法恢复这条消息：{reason}",
   "noteColumn.discarded.gone": "该对话已删除，无法恢复这条消息。",
   "noteColumn.done.helper": "让一个子智能体做了其中一部分",
   "noteColumn.done.ownTool": "用了它自己的一个工具",
@@ -38,6 +40,7 @@ export const messages = {
   "noteColumn.failed.create_mind.any": "未能新建笔记",
   "noteColumn.failed.hand_over_file": "未能将“{summary}”加入资料库",
   "noteColumn.failed.hand_over_file.any": "未能将文件加入资料库",
+  "noteColumn.failed.libraryIndex": "无法查看资料库目录",
   "noteColumn.failed.named": "未能完成“{summary}”",
   "noteColumn.failed.propose_changes": "未能修改“{summary}”",
   "noteColumn.failed.propose_changes.any": "未能修改笔记",
@@ -108,6 +111,7 @@ export const messages = {
   "noteColumn.reading.some": "完整阅读 {read}/{total} 个文档",
   "noteColumn.reading.unreadableOnly.one": "1 个文档无法读取",
   "noteColumn.reading.unreadableOnly.other": "{count} 个文档无法读取",
+  "noteColumn.reading.unknown": "无法确定读取了哪些文档",
   "noteColumn.reading.untouched": "{count} 个未读",
   "noteColumn.reading.viaCode": "通过分析",
   "noteColumn.readingDocs": "正在读 {count} 个文档",
@@ -141,28 +145,35 @@ export const messages = {
   "noteColumn.writeProblem": "{label}。{reason}",
   "noteColumn.writeProblem.change-count":
     "AI 没有发来任何修改，或一次发来的修改太多。可以让 AI 每次改一处。",
-  "noteColumn.writeProblem.citation": "AI 发来的引用无法使用。可以让 AI 把引用放到对应文字后面。",
+  "noteColumn.writeProblem.citation": "AI 未能放入引用、脚注或数字。请让 AI 重新读取文字后再试。",
   "noteColumn.writeProblem.connection": "当前连接不允许这个 AI 修改笔记。在设置中检查权限后再试。",
-  "noteColumn.writeProblem.empty-text":
-    "AI 没有发来可用的文字。可以让 AI 写出替换内容，或删除该段落。",
+  "noteColumn.writeProblem.empty-text": "AI 未能写入文字。请让 AI 补上缺少的文字，或删除空白部分。",
   "noteColumn.writeProblem.failed": "保存时出了问题。查看笔记，再让 AI 重试未写入的修改。",
   "noteColumn.writeProblem.figure":
-    "AI 未能按原样保留数字。可以让 AI 重新读取相关文字，再保留原有数字。",
+    "AI 未能按原样保留计算得出的数字。请让 AI 重新读取相关文字并保留该数字。",
+  "noteColumn.writeProblem.declined":
+    "之前的修改被拒绝，所以没有添加内容。请告诉 AI 把文字加在哪里。",
+  "noteColumn.writeProblem.no-folders": "AI 未能写入内容。在“设置 › AI”中为它共享文件夹后再试。",
+  "noteColumn.writeProblem.table-align":
+    "表格的对齐方式没有改变。选中单元格，使用“左对齐”“居中”或“右对齐”。",
   "noteColumn.writeProblem.formula": "AI 把引用放进了公式。可以让 AI 把引用移到公式旁边。",
-  "noteColumn.writeProblem.invalid":
-    "AI 发来的修改无法写入笔记。可以告诉 AI 具体要改哪段文字、怎么改。",
+  "noteColumn.writeProblem.invalid": "AI 未能写入内容。请告诉 AI 具体要做什么修改。",
+  "noteColumn.writeProblem.keep-yours": "这次重写试图删掉你添加的内容，已拦截以保留你的内容。",
   "noteColumn.writeProblem.markup": "AI 把工具指令写进了草稿。可以让 AI 只发送要写进笔记的内容。",
+  "noteColumn.writeProblem.newer-version":
+    "较新版本的 IncarnaMind 修改过这篇笔记。更新 IncarnaMind 后即可编辑。",
   "noteColumn.writeProblem.paragraph":
-    "AI 没能确定要修改的段落。选中文字，或告诉 AI 把新内容加在哪里。",
+    "AI 无法确定在哪里修改。选中文字，或告诉 AI 把内容加在哪里。",
   "noteColumn.writeProblem.preserve-text":
     "这项修改会删掉你写的文字。可以让 AI 修改段落时保留这些文字。",
   "noteColumn.writeProblem.read-only": "这个 AI 只能读取笔记。在连接设置中允许修改笔记后再试。",
   "noteColumn.writeProblem.reread":
     "AI 没有拿到相关段落的最新内容。可以让 AI 重新读取这些段落后再试。",
-  "noteColumn.writeProblem.table":
-    "AI 发来的修改无法用在这个表格里。可以让 AI 指定要修改的行或列。",
+  "noteColumn.writeProblem.table": "AI 对表格的修改未能写入。请告诉 AI 要改哪个表格、改什么。",
   "noteColumn.writeProblem.too-long": "AI 一次发来的文字太多。可以让 AI 分章节写入。",
-  "noteColumn.writeProblem.unavailable": "AI 无法访问笔记或所需的来源。检查共享范围后再试。",
+  "noteColumn.writeProblem.too-many": "这个 AI 一小时内写的笔记太多。请稍后再试。",
+  "noteColumn.writeProblem.unavailable":
+    "AI 无法访问所需的文件夹、笔记或来源。检查共享范围后再试。",
   "noteColumn.writeProblem.visual": "AI 未能添加或替换图片或图表。可以让 AI 单独重试这项修改。",
   "noteColumn.writeProblem.waiting": "还有修改正在写入或等待确认。等写入完成或处理完修订后再试。",
 } satisfies Record<keyof typeof english, string>;

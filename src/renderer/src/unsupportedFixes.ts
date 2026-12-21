@@ -19,9 +19,8 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCalculation,
   type ClaimCheckPart,
-  MAX_ASKED_SENTENCES,
 } from "../../core/api";
-import { checkedScope, saysNotFound } from "../../shared/claimChecks";
+import { checkedScope } from "../../shared/claimChecks";
 import { keepCheckAsView } from "../../shared/claimParts";
 import { claimHeadStateKey } from "../../shared/claimReason";
 import { readFigures } from "../../shared/figures";
@@ -100,10 +99,6 @@ export function offersNotFound(editor: Editor, claim: ShownClaim): boolean {
   );
 }
 
-/** Whether nothing in its scope was about the sentence (`saysNotFound`), with its Citations as the Mind has them now. */
-export const notFoundIn = (editor: Editor, claim: ShownClaim): boolean =>
-  saysNotFound(claim.shown, claim.check, citationsOf(editor.state, claim).length);
-
 /**
  * Whether the card offers Find sources: an unsupported sentence it can quote nothing for, with no
  * court decision and none of the cited-sentence fixes, so searching papers and the web could help.
@@ -156,14 +151,14 @@ const ASKED: Partial<Record<MessageKey, AskVerdict>> = {
  * What a sentence's card says that needs a look, as a request to the User's own AI names it
  * (#3373); null for a sentence that needs none, or the User can't change.
  */
-export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null =>
-  claim.kind === "chart" || !editor.isEditable
-    ? null
-    : (ASKED[checkStateKey(editor, claim)] ?? null);
+export const askVerdictOf = (editor: Editor, claim: ShownClaim): AskVerdict | null => {
+  if (claim.kind === "chart" || !editor.isEditable) return null;
+  if (claim.shown.state === "unsupported" && claim.check.citedCaseUnchecked) return null;
+  return ASKED[checkStateKey(editor, claim)] ?? null;
+};
 
-export function offersKeepAsView(editor: Editor, claim: ShownClaim): boolean {
-  return claim.kind !== "chart" && editor.isEditable && claim.shown.state === "contradicted";
-}
+export const offersKeepAsView = (editor: Editor, claim: ShownClaim): boolean =>
+  claim.kind !== "chart" && editor.isEditable && claim.shown.state === "contradicted";
 
 /** A number a check's calculated figure disagrees with, and the figure to write in its place. */
 export interface FigureFix {
@@ -278,18 +273,16 @@ export function askedSentenceOf(editor: Editor, claim: ShownClaim): AskedSentenc
 
 /**
  * Every sentence of the Note that needs a look, in order, each once, for one request to fix them
- * all (#3419); at most as many as one request names.
+ * all (#3419, #822).
  */
 export function askedSentences(editor: Editor): AskedSentence[] {
   const seen = new Set<string>();
-  return shownClaims(editor.state)
-    .flatMap((claim) => {
-      const asked = askedSentenceOf(editor, claim);
-      if (!asked || seen.has(asked.sentence)) return [];
-      seen.add(asked.sentence);
-      return [asked];
-    })
-    .slice(0, MAX_ASKED_SENTENCES);
+  return shownClaims(editor.state).flatMap((claim) => {
+    const asked = askedSentenceOf(editor, claim);
+    if (!asked || seen.has(asked.sentence)) return [];
+    seen.add(asked.sentence);
+    return [asked];
+  });
 }
 
 /** The contradicted sentence the selection is in, for ⌘K; null for none. */

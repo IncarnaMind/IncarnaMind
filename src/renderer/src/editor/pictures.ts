@@ -2,12 +2,14 @@ import type { Editor } from "@tiptap/core";
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
-import { PICTURE_NODE } from "../../../core/api";
+import { ANSWER_BLOCK, COMPARISON_TABLE_NODE, PICTURE_NODE } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { files } from "../core";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
+import { asOneStep } from "./editorUndo";
+import { focusNow } from "./footnoteSchema";
 
 const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
 
@@ -79,9 +81,15 @@ export async function insertPictures(
   // Where it goes, read before a large picture takes a while to be prepared: the User may type
   // meanwhile, so every change until then moves the place it was asked for.
   const position = at === undefined ? editor.state.selection.to : at;
+  const initialFrom = editor.state.selection.from;
+  const initialTo = editor.state.selection.to;
+  let userEdited = false;
   const mapping = new Mapping();
   const follow = ({ transaction }: { transaction: { docChanged: boolean; mapping: Mapping } }) => {
-    if (transaction.docChanged) mapping.appendMapping(transaction.mapping);
+    if (transaction.docChanged) {
+      mapping.appendMapping(transaction.mapping);
+      userEdited = true;
+    }
   };
   editor.on("transaction", follow);
   const kept: { type: string; attrs: Record<string, unknown> }[] = [];
@@ -105,12 +113,36 @@ export async function insertPictures(
     Math.min(Math.max(mapping.map(position), 0), editor.state.doc.content.size),
   );
   // The block the pointer or the cursor is in ends before the picture goes in.
-  const from = $at.depth > 0 ? $at.after(1) : $at.pos;
-  const atEnd = from >= editor.state.doc.content.size;
-  editor
-    .chain()
-    .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept)
-    .run();
+  let textblock = 0;
+  let appWritten = false;
+  for (let depth = 1; depth <= $at.depth; depth++) {
+    const node = $at.node(depth);
+    if (node.type.name === ANSWER_BLOCK || node.type.name === COMPARISON_TABLE_NODE)
+      appWritten = true;
+    if (textblock === 0 && node.isTextblock) textblock = depth;
+  }
+  const from = $at.depth === 0 ? $at.pos : $at.after(appWritten ? 1 : textblock || 1);
+  const next = editor.state.doc.resolve(from).nodeAfter;
+  // If the User moved the caret or edited while the picture was being prepared, keep their caret
+  // where they are typing instead of jumping it to after the picture (#1741).
+  const keepSelection =
+    userEdited ||
+    editor.state.selection.from !== initialFrom ||
+    editor.state.selection.to !== initialTo;
+  asOneStep(editor, () => {
+    const chain = editor
+      .chain()
+      .insertContentAt(
+        from,
+        next?.type.name === "paragraph" ? kept : [...kept, { type: "paragraph" }],
+        { updateSelection: false },
+      );
+    if (!keepSelection) chain.setTextSelection(from + kept.length + 1);
+    chain.run();
+  });
+  if (!document.activeElement || document.activeElement === document.body) {
+    focusNow(editor);
+  }
 }
 
 /** Asks the User for pictures on the computer and puts them in the Note, where "/" and ⌘K's Picture do. */
@@ -128,7 +160,16 @@ export function choosePictures(editor: Editor, options: PictureInsertOptions = {
     },
     { once: true },
   );
-  input.addEventListener("cancel", () => input.remove(), { once: true });
+  input.addEventListener(
+    "cancel",
+    () => {
+      input.remove();
+      if (!document.activeElement || document.activeElement === document.body) {
+        focusNow(editor);
+      }
+    },
+    { once: true },
+  );
   document.body.append(input);
   input.click();
 }

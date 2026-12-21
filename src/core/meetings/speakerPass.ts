@@ -6,12 +6,19 @@
  * where it came from. The voices a cloud service numbered as they spoke are rough, and start
  * again at each new connection: over the lines the pass is run on, its voices are the final ones.
  */
-import { lineKey, numberedVoice, SPEAKER_ME, SPEAKER_THEM } from "../../shared/speakers";
+import {
+  lineKey,
+  numberedVoice,
+  SPEAKER_ME,
+  SPEAKER_THEM,
+  SPEAKER_UNKNOWN,
+} from "../../shared/speakers";
 import type { Logger, SpeakerSeparator, VoiceTurn } from "../adapters";
 import type { AudioSource, TranscriptSpeakers } from "../api";
-import type { Cue, WordTime } from "../documents/formats/vtt";
+import type { Cue } from "../documents/formats/vtt";
 import type { SpeakerModel } from "../transcription/speakerModel";
 import type { AudioPart } from "./audioFiles";
+import { mostOverlap, overlap, speakerCuts, type TimeRange } from "./speakerCuts";
 
 /** Less of the lines' speech than this in a voice, and the pass is taken as having failed. */
 const MIN_COVERED = 0.5;
@@ -27,41 +34,11 @@ const sourceToSeparate = (call: boolean): AudioSource => (call ? "system" : "mic
 const separated = (cue: Cue, call: boolean) =>
   cue.speaker !== null && !(call && cue.speaker === SPEAKER_ME);
 
-type TimeRange = Pick<Cue, "startMs" | "endMs">;
-
-const overlap = (cue: TimeRange, turn: TimeRange) =>
-  Math.max(0, Math.min(cue.endMs, turn.endMs) - Math.max(cue.startMs, turn.startMs));
-
-const distance = (cue: Cue, turn: VoiceTurn) =>
-  Math.max(0, turn.startMs - cue.endMs, cue.startMs - turn.endMs);
-
-function mostOverlap(cue: TimeRange, turns: readonly VoiceTurn[]): number | null {
-  const shared = new Map<number, { duration: number; centerDistance: number }>();
-  let longest = 0;
-  for (const turn of turns) {
-    const ms = overlap(cue, turn);
-    if (ms === 0) continue;
-    const previous = shared.get(turn.voice);
-    const duration = (previous?.duration ?? 0) + ms;
-    let centerDistance = previous?.centerDistance ?? Infinity;
-    if (turn.startMs <= cue.startMs && turn.endMs >= cue.endMs) {
-      const distance = Math.abs((turn.startMs + turn.endMs - cue.startMs - cue.endMs) / 2);
-      centerDistance = Math.min(centerDistance, distance);
-    }
-    shared.set(turn.voice, { duration, centerDistance });
-    longest = Math.max(longest, duration);
-  }
-  const tied = [...shared].filter(([, match]) => match.duration === longest);
-  if (tied.length > 1 && tied.every(([, match]) => Number.isFinite(match.centerDistance))) {
-    tied.sort(([, a], [, b]) => a.centerDistance - b.centerDistance);
-  }
-  return tied[0]?.[0] ?? null;
-}
-
 /**
  * The lines with the voices the pass found, or null when too little of their speech has a
- * voice to trust it. Each line takes the voice it overlaps most, and a line no voice overlaps
- * takes the nearest one's, so no line is left with the label the others lost.
+ * voice to trust it. Each line takes the voice it overlaps most; a line no voice overlaps gets
+ * "Speaker ?" (or "Them" in a one-voice call whose lines are already "Me" and "Them") rather
+ * than taking a neighboring speaker's (#138, #3708).
  */
 export function labelled(
   cues: readonly Cue[],
@@ -88,87 +65,13 @@ export function labelled(
     if (voice !== null && !names.has(voice)) names.set(voice, numberedVoice(names.size + 1));
   }
   if (call && names.size < 2) for (const voice of names.keys()) names.set(voice, SPEAKER_THEM);
-  const named = turns.filter((turn) => names.has(turn.voice));
-  const nearest = (cue: Cue) =>
-    named.reduce<VoiceTurn | null>(
-      (best, turn) => (!best || distance(cue, turn) < distance(cue, best) ? turn : best),
-      null,
-    )?.voice ?? -1;
+  const fallback = call && names.size < 2 ? SPEAKER_THEM : SPEAKER_UNKNOWN;
   return cues.map((cue, at) => {
     if (!separated(cue, call)) return cue;
-    const name = names.get(voices[at] ?? nearest(cue));
-    return name ? { ...cue, speaker: name } : cue;
+    const voice = voices[at];
+    const name = typeof voice === "number" ? names.get(voice) : undefined;
+    return { ...cue, speaker: name ?? fallback };
   });
-}
-
-const ONE_WORD =
-  /^\s*(?:[\p{Script=Latin}\p{N}]+(?:['’][\p{Script=Latin}\p{N}]+)*|\p{Script=Han})[\p{P}\s]*$/u;
-const STARTS_INSIDE_WORD = /[\p{Script=Latin}\p{N}]{2}/u;
-
-function adjacentWords(text: string, before: WordTime, after: WordTime): boolean {
-  return (
-    !STARTS_INSIDE_WORD.test(text.slice(Math.max(0, before.at - 1), before.at + 1)) &&
-    !STARTS_INSIDE_WORD.test(text.slice(after.at - 1, after.at + 1)) &&
-    ONE_WORD.test(text.slice(before.at, after.at))
-  );
-}
-
-function speakerCuts(cue: Cue, turns: readonly VoiceTurn[], used: Set<string>): WordTime[] {
-  if (!cue.speaker || !cue.words?.length) return [];
-  const own = turns.filter((turn) => overlap(cue, turn) > 0);
-  const cuts: (WordTime & { previousVoice: number; nextVoice: number })[] = [];
-  for (const [index, next] of own.entries()) {
-    const previous = own[index - 1];
-    if (!previous || previous.voice === next.voice) continue;
-    const boundary = (previous.endMs + next.startMs) / 2;
-    const at = cue.words.findIndex((word) => word.ms >= boundary);
-    const before = cue.words[at - 2];
-    const left = cue.words[at - 1];
-    const right = cue.words[at];
-    const after = cue.words[at + 1];
-    if (
-      !before ||
-      !left ||
-      !right ||
-      !after ||
-      right.at <= 0 ||
-      right.at >= cue.text.length ||
-      before.ms < previous.startMs ||
-      left.ms > previous.endMs ||
-      right.ms < next.startMs ||
-      after.ms >= Math.min(cue.endMs, next.endMs)
-    )
-      return [];
-    // Overlap between the turns can still leave an exclusive word start on each side.
-    if (
-      own.some(
-        (turn) =>
-          (turn.voice !== previous.voice && turn.startMs <= left.ms && left.ms < turn.endMs) ||
-          (turn.voice !== next.voice && turn.startMs <= right.ms && right.ms < turn.endMs),
-      )
-    )
-      return [];
-    // An unaligned word or a long pause leaves the speaker boundary ambiguous.
-    if (
-      right.ms - left.ms > 1000 ||
-      !adjacentWords(cue.text, before, left) ||
-      !adjacentWords(cue.text, left, right) ||
-      !adjacentWords(cue.text, right, after)
-    )
-      return [];
-    const key = lineKey(right.ms, cue.speaker);
-    if (used.has(key)) return [];
-    cuts.push({ ...right, previousVoice: previous.voice, nextVoice: next.voice });
-  }
-  for (const [index, cut] of cuts.entries()) {
-    const before = { startMs: cuts[index - 1]?.ms ?? cue.startMs, endMs: cut.ms };
-    const after = { startMs: cut.ms, endMs: cuts[index + 1]?.ms ?? cue.endMs };
-    if (mostOverlap(before, own) !== cut.previousVoice || mostOverlap(after, own) !== cut.nextVoice)
-      return [];
-  }
-  const splits = cuts.map(({ at, ms }) => ({ at, ms }));
-  for (const split of splits) used.add(lineKey(split.ms, cue.speaker));
-  return splits;
 }
 
 /** Keep post-call attribution in the same metadata as a manual split. */

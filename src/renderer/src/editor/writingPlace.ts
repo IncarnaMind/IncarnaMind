@@ -18,6 +18,7 @@ interface Writing {
   place: Place | null;
   label: string;
   marks: DecorationSet;
+  hasWidget: boolean;
 }
 
 const writingPlaceKey = new PluginKey<Writing>("writingPlace");
@@ -86,7 +87,7 @@ export const WritingPlace = Extension.create({
       new Plugin<Writing>({
         key: writingPlaceKey,
         state: {
-          init: () => ({ place: null, label: "", marks: DecorationSet.empty }),
+          init: () => ({ place: null, label: "", marks: DecorationSet.empty, hasWidget: false }),
           apply: (tr, writing, _before, state) => {
             const meta = tr.getMeta(writingPlaceKey) as
               | { place: Place | null; label: string }
@@ -94,22 +95,33 @@ export const WritingPlace = Extension.create({
               | undefined;
             const place = meta === undefined ? writing.place : (meta?.place ?? null);
             const label = meta === undefined ? writing.label : (meta?.label ?? "");
-            if (!place) return { place: null, label: "", marks: DecorationSet.empty };
+            if (!place) {
+              return { place: null, label: "", marks: DecorationSet.empty, hasWidget: false };
+            }
             // The Mind's document rewrites the whole text on a change from the core: found again then.
             if (meta !== undefined || tr.getMeta(ySyncPluginKey)?.isChangeOrigin) {
+              const decos = decorations(state.doc, place, label);
               return {
                 place,
                 label,
-                marks: DecorationSet.create(state.doc, decorations(state.doc, place, label)),
+                marks: DecorationSet.create(state.doc, decos),
+                hasWidget: decos.length > 0,
               };
             }
             return tr.docChanged
-              ? { place, label, marks: writing.marks.map(tr.mapping, tr.doc) }
+              ? {
+                  place,
+                  label,
+                  marks: writing.marks.map(tr.mapping, tr.doc),
+                  hasWidget: writing.hasWidget,
+                }
               : writing;
           },
         },
         props: {
           decorations: (state) => writingPlaceKey.getState(state)?.marks ?? null,
+          attributes: (state): Record<string, string> =>
+            writingPlaceKey.getState(state)?.hasWidget ? { "data-writing": "true" } : {},
         },
       }),
     ];
@@ -119,5 +131,7 @@ export const WritingPlace = Extension.create({
 /** Shows "Writing…" where the assistant writes next, or takes it away (null). */
 export function setWritingPlace(editor: Editor, place: Place | null, label = ""): void {
   if (editor.isDestroyed) return;
+  const current = writingPlaceKey.getState(editor.state);
+  if (current && current.place === place && (place === null || current.label === label)) return;
   editor.view.dispatch(editor.state.tr.setMeta(writingPlaceKey, { place, label }));
 }

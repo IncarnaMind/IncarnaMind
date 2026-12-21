@@ -83,6 +83,7 @@ const PASTE_WORDS: Partial<Record<AgentClientId, PasteWordsEntry>> = {
   codebuddy: { key: "agents.done.paste.codebuddy" },
   "minimax-code": { key: "agents.done.paste.minimax-code" },
   "kilo-code": { key: "agents.done.paste.kilo-code", copiedPrefix: false },
+  goose: { key: "agents.done.paste.goose", copiedPrefix: false },
 };
 
 const pasteWords = (client: string | null): PasteWordsEntry | null =>
@@ -91,7 +92,8 @@ const pasteWords = (client: string | null): PasteWordsEntry | null =>
     : null;
 
 /** Whether the agent's screen asks for the command, arguments and environment one by one. */
-export const takesParts = (client: string | null) => client === "other" || client === "kilo-code";
+export const takesParts = (client: string | null) =>
+  client === "other" || client === "kilo-code" || client === "goose";
 
 /** How connecting an agent goes, in a line under its name. */
 export function setupWords(client: AgentClient, t: Translate): string {
@@ -181,19 +183,31 @@ export function setupProblem(error: unknown, t: Translate): string {
 
 /** A call in the activity list: what it did, and how many results, or why it didn't. */
 export function activityWords(activity: AgentActivity, t: Translate): string {
+  if (activity.problem === "files-clear-failed") {
+    const path = activity.summary.trim();
+    return path
+      ? t("agents.activity.filesClearFailed.at", { path })
+      : t("agents.activity.filesClearFailed");
+  }
   const text = activity.summary;
+  if (activity.tool === null) {
+    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
+    return t("agents.activity.failed", { reason });
+  }
   // Changes to a note the agent wrote apply at once, and count none waiting (#3371).
   const applied =
     activity.tool === "propose_changes" && activity.outcome === "done" && activity.count === null;
   if (applied) return t("agents.activity.changed", { text });
   const what =
-    activity.tool === "read_request" && text === ""
-      ? t("agents.activity.read_request.none")
-      : t(`agents.activity.${activity.tool}`, { text });
+    activity.tool === "create_mind" && activity.outcome !== "done"
+      ? t("agents.activity.create_mind.failed", { text })
+      : activity.tool === "read_request" && text === ""
+        ? t("agents.activity.read_request.none")
+        : t(`agents.activity.${activity.tool}`, { text });
   if (activity.outcome !== "done") {
-    const reason = activity.writeProblem
-      ? t(`noteColumn.writeProblem.${activity.writeProblem}`)
-      : t(`agents.reason.${activity.problem ?? "failed"}`);
+    if (activity.writeProblem)
+      return `${what} · ${t(`noteColumn.writeProblem.${activity.writeProblem}`)}`;
+    const reason = t(`agents.reason.${activity.problem ?? "failed"}`);
     return `${what} · ${t(
       activity.outcome === "refused" ? "agents.activity.refused" : "agents.activity.failed",
       { reason },
@@ -224,18 +238,51 @@ export const helpUrl = (client: AgentClientId | string, language: Language) =>
     language === "zh-CN" ? "agents.zh-CN.md" : "agents.md"
   }#${(AGENT_CLIENT_IDS as readonly string[]).includes(client) ? client : "other"}`;
 
+/** A file's or a Canvas's words for a problem whose words for a Note say "this note" (#4244). */
+const ITEM_KEYS = new Map<MessageKey, MessageKey>(
+  (
+    [
+      "access",
+      "beyond-reach",
+      "changed",
+      "check-unsupported",
+      "isolation.sealed",
+      "managed-settings",
+      "newer-version",
+      "no-marks",
+      "service.apiKey",
+      "signed-out.apiKey",
+    ] as const
+  ).map((each) => [`agents.ownCheck.problem.${each}`, `agents.ownCheck.problem.${each}.item`]),
+);
+
 /**
  * Translation key for a background check problem, accounting for per-client sign-in vs. API-key
- * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts.
+ * wording (Qwen Code never prompts to sign in; ADR-0026, ADR-0037) and counts; with `item`, for a
+ * file's or a Canvas's check, which is no note.
  */
 export function ownCheckProblemKey(
   problem: OwnAiCheckProblem | "unavailable",
   client: string | null,
-  options: { background?: boolean; count?: number } = {},
+  options: { background?: boolean; count?: number; item?: boolean } = {},
+): MessageKey {
+  const key = noteProblemKey(problem, client, options);
+  return (options.item && ITEM_KEYS.get(key)) || key;
+}
+
+function noteProblemKey(
+  problem: OwnAiCheckProblem | "unavailable",
+  client: string | null,
+  options: { background?: boolean; count?: number },
 ) {
   const { background = true, count } = options;
   const sealedApiKeyClient = client === "qwen-code";
   const sealedAcpClient = client === "qwen-code" || client === "opencode";
+  if (problem === "missing") return "noteAsk.problem.missing" as const;
+  if (problem === "plan-limit" && client !== null && client !== "claude-code") {
+    return "agents.ownCheck.problem.plan-limit.other" as const;
+  }
+  if (problem === "no-documents") return "checks.problem.no-documents.all" as const;
   if (problem === "signed-out") {
     if (sealedApiKeyClient) {
       return background

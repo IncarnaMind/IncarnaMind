@@ -1,5 +1,4 @@
 export const messages = {
-  "agents.problem.answer-failed": "IncarnaMind couldn’t answer: {message}",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   "agents.problem.callMarkup":
     "{argument} holds the markup of the call itself, {markup}, not words for the note: nothing was written. Send the call again with each argument in its own field.",
@@ -11,10 +10,6 @@ export const messages = {
     "The User changed this note after you read it. Read it again with named, then make your changes again.",
   "agents.problem.changedByYou":
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
-  "agents.problem.chat-consent":
-    "IncarnaMind’s AI model isn’t allowed yet. Ask a Question in IncarnaMind to allow it.",
-  "agents.problem.chat-not-ready":
-    "No AI model is ready in IncarnaMind. Set one up in Settings › AI, or search and cite.",
   "agents.problem.checkRun":
     "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
   "agents.problem.checkRunPath":
@@ -37,6 +32,12 @@ export const messages = {
   "agents.problem.documentChanged":
     "“{document}” changed since you began reading it. Read it again from its start.",
   "agents.problem.failed": "Something went wrong in IncarnaMind. Try again.",
+  "agents.problem.files-clear-failed":
+    "IncarnaMind couldn’t remove the conversation’s copies of your Documents.",
+  "agents.problem.hostedIndeterminate":
+    "IncarnaMind couldn’t tell where this request came from, so it didn’t run it. Try again in a moment. If it keeps happening, restart this program.",
+  "agents.problem.hostedStanding":
+    "IncarnaMind didn’t run this. It came from a chat or check that IncarnaMind is running, and those can only use the IncarnaMind tools they were given. Use those tools. If you opened this program yourself, close it and open it again once the chat or check has finished.",
   "agents.problem.invalid": "IncarnaMind couldn’t read that request.",
   "agents.problem.local-mode":
     "Agents are paused: “Keep everything on this computer” is on. Turn it off in Settings → Privacy.",

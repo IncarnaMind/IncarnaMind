@@ -31,7 +31,7 @@ describe("the sidebar's statuses speak plainly (#763, item 25)", () => {
 
   test("indexing counts the files it has read, so it fits the one status line", () => {
     expect(said.en("linkedFolders.state.indexing", { indexed: 3, files: 120 })).toBe(
-      "Indexing 3 of 120",
+      "Reading 3 of 120 files",
     );
     expect(said.zh("linkedFolders.state.indexing", { indexed: "3", files: "120" })).toBe(
       "正在读取 3/120 个文件",
@@ -40,23 +40,10 @@ describe("the sidebar's statuses speak plainly (#763, item 25)", () => {
       "正在读取 120/3,214 个文件",
     );
   });
-
-  test("Tags say they need a model, and the whole sentence waits in the tooltip", () => {
-    expect(said.en("status.taggingWaiting")).toBe("Tags need an AI model");
-    expect(said.zh("status.taggingWaiting")).toBe("打标签需要 AI 模型");
-    expect(said.en("jev.waiting.notice")).toBe(
-      "Tags come once Organize and Tags has a model it can use.",
-    );
-    expect(said.zh("jev.waiting.notice")).toBe("“整理和标签”有可用的模型后，会自动打标签。");
-    expect(said.en("status.choose")).toBe("Choose…");
-    expect(said.zh("status.choose")).toBe("选择…");
-  });
 });
 
 describe("the empty states say what to do next, with the button that does it (#763, item 26)", () => {
-  test("the Library and the sidebar say No Documents yet, then the next step", () => {
-    expect(said.en("library.none")).toBe("No Documents yet");
-    expect(said.zh("library.none")).toBe("还没有文档");
+  test("with no Documents yet, the next step is to link a folder", () => {
     expect(said.en("startGuide.documents.linkFolder")).toBe("Link a folder…");
     expect(said.zh("startGuide.documents.linkFolder")).toBe("关联文件夹…");
   });

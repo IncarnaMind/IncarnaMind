@@ -8,6 +8,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { isRecord } from "../src/core/errors";
 import { heldByAnotherCopy } from "../src/main/instanceLock";
 import { refuseWrites } from "../tests/helpers/failingStorage";
+import { openFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -274,6 +275,7 @@ async function expectRepair(
   download = false,
 ) {
   await expect.poll(() => copy.exitCode, { timeout: 30_000 }).toBe(0);
+  await waitForHelpersToEnd(data);
   expect(await windowsOfCopy(copy)).toBe(0);
   const recorded = (await entries()).filter((entry) => entry.pid === copy.pid);
   const problem = recorded.filter((entry) => entry.kind === "startup-problem");
@@ -373,7 +375,7 @@ async function expectOneSavedWindow(text = SAVED) {
   const counts = await Promise.all(ports.map(windowsOf));
   const index = counts.indexOf(1);
   await inCopyWindow(ports[index], async (window) => {
-    await window.getByRole("treeitem", { name: /^Saved before the update/ }).click();
+    await openFromAll(window, /^Saved before the update/);
     await expect(frontMind(window).locator(".mind-editor")).toContainText(text);
     expect(await (await coreOf(window)).evaluate((api) => api.saveChangesAgain())).toBeNull();
   });
@@ -772,7 +774,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await signal("begin");
     await expect.poll(() => has("ready-prompt")).toBe(true);
     expect((await entries()).filter((entry) => entry.kind === "auto-quit-listener")).toEqual([
-      expect.objectContaining({ added: 1, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ added: 1, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect((await entries()).filter((entry) => entry.kind === "install-requested")).toEqual([]);
     await signal("ordinary-quit-reopen");
@@ -784,7 +786,7 @@ for (const language of ["en", "zh-CN"] as const) {
         pid: old.pid,
         isSilent: true,
         isForceRunAfter: false,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
         dataHeld: true,
       }),
@@ -835,12 +837,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await signal("begin");
     await expect.poll(() => has("ready-prompt")).toBe(true);
     expect((await entries()).filter((entry) => entry.kind === "auto-quit-listener")).toEqual([
-      expect.objectContaining({ added: 1, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ added: 1, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect((await entries()).filter((entry) => entry.kind === "wrapper-downloaded")).toEqual([
       expect.objectContaining({
         version: apps.updatedVersion,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
       }),
     ]);
@@ -852,13 +854,13 @@ for (const language of ["en", "zh-CN"] as const) {
         pid: old.pid,
         isSilent: true,
         isForceRunAfter: false,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
         dataHeld: true,
       }),
     ]);
     expect(recorded.filter((entry) => entry.kind === "auto-install-failed")).toEqual([
-      expect.objectContaining({ pid: old.pid, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ pid: old.pid, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect(recorded.findIndex((entry) => entry.kind === "wrapper-downloaded")).toBeLessThan(
       recorded.findIndex((entry) => entry.kind === "auto-quit-listener"),

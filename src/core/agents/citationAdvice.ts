@@ -60,6 +60,32 @@ export function formatNearCitationAdvice(candidate: NearCitationCandidate, t: Sa
       });
 }
 
+/** A given handle as an answer names it: its first words and its Document. */
+export interface GivenSaid {
+  cite: string;
+  quote: string;
+  document: string;
+}
+
+const FIRST_WORDS = 60;
+const firstWords = (quote: string) => {
+  const clean = quote.replace(/\s+/g, " ").trim();
+  return clean.length <= FIRST_WORDS ? clean : `${clean.slice(0, FIRST_WORDS - 1).trimEnd()}…`;
+};
+
+/** An unknown handle with the closest handles given, or null when none given is close (#4131). */
+export function formatClosestAdvice(typed: string, closest: readonly GivenSaid[], t: Say) {
+  if (closest.length === 0) return null;
+  const items = closest.map((each) =>
+    t("agents.propose.citationClosestItem", {
+      cite: each.cite,
+      quote: firstWords(each.quote),
+      document: each.document,
+    }),
+  );
+  return t("agents.propose.citationClosest", { typed, closest: items.join(t("list.separator")) });
+}
+
 export function formatOutOfRangeSentenceAdvice(
   index: number,
   sentenceCount: number,

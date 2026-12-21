@@ -1236,7 +1236,7 @@ describe("a check asked for in chat gives its rules with every page (#3948)", ()
             next = (await report(agent, mindId, next)).given;
           } else if (next.more?.includes("too long to come with")) {
             expect(next.how).toContain(RULES);
-            next = (await page(agent, "check_mind_yourself", { mindId })).given;
+            next = (await page(agent, "check_mind_yourself", { mindId, task: next.task })).given;
             expect(next.how?.endsWith(RULES_GIVEN)).toBe(true);
             expect(next.how).not.toContain(RULES);
           } else if (next.next?.includes(nextOnCall)) {
@@ -1458,7 +1458,7 @@ describe("a check started in IncarnaMind gives each run its rules with every dra
         if ((next.sentences ?? []).length > 0 && next.task) {
           next = (await report(agent, mindId, next)).given;
         } else if (next.more?.includes("too long to come with")) {
-          next = (await page(agent, "check_mind_yourself", { mindId })).given;
+          next = (await page(agent, "check_mind_yourself", { mindId, task: next.task })).given;
         } else {
           break;
         }

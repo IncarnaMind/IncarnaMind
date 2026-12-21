@@ -13,6 +13,7 @@ import type { Anchor, TextUnit, UnitTable } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
+import { continuedTables } from "./continuedTables";
 import { strictTextEncoding } from "./decode";
 import { ExtractionError, readUnits } from "./formats";
 import { extractCsv } from "./formats/csv";
@@ -20,7 +21,8 @@ import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
 import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
-import { extractXlsx, unreadPartsOf } from "./formats/xlsx";
+import { extractXlsx } from "./formats/xlsx";
+import { unreadPartsOf } from "./formats/xlsxRows";
 import {
   joinCjkLineWraps,
   joinPrintedLines,
@@ -32,18 +34,10 @@ import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
-import {
-  type CanvasFactory,
-  invisibleText,
-  isScanned,
-  MIN_PICTURE_SHARE,
-  pagePicture,
-  pictureShare,
-} from "./scan/pages";
-import { anchorsBack, readWithQuarterTurn } from "./scan/rotation";
+import { invisibleText, isScanned, MIN_PICTURE_SHARE, pictureShare } from "./scan/pages";
+import { ReadingUnavailable, readScannedPages } from "./scan/readScanned";
 import { shiftedDigits } from "./tableCells";
 import {
-  continuedTables,
   findTables,
   type PageTables,
   pageTables,
@@ -61,7 +55,7 @@ import {
   pictureType,
 } from "./web/pictures";
 
-export { ExtractionError };
+export { ExtractionError, ReadingUnavailable };
 
 /** Reading a PDF's scanned pages (#397), as the processing worker is given it. */
 export interface PageReading {
@@ -80,22 +74,18 @@ export interface PageReading {
   /** Aborted when the job is stopped: no further page is read. */
   signal: AbortSignal;
   /**
-   * The first `pages` pages, said as soon as they are all read, before any scanned page after
-   * them is: what the Library classifies a Document from while the rest is read (#2308).
+   * Called once the first `pages` pages are read, before any scanned page after them, so a long
+   * scan can give way to scans whose first pages are unread (#2308).
    */
   head?: {
     pages: number;
-    read(
-      units: readonly TextUnit[],
-      keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-      pageCount: number,
-    ): void;
+    read(): void;
   };
-}
-
-/** No scanned page can be read now: the text recognition model can't be downloaded or started. */
-export class ReadingUnavailable extends Error {
-  override name = "ReadingUnavailable";
+  /**
+   * The Document with its scanned pages still to read marked pending (`UnitLabel.pending`), said
+   * once before the first of them is read, so the rest can be used meanwhile (#3289).
+   */
+  early?(extracted: ExtractedText): Promise<void>;
 }
 
 export interface ExtractedText {
@@ -823,43 +813,58 @@ async function extractPdf(
       }
       page.cleanup();
     }
+    const labels = await document.getPageLabels();
+    const finish = (read: TextUnit[], unreadScans: ExtractedText["unread"]): ExtractedText => {
+      const unread =
+        unreadForms.length > 0
+          ? {
+              pages: [...new Set([...unreadForms, ...(unreadScans?.pages ?? [])])],
+              message: [
+                "Some PDF form fields could not be read. Print to PDF in the app that created it, then add that copy.",
+                ...(unreadScans ? [unreadMessage(unreadScans)] : []),
+              ].join(" "),
+              forms: true as const,
+            }
+          : unreadScans;
+      const names = printedPageNames(
+        labels,
+        read.map((unit) => unit.text),
+      );
+      const laid = new Map(layouts);
+      for (const unit of read) {
+        const scan = unit.label?.scan;
+        if (unit.label?.pending) laid.set(unit.page, pageTables([]));
+        // An unread scan keeps its text layer but no anchors, so it has no rows to find a table in.
+        else if (scan) {
+          laid.set(unit.page, pageTables(scannedRows(unit.text, unit.anchors ?? [], scan.turn)));
+        }
+      }
+      const tables = continuedTables(laid);
+      const units = read.map((unit, index) =>
+        withTables(withPrintedName(unit, names[index] ?? null), tables.get(unit.page)),
+      );
+      return {
+        pageCount: read.length,
+        units,
+        unread,
+        parts: partsWith(null, { attachments: [...attachments].filter(Boolean) }),
+        keptBreaks,
+        fileAnnotations,
+      };
+    };
+    const early = reading?.early;
     const unreadScans =
       reading && scanned.length > 0
-        ? await readScannedPages(document, pages, scanned, reading, scanFields, keptBreaks)
+        ? await readScannedPages(
+            document,
+            pages,
+            scanned,
+            reading,
+            scanFields,
+            early && ((snapshot) => early(finish(snapshot, null))),
+          )
         : null;
-    const unread =
-      unreadForms.length > 0
-        ? {
-            pages: [...new Set([...unreadForms, ...(unreadScans?.pages ?? [])])],
-            message: [
-              "Some PDF form fields could not be read. Print to PDF in the app that created it, then add that copy.",
-              ...(unreadScans ? [unreadMessage(unreadScans)] : []),
-            ].join(" "),
-            forms: true as const,
-          }
-        : unreadScans;
-    const names = printedPageNames(
-      await document.getPageLabels(),
-      pages.map((unit) => unit.text),
-    );
-    for (const unit of pages) {
-      const scan = unit.label?.scan;
-      if (!scan) continue;
-      // An unread scan keeps its text layer but no anchors, so it has no rows to find a table in.
-      layouts.set(unit.page, pageTables(scannedRows(unit.text, unit.anchors ?? [], scan.turn)));
-    }
-    const tables = continuedTables(layouts);
-    const units = pages.map((unit, index) =>
-      withTables(withPrintedName(unit, names[index] ?? null), tables.get(unit.page)),
-    );
-    return {
-      pageCount: pages.length,
-      units,
-      unread,
-      parts: partsWith(null, { attachments: [...attachments].filter(Boolean) }),
-      keptBreaks,
-      fileAnnotations,
-    };
+    return finish(pages, unreadScans);
   } catch (error) {
     if (reading?.signal.aborted) throw reading.signal.reason;
     const name = error instanceof Error ? error.name : "";
@@ -885,94 +890,6 @@ function withPrintedName(unit: TextUnit, name: string | null): TextUnit {
   const { printed: _earlier, ...label } = unit.label ?? {};
   const named = name === null ? label : { ...label, printed: name };
   return { ...unit, label: Object.keys(named).length > 0 ? named : null };
-}
-
-/**
- * Reads the scanned pages of a PDF into `pages`, in order: each kept page as
- * it was, the others from their pictures. A page that can't be read keeps
- * its text layer, marked unread; once the model can't be had, neither can
- * the pages after. Throws the signal's reason when the job is stopped.
- */
-async function readScannedPages(
-  document: Awaited<ReturnType<PdfJs["getDocument"]>["promise"]>,
-  pages: TextUnit[],
-  scanned: readonly number[],
-  reading: PageReading,
-  fields: ReadonlyMap<number, { text: string; anchors: Anchor[] }>,
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-): Promise<ExtractedText["unread"]> {
-  const factory = document.canvasFactory as CanvasFactory;
-  const unread: number[] = [];
-  let message: string | null = null;
-  let unavailable = false;
-  // Said only when scanned pages follow them: otherwise the whole read is a moment away.
-  const head = scanned.some((number) => number > (reading.head?.pages ?? Infinity))
-    ? reading.head
-    : undefined;
-  const headScans = head ? scanned.filter((number) => number <= head.pages).length : -1;
-  const sayHead = () => head?.read(pages.slice(0, head.pages), keptBreaks, pages.length);
-  reading.progress(0, scanned.length, null);
-  if (headScans === 0) sayHead();
-  for (const [index, number] of scanned.entries()) {
-    reading.signal.throwIfAborted();
-    const at = number - 1;
-    const layer = pages[at] as TextUnit;
-    let unit = reading.keep.get(number) ?? null;
-    if (!unit && !unavailable) {
-      const page = await document.getPage(number);
-      try {
-        const picture = await pagePicture(page, factory);
-        const oriented = await readWithQuarterTurn(picture, page.rotate, async (readingPicture) => {
-          // The core answers no read for a job it has told to stop, so a read asked for now would wait for ever.
-          reading.signal.throwIfAborted();
-          return reading.read(number, readingPicture);
-        });
-        const scanned = scannedUnit(
-          number,
-          oriented.lines,
-          oriented.picture,
-          reading.reader,
-          oriented.turn,
-        );
-        unit = {
-          ...scanned,
-          anchors: scanned.anchors ? anchorsBack(scanned.anchors, oriented.turn) : null,
-        };
-      } catch (error) {
-        reading.signal.throwIfAborted();
-        message ??= error instanceof Error ? error.message : String(error);
-        if (error instanceof ReadingUnavailable) unavailable = true;
-      } finally {
-        page.cleanup();
-      }
-    }
-    if (unit) unit = withFormFields(unit, fields.get(number));
-    else {
-      unread.push(number);
-      unit = { ...layer, label: { scan: { reader: reading.reader, unread: true } } };
-    }
-    pages[at] = unit;
-    reading.progress(index + 1, scanned.length, unit);
-    if (index + 1 === headScans) sayHead();
-  }
-  return unread.length > 0 ? { pages: unread, message: message ?? "" } : null;
-}
-
-function withFormFields(unit: TextUnit, form: { text: string; anchors: Anchor[] } | undefined) {
-  if (!form || unit.anchors?.some((anchor) => anchor.target.startsWith("form"))) return unit;
-  const offset = unit.text.length + 1;
-  return {
-    ...unit,
-    text: `${unit.text}\n${form.text}`,
-    anchors: [
-      ...(unit.anchors ?? []),
-      ...form.anchors.map((anchor) => ({
-        ...anchor,
-        start: anchor.start + offset,
-        end: anchor.end + offset,
-      })),
-    ],
-  };
 }
 
 function scannedFormFields(page: PDFPageProxy, fields: readonly TextItem[]) {

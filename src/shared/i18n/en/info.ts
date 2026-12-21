@@ -1,6 +1,9 @@
 export const messages = {
   "info.added": "Added",
   "info.address": "Address",
+  "info.citedIn": "Cited in",
+  "info.citedIn.notes.one": "1 note",
+  "info.citedIn.notes.other": "{count} notes",
   "info.computerDate": "{date} {whose}",
   "info.convertedFrom": "Converted from",
   "info.copied": "Copied",
@@ -19,6 +22,7 @@ export const messages = {
   "info.from.own": "Other Documents",
   "info.get": "Get info",
   "info.get.other": "Get info",
+  "info.hiddenSheetsRead": "Read with its hidden sheets",
   "info.importedAs": "Imported as a note",
   "info.inLibrary": "In your Library",
   "info.label": "Info about {name}",
@@ -26,7 +30,6 @@ export const messages = {
   "info.modified": "Modified",
   "info.onComputer": "(on this computer)",
   "info.onComputer.tooltip": "Copying or downloading a file changes this date",
-  "info.organize": "Organize",
   "info.pages.one": "1 page",
   "info.pages.other": "{count} pages",
   "info.sheets.one": "1 sheet",
@@ -35,7 +38,6 @@ export const messages = {
   "info.slides.one": "1 slide",
   "info.slides.other": "{count} slides",
   "info.status": "Status",
-  "info.tags": "Tags",
   "info.upToDate": "Up to date",
   "info.where": "Where",
 } as const satisfies Record<string, string>;

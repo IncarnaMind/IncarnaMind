@@ -14,7 +14,7 @@ import type {
 } from "../../core/api";
 import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
-import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
+import { type CheckButtonView, checkButtonOf, nothingToCheckView } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
 import { useLanguage, useT } from "./i18n";
 import { useNoteColumns } from "./noteConversations";
@@ -121,20 +121,20 @@ export interface ReplyCheckViewState {
 }
 
 /**
- * Evaluates a reply's check state and CheckButton view. Returns null for non-Document replies
- * (replies with no Citations), which show no Check button or marks (#3889).
+ * Evaluates a reply's check state and CheckButton view (#3889, #4392): any reply with words is
+ * checked as a Note is.
  */
 export function useReplyCheckView({
   turnId,
   mindId,
   reply,
-  citations,
+  citations = [],
   checkDoc,
 }: {
   turnId: string;
   mindId: string;
   reply: string;
-  citations: readonly NoteCitation[];
+  citations?: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
 }): ReplyCheckViewState | null {
   const t = useT();
@@ -150,7 +150,7 @@ export function useReplyCheckView({
   const run = useReplyChecks((state) => state.byTurn[turnId]);
 
   const evaluation = useMemo(() => {
-    if (citations.length === 0 || reply.trim() === "") return null;
+    if (reply.trim() === "") return null;
     return evaluateReplyCheck({
       reply,
       citations,
@@ -205,11 +205,13 @@ export function useReplyCheckView({
     language,
   );
 
-  if (!view) return null;
+  // A reply with nothing to check shows what a Note with nothing to check shows (#4392).
+  const shown = view ?? nothingToCheckView(t, t("checkButton.nothingToCheck"));
+  if (!shown) return null;
 
   return {
     evaluation,
-    view,
+    view: shown,
     rows: checkRows(evaluation.health),
     run,
     problemText,

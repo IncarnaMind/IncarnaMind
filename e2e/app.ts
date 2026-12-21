@@ -21,9 +21,9 @@ import type { EmbeddingModelSource, SystemCalendarEvent } from "../src/core/adap
 import { AGENT_CLIENT_DEFINITIONS } from "../src/core/agents/clients";
 import {
   type AgentLaunch,
-  type AssistantPlace,
   CHOSEN_PROVIDER_FLOWS,
   type CoreBridge,
+  type ExampleGroup,
   type ExportFormat,
   type SaveChatProviderInput,
 } from "../src/core/api";
@@ -44,6 +44,14 @@ import { defaultHelpKeys, HELP_SHORTCUTS, type HelpKeys } from "../src/shared/me
 import type { TestHooks } from "../src/shared/testHooks";
 import { type FakeOpenAIServer, signInAt } from "../tests/helpers/fakeOpenAI";
 import { APP_ARGS, assertInTemporaryFolder, homeEnv, KEYCHAIN_ARGS } from "../tests/helpers/home";
+import {
+  allItemByKey,
+  allPage,
+  fromFolderMenu,
+  openAll,
+  openFolderInAll,
+  sidebarFolder,
+} from "./all";
 import { type Engine, launchEnvironment, standIns } from "./launchEnvironment";
 import { assertPackagedMain, mainExecutable } from "./lifecycle";
 import { assertTestBuild } from "./testBuild";
@@ -208,13 +216,6 @@ export interface LaunchOptions {
    */
   sources?: string;
   /**
-   * A JSON file of Connectors directory entries in place of the list that
-   * ships with the app, e.g. one served by a local stand-in. A test build honours it.
-   */
-  connectorDirectory?: string;
-  /** Where the Connectors search asks the MCP Registry: a local stand-in. A test build honours it. */
-  connectorRegistry?: string;
-  /**
    * Where the ChatGPT plan signs in and asks: the origin of a local server
    * standing in for OpenAI (tests/helpers/fakeOpenAI.ts). A test build honours it.
    */
@@ -285,11 +286,6 @@ export interface LaunchOptions {
    */
   sharedWindow?: string;
   /**
-   * The scripted Task that asks for approval and writes files (src/main/scriptedTask.ts),
-   * started with `startScriptedTask`. Needs a test build.
-   */
-  scriptedTasks?: boolean;
-  /**
    * How long after a new version of a Document contradiction watch checks its
    * Folder's Minds (#112), instead of 30 seconds. Needs a test build.
    */
@@ -307,6 +303,12 @@ export interface LaunchOptions {
    * its sandbox, where the line must not show. The sandbox is on in the last two on Linux too.
    */
   sandboxNotice?: "switch" | "environment" | "on";
+  /**
+   * The stubbed updater's release (#1042): its check finds `version`, which downloads at once where
+   * the copy `installable`, and its install leaves `update-installed` in the data folder. Without
+   * it a test build checks for nothing.
+   */
+  update?: { version: string; installable: boolean };
   /**
    * The engines the app runs for real instead of as stand-ins (every other one stays one): for a
    * check by hand, a nightly run or a recording of the app as the User runs it, never a smoke spec.
@@ -426,8 +428,6 @@ export async function launchApp(
     home,
     referenceLookup,
     sources,
-    connectorDirectory,
-    connectorRegistry,
     chatGpt,
     claude,
     claudeSignInMs,
@@ -444,10 +444,10 @@ export async function launchApp(
     modelDownloads,
     web,
     lookLimit,
-    scriptedTasks = false,
     contradictionWatchDelayMs,
     sandboxed = false,
     sandboxNotice,
+    update,
     real = [],
     jev,
     decisions,
@@ -486,6 +486,7 @@ export async function launchApp(
     INCARNAMIND_TEST_OLLAMA_APP: ollamaApp,
     INCARNAMIND_TEST_LOCAL_SERVERS: localServers && JSON.stringify(localServers),
     INCARNAMIND_TEST_SANDBOX_NOTICE: sandboxNotice && "1",
+    INCARNAMIND_TEST_UPDATE: update && JSON.stringify(update),
     ELECTRON_DISABLE_SANDBOX: sandboxNotice === "environment" ? "1" : undefined,
     INCARNAMIND_TEST_AUDIO: noAudioEngine ? "none" : "fake",
     INCARNAMIND_TEST_AUDIO_SYSTEM: computerSound,
@@ -499,9 +500,6 @@ export async function launchApp(
     INCARNAMIND_TEST_TESTER_BUILD: usageData?.testerBuild ? "1" : undefined,
     INCARNAMIND_TEST_REFERENCE_LOOKUP: referenceLookup,
     INCARNAMIND_TEST_SOURCES: sources,
-    INCARNAMIND_TEST_CONNECTOR_DIRECTORY: connectorDirectory,
-    // Nowhere, unless a test serves one: a search in a test never reaches the real Registry.
-    INCARNAMIND_TEST_CONNECTOR_REGISTRY: connectorRegistry ?? "http://127.0.0.1:9",
     INCARNAMIND_TEST_CHATGPT: chatGpt,
     INCARNAMIND_TEST_CLAUDE: claude,
     INCARNAMIND_TEST_CLAUDE_SIGN_IN_MS: claudeSignInMs ? String(claudeSignInMs) : undefined,
@@ -519,7 +517,6 @@ export async function launchApp(
     INCARNAMIND_TEST_MODEL_DOWNLOADS: modelDownloads && JSON.stringify(modelDownloads),
     INCARNAMIND_TEST_WEB: web ? String(web) : undefined,
     INCARNAMIND_TEST_LOOK_LIMIT: lookLimit ? String(lookLimit) : undefined,
-    INCARNAMIND_TEST_TASKS: scriptedTasks ? "1" : undefined,
     INCARNAMIND_TEST_CONTRADICTION_DELAY_MS:
       contradictionWatchDelayMs === undefined ? undefined : String(contradictionWatchDelayMs),
     INCARNAMIND_TEST_AGENT_APPS: JSON.stringify(agentApps),
@@ -694,25 +691,6 @@ async function waitUntilLive(app: ElectronApplication, window: Page): Promise<vo
     clearTimeout(timer);
   }
 }
-
-/**
- * Starts the scripted Task (`LaunchOptions.scriptedTasks`) in a Mind: for each
- * file it asks for approval, then writes the file into `folder`. Returns its id.
- */
-export const startScriptedTask = (
-  app: ElectronApplication,
-  mindId: string,
-  input: { folder: string; files: string[] },
-) =>
-  app.evaluate(
-    (_electron, [mind, given]) =>
-      (
-        globalThis as unknown as {
-          incarnamindScriptedTask: { start(mindId: string, input: unknown): string };
-        }
-      ).incarnamindScriptedTask.start(mind, given),
-    [mindId, input] as const,
-  );
 
 export interface SentEvent {
   event: string;
@@ -1126,6 +1104,11 @@ export async function newMind(
   const before = await (await coreOf(window)).evaluate(async (core) =>
     (await core.listMinds()).map((mind) => mind.id),
   );
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-new-mind").click();
   await motionSettled(window);
@@ -1189,129 +1172,34 @@ export async function paletteOffers(window: Page, id: string, words: string): Pr
   return count;
 }
 
-/** A Folder's row in the sidebar's Folders view, with what is listed in it, by its name. */
-export const sidebarFolder = (window: Page, name: string) =>
-  window
-    .getByTestId("library-folders")
-    .getByTestId("library-folder")
-    .filter({
-      has: window.locator(':scope > div [data-testid="row-text"]', { hasText: name }),
-    });
-
-/** Opens a Folder's page in the Library's tab, from its menu in the sidebar: "Open in the Library". */
-export async function openFolderInLibrary(window: Page, name: string): Promise<void> {
-  const folder = sidebarFolder(window, name);
-  await folder.getByTestId("folder-row").hover();
-  await folder.getByTestId("folder-menu").click();
-  await folder.getByTestId("folder.open").click();
-  await expect(window.getByTestId("library")).toBeVisible();
-}
-
 /**
- * Opens a Folder's form (its name, description and evidence choice) under its
- * section in the Library, from its menu in the sidebar: "Edit Description…".
+ * Opens a Folder's form (its name, description and evidence choice) under its line in All, from
+ * its ⋯: "Edit Description…".
  */
 export async function editFolderInLibrary(window: Page, name: string): Promise<Locator> {
-  const folder = sidebarFolder(window, name);
-  await folder.getByTestId("folder-row").hover();
-  await folder.getByTestId("folder-menu").click();
-  await folder.getByTestId("folder.editDescription").click();
-  const form = window.getByTestId("library").getByTestId("folder-form");
+  await openFolderInAll(window, name);
+  await fromFolderMenu(window, "folder.editDescription");
+  const form = allPage(window).getByTestId("folder-form");
   await expect(form).toBeVisible();
   return form;
 }
 
-/** Waits for a Linked folder's row in the sidebar's Folders: its Folder's, or its own (#3613). */
+/** Waits until a Linked folder is linked: the core lists it, with its Folder. */
 export async function showSourceLocations(window: Page): Promise<void> {
-  await expect(window.locator(LINKED_ROW).first()).toBeVisible({ timeout: 15_000 });
-}
-
-/**
- * A Linked folder's row: the Folder bound to it, in Folders (#3613), or, its filing as one Folder
- * turned off, its own row there.
- */
-const LINKED_ROW = '[data-linked-folder-id][data-root="true"]';
-
-/**
- * Puts a Tag on a Document through the core, each by its name (a Document's start will do): the
- * sidebar's Tags section lists the Tags in use.
- */
-export async function tagDocument(window: Page, documentName: string, tagName: string) {
-  await window.evaluate(
-    async (wanted) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const tag = (await core.listTags()).find((each) => each.name === wanted.tag);
-      const document = (await core.listDocuments()).find((each) =>
-        each.name.startsWith(wanted.document),
-      );
-      if (!tag || !document)
-        throw new Error(`No Tag ${wanted.tag} or Document ${wanted.document}.`);
-      await core.addTagToDocuments([document.id], tag.id);
-    },
-    { document: documentName, tag: tagName },
-  );
-  await expect(
-    window.getByTestId("sidebar-tag").filter({ hasText: tagName }).first(),
-  ).toBeAttached();
-}
-
-/**
- * Confirms everything waiting in the Library's Review, from its waiting line, as the User would:
- * the Tags tagging proposes are on a Document only then (#2339).
- */
-export async function confirmSuggestions(window: Page): Promise<void> {
-  await runCommand(window, "library.open", "Open the Library");
-  await pointAndClick(window, window.getByTestId("organize-waiting-review"));
-  const review = window.getByTestId("organize-review");
-  await pointAndClick(window, review.getByTestId("organize-review-confirm"));
-  await expect(review).toBeHidden();
-}
-
-/**
- * Makes a Tag and puts it on a Document of the User's own (the first one, or one by name): the
- * footer names Tags only once one exists (#1942).
- */
-export async function makeTagOnDocument(
-  window: Page,
-  documentName?: string,
-  tagName = "Files",
-): Promise<void> {
-  // The named Document, not just any: the example's are there before the one just added (#1741).
   await expect
-    .poll(() =>
-      window.evaluate(
-        async (wanted: string | undefined) =>
-          (
-            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
-          ).filter((each) => !wanted || each.name.startsWith(wanted)).length,
-        documentName,
-      ),
+    .poll(
+      () =>
+        window.evaluate(
+          async () =>
+            (
+              await (
+                globalThis as unknown as { incarnamind: CoreBridge }
+              ).incarnamind.listLinkedFolders()
+            ).length,
+        ),
+      { timeout: 15_000 },
     )
     .toBeGreaterThan(0);
-  await window.evaluate(
-    async (wanted: { document?: string; tag: string }) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const documents = await core.listDocuments();
-      const named = wanted.document;
-      const document = named ? documents.find((each) => each.name.startsWith(named)) : documents[0];
-      if (!document) throw new Error("No Document to tag.");
-      const tag = await core.createTag({ name: wanted.tag, description: "" });
-      await core.addTagToDocuments([document.id], tag.id);
-    },
-    { document: documentName, tag: tagName },
-  );
-}
-
-/** Manage Tags, from ⌘K, in the interface's language. */
-export async function openManageTags(window: Page, language: "en" | "zh-CN" = "en"): Promise<void> {
-  const label = translate(language, "tags.menu.manage");
-  await window.keyboard.press("ControlOrMeta+k");
-  await expect(window.getByTestId("palette-search")).toBeFocused();
-  await window.keyboard.type(label.replace(/…$/, ""));
-  const item = window.getByTestId("palette-item").filter({ hasText: label }).first();
-  await pointAt(window, item);
-  await item.click();
-  await expect(window.getByTestId("tags-dialog")).toBeVisible();
 }
 
 /**
@@ -1342,63 +1230,6 @@ export async function ollamaListing(models: string[], { delayMs = 0 }: { delayMs
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   const { port } = server.address() as AddressInfo;
   return { server, url: `http://127.0.0.1:${port}` };
-}
-
-/**
- * Ollama, with "fake-model", which the app asks where the model runs before
- * each Question is asked. While held, it answers only once released, as an
- * Ollama busy loading a model does: the Question waits on it, on its way.
- * In the cloud, it says the model runs on ollama.com.
- */
-export async function busyOllama() {
-  const waiting: (() => void)[] = [];
-  let holding = false;
-  let cloud = false;
-  let tags = 0;
-  const server: Server = createServer((request, response) => {
-    request.resume();
-    if (request.url !== "/api/tags") {
-      response.writeHead(404);
-      response.end();
-      return;
-    }
-    tags += 1;
-    const listing = {
-      name: "fake-model",
-      model: "fake-model",
-      // What the app learnt of a model is kept by its digest.
-      digest: cloud ? "in-the-cloud" : "on-this-computer",
-      ...(cloud && { remote_host: "https://ollama.com:443" }),
-    };
-    const answer = () => {
-      response.writeHead(200, { "content-type": "application/json" });
-      response.end(JSON.stringify({ models: [listing] }));
-    };
-    if (holding) waiting.push(answer);
-    else answer();
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  return {
-    url: `http://127.0.0.1:${port}`,
-    get tags() {
-      return tags;
-    },
-    hold() {
-      holding = true;
-    },
-    release() {
-      holding = false;
-      for (const answer of waiting.splice(0)) answer();
-    },
-    inTheCloud(on: boolean) {
-      cloud = on;
-    },
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
 }
 
 /** A key as a real one is shaped, for a stand-in provider: never a real key. */
@@ -1439,21 +1270,6 @@ export async function openProviderRow(window: Page, providerId: string): Promise
   return settings;
 }
 
-/** Organize plans with the first chat model set up, the scripted one with `fakeChat`, and sorts nothing by itself. */
-export async function organizeWithChatModel(window: Page, modelId = "fake-model"): Promise<void> {
-  await window.evaluate(async (model) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const [provider] = await bridge.listChatProviders();
-    if (!provider) throw new Error("No AI model was set up.");
-    const { settings } = await bridge.getLibrary();
-    await bridge.saveLibrarySettings({
-      ...settings,
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: model } },
-      automatic: false,
-    });
-  }, modelId);
-}
-
 /**
  * Turns embeddings on with the built-in model (the smoke tests' fake), through
  * the core's bridge as Settings would: they are off by default.
@@ -1483,7 +1299,7 @@ export async function useCloudChatModel(
         modelId,
       });
       if (provider.service) {
-        for (const flow of ["chat", "tagging", "checks"] as const) {
+        for (const flow of ["chat", "checks"] as const) {
           await core.allowDataFlow(flow, provider.service.id);
         }
       }
@@ -1491,30 +1307,6 @@ export async function useCloudChatModel(
     },
     { modelId, cap },
   );
-}
-
-/**
- * Tags that wait for a model they can use, which the sidebar's footer says: a cloud model, its
- * tagging allowed and switched on, refused by Local mode. With no model there is no such line
- * (#3767).
- */
-export async function taggingWaitsForAModel(window: Page): Promise<void> {
-  await acceptPlainTextKeys(window);
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const provider = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-ant-test",
-      modelId: "claude-haiku-5-5",
-    });
-    if (provider.service) await core.allowDataFlow("tagging", provider.service.id);
-    await core.setLocalOnly(true);
-    await core.saveLibrarySettings({
-      ...(await core.getLibrary()).settings,
-      automatic: true,
-      turnOn: true,
-    });
-  });
 }
 
 /**
@@ -1543,10 +1335,15 @@ export async function acceptPlainTextKeys(window: Page, form?: Locator): Promise
 }
 
 /** The pages in Settings' list. */
-export type SettingsPage = "general" | "ai" | "meetings" | "connectors" | "skills" | "privacy";
+export type SettingsPage = "general" | "ai" | "meetings" | "privacy";
 
 /** Opens Settings from the sidebar, then one of the pages in its list. Returns the dialog. */
 export async function openSettings(window: Page, page: SettingsPage): Promise<Locator> {
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await window
     .getByTestId("sidebar-footer")
     .getByRole("button", { name: "Settings", exact: true })
@@ -1610,16 +1407,10 @@ export async function connectClaudeCode(
   return made;
 }
 
-/** Opens a Note from "Kestrel Bay" in the sidebar, as `connectClaudeCode` makes it. */
+/** Opens a Note from "Kestrel Bay" in All, as `connectClaudeCode` makes it. */
 export async function openKestrelNote(window: Page, mindId: string): Promise<void> {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFolderInAll(window, "Kestrel Bay");
+  await pointAndClick(window, allItemByKey(window, `mind:${mindId}`).getByTestId("all-open"));
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -1651,7 +1442,7 @@ export async function expectEveryAgentListed(settings: Locator, list: Locator): 
     .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-client")));
   expect([...listed].sort()).toEqual(
     AGENT_CLIENT_DEFINITIONS.map((each) => each.id)
-      .filter((id) => id !== "claude-code")
+      .filter((id) => id !== "claude-code" && id !== "custom-acp")
       .sort(),
   );
 }
@@ -1710,28 +1501,6 @@ export async function openAddSheet(settings: Locator): Promise<Locator> {
   return sheet;
 }
 
-/**
- * In Settings › AI, opens "Add a key…" and chooses `entry` (#2835): a directory key such as
- * "transcription:soniox". The sheet closes on the choice.
- */
-export async function openDirectoryEntry(settings: Locator, entry: string): Promise<void> {
-  const sheet = await openAddSheet(settings);
-  await sheet
-    .locator(entry.includes(":") ? `[data-entry="${entry}"]` : `[data-catalog-id="${entry}"]`)
-    .first()
-    .click();
-  await expect(sheet).toBeHidden();
-}
-
-/** Settings › AI's Organize and Tags row and its options under it (#2835). */
-export function organizeRow(settings: Locator): { picker: Locator; automatic: Locator } {
-  const jobs = settings.getByTestId("ai-jobs");
-  return {
-    picker: jobs.getByTestId("models-sorting"),
-    automatic: jobs.getByTestId("tagging-automatic-organize"),
-  };
-}
-
 /** Closes Settings with its close button. */
 export async function closeSettings(window: Page): Promise<void> {
   const settings = window.getByTestId("settings");
@@ -1743,6 +1512,11 @@ export async function closeSettings(window: Page): Promise<void> {
  * The + menu's "Record a meeting", with Start recording on the first device sheet.
  */
 export async function recordMeeting(window: Page): Promise<Locator> {
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   const plus = window.getByTestId("plus-menu");
   await plus.hover();
   await plus.click();
@@ -1880,19 +1654,6 @@ export async function openTranscriptBeside(window: Page, timeout = 20_000): Prom
 /** The turn of a Transcript a line is in: its Speaker, its time and its Add to note. */
 export const turnOf = (line: Locator): Locator => line.locator("xpath=ancestor::*[@data-turn][1]");
 
-/**
- * Starts recording from a Meeting's start block, where a Note shows one (a calendar event's, or
- * one whose start failed): the meeting's control at the Note's foot, recording.
- */
-export async function startRecording(window: Page, start: Locator): Promise<Locator> {
-  const record = start.getByTestId("meeting-start-record");
-  await record.hover();
-  await record.click();
-  const control = window.getByTestId("meeting-foot");
-  await expect(control).toHaveAttribute("data-status", "recording");
-  return control;
-}
-
 /** Opens Settings from the sidebar, on its Privacy page. */
 export async function openPrivacySettings(window: Page): Promise<Locator> {
   await openSettings(window, "privacy");
@@ -1901,7 +1662,7 @@ export async function openPrivacySettings(window: Page): Promise<Locator> {
   return privacy;
 }
 
-/** Opens a Document's "More" menu in the sidebar, for rename, its original file, and delete. */
+/** Opens a Document's ⋯ menu from its item in All, for rename, its original file, and delete. */
 export async function openDocumentMenu(item: Locator): Promise<void> {
   await item.hover();
   await item.getByTestId("document-file-menu").click();
@@ -1926,18 +1687,9 @@ export async function showFoldedParts(window: Page, card: Locator): Promise<void
   await expect(show).toHaveAttribute("aria-expanded", "true");
 }
 
-/**
- * Opens a Document's Tags menu in the sidebar and returns the Tags it has
- * (each a checked item, with `data-source`).
- * Esc closes the menu again.
- */
-export async function openDocumentTags(item: Locator): Promise<Locator> {
-  await item.hover();
-  await item.getByTestId("document-tags-menu").click();
-  const menu = item.getByTestId("document-tags-popover");
-  await expect(menu).toBeVisible();
-  // The Tags it has, in the picker's field.
-  return menu.getByTestId("tag-token");
+export async function openViewerVersions(window: Page, viewer: Locator): Promise<void> {
+  await pointAndClick(window, viewer.getByTestId("document-file-menu"));
+  await pointAndClick(window, window.getByTestId("document-versions"));
 }
 
 /**
@@ -1958,22 +1710,6 @@ export function savedLine(name: string, folder: string, language: "en" | "zh-CN"
     : `Saved “${name}” in ${basename(folder)}`;
 }
 
-/** Opens the assistant's ⋯ and its Move assistant row, whose submenu has the places it docks. */
-export async function openMoveAssistant(window: Page): Promise<void> {
-  await window.getByTestId("assistant-more").click();
-  await window.getByTestId("assistant-menu-move").click();
-  await expect(window.getByTestId("assistant-menu-docks")).toBeVisible();
-}
-
-/** Docks or floats the assistant from its ⋯ › Move assistant. */
-export async function moveAssistant(
-  window: Page,
-  place: "right" | "left" | "bottom" | "float",
-): Promise<void> {
-  await openMoveAssistant(window);
-  await pointAndClick(window, window.getByTestId(`assistant-menu-${place}`));
-}
-
 /** The result line's saved file, once it says it saved one. */
 export async function savedPath(window: Page, name: string): Promise<string> {
   const done = window.getByTestId("export-result").getByTestId("export-done");
@@ -1981,12 +1717,10 @@ export async function savedPath(window: Page, name: string): Promise<string> {
   return (await done.getAttribute("title")) ?? "";
 }
 
+/** The example Note's own ⋯, which holds the other examples and Remove examples. */
 export async function examplesMenu(window: Page): Promise<Locator> {
-  const row = window.getByTestId("not-in-a-folder");
-  await pointAndClick(window, row.getByTestId("examples-menu"));
-  const menu = row.getByTestId("examples-actions");
-  await expect(menu).toBeVisible();
-  return menu;
+  await openExample(window);
+  return openPageMenu(window);
 }
 
 /**
@@ -2032,7 +1766,7 @@ export const requestsMade = (app: ElectronApplication) =>
 export async function tabMenu(window: Page): Promise<Locator> {
   const tab = window.getByRole("tab", { selected: true }).first();
   await pointAndClick(window, tab, { button: "right" });
-  const menu = tab.getByTestId("tab-actions");
+  const menu = tab.locator("..").getByTestId("tab-actions");
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -2045,6 +1779,11 @@ export async function splitFromTabMenu(window: Page): Promise<void> {
 
 /** "Import a Word file…" from the "+" menu; the test answers the system's open dialog first. */
 export async function importWordFromMenu(window: Page): Promise<Locator> {
+  const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+  if ((await hidden.count()) > 0) {
+    await window.getByTestId("sidebar-toggle").click();
+    await expect(hidden).toHaveCount(0);
+  }
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-more").click();
   await window.getByTestId("plus-import-word").click();
@@ -2127,21 +1866,6 @@ export async function interceptShowItemInFolder(app: ElectronApplication) {
 export function pathsShown(app: ElectronApplication) {
   return app.evaluate(() => (globalThis as { pathsShown?: string[] }).pathsShown ?? []);
 }
-
-/** Every request the scripted chat model was sent: where it would have gone, and with which key. */
-export const fakeChatRequests = (app: ElectronApplication) =>
-  app.evaluate(
-    () =>
-      (
-        globalThis as {
-          incarnamindFakeChatRequests?: {
-            service: string;
-            endpoint: string | null;
-            apiKey: string | null;
-          }[];
-        }
-      ).incarnamindFakeChatRequests ?? [],
-  );
 
 /** Puts text on the clipboard and pastes it with the keyboard, as a person would. */
 export async function pasteText(app: ElectronApplication, window: Page, text: string) {
@@ -2244,6 +1968,11 @@ export async function previewLink(
   await interceptOpenDialog(app, path);
   if (button) await button.click();
   else {
+    const hidden = window.locator('[data-testid="sidebar-panel"][data-hidden="true"]');
+    if ((await hidden.count()) > 0) {
+      await window.getByTestId("sidebar-toggle").click();
+      await expect(hidden).toHaveCount(0);
+    }
     await window.getByTestId("plus-menu").click();
     await window.getByTestId("plus-add-documents").click();
   }
@@ -2268,28 +1997,24 @@ export async function linkFolderFromSidebar(
   await confirmLink(await previewLink(app, window, path));
 }
 
-/** A Linked folder's own row in the sidebar, by its folder's name on disk. */
+/** A Linked folder's line in All, once All is filtered to it, by its folder's name on disk. */
 export const linkedFolderRow = (window: Page, name: string) =>
-  window.locator(LINKED_ROW).filter({
-    has: window.getByTestId("row-text").getByText(name, { exact: true }),
-  });
+  window.getByTestId("all-folder-line").filter({ hasText: name });
 
-/**
- * Opens a linked folder's Folder in the sidebar, as a click on its row does, when it is closed: a
- * folder linked through the bridge, not the link dialog, makes its Folder closed (#3613).
- */
+/** Shows a linked folder's Folder in All from its row in the sidebar's Folders, by its folder's name on disk (#4169). */
 export async function openLinkedFolder(window: Page, name: string): Promise<void> {
-  const row = linkedFolderRow(window, name).getByTestId("folder-row");
-  await expect(row).toBeVisible({ timeout: 15_000 });
-  if ((await row.getAttribute("aria-expanded")) !== "true") await row.click();
-  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await openAll(window);
+  await expect(sidebarFolder(window, name)).toBeVisible({ timeout: 15_000 });
+  await openFolderInAll(window, name);
 }
 
-/** Opens a Linked folder's "More" menu from its row, its Folder's or its own. Returns the menu. */
-export async function openLinkedFolderMenu(row: Locator): Promise<Locator> {
-  await row.hover();
-  await row.locator('[data-testid="linked-folder-menu"], [data-testid="folder-menu"]').click();
-  const menu = row.locator('[data-testid="linked-folder-actions"], [data-testid="folder-actions"]');
+/** Opens the ⋯ menu of the Folder All is filtered to, a Linked folder's included. Returns the menu. */
+export async function openLinkedFolderMenu(line: Locator): Promise<Locator> {
+  await line.getByTestId("folder-menu").click();
+  const menu = line
+    .page()
+    .locator('[data-testid="folder-actions"], [data-testid="linked-folder-actions"]')
+    .filter({ visible: true });
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -2304,37 +2029,36 @@ export async function setGroupBeside(window: Page, open: boolean): Promise<void>
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     const layout = await bridge.getLayout("main");
     if (show && layout.groups.length === 1) {
+      const [only] = layout.groups;
+      const hasLibrary = only?.tabs.some((tab) => tab.item.kind === "library") ?? false;
+      const hasHome = only?.tabs.some((tab) => tab.item.kind === "home") ?? false;
+      const item = !hasLibrary
+        ? ({ kind: "library" } as const)
+        : !hasHome
+          ? ({ kind: "home" } as const)
+          : ({ kind: "library" } as const);
+      if (hasLibrary && hasHome && only) {
+        const existing = only.tabs.find((tab) => tab.item.kind === "library");
+        if (existing) await bridge.changeLayout("main", { type: "close", tabId: existing.id });
+      }
       await bridge.changeLayout("main", {
         type: "open",
-        item: { kind: "library" },
+        item,
         where: { in: "side" },
         focus: false,
       });
     } else if (!show) {
-      for (const group of layout.groups.slice(1)) {
-        await bridge.changeLayout("main", { type: "closeGroup", groupId: group.id });
+      const keep =
+        layout.groups.find((group) => group.tabs.some((tab) => tab.item.kind === "mind")) ??
+        layout.groups[0];
+      for (const group of layout.groups) {
+        if (group.id !== keep?.id) {
+          await bridge.changeLayout("main", { type: "closeGroup", groupId: group.id });
+        }
       }
     }
   }, open);
   await expect(window.getByTestId("tab-group")).toHaveCount(open ? 2 : 1);
-}
-
-/**
- * Places the window's assistant (#253) through the core's bridge, as its ⋯
- * menu does: for a spec about something else that needs the card's room, such
- * as two groups side by side in a narrow window (docked at the bottom).
- */
-export async function placeAssistant(window: Page, place: Partial<AssistantPlace>): Promise<void> {
-  await window.evaluate(async (given) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.changeLayout("main", { type: "assistant", place: given });
-  }, place);
-  const assistant = window.getByTestId("assistant");
-  if (place.dock) await expect(assistant).toHaveAttribute("data-chosen-dock", place.dock);
-  if (place.folded !== undefined) {
-    if (place.folded) await expect(assistant).toHaveAttribute("data-folded", "true");
-    else await expect(assistant).not.toHaveAttribute("data-folded");
-  }
 }
 
 /**
@@ -2374,15 +2098,25 @@ const DOCUMENT_READY_WAIT_MS = 30_000;
  */
 export async function addDocuments(window: Page, paths: string[]): Promise<void> {
   await window.getByTestId("add-documents-input").setInputFiles(paths);
-  const items = window.getByTestId("document-list-item");
-  const listed = Math.min(paths.length, FIRST_LISTED);
-  await expect(items).toHaveCount(listed);
-  for (let index = 0; index < listed; index++) {
-    await expect(items.nth(index)).toHaveAttribute("data-status", "ready", {
-      timeout: DOCUMENT_READY_WAIT_MS,
-    });
-  }
-  if (paths.length > listed) await expectReadyDocuments(window, paths.length);
+  const names = paths.map((path) => basename(path));
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (wanted) => {
+          const documents = await (
+            globalThis as unknown as { incarnamind: CoreBridge }
+          ).incarnamind.listDocuments();
+          return wanted.filter((name) =>
+            documents.some(
+              (each) =>
+                each.status === "ready" &&
+                (each.path.endsWith(`/${name}`) || each.path.endsWith(`\\${name}`)),
+            ),
+          ).length;
+        }, names),
+      { timeout: DOCUMENT_READY_WAIT_MS * Math.max(1, Math.ceil(paths.length / FIRST_LISTED)) },
+    )
+    .toBe(names.length);
 }
 
 /**
@@ -2761,17 +2495,6 @@ export async function clickNow(window: Page, target: Locator): Promise<void> {
   await window.mouse.up();
 }
 
-/** How long an Answer may have no words before its line says how long it takes (15 seconds), so a test needn't wait that long. */
-export async function setSilentWaitMs(window: Page, ms: number): Promise<void> {
-  await window.evaluate(
-    (value) =>
-      (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks?.setSilentWaitMs(
-        value,
-      ),
-    ms,
-  );
-}
-
 /** How long a Document may take to open before the viewer says it couldn't (15 seconds), so a test needn't wait that long. */
 export async function setViewerOpenLimitMs(window: Page, ms: number): Promise<void> {
   await window.evaluate((value) => {
@@ -2779,63 +2502,6 @@ export async function setViewerOpenLimitMs(window: Page, ms: number): Promise<vo
     if (!hooks) throw new Error("The app has no test hooks.");
     hooks.setViewerOpenLimitMs(value);
   }, ms);
-}
-
-/** How the latest Answer's wait showed as it ran: joined on its step's row, or alone on the second. */
-export type AnswerWaitForm = {
-  at: number;
-  form: "joined" | "row";
-  text: string;
-  step: string;
-};
-
-/** Watches the wait of the latest Answer as it runs, with when each form first showed, for a test that must not miss a brief one. */
-export async function watchAnswerWaits(window: Page): Promise<() => Promise<AnswerWaitForm[]>> {
-  await window.evaluate(() => {
-    const seen: AnswerWaitForm[] = [];
-    (globalThis as unknown as { seenAnswerWaits: AnswerWaitForm[] }).seenAnswerWaits = seen;
-    let last: string | null = null;
-    const record = () => {
-      const assistant = document.querySelector('[data-testid="assistant"]');
-      const answer = [
-        ...(assistant?.querySelectorAll('[data-testid="assistant-answer"]') ?? []),
-      ].at(-1);
-      const row = answer?.querySelector('[data-testid="answer-steps-wait-row"]');
-      const joined = answer?.querySelector(
-        '.answer-steps-live-row:not(.answer-steps-live-row--second) [data-testid="answer-steps-wait"]',
-      );
-      const form: AnswerWaitForm["form"] | null = row ? "row" : joined ? "joined" : null;
-      const text = (row ?? joined)?.textContent ?? "";
-      const step =
-        answer?.querySelector('[data-testid="answer-steps-live"]')?.getAttribute("data-step") ?? "";
-      const key = form === null ? null : `${form}\u0000${text}\u0000${step}`;
-      if (key === last) return;
-      last = key;
-      if (form !== null) seen.push({ at: Date.now(), form, text, step });
-    };
-    new MutationObserver(record).observe(document.body, {
-      subtree: true,
-      childList: true,
-      characterData: true,
-    });
-  });
-  return () =>
-    window.evaluate(
-      () => (globalThis as unknown as { seenAnswerWaits: AnswerWaitForm[] }).seenAnswerWaits,
-    );
-}
-
-/** Records the Answers already in `dataDir` as taking `ms` to their first word, so the line knows a usual wait. */
-export async function answersTookAboutAMinute(dataDir: string, ms = 62_000): Promise<void> {
-  const db = openDatabase(join(dataDir, "incarnamind.db"));
-  try {
-    db.run(
-      "UPDATE conversation_messages SET steps = json_set(steps, '$.firstWordMs', ?) WHERE kind = 'answer'",
-      [ms],
-    );
-  } finally {
-    db.close();
-  }
 }
 
 /** Plays every animation at `speed` (0.2: five times slower), so a test can look, or act, during one. */
@@ -2896,13 +2562,18 @@ export const gettingStarted = (window: Page) =>
     return (await bridge.getSettings()).device.gettingStarted;
   });
 
-/** The id of the Document listed in the sidebar under `name`. */
+/** The id of the Document named `name`, or else of the first whose name holds it. */
 export async function documentIdOf(window: Page, name: string): Promise<string> {
-  const id = await window
-    .getByTestId("document-list-item")
-    .filter({ hasText: name })
-    .getAttribute("data-document-id");
-  if (!id) throw new Error(`No Document named ${name} in the sidebar.`);
+  const id = await window.evaluate(async (wanted) => {
+    const documents = await (
+      globalThis as unknown as { incarnamind: CoreBridge }
+    ).incarnamind.listDocuments();
+    return (
+      documents.find((each) => each.name === wanted) ??
+      documents.find((each) => each.name.includes(wanted))
+    )?.id;
+  }, name);
+  if (!id) throw new Error(`No Document named ${name}.`);
   return id;
 }
 
@@ -3079,29 +2750,6 @@ export async function dotsOf(line: Locator) {
 }
 
 /**
- * What copying the selected `within` (the whole row when left out) of a line
- * of parts puts on the clipboard as plain text, read from a copy event of our
- * own so the computer's clipboard is left alone; `taken` is whether the app
- * answered it, as it does for a selection across parts.
- */
-export async function copyFrom(line: Locator, within?: string) {
-  return line.evaluate((element, selector) => {
-    const range = document.createRange();
-    range.selectNodeContents((selector && element.querySelector(selector)) || element);
-    getSelection()?.removeAllRanges();
-    getSelection()?.addRange(range);
-    const data = new DataTransfer();
-    const event = new ClipboardEvent("copy", {
-      clipboardData: data,
-      bubbles: true,
-      cancelable: true,
-    });
-    element.dispatchEvent(event);
-    return { text: data.getData("text/plain"), taken: event.defaultPrevented };
-  }, within);
-}
-
-/**
  * No line of parts joined by dots starts or ends with a dot: a part's dot is
  * there only beside the part before it, and the row clips the rest. Returns
  * whether some part started a row, so a test can say it wrapped.
@@ -3165,7 +2813,7 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
       await pointAndClick(window, scope.getByTestId("conversation-name").first());
     }
     await expect(menu.getByRole("menuitem").first()).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
   return menu;
 }
 
@@ -3178,15 +2826,17 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
  * first.
  */
 export async function expectInputRows(box: Locator): Promise<void> {
-  const { frame, head, line, words, send, about, model, mode, working } = await box.evaluate(
-    (element) => {
+  const { frame, head, line, words, send, about, scope, agent, model, mode, working } =
+    await box.evaluate((element) => {
       const edges = (found: Element) => {
         const rect = found.getBoundingClientRect();
         return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
       };
       const at = (selector: string) => {
         const found = element.querySelector(selector);
-        return found ? edges(found) : null;
+        if (!found) return null;
+        const rect = edges(found);
+        return rect.bottom > rect.top ? rect : null;
       };
       return {
         frame: edges(element),
@@ -3197,6 +2847,8 @@ export async function expectInputRows(box: Locator): Promise<void> {
         about: at(
           '[data-testid="note-ask-note-chip"], [data-testid="note-ask-quote"], [data-testid="note-ask-working-note"]',
         ),
+        scope: at('[data-testid="note-ask-scope-chip"]'),
+        agent: at('[data-testid="note-ask-agent"], [data-testid="note-ask-agent-only"]'),
         model: at('[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]'),
         mode: at('[data-testid="note-ask-mode-choice"]'),
         working: (() => {
@@ -3225,8 +2877,7 @@ export async function expectInputRows(box: Locator): Promise<void> {
           };
         })(),
       };
-    },
-  );
+    });
   if (!words || !send || !about) throw new Error("The Note's input isn't on screen.");
   if (working) {
     expect(working.shown, "“Working in” and the start of the running Note's name").toBe(true);
@@ -3239,19 +2890,72 @@ export async function expectInputRows(box: Locator): Promise<void> {
   expect(send.bottom, "Send is on the words' row").toBeGreaterThan(words.top);
   expect(send.left - words.right, "the words reach Send").toBeLessThanOrEqual(8);
   const typed = Math.max(words.bottom, send.bottom);
-  const under = [about, model, mode].filter((rect) => rect !== null);
-  for (const rect of under) {
-    expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
-    expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
-      1,
-    );
-  }
-  if (model) expect(model.left, "the model after the chip").toBeGreaterThanOrEqual(about.right);
-  if (mode) {
-    expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? about).right);
-    expect(Math.abs(mode.right - send.right), "the mode ends where Send ends").toBeLessThanOrEqual(
-      1,
-    );
+  const row1 = [about, scope].filter((rect) => rect !== null);
+  const row2 = [agent, model, mode].filter((rect) => rect !== null);
+  const under = [...row1, ...row2];
+  const twoRows = Boolean(row2[0] && row2[0].top >= about.bottom - 0.5);
+  if (twoRows) {
+    expect(Boolean(scope || working), "two rows only with a scope chip or working chip").toBe(true);
+    for (const rect of row1) {
+      expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
+      expect(
+        Math.abs(middle(rect) - middle(about)),
+        "first row under the words",
+      ).toBeLessThanOrEqual(1);
+    }
+    if (scope)
+      expect(scope.left, "the scope chip after the Note chip").toBeGreaterThanOrEqual(about.right);
+    const row1Bottom = Math.max(...row1.map((rect) => rect.bottom));
+    const anchor2 = row2[0];
+    if (anchor2) {
+      for (const rect of row2) {
+        expect(rect.top, "second row under the first row").toBeGreaterThanOrEqual(row1Bottom - 0.5);
+        expect(
+          Math.abs(middle(rect) - middle(anchor2)),
+          "controls share the second row",
+        ).toBeLessThanOrEqual(1);
+      }
+    }
+    if (model && agent) {
+      expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(agent.right);
+    }
+    if (mode) {
+      if (model || agent) {
+        expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? agent)?.right ?? 0);
+      }
+      expect(
+        Math.abs(mode.right - send.right),
+        "the mode ends where Send ends",
+      ).toBeLessThanOrEqual(1);
+    }
+  } else {
+    for (const rect of under) {
+      expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
+      expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
+        1,
+      );
+    }
+    if (scope)
+      expect(scope.left, "the scope chip after the Note chip").toBeGreaterThanOrEqual(about.right);
+    if (agent) {
+      expect(agent.left, "the AI name after the chip").toBeGreaterThanOrEqual(
+        (scope ?? about).right,
+      );
+    }
+    if (model) {
+      expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(
+        (agent ?? scope ?? about).right,
+      );
+    }
+    if (mode) {
+      expect(mode.left, "the mode last").toBeGreaterThanOrEqual(
+        (model ?? agent ?? scope ?? about).right,
+      );
+      expect(
+        Math.abs(mode.right - send.right),
+        "the mode ends where Send ends",
+      ).toBeLessThanOrEqual(1);
+    }
   }
   for (const rect of [line, words, send, ...under].filter((each) => each !== null)) {
     expect(rect.left, "inside the outline").toBeGreaterThan(frame.left + 1);
@@ -3343,6 +3047,8 @@ function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: bo
         });
         watch.observe(element);
       }),
+    undefined,
+    { timeout: 5_000 },
   );
 }
 
@@ -3375,62 +3081,85 @@ export async function pointAndClick(
       // under it would carry its anchor, and the menu with it, so there is nothing to bring in.
       const inSelectionMenu = await target.evaluate(
         (element) => element.closest(".viewer-selection-menu") !== null,
+        undefined,
+        { timeout: 5_000 },
       );
-      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded();
+      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded({ timeout: 5_000 });
       scrolled = true;
     }
-    const held = await target.evaluate(async (element) => {
-      const at = element.getBoundingClientRect();
-      const off = at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
-      if (off) return "off";
-      const read = () => {
+    const held = await target.evaluate(
+      async (element) => {
         const at = element.getBoundingClientRect();
-        return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
-      };
-      const first = read();
-      for (let frame = 0; frame < 3; frame++) {
-        await new Promise((next) => requestAnimationFrame(next));
-        if (read() !== first) return false;
-      }
-      return true;
-    });
+        const off =
+          at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
+        if (off) return "off";
+        const read = () => {
+          const at = element.getBoundingClientRect();
+          return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
+        };
+        const first = read();
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise((next) => requestAnimationFrame(next));
+          if (read() !== first) return false;
+        }
+        return true;
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
     if (held === "off") {
       // Drawn again somewhere out of the window: the next look brings it back.
       scrolled = false;
-      throw new Error("The element is out of the window.");
+      throw new Error(`The element is out of the window: ${target}`);
     }
-    if (!held) throw new Error("The element is still moving.");
+    if (!held) throw new Error(`The element is still moving: ${target}`);
     // A card of the User's AI takes no press for a moment after it shows (#3942): a person reads it first.
-    if (await target.evaluate((element) => element.closest("[data-answers-wait]") !== null))
-      throw new Error("The card's answers don't take a press yet.");
+    if (
+      await target.evaluate(
+        (element) => element.closest("[data-answers-wait]") !== null,
+        undefined,
+        { timeout: 5_000 },
+      )
+    )
+      throw new Error(`The card's answers don't take a press yet: ${target}`);
     // What scrolls it can cut most of it away, as the tab strip, resting on whole tabs, can undo
     // the scroll that brought a tab in (#1741): a person brings it in again, and presses what shows.
     const shown = await shownMiddle(target);
     if (!shown || (!shown.whole && !scrolledAgain)) {
       if (shown) scrolledAgain = true;
       scrolled = false;
-      throw new Error("What scrolls the element cuts it: it is brought into view again.");
+      throw new Error(
+        `What scrolls the element cuts it: it is brought into view again (${target}).`,
+      );
     }
     aim = shown;
     // Scrolled only just into view, it may lie under what floats at the view's edge, such as the
     // check's badge at a page's foot: a person scrolls it out from under that, once, before pressing.
     const covered =
       !centered &&
-      (await target.evaluate((element, aim) => {
-        if (element.closest(".viewer-selection-menu")) return false;
-        const at = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
-        return hit !== null && !element.contains(hit) && !hit.contains(element);
-      }, aim));
+      (await target.evaluate(
+        (element, aim) => {
+          if (element.closest(".viewer-selection-menu")) return false;
+          const at = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
+          return hit !== null && !element.contains(hit) && !hit.contains(element);
+        },
+        aim,
+        { timeout: 5_000 },
+      ));
     if (covered) {
       centered = true;
-      await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
-      throw new Error("Something lies over the element: it is brought to the middle of its view.");
+      await target.evaluate((element) => element.scrollIntoView({ block: "center" }), undefined, {
+        timeout: 5_000,
+      });
+      throw new Error(
+        `Something lies over the element: it is brought to the middle of its view (${target}).`,
+      );
     }
-    box = await target.boundingBox();
-    if (!box) throw new Error("The element isn't visible.");
-  }).toPass();
-  if (!box) throw new Error("The element isn't visible.");
+    box = await target.boundingBox({ timeout: 5_000 });
+    if (!box) throw new Error(`The element isn't visible: ${target}`);
+  }).toPass({ timeout: 20_000 });
+  if (!box) throw new Error(`The element isn't visible: ${target}`);
   const { x: left, y: top } = box;
   let x = left + aim.x;
   let y = top + aim.y;
@@ -3751,6 +3480,69 @@ export async function focusEditor(window: Page, editor: Locator): Promise<void> 
 }
 
 /**
+ * Finds a point to click that clears a prior selection and closes any floating selection menu
+ * without landing on the menu itself, an undo pill, or another control (#1741). Every returned
+ * point is at least 12 px from the drag's press point `(start.x + 1, start.y)` because the editor
+ * counts presses within 10 px and half a second as one multi-click (in a table cell, a triple
+ * click turns the retry into a cell selection instead of a text drag).
+ */
+async function slideSelectDismissPoint(
+  line: Locator,
+  start: { x: number; y: number },
+): Promise<{ x: number; y: number } | null> {
+  return line.evaluate((element, origin) => {
+    const blocked =
+      '[data-testid="selection-menu"], .selection-menu-frame, [data-testid="viewer-selection-menu"], [data-testid="undo-pill"], button, a, input, textarea, [role^="menuitem"], [data-comment-id], [data-footnote-id], [data-citation-id]';
+    const editor = element.closest('[contenteditable="true"]');
+    const container =
+      element.closest(
+        '[data-testid="mind-scroller"], [data-testid="viewer"], [data-testid="mind-pane"]',
+      ) ?? document.body;
+    const cRect = container.getBoundingClientRect();
+    const lRect = element.getBoundingClientRect();
+    const menu = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="selection-menu"], [data-testid="viewer-selection-menu"]',
+      ),
+    ]
+      .map((node) => node.getBoundingClientRect())
+      .find((rect) => rect.width > 0 && rect.height > 0);
+    const pressX = origin.x + 1;
+    const pressY = origin.y;
+    const candidates: { x: number; y: number }[] = [{ x: origin.x - 12, y: origin.y }];
+    if (menu) {
+      candidates.push(
+        { x: menu.right + 8, y: origin.y },
+        { x: menu.left - 8, y: origin.y },
+        { x: lRect.left + 4, y: menu.top - 8 },
+        { x: lRect.left + 4, y: menu.bottom + 8 },
+      );
+    }
+    const clampedY = Math.min(cRect.bottom - 8, Math.max(cRect.top + 8, origin.y));
+    candidates.push({ x: cRect.left + 8, y: clampedY }, { x: cRect.right - 8, y: clampedY });
+
+    const clearIn = (point: { x: number; y: number }, within: Element) => {
+      if (Math.hypot(point.x - pressX, point.y - pressY) < 12) return false;
+      if (
+        point.x < cRect.left + 2 ||
+        point.x > cRect.right - 2 ||
+        point.y < cRect.top + 2 ||
+        point.y > cRect.bottom - 2
+      ) {
+        return false;
+      }
+      const hit = document.elementFromPoint(point.x, point.y);
+      return hit !== null && within.contains(hit) && hit.closest(blocked) === null;
+    };
+    if (editor) {
+      const inEditor = candidates.find((point) => clearIn(point, editor));
+      if (inEditor) return inEditor;
+    }
+    return candidates.find((point) => clearIn(point, container)) ?? null;
+  }, start);
+}
+
+/**
  * Selects `words` in a line of text as a person does with the mouse: slides to
  * the first letter, presses, slides along to the end of them and lets go. With
  * `to`, the drag goes on to the end of other words, in a line further down.
@@ -3761,14 +3553,35 @@ export async function slideSelect(
   words: string,
   to?: { line: Locator; words: string },
 ): Promise<void> {
-  // On a busy machine a drag can stop a letter short; a person sees it and drags again, after a
-  // click beside the words, as a press inside a selection would drag the text away.
+  // On a busy machine a drag can stop a letter short or auto-scroll into another paragraph; a
+  // retry clears the selection at a point outside any floating menu and at least 12 px from the
+  // drag's press point (the editor counts presses within 10 px and 500 ms as one multi-click),
+  // or waits past the multi-click window instead of clicking nearer (#1741).
   let tries = 0;
   await expect(async () => {
+    let dismiss: { x: number; y: number } | null = null;
+    if (tries++ > 0) {
+      const prior = await wordsBox(line, words);
+      dismiss = await slideSelectDismissPoint(line, prior.start);
+      if (dismiss) {
+        await window.mouse.click(dismiss.x, dismiss.y);
+      } else {
+        await window.evaluate(() => getSelection()?.removeAllRanges());
+        await window.waitForTimeout(600);
+      }
+      await window.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+    }
     const box = await wordsBox(line, words);
     const start = box.start;
+    if (dismiss && Math.hypot(dismiss.x - (start.x + 1), dismiss.y - start.y) < 12) {
+      await window.waitForTimeout(600);
+    }
     const end = to ? (await wordsBox(to.line, to.words)).end : box.end;
-    if (tries++ > 0) await window.mouse.click(start.x - 6, start.y);
     await window.mouse.move(start.x - 6, start.y, { steps: 4 });
     await window.mouse.move(start.x + 1, start.y, { steps: 2 });
     await window.mouse.down();
@@ -3778,7 +3591,7 @@ export async function slideSelect(
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
     if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
 }
 
 /**
@@ -3846,9 +3659,9 @@ export const keptWords = (editor: Locator) =>
 export const frontMind = (window: Page) =>
   window.locator('[data-testid="tab-group"][data-focused] [data-testid="mind-pane"]:visible');
 
-/** The example Note's row in the sidebar, which carries no badge: its row says it is the example. */
+/** The example Note's item in All (open All first, with `openAll`). */
 export const exampleRow = (window: Page) =>
-  window.locator('[data-testid="mind-list-item"][data-example]');
+  allPage(window).locator('[data-kind="note"][data-example], [data-kind="meeting"][data-example]');
 
 /** Home is the tab in front and the sidebar's Home row is the page the User is on. */
 export async function expectHomeInFront(window: Page): Promise<void> {
@@ -3857,18 +3670,33 @@ export async function expectHomeInFront(window: Page): Promise<void> {
   await expect(window.getByTestId("sidebar-home")).toHaveAttribute("aria-current", "page");
 }
 
-/** The example Note is the Note in front, as the first run's setup leaves it once it ends (#3791). */
-export async function expectExampleInFront(window: Page): Promise<void> {
+/** An example Note is the Note in front, as the first run's setup leaves it once it ends (#3791). */
+export async function expectExampleInFront(window: Page, group?: ExampleGroup): Promise<void> {
   await expect(frontMind(window)).toBeVisible();
   const mindId = await frontMind(window).getAttribute("data-mind-id");
-  await expect(
-    window.locator(`[data-testid="mind-list-item"][data-example][data-mind-id="${mindId}"]`),
-  ).toHaveAttribute("aria-current", "page");
+  const groups: readonly ExampleGroup[] = group
+    ? [group]
+    : ["credit", "papers", "reports", "contracts", "meetings"];
+  const examples = await window.evaluate(async (wanted) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const results = await Promise.all(wanted.map((each) => bridge.getExamples(each)));
+    return results.map((each) => each.mindId).filter((id): id is string => id !== null);
+  }, groups);
+  expect(mindId).not.toBeNull();
+  expect(examples).toContain(mindId);
 }
 
-/** Opens the example Note from its row in the sidebar, as a first run's User does from Home. */
+/** Opens the example Note from All, as a User does who looks for it there. */
 export async function openExample(window: Page): Promise<void> {
-  await pointAndClick(window, exampleRow(window).first());
+  await openAll(window);
+  // The first example made, the credit paper: All lists the last opened first.
+  const mindId = await window.evaluate(
+    async () =>
+      (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getExamples())
+        .mindId,
+  );
+  const row = mindId ? allItemByKey(window, `mind:${mindId}`) : exampleRow(window).first();
+  await pointAndClick(window, row.getByTestId("all-open"));
   await expect(frontMind(window)).toBeVisible();
 }
 
@@ -3896,6 +3724,24 @@ export async function openPageMenu(window: Page): Promise<Locator> {
   const menu = window.locator('[data-testid="page-actions"]:visible');
   await expect(menu).toBeVisible();
   return menu;
+}
+
+/** Opens a Note group's ⋯ menu and clicks Split view (#4189). */
+export async function splitFromPageMenu(window: Page, scope?: Locator): Promise<void> {
+  const host = scope ?? window;
+  await pointAndClick(window, host.locator('[data-testid="page-menu"]:visible').first());
+  const menu = host.locator('[data-testid="page-actions"]:visible').first();
+  await expect(menu).toBeVisible();
+  await pointAndClick(window, menu.getByTestId("page-split"));
+}
+
+/** Opens a Note group's ⋯ menu and toggles Show/Hide conversation (#4189). */
+export async function toggleConversationFromPageMenu(window: Page, scope?: Locator): Promise<void> {
+  const host = scope ?? window.locator('[data-testid="tab-group"][data-focused]');
+  await pointAndClick(window, host.locator('[data-testid="page-menu"]:visible').first());
+  const menu = host.locator('[data-testid="page-actions"]:visible').first();
+  await expect(menu).toBeVisible();
+  await pointAndClick(window, menu.getByTestId("page-conversation"));
 }
 
 /** The language the window shows, for a command's label typed into ⌘K. */
@@ -3929,13 +3775,25 @@ async function enterCommand(window: Page, row: Locator): Promise<void> {
  * offers to hide them instead, so it is left as it is.
  */
 export async function showEveryCheckResult(window: Page): Promise<void> {
-  const label = translate(await windowLanguage(window), "checks.everyResult.show.command");
-  const row = await commandRow(window, "mind.everyCheckResult", label);
-  if ((await row.textContent())?.includes(label)) await enterCommand(window, row);
-  else {
-    await window.keyboard.press("Escape");
-    await expect(window.getByTestId("palette")).toBeHidden();
+  const language = await windowLanguage(window);
+  const label = translate(language, "checks.everyResult.show.command");
+  await window.keyboard.press("ControlOrMeta+k");
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(`>${label}`);
+  const palette = window.getByTestId("palette");
+  const row = palette.locator('[data-key="command:mind.everyCheckResult"]');
+  await expect(row.or(palette.getByTestId("palette-empty"))).toBeVisible();
+  if ((await row.count()) > 0 && (await row.textContent())?.includes(label)) {
+    await enterCommand(window, row);
+    return;
   }
+  // Already on, as markShownFor finds it when a mark still reads quiet, which lags the setting by
+  // a render: the command reads "hide". English still lists it for the "show" label, since its
+  // words hold both; Chinese lists nothing (#1741).
+  await window.keyboard.press("Escape");
+  await expect(palette).toBeHidden();
+  const hide = translate(language, "checks.everyResult.hide.command");
+  expect(await paletteOffers(window, "mind.everyCheckResult", hide)).toBe(1);
 }
 
 /**
@@ -4021,10 +3879,6 @@ export async function setSidebarShown(window: Page, shown: boolean): Promise<voi
   await pointAndClick(window, toggle);
   await expect(toggle).toHaveAttribute("aria-expanded", shown ? "true" : "false");
 }
-
-/** Moves the cursor to the start of the text as the system does: ⌘↑ on macOS, where ⌘Home doesn't. */
-export const pressTextStart = (window: Page) =>
-  window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
 
 /**
  * Puts the cursor at the end of a line of text as a person does: slides to
@@ -4217,62 +4071,6 @@ export async function setSidebarWidth(window: Page, width: number): Promise<void
     .toBeCloseTo(width, 0);
 }
 
-/**
- * Sizes the assistant as a person does from the keyboard: on its resize line, ← widens and →
- * narrows, 10px a press and 50px with Shift. It presses them all without waiting, so `width` must
- * be a whole number of presses away.
- */
-export async function sizeAssistant(window: Page, width: number): Promise<void> {
-  const assistant = window.getByTestId("assistant");
-  const widthNow = () => assistant.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  const now = await widthNow();
-  const key = width > now ? "ArrowLeft" : "ArrowRight";
-  const distance = Math.abs(width - now);
-  await window.getByTestId("assistant-resize").focus();
-  for (let press = 0; press < Math.floor(distance / 50); press++) {
-    await window.keyboard.press(`Shift+${key}`);
-  }
-  for (let press = 0; press < (distance % 50) / 10; press++) await window.keyboard.press(key);
-  await expect.poll(widthNow).toBe(width);
-}
-
-export interface TableSample {
-  status: string | null;
-  top: number;
-  button: string | null;
-}
-
-/** From now until `stopSamples`, once a frame, the table and button of the next Answer to be asked. */
-export const startSamples = (window: Page) =>
-  window.evaluate(() => {
-    const holder = globalThis as unknown as { samples: TableSample[]; sampling: boolean };
-    holder.samples = [];
-    holder.sampling = true;
-    const asked = document.querySelectorAll("[data-testid=assistant-answer]").length;
-    const sample = () => {
-      const answer = document.querySelectorAll("[data-testid=assistant-answer]")[asked];
-      const frame = answer?.querySelector(".tableWrapper");
-      const text = answer?.querySelector("[data-testid=assistant-answer-text]");
-      if (answer && frame && text) {
-        const button = answer.querySelector("[data-testid=answer-open-table]");
-        holder.samples.push({
-          status: answer.getAttribute("data-status"),
-          top: frame.getBoundingClientRect().top - text.getBoundingClientRect().top,
-          button: button ? (button.getAttribute("aria-disabled") ?? "false") : null,
-        });
-      }
-      if (holder.sampling) requestAnimationFrame(sample);
-    };
-    requestAnimationFrame(sample);
-  });
-
-export const stopSamples = (window: Page) =>
-  window.evaluate(() => {
-    const holder = globalThis as unknown as { samples: TableSample[]; sampling: boolean };
-    holder.sampling = false;
-    return holder.samples;
-  });
-
 /** What the foot of a `.scroll-fade` frame shows (#2616); the numbers are px, and `fade` is 0 when none is drawn. */
 export interface FootFade {
   /** The frame says content lies below its foot (`data-more-after`). */
@@ -4359,98 +4157,6 @@ export const footFadeOf = (frame: Locator, text: string): Promise<FootFade> =>
     };
   }, text);
 
-/** The assistant's Answers (#201), in the conversation it shows. */
-export const assistantAnswers = (window: Page) =>
-  window.getByTestId("assistant").getByTestId("assistant-answer");
-
-/**
- * The assistant's own word that the next Answer in a conversation has stopped streaming: the
- * core's `answer.finished` (done or stopped) or `answer.failed`, with the Answer's id, for one
- * that wasn't there before (`known`), not one in a Mind (#1741). A rendered status can lag the
- * stream on a loaded runner, so a spec waits for this, and names the Answer by the id it gives.
- */
-const answerEnded = (window: Page, known: readonly string[]) =>
-  window.evaluate(
-    (before) =>
-      new Promise<{ answerId: string; status: string }>((ended) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const stops: (() => void)[] = [];
-        const end = (answerId: string, status: string) => {
-          for (const stop of stops) stop();
-          ended({ answerId, status });
-        };
-        stops.push(
-          bridge.on("answer.finished", ({ answerId, mindId, status }) => {
-            if (mindId === null && !before.includes(answerId)) end(answerId, status);
-          }),
-          bridge.on("answer.failed", ({ answerId, mindId }) => {
-            if (mindId === null && !before.includes(answerId)) end(answerId, "failed");
-          }),
-        );
-      }),
-    known,
-  );
-
-/**
- * Asks a Question as a person does: ⌘J, the words, Enter. It is asked in the
- * assistant's conversation (#201); resolves with its Answer there once the assistant says its
- * stream ended, the page shows it done, and its sentences are judged (#2311). The scripted model streams a word every
- * 60 ms, so a wide table takes about 7 s on a quiet computer, and a loaded runner took more than
- * twice the old 15 s ceiling (#1651).
- */
-export async function askInAssistant(
-  window: Page,
-  question: string,
-  { timeout = 45_000 }: { timeout?: number } = {},
-): Promise<Locator> {
-  const answers = assistantAnswers(window);
-  const before = await answers.evaluateAll((all) =>
-    all.map((element) => element.getAttribute("data-answer-id") ?? ""),
-  );
-  const ended = answerEnded(window, before).catch(() => ({ answerId: "", status: "closed" }));
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type(question);
-  await window.keyboard.press("Enter");
-  const questions = window.getByTestId("assistant").getByTestId("assistant-question");
-  await expect(questions.last()).toContainText(question);
-  await expect(answers).toHaveCount(before.length + 1);
-  const answer = answers.last();
-  // The assistant's own word that the stream ended, not the page's, which can lag it on a
-  // loaded runner (#1741), and the Answer that word names, by its id: a re-render, another
-  // Answer or a placeholder can't stand in for it.
-  const end = await ended;
-  const endedHere = end.answerId
-    ? window
-        .getByTestId("assistant")
-        .locator(`[data-testid="assistant-answer"][data-answer-id="${end.answerId}"]`)
-    : answer;
-  await expect(endedHere).toHaveAttribute(
-    "data-status",
-    end.status === "closed" ? "done" : end.status,
-    { timeout },
-  );
-  await expect(endedHere.locator('[data-testid="citation"][data-check="checking"]')).toHaveCount(
-    0,
-    { timeout },
-  );
-  return answer;
-}
-
-/** Gives the Citations of an Answer in the assistant a check (#96 will produce them for real). */
-export const setCheck = (answer: Locator, patch: { check: string; verdict?: string | null }) =>
-  answer.getByTestId("assistant-answer-text").evaluate((dom, attributes) => {
-    const { view } = (dom as unknown as { editor: Editor }).editor;
-    view.state.doc.descendants((node, pos) => {
-      if (node.type.name !== "citation") return true;
-      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attributes }));
-      return false;
-    });
-  }, patch);
-
-/** The tiny MCP server the core tests use: `lookup_tide` is read-only, `book_boat` isn't. */
-const TIDE_SERVER = resolve(__dirname, "../tests/fixtures/mcp-server.mjs");
-
 /**
  * Saves a chat provider through the core's bridge as it was left when
  * choosing it wasn't yet the consent (ADR-0022): nothing allowed, so the
@@ -4471,54 +4177,6 @@ export async function saveProviderUnasked(
     },
     { provider: input, flows: CHOSEN_PROVIDER_FLOWS },
   );
-}
-
-/** Adds the tiny server as a Connector through the core's bridge, waits until it's ready, and returns its id. */
-export async function addTideConnector(window: Page): Promise<string> {
-  return window.evaluate(
-    async ({ node, server }) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const connector = await bridge.addConnector({ name: "Tides", command: node, args: [server] });
-      for (let tries = 0; tries < 300; tries++) {
-        const found = (await bridge.listConnectors()).find((each) => each.id === connector.id);
-        if (found?.state === "ready") return connector.id;
-        await new Promise((done) => setTimeout(done, 100));
-      }
-      throw new Error("The Connector didn't get ready.");
-    },
-    { node: process.execPath, server: TIDE_SERVER },
-  );
-}
-
-/**
- * Unfolds an Answer's steps in the assistant (#391) with the mouse, unless
- * they are open, and returns their timeline: the reasoning, the searches,
- * the Skills and Connector calls it made, and the check.
- */
-export async function openSteps(window: Page, answer: Locator): Promise<Locator> {
-  const toggle = answer.getByTestId("answer-steps");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, toggle);
-  const timeline = answer.getByTestId("answer-timeline");
-  await expect(timeline).toBeVisible();
-  return timeline;
-}
-
-/**
- * Adds an Answer in the assistant to the Mind in focus, at its cursor (or
- * end), with the mouse, as a person keeps one (#201), and waits until it is in
- * and its wash has ended: the redraw that ends it undoes a key or click that
- * moved the selection a moment before, as ProseMirror rewrites the page's
- * selection from its own.
- */
-export async function addToNote(window: Page, answer: Locator): Promise<void> {
-  await pointAt(window, answer.getByTestId("assistant-answer-text"));
-  // A Citation marker under the pointer opens its card over the Answer's foot: let it close
-  // before aiming at the button, as a person does, or the card takes the click.
-  await window.mouse.move(0, 0);
-  await expect(window.getByTestId("citation-card")).toHaveCount(0);
-  await pointAndClick(window, answer.getByTestId("answer-add"));
-  await expect(answer.getByTestId("answer-added")).toBeVisible();
-  await expect(window.locator(".block-just-added")).toHaveCount(0);
 }
 
 export type MindChild = Y.XmlElement | Y.XmlText | string;
@@ -4805,16 +4463,6 @@ export async function removeDataFolder(dataDir: string): Promise<void> {
 export const coreOf = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
 
-/** How many Checkpoints the Note made last has, as its History lists them. */
-export async function checkpointsOfNewestNote(window: Page): Promise<number> {
-  return (await coreOf(window)).evaluate(async (core) => {
-    const [mind] = (await core.listMinds()).toSorted((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    );
-    return mind ? (await core.listCheckpoints(mind.id)).checkpoints.length : 0;
-  });
-}
-
 /**
  * What the core holds that a change to a Mind, Document, Folder, Tag, Linked folder or Recently
  * deleted touches, as plain data: a test compares it before and after, through the bridge and not
@@ -4847,11 +4495,8 @@ export async function coreState(window: Page): Promise<unknown> {
       canvases,
       annotations: Object.fromEntries(annotations),
     };
-    const progress = ["tagging", "taggingError"];
     return JSON.parse(
-      JSON.stringify(state, (key, value) =>
-        key.endsWith("At") || progress.includes(key) ? undefined : value,
-      ),
+      JSON.stringify(state, (key, value) => (key.endsWith("At") ? undefined : value)),
     );
   });
 }
@@ -4874,9 +4519,9 @@ export async function menuCommands(menu: Locator): Promise<string[]> {
   );
 }
 
-/** Clicks the empty top padding of the sidebar's tree, so the focus isn't in text and ⌘Z goes to the app's changes. */
+/** Clicks the empty top padding of the sidebar's rows, so the focus isn't in text and ⌘Z goes to the app's changes. */
 export async function leaveText(window: Page): Promise<void> {
-  const box = await window.getByTestId("sidebar-tree").boundingBox();
+  const box = await window.getByTestId("sidebar-rows").boundingBox();
   if (!box) throw new Error("The sidebar isn't showing.");
   // The top padding: the foot moves as the footer's lines come and go, and a click meant to
   // leave the text must never land on a row or the undo line.
@@ -4990,86 +4635,12 @@ export async function fontsDrawing(window: Page, selector: string) {
   }
 }
 
-/** What the local decision server says when it refuses a Document: the reason a row shows. */
-export const DECISION_FAILURE = "The model stopped answering";
-
-/**
- * A local decision server like Ollama's `/v1/systemone` (no model): a Folder chosen by what the
- * Document says (`folderFor`: Finance for an invoice, Reports otherwise), Invoice less sure
- * for an invoice, Report likely for a report, nothing else. `requests` counts what it was asked;
- * `delayMs` holds each answer back, for a test that does something else while Organize works;
- * `failFor` refuses those Documents, as a model that stops answering does.
- */
-export async function decisionServer(
-  folderFor: (text: string) => string = (text) =>
-    text.includes("invoice") ? "Finance" : "Reports",
-  { delayMs = 0, failFor }: { delayMs?: number; failFor?: (text: string) => boolean } = {},
-): Promise<{ server: Server; readonly requests: number }> {
-  let requests = 0;
-  const server = createServer(async (request, response) => {
-    let raw = "";
-    for await (const chunk of request) raw += chunk;
-    const body = raw ? JSON.parse(raw) : {};
-    response.setHeader("content-type", "application/json");
-    if (request.url !== "/v1/systemone") {
-      response.end(JSON.stringify({ models: [] }));
-      return;
-    }
-    requests++;
-    if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
-    const text = JSON.stringify(body.state).toLowerCase();
-    if (failFor?.(text)) {
-      response.statusCode = 400;
-      response.end(JSON.stringify({ detail: DECISION_FAILURE }));
-      return;
-    }
-    const answers = Object.fromEntries(
-      Object.entries(
-        body.questions as Record<
-          string,
-          { type: string; instructions: string; criteria?: Record<string, string> }
-        >,
-      ).map(([id, question]) => {
-        if (question.type === "choice") {
-          const wanted = folderFor(text);
-          const choice =
-            Object.entries(question.criteria ?? {}).find(([, value]) =>
-              value.startsWith(wanted),
-            )?.[0] ?? "__unsorted__";
-          return [id, { type: "choice", choice }];
-        }
-        const noul = question.instructions.includes("“Invoice”")
-          ? text.includes("invoice")
-            ? 0.65
-            : 0.01
-          : question.instructions.includes("“Report”")
-            ? text.includes("report")
-              ? 0.95
-              : 0.01
-            : 0.01;
-        return [id, { type: "noul", noul }];
-      }),
-    );
-    response.end(JSON.stringify({ answers }));
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return {
-    server,
-    get requests() {
-      return requests;
-    },
-  };
-}
-
 /**
  * What the one way in says on this machine: macOS takes files and a folder in
  * one sheet; Windows and Linux offer files, so the words say files (#1942).
  */
 export const addFilesLabel = (language: "en" | "zh-CN") =>
   language === "en" ? "Add Documents…" : "添加文档…";
-
-/** Its label's message key, for the menus and ⌘K that show it. */
-export const addFilesLabelKey = "sidebar.plus.addDocuments" as const;
 
 /** Records keydown → next paint for each key typed, and Event Timing entries. */
 export async function installKeyLatency(window: Page): Promise<void> {
@@ -5199,18 +4770,6 @@ export function largestCorpusFile(): string {
   return largest.path;
 }
 
-/** ⌘J over what is selected, saying what to change: in the selection menu's field, or in the composer where the menu can't open (all of the Mind). */
-export async function askToChange(window: Page, instruction: string) {
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect
-    .poll(() => window.evaluate(() => document.activeElement?.getAttribute("data-testid")))
-    .toMatch(/^(selection-edit-field|composer-input)$/);
-  await window.keyboard.type(instruction);
-  await window.keyboard.press("Enter");
-  await expect(window.getByTestId("edit-pending")).toHaveCount(0);
-  await expect(window.getByTestId("selection-edit-working")).toHaveCount(0);
-}
-
 /**
  * The core's `channel` as a core that can't always answer would: while `failing`, every call
  * fails, and the next `failNext` calls fail; the next `hold` calls wait, before the core's handler or, with `after`, after it has
@@ -5333,7 +4892,7 @@ export async function film<T>(window: Page, run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A second window of the app on the same data, as comparisons.spec.ts opens one. */
+/** A second window of the app on the same data. */
 export async function secondWindow(app: ElectronApplication): Promise<Page> {
   const info = await app.evaluate(({ app: electronApp, BrowserWindow }) => {
     const [first] = BrowserWindow.getAllWindows();

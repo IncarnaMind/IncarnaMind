@@ -14,29 +14,26 @@ import { displayName, sourceOf } from "../../../shared/documentNames";
 import { useAnnotations } from "../annotations";
 import { useCitationRecheck, useQuoteLook } from "../citationVersion";
 import { CountItLine } from "../components/CountItLine";
-import { YourNoteLabel } from "../components/DocumentsSection";
+import { YourNoteLabel } from "../components/DocumentLabels";
 import { InlineName } from "../components/InlineName";
-import {
-  AreaIcon,
-  DocumentLineIcon,
-  NoteLineIcon,
-  OpenExternallyIcon,
-  PinLineIcon,
-} from "../components/icons";
-import { moveDocumentsBeside } from "../components/library/DocumentMoveTo";
+import { AreaIcon, DocumentLineIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
-import { DocumentTagChips } from "../components/TagChips";
+import { useVersionView } from "../components/versions/useVersions";
+import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
 import { useGap, useLanguage, useT } from "../i18n";
 import { isListedDocument } from "../meetingTranscript";
+import { moveFromMenu } from "../sidebarMoves";
 import { useAppStore, type ViewerTarget } from "../store";
 import { useRename } from "../useRename";
 import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
+import { hasPdfNarrowTools, viewerMenuTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
+import { ViewerFindButton, ViewerFindMenuItem } from "./ViewerFindButton";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
 export interface ViewerFrame {
@@ -60,8 +57,13 @@ export const ViewerFrameContext = createContext<ViewerFrame>({
 });
 
 /** A thin vertical rule between groups of the header's controls. */
-export function HeaderDivider() {
-  return <span aria-hidden="true" className="viewer-divider" />;
+export function HeaderDivider({ className }: { className?: string } = {}) {
+  return (
+    <span
+      aria-hidden="true"
+      className={className ? `viewer-divider ${className}` : "viewer-divider"}
+    />
+  );
 }
 
 interface ViewerHeaderProps {
@@ -84,6 +86,10 @@ interface ViewerHeaderProps {
    * line under the toolbar says so, after the one that says the Document changed.
    */
   placeGone?: boolean;
+  /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
+  moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
+  /** Find in Document (#1464): a button in the toolbar, an item in `⋯` when that folds. */
+  find?: { open: boolean; toggle(): void };
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -117,10 +123,8 @@ export function ViewerHeader(props: ViewerHeaderProps) {
 
 /**
  * A Document tab's 36px toolbar, under its group's tab strip: the outline
- * toggle (`leading`), the Document's kind and name, its Tags, the view's own
- * controls (`children`: where it is, page navigation and zoom for a PDF),
- * then Keep open for a preview, and "Open in default app" (for a web page,
- * when it was fetched and "Open the live page"). Under it, for a file
+ * toggle (`leading`), the Document's kind and name and the view's own
+ * controls (`children`: where it is, page navigation and zoom for a PDF). Under it, for a file
  * IncarnaMind wrote, that checks don't count it as evidence, with Count it (#80).
  */
 function Toolbar({
@@ -130,11 +134,14 @@ function Toolbar({
   onRetry,
   showingCited = false,
   placeGone = false,
+  moreTools,
+  find,
 }: ViewerHeaderProps) {
   const t = useT();
   const language = useLanguage();
   const gap = useGap();
   const { document, tabId, preview, keep, target, embedded } = useContext(ViewerFrameContext);
+  const viewingOldVersion = useVersionView((state) => (tabId ? tabId in state.byTab : false));
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );
@@ -198,10 +205,7 @@ function Toolbar({
   const { open: openExternally, problem } = useOpenExternally(document);
   const leftOut = useLeftOutOfEvidence(document);
   const objectMenu = useObjectMenu({ kind: "document", id: document?.id ?? "" });
-  const panelOpen = useAnnotations((state) => state.panelOpen[tabId] === true);
-  const room = useAnnotations((state) => state.room[tabId] ?? true);
   const listInPlace = useAnnotations((state) => state.listInPlace[tabId] === true);
-  const togglePanel = useAnnotations((state) => state.togglePanel);
   const areaMode = useContext(AreaModeContext);
   const rename = useRename<HTMLButtonElement>(`viewer:${document?.id}`);
   const header = useRef<HTMLElement>(null);
@@ -218,6 +222,31 @@ function Toolbar({
     ) : null;
   }
 
+  // Every non-historical Document renders a Check pill (disabled when uncheckable), so narrow
+  // fold widths count it.
+  const hasCheckPill = Boolean(document && !viewingOldVersion);
+  const hasCheck =
+    hasCheckPill &&
+    Boolean(
+      document &&
+        checksFile(document) &&
+        document.status !== "failed" &&
+        document.status !== "no-text",
+    );
+
+  const foldedTools = (close: () => void, width: number): ReactNode => {
+    const findItem =
+      find && hasPdfNarrowTools(width, hasCheckPill) ? (
+        <ViewerFindMenuItem onFind={find.toggle} close={close} />
+      ) : null;
+    const own = moreTools?.(close, width, hasCheckPill) ?? null;
+    return findItem || own ? (
+      <>
+        {findItem}
+        {own}
+      </>
+    ) : null;
+  };
   return (
     <>
       <header
@@ -225,9 +254,11 @@ function Toolbar({
         data-toolbar
         {...(document ? objectMenu.rowProps : {})}
         ref={header}
-        className={`viewer-header${areaMode ? " viewer-header--area" : ""}${
+        className={`viewer-header${hasCheck ? " viewer-header--check" : ""}${
+          hasCheckPill ? " viewer-header--check-pill" : ""
+        }${
           listInPlace ? " viewer-header--list-only" : ""
-        }`}
+        }${viewingOldVersion ? " viewer-header--old-version" : ""}`}
       >
         {leading}
         {document && (
@@ -236,7 +267,7 @@ function Toolbar({
             className={`viewer-kind ${leading ? "ml-1" : "ml-1.5"}`}
           />
         )}
-        <div className="viewer-name-area">
+        <div className="viewer-title-slot">
           {document && rename.renaming ? (
             <span className="ml-1 min-w-15 max-w-md flex-1">
               <InlineName
@@ -264,11 +295,16 @@ ${sourceOf(document)}`
               {displayName(document)}
             </button>
           ) : null}
-          {document && <YourNoteLabel item={document} />}
-          {document && isListedDocument(document) && <DocumentTagChips document={document} />}
         </div>
+        <div className="viewer-name-area">{document && <YourNoteLabel item={document} />}</div>
+        {fetchedAt && (
+          <span data-testid="viewer-web-fetched" className="viewer-meta">
+            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
+          </span>
+        )}
         <div className="contents" inert={listInPlace}>
           {children}
+          {find && <ViewerFindButton open={find.open} onToggle={find.toggle} />}
         </div>
         {areaMode && (
           <button
@@ -284,73 +320,54 @@ ${sourceOf(document)}`
                 : t("viewer.area.selectTip", { key: isMacOS() ? "⌥" : "Alt" })
             }
             onClick={() => areaMode.setActive(!areaMode.active)}
-            className="viewer-icon-button"
+            className="viewer-icon-button viewer-area-select"
           >
             <AreaIcon />
           </button>
         )}
-        {preview && (
-          <button
-            type="button"
-            data-testid="viewer-keep"
-            title={t("viewer.keepTip")}
-            onClick={keep}
-            className="viewer-keep"
-          >
-            <PinLineIcon />
-            <span>{t("viewer.keep")}</span>
-          </button>
-        )}
-        {fetchedAt && (
-          <span data-testid="viewer-web-fetched" className="viewer-meta">
-            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
-          </span>
-        )}
-        {document && canOpenExternally(document, openable) && (
-          <button
-            type="button"
-            data-testid="viewer-open-externally"
-            aria-label={t(document.web ? "webPages.openLive" : "documents.copy.open")}
-            title={document.web ? document.web.address : t("documents.copy.open")}
-            onClick={openExternally}
-            className="viewer-icon-button"
-          >
-            <OpenExternallyIcon />
-          </button>
-        )}
-        {document && checksFile(document) && (
+        {document && !viewingOldVersion && (
           <FileCheckButton
             document={document}
             contentHash={showingCited ? (cited?.contentHash ?? null) : null}
           />
         )}
-        {document && (
-          <button
-            type="button"
-            data-testid="viewer-annotations-toggle"
-            aria-pressed={panelOpen}
-            aria-label={t("annotations.open")}
-            title={
-              !room && !panelOpen
-                ? t("annotations.needsRoom")
-                : t(panelOpen ? "annotations.close" : "annotations.open")
-            }
-            disabled={!room && !panelOpen}
-            onClick={() => togglePanel(!panelOpen, tabId)}
-            className="viewer-icon-button viewer-annotations-toggle"
-          >
-            <NoteLineIcon />
-          </button>
+        {document && tabId && (
+          <VersionChip tabId={tabId} target={{ kind: "document", id: document.id }} />
         )}
         {document && (
           <ObjectMenu
             target={{ kind: "document", id: document.id }}
             label={t("documents.more", { name: displayName(document) })}
+            {...(tabId && { tabId })}
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
-              "document.moveTo": () => moveDocumentsBeside(header.current, [document.id]),
+              ...(canOpenExternally(document, openable) && {
+                [document.web ? "document.openLivePage" : "document.openExternally"]:
+                  openExternally,
+              }),
+              "document.moveTo": () =>
+                moveFromMenu(header.current, { kind: "document", id: document.id }),
             }}
+            first={(close) => {
+              const width =
+                header.current?.getBoundingClientRect().width ?? Number.POSITIVE_INFINITY;
+              return viewerMenuTools({
+                preview,
+                keep,
+                areaActive: areaMode?.active,
+                onToggleArea: areaMode ? () => areaMode.setActive(!areaMode.active) : undefined,
+                extra: listInPlace ? null : foldedTools(close, width),
+                close,
+              });
+            }}
+            more={
+              tabId
+                ? (close) => (
+                    <VersionsMenuItem tabId={tabId} testId="document-versions" close={close} />
+                  )
+                : undefined
+            }
             className="viewer-icon-button"
           />
         )}

@@ -4,81 +4,25 @@
  * never written to Yjs, never synced, never in Undo, and never in Word exports.
  */
 
+import type { NoteDraftAnchor, NoteDraftEvent, NoteDraftPart, NoteDraftSnapshot } from "../api";
+import type { NoteTouch } from "../noteTouches";
+import { canDrawWithoutVersion, redrawnOn, replayDrawnParts } from "./draftAnchor";
 import type {
-  NoteDraftAnchor,
-  NoteDraftEvent,
-  NoteDraftMode,
-  NoteDraftPart,
-  NoteDraftSnapshot,
-  OwnAiDraftChangeDelta,
-} from "../api";
+  ActiveDraft,
+  HeldPart,
+  StoredPart,
+  StreamedDraftDeltaInput,
+} from "./streamedDraftTypes";
 
-export interface DraftTargetResolver {
-  emptyNote: boolean;
-  hasSelection: boolean;
-  resolveAnchor(paragraph: string, previous: NoteDraftAnchor | null): NoteDraftAnchor | null;
-  modeFor(
-    parts: readonly { anchor: NoteDraftAnchor; remove: boolean; text: string }[],
-  ): NoteDraftMode;
-}
+export type { DraftTargetResolver, StreamedDraftDeltaInput } from "./streamedDraftTypes";
 
-interface StoredPart {
-  index: number;
-  anchor: NoteDraftAnchor;
-  remove: boolean;
-  text: string;
-}
-
-interface HeldPart {
-  index: number;
-  paragraph: string;
-  remove: boolean;
-  text: string;
-}
-
-interface ActiveDraft {
-  draftId: string;
-  conversationId: string;
-  mindId: string;
-  version?: string;
-  mode: NoteDraftMode;
-  revision: number;
-  emitted: boolean;
-  skippedSelectionRewrite: boolean;
-  skipped: Set<number>;
-  parts: Map<number, StoredPart>;
-  held: Map<number, HeldPart>;
-  lastAnchor: NoteDraftAnchor | null;
-  resolver: DraftTargetResolver;
-}
-
-export interface StreamedDraftDeltaInput {
-  conversationId: string;
-  callId: string;
-  mindId: string;
-  version?: string;
-  changes: readonly OwnAiDraftChangeDelta[];
-  resolveTarget: (mindId: string, version?: string) => DraftTargetResolver | null;
-}
-
-const END_ADD = /^¶end\+$/;
-const ZERO_ADD = /^¶0\+$/;
 const BARE_ADD = /^¶\+$/;
 
-function canDrawWithoutVersion(
-  paragraph: string,
-  remove: boolean,
-  emptyNote: boolean,
-  hasHeld: boolean,
-  hasResolvedAnchor: boolean,
-): boolean {
-  if (remove) return false;
-  const trimmed = paragraph.trim();
-  if (END_ADD.test(trimmed)) return true;
-  if (emptyNote && (ZERO_ADD.test(trimmed) || BARE_ADD.test(trimmed))) return true;
-  if (!hasHeld && hasResolvedAnchor && BARE_ADD.test(trimmed)) return true;
-  return false;
-}
+/** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
+const overUserEdit = (draft: ActiveDraft, anchor: NoteDraftAnchor): boolean =>
+  "blockId" in anchor &&
+  (draft.removedBlocks.has(anchor.blockId) ||
+    (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
 
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
@@ -105,14 +49,23 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     closed.add(draftId);
   };
 
-  const activeFor = (conversationId: string, mindId: string): ActiveDraft[] => {
-    const matches: ActiveDraft[] = [];
-    for (const draft of active.values()) {
-      if (draft.conversationId === conversationId && draft.mindId === mindId) {
-        matches.push(draft);
-      }
+  const activeFor = (conversationId: string, mindId: string): ActiveDraft[] =>
+    [...active.values()].filter(
+      (draft) => draft.conversationId === conversationId && draft.mindId === mindId,
+    );
+
+  const exactDraft = (
+    conversationId: string,
+    mindId: string,
+    callId: string,
+  ): ActiveDraft | null => {
+    const draftId = draftIdOf(conversationId, callId);
+    const exact = active.get(draftId);
+    if (!exact) {
+      markClosed(conversationId, draftId);
+      return null;
     }
-    return matches;
+    return exact.mindId === mindId ? exact : null;
   };
 
   const clearDraft = (draft: ActiveDraft): void => {
@@ -142,13 +95,17 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           : undefined;
       let draft = active.get(draftId);
       if (!draft) {
-        const target = input.resolveTarget(input.mindId, cleanVersion);
-        if (!target) return false;
+        const target = input.resolveTarget(input.mindId, cleanVersion, input.versionlessInsert);
+        if (!target) {
+          if (cleanVersion !== undefined) markClosed(input.conversationId, draftId);
+          return false;
+        }
         draft = {
           draftId,
           conversationId: input.conversationId,
           mindId: input.mindId,
           ...(cleanVersion !== undefined ? { version: cleanVersion } : {}),
+          ...(input.versionlessInsert ? { versionlessInsert: true } : {}),
           mode: target.modeFor([]),
           revision: 0,
           emitted: false,
@@ -158,11 +115,22 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           held: new Map(),
           lastAnchor: null,
           resolver: target,
+          resolveTarget: input.resolveTarget,
+          changedBlocks: new Set(),
+          removedBlocks: new Set(),
         };
         active.set(draftId, draft);
       }
 
       const deltaParts: NoteDraftPart[] = [];
+      const pushDelta = (part: StoredPart, textDelta: string | undefined) => {
+        deltaParts.push({
+          index: part.index,
+          anchor: part.anchor,
+          remove: part.remove,
+          ...(textDelta ? { textDelta } : {}),
+        });
+      };
 
       const skipForSelection = (
         index: number,
@@ -176,37 +144,52 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         return true;
       };
 
-      // If `version` arrived after changes were held back, re-resolve against that version now.
+      // If `version` arrived after changes were held back or drawn without one, re-check now.
       if (cleanVersion !== undefined && draft.version === undefined) {
         const nextResolver = input.resolveTarget(input.mindId, cleanVersion);
-        if (!nextResolver) return false;
+        if (!nextResolver) {
+          clearDraft(draft);
+          return false;
+        }
+        const replayed = replayDrawnParts(draft.parts.values(), nextResolver.resolveAnchor);
+        if (!replayed.ok) {
+          clearDraft(draft);
+          return false;
+        }
+        let anchorCursor = replayed.lastAnchor;
+        draft.lastAnchor = anchorCursor;
         draft.version = cleanVersion;
         draft.resolver = nextResolver;
+        draft.changedBlocks.clear();
+        draft.removedBlocks.clear();
         const heldOrdered = [...draft.held.values()].sort((a, b) => a.index - b.index);
         draft.held.clear();
+        const resolved: { held: HeldPart; anchor: NoteDraftAnchor }[] = [];
         for (const held of heldOrdered) {
           if (draft.skippedSelectionRewrite && BARE_ADD.test(held.paragraph.trim())) {
             draft.skipped.add(held.index);
             continue;
           }
-          const anchor = draft.resolver.resolveAnchor(held.paragraph, draft.lastAnchor);
-          if (!anchor || skipForSelection(held.index, anchor, held.remove)) {
-            continue;
+          const anchor = draft.resolver.resolveAnchor(held.paragraph, anchorCursor, held.remove);
+          if (!anchor) {
+            clearDraft(draft);
+            return false;
           }
+          if (skipForSelection(held.index, anchor, held.remove)) continue;
+          resolved.push({ held, anchor });
+          anchorCursor = anchor;
+        }
+        for (const { held, anchor } of resolved) {
           const part: StoredPart = {
             index: held.index,
+            paragraph: held.paragraph,
             anchor,
             remove: held.remove,
             text: held.text,
           };
           draft.parts.set(held.index, part);
           draft.lastAnchor = anchor;
-          deltaParts.push({
-            index: part.index,
-            anchor: part.anchor,
-            remove: part.remove,
-            ...(part.text !== "" ? { textDelta: part.text } : {}),
-          });
+          pushDelta(part, part.text);
         }
       }
 
@@ -230,9 +213,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             !canDrawWithoutVersion(
               change.paragraph,
               change.remove === true,
-              draft.resolver.emptyNote,
+              draft.resolver.emptyNote || draft.versionlessInsert === true,
               draft.held.size > 0,
-              draft.lastAnchor !== null,
             )
           ) {
             if (draft.resolver.hasSelection && change.remove === true) {
@@ -248,12 +230,19 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             });
             continue;
           }
-          const anchor = draft.resolver.resolveAnchor(change.paragraph, draft.lastAnchor);
-          if (!anchor || skipForSelection(change.index, anchor, change.remove === true)) {
-            continue;
+          const anchor = draft.resolver.resolveAnchor(
+            change.paragraph,
+            draft.lastAnchor,
+            change.remove === true,
+          );
+          if (!anchor || overUserEdit(draft, anchor)) {
+            clearDraft(draft);
+            return false;
           }
+          if (skipForSelection(change.index, anchor, change.remove === true)) continue;
           part = {
             index: change.index,
+            paragraph: change.paragraph,
             anchor,
             remove: change.remove === true,
             text: "",
@@ -261,6 +250,10 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           draft.parts.set(change.index, part);
           draft.lastAnchor = anchor;
         } else if (change.remove === true) {
+          if (part.anchor.kind !== "replace") {
+            clearDraft(draft);
+            return false;
+          }
           if (draft.resolver.hasSelection) {
             draft.parts.delete(change.index);
             draft.skippedSelectionRewrite = true;
@@ -269,17 +262,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           }
           part.remove = true;
         }
-        if (change.textDelta) {
-          part.text += change.textDelta;
-        }
-        deltaParts.push({
-          index: part.index,
-          anchor: part.anchor,
-          remove: part.remove,
-          ...(change.textDelta !== undefined && change.textDelta !== ""
-            ? { textDelta: change.textDelta }
-            : {}),
-        });
+        if (change.textDelta) part.text += change.textDelta;
+        pushDelta(part, change.textDelta);
       }
 
       if (draft.parts.size === 0) return false;
@@ -306,14 +290,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
     landing(conversationId: string, mindId: string, requestId: string, callId?: string): boolean {
       if (callId !== undefined && callId !== "") {
-        const draftId = draftIdOf(conversationId, callId);
-        const exact = active.get(draftId);
-        if (!exact) {
-          markClosed(conversationId, draftId);
-          return false;
-        }
-        if (exact.mindId !== mindId) return false;
-        return landDraft(exact, requestId);
+        const exact = exactDraft(conversationId, mindId, callId);
+        return exact ? landDraft(exact, requestId) : false;
       }
 
       const draftsForNote = activeFor(conversationId, mindId);
@@ -328,19 +306,36 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
 
     clearForCall(conversationId: string, mindId: string, callId?: string): void {
       if (callId !== undefined && callId !== "") {
-        const draftId = draftIdOf(conversationId, callId);
-        const exact = active.get(draftId);
-        if (!exact) {
-          markClosed(conversationId, draftId);
-          return;
-        }
-        if (exact.mindId !== mindId) return;
-        clearDraft(exact);
+        const exact = exactDraft(conversationId, mindId, callId);
+        if (exact) clearDraft(exact);
         return;
       }
 
-      for (const draft of activeFor(conversationId, mindId)) {
-        clearDraft(draft);
+      for (const draft of activeFor(conversationId, mindId)) clearDraft(draft);
+    },
+
+    /**
+     * Clears the drafts on `mindId` that the User's change to the Note leaves unable to land as
+     * drawn. It runs on every keystroke, so it looks only at the Blocks the change touched (#4392).
+     */
+    noteChanged(mindId: string, touch: NoteTouch): void {
+      for (const draft of [...active.values()]) {
+        if (draft.mindId !== mindId) continue;
+        // Drawn without a version (empty Note or versionless insert): re-check anchor and target.
+        if (draft.version === undefined && draft.parts.size > 0) {
+          const kept = redrawnOn(
+            draft,
+            draft.resolveTarget(mindId, draft.version, draft.versionlessInsert),
+          );
+          if (kept) Object.assign(draft, kept);
+          else clearDraft(draft);
+          continue;
+        }
+        for (const id of touch.changed) draft.changedBlocks.add(id);
+        for (const id of touch.removed) draft.removedBlocks.add(id);
+        if ([...draft.parts.values()].some((part) => overUserEdit(draft, part.anchor))) {
+          clearDraft(draft);
+        }
       }
     },
 
@@ -348,8 +343,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       const draftId = draftIdOf(conversationId, callId);
       markClosed(conversationId, draftId);
       const draft = active.get(draftId);
-      if (!draft) return;
-      clearDraft(draft);
+      if (draft) clearDraft(draft);
     },
 
     clearConversation(conversationId: string): void {
@@ -364,37 +358,25 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     },
 
     hasActiveFor(conversationId: string, mindId: string): boolean {
-      for (const draft of active.values()) {
-        if (
-          draft.conversationId === conversationId &&
-          draft.mindId === mindId &&
-          draft.emitted &&
-          draft.parts.size > 0
-        ) {
-          return true;
-        }
-      }
-      return false;
+      return activeFor(conversationId, mindId).some(
+        (draft) => draft.emitted && draft.parts.size > 0,
+      );
     },
 
     snapshots(): NoteDraftSnapshot[] {
       const out: NoteDraftSnapshot[] = [];
       for (const draft of active.values()) {
         if (!draft.emitted || draft.parts.size === 0) continue;
+        const parts = [...draft.parts.values()]
+          .sort((a, b) => a.index - b.index)
+          .map(({ index, anchor, remove, text }) => ({ index, anchor, remove, text }));
         out.push({
           draftId: draft.draftId,
           conversationId: draft.conversationId,
           mindId: draft.mindId,
           mode: draft.mode,
           revision: draft.revision,
-          parts: [...draft.parts.values()]
-            .sort((a, b) => a.index - b.index)
-            .map((part) => ({
-              index: part.index,
-              anchor: part.anchor,
-              remove: part.remove,
-              text: part.text,
-            })),
+          parts,
         });
       }
       return out;

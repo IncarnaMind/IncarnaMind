@@ -1,22 +1,20 @@
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { withoutTrailingMarks } from "../src/shared/naming";
 import { footnotesOf, paragraphsOf, part, unzip } from "../tests/helpers/docx";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
   addDocuments,
-  addToNote,
-  askInAssistant,
   closeSettings,
   coreOf,
   createDataFolder,
   DEFAULT_FOLDER_ZH,
   dismissChatSetup,
+  documentIdOf,
   editFolderInLibrary,
   exportFromMenu,
-  frontMind,
   frontMindName,
   interceptOpenDialog,
   interceptOpenPath,
@@ -34,13 +32,18 @@ import {
   pointAt,
   removeDataFolder,
   savedLine,
-  setLanguage,
   setWindowSize,
   showSourceLocations,
-  useLocalChatModel,
   useOutputLocation,
   WINDOW_SIZE,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /** Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots of the questions and Settings. */
 async function screenshot(target: Page | Locator, name: string): Promise<void> {
@@ -74,17 +77,21 @@ const TIDES = buildPdf([
 
 let dataDir: string;
 let sources: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(scenarioDir);
 });
 
 test("Export opens a short menu: Word and PDF, the last one used first with ⇧⌘E, the rest under More formats, which moving to another item closes, by mouse and keyboard, in Chinese too", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
   await newMind(window);
@@ -202,21 +209,34 @@ test("Export opens a short menu: Word and PDF, the last one used first with ⇧�
 
 test("Export saves a .docx from its menu: the first goes to Documents › IncarnaMind without asking and says so, with Open and Change folder…; the Mind says a quote wasn't found, and the next goes there under a free name", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchWithOwnAi(dataDir, {
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
+  const docId = await documentIdOf(window, "Tides");
 
-  // A Note, then an Answer that misquotes its Document, added from the assistant.
+  // A Note, then an own-AI reply that misquotes its Document, put into the Note.
   await newMind(window);
   await nameMind(window, "Tides");
   const editor = window.getByTestId("mind-editor");
   await editor.click();
   await window.keyboard.type("Notes on tides.");
   await window.keyboard.press("Enter");
-  const answer = await askInAssistant(window, "When do spring tides happen? Misquote it.");
-  await expect(answer.getByTestId("citation")).toHaveAttribute("data-check", "not-found");
-  await addToNote(window, answer);
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId,
+        quoteMatch: "Spring tides happen",
+        rawPassageQuote: "This quote is not on page two at all.",
+        text: "Your Documents answer this{{H}}.",
+      },
+    ],
+  });
+  await askNoteOwnAi(window, "When do spring tides happen? Misquote it.");
   await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "not-found");
 
   // Export's first item is the last format, Word to begin with. The first save goes to IncarnaMind
@@ -249,7 +269,7 @@ test("Export saves a .docx from its menu: the first goes to Documents › Incarn
   expect(paragraphs).toContain("Your Documents answer this[1].");
   expect(paragraphs.join("\n")).not.toContain("When do spring tides happen?");
   expect(footnotesOf(part(files, "word/footnotes.xml"))).toEqual({
-    "1": "Tides, p. 2 [unverified]",
+    "1": "Tides, p. 1–2 [unverified]",
   });
 
   // Change folder… opens Settings › General at the Output location, which shows that folder.
@@ -277,6 +297,7 @@ test("Export saves a .docx from its menu: the first goes to Documents › Incarn
 
 test("the Saved line names the folder, goes by itself after ten seconds unless the pointer is on it, and doesn't come back when the Mind is opened again", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1100, 760);
   await newMind(window);
@@ -322,7 +343,8 @@ test("the Saved line names the folder, goes by itself after ten seconds unless t
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`the Saved line stays while an action has focus after the pointer leaves (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
+    await assertNoBuiltInChatModel(window);
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
     await newMind(window);
@@ -367,6 +389,7 @@ test("in Chinese, at the narrowest window, the first export says it went to 文�
   const blocked = join(dataDir, "Documents", "IncarnaMind");
   await writeFile(blocked, "Not a folder.");
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   const title =
@@ -429,6 +452,7 @@ test("in Chinese, at the narrowest window, the first export says it went to 文�
 
 test("maths exports to .docx as Word equations, which a Word viewer shows as equations", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Gravity");
@@ -470,7 +494,7 @@ test("maths exports to .docx as Word equations, which a Word viewer shows as equ
 
   // Opened as a Document, the Word viewer draws them as equations.
   await addDocuments(window, [target]);
-  await window.getByTestId("open-document").click();
+  await openDocumentFromAll(window, /./);
   const viewer = window.getByTestId("viewer");
   const docx = viewer.getByTestId("viewer-docx");
   await expect(docx).toHaveAttribute("data-rendered", "yes");
@@ -492,6 +516,7 @@ test("saving inside a Linked folder asks once; Settings › General shows where 
   await writeFile(join(papers, "Lease.txt"), "Rent is due monthly.");
   const original = await readFile(join(papers, "Lease.txt"));
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await bridge(window).link(papers);
   await newMind(window);
@@ -581,6 +606,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await mkdir(papers);
   await writeFile(join(papers, "Moon.txt"), "Spring tides happen at new moon and at full moon.");
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   const linked = await bridge(window).link(papers);
   await window.evaluate(
@@ -602,19 +628,19 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   // The Linked folder picks the export up, beside the User's own file, both in its Folder.
   await showSourceLocations(window);
   await openLinkedFolder(window, "Papers");
-  const items = window.getByTestId("library-folders").getByTestId("document-list-item");
-  const exported = items.filter({ hasText: "Tides" });
-  const moon = items.filter({ hasText: "Moon" });
+  const exported = documentInAll(window, "Tides");
+  const moon = documentInAll(window, "Moon");
   await expect(exported).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
   await expect(moon).toHaveAttribute("data-status", "ready");
 
   // The User's file says nothing; the export's viewer says checks don't count it.
   const viewer = window.getByTestId("viewer");
   const line = viewer.getByTestId("viewer-own-file");
-  await moon.getByTestId("open-document").click();
+  await moon.getByTestId("all-open").click();
   await expect(viewer.getByTestId("viewer-title")).toHaveText("Moon");
   await expect(line).toHaveCount(0);
-  await exported.getByTestId("open-document").click();
+  await openAll(window);
+  await exported.getByTestId("all-open").click();
   await expect(viewer.getByTestId("viewer-title")).toHaveText("Tides");
   await expect(line).toHaveText(
     "IncarnaMind wrote this file, so checks don’t count it as evidence · Count it",
@@ -630,22 +656,27 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(line).toBeVisible();
 
   // Its menu shows the choice both ways.
+  const openTidesTab = () => window.getByRole("tab").filter({ hasText: "Tides" }).last().click();
+  await openAll(window);
   const countItem = exported.getByTestId("document.countAsEvidence");
   const leaveOutItem = exported.getByTestId("document.leaveOutOfEvidence");
   await openDocumentMenu(exported);
   await expect(countItem).toHaveText("Count as evidence");
   await countItem.click();
+  await openTidesTab();
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(leaveOutItem).toHaveText("Don’t count as evidence");
   await leaveOutItem.click();
-  await expect(line).toBeVisible();
   await expect(undo.getByTestId("undo-message")).toHaveText("“Tides” no longer counts as evidence");
   // The User's own file has no such choice.
   await openDocumentMenu(moon);
   await expect(moon.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(moon.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);
   await window.keyboard.press("Escape");
+  await openTidesTab();
+  await expect(line).toBeVisible();
 
   // In Chinese, at the narrowest window, the line wraps by word inside the viewer.
   await bridge(window).language("zh-CN");
@@ -670,6 +701,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await expect(leaveOut).not.toBeChecked();
   await closeSettings(window);
   await expect(line).toHaveCount(0);
+  await openAll(window);
   await openDocumentMenu(exported);
   await expect(exported.getByTestId("document.countAsEvidence")).toHaveCount(0);
   await expect(exported.getByTestId("document.leaveOutOfEvidence")).toHaveCount(0);
@@ -677,8 +709,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
   await (await coreOf(window)).evaluate((core) =>
     core.createLibraryGroup({ name: "Reports", description: "" }),
   );
-  await editFolderInLibrary(window, "Reports");
-  const library = window.getByTestId("library");
+  const library = await editFolderInLibrary(window, "Reports");
   const counts = library.getByTestId("folder-counts-own-files");
   await expect(counts).toBeChecked();
   await expect(counts).toBeDisabled();
@@ -700,6 +731,7 @@ test("an export saved into a Linked folder is IncarnaMind's file: its viewer say
 
 test("Settings opens the data folder in the file manager", async () => {
   const { app, window } = await launchApp(dataDir);
+  await assertNoBuiltInChatModel(window);
   await dismissChatSetup(window);
   await interceptOpenPath(app);
 
@@ -727,20 +759,30 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = NEWCOMER[language];
 
   test(`a Mind the User never named is named by its first line, not by the last instruction, and Export saves it so (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await bridge(window).language(language);
     await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
     await useOutputLocation(window, sources);
     await newMind(window);
 
-    await askInAssistant(window, words.first);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶0+", text: "## Summary\n\nThis agreement sets payment terms." }],
+    });
+    await askNoteOwnAi(window, words.first);
     await expect(window.getByTestId("mind-editor").locator("h2")).toHaveText("Summary");
     await expect(frontMindName(window)).toHaveText("Summary");
 
-    const second = await askInAssistant(window, words.second);
-    await expect(second.getByTestId("mind-changes-title")).toContainText("“Summary”");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶end+", text: "More detail on the agreement." }],
+    });
+    await askNoteOwnAi(window, words.second);
+    await expect(window.getByTestId("mind-editor")).toContainText("More detail on the agreement.");
     await expect(frontMindName(window)).toHaveText("Summary");
     await screenshot(window, `mind-named-by-first-line-${language}`);
 
@@ -752,139 +794,34 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a Mind the User renamed keeps its name through both requests and Export (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir, {
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
     await bridge(window).language(language);
     await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
     await useOutputLocation(window, sources);
     await newMind(window);
     await nameMind(window, "Agreement notes");
 
-    await askInAssistant(window, words.first);
-    const second = await askInAssistant(window, words.second);
-    await expect(second.getByTestId("mind-changes-title")).toContainText("“Agreement notes”");
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶0+", text: "## Summary\n\nThis agreement sets payment terms." }],
+    });
+    await askNoteOwnAi(window, words.first);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [{ paragraph: "¶end+", text: "More detail on the agreement." }],
+    });
+    await askNoteOwnAi(window, words.second);
+    await expect(window.getByTestId("mind-editor")).toContainText("More detail on the agreement.");
     await expect(frontMindName(window)).toHaveText("Agreement notes");
 
     await exportFromMenu(window);
     await expect(window.getByTestId("export-result").getByTestId("export-done")).toContainText(
       savedLine("Agreement notes.docx", sources, language),
     );
-    await app.close();
-  });
-}
-
-const MEMBERSHIP = {
-  en: {
-    answer: "The membership costs 48 pounds a month. To cancel, write to the club.",
-    firstLine: "The membership costs 48 pounds a month. To cancel",
-    question: "How much is the membership, and how do I cancel it?",
-  },
-  "zh-CN": {
-    answer: "会员费每月 48 英镑，取消请写信给俱乐部。",
-    firstLine: "会员费每月 48 英镑，取消请写信给俱乐部",
-    question: "会员费是多少，怎么取消？",
-  },
-} as const;
-
-for (const language of ["en", "zh-CN"] as const) {
-  const words = MEMBERSHIP[language];
-
-  test(`a Note's Word and PDF files take its own name, never the Question that made its first line, and the Saved line says it (${language}) (#2418)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await bridge(window).language(language);
-    await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
-    await useOutputLocation(window, sources);
-    await newMind(window);
-    const mindId = await frontMind(window).getAttribute("data-mind-id");
-
-    // The Note's first line an Answer wrote, with the Question that made it kept as its origin.
-    const asked = await window.evaluate(async (question) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const result = await core.askInConversation({ text: question });
-      if (!result.asked) throw new Error(`The Question wasn't asked: ${result.reason}`);
-      return { conversationId: result.conversation.id, answerId: result.answerId };
-    }, words.question);
-    await window.evaluate(
-      async ({ mindId, asked, answer, question }) => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.addToNote({
-          mindId,
-          blocks: [{ type: "paragraph", content: [{ type: "text", text: answer }] }],
-          origin: {
-            from: {
-              artifactKind: "conversation",
-              artifactId: asked.conversationId,
-              anchor: { kind: "message", messageId: asked.answerId },
-            },
-            question,
-          },
-          model: null,
-        });
-      },
-      { mindId: mindId ?? "", asked, answer: words.answer, question: words.question },
-    );
-
-    // The Note is named by its own first line on screen, and so are its files.
-    await expect(frontMindName(window)).toHaveText(words.firstLine);
-    const done = window.getByTestId("export-result").getByTestId("export-done");
-    for (const format of ["docx", "pdf"] as const) {
-      await exportFromMenu(window, format);
-      // The line cuts a long name in the middle; its accessible name gives the whole one.
-      await expect(done).toHaveAccessibleName(
-        savedLine(`${words.firstLine}.${format}`, sources, language),
-      );
-    }
-    // On disk: the Note's two files, and no file named after the Question.
-    expect((await readdir(sources)).toSorted()).toEqual(
-      [`${words.firstLine}.docx`, `${words.firstLine}.pdf`].toSorted(),
-    );
-    await app.close();
-  });
-}
-
-const ADD_TO_NEW_TITLE = {
-  en: { instruction: "Summarise this agreement for me.", title: "Agreement review" },
-  "zh-CN": { instruction: "为这份协议写一份摘要。", title: "协议审阅" },
-} as const;
-
-for (const language of ["en", "zh-CN"] as const) {
-  const words = ADD_TO_NEW_TITLE[language];
-
-  test(`Add to note → New note takes the conversation's title when the User renamed it, else the Question, never a sentence of the Answer (${language}) (#1174, #2870)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    await dismissChatSetup(window);
-    await useLocalChatModel(window);
-    await setLanguage(window, language);
-    await setWindowSize(app, window, WINDOW_SIZE.width, WINDOW_SIZE.height);
-    const core = await coreOf(window);
-    const minds = () => core.evaluate(async (each) => each.listMinds());
-
-    const answer = await askInAssistant(window, words.instruction);
-    const addToNew = async () => {
-      await pointAt(window, answer.getByTestId("assistant-answer-text"));
-      await pointAndClick(window, answer.getByTestId("answer-add-to"));
-      await pointAndClick(
-        window,
-        window.getByTestId("add-to-picker").getByTestId("add-to-option").last(),
-      );
-    };
-
-    await addToNew();
-    await expect.poll(async () => (await minds()).length).toBe(1);
-    const [first] = await minds();
-    expect(first?.title).toBe(withoutTrailingMarks(words.instruction));
-
-    const conversationId = (await core.evaluate((each) => each.listConversations()))[0]?.id ?? "";
-    await core.evaluate((each, named) => each.renameConversation(named.id, named.title), {
-      id: conversationId,
-      title: words.title,
-    });
-    await addToNew();
-    await expect.poll(async () => (await minds()).length).toBe(2);
-    expect((await minds()).map((each) => each.title)).toContain(words.title);
     await app.close();
   });
 }

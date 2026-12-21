@@ -16,8 +16,8 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * A right sentence about a rent that stands after a clause about a loss that is about something
@@ -69,9 +69,9 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(120_000);
     const words = CASES[language];
     await writeFile(join(sources, "Lease.md"), `# Lease\n\n${words.lease}\n`);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1100, 760);
     await addDocuments(window, [join(sources, "Lease.md")]);

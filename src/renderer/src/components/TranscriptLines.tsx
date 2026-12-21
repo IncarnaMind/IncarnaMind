@@ -89,7 +89,14 @@ export function TranscriptLines({
       };
     } else if (problem.kind === "engine") {
       line = {
-        text: meeting.status === "stopped" ? stoppedSaid : t("meetings.transcript.engineStopped"),
+        text:
+          meeting.status === "stopped"
+            ? stoppedSaid
+            : t(
+                meeting.status === "paused"
+                  ? "meetings.transcript.engineStoppedPaused"
+                  : "meetings.transcript.engineStopped",
+              ),
         action: retry("meetings.transcript.retry"),
         role: "alert",
       };
@@ -105,7 +112,12 @@ export function TranscriptLines({
   } else if (state === "preparing") {
     line = {
       text: downloading
-        ? t("meetings.transcript.downloading", downloading)
+        ? t(
+            meeting.status === "paused"
+              ? "meetings.transcript.downloadingPaused"
+              : "meetings.transcript.downloading",
+            downloading,
+          )
         : t("meetings.transcript.starting"),
       role: "status",
     };

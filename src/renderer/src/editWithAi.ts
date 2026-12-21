@@ -9,28 +9,25 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type * as Y from "yjs";
 import { create } from "zustand";
-import {
-  ANSWER_BLOCK,
-  type ChangeRefusalKind,
-  type ChatModelChoice,
-  type ChatReadiness,
-  type EditAction,
-  type EditPart,
-  type EditWithAiResult,
-  type ProviderError,
-  type RunEstimate,
-  type SelectionAction,
+import type {
+  ChangeRefusalKind,
+  ChatModelChoice,
+  ChatReadiness,
+  EditAction,
+  EditPart,
+  EditWithAiResult,
+  ProviderError,
+  RunEstimate,
+  SelectionAction,
 } from "../../core/api";
 import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
-import { useAnswers } from "./answers";
 import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
-
+import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
 import { offerEditorUndo } from "./editor/editorUndo";
 import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
-  editTarget,
   outsideAgentOf,
   type PendingProposal,
   pendingIn,
@@ -43,12 +40,13 @@ import { handSelectionToOwnAi } from "./editor/selectionToOwnAi";
 import { keepDecisions } from "./editor/theirChanges";
 import { failedEdit } from "./editProblems";
 import { errorMessage } from "./errors";
-import { translateNow } from "./i18n";
+import { languageNow, translateNow } from "./i18n";
 import type { Words } from "./lineNames";
 import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
+import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
-import { ownAiOnlyNow } from "./ownAiPanel";
+import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 /** The languages Translate… offers: each in its own name, and as the model is told it. */
@@ -209,8 +207,7 @@ export const noteBusy = (mindId: string, menu?: MenuEdit) =>
  * up, and none of the User's own AIs can read the Note. It says what it needs, with Set up.
  */
 export function needsAnAi(mindId: string, selection: EditSelection, from?: "menu"): void {
-  const readiness = useAppStore.getState().chatReadiness;
-  if (!readiness || readiness.ready) return;
+  const readiness = ownAiNotReady(useAppStore.getState().chatReadiness);
   set("problems", mindId, {
     kind: "not-ready",
     readiness,
@@ -240,6 +237,7 @@ async function handOver(
 ): Promise<boolean> {
   const selection = selectionForEdit(editor.state, range);
   if (!selection || editor.isDestroyed) return false;
+  if (refuseLongSelection(selection.text, useAppStore.getState().reportError, true)) return false;
   set("problems", mindId, null);
   closeSelection(editor, selection.range);
   const asked = await handSelectionToOwnAi(
@@ -315,25 +313,17 @@ export async function requestEdit(
   again?: () => Promise<unknown>,
 ): Promise<boolean> {
   const ownAi = OWN_AI_ACTIONS[action];
-  // By the User's setup, not by whether the panel shows: one read in it still edits through their AI.
-  if (ownAi && ownAiOnlyNow()) {
+  if (ownAi) {
     // An agent that runs in the background changes the Note in place, from its input (#3627).
     if (noteAskShownNow(mindId) && !range) {
-      const words =
-        action === "instruction"
-          ? (instruction ?? "").trim()
-          : action === "translate"
-            ? instruction
-              ? translateNow("noteAsk.action.translate", { language: instruction })
-              : ""
-            : translateNow(`noteAsk.action.${ownAi}` as "noteAsk.action.improve");
+      const { words, composed } = selectionEditRequest(ownAi, instruction, languageNow());
       // Nothing said yet (Edit with AI…, Translate… with no language): the User says it in the
       // Note's input, the words selected as its quote, rather than in another app (#3764).
       if (words === "") {
         focusNoteAsk(mindId);
         return false;
       }
-      const went = await askFromSelection(editor.state, mindId, words);
+      const went = await askFromSelection(editor.state, mindId, words, composed);
       if (went === "started" || went === "problem" || went === "busy") {
         closeSelectionMenu(editor);
         return false;
@@ -487,8 +477,7 @@ async function arrived(
  * Regenerate on a change out of date (#94): a change from Edit with AI is
  * asked for again, as it was, from its text as it is now, and the new
  * changes take its place (the text is marked, and the composer says so with
- * Stop, as for any request); one from an Answer's Regenerate writes that
- * Answer again, which comes back as changes over the User's version.
+ * Stop, as for any request).
  */
 export async function regenerateChange(
   editor: Editor,
@@ -498,13 +487,7 @@ export async function regenerateChange(
 ): Promise<void> {
   if (editor.isDestroyed || useEdits.getState().pending[mindId]) return;
   const made = proposalRequestOf(doc, proposal.request);
-  if (made?.source === "answer") {
-    const questionId = questionOfAnswer(editor, made.answerId);
-    if (questionId) await useAnswers.getState().regenerate(mindId, made.answerId, questionId);
-    else set("problems", mindId, { kind: "cant-regenerate" });
-    return;
-  }
-  // An Answer added from the assistant (#201) isn't asked for again here, nor are changes from before #94.
+  // A change that came of an Answer isn't asked for again here, nor are changes from before #94.
   if (made?.source !== "edit-with-ai" || !made.action) {
     set("problems", mindId, { kind: "cant-regenerate" });
     return;
@@ -538,20 +521,6 @@ export async function regenerateChange(
   });
 }
 
-/** The Question an Answer in the note answers, by the Answer's id. */
-function questionOfAnswer(editor: Editor, answerId: string): string | null {
-  let questionId: string | null = null;
-  editor.state.doc.descendants((node) => {
-    if (questionId !== null) return false;
-    if (node.type.name === ANSWER_BLOCK && node.attrs.id === answerId) {
-      questionId = typeof node.attrs.questionId === "string" ? node.attrs.questionId : null;
-      return false;
-    }
-    return node.isBlock;
-  });
-  return questionId;
-}
-
 /** Stops the request the AI is working on in a Mind; the text stays as it was. */
 export function stopEdit(mindId: string): void {
   const pending = useEdits.getState().pending[mindId];
@@ -581,27 +550,6 @@ export function stopEditing(editor: Editor, mindId: string): void {
   if (!useEdits.getState().pending[mindId]) setEditTarget(editor, null);
 }
 
-/** What the User said to change, from the composer, for the text it is editing. */
-export function editFromComposer(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  instruction: string,
-): boolean {
-  if (useEdits.getState().pending[mindId]) {
-    noteBusy(mindId);
-    return false;
-  }
-  const target = editTarget(editor.state);
-  set("editing", mindId, null);
-  if (!target || instruction.trim() === "") {
-    setEditTarget(editor, null);
-    return false;
-  }
-  void requestEdit(editor, mindId, doc, "instruction", instruction.trim(), target);
-  return true;
-}
-
 /**
  * Accepts or rejects Proposals in the open Mind, as one step of its Undo,
  * and offers Undo on the undo line while that step is still the last one.
@@ -615,31 +563,25 @@ export function resolveProposalsIn(
   outcome: "accept" | "reject",
 ): void {
   if (editor.isDestroyed || ids.length === 0) return;
-  const targeted = (proposal: PendingProposal) => ids === "all" || ids.includes(proposal.id);
-  // A Checkpoint of the Mind before an AI change goes in (#113). Not awaited: the core takes it
-  // before the change this sends next.
-  const accepting =
-    outcome === "accept" &&
-    pendingIn(editor.state).some((proposal) => !proposal.outOfDate && targeted(proposal));
-  if (accepting) {
+  const all = pendingIn(editor.state);
+  const pickedIds = filterNonBusyProposalIds(mindId, all, ids);
+  if (pickedIds.length === 0) return;
+  const targeted = (p: PendingProposal) => pickedIds === "all" || pickedIds.includes(p.id);
+  if (outcome === "accept" && all.some((p) => !p.outOfDate && targeted(p))) {
     core.saveCheckpoint(mindId, "accept").catch(useAppStore.getState().reportError);
   }
-  const picked = pendingIn(editor.state).filter(targeted);
-  // Read before the decision: once it is made the change's words have gone from the text.
+  const picked = all.filter(targeted);
   const before = editor.state.doc;
   const resolved = resolveInEditor(
     editor,
-    ids === "all" ? ids : new Set(ids),
+    pickedIds === "all" ? pickedIds : new Set(pickedIds),
     outcome,
     undefined,
     (doc, done) => keepDecisions(doc, before, done, outcome),
   );
   if (resolved.length === 0) {
-    // Only changes out of date were picked: they can't be accepted, and the User hears why. One
-    // that can't be made again (someone's, or an outside agent's) can only be rejected.
     const theirs =
-      picked.length > 0 &&
-      picked.every((each) => each.theirs || outsideAgentOf(editor, each) !== null);
+      picked.length > 0 && picked.every((p) => p.theirs || outsideAgentOf(editor, p) !== null);
     if (outcome === "accept")
       speak(mindId, t(theirs ? "proposal.cantAccept.theirs" : "proposal.cantAccept"));
     return;
@@ -647,9 +589,7 @@ export function resolveProposalsIn(
   const doc = editorDoc(editor);
   if (outcome === "accept" && doc) {
     const entries = aiUseOfAccepted(doc, mindId, resolved, new Date().toISOString());
-    if (entries.length > 0) {
-      core.recordAiUse(entries).catch(useAppStore.getState().reportError);
-    }
+    if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   }
   const count = resolved.length;
   const said: Words = (t) =>

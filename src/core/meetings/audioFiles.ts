@@ -319,3 +319,11 @@ export async function writeRecording(
   }
   return true;
 }
+
+/** Loudness from 0 to 1 for samples: their RMS on a scale where quiet speech is about a third. */
+export function loudness(samples: Int16Array): number {
+  let sum = 0;
+  for (const sample of samples) sum += sample * sample;
+  const rms = Math.sqrt(sum / Math.max(1, samples.length)) / 32768;
+  return Math.min(1, Math.sqrt(rms * 8));
+}

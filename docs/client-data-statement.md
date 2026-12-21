@@ -19,7 +19,6 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
   - A searchable text copy of each document is kept in the app's data folder.
   - After 30 days a deleted item leaves only a small record that it existed.
   - Usage data and crash reports are off unless you agree; test builds you were invited to may send usage data by default.
-  - When "Keep everything on this computer" is on, Connectors on other computers are paused. A Connector that runs on this computer keeps working and may reach the internet itself.
 
 ## For your engagement letter
 
@@ -27,7 +26,7 @@ Paste the paragraphs under "For your engagement letter" and fill in the brackets
 
 **Where your documents are kept.** Your documents stay on our computers, in the folders where we keep them. IncarnaMind has no account and no server for your documents. By design, its maker never receives your documents or our questions about them.
 
-**What is sent, and to whom.** To answer a question or check our work, IncarnaMind sends only the parts the task needs to an AI model service we have chosen: [the provider, for example Anthropic]. That means the text we are asking about or checking, the matching passages of your documents with their names and pages, and the names of other documents it could search. To file your documents, it may also send a document's name, its outline and short excerpts, and for a scanned page with no text, up to three page images. If we turn on cloud search, the full text of your documents goes to that service. Nothing is sent to a service until we have chosen it in the application.
+**What is sent, and to whom.** To answer a question or check our work, IncarnaMind sends only the parts the task needs to an AI model service we have chosen: [the provider, for example Anthropic]. That means the text we are asking about or checking, the matching passages of your documents with their names and pages, and the names of other documents it could search. If we turn on cloud search, the full text of your documents goes to that service. Nothing is sent to a service until we have chosen it in the application.
 
 **Training and retention.** IncarnaMind never trains on your documents. What a model service keeps, and whether it trains on what it receives, depends on how we use it. [Keep the line that applies.]
 - [With our own API key:] [the provider]'s API terms apply: [the provider's data terms, or "see [the provider]'s API terms"].

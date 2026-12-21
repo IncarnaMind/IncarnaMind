@@ -103,10 +103,29 @@ export function readBuiltInSkills(
   const skills: BuiltInSkill[] = [];
   for (const name of names) {
     try {
-      skills.push(readBuiltInSkill(join(folder, name), name));
+      const skill = readBuiltInSkill(join(folder, name), name);
+      if (isMeetingTemplate(skill.frontmatter)) skills.push(skill);
     } catch (error) {
       reportError(error);
     }
   }
   return skills;
+}
+
+export const templateMetadata = { "incarnamind-kind": "meeting-template" };
+
+export const isMeetingTemplate = (frontmatter: SkillFrontmatter): boolean =>
+  frontmatter.metadata["incarnamind-kind"] === templateMetadata["incarnamind-kind"];
+
+export interface BuiltInScope {
+  meetingTemplatesOnly?: boolean;
+}
+
+export function builtInsInScope(
+  builtIns: readonly BuiltInSkill[],
+  options?: BuiltInScope,
+): readonly BuiltInSkill[] {
+  return options?.meetingTemplatesOnly
+    ? builtIns.filter((skill) => isMeetingTemplate(skill.frontmatter))
+    : builtIns;
 }

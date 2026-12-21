@@ -24,20 +24,23 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { Duplex, PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import type { AgentAccess } from "../../src/core/agents/access";
 import { serveConnection } from "../../src/core/agents/mcp";
+import type { RequestTraceChannel } from "../../src/core/agents/requestTrace";
 import { OPENCODE_TOOL_OUTPUT, partBoundFor } from "../../src/core/agents/resultBound";
-import type { NoteAnswer } from "../../src/core/api";
+import { AGENT_TOOLS, type NoteAnswer } from "../../src/core/api";
 import { FORMER_CONVERSATIONS } from "../../src/main/conversationsFolder";
 import {
   isOpenCodeResultTruncated,
   runOpenCodeConversation,
+  runOpenCodeSealedCheck,
   sweepOpenCodeRuns,
 } from "../../src/main/opencodeAcp";
 import { createOwnAi } from "../../src/main/ownAi";
 import { processRunning } from "../helpers/processRunning";
+import { runRecord } from "../helpers/runRecord";
 
 const launch = vi.hoisted(() => vi.fn());
 const shell = vi.hoisted(() => ({
@@ -177,11 +180,13 @@ const SERVER = {
   env: { INCARNAMIND_AGENT_TOKEN: TOKEN, INCARNAMIND_AGENT_SOCKET: "/tmp/oc.sock" },
 };
 const INSTRUCTIONS = "You are asked from a Note in IncarnaMind.";
+const DEFAULT_OPENCODE_TOOLS = AGENT_TOOLS;
 
 function converse({
   answer = async () => "once" as NoteAnswer,
   resume = false,
   model,
+  conversationFiles,
   signal = new AbortController().signal,
   meanwhile,
   runMs,
@@ -202,6 +207,7 @@ function converse({
   answer?: (asked: OwnAiAsk, signal: AbortSignal) => Promise<NoteAnswer>;
   resume?: boolean;
   model?: string;
+  conversationFiles?: boolean;
   signal?: AbortSignal;
   meanwhile?: (send: (id: string, prompt: string) => void) => void;
   runMs?: number;
@@ -221,6 +227,7 @@ function converse({
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
+  const stepListeners = new Set<() => void>();
   let started = 0;
   const own = createOwnAi({
     command: null,
@@ -256,19 +263,34 @@ function converse({
     ...(onOutputTruncated && { onOutputTruncated }),
     conversation: { key: KEY, sessionId: "session-1", resume },
     ...(model !== undefined && { model }),
+    ...(conversationFiles && { conversationFiles: true }),
     listModels: true,
-    progress: (step) => steps.push(step),
+    progress: (step) => {
+      steps.push(step);
+      for (const listener of [...stepListeners]) listener();
+    },
     started: () => {
       started++;
     },
     signal,
   });
-  return { own, ended, steps, asked, started: () => started };
+  const waitForStep = (predicate: (seen: readonly OwnAiProgress[]) => boolean): Promise<void> =>
+    predicate(steps)
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          const check = () => {
+            if (!predicate(steps)) return;
+            stepListeners.delete(check);
+            resolve();
+          };
+          stepListeners.add(check);
+        });
+  return { own, ended, steps, asked, started: () => started, waitForStep };
 }
 
 describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", () => {
-  // protects=OpenCode starts via `opencode acp` (no --standalone) with OPENCODE_DISABLE_PROJECT_CONFIG=1, OPENCODE_DISABLE_AUTOUPDATE=1, never sets OPENCODE_DISABLE_FREE_MODELS in product code, disables standing incarnamind MCP, attaches incarnamind_note via session/new mcpServers, offers Deny & Allow once ONLY, runs on Allow once, and returns endedAtAsk:true on Deny; fails_when=allow_always is offered, grant token leaks in args, or denied command runs
-  it("asks before a command with Deny and Allow once only, runs on Allow once, and ends turn on Deny", async () => {
+  // protects=OpenCode starts via `opencode acp` (no --standalone) with OPENCODE_DISABLE_PROJECT_CONFIG=1, OPENCODE_DISABLE_AUTOUPDATE=1, never sets OPENCODE_DISABLE_FREE_MODELS in product code, disables standing incarnamind MCP, attaches incarnamind_note via session/new mcpServers, offers every option OpenCode itself sends (including allow_always), runs on Allow once, and returns endedAtAsk:true on Deny; fails_when=options are dropped, grant token leaks in args, or denied command runs
+  it("asks before a command with every offered option, runs on Allow once, and ends turn on Deny", async () => {
     await mode("conv-command");
     const run = converse();
     expect(await run.ended).toEqual({ kind: "finished", reply: "Ran it." });
@@ -282,6 +304,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
           value: "touch marker.txt",
           description: "Create the marker file",
         },
+        options: [
+          { id: "once", label: "Allow once", kind: "allow_once" },
+          { id: "always", label: "Always allow", kind: "allow_always", scope: "opencode-command" },
+          { id: "reject", label: "Reject", kind: "reject_once" },
+        ],
         suggested: [],
       },
     ]);
@@ -327,10 +354,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       protocol: "legacy",
     });
     expect(config.instructions).toHaveLength(1);
-    expect(config.permissions).toEqual([
-      { action: "incarnamind_note", resource: "*", effect: "allow" },
-      { action: "incarnamind_note_*", resource: "*", effect: "allow" },
-    ]);
+    expect(config.permissions).toEqual(
+      DEFAULT_OPENCODE_TOOLS.map((tool) => ({
+        action: `incarnamind_note_${tool}`,
+        resource: "*",
+        effect: "allow",
+      })),
+    );
     expect(config.share).toBe("disabled");
     expect(config.update).toBe("disable");
 
@@ -494,8 +524,17 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("conv-our-mcp");
     const mcpRun = converse();
     expect(await mcpRun.ended).toEqual({ kind: "finished", reply: "Used IncarnaMind tools." });
-    expect(mcpRun.asked).toEqual([]);
-    expect(mcpRun.steps.filter((step) => step.kind === "own")).toEqual([]);
+    expect(mcpRun.asked).toEqual([
+      expect.objectContaining({
+        action: {
+          kind: "tool",
+          server: "incarnamind_note",
+          value: "read_mind",
+          input: [{ name: "mindId", value: "m1" }],
+        },
+        suggested: [],
+      }),
+    ]);
 
     await mode("conv-unmapped");
     const unmapped = converse();
@@ -720,10 +759,10 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       kind: "finished",
       reply: "Done, from the real session.",
     });
-    // Foreign-session permission request was refused directly without prompting the User.
+    // Foreign-session permission request was cancelled directly without prompting the User.
     expect(sub.asked).toEqual([]);
     expect(await answers()).toContainEqual({
-      outcome: { outcome: "selected", optionId: "reject" },
+      outcome: { outcome: "cancelled" },
     });
 
     // Stale approval left open when a queued follow-up prompt takes over is aborted and cancelled.
@@ -762,7 +801,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       completedAt: expect.any(Number),
       text: "Checking the ferry schedule first.",
     });
-    expect(thought.steps).toContainEqual({ kind: "said", text: "Let me inspect the folder." });
+    expect(thought.steps).toContainEqual({
+      kind: "said",
+      text: "Let me inspect the folder.",
+      partId: "p1",
+    });
 
     await mode("conv-meanwhile");
     const queued = converse({
@@ -885,13 +928,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     shell.OPENCODE_CONFIG_CONTENT = undefined;
 
     await mode("debug-config-fail");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("debug-config-leak-global");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("debug-config-leak-dir");
-    expect(await runCheck()).toEqual({ kind: "failed", reason: "check-unsupported" });
+    expect(await runCheck()).toEqual({ kind: "failed", reason: "managed-settings" });
 
     await mode("check-perm-leak");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
@@ -905,11 +948,162 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     await mode("check-outside-permission");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "isolation" });
 
+    // Even a permission ask named like our own check tool is refused during a sealed Check.
+    const ownToolAskCli = join(bin, "opencode-check-own-ask.mjs");
+    await writeFile(
+      ownToolAskCli,
+      `#!/usr/bin/env node
+import { createInterface } from "node:readline";
+if (process.argv.includes("--version")) { console.log("2.4.2"); process.exit(0); }
+if (process.argv[2] === "debug" && process.argv[3] === "config") { console.log(JSON.stringify({})); process.exit(0); }
+if (process.argv[2] === "debug" && process.argv[3] === "agents") {
+  console.log(JSON.stringify([{
+    id: "incarnamind_check",
+    mode: "primary",
+    permissions: [
+      { action: "*", resource: "*", effect: "deny" },
+      { action: "incarnamind_note_check_mind_yourself", resource: "*", effect: "allow" },
+      { action: "incarnamind_note_report_check", resource: "*", effect: "allow" },
+    ],
+  }]));
+  process.exit(0);
+}
+const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+const rl = createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") send({ id: msg.id, result: { protocolVersion: 1 } });
+  else if (msg.method === "session/new") send({ id: msg.id, result: { sessionId: "c-own-ask", modes: { currentModeId: "incarnamind_check" } } });
+  else if (msg.method === "session/delete") send({ id: msg.id, result: {} });
+  else if (msg.method === "session/prompt") {
+    send({
+      id: 88,
+      method: "session/request_permission",
+      params: {
+        sessionId: "c-own-ask",
+        options: [
+          { optionId: "once", kind: "allow_once" },
+          { optionId: "deny", kind: "reject_once" },
+        ],
+        toolCall: {
+          toolCallId: "tc-1",
+          name: "incarnamind_note_check_mind_yourself",
+          kind: "other",
+          rawInput: {},
+        },
+      },
+    });
+  } else if (msg.id === 88) {
+    const picked = msg.result?.outcome?.optionId;
+    send({ id: 2, result: { stopReason: picked === "once" ? "end_turn" : "cancelled" } });
+  }
+});
+`,
+    );
+    await chmod(ownToolAskCli, 0o755);
+    expect(
+      await runOpenCodeSealedCheck({
+        path: ownToolAskCli,
+        server: SERVER,
+        tools: ["check_mind_yourself", "report_check"],
+        instructions: INSTRUCTIONS,
+        prompt: "Check it.",
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      }),
+    ).toEqual({ kind: "failed", reason: "isolation" });
+
     await mode("check-service-error");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "service" });
 
     await mode("no-models");
     expect(await runCheck()).toEqual({ kind: "failed", reason: "signed-out" });
+  });
+
+  const sealedCheck = (trace?: RequestTraceChannel) =>
+    createOwnAi({
+      command: null,
+      codexCommand: null,
+      opencodeCommand: "opencode",
+      conversations,
+    }).run({
+      client: "opencode",
+      server: SERVER,
+      tools: ["check_mind_yourself", "report_check"],
+      instructions: INSTRUCTIONS,
+      prompt: "Check it.",
+      signal: new AbortController().signal,
+      ...(trace && { trace }),
+    });
+
+  // protects=a call OpenCode refused by the bare name of one of the run's Tools ran nothing, so the check goes on and writes the slip down by name; any other name, or a third bare name in a row, still stops it, naming what it stopped for; fails_when=a model's slip it corrects ends the check, a stray call goes on, or a loop of slips runs to the run's limit (#4348)
+  it("goes on past a call OpenCode refused by the bare name of one of the run's Tools, and stops at any other", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const lastWarning = () => warn.mock.calls.at(-1)?.join(" ");
+
+    const slipped = runRecord("opencode");
+    await mode("check-call:report_check");
+    expect(await sealedCheck(slipped.trace)).toEqual({ kind: "finished", reply: "" });
+    expect(lastWarning()).toBe(
+      "A check run on OpenCode called report_check without its prefix, which OpenCode refuses; the run goes on (1 in a row, 1 in all).",
+    );
+    expect(slipped.events.filter((each) => each.event === "tool.bareName")).toEqual([
+      expect.objectContaining({ data: { name: "report_check", inARow: 1, total: 1 } }),
+    ]);
+
+    for (const name of [
+      "Read",
+      "Report_check",
+      "create_mind",
+      "incarnamind_note_create_mind",
+      "mcp__github__report_check",
+    ]) {
+      await mode(`check-call:${name}`);
+      expect(await sealedCheck()).toEqual({ kind: "failed", reason: "isolation" });
+      expect(lastWarning()).toBe(
+        `A sealed check run on OpenCode showed a tool call outside IncarnaMind's server (${name}), so it was stopped.`,
+      );
+    }
+
+    const looped = runRecord("opencode");
+    await mode("check-bare-loop");
+    expect(await sealedCheck(looped.trace)).toEqual({ kind: "failed", reason: "isolation" });
+    expect(lastWarning()).toBe(
+      "A sealed check run on OpenCode showed report_check without its prefix 3 times in a row, so it was stopped.",
+    );
+    expect(looped.events.filter((each) => each.event === "tool.bareName")).toHaveLength(2);
+    expect(looped.events.find((each) => each.event === "error")?.data).toEqual({
+      name: "StrayRunError (report_check without its prefix 3 times in a row)",
+      message:
+        "A check run on OpenCode showed report_check without its prefix 3 times in a row, so it was stopped.",
+    });
+  });
+
+  // protects=OpenCode has no newest version a check is held to, so a tool of its own by the bare name of one of the run's Tools could come with an update: a bare call it shows going ahead or done ran, and stops the check as one that left IncarnaMind's Tools before its result is used; so does a call named by its title alone (#4348); fails_when=a bare call that ran lets the check finish on what it gave back
+  it.each([
+    ["check-bare-ran", "a call to report_check without its prefix that OpenCode ran", 1],
+    ["check-bare-done", "a call to report_check without its prefix that OpenCode ran", 1],
+    [
+      "check-titled:report_check",
+      "a tool call outside IncarnaMind's server (a tool with no name)",
+      0,
+    ],
+  ])("stops a check at %s", async (shown, what, slips) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    onTestFinished(() => warn.mockRestore());
+    const { trace, events } = runRecord("opencode");
+    await mode(shown);
+    expect(await sealedCheck(trace)).toEqual({ kind: "failed", reason: "isolation" });
+    expect(warn.mock.calls.at(-1)?.join(" ")).toBe(
+      `A sealed check run on OpenCode showed ${what}, so it was stopped.`,
+    );
+    expect(events.filter((each) => each.event === "tool.bareName")).toHaveLength(slips);
+    expect(events.find((each) => each.event === "error")?.data).toEqual({
+      name: `StrayRunError (${what})`,
+      message: `A check run on OpenCode showed ${what}, so it was stopped.`,
+    });
   });
 
   // protects=grouped ACP configOptions[].options flatten cleanly, corrupt .opencode-sessions files are never overwritten, waiting on a User card pauses workingTime past runMs, and mid-turn EOF or invalid JSON fail cleanly without hanging; fails_when=grouped models are dropped, corrupt session ids are clobbered, card wait times out, or EOF/invalid JSON hangs
@@ -1098,9 +1292,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(acpMerged.permission).toMatchObject({
       bash: "ask",
       edit: "ask",
-      incarnamind_note: "allow",
-      "incarnamind_note_*": "allow",
+      ...Object.fromEntries(
+        DEFAULT_OPENCODE_TOOLS.map((tool) => [`incarnamind_note_${tool}`, "allow"]),
+      ),
     });
+    expect("incarnamind_note_*" in (acpMerged.permission ?? {})).toBe(false);
     expect(debugMerged.permission).toEqual(acpMerged.permission);
     expect(acpMerged.provider).toEqual({ custom: { baseURL: "https://custom.example" } });
     expect(debugMerged.provider).toEqual(acpMerged.provider);
@@ -1110,6 +1306,30 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     expect(debugMerged.mcp?.servers?.incarnamind_note).toBeUndefined();
     expect(debugArgs.configContent).not.toContain("{file:");
     expect(debugArgs.configContent).not.toContain(TOKEN);
+
+    // Without inherited permission map, default permissions array lists every AGENT_TOOL.
+    delete shell.OPENCODE_CONFIG_CONTENT;
+    const filesArrayRun = converse({ conversationFiles: true });
+    expect(await filesArrayRun.ended).toEqual({ kind: "finished", reply: "Wrote notes.md." });
+    const acpArrayEnv = JSON.parse(await readFile(join(bin, "env.json"), "utf8")) as {
+      OPENCODE_CONFIG_CONTENT: string | null;
+    };
+    const debugArrayArgs = JSON.parse(await readFile(join(bin, "debug-args.json"), "utf8")) as {
+      configContent: string | null;
+    };
+    const acpArrayCfg = JSON.parse(acpArrayEnv.OPENCODE_CONFIG_CONTENT ?? "{}") as {
+      permissions: { action: string; resource: string; effect: string }[];
+    };
+    const debugArrayCfg = JSON.parse(debugArrayArgs.configContent ?? "{}") as {
+      permissions: { action: string; resource: string; effect: string }[];
+    };
+    const expectedAllPermissions = AGENT_TOOLS.map((tool) => ({
+      action: `incarnamind_note_${tool}`,
+      resource: "*",
+      effect: "allow",
+    }));
+    expect(acpArrayCfg.permissions).toEqual(expectedAllPermissions);
+    expect(debugArrayCfg.permissions).toEqual(expectedAllPermissions);
   });
 
   // protects=invalid inherited OPENCODE_CONFIG_CONTENT aborts with bad-config and one warning before spawning acp or debug agents; fails_when=invalid JSON still spawns OpenCode or silently overwrites the User's setting
@@ -1461,14 +1681,25 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
     // wait's bound), never prompts, and the session it opened is deleted afterwards.
     await clearRequests();
     await mode("early-exit-after-session");
-    const earlyStartedAt = performance.now();
+    let earlyWaitAborted = false;
     const earlyExit = converse({
       acpScratchRoot: scratchRoot,
       acpToolsReadyMs: 60_000,
-      waitForToolsListed: neverReady,
+      waitForToolsListed: (sig) =>
+        new Promise<void>((_resolve, reject) => {
+          sig.addEventListener(
+            "abort",
+            () => {
+              earlyWaitAborted = true;
+              reject(sig.reason);
+            },
+            { once: true },
+          );
+        }),
     });
+    // Waiting out acpToolsReadyMs would return reason: "tools-unavailable" instead of "other".
     expect(await earlyExit.ended).toEqual({ kind: "failed", reason: "other" });
-    expect(performance.now() - earlyStartedAt).toBeLessThan(30_000);
+    expect(earlyWaitAborted).toBe(true);
     expect(await sent("session/prompt")).toEqual([]);
     expect(await sent("session/delete")).toHaveLength(1);
     expect(await fakeSessions()).toEqual(existingSessions);
@@ -1747,13 +1978,25 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
   // protects=when helpers close with completed and the parent never wakes, the run waits stallMs (never cutting early at settleMs) and ends through the quiet-waiting settle path with stoppedAnswering:true (#3976); fails_when=a slow parent wake is cut at settleMs or loses the kept reply
   it("waits stallMs rather than settleMs when helpers complete and ends with stoppedAnswering if quiet", async () => {
-    await mode("conv-helper-silent-end");
-    const run = converse({ settleMs: 60, stallMs: 300 });
-    expect(await run.ended).toEqual({
-      kind: "finished",
-      reply: "I'm reading through the documents now.",
-      stoppedAnswering: true,
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
     });
+    try {
+      await mode("conv-helper-silent-end");
+      const run = converse({ settleMs: 60, stallMs: 300 });
+      await run.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 2,
+      );
+      await vi.advanceTimersByTimeAsync(120);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await run.ended).toEqual({
+        kind: "finished",
+        reply: "I'm reading through the documents now.",
+        stoppedAnswering: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // protects=a silent stuck helper ends as stalled after stallMs rather than waiting endlessly (#3976); fails_when=helpers.open()>0 makes busy() true and turns a stuck helper into a 15-minute wait
@@ -1840,14 +2083,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
   // protects=a denied parent ask during a post-end_turn wake without a follow-up tool_call_update clears going and settles immediately at settleMs (#3976); fails_when=going leaks and blocks settle or defeats stallMs
   it("clears going and settles promptly when a post-end_turn parent ask is denied without a follow-up update", async () => {
     await mode("conv-helper-parent-ask-deny");
-    const started = performance.now();
     const run = converse({ settleMs: 120, stallMs: 2_000, answer: async () => "deny" });
+    // If going leaked and blocked settle, stallMs would fail as stalled instead of finishing with endedAtAsk.
     expect(await run.ended).toEqual({
       kind: "finished",
       reply: "Starting helper.",
       endedAtAsk: true,
     });
-    expect(performance.now() - started).toBeLessThan(1_500);
   });
 
   // protects=slow gaps (> settleMs) after helper close, tool result, and streaming tool input all survive and land the write (#3976); fails_when=settleMs cuts a slow post-helper wake or write
@@ -1945,14 +2187,13 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
   // protects=trailing whitespace agent_message_chunk and metadata session/update (usage_update) after a post-helper reply do not cancel settle or hang until stallMs (#3976); fails_when=whitespace or metadata resets awaitingModel
   it("settles promptly despite trailing whitespace chunks and usage_update metadata after reply", async () => {
     await mode("conv-helper-trailing-meta");
-    const started = performance.now();
     const run = converse({ settleMs: 120, stallMs: 2_000 });
+    // If trailing metadata reset awaitingModel, stallMs would end with stoppedAnswering: true instead of a clean settle.
     expect(await run.ended).toEqual({
       kind: "finished",
       reply: "Starting helper.\n\nFinal answer.",
       newest: "Final answer.",
     });
-    expect(performance.now() - started).toBeLessThan(1_200);
   });
 
   // protects=when both a background shell and a subagent helper are open at runMs, the open helper takes precedence and hits timeout rather than masking as backgroundStopped (#3976); fails_when=an open shell masks an open helper at runMs
@@ -1964,39 +2205,66 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
 
   // protects=quiet-waiting stall after helper close (P3: reply before helper + wake only thinks; P4: wake writes then only whitespace; P2: nothing said or written) ends through the quiet-waiting settle path with stoppedAnswering:true while keeping progress clean, whereas an open tool call at stallMs still fails as stalled (#3976); fails_when=P3/P4 lose their reply/write to StalledError or an open tool call is masked as finished
   it("handles quiet-waiting stalls (P3, P4, P2) via stoppedAnswering and still fails when a tool call is left open", async () => {
-    // P3: reply before helper closed -> helper completes -> wake only thinks -> waits stallMs -> stoppedAnswering with reply kept.
-    await mode("conv-helper-quiet-think");
-    const p3 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p3.ended).toEqual({
-      kind: "finished",
-      reply: "Here is the read-only answer.",
-      stoppedAnswering: true,
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
     });
-    expect(p3.steps).toContainEqual({ kind: "background", reply: "Here is the read-only answer." });
+    try {
+      // P3: reply before helper closed -> helper completes -> wake only thinks -> waits stallMs -> stoppedAnswering with reply kept.
+      await mode("conv-helper-quiet-think");
+      const p3 = converse({ settleMs: 60, stallMs: 250 });
+      await p3.waitForStep((steps) => steps.some((step) => step.kind === "thinking"));
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p3.ended).toEqual({
+        kind: "finished",
+        reply: "Here is the read-only answer.",
+        stoppedAnswering: true,
+      });
+      expect(p3.steps).toContainEqual({
+        kind: "background",
+        reply: "Here is the read-only answer.",
+      });
 
-    // P4: no reply -> helper completes -> wake calls propose_changes then only whitespace -> stoppedAnswering (and background step clears finished tool doing).
-    await mode("conv-helper-quiet-write");
-    const p4 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p4.ended).toEqual({
-      kind: "finished",
-      reply: "",
-      stoppedAnswering: true,
-    });
-    expect(p4.steps.at(-1)).toEqual({ kind: "background", reply: "" });
+      // P4: no reply -> helper completes -> wake calls propose_changes then only whitespace -> stoppedAnswering (and background step clears finished tool doing).
+      await mode("conv-helper-quiet-write");
+      const p4 = converse({ settleMs: 60, stallMs: 250 });
+      await p4.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 3,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p4.ended).toEqual({
+        kind: "finished",
+        reply: "",
+        stoppedAnswering: true,
+      });
+      expect(p4.steps.at(-1)).toEqual({ kind: "background", reply: "" });
 
-    // P2: no reply, no change -> helper completes -> wake silent -> stoppedAnswering with empty reply (core fails as stalled).
-    await mode("conv-helper-quiet-empty");
-    const p2 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p2.ended).toEqual({
-      kind: "finished",
-      reply: "",
-      stoppedAnswering: true,
-    });
+      // P2: no reply, no change -> helper completes -> wake silent -> stoppedAnswering with empty reply (core fails as stalled).
+      await mode("conv-helper-quiet-empty");
+      const p2 = converse({ settleMs: 60, stallMs: 250 });
+      await p2.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 2,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p2.ended).toEqual({
+        kind: "finished",
+        reply: "",
+        stoppedAnswering: true,
+      });
 
-    // Open tool call at stall limit -> MUST still fail as stalled (never stoppedAnswering).
-    await mode("conv-helper-open-tool-stall");
-    const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
-    expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+      // Open tool call at stall limit -> MUST still fail as stalled (never stoppedAnswering).
+      await mode("conv-helper-open-tool-stall");
+      const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
+      await openTool.waitForStep((steps) =>
+        steps.some((step) => step.kind === "tool" && step.name === "propose_changes" && !step.done),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // protects=starting a Tool cancels any pending throttled thinking timer so a stale thinking event never overwrites Writing the change, and completing a direct IncarnaMind Tool emits done:true (#4046); fails_when=a throttled thought fires after tool_call starts or completed omits done:true

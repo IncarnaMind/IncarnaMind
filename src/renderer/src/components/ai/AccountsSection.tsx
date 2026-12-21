@@ -2,6 +2,7 @@ import { type CSSProperties, Fragment, useEffect, useMemo, useState } from "reac
 import type {
   ChatModelGroup,
   ChatProvider,
+  CheckDecisionStatus,
   DecisionHostStatus,
   JevSettings,
   OlderKeyJob,
@@ -19,6 +20,7 @@ import { listOf } from "../../../../shared/i18n/join";
 import { useClaudeAccount } from "../../claudeSignIn";
 import { useCopilotStatus } from "../../copilotSignIn";
 import { core } from "../../core";
+import { hostName } from "../../decisionHosts";
 import { errorMessage } from "../../errors";
 import { useGap, useLanguage, useT } from "../../i18n";
 import { useModelHealth } from "../../modelHealth";
@@ -30,14 +32,11 @@ import { ChevronRightLineIcon, MicLineIcon, PlusLineIcon } from "../icons";
 import { TranscriptionKeyForm } from "../meetings/TranscriptionKeyForm";
 import { ProblemLine } from "../ProblemLine";
 import { useChatGptPlan } from "../providers/ChatGptSignIn";
-import { DecisionKeyForm, hostName } from "../providers/DecisionKeyForm";
-import { JevForm } from "../providers/JevSettings";
 import { KeyRow } from "../providers/KeyRow";
 import { KeyNotCheckedLine } from "../providers/ProviderForm";
 import { logoIdOf, ProviderLogo } from "../providers/ProviderLogo";
 import { RerankKeyForm } from "../providers/RerankSettings";
 import { providerName } from "../providers/shared";
-import { keptForSorting } from "../providers/sortingOptions";
 import {
   SettingsGroup,
   SettingsHelp,
@@ -48,6 +47,7 @@ import {
 import { buttonStyle, rowFieldClass } from "../ui";
 import { AccountState, type RowState } from "./AccountState";
 import { type AccountJob, type AccountRowKey, accountUses } from "./accountUses";
+import { hostKept, jevKept } from "./keptFromSorting";
 import { isPlan } from "./payers";
 import { useModelRoles } from "./RoleSelect";
 import { jobsOf, type ServiceJob } from "./serviceDirectory";
@@ -55,20 +55,17 @@ import { jobsOf, type ServiceJob } from "./serviceDirectory";
 const JOB_WORDS: Record<AccountJob, MessageKey> = {
   answers: "ai.uses.answers",
   quick: "ai.uses.quick",
+  checks: "ai.uses.checks",
   images: "ai.uses.images",
-  organize: "ai.uses.organize",
-  hints: "ai.uses.hints",
   transcription: "ai.uses.transcription",
   search: "ai.uses.search",
   rerank: "ai.uses.rerank",
 };
 
-const ABILITY_WORDS: Record<ServiceJob, MessageKey | null> = {
+const ABILITY_WORDS: Record<ServiceJob, MessageKey> = {
   answers: "ai.can.answer",
   transcription: "ai.can.transcribe",
   search: "ai.can.search",
-  organize: "ai.can.organize",
-  hints: null,
 };
 
 /** How a row says what it is used for today, or that nothing uses it yet. */
@@ -87,10 +84,7 @@ function useUsesLine() {
         ? used
         : `${t(where === "key" ? "ai.uses.key" : "ai.uses.local")} · ${used}`;
     }
-    const abilities = can.flatMap((job) => {
-      const words = ABILITY_WORDS[job];
-      return words ? [t(words)] : [];
-    });
+    const abilities = can.map((job) => t(ABILITY_WORDS[job]));
     const notUsed = t("ai.uses.notYet");
     const prefix = where === "plan" ? null : t(where === "key" ? "ai.uses.key" : "ai.uses.local");
     return [
@@ -151,7 +145,7 @@ export function AccountsSection({
   services,
   jev,
   rerank,
-  sorting,
+  checkDecision,
   onHosts,
   onJev,
   onRerank,
@@ -166,7 +160,7 @@ export function AccountsSection({
   services: readonly TranscriptionServiceStatus[];
   jev: JevSettings | null;
   rerank: RerankSettings | null;
-  sorting: Parameters<typeof accountUses>[0]["sorting"];
+  checkDecision: CheckDecisionStatus | null;
   onHosts(hosts: DecisionHostStatus[]): void;
   onJev(jev: JevSettings): void;
   onRerank(rerank: RerankSettings): void;
@@ -189,13 +183,13 @@ export function AccountsSection({
         providers,
         chatModel,
         roles,
-        sorting,
+        checkDecision,
         transcriptionRoute,
         services,
         embedding: embedding?.provider ?? null,
         rerank,
       }),
-    [providers, chatModel, roles, sorting, transcriptionRoute, services, embedding, rerank],
+    [providers, chatModel, roles, checkDecision, transcriptionRoute, services, embedding, rerank],
   );
   const usesOf = (row: AccountRowKey) => uses.get(row) ?? [];
   const line = useUsesLine();
@@ -205,7 +199,7 @@ export function AccountsSection({
   const keys = providers.filter((each) => !isPlan(each) && each.service !== null);
   const local = providers.filter((each) => !isPlan(each) && each.service === null);
   const ownTranscription = services.filter((each) => each.key === "own" && each.hasKey);
-  const ownSorting = hosts.filter(keptForSorting);
+  const fromSorting = hosts.filter(hostKept);
   const searchKey =
     embedding &&
     (embedding.provider.kind === "openai" || embedding.provider.kind === "google") &&
@@ -256,50 +250,31 @@ export function AccountsSection({
             )}
           />
         ))}
-        {ownSorting.map((host) => (
+        {fromSorting.map((host) => (
           <SortingKeyRow
             key={host.host}
             host={host}
-            status={line(
-              "key",
-              // A workspace beside a company's key: what it does is the host's, chosen or not.
+            // A workspace beside a company's key: what it does is the host's, read or not.
+            jobs={
               host.key === "provider"
-                ? sorting?.kind === "decision" && sorting.host === host.host
-                  ? ["organize", "hints"]
+                ? checkDecision?.reads && checkDecision.model.host === host.host
+                  ? ["checks"]
                   : []
-                : usesOf(`sorting:${host.host}`),
-              ["organize"],
-            )}
+                : usesOf(`decision:${host.host}`)
+            }
+            line={line}
             onHosts={onHosts}
           />
         ))}
-        {/* A hosted Jev whose key this computer can't read still has its row, to remove it. */}
-        {jev?.enabled && (jev.hasApiKey || jev.service !== null) && (
+        {jevKept(jev) && (
           <KeyRow
             testId="sorting-key"
             id="jev"
             name={t("jev.settings.title")}
             logo={null}
-            status={line(jev.service === null ? "local" : "key", usesOf("jev"), ["organize"])}
-            state={
-              (jev.service !== null && paused) ||
-              (jev.hasApiKey
-                ? { label: t("ai.state.keyWorks"), tone: "good" }
-                : { label: t("ai.state.unreadable"), tone: "problem" })
-            }
-            change={t("models.providers.changeKey")}
+            status={noLongerUsed(t, jev?.service === null ? "local" : "key")}
             remove={t("models.providers.removeKey")}
             onRemove={async () => onJev(await core.removeJevSettings())}
-            form={(done) => (
-              <JevForm
-                current={jev}
-                onSaved={(saved) => {
-                  onJev(saved);
-                  done();
-                }}
-                onCancel={done}
-              />
-            )}
           />
         )}
         {rerank && rerankKey && (
@@ -562,17 +537,24 @@ function TranscriptionKeyRow({
   );
 }
 
+/** What a key kept from sorting says: nothing uses it any more. */
+const noLongerUsed = (t: ReturnType<typeof useT>, where: "key" | "local") =>
+  `${t(where === "key" ? "ai.uses.key" : "ai.uses.local")} · ${t("ai.uses.noLonger")}`;
+
 /**
- * A decision model host's own key, or Alibaba's workspace beside the Qwen key (#1907). Removing
- * one that sorting uses gives sorting back to Automatic, in the core.
+ * A decision model host's own key, or Alibaba's workspace beside the Qwen key, kept from sorting
+ * (#1907): what it does today, which is nothing unless Checking sentences reads with its host, and
+ * Remove.
  */
 function SortingKeyRow({
   host,
-  status,
+  jobs,
+  line,
   onHosts,
 }: {
   host: DecisionHostStatus;
-  status: string;
+  jobs: readonly AccountJob[];
+  line: ReturnType<typeof useUsesLine>;
   onHosts(hosts: DecisionHostStatus[]): void;
 }) {
   const t = useT();
@@ -581,6 +563,8 @@ function SortingKeyRow({
   const account = host.account?.value;
   const workspace = host.key === "provider";
   const paused = usePaused();
+  const used = jobs.length > 0;
+  const status = used ? line("key", jobs) : noLongerUsed(t, "key");
   return (
     <KeyRow
       testId="sorting-key"
@@ -596,20 +580,9 @@ function SortingKeyRow({
           ? `${status} · ${t(workspace ? "ai.uses.workspace" : "ai.uses.account", { id: account })}`
           : status
       }
-      state={paused ?? { label: t("ai.state.keyWorks"), tone: "good" }}
-      change={t(workspace ? "decisions.account.change" : "models.providers.changeKey")}
+      state={used ? (paused ?? { label: t("ai.state.keyWorks"), tone: "good" }) : null}
       remove={t(workspace ? "providers.settings.remove" : "models.providers.removeKey")}
       onRemove={async () => onHosts(await core.removeDecisionKey(host.host))}
-      form={(done) => (
-        <DecisionKeyForm
-          host={host}
-          onSaved={(saved) => {
-            onHosts(saved);
-            done();
-          }}
-          onCancel={done}
-        />
-      )}
     />
   );
 }

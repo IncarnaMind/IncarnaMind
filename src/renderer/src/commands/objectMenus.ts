@@ -12,7 +12,6 @@ const MIND_MORE = [
   "mind.removeAsSource",
   "mind.dontCiteTranscript",
   "mind.citeTranscriptAgain",
-  "skill.fromMind",
   "mind.tidy",
   "folder.newWith",
 ] as const;
@@ -30,7 +29,6 @@ registerMenu("mind", [
   "mind.exportMenu",
   "meeting.saveRecording",
   "meeting.saveTemplate",
-  "mind.history",
   "mind.moveTo",
   "mind.rename",
   "mind.delete",
@@ -50,18 +48,17 @@ registerMenu("document", [
   "document.exportAnnotations",
   "document.moveTo",
   "folder.newWith",
-  "document.tags",
+  "document.markdownSource",
   "document.retry",
   "document.readHiddenSheets",
   "document.unlock",
   "document.fetchAgain",
-  "document.putBack",
-  "document.putBackFirst",
   "document.countAsEvidence",
   "document.leaveOutOfEvidence",
   "document.dontCite",
   "document.citeAgain",
   "document.rename",
+  "document.citeAs",
   "document.openExternally",
   "document.showInFolder",
   "file.copyPath",
@@ -91,14 +88,11 @@ registerMenu("folder", [
   "folder.addDocuments",
   "folder.newInside",
   "folder.ask",
-  "folder.organize",
-  "folder.tagWithAi",
   "folder.editDescription",
   "folder.keepInside",
   "linkedFolder.fileAsFolder",
   "linkedFolder.pause",
   "linkedFolder.download",
-  "folder.sort",
   "folder.moveTo",
   "folder.rename",
   "linkedFolder.reveal",
@@ -109,21 +103,11 @@ registerMenu("folder", [
   "linkedFolder.unlink",
 ]);
 
-registerMenu("tag", [
-  "tag.open",
-  "tag.colour",
-  "tag.editDescription",
-  "tag.merge",
-  "tag.rename",
-  "tag.delete",
-]);
-
 registerMixedMenu(["selection.moveTo", "selection.delete"]);
 
 registerMenu("linkedFolder", [
   "linkedFolder.fileAsFolder",
   "linkedFolder.pause",
-  "folder.sort",
   "linkedFolder.download",
   "linkedFolder.reveal",
   "file.copyPath",
@@ -147,7 +131,6 @@ registerMenu(
     "mind.tieOut",
     "mind.exportMenu",
     "meeting.saveTemplate",
-    "mind.history",
     "mind.moveTo",
   ],
   0,
@@ -184,6 +167,11 @@ registerMenu("block", [
   "table.columnLeft",
   "table.columnRight",
   "table.headerRow",
+  "table.fitToContent",
+  "table.fitToPage",
+  "table.equalColumns",
+  "table.size",
+  "picture.size",
   "chart.fromTable",
   "table.convertToText",
   "chart.table",
@@ -222,31 +210,14 @@ registerMenu("citation", [
   "citation.update",
   "citation.keepOld",
   "citation.pageChecked",
+  "answer.regenerate",
   "citation.signOff",
   "citation.signOffRemove",
+  "document.openLivePage",
   "citation.remove",
 ]);
 
-registerMenu("comparisonColumn", [
-  "comparison.column.edit",
-  "comparison.column.insertLeft",
-  "comparison.column.insertRight",
-  "comparison.column.duplicate",
-  "comparison.column.reviewed",
-  "comparison.column.moveLeft",
-  "comparison.column.moveRight",
-  "comparison.column.hide",
-  "comparison.column.remove",
-]);
-
 registerMenu("comparisonTable", [
-  "comparison.table.addDocuments",
-  "comparison.table.refillAll",
-  "comparison.table.refillAllIncludingMine",
-  "comparison.table.refillProblems",
-  "comparison.table.duplicate",
-  "comparison.table.useColumns",
-  "comparison.table.rename",
   "comparison.table.plain",
   "comparison.exportExcel",
   "comparison.exportCsv",
@@ -255,18 +226,9 @@ registerMenu("comparisonTable", [
 
 registerMenu("comparisonCell", [
   "comparison.cell.open",
-  "comparison.cell.refill",
   "comparison.cell.edit",
   "comparison.cell.reviewed",
   "comparison.cell.copy",
-]);
-
-registerMenu("comparisonRow", [
-  "comparisonRow.open",
-  "comparisonRow.moveUp",
-  "comparisonRow.moveDown",
-  "comparison.row.refill",
-  "comparisonRow.remove",
 ]);
 
 registerMenu("noteTab", [

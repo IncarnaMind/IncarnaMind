@@ -17,6 +17,27 @@ export const AGENT_TOKEN_ENV = "INCARNAMIND_AGENT_TOKEN";
 /** The environment variable that tells the shim where the app's socket is. */
 export const AGENT_SOCKET_ENV = "INCARNAMIND_AGENT_SOCKET";
 
+/**
+ * Secret-free environment marker set on every AI program IncarnaMind launches for a Note's
+ * conversation or background Check (#4049). A standing `incarnamind` shim that inherits it serves
+ * no Tools at all so only this run's session server can reach IncarnaMind.
+ */
+export const HOSTED_RUN_ENV = "INCARNAMIND_HOSTED_RUN";
+
+/**
+ * CLI argument passed only on IncarnaMind's own per-session grant server so the shim recognizes
+ * it as the session server rather than a standing user entry inside a hosted run (#4049).
+ */
+export const HOSTED_SESSION_ARG = "--hosted-session";
+
+/**
+ * Distinct per-session MCP server name for hosted Note conversations so a call arriving under the
+ * standing Connect pairing's server name (`"incarnamind"`) is never auto-allowed as our session
+ * server (#4049). Uses an underscore rather than a hyphen so hosts that restrict tool prefixes to
+ * `[a-z0-9_]` keep the server name verbatim.
+ */
+export const NOTE_SESSION_SERVER = "incarnamind_note";
+
 /** How a pairing's key shows wherever settings are shown rather than copied. */
 export const HIDDEN_KEY = "•••••••";
 
@@ -42,7 +63,13 @@ export interface AgentHandshake {
 /** What the app reads from the shim's first line: a v2 challenge nonce + keyId or a legacy v1 token. */
 export type AgentOpening =
   | { version: typeof AGENT_HANDSHAKE_VERSION; token: string }
-  | { version: typeof AGENT_CHALLENGE_VERSION; nonce: string; keyId: string };
+  | {
+      version: typeof AGENT_CHALLENGE_VERSION;
+      nonce: string;
+      keyId: string;
+      pid?: number;
+      ppid?: number;
+    };
 
 /** What the shim reads from the app's second line: a challenge with server proofs, or an unknown-pairing refusal. */
 export type AgentServerReply =
@@ -65,8 +92,26 @@ export function handshakeLine(token: string): string {
   return `${JSON.stringify(handshake)}\n`;
 }
 
-export function challengeLine(nonce: string, keyId: string): string {
-  return `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, nonce, keyId })}\n`;
+export function challengeLine(
+  nonce: string,
+  keyId: string,
+  peer?: { pid?: number; ppid?: number },
+): string {
+  const pid =
+    typeof peer?.pid === "number" && Number.isSafeInteger(peer.pid) && peer.pid > 0
+      ? peer.pid
+      : undefined;
+  const ppid =
+    typeof peer?.ppid === "number" && Number.isSafeInteger(peer.ppid) && peer.ppid > 0
+      ? peer.ppid
+      : undefined;
+  return `${JSON.stringify({
+    incarnamind: AGENT_CHALLENGE_VERSION,
+    nonce,
+    keyId,
+    ...(pid !== undefined && { pid }),
+    ...(ppid !== undefined && { ppid }),
+  })}\n`;
 }
 
 export function serverChallengeLine(nonce: string, proofs: readonly string[]): string {
@@ -81,18 +126,12 @@ export function clientProofLine(proof: string): string {
   return `${JSON.stringify({ incarnamind: AGENT_CHALLENGE_VERSION, proof })}\n`;
 }
 
-/** The token in a legacy v1 opening line, or null when the line isn't one. */
-export function parseHandshake(line: string): string | null {
-  const parsed = parseOpeningLine(line);
-  return parsed?.version === AGENT_HANDSHAKE_VERSION ? parsed.token : null;
-}
-
 /** Parses line 1 from the shim: either a v2 challenge nonce + keyId or a legacy v1 token. */
 export function parseOpeningLine(line: string): AgentOpening | null {
   try {
     const value: unknown = JSON.parse(line);
     if (typeof value !== "object" || value === null) return null;
-    const { incarnamind, token, nonce, keyId } = value as Record<string, unknown>;
+    const { incarnamind, token, nonce, keyId, pid, ppid } = value as Record<string, unknown>;
     if (
       incarnamind === AGENT_CHALLENGE_VERSION &&
       typeof nonce === "string" &&
@@ -100,10 +139,16 @@ export function parseOpeningLine(line: string): AgentOpening | null {
       typeof keyId === "string" &&
       KEY_ID_HEX_RE.test(keyId)
     ) {
+      const validPid =
+        typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+      const validPpid =
+        typeof ppid === "number" && Number.isSafeInteger(ppid) && ppid > 0 ? ppid : undefined;
       return {
         version: AGENT_CHALLENGE_VERSION,
         nonce,
         keyId,
+        ...(validPid !== undefined && { pid: validPid }),
+        ...(validPpid !== undefined && { ppid: validPpid }),
       };
     }
     if (incarnamind === AGENT_HANDSHAKE_VERSION && typeof token === "string" && token !== "") {

@@ -1,4 +1,10 @@
+---
+status: narrowed by #4689 (#4723, #4724, #4741, #4747; see also #4672) — in-app Connectors and built-in assistant Answer/web-search flows were removed (earlier consent rows remain revocable in Settings → Privacy); consent where the User chooses a service stays for all remaining flows
+---
+
 # Consent is given where the User chooses a service
+
+**Amended 2026-12-20 (#4672): The automatic tagging/sorting, Organize classification, scan page-images and connected-AI Tag-name sharing consent flows and switches were removed with AI sorting and Tags. Earlier consent rows remain in the database untouched. The decision-model consent for checks (`decision-checks`) and the other service consent rules remain.**
 
 Nothing leaves the computer for a service the User hasn't chosen. The User chooses a service in one place (first-run setup, Settings, connecting a Connector or an agent, the meeting sheet), and that place says, in one line, what will go to it. Choosing is consenting to that. We don't ask again per feature: the flows that send to the chosen chat model (Answers, Edit with AI, checks, suggestions) are covered by choosing it. Two kinds of work are not, and each has its own switch (below).
 

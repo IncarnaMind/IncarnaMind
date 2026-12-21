@@ -9,6 +9,7 @@ import {
   TypeValidationError,
   UnsupportedFunctionalityError,
 } from "ai";
+import { messageOf } from "../../shared/errorMessage";
 import type { Money, ProviderError, ProviderErrorKind, SignInRouteProblem } from "../api";
 import {
   ConsentDeclinedError,
@@ -24,8 +25,6 @@ import { ChatGptPlanError, ChatGptSignInRequiredError } from "./chatgpt/errors";
 import { OUT_OF_CREDIT } from "./creditWords";
 import { JevRequestError } from "./jev";
 import { CutShortError } from "./outputLimits";
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function keyCharacterOf(message: string): KeyCharacterError | null {
   const code =
@@ -108,10 +107,7 @@ export class SignInRouteError extends Error {
   }
 }
 
-/**
- * A Claude account's plan limit, which tagging waits out (../library/planPace).
- * Copilot's is a monthly allowance, so its tagging fails instead.
- */
+/** A Claude account's plan limit. */
 export class ClaudePlanLimitError extends SignInRouteError {
   constructor(message: string, resetsAt: number | null) {
     super("plan-limit", message, resetsAt);

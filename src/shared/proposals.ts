@@ -31,12 +31,24 @@ import {
   type ProposalRef,
   type ProposalRequest,
   type RecordAiUseInput,
-  type TouchedParagraphs,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
+import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import { outsideAgentRequestOf } from "./outsideAgentRequest";
+import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
+import {
+  deepestFirst,
+  keepTypedColumns,
+  removeRejectedElement,
+  resolveProposalText,
+  type StagedClockRanges,
+} from "./proposalRollback";
+import { spanOf } from "./tableRows";
 import { setTextOrigin } from "./textOrigins";
+
+export { followsOf };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -145,6 +157,9 @@ export function recordedTarget(text: string): string {
   return targetHash(`${FIGURES_COUNT}${text}`);
 }
 
+export const addOnlyTargets = (): ReadonlySet<string> =>
+  new Set([recordedTarget(""), targetHash("")]);
+
 /**
  * Whether a recorded target is of the text a Proposal changes now: `text` as `targetText` reads
  * it, or, for a target recorded before calculated figures counted, `before`, read without them,
@@ -166,7 +181,8 @@ export function holdsTarget(target: string, text: string, before: string): boole
  * are one in each row (#3958); a cell the User filled where an Accept would
  * take out a column's cells puts that change out of date (`cellsInColumnsOf`).
  * One drawn from a change out of date (`ProposalAttribute.follows`) is out
- * of date with it, as it can't be accepted without it (#3958).
+ * of date with it, as it can't be accepted without it (#3958); inside one Block, all
+ * linked that way are out of date together (#4392).
  * A Proposal that records no text (made before version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
@@ -179,6 +195,7 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     }
   }
   for (const [id, entry] of found) if (entry.follows.some((each) => stale.has(each))) stale.add(id);
+  staleWithinBlocks(blocks, stale, (value) => readProposalAttribute(value)?.id ?? null);
   return stale;
 }
 
@@ -409,10 +426,6 @@ export function cellsInColumnsOf(grid: TableGrid): {
 const elementsOf = (parent: Y.XmlElement) =>
   parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
 
-/** How many columns a cell with this `colspan` spans. */
-export const spanOf = (colspan: unknown): number =>
-  typeof colspan === "number" && Number.isInteger(colspan) && colspan > 1 ? colspan : 1;
-
 /** A table's rows and cells as its changes' decisions meet them (`TableGrid`). */
 export function gridOf(table: Y.XmlElement): TableGrid {
   const refOf = (element: Y.XmlElement) =>
@@ -480,19 +493,12 @@ const idOf = (element: Y.XmlElement): string | null => {
   return typeof id === "string" && id !== "" ? id : null;
 };
 
-/** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
-export function followsOf(value: unknown): string[] {
-  const follows =
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>).follows
-      : undefined;
-  return Array.isArray(follows) ? follows.filter(isText) : [];
-}
-
 /**
  * What a decision of `picked` decides: with each Proposal that follows others
  * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
- * change never stands without that change, nor stays drawn from one rejected (#3958).
+ * change never stands without that change, nor stays drawn from one rejected (#3958), and a
+ * Citation a rewrite takes out never goes without the rewrite (#4392). Inside one Block, those
+ * linked that way are one change: deciding any of them decides them all (#4392).
  */
 function decidedWith(
   blocks: Y.XmlFragment,
@@ -500,7 +506,7 @@ function decidedWith(
   outcome: "accept" | "reject",
 ): (proposal: ProposalRef) => boolean {
   const follows = new Map<string, string[]>();
-  for (const child of blocks.toArray()) {
+  for (const child of blocks.createTreeWalker((type) => type instanceof Y.XmlElement)) {
     if (!(child instanceof Y.XmlElement)) continue;
     const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
     const ref = readProposalAttribute(value);
@@ -514,6 +520,8 @@ function decidedWith(
   const chosen = new Set(
     waiting.filter((ref) => picked(ref) && !stale.has(ref.id)).map((ref) => ref.id),
   );
+  const refIdOf = (value: unknown) => readProposalAttribute(value)?.id ?? null;
+  decidedWithinBlocks(blocks, chosen, (id) => open.has(id) && !stale.has(id), refIdOf);
   const leftOf = (followed: readonly string[]) => followed.filter((id) => open.has(id));
   for (const [id, followed] of follows) {
     if (!chosen.has(id)) continue;
@@ -545,9 +553,10 @@ export function resolveProposals(
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
   within?: ReadonlySet<string>,
+  staged?: StagedClockRanges,
 ): ResolvedProposal[] {
   return keepingTablesDecidable(blocks, () =>
-    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within),
+    resolveExactly(blocks, decidedWith(blocks, picked, outcome), outcome, within, staged),
   );
 }
 
@@ -557,6 +566,7 @@ function resolveExactly(
   picked: (proposal: ProposalRef) => boolean,
   outcome: "accept" | "reject",
   within?: ReadonlySet<string>,
+  staged?: StagedClockRanges,
 ): ResolvedProposal[] {
   const stale = outcome === "accept" ? outOfDateProposals(blocks) : new Set<string>();
   const wanted = (proposal: ProposalRef) => picked(proposal) && !stale.has(proposal.id);
@@ -588,36 +598,20 @@ function resolveExactly(
   const narrowed = new Set<Y.XmlElement>();
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
-  const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) => {
-    const edits: { at: number; length: number; cleared: Record<string, null>; gone: boolean }[] =
-      [];
-    let at = 0;
-    for (const run of text.toDelta() as Run[]) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      const edit = { at, length, cleared: {} as Record<string, null>, gone: false };
-      for (const [key, value] of Object.entries(run.attributes ?? {})) {
-        const mark = keyedMarkOf(key);
-        if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) continue;
-        const ref = readProposalRef(value);
-        if (!ref || !wanted(ref)) continue;
-        const keep = (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
-        if (keep) edit.cleared[key] = null;
-        else edit.gone = true;
-        note(ref, keep && mark === PROPOSAL_INSERT_MARK ? length : 0, owner);
-        rejected(ref.request, top);
-      }
-      if (edit.gone || Object.keys(edit.cleared).length > 0) edits.push(edit);
-      at += length;
-    }
-    if (edits.some((edit) => edit.gone) && text.parent instanceof Y.XmlElement) {
-      narrowed.add(text.parent);
-    }
-    // From the end, so each edit's place is still where it was read.
-    for (const edit of edits.reverse()) {
-      if (edit.gone) text.delete(edit.at, edit.length);
-      else text.format(edit.at, edit.length, edit.cleared);
-    }
-  };
+  const kept = new Set<Y.XmlElement>();
+  const addOnly = addOnlyTargets();
+  const fitted = (table: Y.XmlElement) =>
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, addOnly);
+  const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
+    resolveProposalText(
+      text,
+      outcome,
+      wanted,
+      readProposalRef,
+      (ref, chars) => note(ref, chars, owner),
+      (request) => rejected(request, top),
+      narrowed,
+    );
 
   const visit = (
     parent: Y.XmlFragment | Y.XmlElement,
@@ -644,29 +638,37 @@ function resolveExactly(
         note(attribute, written ? textLength(child) : 0, own);
         rejected(attribute.request, top);
         if (!keep) {
-          if (parent === blocks) {
-            removedAt.set(attribute.request, index);
-            removedFrom.set(attribute.request, answerOf(child));
-          }
-          parent.delete(index, 1);
-          if (parent instanceof Y.XmlElement) narrowed.add(parent);
-          if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
+          removeRejectedElement({
+            parent,
+            index,
+            child,
+            blocks,
+            attribute,
+            outcome,
+            staged,
+            wanted,
+            readRef: readProposalRef,
+            revisedIds: (request) => revisedBlockIds(blocks, request),
+            answerOf,
+            removedAt,
+            removedFrom,
+            narrowed,
+            items,
+            kept,
+            addOnly,
+          });
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
-      if (child.nodeName === "table") refitRows(child, wanted, outcome);
+      if (child.nodeName === "table") refitRows(child, fitted(child), outcome);
       visit(child, own, top);
     }
   };
 
   visit(blocks, null, null);
-  const depth = (element: Y.XmlElement) => {
-    let count = 0;
-    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
-    return count;
-  };
-  for (const item of [...items].sort((a, b) => depth(b) - depth(a))) liftNested(item);
+  for (const item of deepestFirst(items)) liftNested(item);
+  for (const element of narrowed) if (!removedFromNote(element)) dropEmptied(element);
   for (const element of narrowed) joinTexts(element);
   const restored = settleRevisions(
     blocks,
@@ -688,17 +690,15 @@ function resolveExactly(
   if (sameAnswer.size > 0) resolveProposals(blocks, (ref) => sameAnswer.has(ref.id), "reject");
   if (blocks.doc) {
     // A change written over Blocks gave them its origin (`setOriginsOf`): taken out, it gives theirs back.
-    for (const [request, tops] of rejectedIn) {
-      const done = [...tops].filter((top) => !waitsIn(blocks, top, request));
-      restoreOrigins(blocks.doc, request, done);
+    const requests = [...rejectedIn.keys()];
+    for (const top of new Set([...rejectedIn.values()].flatMap((tops) => [...tops]))) {
+      const done = requests.filter((request) => !waitsIn(blocks, top, request));
+      restoreOrigins(blocks.doc, done, [top]);
     }
   }
   // Walked from the end: the first one met is the last in the Mind.
   return order.reverse().map((id) => resolved.get(id) as ResolvedProposal);
 }
-
-const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
-const LISTS: ReadonlySet<string> = new Set(["bulletList", "orderedList", "taskList"]);
 
 /**
  * A list item whose own paragraph was taken out, its nested lists' items put in its place, at its
@@ -720,11 +720,10 @@ function liftNested(item: Y.XmlElement): void {
     lifted.push(...nested.map((each) => each.clone()));
     lists++;
   }
-  const at = list.toArray().indexOf(item);
   if (lists > 0) item.delete(0, lists);
-  if (item.length === 0) list.delete(at, 1);
+  if (lifted.length > 0) list.insert(list.toArray().indexOf(item), lifted);
+  if (item.length === 0) dropEmptied(item);
   else if (!leads(item.get(0))) item.insert(0, [new Y.XmlElement("paragraph")]);
-  if (lifted.length > 0) list.insert(at, lifted);
 }
 
 /**
@@ -970,23 +969,6 @@ export function waitingChanges(
   return pendingProposals(blocks).filter(belongs).length;
 }
 
-/**
- * What an applied row still says waits: the changes a Mind counts as waiting, less the ones its
- * apply took, and whether the Mind's copy has the apply yet — it counts the taken ones as waiting
- * until the update that applied them arrives (#1325, #1358).
- */
-export function appliedWaiting(
-  pending: readonly string[],
-  accepted: readonly string[] | undefined,
-): { count: number; settled: boolean } {
-  if (!accepted) return { count: pending.length, settled: true };
-  const taken = new Set(accepted);
-  return {
-    count: pending.filter((id) => !taken.has(id)).length,
-    settled: !pending.some((id) => taken.has(id)),
-  };
-}
-
 export const TEXT_BLOCKS: ReadonlySet<string> = new Set(["paragraph", "heading"]);
 
 /** A paragraph or heading with nothing in it: an empty line, which no count takes for a paragraph. */
@@ -1036,27 +1018,6 @@ export function countChanged(kinds: Iterable<ChangeKind>): number {
   return count;
 }
 
-/** How many paragraphs and headings of a change were edited, added, taken out or left as they were: counts, never text. */
-export function touchedBy(kinds: Iterable<ChangeKind>): TouchedParagraphs {
-  const touched: TouchedParagraphs = {
-    edited: 0,
-    added: 0,
-    removed: 0,
-    titlesAdded: 0,
-    titlesRemoved: 0,
-    untouched: 0,
-  };
-  for (const kind of kinds) {
-    if (kind === "edited") touched.edited++;
-    else if (kind === "added") touched.added++;
-    else if (kind === "removed") touched.removed++;
-    else if (kind === "title-added") touched.titlesAdded++;
-    else if (kind === "title-removed") touched.titlesRemoved++;
-    else if (kind === "kept") touched.untouched++;
-  }
-  return touched;
-}
-
 /**
  * Every paragraph and table a change came to it added whole, the User's kept as they were: it
  * added them and changed none, as everything said of it must say (#2356).
@@ -1078,18 +1039,6 @@ export function onlyRemoves(kinds: Iterable<ChangeKind>): boolean {
     else if (kind !== "kept") return false;
   }
   return removed;
-}
-
-/**
- * How many paragraphs the Proposals that `belongs` takes change (`countChanged`): those whose
- * words they change, and those they add or remove whole, but for the cells of a table they add
- * or remove. What a change's count counts.
- */
-export function changedParagraphs(
-  blocks: Y.XmlFragment,
-  belongs: (ref: ProposalRef) => boolean,
-): number {
-  return countChanged(changeKinds(blocks, belongs));
 }
 
 /** What each paragraph and heading came to in the Proposals that `belongs` takes, in order. */
@@ -1248,15 +1197,6 @@ export function decisionsOn(doc: Y.Doc, request: string): { accepted: number; re
   return { accepted: count(DECISION_KEYS.accept), rejected: count(DECISION_KEYS.reject) };
 }
 
-/** Whether the assistant said a request's change was asked only to take text out, or revises one that was (#2356). */
-export function removesOnlyAsked(doc: Y.Doc, request: string): boolean {
-  const made = proposalRequestOf(doc, request);
-  return (
-    (made?.source === "edit-with-ai" || made?.source === "answer-added") &&
-    made.removesOnly === true
-  );
-}
-
 /** Whether a request's change took out whole paragraphs that the User's words, read, don't all name (#3178). */
 export function widerThanAsked(doc: Y.Doc, request: string): boolean {
   const made = proposalRequestOf(doc, request);
@@ -1280,29 +1220,13 @@ export function proposalRequestOf(doc: Y.Doc, request: string): ProposalRequest 
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   const { source, providerId, modelId, createdAt } = record;
-  if (source === "word-change") {
+  if (source === "word-change")
     return {
       source,
       author: isText(record.author) ? record.author : null,
       date: isText(record.date) ? record.date : null,
     };
-  }
-  if (source === "outside-agent") {
-    return isText(record.agent) && isText(record.pairingId) && isText(createdAt)
-      ? {
-          source,
-          agent: record.agent,
-          pairingId: record.pairingId,
-          createdAt,
-          ...(record.requested === "edit" && { requested: "edit" as const }),
-          ...(record.requested === "edit" &&
-            isText(record.instruction) && { instruction: record.instruction }),
-          ...(record.held === true && { held: true as const }),
-          ...(record.staging === true && { staging: true as const }),
-          ...(record.fixAsk === true && { fixAsk: true as const }),
-        }
-      : null;
-  }
+  if (source === "outside-agent") return outsideAgentRequestOf(record);
   if (!isText(providerId) || !isText(modelId) || !isText(createdAt)) return null;
   const made = { providerId, modelId, createdAt };
   if (source === "answer") {
@@ -1372,7 +1296,7 @@ export function aiUseOfAccepted(
             mindId,
             kind: "outside-agent-change-accepted",
             providerId: null,
-            modelId: null,
+            modelId: made.modelId ?? null,
             agent: made.agent,
             characters: proposal.characters,
             blockIds: proposal.blockIds,

@@ -488,7 +488,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   let text: string;
   let placedWatermark = false;
   try {
-    text = docxWriter.finish(patch.write());
+    text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
     if (input.marks) {
       const marked = await writePageMarks(writer, pkg.part, text, input.marks);
       text = marked.text;

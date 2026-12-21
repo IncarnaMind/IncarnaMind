@@ -17,12 +17,20 @@ if (!port) throw new Error("The Document-processing worker must run as a worker 
 
 const send = (response: WorkerResponse) => {
   // A picture's pixels, or its file, move to the core rather than being copied.
+  const ready =
+    "result" in response && "outcome" in response.result && response.result.outcome === "ready"
+      ? response.result
+      : "early" in response && response.early.outcome === "ready"
+        ? response.early
+        : null;
   const transfer =
     "picture" in response
       ? [response.picture.pixels.buffer as ArrayBuffer]
       : "file" in response
         ? [response.file.buffer as ArrayBuffer]
-        : [];
+        : ready?.shingles
+          ? [ready.shingles.buffer as ArrayBuffer]
+          : [];
   port.postMessage(response, transfer);
 };
 
@@ -63,7 +71,8 @@ port.on("message", (message: WorkerRequest) => {
       signal: job.stop.signal,
       progress: (contentHash, read, of, unit) =>
         send({ id, progress: { contentHash, read, of, unit } }),
-      head: (head) => send({ id, head }),
+      head: () => send({ id, head: true }),
+      early: (early) => send({ id, early }),
       log: (event, fields) => send({ id, log: { event, fields } }),
       read: (page, picture) =>
         new Promise((resolve, reject) => {

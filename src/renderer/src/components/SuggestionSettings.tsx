@@ -4,6 +4,7 @@ import { core } from "../core";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { SettingsGroup, SettingsSection, SettingsSwitchRow } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 /**
  * Settings → General → Writing: the switch for suggestions as the User
@@ -15,7 +16,7 @@ import { SettingsGroup, SettingsSection, SettingsSwitchRow } from "./settings/Se
 export function SuggestionSettings() {
   const t = useT();
   const on = useAppStore((state) => state.settings?.user.suggestWhileWriting);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const reportError = useAppStore((state) => state.reportError);
   const [status, setStatus] = useState<SuggestionStatus | null>(null);
 
@@ -36,8 +37,7 @@ export function SuggestionSettings() {
   if (on === undefined) return null;
 
   const turn = async (next: boolean) => {
-    await updateSettings({ user: { suggestWhileWriting: next } });
-    await refresh();
+    if (await save({ user: { suggestWhileWriting: next } })) await refresh();
   };
   const paused = on ? status?.paused : null;
   const counted = status && status.today.shown > 0 ? status.today : null;
@@ -80,7 +80,9 @@ export function SuggestionSettings() {
           checked={on}
           onChange={(next) => void turn(next)}
           switchTestId="suggestion-switch"
-        />
+        >
+          <SettingSaveProblem failed={failed} setting={t("suggestions.settings.switch")} />
+        </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
   );

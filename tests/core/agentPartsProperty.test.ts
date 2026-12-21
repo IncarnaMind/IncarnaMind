@@ -30,11 +30,12 @@ import type { CitationSource } from "../../src/core/documents/index";
 import { buildPassages } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
 import { type MessageKey, translate } from "../../src/shared/i18n";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { random } from "../helpers/random";
 
 /** How many runs, and the first one's seed: PARTS_RUNS=5000 PARTS_SEED=100000 runs 5,000 others. */
 const PARTS_RUNS = Number(process.env.PARTS_RUNS ?? 300);
+const PARTS_BATCH = 40;
 const PARTS_SEED = Number(process.env.PARTS_SEED ?? 3970);
 /** The most changes in one run: a Document growing faster than it is read is never read whole. */
 const MAX_CHANGES = 12;
@@ -72,6 +73,7 @@ const DEFAULT_SETTING: Setting = {
 
 /** How many runs in each script at the bound of the Claude Code a Note's conversation starts. */
 const STARTED_RUNS = Number(process.env.STARTED_PARTS_RUNS ?? 40);
+const STARTED_BATCH = 10;
 
 interface Held {
   id: string;
@@ -261,47 +263,44 @@ function library(seed: number, setting: Setting) {
   /** The app, as it starts: no plan, follow or handle from before it. */
   const connect = () => {
     const passageCites = createPassageCiteRegistry();
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
-        documentsIn: (folderIds) =>
-          folderIds.includes("coast")
-            ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
-            : [],
-        documentsNamed: (ids) =>
-          ids.flatMap((id) => {
-            const document = held.get(id);
-            return document ? [{ id, name: document.name, kind: document.kind }] : [];
-          }),
-        passageCites,
-        passage: live,
-        citationSource: (passageId): CitationSource | null => {
-          const record = issued(passageId);
-          if (!record) return null;
-          const { document } = record;
-          return {
-            passageId,
-            text: "",
-            pageFrom: null,
-            pageTo: null,
-            documentId: document.id,
-            documentName: document.name,
-            documentKind: document.kind,
-            contentHash: `v${record.version}`,
-            documentDeleted: false,
-            notCited: false,
-            citedBy: null,
-            yourNoteAt: null,
-          };
-        },
-        passagesBetween: (documentId, from, to) => {
-          const document = held.get(documentId);
-          return document ? passagesOf(document).slice(from, to + 1) : [];
-        },
-        partBound: () => setting.bound,
+    const access = agentAccessWith({
+      folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
+      documentsIn: (folderIds) =>
+        folderIds.includes("coast")
+          ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
+          : [],
+      documentsNamed: (ids) =>
+        ids.flatMap((id) => {
+          const document = held.get(id);
+          return document ? [{ id, name: document.name, kind: document.kind }] : [];
+        }),
+      passageCites,
+      passage: live,
+      citationSource: (passageId): CitationSource | null => {
+        const record = issued(passageId);
+        if (!record) return null;
+        const { document } = record;
+        return {
+          passageId,
+          text: "",
+          pageFrom: null,
+          pageTo: null,
+          documentId: document.id,
+          documentName: document.name,
+          documentKind: document.kind,
+          contentHash: `v${record.version}`,
+          documentDeleted: false,
+          notCited: false,
+          citedBy: null,
+          yourNoteAt: null,
+        };
       },
-    );
+      passagesBetween: (documentId, from, to) => {
+        const document = held.get(documentId);
+        return document ? passagesOf(document).slice(from, to + 1) : [];
+      },
+      partBound: () => setting.bound,
+    });
     return { access, passageCites };
   };
   return { rand, held, connect, change, passagesOf };
@@ -1034,24 +1033,33 @@ async function run(
 }
 
 describe("reading a Folder's Documents by parts while they change (#3970)", () => {
+  const seedBatches = (total: number, batchSize: number) =>
+    Array.from({ length: Math.ceil(total / batchSize) }, (_, at) => {
+      const first = PARTS_SEED + at * batchSize;
+      return { first, count: Math.min(batchSize, PARTS_SEED + total - first) };
+    });
+
   // protects=whatever Documents a Folder holds and however they grow, are edited, shrink, are replaced, renamed, leave or arrive between calls, an AI that reads every part in any order, follows every next and reads again what a result names gets each Document there throughout and not edited exactly once, a planned segment is cut on an unchanged Library only by a Passage longer than a part, every result within the bound, every handle quoting the words after it, and the read ends; fails_when=a part or a follow repeats or drops a Passage without a word, the plan's weighing and the read's disagree, a result passes the bound, a handle quotes other words, or reading never ends
-  const firsts = Array.from(
-    { length: Math.ceil(PARTS_RUNS / 100) },
-    (_, at) => PARTS_SEED + at * 100,
+  const batches = seedBatches(PARTS_RUNS, PARTS_BATCH);
+  it.each(batches)(
+    "reads each Document once in $count seeded runs from $first",
+    async ({ first, count }) => {
+      const failures: string[] = [];
+      for (let seed = first; seed < first + count; seed += 1) {
+        const { problems, said } = await run(seed);
+        if (problems.length > 0) failures.push(`seed ${seed} (${said}): ${problems.join("; ")}`);
+      }
+      expect(failures).toEqual([]);
+    },
   );
-  it.each(firsts)("reads each Document once in 100 seeded runs from %i", async (first) => {
-    const failures: string[] = [];
-    for (let seed = first; seed < Math.min(first + 100, PARTS_SEED + PARTS_RUNS); seed += 1) {
-      const { problems, said } = await run(seed);
-      if (problems.length > 0) failures.push(`seed ${seed} (${said}): ${problems.join("; ")}`);
-    }
-    expect(failures).toEqual([]);
-  });
 
   // protects=at the bound of the Claude Code a Note's conversation starts, a part as large as the Tool declares, the same reading of English, Chinese and mixed Documents gives each Document there throughout and not edited exactly once, and every part within its bytes, its tokens counted at their most and the characters read_passages declares, as its JSON is sent; fails_when=a larger part drops or repeats a sentence, or a part passes either bound or the declared characters in any script, so Claude Code saves it to a file
-  it.each(["english", "chinese", "mixed"] as const)(
-    "reads each Document once in parts as large as the started Claude Code takes, in %s",
-    async (script) => {
+  const startedBatches = (["english", "chinese", "mixed"] as const).flatMap((script) =>
+    seedBatches(STARTED_RUNS, STARTED_BATCH).map((batch) => ({ script, ...batch })),
+  );
+  it.each(startedBatches)(
+    "reads each Document once in parts as large as the started Claude Code takes, in $script ($count runs from $first)",
+    async ({ script, first, count }) => {
       const setting: Setting = {
         bound: partBoundFor("claude-code", true),
         script,
@@ -1059,7 +1067,7 @@ describe("reading a Folder's Documents by parts while they change (#3970)", () =
         most: 6,
       };
       const failures: string[] = [];
-      for (let seed = PARTS_SEED; seed < PARTS_SEED + STARTED_RUNS; seed += 1) {
+      for (let seed = first; seed < first + count; seed += 1) {
         const { problems, said } = await run(seed, setting);
         if (problems.length > 0) failures.push(`seed ${seed} (${said}): ${problems.join("; ")}`);
       }

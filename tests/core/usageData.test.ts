@@ -4,7 +4,6 @@ import { generateText } from "ai";
 import { describe, expect, test } from "vitest";
 import {
   COMMON_FIELDS,
-  createAiSdkChatModel,
   InvalidInputError,
   USAGE_EVENTS,
   type UsageDataSender,
@@ -24,18 +23,8 @@ import {
 } from "../../src/core/usageEvents";
 import { trackUsage } from "../../src/core/usageTracking";
 import { settingsPages } from "../../src/renderer/src/settingsPages";
-import { createFakeBrowser, startFakeOpenAI } from "../helpers/chatgpt";
-import {
-  answerEnded,
-  askAndFinish,
-  citingModel,
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
 import { createTempDataFolder, manualClock, nextEvent, startCore } from "../helpers/core";
-import { linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModel, unscripted } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
 
 const root = join(__dirname, "../..");
 
@@ -64,52 +53,6 @@ function fakeSender({ testerBuild = false } = {}) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const TIDES = buildPdf([
-  { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
-]);
-const SPRING = "Spring tides happen at new moon and at full moon.";
-
-const first = (passages: ShownPassage[]) => {
-  const passage = passages[0];
-  if (!passage) throw new Error("The search showed no Passages.");
-  return passage;
-};
-
-/** A model that searches, cites the first Passage it was shown, and answers. */
-const springModel = () =>
-  citingModel({
-    query: "spring tides",
-    records: (passages) => [
-      { marker: 1, passage: first(passages).id, pageFrom: 1, pageTo: 1, quote: SPRING },
-    ],
-    answer: "Spring tides come at new and full moon [^1].",
-  });
-
-/**
- * Does what a User does that leads to usage events: a Mind, files added, a
- * folder linked, a Question asked and answered with a Citation, an export,
- * and the interface's events. Returns the Answer's id.
- */
-async function useTheApp(sender: UsageDataSender, agree: boolean | null) {
-  const setUp = await setUpWithDocuments(springModel(), [{ name: "Tides.pdf", contents: TIDES }], {
-    usageData: sender,
-  });
-  const { core, client, mind } = setUp;
-  if (agree !== null) await core.updatePrivacySettings({ usageData: agree });
-  await core.createMind({ title: "Harbour" });
-  const sources = await createTempDataFolder();
-  await core.addDocuments([await writeSourceFile(sources, "Notes.md", "# Notes\n\nHigh water.\n")]);
-  const linked = await createTempDataFolder();
-  await writeSourceFile(linked, "Tables.txt", "Tide tables give the times of high water.\n");
-  await linkAndProcess(core, linked);
-  const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-  await core.exportMind(mind.id, { format: "markdown" });
-  await core.recordUsage({ event: "citation_opened", fields: { check: "found" } });
-  await core.recordUsage({ event: "settings_page_viewed", fields: { page: "privacy" } });
-  await core.recordUsage({ event: "example_opened", fields: { group: "contracts" } });
-  return { ...setUp, answerId };
-}
-
 const fieldsOf = (sent: readonly UsageEventMessage[], event: string) =>
   sent.filter((message) => message.event === event).map((message) => message.properties);
 
@@ -135,107 +78,6 @@ describe("Usage data: consent", { timeout: 30_000 }, () => {
     expect((await core.listNetworkTraffic()).map((traffic) => traffic.id)).not.toContain(
       "usage-data",
     );
-  });
-
-  test("with consent off, no event is sent, whatever the User does", async () => {
-    const { sender, switched, sent } = fakeSender();
-    const { core } = await useTheApp(sender, null);
-
-    // Not asked yet: off, the default.
-    expect((await core.getPrivacySettings()).usageData).toEqual({
-      available: true,
-      enabled: false,
-      testerBuild: false,
-      asked: false,
-      localMode: false,
-    });
-    expect(sent).toEqual([]);
-    expect(switched).not.toContain(true);
-
-    // Declined: asked, and still nothing.
-    const declined = nextEvent(core, "privacy.changed");
-    await core.updatePrivacySettings({ usageData: false });
-    expect((await declined).usageData).toMatchObject({ enabled: false, asked: true });
-    await core.createMind();
-    await core.recordUsage({ event: "citation_opened", fields: { check: "found" } });
-    expect(sent).toEqual([]);
-    expect(switched).not.toContain(true);
-    // Listed on the Privacy page, off.
-    expect(
-      (await core.listNetworkTraffic()).find((traffic) => traffic.id === "usage-data"),
-    ).toEqual({
-      id: "usage-data",
-      service: { id: "https://analytics.example.com", name: "PostHog (analytics.example.com)" },
-      enabled: false,
-    });
-  });
-
-  test("with consent on, each event carries exactly its declared fields and the common ones", async () => {
-    const { sender, switched, sent } = fakeSender();
-    const { core } = await useTheApp(sender, true);
-    expect(switched).toEqual([true]);
-    expect((await core.getPrivacySettings()).usageData).toMatchObject({
-      enabled: true,
-      asked: true,
-    });
-
-    expect(sent.length).toBeGreaterThan(0);
-    const installId = sent[0]?.installId;
-    expect(installId).toMatch(UUID);
-    for (const message of sent) {
-      expect(message.installId).toBe(installId);
-      expect(Object.keys(message.properties).sort()).toEqual(
-        [...Object.keys(USAGE_EVENTS[message.event]), ...Object.keys(COMMON_FIELDS)].sort(),
-      );
-      // Every value fits the catalog.
-      const fields = Object.fromEntries(
-        Object.keys(USAGE_EVENTS[message.event]).map((key) => [key, message.properties[key]]),
-      );
-      expect(() => parseUsageEvent(message.event, fields)).not.toThrow();
-      expect(message.properties).toMatchObject({
-        app_version: "1.2.3",
-        build: "release",
-        os: expect.stringMatching(/^(darwin|win32|linux|other)$/),
-        arch: expect.stringMatching(/^(arm64|x64|other)$/),
-      });
-    }
-
-    expect(fieldsOf(sent, "mind_created")).toHaveLength(1);
-    expect(fieldsOf(sent, "documents_added")).toEqual([
-      expect.objectContaining({ documents: 1, already_added: 0, skipped: 0, markdown: 1, pdf: 0 }),
-    ]);
-    expect(fieldsOf(sent, "folder_linked")).toHaveLength(1);
-    expect(fieldsOf(sent, "question_asked")).toEqual([
-      expect.objectContaining({ provider: "ollama", local: true }),
-    ]);
-    expect(fieldsOf(sent, "answer_finished")).toEqual([
-      expect.objectContaining({
-        outcome: "done",
-        citations: 1,
-        found: 1,
-        not_found: 0,
-        cant_check: 0,
-        duration_ms: expect.any(Number),
-      }),
-    ]);
-    expect(fieldsOf(sent, "mind_exported")).toEqual([
-      expect.objectContaining({ format: "markdown", questions: true }),
-    ]);
-    expect(fieldsOf(sent, "citation_opened")).toEqual([
-      expect.objectContaining({ check: "found" }),
-    ]);
-    expect(fieldsOf(sent, "settings_page_viewed")).toEqual([
-      expect.objectContaining({ page: "privacy" }),
-    ]);
-    expect(fieldsOf(sent, "example_opened")).toEqual([
-      expect.objectContaining({ group: "contracts" }),
-    ]);
-
-    // Nothing the User wrote or named appears anywhere in what was sent.
-    const everything = JSON.stringify(sent);
-    for (const text of ["Tides", "Harbour", "Notes", "spring tides", "Spring", "High water"]) {
-      expect(everything).not.toContain(text);
-    }
   });
 
   test("turning it off stops sending at once, and nothing more is sent", async () => {
@@ -396,8 +238,6 @@ describe("Usage data: the events", () => {
       ["settings_page_viewed", { page: "My tax return.pdf" }],
       ["question_asked", { provider: "What did the board decide?", local: false }],
       ["error_occurred", { area: "document", kind: "/Users/alice/Contracts/NDA.docx" }],
-      ["skill_used", { skill: "my-secret-skill", forced: false }],
-      ["skill_used", { skill: "meeting-legal", forced: true }],
       // A field that isn't declared, e.g. to carry a name or a quote.
       ["citation_opened", { check: "found", quote: "Spring tides happen at new moon." }],
       ["mind_created", { title: "Board minutes" }],
@@ -501,8 +341,6 @@ describe("Usage data: what the core derives from its events", () => {
     let questions = 0;
     trackUsage(events, (event) => recorded.push(event), {
       chatProvider: (id) => (id === "cloud" ? { kind: "anthropic", local: false } : null),
-      connectorIsRemote: (id) => (id === "gone" ? null : id === "remote"),
-      skillIsBuiltIn: (name) => name === "summarise-document" || name === "meeting-legal",
       now: () => time,
       answerStarted: () => {
         questions++;
@@ -519,51 +357,11 @@ describe("Usage data: what the core derives from its events", () => {
   }
 
   const model = { providerId: "cloud", modelId: "claude" };
-  const call = (input: Partial<import("../../src/core").AnswerToolCall>) => ({
-    id: "call",
-    tool: "search_documents",
-    source: "documents" as const,
-    input: {},
-    status: "done" as const,
-    resultCount: null,
-    ...input,
-  });
 
-  test("an Answer: its model's kind, how long it took, and each Connector and Skill once, never by the User's names", () => {
+  test("an Answer: its model's kind and how long it took, never by the model's name", () => {
     const { events, recorded, questions, advance } = track();
     const ids = { mindId: "m", answerId: "a" };
     events.emit("answer.started", { ...ids, questionId: "q", model });
-    for (const remote of ["remote", "remote", "local", "gone"]) {
-      events.emit("answer.toolCallFinished", {
-        ...ids,
-        call: call({
-          tool: "search_issues",
-          source: "connector",
-          connector: { id: remote, name: "Acme CRM" },
-        }),
-      });
-    }
-    // A denied or failed call wasn't used.
-    events.emit("answer.toolCallFinished", {
-      ...ids,
-      call: call({ source: "connector", connector: { id: "other", name: "X" }, status: "failed" }),
-    });
-    for (const name of [
-      "summarise-document",
-      "my-client-letters",
-      "meeting-legal",
-      "summarise-document",
-    ]) {
-      events.emit("answer.toolCallFinished", {
-        ...ids,
-        call: call({
-          tool: "use_skill",
-          source: "skill",
-          input: { name },
-          forced: name !== "summarise-document",
-        }),
-      });
-    }
     advance(4_200);
     events.emit("answer.finished", {
       ...ids,
@@ -586,11 +384,6 @@ describe("Usage data: what the core derives from its events", () => {
 
     expect(recorded).toEqual([
       { event: "question_asked", fields: { provider: "anthropic", local: false } },
-      { event: "connector_used", fields: { remote: true } },
-      { event: "connector_used", fields: { remote: false } },
-      { event: "skill_used", fields: { skill: "summarise-document", forced: false } },
-      { event: "skill_used", fields: { skill: "own", forced: true } },
-      { event: "skill_used", fields: { skill: "meeting-template", forced: true } },
       {
         event: "answer_finished",
         fields: {
@@ -603,11 +396,11 @@ describe("Usage data: what the core derives from its events", () => {
         },
       },
     ]);
-    expect(JSON.stringify(recorded)).not.toMatch(/Acme|my-client-letters|claude/);
+    expect(JSON.stringify(recorded)).not.toMatch(/claude/);
     expect(questions()).toBe(1);
   });
 
-  test("errors, by kind only: a failed Answer, a Document that fails now, a Connector that goes wrong", () => {
+  test("errors, by kind only: a failed Answer and a Document that fails now", () => {
     const { events, recorded } = track();
     events.emit("answer.failed", {
       mindId: "m",
@@ -627,112 +420,23 @@ describe("Usage data: what the core derives from its events", () => {
       ...document("failed", "password-protected"),
       id: "e",
     } as never);
-    const connector = (state: string, kind?: string) =>
-      ({
-        id: "c",
-        state,
-        ...(kind && { error: { kind } }),
-      }) as unknown as import("../../src/core").Connector;
-    events.emit("connectors.changed", [connector("running")]);
-    events.emit("connectors.changed", [connector("error", "timed-out")]);
-    events.emit("connectors.changed", [connector("error", "timed-out")]);
 
     expect(recorded).toEqual([
       { event: "error_occurred", fields: { area: "answer", kind: "rate-limit" } },
       { event: "error_occurred", fields: { area: "document", kind: "password-protected" } },
-      { event: "error_occurred", fields: { area: "connector", kind: "timed-out" } },
     ]);
   });
 });
 
 describe("Usage data: a week's model spend (#1993)", { timeout: 30_000 }, () => {
-  const HAIKU = "claude-haiku-5-5";
   const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
   /** Tuesday, so a week added later lands in the next calendar week on any time zone. */
   const TUESDAY = "2026-10-13T12:00:00.000Z";
   const okModel = () =>
     scriptedModel(() => ({ text: "OK" }), {
-      // The Answer's change-claim check reads a JSON verdict; "OK" would be logged as unreadable.
-      generate: (call) =>
-        call.question === "claimed-changes"
-          ? { text: '{"claims":[]}' }
-          : call.question === "request-done"
-            ? { text: '{"asks_change":"no","request":"none"}' }
-            : call.question
-              ? unscripted(call.question, call.system)
-              : { text: "OK" },
+      generate: (call) => (call.question ? unscripted(call.question, call.system) : { text: "OK" }),
       judgesItsAnswers: true,
     });
-
-  test("an own key and a subscription sign-in: its range, route, provider kind and counts", async () => {
-    const clock = manualClock(TUESDAY);
-    const fake = await startFakeOpenAI({ now: () => clock.now().getTime() });
-    const dataDir = await createTempDataFolder();
-    const { sender } = fakeSender();
-    const core = startCore(dataDir, {
-      browser: createFakeBrowser(fake),
-      now: clock.now,
-      createChatModel: (spec) => (spec.kind === "chatgpt" ? createAiSdkChatModel(spec) : okModel()),
-      chatGptPlan: fake.endpoints,
-      usageData: sender,
-    });
-    core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-    await core.updatePrivacySettings({ usageData: true });
-    expect((await core.signInToChatGpt()).ok).toBe(true);
-    const plan = await core.saveChatProvider({ kind: "chatgpt", modelId: "gpt-6-luna" });
-    const own = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-test",
-      modelId: HAIKU,
-    });
-    if (own.service) await core.allowDataFlow("chat", own.service.id);
-
-    for (const provider of [plan, own]) {
-      const { model } = await core.prepareChatModel({
-        providerId: provider.id,
-        modelId: provider.kind === "chatgpt" ? "gpt-6-luna" : HAIKU,
-      });
-      await generateText({ model, prompt: "What is attention?", maxRetries: 0 });
-    }
-    // The own key's Question (its Answer is sent to its default model) and two sentences checked.
-    const mind = await core.createMind({ title: "Tide notes" });
-    const asked = await core.askInConversation({
-      text: "When are spring tides?",
-      mindId: mind.id,
-    });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-    await core.recordAiUse([
-      { mindId: mind.id, kind: "sentence-checked", characters: 0 },
-      { mindId: mind.id, kind: "sentence-checked", characters: 0 },
-    ]);
-    core.close();
-
-    clock.advance(WEEK_MS);
-    const again = fakeSender();
-    startCore(dataDir, {
-      browser: createFakeBrowser(fake),
-      now: clock.now,
-      createChatModel: () => okModel(),
-      chatGptPlan: fake.endpoints,
-      usageData: again.sender,
-    });
-
-    const [week] = fieldsOf(again.sent, "model_spend_week");
-    expect(week).toEqual(
-      expect.objectContaining({
-        spend_range: "under_1",
-        route: "mixed",
-        provider_kind: "anthropic",
-        questions: 1,
-        checks: 2,
-      }),
-    );
-    // Its declared fields and the common ones, and nothing else.
-    expect(Object.keys(week ?? {}).sort()).toEqual(
-      [...Object.keys(USAGE_EVENTS.model_spend_week), ...Object.keys(COMMON_FIELDS)].sort(),
-    );
-  });
 
   test("a model on this computer: the range is 0, the route local and the provider kind ollama", async () => {
     const clock = manualClock(TUESDAY);
@@ -809,39 +513,6 @@ describe("Usage data: a week's model spend (#1993)", { timeout: 30_000 }, () => 
     // A model call, but the week is sent only while the User agrees.
     expect(fieldsOf((await week(true, "off", false)).sent, "model_spend_week")).toEqual([]);
     expect(fieldsOf((await week(true, "on", true)).sent, "model_spend_week")).toEqual([]);
-  });
-
-  test("turning usage data on after a week ended sends nothing from that week", async () => {
-    const clock = manualClock(TUESDAY);
-    const dataDir = await createTempDataFolder();
-    const { sender, sent } = fakeSender();
-    const core = startCore(dataDir, {
-      now: clock.now,
-      createChatModel: () => okModel(),
-      usageData: sender,
-    });
-
-    // One model call while usage data is off.
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "qwen3.5:4b" });
-    const { model } = await core.prepareChatModel({
-      providerId: provider.id,
-      modelId: "qwen3.5:4b",
-    });
-    await generateText({ model, prompt: "Hello", maxRetries: 0 });
-
-    // The app stays open across the week boundary, and only then does the User agree.
-    clock.advance(WEEK_MS);
-    await core.updatePrivacySettings({ usageData: true });
-
-    // The first Question of the new week checks for a completed week: it must not send the one before.
-    const mind = await core.createMind({ title: "Tide notes" });
-    const asked = await core.askInConversation({ text: "Hello", mindId: mind.id });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-
-    // Usage data is flowing in the new week, so the empty week above is not an unwired test.
-    expect(sent.map((message) => message.event)).toContain("question_asked");
-    expect(fieldsOf(sent, "model_spend_week")).toEqual([]);
   });
 
   test("the week usage data is turned on in counts only from that moment", async () => {

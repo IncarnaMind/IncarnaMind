@@ -11,7 +11,6 @@ import {
 } from "../shared/searchScope";
 import { explicitWalledFolderScope } from "./answers/scopeLine";
 import {
-  type DeletedItem,
   type Document,
   type DocumentWall,
   NOT_IN_A_FOLDER_ID,
@@ -19,6 +18,7 @@ import {
   type SearchScope,
   type TurnPlace,
 } from "./api";
+import type { RecordedQuestionPlace } from "./conversations/questionPlace";
 import type { DocumentFilter } from "./documents";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
@@ -40,6 +40,7 @@ export interface WorkWallOptions {
       documentIds: readonly string[],
     ): (Pick<Document, "status" | "fileStatus"> &
       Partial<Pick<Document, "failure" | "pageCount">>)[];
+    hasText?(documentIds: readonly string[]): boolean;
   };
   linkedFolders: { subtree(folderId: string): string[] };
   /** The files IncarnaMind wrote from Notes in these Folders. */
@@ -58,6 +59,8 @@ export interface WorkWallOptions {
   unscopedDocuments(mindId: string | null, focusOnly?: boolean): string[] | null;
   /** Whether the User can read a Note now. */
   readableNote(mindId: string): boolean;
+  /** A recorded Question's Note, Folder and deleted state, by id; null when gone or not a Question. */
+  askedQuestion(questionId: string): RecordedQuestionPlace | null;
 }
 
 export type WorkWall = ReturnType<typeof createWorkWall>;
@@ -76,10 +79,22 @@ export function createWorkWall(options: WorkWallOptions) {
     scope.documentIds.length === 0 &&
     scope.folderIds.length > 0 &&
     scope.folderIds.every((id) => library().wallOf(id) === wallId);
+  /** Whether a scope names only Documents inside `wallId` (#4275). */
+  const documentsInsideWall = (scope: SearchScope, wallId: string): boolean => {
+    if (scope.tagIds.length > 0 || scope.folderIds.length > 0 || scope.documentIds.length === 0) {
+      return false;
+    }
+    const inWall = new Set(library().treeDocumentIds(wallId));
+    return scope.documentIds.every((id) => inWall.has(id));
+  };
   const constrainedScope = (scope: SearchScope, mindId: string | null = null): SearchScope => {
     const own = folderOfNote(mindId);
     const ownWall = own === null ? null : library().wallOf(own);
-    if (ownWall !== null) return scopeInsideWall(scope, ownWall) ? scope : folderScope(ownWall);
+    if (ownWall !== null) {
+      return scopeInsideWall(scope, ownWall) || documentsInsideWall(scope, ownWall)
+        ? scope
+        : folderScope(ownWall);
+    }
     return { ...scope, folderIds: scope.folderIds.filter((id) => library().wallOf(id) === null) };
   };
   /** The ids of the live Documents a Search scope covers, read from `mindId`'s side of the walls; null with no Search scope (every Document). */
@@ -164,17 +179,21 @@ export function createWorkWall(options: WorkWallOptions) {
       .folders()
       .filter((folder) => folder.keepInside)
       .flatMap((folder) => behindWall(folder.id));
-  /** The wall a thing in Recently deleted was behind: its Folder's, or a deleted Folder's own or its parent's. */
-  const deletedWall = (item: DeletedItem): string | null =>
-    item.kind === "folder" ? library().wallOf(item.id, true) : walledFolderId(item.groupId);
   const walledFolderName = (documentId: string): string | null =>
     wallOfDocument(documentId)?.name ?? null;
+  const hasAnyWall = (): boolean =>
+    library()
+      .folders()
+      .some((folder) => folder.keepInside);
   /** Whether any live kept-inside Folder exists outside `mindId`'s own wall (#4050). */
   const hasWallOutside = (mindId: string): boolean => {
-    const ownWall = walledFolder(mindId);
-    return library()
+    const walled = library()
       .folders()
-      .some((folder) => folder.keepInside && folder.id !== ownWall);
+      .filter((folder) => folder.keepInside);
+    if (walled.length === 0) return false;
+    if (walled.length > 1) return true;
+    const ownWall = walledFolder(mindId);
+    return walled[0]?.id !== ownWall;
   };
   /**
    * The wall of a Question asked from a Note, else in a conversation with no Note open: the
@@ -273,9 +292,6 @@ export function createWorkWall(options: WorkWallOptions) {
     if (filed.folderId !== null) library().assign(documentId, filed.folderId);
     return filed;
   };
-  /** The Documents filed in a wall's Folder and the Folders inside it, whoever asks. */
-  const filedInWall = (wallId: string): string[] | null =>
-    resolveSearchScope(folderScope(wallId), sources);
   /**
    * The Documents a Search scope covers; with no scope, "every Document" as `unscopedDocuments`
    * gives it (#1942, #3083). Every searching surface resolves a default scope here, so all of
@@ -305,25 +321,38 @@ export function createWorkWall(options: WorkWallOptions) {
   ): string[] | null => {
     if (place.kind === "turn") {
       const wall = turnWall(place);
-      return wall === null ? scopeDocuments(scope, place.mindId) : resolveScope(folderScope(wall));
+      return wall !== null && place.mindId === null
+        ? resolveScope(folderScope(wall))
+        : scopeDocuments(scope, place.mindId);
     }
-    const mindId = place.askedFrom?.mindId ?? null;
+    const recorded = options.askedQuestion(place.questionId);
+    if (recorded === null) return [];
+    const mindId = recorded.askedFrom?.mindId ?? null;
     const readsMind =
-      mindId !== null && place.askedFrom?.deleted !== true && options.readableNote(mindId);
+      mindId !== null && !recorded.askedFrom?.deleted && options.readableNote(mindId);
     if (readsMind) return scopeDocuments(scope, mindId, true);
-    if (place.folderAskedIn === undefined) return [];
-    const wall = walledFolderId(place.folderAskedIn);
-    return wall === null ? scopeDocuments(scope, null) : resolveScope(folderScope(wall));
+    if (recorded.folderAskedIn === undefined) return [];
+    const wall = walledFolderId(recorded.folderAskedIn);
+    if (wall !== null) return resolveScope(folderScope(wall));
+    if (scope && hasSearchScope(scope)) {
+      const constrained = constrainedScope(scope, null);
+      return hasSearchScope(constrained) ? scopeDocuments(constrained, null) : [];
+    }
+    return scopeDocuments(null, null);
   };
   /** What a Question from a Note searches, by the one rule (`mindSearchScope`); null: every Document. */
   const searchedScope = (scope: SearchScope | null, mindId: string | null) => {
     const folderId = folderOfNote(mindId);
     const wall = walledFolderId(folderId);
+    const folderDocs =
+      folderId !== null
+        ? (resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ?? [])
+        : [];
     const holds =
-      folderId !== null &&
-      documents
-        .getMany(resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ?? [])
-        .some(holdsText);
+      folderDocs.length > 0 &&
+      (documents.hasText
+        ? documents.hasText(folderDocs)
+        : documents.getMany(folderDocs).some(holdsText));
     const searched = mindSearchScope(
       scope ?? { folderIds: [], tagIds: [], documentIds: [] },
       folderId,
@@ -346,8 +375,8 @@ export function createWorkWall(options: WorkWallOptions) {
     walledDocuments,
     walledByDocument,
     documentWalls,
-    deletedWall,
     walledFolderName,
+    hasAnyWall,
     hasWallOutside,
     turnWall,
     walledFolder,
@@ -356,7 +385,6 @@ export function createWorkWall(options: WorkWallOptions) {
     filedWithin,
     mayFileWithin,
     fileWithin,
-    filedInWall,
     scopeDocuments,
     documentsToSearch,
     searchedScope,

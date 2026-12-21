@@ -1,6 +1,9 @@
 import { type CSSProperties, type HTMLAttributes, type ReactNode, type Ref, useId } from "react";
 import { InfoTip } from "../InfoTip";
 import { ChevronRightLineIcon } from "../icons";
+import { Switch } from "../Switch";
+
+export { Switch as SettingsSwitch } from "../Switch";
 
 /** The room an icon takes before a row's words: its 32px and the 12px after it. */
 const LEADING_PX = 44;
@@ -186,7 +189,7 @@ export function SettingsRow({
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{control}</div>
         )}
       </div>
-      {present(children) && <div className="px-4 pb-3">{children}</div>}
+      {present(children) && <div className="px-4 pb-3 empty:hidden">{children}</div>}
     </div>
   );
 }
@@ -260,42 +263,6 @@ export function SettingsRowAction({
   );
 }
 
-/** A switch: the app's one native checkbox with `role="switch"`, for a row's right end. */
-export function SettingsSwitch({
-  checked,
-  onChange,
-  testId,
-  id,
-  ariaLabel,
-  describedBy,
-  disabled,
-}: {
-  checked: boolean;
-  onChange(checked: boolean): void;
-  testId?: string;
-  id?: string;
-  /** The switch's name, when no `<label>` has it (a row of a list, named by its item). */
-  ariaLabel?: string;
-  describedBy?: string;
-  disabled?: boolean;
-}) {
-  return (
-    <input
-      id={id}
-      type="checkbox"
-      role="switch"
-      aria-checked={checked}
-      aria-label={ariaLabel}
-      aria-describedby={describedBy}
-      data-testid={testId}
-      checked={checked}
-      disabled={disabled}
-      onChange={(event) => onChange(event.target.checked)}
-      className="switch"
-    />
-  );
-}
-
 /** A row with a switch at its end: its label names the switch, and its tip and lines describe it. */
 export function SettingsSwitchRow({
   label,
@@ -335,7 +302,7 @@ export function SettingsSwitchRow({
       detail={detail}
       detailId={`${id}-detail`}
       control={
-        <SettingsSwitch
+        <Switch
           id={id}
           checked={checked}
           onChange={onChange}

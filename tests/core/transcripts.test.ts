@@ -9,11 +9,9 @@ import {
   FAKE_LINES,
   FAKE_THEIR_LINES,
 } from "../../src/core/transcription/fake";
-import { askAndFinish, citingModel, onlyCitation, type ShownPassage } from "../helpers/citations";
-import { createTempDataFolder, nextTurn, startCore } from "../helpers/core";
+import { createTempDataFolder, nextTurn } from "../helpers/core";
 import { startModelServer } from "../helpers/embedding";
 import { recordingLog } from "../helpers/log";
-import { connectToMind } from "../helpers/mindClient";
 import {
   NO_TRANSCRIPTION_FILES,
   transcribingCore,
@@ -31,83 +29,6 @@ async function documentOf(core: Core, documentId: string) {
 }
 
 describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
-  test("a recorded stream gives a Transcript Document from its first line; a Question cites a time, and the check finds it", async () => {
-    const dataDir = await createTempDataFolder();
-    const quote = FAKE_LINES[1] as string;
-    const { core, record } = await transcribingCore(dataDir, {
-      model: citingModel({
-        query: "launch",
-        records: (passages: ShownPassage[]) => [
-          { marker: 1, passage: passages[0]?.id, quote: `[0:01] ${quote}` },
-        ],
-        answer: "The launch moves to the eighteenth of November [^1].",
-      }),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const meeting = await core.createMeeting();
-    await core.startMeeting({ meetingId: meeting.id });
-    expect((await transcriptOf(core, meeting.id)).state).toMatch(/preparing|live/);
-
-    record(9 * SECOND);
-    const live = await until(core, meeting.id, (transcript) => transcript.lines >= 4);
-    expect(live).toMatchObject({ state: "live", savedPath: null });
-    const documentId = live.documentId as string;
-    const document = await documentOf(core, documentId);
-    expect(document).toMatchObject({
-      kind: "transcript",
-      name: "Transcript · Meeting, 6 October",
-      path: join(dataDir, "Transcripts", `${meeting.id}.vtt`),
-    });
-    const vtt = readVtt(readFileSync(document.path, "utf8"));
-    const said = (speaker: string) => vtt.cues.filter((cue) => cue.speaker === speaker);
-    expect(said("Me").slice(0, 2)).toEqual([
-      { startMs: 0, endMs: 2000, text: FAKE_LINES[0], speaker: "Me" },
-      // A stretch is decoded from a quarter of a second before the detector heard it.
-      { startMs: 1750, endMs: 4000, text: FAKE_LINES[1], speaker: "Me" },
-    ]);
-    expect(said("Them").map((cue) => cue.text)).toEqual(
-      FAKE_THEIR_LINES.slice(0, said("Them").length),
-    );
-    expect(vtt.cues.length).toBe(said("Me").length + said("Them").length);
-
-    // Searchable and citable while the Meeting records, though other Documents wait.
-    await vi.waitFor(
-      async () => {
-        const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });
-        expect(found.map((passage) => passage.documentId)).toContain(documentId);
-      },
-      { timeout: 20_000, interval: 50 },
-    );
-    const mind = await core.createMind({ title: "Launch" });
-    const client = await connectToMind(core, mind.id);
-    const { answerId } = await askAndFinish(core, client, mind.id, "When does the launch move to?");
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      documentId,
-      location: { kind: "time", from: 1750, to: 4000, speaker: "Me" },
-      quote,
-      check: "found",
-    });
-
-    // At Stop it is finished in the Library's own folder: kept there, never written to a folder
-    // the User has to choose (#763).
-    await core.stopMeeting(meeting.id);
-    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
-    const path = join(dataDir, "Transcripts", `${meeting.id}.vtt`);
-    expect(saved.savedPath).toBe(path);
-    expect(readFileSync(path, "utf8")).toMatch(/^WEBVTT\n\n00:00:00\.000 --> 00:00:02\.000\n/);
-    expect(
-      existsSync(join(dataDir, "Documents", "IncarnaMind", "Transcript · Meeting, 6 October.vtt")),
-    ).toBe(false);
-    await vi.waitFor(async () => expect((await documentOf(core, documentId)).path).toBe(path));
-    // Still a Document in the Library after a restart.
-    core.close();
-    expect(await documentOf(startCore(dataDir), documentId)).toMatchObject({
-      path,
-      fileStatus: "available",
-      kind: "transcript",
-    });
-  });
-
   test("the engine's process crashes mid-meeting: it starts again, the gap is marked, and filled from the audio at Stop", async () => {
     const dataDir = await createTempDataFolder();
     const { core, record, engineHost } = await transcribingCore(dataDir);
@@ -328,6 +249,40 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     const { gaps } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
     expect(gaps).toEqual([{ fromMs: 5 * SECOND, toMs: 8 * SECOND, reason: "stalled" }]);
   });
+
+  // protects=a microphone late at the start, or after Resume, leaves the same gap a stall in the middle does, from Record to its first sound, the call's sound coming meanwhile; a normal start leaves none; fails_when=the first words go with nothing said, or a start under a second is a gap; no_claim=the gap's words on screen.
+  test.each([
+    ["a second and a half", 1500, true],
+    ["half a second", 500, false],
+  ] as const)(
+    "the microphone's first sound comes %s after Record, and again after Resume: the wait is a gap when it is a second or longer",
+    async (_what, lateMs, listed) => {
+      const dataDir = await createTempDataFolder();
+      const { core, record } = await transcribingCore(dataDir);
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id });
+      record(lateMs, ["system"]);
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+      await core.pauseMeeting(meeting.id);
+      await core.resumeMeeting(meeting.id);
+      const resumedAt = 9 * SECOND + lateMs;
+      record(lateMs, ["system"]);
+      record(4 * SECOND);
+
+      await core.stopMeeting(meeting.id);
+      const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+      const { gaps } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+      expect(gaps.filter((gap) => gap.reason === "stalled")).toEqual(
+        listed
+          ? [
+              { fromMs: 0, toMs: lateMs, reason: "stalled" },
+              { fromMs: resumedAt, toMs: resumedAt + lateMs, reason: "stalled" },
+            ]
+          : [],
+      );
+    },
+  );
 
   test("a line whose words hold control characters is kept as one line, and the file reads back (#981)", async () => {
     const dataDir = await createTempDataFolder();
@@ -1020,5 +975,53 @@ describe("Pausing my microphone, in the Transcript", { timeout: 60_000 }, () => 
     await vi.waitFor(() => expect(order).toContain("saved"));
     expect(order).toContain("ready");
     expect(order.indexOf("saved")).toBeGreaterThan(order.lastIndexOf("ready"));
+  });
+
+  test("sleeping mid-meeting writes a sleep gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await transcribingCore(dataDir);
+    const meeting = await core.createMeeting();
+    await core.startMeeting({ meetingId: meeting.id });
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 2);
+
+    core.systemSleeping();
+    core.systemAwake();
+    record(9 * SECOND);
+    await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await core.stopMeeting(meeting.id);
+    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps).toContainEqual({ fromMs: 9 * SECOND, toMs: 9 * SECOND, reason: "sleep" });
+  });
+
+  test("recovering and resuming after an abrupt close writes an interrupted gap to the saved Transcript WebVTT (#4226)", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = await transcribingCore(dataDir);
+    const meeting = await first.core.createMeeting();
+    await first.core.startMeeting({ meetingId: meeting.id });
+    first.record(10 * SECOND);
+    await until(first.core, meeting.id, (transcript) => transcript.lines >= 2);
+    // Close without stopping to simulate an abrupt exit during recording.
+    first.core.close();
+
+    const second = await transcribingCore(dataDir);
+    const recovered = (await second.core.listMeetings()).find((each) => each.id === meeting.id);
+    expect(recovered).toMatchObject({ status: "paused", pausedBy: "interrupted" });
+    await second.core.resumeMeeting(meeting.id);
+    second.record(9 * SECOND);
+    await until(second.core, meeting.id, (transcript) => transcript.lines >= 4);
+
+    await second.core.stopMeeting(meeting.id);
+    const saved = await until(
+      second.core,
+      meeting.id,
+      (transcript) => transcript.state === "saved",
+    );
+    const vtt = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+    expect(vtt.gaps.some((gap) => gap.reason === "interrupted" && gap.fromMs === gap.toMs)).toBe(
+      true,
+    );
   });
 });

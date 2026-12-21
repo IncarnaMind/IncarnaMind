@@ -1,18 +1,21 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { arch, platform, release } from "node:os";
 import { join } from "node:path";
 import { type CDPSession, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
+import { migrate, openDatabase } from "../../src/core/storage";
+import { openAll, showAllAs } from "../all";
 import {
   addDocuments,
-  askInAssistant,
-  useLocalChatModel as chooseScriptedModel,
   createDataFolder,
   dismissChatSetup,
+  expectReadyDocuments,
   launchApp,
   markShownFor,
   motionSettled,
   newMind,
+  noteCheck,
   openExportOptions,
   openMeetingSheet,
   pointAndClick,
@@ -20,16 +23,23 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
   stopMeeting,
 } from "../app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 
 /*
  * Simplified Chinese typography and scrolling audit (#3766):
  * captures full-window stills across the five sizes of the type scale (Note H1–H3/body, Library,
  * Settings, ClaimCheck cards, first-run setup) plus every major scrolling pane on Windows/Linux
- * (Settings, Note page, Library list & Sidebar, Conversation column, Transcript sheet, Export &
- * Tags dialogs, Slash menu & Tags popover, and First-run setup panel), alongside computed CSS,
+ * (Settings, Note page, Library list & Sidebar, Conversation column, Transcript sheet, Export
+ * dialog, Slash menu, and First-run setup panel), alongside computed CSS,
  * scrollbar geometry, and Chromium's rendered platform fonts (CDP CSS.getPlatformFontsForNode).
  *
  * Excluded from local `npm run test:smoke` via `playwright.config.ts` unless explicitly named;
@@ -41,21 +51,6 @@ const OUT_DIR =
 
 const SUPPORTED_SENTENCE = "项目清单记录了示例市第一医院发热门诊小程序于2026年上线运行。";
 const UNSUPPORTED_SENTENCE = "东区港口新建冷链仓库计划在明年春季竣工验收。";
-
-const EXTRA_CHINESE_TAGS = [
-  "合规审查",
-  "年度预算",
-  "供应链",
-  "基础设施",
-  "法务复核",
-  "招投标",
-  "运营指标",
-  "风控评估",
-  "客户访谈",
-  "产品规划",
-  "安全审计",
-  "会议纪要",
-] as const;
 
 const MEETING_LINES_MINE = [
   "我们先核对一下本季度各项重点工程的里程碑节点。",
@@ -331,17 +326,23 @@ async function waitForFonts(window: Page): Promise<void> {
 let dataDir: string;
 let firstRunDataDir: string;
 let sourcesDir: string;
+let binDir: string;
+let scenarioDir: string;
 
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   firstRunDataDir = await createDataFolder();
   sourcesDir = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(firstRunDataDir);
   await removeDataFolder(sourcesDir);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
 });
 
 test("Chinese typography and scrolling panes on Note, Library, Settings, Conversation, Transcript, Dialogs, Popovers and first-run setup", async () => {
@@ -380,10 +381,54 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
   const probes: ProbeRecord[] = [];
   const scrollProbes: ScrollProbeRecord[] = [];
 
+  // Seed 24 Chinese conversations in the DB before launch so Sidebar Conversations overflows cleanly.
+  {
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      migrate(db);
+      const now = new Date().toISOString();
+      const pairingId = randomUUID();
+      const seedMindId = randomUUID();
+      db.run(
+        `INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at)
+         VALUES (?, 'Codex', '["all"]', 'codex', 1, 1, ?, ?)`,
+        [pairingId, now, now],
+      );
+      db.run(
+        `INSERT INTO minds (id, title, kind, folder_id, created_at, updated_at)
+         VALUES (?, '季度运营复盘汇总', 'mind', NULL, ?, ?)`,
+        [seedMindId, now, now],
+      );
+      for (let i = 1; i <= 40; i++) {
+        const convId = randomUUID();
+        const title = `第${String(i).padStart(2, "0")}期业务复盘与重点项目核查`;
+        db.run(
+          `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [convId, seedMindId, pairingId, `seed-sess-${i}`, title, now, now],
+        );
+        db.run(
+          `INSERT INTO own_ai_turns (id, conversation_id, request, reply, outcome, mind_id, mind_title, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'answered', ?, ?, ?, ?)`,
+          [randomUUID(), convId, title, "已完成要点核查。", seedMindId, title, now, now],
+        );
+        db.run(
+          `INSERT INTO own_ai_conversation_notes (id, conversation_id, mind_id, mind_title, touched_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [randomUUID(), convId, seedMindId, title, now, now, now],
+        );
+      }
+    } finally {
+      db.close();
+    }
+  }
+
   // Part 1: Note, ClaimCheck, Library, Settings, Conversation, Transcript, Dialogs, Menus/Popovers.
+  const shim = await installOwnAiDriverShim(binDir);
   const launched = await launchApp(dataDir, {
-    fakeChat: true,
     home: sourcesDir,
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
     transcriber: {
       lines: MEETING_LINES_MINE,
       theirLines: MEETING_LINES_THEIRS,
@@ -403,15 +448,16 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
   try {
     const { app, window } = launched;
     await dismissChatSetup(window);
-    await chooseScriptedModel(window);
+    await connectOwnAiStandIn(window);
     await setLanguage(window, "zh-CN");
     await setWindowSize(app, window, 1440, 900);
     await expect(window.locator("html")).toHaveAttribute("lang", "zh-CN");
 
     await addDocuments(window, [projectDoc, financeDoc, contractDoc, ...extraDocPaths]);
+    await expectReadyDocuments(window, 24);
 
-    // Seed Chinese Folders and Tags so Library, Sidebar, Tags popover and Tags dialog all overflow.
-    await window.evaluate(async (extraTags) => {
+    // Seed Chinese Folders so the Library and the Sidebar overflow.
+    await window.evaluate(async () => {
       const api = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const docs = await api.listDocuments();
       const financeFolder = await api.createLibraryGroup({
@@ -426,11 +472,6 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
         name: "运营与周报",
         description: "各周运营复盘与指标汇总",
       });
-      const reportTag = await api.createTag({ name: "季度报告", description: "" });
-      const projectTag = await api.createTag({ name: "重点项目", description: "" });
-      for (const name of extraTags) {
-        await api.createTag({ name, description: "" });
-      }
       const financeIds = docs.filter((doc) => doc.name.includes("财务")).map((doc) => doc.id);
       const projectIds = docs
         .filter((doc) => doc.name.includes("项目") || doc.name.includes("冷链"))
@@ -440,17 +481,14 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       const opsFolderIds = opsDocs.slice(0, 14).map((doc) => doc.id);
       if (financeIds.length > 0) {
         await api.moveToFolder({ documentIds: financeIds, folderId: financeFolder.id });
-        await api.addTagToDocuments(financeIds, reportTag.id);
       }
       if (projectIds.length > 0) {
         await api.moveToFolder({ documentIds: projectIds, folderId: projectFolder.id });
-        await api.addTagToDocuments(projectIds, projectTag.id);
       }
       if (opsFolderIds.length > 0) {
         await api.moveToFolder({ documentIds: opsFolderIds, folderId: opsFolder.id });
-        await api.addTagToDocuments(opsFolderIds.slice(0, 4), reportTag.id);
       }
-    }, EXTRA_CHINESE_TAGS);
+    });
 
     const cdp = await openCdp(window);
     try {
@@ -491,9 +529,9 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
 
       scrollProbes.push(
         await probeScroller(
-          window.getByTestId("sidebar-tree"),
+          window.getByTestId("sidebar-conversations-scroller"),
           "01-note-headings-body",
-          "Sidebar tree",
+          "Sidebar conversations",
           80,
         ),
       );
@@ -522,36 +560,37 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
           locator: editor.locator("li p").first(),
         },
         {
-          label: "Sidebar Library button",
+          label: "Sidebar All button",
           scaleToken: "ui",
-          locator: window.getByTestId("open-library"),
+          locator: window.getByTestId("sidebar-all"),
         },
         {
-          label: "Sidebar folder row",
+          label: "Sidebar conversation row",
           scaleToken: "ui",
-          locator: window.getByTestId("library-folder").first(),
-        },
-        {
-          label: "Sidebar section heading",
-          scaleToken: "small",
-          locator: window.getByTestId("library-folders").locator("h2, span, button").first(),
+          locator: window.getByTestId("sidebar-conversation-open").first(),
         },
       ] satisfies ProbeSpec[]) {
         probes.push(await probeElement(cdp, "01-note-headings-body", spec));
       }
 
-      // Screen 4a & 4b: Run sentence check across both paragraphs, then capture supported & not-found ClaimCheck cards.
-      const paragraphs = editor.locator(":scope > p");
-      await slideSelect(window, paragraphs.nth(0), "项目清单记录", {
-        line: paragraphs.nth(1),
-        words: "竣工验收。",
+      // Screen 4a & 4b: Run Note check via the User's own AI stand-in, then capture supported & not-found ClaimCheck cards.
+      await writeOwnAiCheckConfig(scenarioDir, {
+        truth: [
+          {
+            match: "项目清单记录",
+            verdict: "supported",
+            sourceQuote: SUPPORTED_SENTENCE,
+          },
+          {
+            match: "东区港口新建冷链仓库",
+            verdict: "not found",
+            explanation: "当前文档中未提及东区港口新建冷链仓库的竣工验收计划。",
+          },
+        ],
       });
-      await pointAndClick(
-        window,
-        window
-          .getByTestId("selection-menu")
-          .getByTestId("selection-action-check-against-documents"),
-      );
+      const checkBtn = noteCheck(window);
+      await expect(checkBtn).toHaveAttribute("data-state", "check", { timeout: 15_000 });
+      await pointAndClick(window, checkBtn);
       const supportedMark = window
         .locator('[data-testid="claim-mark"][data-check="supported"]')
         .first();
@@ -674,50 +713,26 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       await expect(exportDialog).toBeHidden();
       await setWindowSize(app, window, 1440, 900);
 
-      // Screen 8: Long Assistant conversation column scrolling (assistant-thread).
+      // Screen 8: Long own-AI Note conversation panel scrolling (.note-ask-panel-body).
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "plain",
+        reply:
+          "根据已归档的季度财务报告与项目清单：2026年第三季度营业收入达到3.48亿元，同比增长14.2%，经营性现金流保持稳健；华东与华北区域已完成首轮材料复核，冷链温控监测模块运行稳定。",
+      });
       for (const question of ASSISTANT_QUESTIONS) {
-        await askInAssistant(window, question);
+        await askNoteOwnAi(window, question);
       }
+      await pointAndClick(window, window.getByTestId("note-ask-handle-toggle"));
       await waitForFonts(window);
       scrollProbes.push(
         await probeScroller(
-          window.getByTestId("assistant-thread"),
+          window.getByTestId("note-ask-panel").locator(".note-ask-panel-body"),
           "08-conversation-scrolled",
-          "Assistant conversation thread",
+          "Note conversation panel",
           240,
         ),
       );
       await window.screenshot({ path: join(OUT_DIR, "08-conversation-scrolled.png") });
-
-      // Screen 11b & 10b: Tags popover (tag-picker-list) and Manage Tags dialog (tags-dialog).
-      const sidebarScroll = window.getByTestId("sidebar-tree");
-      await sidebarScroll.evaluate((el) => {
-        el.scrollTop = 0;
-      });
-      const firstDocRow = window.getByTestId("document-list-item").first();
-      await firstDocRow.scrollIntoViewIfNeeded();
-      await firstDocRow.hover();
-      await pointAndClick(window, firstDocRow.getByTestId("document-tags-menu"));
-      const tagPickerList = window.getByTestId("tag-picker-list");
-      await expect(tagPickerList).toBeVisible();
-      await waitForFonts(window);
-      scrollProbes.push(
-        await probeScroller(tagPickerList, "11b-popover-tags-scrolled", "Tags popover list", 80),
-      );
-      await window.screenshot({ path: join(OUT_DIR, "11b-popover-tags-scrolled.png") });
-
-      await pointAndClick(window, window.getByTestId("open-tags-dialog"));
-      const tagsDialog = window.getByTestId("tags-dialog");
-      await expect(tagsDialog).toBeVisible();
-      await setWindowSize(app, window, 1440, 620);
-      await waitForFonts(window);
-      scrollProbes.push(
-        await probeScroller(tagsDialog, "10b-dialog-tags-scrolled", "Manage Tags dialog", 160),
-      );
-      await window.screenshot({ path: join(OUT_DIR, "10b-dialog-tags-scrolled.png") });
-      await window.keyboard.press("Escape");
-      await expect(tagsDialog).toBeHidden();
-      await setWindowSize(app, window, 1440, 900);
 
       // Screen 9: Long Meeting Transcript sheet scrolling (meeting-sheet).
       await recordMeeting(window);
@@ -746,40 +761,35 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       await window.screenshot({ path: join(OUT_DIR, "09-transcript-sheet-scrolled.png") });
       await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
 
-      // Screen 2 & 7: Library list scrolling (many Documents).
-      await pointAndClick(window, window.getByTestId("open-library"));
-      await expect(window.getByTestId("library-heading")).toBeVisible();
+      // Screen 2 & 7: All, listed, scrolling (many Documents).
+      await openAll(window);
+      await showAllAs(window, "list");
       await waitForFonts(window);
       await window.screenshot({ path: join(OUT_DIR, "02-library.png") });
       for (const spec of [
         {
-          label: "Library heading",
+          label: "All heading",
           scaleToken: "heading",
-          locator: window.getByTestId("library-heading").locator("span").first(),
+          locator: window.getByTestId("all-heading"),
         },
         {
-          label: "Library folder section name",
+          label: "All item name",
           scaleToken: "ui",
-          locator: window.getByTestId("library-section-name").first(),
+          locator: window.getByTestId("all-open").first(),
         },
         {
-          label: "Library document name",
-          scaleToken: "ui",
-          locator: window.getByTestId("library-document-name").first(),
-        },
-        {
-          label: "Library tag chip",
+          label: "All item's Folder",
           scaleToken: "small",
-          locator: window.getByTestId("tag-chip").first(),
+          locator: window.getByTestId("all-folder").filter({ hasText: /\S/ }).first(),
         },
       ] satisfies ProbeSpec[]) {
         probes.push(await probeElement(cdp, "02-library", spec));
       }
       scrollProbes.push(
         await probeScroller(
-          window.getByTestId("library").locator(":scope > .overflow-y-auto").first(),
+          window.getByTestId("all-scroller"),
           "07-library-scrolled",
-          "Library document list",
+          "All's list",
           220,
         ),
       );
@@ -843,6 +853,22 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
         ),
       );
       await window.screenshot({ path: join(OUT_DIR, "03b-settings-ai.png") });
+
+      await pointAndClick(
+        window,
+        settings.getByTestId("settings-nav").getByTestId("settings-nav-privacy"),
+      );
+      await expect(settings).toHaveAttribute("data-page", "privacy");
+      await waitForFonts(window);
+      scrollProbes.push(
+        await probeScroller(
+          settings.getByTestId("settings-page-privacy"),
+          "03c-settings-privacy",
+          "Settings Privacy page",
+          140,
+        ),
+      );
+      await window.screenshot({ path: join(OUT_DIR, "03c-settings-privacy.png") });
     } finally {
       await cdp.detach();
     }
@@ -852,13 +878,13 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
 
   // Part 2: First-run setup step in Simplified Chinese (standard 1440×900 + scrolled compact viewport).
   const firstRun = await launchApp(firstRunDataDir, {
-    fakeChat: true,
     ollama: "http://127.0.0.1:9",
     decisions: "http://127.0.0.1:9",
     firstRunSetup: true,
   });
   try {
     const { app, window } = firstRun;
+    await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1440, 900);
     await expect(window.getByTestId("first-run-setup")).toBeVisible();
     await setLanguage(window, "zh-CN");

@@ -2,6 +2,7 @@ import { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { PageCaret } from "../../src/renderer/src/editor/pageCaret";
 import { editorExtensions } from "../helpers/editor";
 
@@ -42,7 +43,7 @@ afterEach(() => {
 const LINE = "The island routes sail every hour from the outer harbour pier.";
 
 /** A Note of one line, its match selected as find leaves it, and the page showing a caret at `at`. */
-function clickedInto(at: number | null, lines = [LINE]) {
+function clickedInto(at: number | null, lines = [LINE], syncOnCollapse = false) {
   const editor = new Editor({
     element: document.createElement("div"),
     extensions: [...editorExtensions(), PageCaret],
@@ -56,7 +57,7 @@ function clickedInto(at: number | null, lines = [LINE]) {
   editor.view.dispatch(
     editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, from + 18)),
   );
-  let text = editor.view.dom.querySelector("p")?.firstChild ?? null;
+  let text: Node | null = editor.view.dom.querySelector("p")?.firstChild ?? null;
   Object.defineProperty(editor.view, "hasFocus", { value: () => true });
   Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
     configurable: true,
@@ -85,11 +86,19 @@ function clickedInto(at: number | null, lines = [LINE]) {
         at = first ? 0 : (text?.textContent?.length ?? 0);
       },
       rangeCount: 0,
-      collapse() {},
+      collapse(node: Node, offset: number) {
+        if (!syncOnCollapse) return;
+        text = node;
+        at = offset;
+      },
       extend() {},
       addRange() {},
       removeAllRanges() {},
-      setBaseAndExtent() {},
+      setBaseAndExtent(an: Node, ao: number, fn: Node, fo: number) {
+        if (!syncOnCollapse || an !== fn || ao !== fo) return;
+        text = fn;
+        at = fo;
+      },
     }),
   });
   return editor;
@@ -176,7 +185,7 @@ test.each([
   "a newly focused %s editor keeps the document-edge move before Enter",
   (platform, end, home, modifiers) => {
     const last = "第二段。";
-    const editor = clickedInto(0, [LINE, last]);
+    const editor = clickedInto(0, [LINE, last], true);
     vi.stubGlobal("navigator", { platform });
     editor.commands.setTextSelection(1);
     press(editor, end, modifiers);
@@ -190,7 +199,7 @@ test.each([
 
 test("only a handled move to a different document edge requests scrolling", () => {
   const editor = clickedInto(LINE.indexOf("outer"));
-  vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+  vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
   const scrolls = vi.fn();
   editor.on("transaction", ({ transaction }) => {
     if (transaction.scrolledIntoView) scrolls();
@@ -294,4 +303,290 @@ test("Shift+ArrowLeft pressed as the Note takes the focus back keeps the letter 
   vi.advanceTimersByTime(20);
   expect([editor.state.selection.anchor, editor.state.selection.head]).toEqual([13, 12]);
   expect(shown.focusOffset).toBe(11);
+});
+
+test("clicking into selected words right after focus returns keeps the caret through ProseMirror's 20 ms focus check (#1741)", () => {
+  vi.useFakeTimers();
+  const element = document.body.appendChild(document.createElement("div"));
+  const editor = new Editor({
+    element,
+    extensions: [...editorExtensions(), PageCaret],
+    content: {
+      type: "doc",
+      content: [{ type: "paragraph", content: [{ type: "text", text: LINE }] }],
+    },
+  });
+  editors.push(editor);
+  const userBlocking: (() => void)[] = [];
+  vi.stubGlobal("scheduler", {
+    postTask: (callback: () => void) => {
+      userBlocking.push(callback);
+      return Promise.resolve();
+    },
+  });
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    element.remove();
+  });
+  const text = editor.view.dom.querySelector("p")?.firstChild ?? null;
+  const from = LINE.indexOf("outer");
+  const to = from + "outer harbour pier".length;
+  const caret = LINE.indexOf("harbour") + 3;
+  const shown = { anchorNode: text, anchorOffset: from, focusNode: text, focusOffset: to };
+  Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+    configurable: true,
+    value: () => ({
+      ...shown,
+      get isCollapsed() {
+        return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
+      },
+      rangeCount: 1,
+      collapse(node: Node, offset: number) {
+        Object.assign(shown, { anchorNode: node, anchorOffset: offset });
+        Object.assign(shown, { focusNode: node, focusOffset: offset });
+      },
+      extend(node: Node, offset: number) {
+        Object.assign(shown, { focusNode: node, focusOffset: offset });
+      },
+      addRange() {},
+      removeAllRanges() {},
+    }),
+  });
+  Object.assign(page.defaultView as object, { Selection: class {} });
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+  editor.view.dispatch(
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 1 + from, 1 + to)),
+  );
+  vi.runAllTimers();
+
+  // Esc from Find returns focus with the match selected, starting ProseMirror's 20 ms focus check.
+  editor.view.dom.dispatchEvent(new (page.defaultView as typeof globalThis).Event("focus"));
+  // A click into the match fires mouseup and collapses the page's selection before selectionchange.
+  editor.view.dom.dispatchEvent(new (page.defaultView as typeof globalThis).Event("mouseup"));
+  shown.anchorOffset = caret;
+  shown.focusOffset = caret;
+  for (const task of userBlocking.splice(0)) task();
+  vi.advanceTimersByTime(20);
+  expect(editor.state.selection.empty).toBe(true);
+  expect(editor.state.selection.from).toBe(1 + caret);
+  expect(shown.anchorOffset).toBe(caret);
+  expect(shown.focusOffset).toBe(caret);
+});
+
+test.each([
+  ["Linux x86_64", "End", "Home", { ctrlKey: true }],
+  ["MacIntel", "ArrowDown", "ArrowUp", { metaKey: true }],
+] as const)(
+  "%s document-edge shortcut reaches the last and first cell of a Note ending in a table (#4838)",
+  (platform, end, home, modifiers) => {
+    const editor = new Editor({
+      element: document.createElement("div"),
+      extensions: [...editorExtensions(), PageCaret],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableHeader",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "Quarter" }] }],
+                  },
+                  {
+                    type: "tableHeader",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "2025" }] }],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "Q4" }] }],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "401.2" }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    editors.push(editor);
+    vi.stubGlobal("navigator", { platform });
+    Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+
+    const wrapper = editor.view.dom.querySelector(".tableWrapper");
+    const firstText = editor.view.dom.querySelector("th p")?.firstChild ?? null;
+    expect(wrapper).not.toBeNull();
+    expect(firstText).not.toBeNull();
+
+    // Match Chromium: Selection.modify(documentboundary) on a trailing table lands on .tableWrapper
+    // offset 1 (outside any cell), where ProseMirror's posAtDOM returns 1 (start of the table).
+    const shown: {
+      anchorNode: Node | null;
+      anchorOffset: number;
+      focusNode: Node | null;
+      focusOffset: number;
+    } = {
+      anchorNode: firstText,
+      anchorOffset: 0,
+      focusNode: firstText,
+      focusOffset: 0,
+    };
+    Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+      configurable: true,
+      value: () => ({
+        ...shown,
+        get isCollapsed() {
+          return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
+        },
+        modify(_alter: string, direction: string, granularity: string) {
+          if (granularity === "documentboundary" && wrapper) {
+            const offset = direction === "forward" ? wrapper.childNodes.length : 0;
+            Object.assign(shown, {
+              anchorNode: wrapper,
+              anchorOffset: offset,
+              focusNode: wrapper,
+              focusOffset: offset,
+            });
+          }
+        },
+        rangeCount: 1,
+        collapse(node: Node, offset: number) {
+          Object.assign(shown, {
+            anchorNode: node,
+            anchorOffset: offset,
+            focusNode: node,
+            focusOffset: offset,
+          });
+        },
+        extend() {},
+        addRange() {},
+        removeAllRanges() {},
+        setBaseAndExtent(an: Node, ao: number, fn: Node, fo: number) {
+          Object.assign(shown, {
+            anchorNode: an,
+            anchorOffset: ao,
+            focusNode: fn,
+            focusOffset: fo,
+          });
+        },
+      }),
+    });
+
+    const firstCellPos = editor.state.selection.from;
+    press(editor, end, modifiers);
+    expect(editor.state.selection.$from.parent.textContent).toBe("401.2");
+    expect(editor.state.selection.from).toBeGreaterThan(firstCellPos);
+
+    press(editor, home, modifiers);
+    expect(editor.state.selection.$from.parent.textContent).toBe("Quarter");
+    expect(editor.state.selection.from).toBe(firstCellPos);
+  },
+);
+
+const NON_TEXT_BLOCKS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+  ["picture", { type: "picture", attrs: { src: "data:image/png;base64,AA==", alt: "chart" } }],
+  ["chart", { type: "chart", attrs: { title: "Revenue", kind: "bar", data: null } }],
+  ["blockMath", { type: "blockMath", attrs: { latex: "x^2" } }],
+  ["horizontalRule", { type: "horizontalRule" }],
+  ["tableOfContents", { type: "tableOfContents" }],
+  ["wordBlock", { type: "wordBlock", attrs: { kind: "sdt", label: "Word block" } }],
+];
+
+test.each(NON_TEXT_BLOCKS)(
+  "document-edge keys place a gap cursor outside a %s Block so typing adds a paragraph without replacing it (#4838)",
+  (kind, block) => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
+
+    // Trailing Block: Ctrl+End places a gap cursor after it; typing "x" appends a paragraph.
+    const trailing = new Editor({
+      element: document.createElement("div"),
+      extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "before" }] }, block],
+      },
+    });
+    editors.push(trailing);
+    Object.defineProperty(trailing.view, "hasFocus", { value: () => true });
+    trailing.commands.setTextSelection(1);
+    press(trailing, "End", { ctrlKey: true });
+    expect(trailing.state.selection instanceof NodeSelection).toBe(false);
+    expect(trailing.state.selection.toJSON()).toEqual({
+      type: "gapcursor",
+      pos: trailing.state.doc.content.size,
+    });
+    trailing.view.dispatch(trailing.state.tr.insertText("x"));
+    expect(trailing.state.doc.children.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      kind,
+      "paragraph",
+    ]);
+    expect(trailing.state.doc.lastChild?.textContent).toBe("x");
+
+    // Leading Block: Ctrl+Home places a gap cursor before it; typing "x" prepends a paragraph.
+    const leading = new Editor({
+      element: document.createElement("div"),
+      extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+      content: {
+        type: "doc",
+        content: [block, { type: "paragraph", content: [{ type: "text", text: "after" }] }],
+      },
+    });
+    editors.push(leading);
+    Object.defineProperty(leading.view, "hasFocus", { value: () => true });
+    leading.commands.setTextSelection(leading.state.doc.content.size - 1);
+    press(leading, "Home", { ctrlKey: true });
+    expect(leading.state.selection instanceof NodeSelection).toBe(false);
+    expect(leading.state.selection.toJSON()).toEqual({ type: "gapcursor", pos: 0 });
+    leading.view.dispatch(leading.state.tr.insertText("x"));
+    expect(leading.state.doc.children.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      kind,
+      "paragraph",
+    ]);
+    expect(leading.state.doc.firstChild?.textContent).toBe("x");
+  },
+);
+
+test("without GapCursor, document-edge keys fall back to the nearest text and never select a non-text Block (#4838)", () => {
+  vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [
+      ...noteExtensions({ uniqueIds: false }).filter((ext) => ext.name !== "gapcursor"),
+      PageCaret,
+    ],
+    content: {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "before" }] },
+        { type: "horizontalRule" },
+      ],
+    },
+  });
+  editors.push(editor);
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+  // Simulate an editor without the gapCursor plugin (`createSelectionBetween` absent).
+  Object.defineProperty(editor.view, "someProp", { value: () => undefined });
+  editor.commands.setTextSelection(1);
+  press(editor, "End", { ctrlKey: true });
+  expect(editor.state.selection instanceof NodeSelection).toBe(false);
+  expect(editor.state.selection.$from.parent.textContent).toBe("before");
+  editor.view.dispatch(editor.state.tr.insertText("x"));
+  expect(editor.state.doc.children.map((node) => node.type.name)).toEqual([
+    "paragraph",
+    "horizontalRule",
+  ]);
+  expect(editor.state.doc.firstChild?.textContent).toBe("beforex");
 });

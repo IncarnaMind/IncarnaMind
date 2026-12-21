@@ -1,11 +1,12 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import type { AgentPairing } from "../../../core/api";
-import { askToFix } from "../askAboutNote";
+import { askToFix, fixAllLimit, fixAllPath } from "../askAboutNote";
 import { useAgentsToAsk } from "../askYourAi";
 import { buttonStyle } from "../components/ui";
+import { useChecksHandedFile } from "../handedFiles";
 import { useLanguage, useT } from "../i18n";
-import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
+import { useBackgroundAgent, useNoteAgentName, useNoteAskShown } from "../ownAiInNote";
 import { askedSentences } from "../unsupportedFixes";
 
 /**
@@ -24,11 +25,14 @@ export function useAskAll(
   const noteAgent = useBackgroundAgent(mindId);
   const noteAgentName = useNoteAgentName(mindId);
   const agent = noteAgent ? { ...noteAgent, name: noteAgentName } : first;
-  const count = useEditorState({
+  const path = fixAllPath(useNoteAskShown(mindId), useChecksHandedFile(mindId));
+  const total = useEditorState({
     editor,
     selector: ({ editor: current }) =>
       agent && (!editable || current.isEditable) ? askedSentences(current).length : 0,
   });
+  const limit = fixAllLimit(path);
+  const count = limit === null ? total : Math.min(total, limit);
   return agent && count >= least ? { agent, count } : null;
 }
 

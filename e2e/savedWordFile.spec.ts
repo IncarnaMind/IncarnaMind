@@ -2,6 +2,7 @@ import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -17,7 +18,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
   writeNote,
 } from "./app";
 
@@ -124,14 +124,7 @@ async function noteInFront(language: keyof typeof WORDS, mode: string) {
       words.lines.map((text) => ({ text })),
       { folderId },
     );
-    const folderRow = sidebarFolder(window, words.folder).getByTestId("folder-row");
-    if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-      await pointAndClick(window, folderRow);
-    }
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-    );
+    await openFromAllByKey(window, `mind:${mindId}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
     await writeFile(join(bin, "mode"), mode);
     await writeFile(join(bin, "mode.reply"), words.reply);
@@ -255,11 +248,23 @@ test("an upward conversation holds still under the pointer across the Word file 
     );
     const panelBefore = await boxOf(window, '[data-testid="note-ask-panel"]');
 
-    // Pointer descending through the approach band above the top row holds height through hand-over.
-    await window.mouse.move(beforeHandOver.x, panelBefore.top - 60, { steps: 2 });
+    // Pointer descending through the approach band above the top row holds height through hand-over:
+    // keep moving inside the 82 px band while waiting for the external Word save to open its tab,
+    // so the test models an approaching pointer instead of parking motionless past POINTER_REST_MS.
+    const tabs = window.locator('[role="tab"]');
+    let offset = 60;
+    await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 2 });
     await stepTo(2);
-    await window.mouse.move(beforeHandOver.x, panelBefore.top - 20, { steps: 4 });
-    await expect(window.locator('[role="tab"]')).toHaveCount(2, { timeout: 15_000 });
+    await expect
+      .poll(
+        async () => {
+          offset = offset > 14 ? offset - 4 : 60;
+          await window.mouse.move(beforeHandOver.x, panelBefore.top - offset, { steps: 1 });
+          return tabs.count();
+        },
+        { timeout: 15_000, intervals: [80] },
+      )
+      .toBe(2);
     const duringHandOver = await boxOf(
       window,
       '[data-testid="note-ask-panel"] [data-testid="conversation-name"]',
@@ -268,7 +273,7 @@ test("an upward conversation holds still under the pointer across the Word file 
 
     // Pointer resting on the top row keeps holding past the body rest window: 0 px shift as its
     // Saved file card appears, card scrolls into view, and a single press moves to the left.
-    await window.mouse.move(beforeHandOver.x, beforeHandOver.y, { steps: 4 });
+    await window.mouse.move(beforeHandOver.x, beforeHandOver.y, { steps: 1 });
     await window.waitForTimeout(650);
     await stepTo(3);
     const card = panel.getByTestId("note-column-saved");

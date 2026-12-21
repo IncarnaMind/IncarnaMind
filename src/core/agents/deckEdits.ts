@@ -19,13 +19,17 @@ import type { DeckChange, DeckCitationRecord } from "../exports/pptxPatch/deckCh
 import type { ShapeBox } from "../exports/pptxPatch/shapeEdit";
 import type { AdmittedPairing } from "./access";
 import type { AgentCitation } from "./citations";
-import { extractCitationToken, rewriteInlineQuoteTags, sentenceRefTag } from "./inlineCitations";
+import {
+  extractCitationToken,
+  type InlineScanOptions,
+  rewriteInlineQuoteTags,
+  sentenceRefTag,
+} from "./inlineCitations";
 import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError } from "./refusals";
 import {
   DEFAULT_RESULT_BOUND,
   fitWhile,
-  RESULT_BYTES,
   type ResultBound,
   resultFits,
   safeSlice,
@@ -33,9 +37,6 @@ import {
 
 const READS_DOCUMENTS: Effect = { action: "read", scope: { kind: "documents" } };
 const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
-
-/** Maximum serialized size of `read_deck`'s result, shared with every Tool (#3941). */
-export const MAX_READ_DECK_CHARS = RESULT_BYTES;
 
 /** Hard upper bound on pixel coordinates so EMU conversion stays well inside OOXML limits (#149 S12). */
 const MAX_BOX_PX = 20_000;
@@ -89,6 +90,7 @@ export interface DeckEditToolContext {
   ): { document: string; location: string | null; quote: string } | null;
   readDeckBytes(documentId: string): Promise<Uint8Array>;
   resolveCitation(pairing: AdmittedPairing, token: string): AgentCitation | null;
+  codeSpanScanOptions?(pairing: AdmittedPairing): InlineScanOptions;
   propose: (input: {
     documentId: string;
     agentName: string;
@@ -387,35 +389,28 @@ function resolveChangeCitations(
 ): { cleaned: string[]; citations: DeckCitationRecord[] } {
   const tokens: string[] = [];
   const malformed: string[] = [];
-  const scanned = rewriteInlineQuoteTags(paragraphs, (tag) => {
-    if (tag.kind === "sentence") {
-      tokens.push(extractCitationToken(tag.raw));
-    } else if (tag.kind === "sentence-list") {
-      for (const ref of tag.refs) {
-        tokens.push(extractCitationToken(sentenceRefTag(ref)));
-      }
-    } else {
-      malformed.push(tag.raw);
-    }
-    return null;
-  });
-  const cleaned = scanned.map((paragraph) =>
-    paragraph
-      .replace(MINTED_CITE_TAG, (_full, token: string) => {
-        tokens.push(token);
-        return "";
-      })
+  const scanned = rewriteInlineQuoteTags(
+    paragraphs,
+    (tag) => {
+      if (tag.kind === "sentence") tokens.push(extractCitationToken(tag.raw));
+      else if (tag.kind === "sentence-list")
+        tokens.push(...tag.refs.map((ref) => extractCitationToken(sentenceRefTag(ref))));
+      else malformed.push(tag.raw);
+      return null;
+    },
+    context.codeSpanScanOptions?.(pairing),
+  );
+  const cleaned = scanned.map((paragraph) => {
+    for (const match of paragraph.matchAll(MINTED_CITE_TAG)) tokens.push(match[1] ?? "");
+    return paragraph
+      .replace(MINTED_CITE_TAG, "")
       .replace(/\s{2,}/g, " ")
       .replace(/\s+([.,;:!?])/g, "$1")
-      .trimEnd(),
-  );
-  if (Array.isArray(explicit)) {
-    for (const item of explicit) {
-      if (typeof item === "string" && item.trim() !== "") {
-        tokens.push(extractToken(item));
-      }
-    }
-  }
+      .trimEnd();
+  });
+  if (Array.isArray(explicit))
+    for (const item of explicit)
+      if (typeof item === "string" && item.trim() !== "") tokens.push(extractToken(item));
   const seen = new Set<string>();
   const citations: DeckCitationRecord[] = [];
   for (const token of tokens) {
@@ -425,11 +420,11 @@ function resolveChangeCitations(
     if (resolved) citations.push(toDeckCitation(resolved, context.t));
     else unfound.push(token);
   }
-  for (const raw of malformed) {
-    if (seen.has(raw)) continue;
-    seen.add(raw);
-    unfound.push(raw);
-  }
+  for (const raw of malformed)
+    if (!seen.has(raw)) {
+      seen.add(raw);
+      unfound.push(raw);
+    }
   return { cleaned, citations };
 }
 

@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
@@ -13,19 +13,15 @@ import { figureCitations } from "../../src/core/answers/citedVersions";
 import type {
   Citation,
   ClaimCheckAttributes,
-  ClaimJudgment,
   FigureCheckAttributes,
-  FigureCheckResult,
   FigureFinding,
   FigureInput,
 } from "../../src/core/api";
 import { MIND_CONTENT_FIELD } from "../../src/core/api";
 import { figureScheduleBook } from "../../src/core/exports/figureScheduleBook";
-import { augmentFigureFooting, figureSchedule } from "../../src/core/figureSchedule";
+import { figureSchedule } from "../../src/core/figureSchedule";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
-import { partWithResult, resultFromParts } from "../../src/shared/claimParts";
-import { aggregateFigureResults } from "../../src/shared/figureChecks";
 import { childrenOf, lineShows, rowOpens } from "../../src/shared/figureSchedule";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { addSignOff, figureSignOffBasis } from "../../src/shared/signOffs";
@@ -335,233 +331,6 @@ function sourceTable(lines: string[], stored: Readonly<Record<string, number>> =
   return { documents, input };
 }
 
-test("a matching source total names an omitted source row only from a checked exact cell", () => {
-  const blocks = note(
-    table(
-      row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-      row(cell("l1", "A"), cell("a1", "10")),
-      row(cell("l2", "B"), cell("a2", "20")),
-      row(cell("lt", "Total"), cell("at", "35")),
-    ),
-  );
-  const source = sourceTable(["Item\tAmount", "A\t10", "B\t20", "C\t5", "Total\t35"]);
-  const results = figuresInMind(blocks).map((occurrence, index): FigureCheckResult => {
-    const input = source.input(index === 2 ? 5 : index + 2);
-    return {
-      ...finding(occurrence),
-      sourceInput: input,
-      result: {
-        verdict: "supported",
-        evidence: input.citation,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
-        versions: [{ documentId: "accounts", contentHash: "v1" }],
-        excluded: [],
-      },
-    };
-  });
-  const result = augmentFigureFooting(
-    blocks,
-    { ...aggregateFigureResults(results, null), figures: results, remainder: null },
-    source.documents,
-  );
-  const total = result.figures?.at(-1);
-  expect(total?.result.verdict).toBe("supported");
-  expect(total?.footing).toMatchObject([{ axis: "row", sum: 30, agrees: false }]);
-  expect(total?.sourceFooting).toMatchObject([
-    {
-      axis: "row",
-      componentIds: results.slice(0, 2).map((row) => row.id),
-      sum: 35,
-      agrees: true,
-      inputs: [
-        { label: "C", number: { value: 5 }, cell: { ref: "B4" }, citation: { check: "found" } },
-      ],
-    },
-  ]);
-  expect(result.verdict).toBe("unsupported");
-  const owned = augmentFigureFooting(
-    blocks,
-    resultFromParts([
-      partWithResult(
-        { kind: "fact", span: { start: 0, end: 2 } },
-        { ...aggregateFigureResults(results, null), figures: results, remainder: null },
-      ),
-    ]),
-    source.documents,
-  );
-  expect(owned.verdict).toBe("unsupported");
-  expect(owned.parts?.[0]?.figures?.at(-1)?.footing).toEqual(total?.footing);
-  expect(owned.parts?.[0]?.figures?.at(-1)?.sourceFooting).toEqual(total?.sourceFooting);
-  expect(resultFromParts(owned.parts ?? [])).toEqual(owned);
-});
-
-test("a source row whose cell stores more than it shows still foots the source total", () => {
-  const blocks = note(
-    table(
-      row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-      row(cell("l1", "A"), cell("a1", "10")),
-      row(cell("l2", "B"), cell("a2", "20")),
-      row(cell("lt", "Total"), cell("at", "35")),
-    ),
-  );
-  const source = sourceTable(["Item\tAmount", "A\t10", "B\t20", "C\t5", "Total\t35"], {
-    B2: 10.4,
-    B4: 4.6,
-  });
-  const results = figuresInMind(blocks).map((occurrence, index): FigureCheckResult => {
-    const input = source.input(index === 2 ? 5 : index + 2);
-    return {
-      ...finding(occurrence),
-      sourceInput: input,
-      result: {
-        verdict: "supported",
-        evidence: input.citation,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
-        versions: [{ documentId: "accounts", contentHash: "v1" }],
-        excluded: [],
-      },
-    };
-  });
-  const result = augmentFigureFooting(
-    blocks,
-    { ...aggregateFigureResults(results, null), figures: results, remainder: null },
-    source.documents,
-  );
-  expect(result.figures?.at(-1)?.sourceFooting).toMatchObject([
-    {
-      axis: "row",
-      sum: 35,
-      agrees: true,
-      inputs: [{ label: "C", number: { value: 4.6 }, cell: { ref: "B4", stored: 4.6 } }],
-    },
-  ]);
-});
-
-test("the writer's own view beside its figures leaves the sentence its figures' result, a total that doesn't add up included", () => {
-  const blocks = note(
-    table(
-      row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-      row(cell("l1", "A"), cell("a1", "10")),
-      row(cell("l2", "B"), cell("a2", "20")),
-      row(cell("lt", "Total"), cell("at", "35")),
-    ),
-  );
-  const source = sourceTable(["Item\tAmount", "A\t10", "B\t20", "C\t5", "Total\t35"]);
-  const results = figuresInMind(blocks).map((occurrence, index): FigureCheckResult => {
-    const input = source.input(index === 2 ? 5 : index + 2);
-    return {
-      ...finding(occurrence),
-      sourceInput: input,
-      result: {
-        verdict: "supported",
-        evidence: input.citation,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
-        versions: [{ documentId: "accounts", contentHash: "v1" }],
-        excluded: [],
-      },
-    };
-  });
-  const view: ClaimJudgment = {
-    verdict: "unsupported",
-    evidence: null,
-    says: null,
-    unsupported: {
-      reason: "The accounts say nothing of what to do.",
-      covered: null,
-      uncovered: null,
-      word: "own-view",
-    },
-    calculation: null,
-    citedCaseUnchecked: false,
-    citedCaseFound: false,
-    versions: [{ documentId: "accounts", contentHash: "v1" }],
-    excluded: [],
-  };
-  const aggregate = aggregateFigureResults(results, view);
-  expect(aggregate).toMatchObject({ verdict: "supported", unsupported: null });
-  const owned = augmentFigureFooting(
-    blocks,
-    resultFromParts([
-      partWithResult(
-        { kind: "fact", span: { start: 0, end: 2 } },
-        { ...aggregate, figures: results, remainder: view },
-      ),
-    ]),
-    source.documents,
-  );
-  expect(owned.parts?.[0]?.figures?.at(-1)?.footing).toMatchObject([{ sum: 30, agrees: false }]);
-  expect(owned).toMatchObject({ verdict: "unsupported", unsupported: { reason: null } });
-  expect(owned.remainder).toMatchObject({ unsupported: { word: "own-view" } });
-});
-
-test("a sentence's record cites and the versions they read stay through the footing", () => {
-  const blocks = note(
-    table(
-      row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-      row(cell("l1", "A"), cell("a1", "10")),
-      row(cell("lt", "Total"), cell("at", "10")),
-    ),
-  );
-  const source = sourceTable(["Item\tAmount", "A\t10", "Total\t10"]);
-  const results = figuresInMind(blocks).map((occurrence, index): FigureCheckResult => {
-    const input = source.input(index + 2);
-    return {
-      ...finding(occurrence),
-      sourceInput: input,
-      result: {
-        verdict: "supported",
-        evidence: input.citation,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
-        versions: [{ documentId: "accounts", contentHash: "v1" }],
-        excluded: [],
-      },
-    };
-  });
-  const aggregate = aggregateFigureResults(results, null);
-  const recordCites = [
-    {
-      raw: "Ex. 7 at 3",
-      outcome: "not-found" as const,
-      documentId: "exhibit",
-      contentHash: "e1",
-    },
-  ];
-  const result = augmentFigureFooting(
-    blocks,
-    {
-      ...aggregate,
-      versions: [...aggregate.versions, { documentId: "exhibit", contentHash: "e1" }],
-      recordCites,
-      figures: results,
-      remainder: null,
-    },
-    source.documents,
-  );
-  expect(result.recordCites).toEqual(recordCites);
-  expect(result.versions).toEqual(
-    expect.arrayContaining([
-      { documentId: "accounts", contentHash: "v1" },
-      { documentId: "exhibit", contentHash: "e1" },
-    ]),
-  );
-});
-
 function findBlock(blocks: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlElement {
   const pending = [...blocks.toArray()];
   while (pending.length > 0) {
@@ -591,33 +360,6 @@ function markOccurrence(
   });
   return child;
 }
-
-function checkedResult(
-  occurrence: ReturnType<typeof figuresInMind>[number],
-  input: ReturnType<ReturnType<typeof sourceTable>["input"]>,
-): FigureCheckResult {
-  return {
-    ...finding(occurrence),
-    sourceInput: input,
-    result: {
-      verdict: "supported",
-      evidence: input.citation,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
-      versions: [{ documentId: "accounts", contentHash: "v1" }],
-      excluded: [],
-    },
-  };
-}
-
-const joinedResult = (figures: FigureCheckResult[]) => ({
-  ...aggregateFigureResults(figures, null),
-  figures,
-  remainder: null,
-});
 
 test.each([false, true])("a changed header does not reuse a resolved scale (kept=%s)", (kept) => {
   const blocks = note(
@@ -694,87 +436,6 @@ test("a selected-only run excludes the unselected child's earlier request from p
   });
   expect(project(blocks).progress).toEqual({ done: 0, total: 1 });
 });
-
-test("horizontal source proof uses actual source columns rather than matching equal values", () => {
-  const blocks = note(
-    table(
-      row(
-        cell("h0", "Item", true),
-        cell("h1", "A", true),
-        cell("h2", "B", true),
-        cell("ht", "Total", true),
-      ),
-      row(cell("l1", "Revenue"), cell("a1", "10"), cell("b1", "20"), cell("t1", "40")),
-    ),
-  );
-  const source = sourceTable(["Item\tA\tB\tC\tTotal", "Revenue\t10\t20\t10\t40"]);
-  const results = figuresInMind(blocks).map((occurrence, index) =>
-    checkedResult(occurrence, source.input(2, index === 2 ? 4 : index + 1)),
-  );
-  const result = augmentFigureFooting(blocks, joinedResult(results), source.documents);
-  expect(result.figures?.at(-1)?.sourceFooting).toMatchObject([
-    {
-      axis: "column",
-      sum: 40,
-      agrees: true,
-      inputs: [{ label: "C", number: { value: 10 }, cell: { ref: "D2" } }],
-    },
-  ]);
-});
-
-test("a source's own inconsistent sum is proved rather than inferred from a residual", () => {
-  const blocks = note(
-    table(
-      row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-      row(cell("l1", "A"), cell("a1", "10")),
-      row(cell("l2", "B"), cell("a2", "20")),
-      row(cell("lt", "Total"), cell("at", "35")),
-    ),
-  );
-  const source = sourceTable(["Item\tAmount", "A\t10", "B\t20", "C\t4", "Total\t35"]);
-  const results = figuresInMind(blocks).map((occurrence, index) =>
-    checkedResult(occurrence, source.input(index === 2 ? 5 : index + 2)),
-  );
-  expect(
-    augmentFigureFooting(blocks, joinedResult(results), source.documents).figures?.at(-1)
-      ?.sourceFooting,
-  ).toMatchObject([
-    { sum: 34, agrees: false, inputs: [{ number: { value: 4 }, cell: { ref: "B4" } }] },
-  ]);
-});
-
-test.each(["unrelated-version", "unread-row", "over-limit"] as const)(
-  "%s source evidence never produces an invented omission",
-  (problem) => {
-    const extra =
-      problem === "over-limit"
-        ? Array.from({ length: 31 }, (_, index) => `C${index}\t1`)
-        : [`C\t${problem === "unread-row" ? "N/A" : "5"}`];
-    const total = problem === "over-limit" ? "61" : "35";
-    const blocks = note(
-      table(
-        row(cell("h0", "Item", true), cell("h1", "Amount", true)),
-        row(cell("l1", "A"), cell("a1", "10")),
-        row(cell("l2", "B"), cell("a2", "20")),
-        row(cell("lt", "Total"), cell("at", total)),
-      ),
-    );
-    const lines = ["Item\tAmount", "A\t10", "B\t20", ...extra, `Total\t${total}`];
-    const source = sourceTable(lines);
-    const results = figuresInMind(blocks).map((occurrence, index) => {
-      const read = source.input(index === 2 ? lines.length : index + 2);
-      const input =
-        problem === "unrelated-version" && index === 0
-          ? { ...read, citation: { ...read.citation, contentHash: "another-version" } }
-          : read;
-      return checkedResult(occurrence, input);
-    });
-    expect(
-      augmentFigureFooting(blocks, joinedResult(results), source.documents).figures?.at(-1)
-        ?.sourceFooting,
-    ).toEqual([]);
-  },
-);
 
 test("atom-owned Check closure retains source, unit and supplemental references", () => {
   const source = sourceTable(["Item\tAmount", "A\t10"]);
@@ -1345,4 +1006,40 @@ test("an Analysis table's row opens to its columns whatever it shows (#2378)", (
   expect(rowOpens({ shown: { state: "not-checked", reason: "unread" }, calculated: null })).toBe(
     "notice",
   );
+});
+
+// protects=a Note's Figure schedule reads each figure's checked sentence and each cell's column once, so it grows with the Note (#1741); fails_when=each figure looks through every checked sentence and every cell of its table, as on 4 times the rows it read 15 times as much
+test("reads a table's figures as many times again as the table has rows again, at 40 rows or 160", () => {
+  const readsFor = (rows: number) => {
+    const blocks = note(
+      table(
+        row(
+          cell("h0", "Item", true),
+          cell("h1", "A", true),
+          cell("h2", "B", true),
+          cell("ht", "Total", true),
+        ),
+        ...Array.from({ length: rows }, (_, at) =>
+          row(
+            cell(`l${at}`, `Line ${at}`),
+            cell(`a${at}`, "10"),
+            cell(`b${at}`, "20"),
+            cell(`t${at}`, "30"),
+          ),
+        ),
+      ),
+    );
+    for (const occurrence of figuresInMind(blocks)) markOccurrence(blocks, occurrence);
+    const read = vi.spyOn(Y.XmlElement.prototype, "getAttribute");
+    try {
+      const schedule = project(blocks);
+      return { rows: schedule.rows.length, reads: read.mock.calls.length };
+    } finally {
+      read.mockRestore();
+    }
+  };
+  const small = readsFor(40);
+  const large = readsFor(160);
+  expect(large.rows).toBe(small.rows * 4);
+  expect(large.reads).toBeLessThan(small.reads * 6);
 });

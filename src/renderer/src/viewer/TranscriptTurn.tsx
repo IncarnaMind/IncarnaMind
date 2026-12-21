@@ -1,6 +1,6 @@
-import { Fragment, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, memo, useEffect, useRef, useState } from "react";
 import type { Document, TranscriptSpeakers } from "../../../core/api";
-import { clockTime, paddedClockTime } from "../../../shared/clock";
+import { clockTime } from "../../../shared/clock";
 import { shownSpeaker, type TranscriptLine } from "../../../shared/speakers";
 import { joinsUnspaced } from "../../../shared/transcriptTurns";
 import { atTime } from "../../../shared/wordTimes";
@@ -21,15 +21,23 @@ const FOOT_PX = 70;
  */
 const AIM_REST_MS = 80;
 
-/** A part's words, the one being played washed and the caret before the one it is at. */
-function PartWords({
+/**
+ * A part's words, the one being played washed and the caret before the one it is at. While the
+ * Meeting is in progress nothing acts on a word, and `plainText` makes the part one text run:
+ * Chromium walks every layout object after each layout (for the title bar's drag regions), so
+ * each word element made every arriving line of a long Transcript slower (#4351). What is anchored
+ * in the text is put back when this changes: `lineAnchors.ts`.
+ */
+const PartWords = memo(function PartWords({
   row,
   meetingId,
+  plainText,
   playable,
   caretAt,
 }: {
   row: PartRow;
   meetingId: string | null;
+  plainText: boolean;
   playable: boolean;
   caretAt: number | null;
 }) {
@@ -62,8 +70,17 @@ function PartWords({
       scroller.scrollTop += shown.top - view.top - view.height / 3;
     }
   }, [reached]);
+  // A key for each form: putting a quote's marks in and out leaves nodes React still holds
+  // detached, and it throws removing them one by one; it takes the whole span out instead (#4351).
+  if (plainText) {
+    return (
+      <span key="text" ref={text}>
+        {row.pieces.map((piece) => piece.text).join("")}
+      </span>
+    );
+  }
   return (
-    <span ref={text}>
+    <span key="words" ref={text}>
       {row.pieces.map((piece) =>
         piece.word ? (
           <span
@@ -84,7 +101,7 @@ function PartWords({
       )}
     </span>
   );
-}
+});
 
 /** Words being said, not yet final: at the end of the turn they go on, greyed. */
 export interface Saying {
@@ -97,7 +114,7 @@ export interface Saying {
  * play from a word and split at one. Its lines run on in paragraphs; a line the transcriber cut
  * inside a sentence reads on without a break.
  */
-export function TranscriptTurn({
+export const TranscriptTurn = memo(function TranscriptTurn({
   turn,
   meetingId,
   focused,
@@ -109,6 +126,7 @@ export function TranscriptTurn({
   caret,
   rest,
   saying,
+  plainText,
   onFocus,
   onKeyDown,
   onWord,
@@ -129,6 +147,8 @@ export function TranscriptTurn({
   caret: { line: string; at: number } | null;
   rest: { step: SpeakersStep; done(): void } | null;
   saying: Saying | null;
+  /** Whether its Meeting is in progress: the lines are one text run, not an element a word. */
+  plainText: boolean;
   onFocus(row: PartRow): void;
   onKeyDown(event: KeyboardEvent<HTMLElement>, row: PartRow): void;
   onWord(row: PartRow, at: number): void;
@@ -176,7 +196,7 @@ export function TranscriptTurn({
       className="transcript-turn group"
     >
       <span data-quote-skip="" className="transcript-time">
-        {paddedClockTime(turn.startMs)}
+        {clockTime(turn.startMs)}
       </span>
       <div ref={body} className="min-w-0">
         {turn.speaker !== null &&
@@ -223,6 +243,7 @@ export function TranscriptTurn({
                     <PartWords
                       row={row}
                       meetingId={meetingId}
+                      plainText={plainText}
                       playable={playable(row)}
                       caretAt={caretAt}
                     />
@@ -278,4 +299,4 @@ export function TranscriptTurn({
       ) : null}
     </li>
   );
-}
+});

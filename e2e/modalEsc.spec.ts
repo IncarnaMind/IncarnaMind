@@ -1,9 +1,7 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
-  addDocuments,
   agentsToConnect,
   createDataFolder,
   dismissChatSetup,
@@ -47,30 +45,11 @@ interface DialogCase {
 
 const settingsButton = (language: Language) => (language === "en" ? "Settings" : "设置");
 
-/** A Document's Tags menu names the Tags dialog. */
-async function openTagsDialog(window: Page): Promise<void> {
-  const row = window.getByTestId("document-list-item").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("document-tags-menu"));
-  await pointAndClick(
-    window,
-    row.getByTestId("document-tags-popover").getByTestId("open-tags-dialog"),
-  );
-}
-
 /** The sidebar's + menu, then More, then Add a web page. */
 async function openAddWebPage(window: Page): Promise<void> {
   await pointAndClick(window, window.getByTestId("plus-menu"));
   await pointAndClick(window, window.getByTestId("plus-more"));
   await pointAndClick(window, window.getByTestId("plus-add-web-page"));
-}
-
-/** The front Note's ⋯ menu in the sidebar, then History. */
-async function openHistory(window: Page): Promise<void> {
-  const row = window.getByTestId("mind-row").first();
-  await row.hover();
-  await pointAndClick(window, row.getByTestId("mind-menu"));
-  await pointAndClick(window, row.getByTestId("mind-actions").getByTestId("mind.history"));
 }
 
 /** Help ▸ Send feedback, as the application menu has it. */
@@ -100,17 +79,6 @@ const CASES: readonly DialogCase[] = [
     },
   },
   {
-    name: "Manage Tags",
-    testId: "tags-dialog",
-    prepare: async (window, sources) => {
-      const path = join(sources, "Tides.md");
-      await writeFile(path, "# Tides\n\nSpring tides come twice a month, at new and full moon.\n");
-      await addDocuments(window, [path]);
-    },
-    open: (window) => openTagsDialog(window),
-    ask: (window) => openTagsDialog(window),
-  },
-  {
     name: "Send feedback",
     testId: "feedback-dialog",
     open: (_window, app, language) => openFeedback(app, language),
@@ -121,13 +89,6 @@ const CASES: readonly DialogCase[] = [
     testId: "add-web-page-dialog",
     open: (window) => openAddWebPage(window),
     ask: (window) => openAddWebPage(window),
-  },
-  {
-    name: "History",
-    testId: "history",
-    prepare: (window) => newMind(window),
-    open: (window) => openHistory(window),
-    ask: (window) => openHistory(window),
   },
   {
     name: "Export options",
@@ -191,17 +152,19 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    // A provider chosen before choosing was the consent: the first Question asks.
+    // A provider chosen before choosing was the consent: the first check asks.
     await saveProviderUnasked(window, {
       kind: "openai-compatible",
       baseUrl: "https://llm.example.com/v1",
       modelId: "example-model",
     });
     await newMindAndType(window, "Alpha");
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("A first Question?");
     const consent = window.getByTestId("consent-dialog");
-    await window.keyboard.press("Enter");
+    // Not awaited: the check waits on the dialog's answer.
+    await window.evaluate(() => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      void core.checkClaim({ claim: "A first claim." });
+    });
     await expect(consent).toBeVisible();
 
     // Esc is the dialog's own to refuse, and the shared rule leaves a refused Esc alone.

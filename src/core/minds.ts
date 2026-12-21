@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
 import { parseKind } from "./mindAccess";
+import { parseSearchScope } from "./scope";
 import { isChatModelChoice } from "./settings";
 import type { Database } from "./storage";
 
@@ -55,7 +56,9 @@ export function parseFolderChoice(folderId: unknown): string | null {
 }
 
 /** What the store needs to make a Mind; making it `headed` is the core's (`makeMind`). */
-export type NewMind = Required<Omit<CreateMindInput, "headed" | "model">>;
+export type NewMind = Required<
+  Omit<CreateMindInput, "headed" | "model" | "scope" | "discardIfLeftEmpty">
+>;
 
 export function parseCreateMindInput(input: unknown): NewMind {
   if (input === undefined) return { title: "", kind: DEFAULT_MIND_KIND, folderId: null };
@@ -72,6 +75,13 @@ export function parseMindModel(model: unknown): ChatModelChoice | null {
   if (!isChatModelChoice(model)) throw new InvalidInputError({ key: "error.question.model" });
   return model;
 }
+
+/** What `createMind` makes a Note with besides its row: its heading, model and Search scope. */
+export const madeMindOptions = (input: unknown) => ({
+  headed: isRecord(input) && input.headed === true,
+  model: isRecord(input) ? parseMindModel(input.model) : null,
+  scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
+});
 
 /** A list of ids, each once, in order. */
 export function parseIds(ids: unknown, what: string): string[] {
@@ -236,7 +246,24 @@ export function createMinds(db: Database, now: () => string) {
 
     /** Brings back a deleted Mind (the caller checks it may). Its content rows are the caller's. */
     restore(mindId: string): void {
-      db.run("UPDATE minds SET deleted_at = NULL, updated_at = ? WHERE id = ?", [now(), mindId]);
+      db.run(
+        "UPDATE minds SET deleted_at = NULL, discarded_at = NULL, updated_at = ? WHERE id = ?",
+        [now(), mindId],
+      );
+    },
+
+    /** Marks a Mind deleted at `at` as discarded: never listed, purged at the next start (#1337). */
+    discard(mindId: string, at: string): void {
+      db.run("UPDATE minds SET discarded_at = ? WHERE id = ? AND deleted_at = ?", [at, mindId, at]);
+    },
+
+    /** The discarded Minds not yet purged. */
+    discardedIds(): string[] {
+      return db
+        .all<{ id: string }>(
+          "SELECT id FROM minds WHERE discarded_at IS NOT NULL AND deleted_at IS NOT NULL AND purged_at IS NULL",
+        )
+        .map((row) => row.id);
     },
 
     /**

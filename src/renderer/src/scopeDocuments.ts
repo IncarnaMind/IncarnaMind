@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SearchScope } from "../../core/api";
+import type { ClaimCheckScope, SearchScope } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
 import { type ScopeKind, scopeName } from "../../shared/searchScope";
 import { core } from "./core";
@@ -22,19 +22,6 @@ export const useFolderHoldsDocuments = (folderId: string | null): boolean =>
   useAppStore(
     (state) => folderId !== null && (scopeCounts(libraryOf(state)).get(folderId) ?? 0) > 0,
   );
-
-/** As `useFolderHoldsDocuments`, read now: a Question asked outside React searches the same. */
-export const folderHoldsDocumentsNow = (folderId: string | null): boolean =>
-  folderId !== null && (scopeCounts(libraryOf(useAppStore.getState())).get(folderId) ?? 0) > 0;
-
-/**
- * Whether a Search scope holds no Document that can be searched now (#748):
- * false for none (every Document), and until the core has answered. Asked
- * again when Documents come or change.
- */
-export function useScopeEmpty(scope: SearchScope | null): boolean {
-  return useScopeDocumentCount(scope, { everyDocument: false }) === 0;
-}
 
 /**
  * How many Documents a Search scope holds that can be searched now; null scope: every Document,
@@ -82,6 +69,44 @@ export function useScopeDocumentCount(
 }
 
 /**
+ * For the Check of a Note with no Search scope of its own, asked while `shown`: the AI that runs it
+ * and how many Documents it may search, when fewer than every Document (#4292). Asked again when
+ * Documents or what the AI was given change.
+ */
+export function useCheckReach(
+  mindId: string,
+  shown: boolean,
+): { agent: string; documents: number } | null {
+  const [reach, setReach] = useState<{ agent: string; documents: number } | null>(null);
+  const [asked, setAsked] = useState(0);
+  const documents = useAppStore((store) =>
+    store.documents.map((each) => `${each.id}:${each.status}:${each.fileStatus}`).join("|"),
+  );
+  useEffect(() => core.on("agents.changed", () => setAsked((each) => each + 1)), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `documents` and `asked` are when to ask again.
+  useEffect(() => {
+    if (!shown) {
+      setReach(null);
+      return;
+    }
+    let current = true;
+    core
+      .checkReach(mindId)
+      .then((found) => {
+        if (current) setReach(found);
+      })
+      .catch((error: unknown) => {
+        console.warn("Couldn't read what the AI that checks this Note may search.", error);
+        if (current) setReach(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [mindId, shown, documents, asked]);
+  return reach;
+}
+
+/**
  * A Search scope as a check's card names it: its first Folder, Tag or Document as named now
  * (`deleted` since: its kind's deleted name), and how many more it names; null for every Document.
  */
@@ -112,6 +137,22 @@ export function useScopeName(
       deleted: named.name === null,
     }
   );
+}
+
+/** The chosen Documents a landed check couldn't search, as one line under its scope (#4292). */
+export function useNotReadLine(scope: ClaimCheckScope): string | null {
+  const t = useT();
+  const documents = useAppStore((state) => state.documents);
+  if (!scope.chosen || !scope.searched) return null;
+  const searched = new Set(scope.searched.documentIds);
+  const left = scope.chosen.documentIds.filter((id) => !searched.has(id));
+  const first = left[0];
+  if (first === undefined) return null;
+  const name =
+    documents.find((each) => each.id === first)?.name ?? t("scope.chip.deleted.document");
+  return left.length === 1
+    ? t("claim.checkedIn.notRead", { name })
+    : t("claim.checkedIn.notRead.more", { name, count: left.length - 1, total: left.length });
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {

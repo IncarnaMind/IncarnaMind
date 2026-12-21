@@ -12,10 +12,7 @@
 //   5. macOS is Apple silicon only (#2199): no app that runs on Intel Macs (lipo reads each one's
 //      architectures on macOS), no Intel or universal installer, and latest-mac.yml, which the
 //      auto-updater reads, offers arm64 files and nothing else.
-//   6. Each macOS and Linux x64 app has python-native/runtime.json beside app.asar, with the size
-//      and SHA-256 of the Python run_code downloads on first use (ADR-0025), for its own platform;
-//      and no app holds that archive, which is never shipped (npm run python:native).
-//   7. Each macOS app has the calendar helper (#190) and the call watcher (#208) beside app.asar,
+//   6. Each macOS app has the calendar helper (#190) and the call watcher (#208) beside app.asar,
 //      executable and for Apple silicon (lipo reads them on macOS), and no other app has them.
 // Usage: node scripts/check-package.mjs [dist-folder]   (default: dist)
 // Exit code 1 when a check fails.
@@ -36,10 +33,12 @@ const MAX_ASAR_BYTES = 157_000_000;
 // and about 5 MB, so a mistake of that size trips it. A PR's CI builds no installers; the release
 // build is the first to measure the others. The Windows installer measured 242.9 MB in
 // 0.1.0-alpha.6's build, 0.9 MB over that estimate, so its limit is that size and about 5 MB.
+// The macOS dmg measured 270.1 MB and the zip 262.5 MB in 0.1.0-alpha.9's build (269.4 and
+// 261.9 MB in 0.1.0-alpha.8), so their limits are those sizes and about 5 MB.
 const MAX_INSTALLER_BYTES = {
 	".AppImage": 275_000_000,
-	".dmg": 270_000_000,
-	".zip": 263_000_000,
+	".dmg": 275_000_000,
+	".zip": 268_000_000,
 	".exe": 248_000_000,
 	".deb": 226_000_000,
 };
@@ -165,40 +164,6 @@ for (const asar of asars) {
 	const rootNotice = join(dirname(asar), "notices", "NOTICE");
 	if (!existsSync(rootNotice) || !readFileSync(rootNotice).equals(readFileSync("NOTICE"))) {
 		failures.push(`${asar} is missing notices/NOTICE matching root NOTICE`);
-	}
-}
-
-/** The platform of the Python run_code downloads for the app of `asar`; null where there is none. */
-function nativePythonPlatform(asar) {
-	if (asar.includes(`${sep}mac-arm64${sep}`)) return "darwin-arm64";
-	if (asar.includes(`${sep}linux-unpacked${sep}`)) return "linux-x64";
-	return null;
-}
-
-for (const asar of asars) {
-	const app = join(distDir, relative(distDir, asar).split(sep)[0] ?? "");
-	for (const archive of files.filter((file) => file.startsWith(`${app}${sep}`))) {
-		if (/^python-runtime-.*\.tar\.zst$/.test(basename(archive))) {
-			failures.push(`${archive} is run_code's Python, which the app downloads and never ships`);
-		}
-	}
-	const platform = nativePythonPlatform(asar);
-	if (!platform) continue;
-	let runtime;
-	try {
-		runtime = JSON.parse(readFileSync(join(dirname(asar), "python-native", "runtime.json"), "utf8"));
-	} catch {
-		failures.push(`${asar} has no python-native/runtime.json beside it (npm run python:native)`);
-		continue;
-	}
-	if (!/^[0-9a-f]{64}$/.test(runtime?.sha256) || !Number.isSafeInteger(runtime?.size) || runtime.size <= 0) {
-		failures.push(`${asar}: python-native/runtime.json gives no SHA-256 and size for run_code's Python`);
-	}
-	if (runtime?.platform !== platform) {
-		failures.push(`${asar}: python-native/runtime.json is for ${runtime?.platform}, not ${platform}`);
-	}
-	if (!String(runtime?.url).startsWith("https://")) {
-		failures.push(`${asar}: python-native/runtime.json downloads run_code's Python from ${runtime?.url}, not over https`);
 	}
 }
 

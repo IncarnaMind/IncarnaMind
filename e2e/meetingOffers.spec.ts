@@ -65,6 +65,21 @@ const notifications = (app: ElectronApplication) =>
     HOOKS,
   );
 
+const visibleWindowCount = (app: ElectronApplication) =>
+  app.evaluate(
+    ({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((each) => each.isVisible()).length,
+  );
+
+/** Closes the visible window(s) and waits until both Playwright's page and Electron's native BrowserWindow have closed (#1741). */
+async function closeVisibleWindows(app: ElectronApplication, window: Page): Promise<void> {
+  const closed = window.waitForEvent("close");
+  await app.evaluate(({ BrowserWindow }) => {
+    for (const each of BrowserWindow.getAllWindows()) if (each.isVisible()) each.close();
+  });
+  await closed;
+  await expect.poll(() => visibleWindowCount(app)).toBe(0);
+}
+
 const trayShown = (app: ElectronApplication) =>
   app.evaluate(
     (_electron, key) => (globalThis as unknown as Record<string, Hooks>)[key]?.tray().shown,
@@ -340,18 +355,9 @@ test("with the tray icon on, closing the window keeps IncarnaMind running, and i
     expect.arrayContaining(["Open IncarnaMind", "Quit IncarnaMind"]),
   );
 
-  const closed = window.waitForEvent("close");
-  await app.evaluate(({ BrowserWindow }) => {
-    for (const each of BrowserWindow.getAllWindows()) if (each.isVisible()) each.close();
-  });
-  await closed;
   // Still running: the main process answers, with no window of the app's open.
-  expect(
-    await app.evaluate(
-      ({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows().filter((each) => each.isVisible()).length,
-    ),
-  ).toBe(0);
+  await closeVisibleWindows(app, window);
+  expect(await trayShown(app)).toBe(true);
 
   const reopened = app.waitForEvent("window");
   await clickTray(app, "tray.open");
@@ -626,11 +632,7 @@ for (const from of ["notification", "tray"] as const) {
     const { app, window } = await launch();
     await dismissChatSetup(window);
     await expect.poll(() => trayShown(app)).toBe(true);
-    const closed = window.waitForEvent("close");
-    await app.evaluate(({ BrowserWindow }) => {
-      for (const each of BrowserWindow.getAllWindows()) if (each.isVisible()) each.close();
-    });
-    await closed;
+    await closeVisibleWindows(app, window);
 
     await callsUse(app, ["zoom"]);
     await expect.poll(async () => (await notifications(app)).length).toBe(1);

@@ -5,16 +5,12 @@
  * figure worked out again with one or more inputs changed, in memory.
  */
 import { MAX_INPUTS_PER_FIGURE } from "../../shared/calculatedFigures";
-import { parseCellRef, type UnitText } from "../../shared/units";
-import type { WorkbookKeptReason } from "../api";
 import {
   cellIndex,
-  definedName,
   nameFormula,
   type WorkbookCell,
   type WorkbookModel,
   type WorkbookSheet,
-  workbookModel,
 } from "./model";
 import { cellName } from "./parse";
 import {
@@ -27,7 +23,7 @@ import {
   type Run,
   recalculate,
   untrustedOf,
-  WorkbookEngine,
+  type WorkbookEngine,
 } from "./recalculate";
 import { isError, type Scalar } from "./values";
 
@@ -174,16 +170,6 @@ function chainCell(engine: WorkbookEngine, run: Run, key: number, depth: number)
     depth,
     cell,
   };
-}
-
-/** A cell as a chain lists it, with its saved value: an input a what-if changes, say. */
-export function cellOfChain(engine: WorkbookEngine, key: number): ChainCell | null {
-  return chainCell(
-    engine,
-    { results: new Map(), order: [], stopped: false, tooMany: false, ms: 0 },
-    key,
-    0,
-  );
 }
 
 /** The cells a formula cell reads directly. */
@@ -368,81 +354,4 @@ export async function whatIf(
     formulaCells: after.order.length,
     ms: base.ms + after.ms,
   };
-}
-
-type CellPlace = { sheet: string | null; ref: string };
-type StoredBook = { documentId: string; contentHash: string; units: readonly UnitText[] };
-
-/** Why a cell keeps its saved value, as a figure records it. */
-export function keptReason(problem: CellProblem): WorkbookKeptReason {
-  if (problem.kind !== "formula") return problem.kind;
-  return problem.part === "external" || problem.part === "table" || problem.part === "three-d"
-    ? problem.part
-    : "unreadable";
-}
-
-function cellKeyOf(model: WorkbookModel, cell: CellPlace): number | null {
-  const sheet = cell.sheet === null ? undefined : model.byName.get(cell.sheet.toUpperCase());
-  const at = parseCellRef(cell.ref);
-  return sheet && at ? placeKey(sheet, at.row, at.column) : null;
-}
-
-/**
- * A figure the workbook gives, worked out again from the Units its version is stored as now, as a
- * Check does: the cells it depends on that keep their saved values, empty when the whole chain
- * is worked out and matches what Excel saved; null when its cell is gone.
- */
-export async function figureAgain(
-  book: StoredBook,
-  figure: CellPlace,
-  signal?: AbortSignal,
-): Promise<Dependence[] | null> {
-  const model = workbookModel(book.documentId, book.contentHash, book.units);
-  const target = model ? cellKeyOf(model, figure) : null;
-  if (!model || target === null) return null;
-  const engine = new WorkbookEngine(model);
-  if (!engine.cellAt(target)) return null;
-  return (await traceChain(engine, target, signal)).dependsOn;
-}
-
-/**
- * A what-if worked out again from the Units its workbook version is stored as now, as a Check
- * does: the figure's value, or null when it no longer works out.
- */
-export async function whatIfAgain(
-  book: StoredBook,
-  figure: CellPlace,
-  changes: readonly (CellPlace & { value: number })[],
-  signal?: AbortSignal,
-): Promise<number | null> {
-  const model = workbookModel(book.documentId, book.contentHash, book.units);
-  if (!model) return null;
-  const target = cellKeyOf(model, figure);
-  if (target === null) return null;
-  const cells: WhatIfChange[] = [];
-  for (const change of changes) {
-    const input = cellKeyOf(model, change);
-    if (input === null) return null;
-    cells.push({ input, value: change.value });
-  }
-  const outcome = await whatIf(new WorkbookEngine(model), target, cells, signal);
-  return outcome.ok ? outcome.after : null;
-}
-
-/** A constant cell a defined name is, for a what-if: "Growth" → Assumptions!C5. */
-export function namedCell(
-  model: WorkbookModel,
-  name: string,
-): { sheet: WorkbookSheet; row: number; column: number } | null {
-  const named =
-    definedName(model, null, name) ??
-    model.names.find((each) => each.name.toUpperCase() === name.toUpperCase()) ??
-    null;
-  if (!named) return null;
-  const node = nameFormula(named);
-  if (node.kind !== "reference") return null;
-  const sheet = model.byName.get((node.sheet ?? named.sheet ?? "").toUpperCase());
-  const { range } = node;
-  if (!sheet || range.top !== range.bottom || range.left !== range.right) return null;
-  return { sheet, row: range.top, column: range.left };
 }

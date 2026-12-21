@@ -123,21 +123,6 @@ describe("A call help Citation of a table row", { timeout: 120_000 }, () => {
     expect(answer.citations.map((citation) => citation.cells)).toEqual([NAMED]);
   });
 
-  test("a typed Question's Citation of the same row keeps none", async () => {
-    const { core, meeting } = await setUp();
-    const asked = await core.askInConversation({
-      mindId: meeting.mindId,
-      text: "What does Enterprise cost per seat?",
-    });
-    if (!asked.asked) throw new Error("Not asked.");
-    await answerEnded(core, asked.answerId);
-    const { messages } = await core.getConversation(asked.conversation.id);
-    const answer = messages.find((message) => message.id === asked.answerId);
-    expect(answer?.kind === "answer" && answer.citations.map((citation) => citation.cells)).toEqual(
-      [undefined],
-    );
-  });
-
   // protects=the cells are the Document's words as cited: a Document changed and read again later leaves a kept reply's cells as they were, as its quote is (#2847); fails_when=the cells are read again from the new version; no_claim=what the Citation's card says of the change.
   test("a Document changed later leaves the cells as cited", async () => {
     const { core, meeting } = await setUp();

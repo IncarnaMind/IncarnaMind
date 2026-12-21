@@ -7,6 +7,7 @@
 import type { CitationAttributes, Document, KeptCitationText } from "../core/api";
 import type { Language } from "../core/language";
 import { citationState, citedLocation, citedName, shownDocumentName } from "./citations";
+import { formatLongDate } from "./dates";
 import { titleWithoutSite } from "./documentNames";
 import { translate } from "./i18n";
 import type { Translate } from "./locations";
@@ -47,15 +48,6 @@ const translator =
   (language: Language): Translate =>
   (key, params) =>
     translate(language, key, params);
-
-/** The day a web page's version was fetched, as the interface language writes a date. */
-function dayOf(at: string, language: Language): string {
-  return new Intl.DateTimeFormat(language === "zh-CN" ? "zh-CN" : "en-GB", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(new Date(at));
-}
 
 type Cited = Partial<CitationAttributes>;
 
@@ -127,7 +119,7 @@ export function sourceText(
   if (location) parts.push(location);
   parts.push(web.address);
   if (fetchedAt)
-    parts.push(t("citedSource.accessed", { date: dayOf(fetchedAt, context.language) }));
+    parts.push(t("citedSource.accessed", { date: formatLongDate(fetchedAt, context.language) }));
   return { text: parts.join(t("citedSource.separator")), link: web.address };
 }
 
@@ -174,7 +166,7 @@ export function sourcesOf(
   const collator = new Intl.Collator(["en", "zh-CN"], { sensitivity: "base", numeric: true });
   const sources = [...found.values()].map(({ fetched, ...source }) => {
     if (source.web) {
-      source.web.accessed = [...fetched].sort().map((at) => dayOf(at, context.language));
+      source.web.accessed = [...fetched].sort().map((at) => formatLongDate(at, context.language));
     }
     return source;
   });

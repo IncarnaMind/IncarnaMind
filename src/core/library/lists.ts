@@ -8,6 +8,8 @@ import type { AnalysisCell } from "../../shared/analysis";
 import type { Document, LibraryListName, LibrarySource } from "../api";
 import type { LibraryGroup } from "./types";
 
+export { removeEmptyFolders } from "./removeEmptyFolders";
+
 export interface LibraryList {
   columns: readonly string[];
   rows: readonly (readonly AnalysisCell[])[];
@@ -23,22 +25,24 @@ export const isLibraryList = (name: string): name is LibraryListName =>
 
 export interface LibrarySeen {
   source: LibrarySource;
-  documents: readonly (Pick<Document, "id" | "name" | "kind"> & {
-    tags: readonly { tagId: string }[];
-  })[];
+  documents: readonly Pick<Document, "id" | "name" | "kind">[];
   folders: readonly Pick<LibraryGroup, "id" | "name" | "parentId">[];
   /** The Folder each filed Document is in, by the Document's id. */
   folderOf: ReadonlyMap<string, string>;
-  tagNames: ReadonlyMap<string, string>;
   notes: readonly { name: string; folderId: string | null }[];
 }
+
+const versionCache = new WeakMap<LibraryLists, string>();
 
 /**
  * A value that differs whenever any of the lists does, in whatever order their rows come: what a
  * check that counted them rests on.
  */
-export const libraryVersion = ({ documents, folders, notes }: LibraryLists): string =>
-  createHash("sha256")
+export const libraryVersion = (lists: LibraryLists): string => {
+  const cached = versionCache.get(lists);
+  if (cached !== undefined) return cached;
+  const { documents, folders, notes } = lists;
+  const version = createHash("sha256")
     .update(
       JSON.stringify(
         [documents, folders, notes].map(({ rows }) =>
@@ -48,6 +52,9 @@ export const libraryVersion = ({ documents, folders, notes }: LibraryLists): str
     )
     .digest("base64url")
     .slice(0, 22);
+  versionCache.set(lists, version);
+  return version;
+};
 
 export function libraryLists(seen: LibrarySeen): LibraryLists {
   const folderName = new Map(seen.folders.map((folder) => [folder.id, folder.name]));
@@ -83,16 +90,12 @@ export function libraryLists(seen: LibrarySeen): LibraryLists {
   return {
     source: seen.source,
     documents: {
-      columns: ["name", "kind", "folder", "folder_path", "tags"],
+      columns: ["name", "kind", "folder", "folder_path"],
       rows: seen.documents.map((document) => [
         document.name,
         document.kind,
         named(seen.folderOf.get(document.id)),
         pathOf(seen.folderOf.get(document.id)),
-        document.tags
-          .flatMap((tag) => seen.tagNames.get(tag.tagId) ?? [])
-          .sort()
-          .join(", "),
       ]),
     },
     folders: {

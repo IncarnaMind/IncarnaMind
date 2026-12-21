@@ -23,11 +23,7 @@ import {
   readPartPlans,
   resultFromParts,
 } from "../../src/shared/claimParts";
-import {
-  beginFigureCheck,
-  emptyFigureFinding,
-  settleFigureCheck,
-} from "../../src/shared/figureChecks";
+import { emptyFigureFinding, settleFigureCheck } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
 import { projectInlineText } from "../../src/shared/inlineText";
 
@@ -95,6 +91,26 @@ describe("ordered claim part codec", () => {
     const read = readClaimParts(JSON.parse(JSON.stringify([kept])), "Revenue rose.");
     expect(read).toEqual([kept]);
     expect(read?.[0]).toMatchObject({ evidence: [{ quotedWords: evidence.quotedWords }] });
+  });
+
+  // protects=a claim's quote into a sheet the workbook hides keeps its can't-check reason and its sheet through the mark's codec (#2338, #4158); fails_when=the codec reads the part as broken, as it does a reason it doesn't know; no_claim=how the card words it.
+  test("keeps a quote whose sheet is hidden, with its can't-check reason", () => {
+    const quoted: Citation = {
+      ...source(),
+      location: { kind: "rows", sheet: "Q3 raw", from: 2, to: 2 },
+      check: "cant-check",
+      checkReason: "hidden-sheet",
+    };
+    const kept = partWithResult(plan, {
+      ...result("unsupported"),
+      unsupported: { reason: null, covered: "Revenue", uncovered: "rose", quoted },
+    });
+    const read = readClaimParts(JSON.parse(JSON.stringify([kept])), "Revenue rose.");
+    expect(read).toEqual([kept]);
+    expect(read?.[0]?.unsupported?.quoted).toMatchObject({
+      checkReason: "hidden-sheet",
+      location: { sheet: "Q3 raw" },
+    });
   });
 
   // protects=the writer's own view beside a fact never decides its sentence: a supported fact keeps the sentence Supported, a fact not found keeps it Not found whichever part comes first, and only a sentence whose every judged part is an own view reads as one (#3322); fails if an own view hides an unsupported fact, or turns a supported sentence into a view
@@ -1152,25 +1168,37 @@ describe.each(["Revenue 10. Profit 10. We should wait.", "收入10。利润10。
           }),
         })) ?? [];
       const kept = checkWithParts(prior, priorParts);
-      const basis = {
-        ...kept,
-        request: "next",
-        checkedAt: "2026-10-29T00:00:00.000Z",
-        providerId: "next-provider",
-        modelId: "next-model",
-        action: "find-support" as const,
-        scope: {
-          folderId: "next-folder",
-          widened: false,
-          chosen: { folderIds: ["next-folder"], tagIds: [], documentIds: [] },
+      const pending = checkWithParts(
+        {
+          ...kept,
+          request: "next",
+          checkedAt: "2026-10-29T00:00:00.000Z",
+          providerId: "next-provider",
+          modelId: "next-model",
+          action: "find-support" as const,
+          scope: {
+            folderId: "next-folder",
+            widened: false,
+            chosen: { folderIds: ["next-folder"], tagIds: [], documentIds: [] },
+          },
+          state: "checking" as const,
         },
-        state: "checking" as const,
-        parts: kept.parts?.map((part) => ({
-          ...part,
-          ...(part.kind === "fact" && { verdict: "checking" as const }),
-        })),
-      };
-      const pending = beginFigureCheck(kept, basis, [a, b], new Set(["second"]), projection);
+        (kept.parts ?? []).map((part) =>
+          part.figures?.some(({ id }) => id === "second")
+            ? {
+                ...pendingPart(part),
+                verdict: "checking" as const,
+                figures: [
+                  {
+                    ...emptyFigureFinding(b),
+                    result: { verdict: "checking" as const, versions: [], excluded: [] },
+                  },
+                ],
+                ...(part.remainder !== undefined && { remainder: part.remainder }),
+              }
+            : part,
+        ),
+      );
       expect(pending.figures?.find(({ id }) => id === "first")?.kept).toBe(true);
       expect(pending.figures?.find(({ id }) => id === "first")).toMatchObject({
         request: "request",

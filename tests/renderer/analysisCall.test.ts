@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { AnswerToolCall } from "../../src/core/api";
-import { pythonProblem, analysisCallText as textOf } from "../../src/renderer/src/analysisCall";
+import { analysisCallText as textOf } from "../../src/renderer/src/analysisCall";
 import type { Translate } from "../../src/renderer/src/objects";
 import { translate } from "../../src/shared/i18n";
 
@@ -106,55 +106,26 @@ test.each([
 );
 
 test.each([
-  ["en", "Analysis couldn’t get Python: it doesn’t run on this computer."],
-  ["zh-CN", "无法获取数据分析所需的 Python：无法在这台电脑上启动。"],
+  ["en", "Analysis couldn’t run: Python was busy with other analyses. Try again in a moment."],
+  ["zh-CN", "无法运行数据分析：Python 正在处理其他分析，请稍后再试。"],
 ] as const)(
-  "%s: an Answer whose run_code couldn't get Python says so under it, once, whatever ran after",
+  "%s: an analysis call whose wait ran out behind other analyses says Python was busy",
   (language, said) => {
     const t: Translate = (key, params) => translate(language, key, params);
-    const unavailable: AnswerToolCall = {
-      ...runCode("python", "done"),
-      analysis: {
-        number: 1,
-        title: "Probe",
-        documents: ["sales.csv"],
-        end: "unavailable",
-        reason: "python",
-        python: "load",
-      },
-    };
-    const fellBack: AnswerToolCall = {
-      ...runCode("python", "done"),
-      id: "pyodide",
+    const call: AnswerToolCall = {
+      id: "analysis-busy",
       tool: "run_analysis",
-      analysis: { number: 2, title: "Probe", documents: ["sales.csv"], end: "done" },
-    };
-    expect(pythonProblem(t, [unavailable, { ...unavailable, id: "again" }, fellBack])).toBe(said);
-    expect(pythonProblem(t, [fellBack])).toBeNull();
-    const noPythonOfItsOwn: AnswerToolCall = {
-      ...unavailable,
+      source: "analysis",
+      input: { title: "Revenue" },
+      status: "done",
+      resultCount: null,
       analysis: {
-        number: 1,
-        title: "Probe",
+        title: "Revenue",
         documents: ["sales.csv"],
         end: "unavailable",
-        reason: "missing",
+        reason: "busy",
       },
     };
-    expect(pythonProblem(t, [noPythonOfItsOwn])).toBeNull();
-    // A later run_code call that got Python, once its download resumed, takes the line away; bash doesn't.
-    const gotIt: AnswerToolCall = {
-      ...runCode("python", "done"),
-      id: "later",
-      analysis: { number: 3, title: "Probe", documents: ["sales.csv"], end: "done" },
-    };
-    const bash: AnswerToolCall = {
-      ...gotIt,
-      id: "bash",
-      input: { title: "Probe", language: "bash" },
-    };
-    expect(pythonProblem(t, [unavailable, gotIt])).toBeNull();
-    expect(pythonProblem(t, [unavailable, bash, fellBack])).toBe(said);
-    expect(pythonProblem(t, [gotIt, unavailable])).toBe(said);
+    expect(textOf(t, call)).toBe(said);
   },
 );

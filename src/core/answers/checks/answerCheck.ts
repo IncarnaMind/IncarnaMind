@@ -263,25 +263,6 @@ function sentencesToCheck(
     }));
 }
 
-/**
- * The markers of the Citations whose quotes were found in the claims of an Answer: each sentence of
- * them is judged. A sentence that shows a Calculated figure is judged by the figure's own check
- * (ADR-0021), which reads the numbers its Citations quote and works the figure out.
- */
-export function judgedMarkers(
-  input: Pick<AnswerCheckInput, "text" | "citations" | "figures">,
-): Set<number> {
-  return new Set(
-    citedSentences(input.text, input.figures, input.citations)
-      .filter((each) => !each.calculated)
-      .flatMap((each) =>
-        each.markers.filter(
-          (marker) => input.citations.find((cited) => cited.marker === marker)?.check === "found",
-        ),
-      ),
-  );
-}
-
 const WORSE: Record<SupportResult["check"], number> = {
   found: 0,
   unsupported: 1,

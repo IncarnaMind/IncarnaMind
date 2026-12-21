@@ -109,11 +109,6 @@ export function failureExtension(
 
 const REASONS = Object.keys(UNREAD_REASON_KEYS) as UnreadReason[];
 
-/** "3 files couldn't be read": the line beside an Answer, a check, and in what an export keeps. */
-export function unreadCountText(files: readonly UnreadFile[], t: Translate): string {
-  return t(files.length === 1 ? "unread.count.one" : "unread.count", { count: files.length });
-}
-
 const withThousandSeparators = (number: number) =>
   String(number).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
@@ -220,6 +215,9 @@ export function unreadPartsText(
   for (const sheet of parts.sheetsNotRead) {
     segments.push(t("unread.parts.notRead", { names: sheet }));
   }
+  for (const sheet of parts.damagedSheets ?? []) {
+    segments.push(t("unread.parts.damaged", { names: sheet }));
+  }
   return segments.join(t("unread.parts.separator"));
 }
 
@@ -276,12 +274,14 @@ export function partsOf(value: unknown): UnreadParts | null {
   if (!hiddenSheets || !sheetsNotRead || !rowsCut) return null;
   const attachments = names(value.attachments);
   const embedded = names(value.embedded);
+  const damagedSheets = names(value.damagedSheets);
   const encoding =
     typeof value.encoding === "string" && value.encoding !== "" ? value.encoding : undefined;
   return {
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
+    ...(damagedSheets && damagedSheets.length > 0 && { damagedSheets }),
     ...(value.characters === true && { characters: true as const }),
     ...(encoding && { encoding }),
     ...(attachments && attachments.length > 0 && { attachments }),
@@ -291,7 +291,33 @@ export function partsOf(value: unknown): UnreadParts | null {
 
 /** Whether a workbook said some of its sheets or rows weren't read (#740). */
 export const sheetsUnreadOf = (parts: UnreadParts): boolean =>
-  parts.hiddenSheets.length > 0 || parts.rowsCut.length > 0 || parts.sheetsNotRead.length > 0;
+  parts.hiddenSheets.length > 0 ||
+  parts.rowsCut.length > 0 ||
+  parts.sheetsNotRead.length > 0 ||
+  (parts.damagedSheets?.length ?? 0) > 0;
+
+/** A Document's unread parts once an earlier reading's text is kept: no encoding, its characters unsure (#4032). */
+export function keptReadingParts({ encoding: _encoding, ...parts }: UnreadParts): UnreadParts {
+  return { ...parts, characters: true };
+}
+
+/** Whether a sheet's rows weren't all read: some past a limit, or past damage (#3963). */
+export const sheetRowsUnread = (parts: UnreadParts | null | undefined, sheet: string): boolean =>
+  (parts?.rowsCut.some((each) => each.sheet === sheet) ?? false) ||
+  (parts?.damagedSheets?.includes(sheet) ?? false);
+
+/**
+ * The sheets a run must read whole for a workbook to count as read in full: each with rows, and
+ * each damaged one, empty or gone, which never is (#3963). `[""]` for a file with no sheets.
+ */
+export function requiredSheetsOf(
+  sheets: readonly { name: string; empty?: true }[],
+  parts: UnreadParts | null | undefined,
+): string[] {
+  if (sheets.length === 0) return [""];
+  const withRows = sheets.filter((each) => !each.empty).map((each) => each.name);
+  return [...new Set([...withRows, ...(parts?.damagedSheets ?? [])])];
+}
 
 /** Whether a Document said some of it wasn't read (#740, #4032). */
 export const unreadOfParts = (parts: UnreadParts): boolean =>
@@ -301,78 +327,7 @@ export const unreadOfParts = (parts: UnreadParts): boolean =>
   (parts.attachments?.length ?? 0) > 0 ||
   (parts.embedded?.length ?? 0) > 0;
 
-/**
- * What workbooks, CSVs and other files left unread, counted, for an export that doesn't name files
- * (#740, #3962, #4032).
- */
-export function unreadPartsCounts(files: readonly UnreadFile[], t: Translate): string[] {
-  let hidden = 0;
-  let sheetCut = 0;
-  let fileCut = 0;
-  let characters = 0;
-  let encodings = 0;
-  let inside = 0;
-  for (const file of files) {
-    if (!file.parts) continue;
-    hidden += file.parts.hiddenSheets.length;
-    for (const each of file.parts.rowsCut) {
-      if (each.sheet === "") fileCut += 1;
-      else sheetCut += 1;
-    }
-    sheetCut += file.parts.sheetsNotRead.length;
-    if (file.parts.characters) characters += 1;
-    else if (file.parts.encoding) encodings += 1;
-    inside += (file.parts.attachments?.length ?? 0) + (file.parts.embedded?.length ?? 0);
-  }
-  return [
-    ...(characters > 0
-      ? [
-          t(
-            characters === 1
-              ? "unread.parts.charactersCount.one"
-              : "unread.parts.charactersCount.other",
-            { count: characters },
-          ),
-        ]
-      : []),
-    ...(encodings > 0
-      ? [
-          t(
-            encodings === 1 ? "unread.parts.encodingCount.one" : "unread.parts.encodingCount.other",
-            { count: encodings },
-          ),
-        ]
-      : []),
-    ...(inside > 0
-      ? [
-          t(inside === 1 ? "unread.parts.insideCount.one" : "unread.parts.insideCount.other", {
-            count: inside,
-          }),
-        ]
-      : []),
-    ...(hidden > 0
-      ? [
-          t(hidden === 1 ? "unread.parts.hidden.one" : "unread.parts.hidden.other", {
-            count: hidden,
-          }),
-        ]
-      : []),
-    ...(sheetCut > 0
-      ? [
-          t(sheetCut === 1 ? "unread.parts.rowsCount.one" : "unread.parts.rowsCount.other", {
-            count: sheetCut,
-          }),
-        ]
-      : []),
-    ...(fileCut > 0
-      ? [
-          t(fileCut === 1 ? "unread.parts.fileRowsCount.one" : "unread.parts.fileRowsCount.other", {
-            count: fileCut,
-          }),
-        ]
-      : []),
-  ];
-}
+export { unreadPartsCounts } from "./unreadPartsCounts";
 
 /** The check record names at most this many files, then says how many more (#740). */
 export const CHECK_RECORD_NAMES = 20;
@@ -455,6 +410,7 @@ export function recordCheckUnread(
             hiddenSheets: [...parts.hiddenSheets],
             rowsCut: parts.rowsCut.map((each) => ({ ...each })),
             sheetsNotRead: [...parts.sheetsNotRead],
+            ...(parts.damagedSheets && { damagedSheets: [...parts.damagedSheets] }),
             ...(parts.characters && { characters: true }),
             ...(parts.encoding && { encoding: parts.encoding }),
             ...(parts.attachments && { attachments: [...parts.attachments] }),

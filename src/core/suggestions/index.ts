@@ -26,6 +26,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { generateText, NoObjectGeneratedError, Output } from "ai";
+import { numbersBacked } from "../../shared/numbersBacked";
+import { MIN_PARAGRAPH_CHARACTERS } from "../../shared/suggestionLimits";
 import type { Citing, FoundPassage } from "../answers/citing";
 import { replyJson } from "../answers/judge";
 import { createWindowBudget } from "../answers/window";
@@ -51,7 +53,6 @@ import { outputTokens } from "../providers/outputLimits";
 import type { WorkWall } from "../workWall";
 import {
   continuationOf,
-  numbersBacked,
   readReply,
   SUGGESTION_INSTRUCTIONS,
   suggestionPrompt,
@@ -62,7 +63,8 @@ import {
 export const SUGGESTIONS_FLOW_SENDS = ["writing", "writing-passages"] as const;
 
 /** A paragraph shorter than this gets no suggestion: too little to search with. */
-export const MIN_PARAGRAPH_CHARACTERS = 40;
+export { MIN_PARAGRAPH_CHARACTERS };
+
 /** The most of a paragraph's end the model is given. */
 const MAX_PARAGRAPH_CHARACTERS = 1_200;
 /** The end of the paragraph that is searched: its last two sentences, at most this long. */
@@ -104,11 +106,8 @@ const SENTENCE_END = /(?<=[.!?。！？])\s*/u;
 
 /** The end of a paragraph that is searched: its last two sentences, at most `MAX_QUERY_CHARACTERS`. */
 export function queryOf(paragraph: string): string {
-  const sentences = paragraph
-    .split(SENTENCE_END)
-    .map((sentence) => sentence.trim())
-    .filter(Boolean);
-  const end = sentences.slice(-2).join(" ");
+  const sentences = paragraph.split(SENTENCE_END).map((sentence) => sentence.trim());
+  const end = sentences.filter(Boolean).slice(-2).join(" ");
   return end.length > MAX_QUERY_CHARACTERS ? end.slice(-MAX_QUERY_CHARACTERS) : end;
 }
 
@@ -465,5 +464,3 @@ export function createSuggestions(options: SuggestionsOptions) {
     },
   };
 }
-
-export type Suggestions = ReturnType<typeof createSuggestions>;

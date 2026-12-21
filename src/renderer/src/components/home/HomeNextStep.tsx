@@ -1,20 +1,15 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
-import { addAnswer } from "../../addToNote";
-import { notesToAdd } from "../../answerEditors";
 import { askFirstAgent } from "../../askYourAi";
 import { homeNextHandle, useHandle } from "../../commands/handles";
-import { commands } from "../../commands/registry";
-import { conversationById, openConversation, useConversations } from "../../conversations";
 import { files } from "../../core";
 import { exportMind, useExports } from "../../exports";
 import type { HomeNextStep as Step } from "../../homeNextStep";
 import { useLanguage, useT } from "../../i18n";
-import { pressCheck } from "../../itemCheck";
+import { pressCheckFrom } from "../../itemCard";
 import { saidInLine } from "../../lineNames";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
-import { hiddenForOwnAiNow } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 
 /** Opens the Mind where Home is, once its tab is in the layout: its card and result line need it there. */
@@ -85,35 +80,17 @@ export function HomeNextStep({ step }: { step: Step }) {
           await store.pickDocuments();
           break;
         case "ask":
-          // With only their own AI, it is asked about the Documents, and the question typed there (#3612).
-          if (hiddenForOwnAiNow())
-            await askFirstAgent(null, { kind: "question", text: "" }, { onScreen: [] });
-          else await commands.run("composer.focus");
-          break;
-        case "write": {
-          await openConversation(step.answer.conversationId, step.answer.id);
-          const current = useConversations.getState();
-          const answer = current.messages.find((message) => message.id === step.answer.id);
-          if (
-            current.openId !== step.answer.conversationId ||
-            answer?.kind !== "answer" ||
-            answer.status !== "done"
-          )
-            break;
-          await addAnswer(
-            {
-              answer,
-              conversation: conversationById(answer.conversationId),
-              blocks: notesToAdd(answer),
-            },
-            { kind: "new" },
+          // Their own AI is asked about the Documents, and the question typed there (#3612).
+          await askFirstAgent(
+            null,
+            { kind: "question", text: "" },
+            { onScreen: [], reportNone: true },
           );
           break;
-        }
         case "check":
           if ("file" in step) {
             await openFileInPlace(step.file.documentId);
-            await pressCheck({ kind: "file", documentId: step.file.documentId });
+            await pressCheckFrom({ kind: "file", documentId: step.file.documentId });
           } else await startCheckAsking(step.note.mind.id);
           break;
         case "look":

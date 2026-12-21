@@ -3,25 +3,27 @@
  * as it changes, and evaluated by the Note's exact rules, so the file's Check button, its card and
  * the marks beside its text say what a Note's would.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { type CheckDoc, MIND_SETTINGS_FIELD } from "../../core/api";
+import { mindCheckOf } from "../../shared/mindCheck";
 import {
-  type CheckDoc,
-  type CheckedItemVersion,
-  type CheckItem,
-  MIND_SETTINGS_FIELD,
-} from "../../core/api";
-import {
-  checkableReferences,
-  type ListBlock,
-  type ListedReference,
-} from "../../shared/referenceList";
+  type ReferenceAnswers,
+  type ReferenceCandidate,
+  readReferenceAnswers,
+  referenceCandidatesOf,
+  referencesToSend,
+} from "../../shared/referenceEntries";
+import type { ListedReference } from "../../shared/referenceList";
 import { readVerification, type Verification } from "../../shared/verification";
-import { core } from "./core";
 import type { ShownClaim } from "./editor/claimChecks";
+import { opinionSentenceRanges } from "./editor/opinionLocations";
+import { listBlocksOf } from "./editor/referenceBlocks";
+import { referencesLeftOutOf } from "./editor/referencesLeftOut";
+import { type CheckedItem, useCheckDoc } from "./fileCheckStore";
 import {
   type CheckContext,
   evaluateCheck,
-  parseCheckDoc,
+  parseCheckRoot,
   type ReplyCheckEvaluation,
 } from "./replyDoc";
 import { useAppStore } from "./store";
@@ -46,8 +48,12 @@ export interface FileCheckView {
   evaluation: ReplyCheckEvaluation;
   verification: Verification | null;
   marks: readonly FileCheckMark[];
-  /** The entries of the file's reference list a service can look up. */
+  /** The entries of the file's reference list the reference check sends (#4382). */
   references: readonly ListedReference[];
+  /** How many lines its list reads as entries it doesn't send (#4382). */
+  referencesWithheld: number;
+  /** How many of them its check leaves out of the sentences it checks (#4244). */
+  referencesLeftOut: number;
   /** A workbook's cells as their table names them, by the cell's line. */
   cellNames: Readonly<Record<string, string>>;
 }
@@ -83,25 +89,11 @@ export function fileCheckMarks(
     });
 }
 
-/** The check document's text lines, as a reference list is read from them. */
-function listBlocksOf(root: ReturnType<typeof parseCheckDoc>["root"]): ListBlock[] {
-  const blocks: ListBlock[] = [];
-  root.descendants((node) => {
-    if (!node.isTextblock) return true;
-    const id: unknown = node.attrs.id;
-    if (typeof id === "string") {
-      blocks.push({ id, heading: node.type.name === "heading", text: node.textContent });
-    }
-    return false;
-  });
-  return blocks;
-}
-
 /**
  * What each cell of the check document's tables is called (#3493): its row's first cell and its
  * column's heading, "Staff costs · Change (GBP m)", by the cell's line.
  */
-function cellNamesOf(root: ReturnType<typeof parseCheckDoc>["root"]): Record<string, string> {
+function cellNamesOf(root: ReturnType<typeof parseCheckRoot>["root"]): Record<string, string> {
   const names: Record<string, string> = {};
   root.descendants((table) => {
     if (table.type.name !== "table") return true;
@@ -124,76 +116,96 @@ function cellNamesOf(root: ReturnType<typeof parseCheckDoc>["root"]): Record<str
   return names;
 }
 
+interface CachedStructure {
+  key: string;
+  candidates: readonly ReferenceCandidate[];
+  cellNames: Readonly<Record<string, string>>;
+  /** What the list sends by the model's answers last read, kept while they read the same (#4382). */
+  sending?: { answers: string; sent: ReturnType<typeof referencesToSend> };
+}
+
+const MAX_CACHED_STRUCTURES = 16;
+const structureCache = new Map<string, CachedStructure>();
+
+function textHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16);
+}
+
+function structureOf(
+  targetId: string,
+  root: ReturnType<typeof parseCheckRoot>["root"],
+  isWorkbook: boolean,
+): CachedStructure {
+  const key = `${root.childCount}:${root.content.size}:${isWorkbook ? 1 : 0}:${textHash(root.textContent)}`;
+  const hit = structureCache.get(targetId);
+  if (hit?.key === key) {
+    structureCache.delete(targetId);
+    structureCache.set(targetId, hit);
+    return hit;
+  }
+  const built: CachedStructure = {
+    key,
+    candidates: referenceCandidatesOf(listBlocksOf(root)),
+    cellNames: isWorkbook ? cellNamesOf(root) : {},
+  };
+  structureCache.set(targetId, built);
+  if (structureCache.size > MAX_CACHED_STRUCTURES) {
+    const oldest = structureCache.keys().next().value;
+    if (oldest !== undefined) structureCache.delete(oldest);
+  }
+  return built;
+}
+
+/** What `structure`'s list sends by `answers`, the same while they read the same (#4382). */
+function sendingOf(structure: CachedStructure, answers: ReferenceAnswers) {
+  const key = JSON.stringify([[...answers.answered].sort(), [...answers.named].sort()]);
+  if (structure.sending?.answers !== key) {
+    structure.sending = { answers: key, sent: referencesToSend(structure.candidates, answers) };
+  }
+  return structure.sending.sent;
+}
+
 /** Evaluates a file's check document with what the Note's rules read it with. */
 export function evaluateFileCheck(checkDoc: CheckDoc, context: CheckContext): FileCheckView {
-  const parsed = parseCheckDoc(checkDoc.state);
+  const parsed = parseCheckRoot(checkDoc.state);
   try {
     const verification = readVerification(parsed.doc.getMap(MIND_SETTINGS_FIELD));
-    const evaluation = evaluateCheck(parsed, context);
+    const evaluation = evaluateCheck(parsed, {
+      ...context,
+      headings: true,
+      verification,
+      omitted: opinionSentenceRanges(parsed.root, parsed.doc),
+    });
+    const structure = structureOf(checkDoc.targetId, parsed.root, Boolean(verification?.workbook));
+    const { cellNames } = structure;
+    const { references, withheld } = sendingOf(structure, readReferenceAnswers(parsed.doc));
     return {
       checkDoc,
       evaluation,
       verification,
       marks: fileCheckMarks(evaluation.claims, verification),
-      references: checkableReferences(listBlocksOf(parsed.root)),
-      cellNames: verification?.workbook ? cellNamesOf(parsed.root) : {},
+      references,
+      referencesWithheld: withheld,
+      // Not cached with the structure: what is left out changes with the marks (#4244).
+      referencesLeftOut: referencesLeftOutOf(parsed.root, mindCheckOf(parsed.doc)?.skipped ?? []),
+      cellNames,
     };
   } finally {
     parsed.doc.destroy();
   }
 }
 
-/** How long a burst of changes to a check document waits before it is read again. */
-const READ_AGAIN_MS = 150;
-
-type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
-
-/** Whether a change was to the item's check: any version of a file's when no hash is given. */
-const changedFor = (item: CheckedItem, of: CheckedItemVersion): boolean =>
-  item.kind === "canvas"
-    ? of.kind === "canvas" && of.canvasId === item.canvasId && of.version === item.version
-    : of.kind === "file" &&
-      of.documentId === item.documentId &&
-      (item.contentHash === undefined || of.contentHash === item.contentHash);
-
 /**
  * A version of a file's or a Canvas's check as it is now, read again whenever it changes; null
  * while it is read, and when the version was never checked. `folderId`: where it reads from.
  */
 function useCheckView(item: CheckedItem, folderId: string | null): FileCheckView | null {
-  const key = JSON.stringify(item);
-  const [loaded, setLoaded] = useState<{ key: string; doc: CheckDoc | null }>({
-    key: "",
-    doc: null,
-  });
-  useEffect(() => {
-    const shown = JSON.parse(key) as CheckedItem;
-    let live = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const read = () => {
-      core
-        .readCheckDoc(shown)
-        .then((found) => {
-          if (live) setLoaded({ key, doc: found });
-        })
-        .catch((error: unknown) => {
-          if (live) useAppStore.getState().reportError(error);
-        });
-    };
-    read();
-    const off = core.on("checkDoc.changed", (changed) => {
-      if (!changedFor(shown, changed.of)) return;
-      clearTimeout(timer);
-      timer = setTimeout(read, READ_AGAIN_MS);
-    });
-    return () => {
-      live = false;
-      clearTimeout(timer);
-      off();
-    };
-  }, [key]);
-  const checkDoc = loaded.key === key ? loaded.doc : null;
-
+  const checkDoc = useCheckDoc(item);
   const documents = useAppStore((state) =>
     state.status.kind === "ready" ? state.documents : null,
   );

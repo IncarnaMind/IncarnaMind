@@ -272,7 +272,7 @@ function ServiceItem({ group }: { group: ServiceGroup }) {
 }
 
 const waitingStatus = (use: ServiceUse, t: ReturnType<typeof useT>, client?: string) =>
-  use.status.consent === "declined"
+  use.status.consent === "declined" || use.status.takenBack
     ? t("consent.settings.status.declined")
     : use.status.decidedAt !== null
       ? sendsMoreLine(t, use.status.added ?? [], client)

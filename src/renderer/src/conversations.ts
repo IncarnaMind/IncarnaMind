@@ -1,11 +1,8 @@
 import { create } from "zustand";
 import type {
   AskedQuote,
-  AskInConversationInput,
-  ChatModelChoice,
   Conversation,
   ConversationAnswer,
-  ConversationAskResult,
   ConversationMessage,
   ConversationQuestion,
   Money,
@@ -14,28 +11,13 @@ import type {
 } from "../../core/api";
 import { conversationModelOf } from "../../shared/mindModel";
 import { conversationName } from "../../shared/naming";
-import { settleAsk, useAnswers } from "./answers";
-import {
-  applyNotAsked,
-  applyWhatIsAsked,
-  applyWhatWasAsked,
-  expectRestart,
-  sawRestart,
-} from "./askedChanges";
-import { watchCommands } from "./assistantCommands";
-import { watchMindsMadeBy } from "./assistantMinds";
-import { offeredCommands } from "./assistantWindow";
-import { clientId } from "./clientId";
-import { composerKey } from "./composer";
+import { useAnswers } from "./answers";
 import { forgetConversationPick, showConversationModel } from "./conversationModel";
 import { core } from "./core";
-import { documentsOnScreen } from "./documentsOnScreen";
 import { describeError } from "./errors";
-import { cancelExplain } from "./explainQueue";
 import { translateNow } from "./i18n";
-import { currentTabOf, WINDOW_ID } from "./layoutSlice";
-import { useNotices } from "./notices";
-import { ownAiOnlyNow, readConversationForOwnAi } from "./ownAiPanel";
+import { WINDOW_ID } from "./layoutSlice";
+import { openOldConversation } from "./oldConversationSheet";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
 
@@ -150,13 +132,6 @@ export function lastAnswer(): ConversationAnswer | undefined {
   return found?.kind === "answer" ? found : undefined;
 }
 
-/** Unfolds the assistant, for what it is asked to show. */
-function unfold(): void {
-  if (useAppStore.getState().layout?.assistant.folded) {
-    void useAppStore.getState().placeAssistant({ folded: false });
-  }
-}
-
 /**
  * Counts each time the User moves the assistant to a conversation or a new chat: a reply, or a
  * read, that comes after a later move no longer decides what the assistant shows (#2302, #2310).
@@ -172,20 +147,9 @@ export function noMoveSince(): () => boolean {
   return () => move === moves;
 }
 
-/**
- * For an ask from the assistant (a Question, help during a call): in a new chat it makes the
- * conversation the assistant shows, so it counts as a move, and a reply still on its way from
- * before doesn't take the User from it. Whether the User hasn't moved the assistant since.
- */
-export function noMoveSinceAsked(): () => boolean {
-  if (useConversations.getState().openId === null) moves += 1;
-  return noMoveSince();
-}
-
 /** Keeps the conversation the assistant shows with the window's layout, so it comes back (#258). */
-function keepShown(conversationId: string | null): void {
+const keepShown = (conversationId: string | null) =>
   void core.changeLayout(WINDOW_ID, { type: "conversation", conversationId }).catch(report);
-}
 
 /**
  * Shows the conversation the window kept (#258), as a reload of its page or a quit and reopening
@@ -242,160 +206,7 @@ export async function openConversation(
   conversationId: string,
   answerId?: string,
 ): Promise<boolean> {
-  const move = ++moves;
-  try {
-    const { messages } = await core.getConversation(conversationId);
-    if (move !== moves) return false;
-    forgetConversationPick();
-    useConversations.setState({
-      openId: conversationId,
-      messages,
-      asking: null,
-      askingReads: null,
-      sought: answerId ?? null,
-    });
-    // Their own Conversation is theirs to read, though only their own AI is set up (#3612).
-    if (ownAiOnlyNow()) readConversationForOwnAi();
-    unfold();
-    return true;
-  } catch (error) {
-    report(error);
-    return false;
-  }
-}
-
-function sayLeftOut(result: ConversationAskResult): void {
-  if (!result.asked) return;
-  const { documents } = useAppStore.getState();
-  for (const quote of result.leftOut ?? []) {
-    const here = documents.some((each) => each.id === quote.documentId);
-    const said = here ? "assistant.quote.leftOut" : "assistant.quote.leftOut.deleted";
-    useNotices
-      .getState()
-      .showError(new Error(translateNow(said, { document: quote.documentName })));
-  }
-}
-
-/**
- * Asks a Question from the composer in the assistant's conversation (a
- * new one for a new chat): it shows at once, and its Answer streams in there.
- * Why it couldn't be asked is kept for the composer (`composerKey`). Resolves
- * to whether it was asked.
- */
-export async function askInAssistant(
-  input: Omit<AskInConversationInput, "conversationId"> & { mindId: string | null },
-): Promise<boolean> {
-  const key = composerKey(input.mindId);
-  const stayed = noMoveSinceAsked();
-  useConversations.setState({
-    asking: input.text,
-    askingReads: { mindId: input.mindId, scope: input.scope ?? null },
-    askingQuote: input.mindId ? (input.focus?.selection ?? "") : "",
-    askingQuotes: input.quotes ?? [],
-    stopWanted: false,
-    sought: null,
-  });
-  try {
-    // Where the User is when they ask: the Note, Document, Library or Home in front (#2572).
-    const askedFromItem = currentTabOf(useAppStore.getState().layout)?.item ?? null;
-    const result = await core.askInConversation({
-      ...input,
-      conversationId: useConversations.getState().openId,
-      onScreen: documentsOnScreen(),
-      commands: offeredCommands(input.mindId),
-      clientId,
-    });
-    // With no model, the composer offers the User's own AI for the words, which come back to the
-    // box (#3373), or says what asking needs, as no model is set up here (#3767).
-    settleAsk(key, result);
-    sayLeftOut(result);
-    if (!result.asked) return false;
-    watchMindsMadeBy(result.answerId, askedFromItem);
-    // A new Answer has nothing to make way for, and it may end before an Undo running now does.
-    applyWhatIsAsked(result.answerId, askedFromItem);
-    watchCommands(result.answerId);
-    const id = result.conversation.id;
-    if (stayed() && useConversations.getState().openId !== id) {
-      // A new conversation shows only with its messages read: an Answer write arriving before
-      // them would be drawn above the Question still on its way (#1741). Each write after the
-      // read comes as an event.
-      const { messages } = await core.getConversation(id);
-      if (stayed()) useConversations.setState({ openId: id, messages });
-    }
-    // After the read, so a Stop pressed while it was on its way is not lost.
-    if (useConversations.getState().stopWanted) {
-      core.stopConversationAnswer({ conversationId: id, answerId: result.answerId }).catch(report);
-    }
-    return true;
-  } catch (error) {
-    settleAsk(key, null, error);
-    return false;
-  } finally {
-    useConversations.setState({ asking: null, askingReads: null, stopWanted: false });
-  }
-}
-
-/**
- * Writes an Answer of the open conversation again; why it couldn't be is kept under its id.
- * `clearScope`: from every Document, its Question's Search scope taken off (#748). `model`:
- * with this model, which the Question then keeps (#1848).
- */
-export async function regenerateAnswer(
-  answerId: string,
-  { clearScope = false, model }: { clearScope?: boolean; model?: ChatModelChoice } = {},
-): Promise<void> {
-  const conversationId = useConversations.getState().openId;
-  if (!conversationId) return;
-  const { layout, libraryFolderId } = useAppStore.getState();
-  const folderInFrontId = currentTabOf(layout)?.item.kind === "library" ? libraryFolderId : null;
-  settleAsk(answerId, null);
-  expectRestart(answerId);
-  try {
-    const askedFromItem = currentTabOf(useAppStore.getState().layout)?.item ?? null;
-    watchMindsMadeBy(answerId, askedFromItem);
-    await applyWhatWasAsked(answerId, {
-      keepWritten: clearScope,
-      askedFromItem,
-    });
-    watchCommands(answerId);
-    const result = await core.regenerateConversationAnswer({
-      conversationId,
-      answerId,
-      ...(clearScope && { clearScope }),
-      ...(model && { model }),
-      onScreen: documentsOnScreen(),
-      ...(folderInFrontId !== null && { folderInFrontId }),
-      commands: offeredCommands(askedFrom(answerId)),
-      clientId,
-    });
-    // A core that refuses to start (no model, or a forced Skill off) writes nothing, so nothing
-    // of the Answer is on its way; its asked changes wait, and the Note's count must say so (#1325).
-    if (result.asked) sawRestart(answerId);
-    else applyNotAsked(answerId);
-    settleAsk(answerId, result);
-    sayLeftOut(result);
-  } catch (error) {
-    applyNotAsked(answerId);
-    settleAsk(answerId, null, error);
-  }
-}
-
-/** The Note the Question of an Answer of the open conversation was asked from, while it is there. */
-function askedFrom(answerId: string): string | null {
-  const { messages } = useConversations.getState();
-  const answer = messages.find((message) => message.id === answerId);
-  const question =
-    answer?.kind === "answer"
-      ? messages.find((message) => message.id === answer.questionId)
-      : undefined;
-  const from = question?.kind === "question" ? question.askedFrom : null;
-  return from && !from.deleted ? from.mindId : null;
-}
-
-/** Stops an Answer of the open conversation being written, keeping what it has. */
-export function stopAnswer(answerId: string): void {
-  const conversationId = useConversations.getState().openId;
-  if (conversationId) core.stopConversationAnswer({ conversationId, answerId }).catch(report);
+  return openOldConversation(conversationId, answerId, conversationById(conversationId));
 }
 
 /** What judging the rest of an Answer's sentences costs, past its checking limit (#2311). */
@@ -433,13 +244,6 @@ export function checkTheRest(
 const answerOnItsWay = (state: ConversationsState): boolean =>
   state.asking !== null || state.messages.at(-1)?.kind === "question";
 
-/** Whether an Answer is on its way (see `answerOnItsWay`), as it changes. */
-export const useAnswerOnItsWay = (): boolean => useConversations(answerOnItsWay);
-
-/** Whether the open conversation has a Question or an Answer, one still on its way included. */
-export const useHasMessage = (): boolean =>
-  useConversations((state) => state.messages.length > 0 || state.asking !== null);
-
 /**
  * What the composer waits on before it asks again: the open conversation's
  * Answer being written, by id, or "" while a Question is on its way and its
@@ -463,42 +267,6 @@ export const answerBeingWritten = (): string | null =>
 export function useAnswerBeingWritten(): string | null {
   const writing = useAnswers((state) => state.writing);
   return useConversations((state) => writingIn(state, writing));
-}
-
-/**
- * Resolves once no Answer is being written in the assistant, as `answerBeingWritten` says: a
- * Question asked from outside the composer (#2348) waits its turn rather than starting a second
- * stream under the one Stop.
- */
-export function whenNoAnswerWritten(): Promise<void> {
-  if (answerBeingWritten() === null) return Promise.resolve();
-  return new Promise((resolve) => {
-    let offConversations: () => void = () => undefined;
-    let offAnswers: () => void = () => undefined;
-    const done = () => {
-      if (answerBeingWritten() !== null) return;
-      offConversations();
-      offAnswers();
-      resolve();
-    };
-    offConversations = useConversations.subscribe(done);
-    offAnswers = useAnswers.subscribe(done);
-    // It may have ended between the check above and these.
-    done();
-  });
-}
-
-/**
- * Stop, in the composer and on the Answer on its way: stops the open
- * conversation's Answer being written, keeping what it has; one whose
- * Question is still on its way stops as soon as it starts.
- */
-export function stopWriting(): void {
-  const answerId = answerBeingWritten();
-  if (answerId) stopAnswer(answerId);
-  else if (answerId === "") useConversations.setState({ stopWanted: true });
-  // A Question that waited for this Answer isn't asked by stopping it (#2348).
-  cancelExplain();
 }
 
 /**

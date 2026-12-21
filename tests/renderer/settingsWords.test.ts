@@ -12,24 +12,27 @@ import { en } from "../../src/shared/i18n/en";
 
 const COMPONENTS = join(__dirname, "../../src/renderer/src/components");
 
-/** What makes up the Settings pages: each page's files, and the folders of the Agents, AI and Connectors pages. */
+/** What makes up the Settings pages: each page's files, and the folders of the Agents, AI and Providers pages. */
 const FILES = [
   "SettingsDialog.tsx",
   "AiUseSettings.tsx",
-  "ApprovalsSettings.tsx",
   "AuthorNameSettings.tsx",
   "EvidenceSettings.tsx",
   "MeetingsSettings.tsx",
+  "MeetingTemplateEditor.tsx",
+  "MeetingTemplateRow.tsx",
+  "MeetingTemplatesSettings.tsx",
+  "MeetingTemplateTransfer.tsx",
   "MotionSettings.tsx",
+  "NotificationSettings.tsx",
   "OutputLocationSettings.tsx",
+  "PrivacySandboxNotices.tsx",
   "PrivacySettings.tsx",
   "SavedWebPagesSettings.tsx",
-  "SkillsSettings.tsx",
   "SpendingCapSettings.tsx",
   "SuggestionSettings.tsx",
-  "TaskNotificationSettings.tsx",
 ];
-const FOLDERS = ["agents", "ai", "connectors", "providers", "settings"];
+const FOLDERS = ["agents", "ai", "providers", "settings"];
 /** First-run screens in those folders: not Settings. */
 const NOT_SETTINGS = new Set(["GetOllama.tsx", "OllamaCard.tsx"]);
 
@@ -96,6 +99,9 @@ const CONSENT_FACTS = [
   // That Qwen Code and Kimi Code run in the note's conversation (and Qwen under sealed checks; #4049).
   "agents.connect.background.qwen",
   "agents.connect.background.kimi",
+  "agents.connect.background.antigravity",
+  "agents.connect.background.gemini",
+  "agents.connect.background.goose",
   "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
@@ -106,12 +112,7 @@ const CONSENT_FACTS = [
   // What the leave to write allows: a check of its notes goes to the User's AI model (#3317), and
   // IncarnaMind copies the files it names for a Canvas (#3406).
   "agents.propose.hint",
-  "connectors.directory.where.body",
-  "connectors.form.sends",
-  "connectors.import.sends",
-  "connectors.import.placeholder",
   "embeddingProviders.confirm.cloud",
-  "embeddingProviders.settings.sendsTo",
   "privacy.flows.intro",
   // What a Meeting's summary and transcriber send (ADR-0022).
   "meetings.summary.disclosure",
@@ -119,23 +120,16 @@ const CONSENT_FACTS = [
   "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
-  "privacy.skills.body",
   "privacy.usageData.tester",
   "providers.secrets.plainText.accept",
   "providers.secrets.plainText.body",
   "providers.secrets.unavailable",
-  "providers.sends.onRequest",
   "rerank.settings.sends",
   // A page loaded as a browser would reach every host it loads anything from (#2553).
   "webPages.keepLook.body",
   // What is sent where a service is chosen, and the GitHub sign-in's notice (#2900).
   "providers.sendsLine",
   "copilot.notice.sends",
-  "setup.sorting.here",
-  "setup.sorting.chatHere",
-  "setup.sorting.sendsWhenOn",
-  // Which service isn't allowed yet, while sorting new Documents asks before the first one goes (#3353).
-  "ai.organize.automatic.asks",
   // What a check sends to the decision model's host, where its switch is turned on or it is on by default (#3118).
   "ai.jobs.checks.sends",
   "ai.jobs.checks.sendsByDefault",
@@ -145,6 +139,10 @@ const CONSENT_FACTS = [
   "agents.programs.consent.opencode",
   "agents.programs.consent.qwen",
   "agents.programs.consent.kimi",
+  "agents.programs.consent.antigravity",
+  "agents.programs.consent.gemini",
+  "agents.programs.consent.goose",
+  "agents.programs.consent.customAcp",
 ];
 
 describe("The Settings pages", () => {

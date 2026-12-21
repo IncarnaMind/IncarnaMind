@@ -5,6 +5,7 @@ export const messages = {
     "用户的资料库里已经有这个文件，而 IncarnaMind 每个文件只保留一份：修改后再提交。",
   "agents.handOver.kind":
     "IncarnaMind 接收演示文稿（.pptx）、工作簿（.xlsx）、Word 文件（.docx）或 PDF。",
+  "agents.handOver.libraryCopy": "这个文件是资料库中已有文档或笔记的副本，无法作为新文件提交。",
   "agents.handOver.left.one":
     "为免结果过长，还有 1 项核对结果没有列出：调用 read_mind 并把 mindId 设为“{mindId}”可查看完整的核对笔记。",
   "agents.handOver.left.other":

@@ -1,0 +1,1 @@
+export const MIN_PARAGRAPH_CHARACTERS = 40;

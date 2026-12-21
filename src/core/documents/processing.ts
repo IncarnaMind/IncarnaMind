@@ -7,11 +7,11 @@
  * even if the file changes meanwhile. It never touches the database; the
  * core writes the result.
  */
+
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { pageScale } from "../../shared/figures";
+import { messageOf } from "../../shared/errorMessage";
 import type { TextUnit } from "../../shared/units";
 import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../adapters";
 import {
@@ -34,10 +34,8 @@ import {
   webPageReference,
   xmpProperties,
 } from "../referenceRecords/read";
-import { BOILERPLATE_PARAMETERS, stripBoilerplate } from "./boilerplate";
 import { creationDate, ownDate, pdfDate, sheetYearText, w3cDate } from "./creationDate";
 import { isBinary } from "./decode";
-import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import { ExtractionError, extractText, type PageReading, pdfMetadata } from "./extract";
 import { readableText } from "./fileProperties";
 import { officeProperties } from "./formats/coreProperties";
@@ -45,13 +43,12 @@ import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
-import { isPackageKind, packageSizeError } from "./formats/zip";
-import { keywordText } from "./keywords";
-import { joinCjkLineWraps } from "./lineWrap";
-import { type BuiltPassage, buildPassages } from "./passages";
+import { ownText, processedOf } from "./laidOut";
+import { keywordRows } from "./ownText";
+import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
+import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
-import { unreadMessage } from "./unreadMessage";
 import type { PictureProblem } from "./web/pictures";
 
 /**
@@ -110,9 +107,16 @@ import type { PictureProblem } from "./web/pictures";
  * cell limit records its cut rows in `unread_parts`, as workbooks do). 34:
  * #4032 (a text file's encoding is told from its bytes' evidence, and one whose
  * characters may be wrong records that in `unread_parts`; a file that is plainly
- * another kind than its name says is refused as misnamed).
+ * another kind than its name says is refused as misnamed). 35: #3989 (each
+ * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
+ * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged). 36:
+ * #3963 (a workbook's rows Units name the rows a filter or a collapsed group hides, and a sheet
+ * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
+ * workbook's formula cells carry the value Excel saved or the one worked out
+ * from its inputs, a sheet whose part ends inside a row is named damaged, and
+ * a damaged sheet is cut after the last row read whole).
  */
-export const PROCESSING_VERSION = 34;
+export const PROCESSING_VERSION = 37;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -179,7 +183,14 @@ export const PROCESSING_VERSION = 34;
  * without its mark reads as written, a PDF or Office file under such a name is
  * refused, and one whose characters may be wrong says so; a UTF-8, GBK or marked
  * UTF-16 file's text and Passages come out as they were, so it keeps its
- * embeddings (#4032).
+ * embeddings (#4032). Version 36 only workbooks': their rows Units name the rows a filter or a
+ * collapsed group hides, and a sheet whose part is missing or broken is named as not read whole,
+ * where it was left out without a word; one whose part won't inflate keeps the workbook's other
+ * sheets, where the whole workbook failed. Their text, Passages and embeddings come out as they
+ * were, so a Citation made before still finds its quote (#3963). Version 37 only workbooks': a
+ * formula cell that saved no value carries the one worked out from its inputs, a sheet whose part
+ * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
+ * before the damage, formulas with no saved value among them (#3963).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,
@@ -187,7 +198,7 @@ export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   markdown: 34,
   docx: 27,
   pptx: 27,
-  xlsx: 28,
+  xlsx: 37,
   csv: 34,
   image: 22,
   rtf: 31,
@@ -242,6 +253,8 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
+export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
+
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
  * page read from its picture, the oldest version that reads such pages as
@@ -278,7 +291,7 @@ export const PICTURES_CURRENT_SINCE = 10;
 export const METADATA_VERSION = 5;
 
 /** How many of a PDF's first pages a DOI or an arXiv id is looked for in (#286). */
-const REFERENCE_PAGES = 2;
+export const REFERENCE_PAGES = 2;
 
 /** Extracts a Document's text into Passages and Units, and reads its creation date. */
 export interface ProcessingJob {
@@ -291,6 +304,8 @@ export interface ProcessingJob {
   scan?: ScanJob | null;
   /** A workbook's hidden and very hidden sheets are read too, as the User asked (#740). */
   readHiddenSheets?: true;
+  /** Runs ahead of queued Documents and while the queue is held: a live call's Transcript (#462). */
+  priority?: true;
 }
 
 /** Reading a PDF's scanned pages from their pictures (#397). */
@@ -305,24 +320,16 @@ export interface ScanJob {
    */
   keep: { contentHash: string; units: TextUnit[] } | null;
   /**
-   * How many of the first pages, and of their first Passages, to say as soon as they are read
-   * (`DocumentHead`), before the pages after them (#2308).
+   * How many of the first pages to read before giving way to a scan whose first pages are unread
+   * (`processor.ts`, #2308).
    */
-  head?: { pages: number; passages: number };
+  head?: { pages: number };
+  /** A version already stored while its scanned pages are read: not stored early again (#3289). */
+  earlyStored?: string;
 }
 
-/**
- * The start of a version whose scanned pages are still being read: its first pages and first
- * Passages, built as the whole read builds them, so the Library classifies it once from what
- * it would read of the finished Document (#2308). `passages` is empty when the first pages
- * don't hold all of them yet (blank or near-blank pages), and the Document waits to be read.
- */
-export interface DocumentHead {
-  contentHash: string;
-  pageCount: number;
-  passages: string[];
-  units: { page: number; kind: TextUnit["kind"]; label: TextUnit["label"]; text: string }[];
-}
+/** A scan's first pages (`ScanJob.head`): a long scan takes turns with the others past them. */
+export const SCAN_HEAD = { pages: 12 } as const;
 
 /** Reads only a Document's metadata (its creation date): nothing is extracted or embedded. */
 export interface MetadataJob {
@@ -386,10 +393,12 @@ export interface ProcessedPassage extends BuiltPassage {
    * the core indexes it once for the Document, so a rename redoes only that.
    */
   keywords: string;
+  /** Words of the Passage past what it repeats of the one before (`passages_own_fts`, #3989). */
+  ownKeywords: string;
 }
 
 /** What became of the file's text. */
-type Processed =
+export type Processed =
   | {
       outcome: "ready";
       pageCount: number | null;
@@ -407,6 +416,8 @@ type Processed =
       textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
+      /** Precomputed text-copy shingles built in the processing worker (#231). */
+      shingles?: Uint32Array;
     }
   | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null }
   | {
@@ -427,15 +438,10 @@ interface FileUnreadable {
 }
 
 /** The worker stopped mid-job (a crash, or out of memory). */
-interface Crashed {
-  outcome: "crashed";
-  message: string;
-}
+type Crashed = { outcome: "crashed"; message: string };
 
 /** The core stopped the job (its Linked folder was paused): nothing was processed. */
-interface Stopped {
-  outcome: "stopped";
-}
+type Stopped = { outcome: "stopped" };
 
 /** What a version's metadata says of it. */
 export interface VersionMetadata {
@@ -459,6 +465,8 @@ export type ProcessingResult =
         contentHash: string;
         /** How many bytes were read. */
         size: number;
+        /** True when `stat()` changed while the file was being read/extracted (#462). */
+        changedWhileReading?: true;
       })
   /** Nothing was processed. */
   | FileUnreadable
@@ -472,11 +480,11 @@ export type MetadataResult =
   | FileUnreadable
   | Crashed;
 
-/** Each of a Document's Passages, and the words its keyword row holds (#2042). */
+/** Each of a Document's Passages, and the words its keyword rows hold (#2042, #3989). */
 export interface KeywordsResult {
   outcome: "keywords";
   documentId: string;
-  passages: { seq: number; keywords: string }[];
+  passages: { seq: number; keywords: string; ownKeywords: string }[];
 }
 
 /** A text job's Units, or that the file couldn't be read. */
@@ -511,7 +519,9 @@ export interface ReadingChannel {
   /** `read` of `of` scanned pages of version `contentHash` are read; `unit` is the one just read. */
   progress(contentHash: string, read: number, of: number, unit: TextUnit | null): void;
   /** The version's first pages are read (`ScanJob.head`). */
-  head(head: DocumentHead): void;
+  head(): void;
+  /** The version as it can be used while its scanned pages are read (`PageReading.early`). */
+  early?(result: ProcessingResult): void;
   signal: AbortSignal;
 }
 
@@ -543,7 +553,8 @@ export type WorkerResponse =
       id: number;
       progress: { contentHash: string; read: number; of: number; unit: TextUnit | null };
     }
-  | { id: number; head: DocumentHead }
+  | { id: number; head: true }
+  | { id: number; early: ProcessingResult }
   | { id: number; request: number; page: number; picture: PagePicture }
   | { id: number; request: number; page: number; file: Uint8Array }
   | { id: number; log: { event: string; fields: LogFields } };
@@ -559,7 +570,7 @@ export function runJob(
     return Promise.resolve({
       outcome: "keywords",
       documentId: job.documentId,
-      passages: job.passages.map(({ seq, text }) => ({ seq, keywords: keywordText(text) })),
+      passages: keywordRows(job.passages),
     } satisfies KeywordsResult);
   }
   if (job.task === "text") return readText(job);
@@ -644,42 +655,15 @@ async function readBytes(file: string): Promise<Uint8Array | FileUnreadable> {
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
-/**
- * A Word, PowerPoint or Excel file too large to open (see
- * `packageSizeError`), refused before it is read: its bytes are only hashed
- * as they stream past, for the version it is. Null for a file that isn't.
- */
-async function refuseTooLarge(file: string, kind: DocumentKind): Promise<ProcessingResult | null> {
-  try {
-    const { size } = await stat(file);
-    const refused = packageSizeError(size);
-    if (!refused) return null;
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
-    return {
-      outcome: "failed",
-      reason: refused.reason,
-      message: refused.message,
-      contentHash: hash.digest("hex"),
-      size,
-      creationDate: null,
-      title: null,
-      reference: readReference({ kind, firstPages: [] }),
-      properties: null,
-    };
-  } catch (error) {
-    return unreadable(error);
-  }
-}
-
 /** Never throws: every problem becomes a "failed" result. */
 export async function processFile(
   job: ProcessingJob,
   channel: ReadingChannel | null = null,
   password?: string,
 ): Promise<ProcessingResult> {
-  const refused = isPackageKind(job.kind) ? await refuseTooLarge(job.file, job.kind) : null;
+  const refused = await refuseTooLarge(job.file, job.kind, unreadable);
   if (refused) return refused;
+  const beforeStamp = await startReadStamp(job.file);
   const bytes = await readBytes(job.file);
   if (!(bytes instanceof Uint8Array)) return bytes;
   const version = { contentHash: sha256(bytes), size: bytes.byteLength };
@@ -698,14 +682,28 @@ export async function processFile(
               ? job.scan.keep.units.map((unit) => [unit.page, unit])
               : [],
           ),
+          ...(job.kind === "pdf" &&
+            job.scan.earlyStored !== version.contentHash && {
+              early: async (extracted) => {
+                const { processed, firstPages } = processedOf(job.kind, extracted);
+                // A scan with no text of its own waits to be read, as it always has.
+                if (processed.outcome !== "ready" || !processed.pages.some(ownText)) return;
+                const firstUnit = processed.pages[0]?.text ?? null;
+                const metadata = await readMetadataOf(
+                  job.kind,
+                  bytes,
+                  firstUnit,
+                  firstPages,
+                  password,
+                );
+                channel.early?.({ ...processed, ...version, ...metadata });
+              },
+            }),
           ...(head &&
             job.kind === "pdf" && {
               head: {
                 pages: head.pages,
-                read: (units, keptBreaks, pageCount) =>
-                  channel.head(
-                    headOf(version.contentHash, units, keptBreaks, head.passages, pageCount),
-                  ),
+                read: () => channel.head(),
               },
             }),
         }
@@ -717,7 +715,11 @@ export async function processFile(
           return readFile(join(dirname(job.file), src));
         }
       : null;
-  const { processed, firstPages, unreadable } = await processBytes(
+  const {
+    processed,
+    firstPages,
+    unreadable: unreadableParts,
+  } = await processBytes(
     job.kind,
     bytes,
     reading,
@@ -725,13 +727,17 @@ export async function processFile(
     readPicture,
     job.readHiddenSheets === true,
   );
-  if (unreadable.length > 0)
-    channel?.log("documents.partsNotRead", { parts: unreadable.join(", ") });
+  if (unreadableParts.length > 0)
+    channel?.log("documents.partsNotRead", { parts: unreadableParts.join(", ") });
   if (reading?.signal.aborted) return { outcome: "stopped" };
   const firstUnit = processed.outcome === "ready" ? (processed.pages[0]?.text ?? null) : null;
+  // Use `version.size`, not `bytes.byteLength`: image OCR transfers `bytes.buffer` to the core,
+  // detaching it in the worker so `bytes.byteLength` becomes 0.
+  const freshness = await finishReadStamp(job.file, beforeStamp, version.size);
   return {
     ...processed,
     ...version,
+    ...freshness,
     ...(await readMetadataOf(job.kind, bytes, firstUnit, firstPages, password)),
   };
 }
@@ -893,38 +899,7 @@ async function processBytes(
       readPicture,
       readHiddenSheets,
     );
-    const firstPages = extracted.units.slice(0, REFERENCE_PAGES).map((unit) => unit.text);
-    const pages = laidOutPages(kind, extracted.units, extracted.keptBreaks);
-    const { pageCount, unread, parts, unreadable = [] } = extracted;
-    const passages = buildPassages(pages).map((passage) => ({
-      ...passage,
-      keywords: keywordText(passage.text),
-    }));
-    if (passages.length === 0) {
-      // A scan none of whose pages could be read: it has text to find, once they can be.
-      const processed: Processed = unread
-        ? {
-            outcome: "failed",
-            reason: unread.forms ? "forms-unread" : "pages-unread",
-            message: unreadMessage(unread),
-          }
-        : { outcome: "no-text", pageCount, parts };
-      return { processed, firstPages, unreadable };
-    }
-    return {
-      processed: {
-        outcome: "ready",
-        pageCount,
-        passages,
-        pages,
-        unread,
-        parts,
-        ...(extracted.textEncoding !== undefined && { textEncoding: extracted.textEncoding }),
-        ...(extracted.fileAnnotations && { fileAnnotations: extracted.fileAnnotations }),
-      },
-      firstPages,
-      unreadable,
-    };
+    return processedOf(kind, extracted);
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError
@@ -938,71 +913,4 @@ async function processBytes(
         : { outcome: "failed", reason: "processing-error", message: messageOf(error) };
     return { processed, firstPages: [], unreadable: [] };
   }
-}
-
-/** The extracted Units as Passages are built from them, and as they are stored. */
-function laidOutPages(
-  kind: DocumentKind,
-  units: readonly TextUnit[],
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>> | undefined,
-) {
-  // The running headers go while a page's lines are the ones extraction joined as they
-  // always were; the wider join comes after, where it reaches the model.
-  const starts: number[] = [];
-  const stripped =
-    kind === "pdf"
-      ? stripBoilerplate(addDepositionAnchors(units), BOILERPLATE_PARAMETERS, starts)
-      : units;
-  // Only a page pdf.js read has lines that break a sentence; a scanned page's rows are its
-  // layout, as a transcript's numbered lines are, and joining two of them would merge a
-  // table's rows or a deposition's lines (and move their anchors).
-  const laid =
-    kind === "pdf"
-      ? stripped.map((unit, index) => {
-          if (unit.label?.scan || hasPrintedLines(unit)) return unit;
-          const kept = unit.page === null ? undefined : keptBreaks?.get(unit.page);
-          return { ...unit, text: joinCjkLineWraps(unit.text, moved(kept, starts[index] ?? 0)) };
-        })
-      : stripped;
-  // The running header a page had before it was stripped, or a Word section's header or footer,
-  // kept as its scale marker: a page that wrote "(£'000)" there scaled its amounts, which the
-  // stored text doesn't show (#1001, #2365).
-  const markerOf = (written: string) => pageScale(written) ?? "";
-  return laid.map(({ runningText, ...unit }, index) => {
-    const scaleMarker = markerOf(runningText ?? "") || markerOf(units[index]?.text ?? "");
-    return { ...unit, scaleMarker };
-  });
-}
-
-/**
- * A PDF's first pages as the Library reads them (`DocumentHead`). Its first `passages` Passages
- * are given only once a further one shows they are whole, or the first pages are all of it.
- */
-function headOf(
-  contentHash: string,
-  units: readonly TextUnit[],
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-  passages: number,
-  pageCount: number,
-): DocumentHead {
-  const pages = laidOutPages("pdf", units, keptBreaks);
-  const built = buildPassages(pages);
-  const whole = built.length > passages || pages.length >= pageCount;
-  return {
-    contentHash,
-    pageCount,
-    passages: whole ? built.slice(0, passages).map((passage) => passage.text) : [],
-    units: pages.map(({ page, kind, label, text }) => ({ page, kind, label, text })),
-  };
-}
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/** The page's kept newlines after the text before them was cut off: the ones cut away are gone. */
-function moved(
-  kept: ReadonlySet<number> | undefined,
-  cut: number,
-): ReadonlySet<number> | undefined {
-  if (kept === undefined || cut === 0) return kept;
-  return new Set([...kept].map((at) => at - cut).filter((at) => at >= 0));
 }

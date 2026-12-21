@@ -3,7 +3,7 @@
  * ("Reading 12 scanned pages…"), and when some couldn't be ("Scanned pages 3
  * and 7 couldn't be read"), in the row's status, its tooltip and the viewer.
  */
-import type { DocumentFailure, DocumentKind, DocumentScanProgress } from "../../core/api";
+import type { Document, DocumentFailure, DocumentKind, DocumentScanProgress } from "../../core/api";
 import type { Language } from "../../core/language";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 
@@ -33,6 +33,42 @@ export function scanningStatus(scan: DocumentScanProgress, t: Translate) {
   return {
     short: t("documents.statusShort.scanning", { read: scan.read, count: scan.pages }),
     full: t(scan.pages === 1 ? keys.one : keys.other, { count: scan.pages, read: scan.read }),
+  };
+}
+
+/**
+ * How reading a Document's scanned pages is said, while they are read before it can be used, or
+ * while it can be used already and they are read meanwhile (#3289); null when neither.
+ */
+export function scanWords(
+  item: Pick<Document, "status" | "scan" | "stillReading">,
+  t: Translate,
+): { short: string; full: string } | null {
+  if (item.status === "extracting" && item.scan) return scanningStatus(item.scan, t);
+  const left = item.stillReading;
+  if (!left) return null;
+  const { scan } = item;
+  if (!left.waiting && scan) {
+    return {
+      short: t("documents.statusShort.readyReading", { read: scan.read, count: scan.pages }),
+      full: t(
+        scan.pages === 1
+          ? "documents.status.readyReading.one"
+          : "documents.status.readyReading.other",
+        { count: scan.pages, read: scan.read },
+      ),
+    };
+  }
+  const count = left.pages.length;
+  const one = count === 1;
+  return {
+    short: t(
+      one ? "documents.statusShort.readyWaiting.one" : "documents.statusShort.readyWaiting.other",
+      { count },
+    ),
+    full: t(one ? "documents.status.readyWaiting.one" : "documents.status.readyWaiting.other", {
+      count,
+    }),
   };
 }
 

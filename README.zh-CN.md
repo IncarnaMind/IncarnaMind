@@ -13,7 +13,7 @@
 
 <p align="center"><b>给任何 AI 用的文档层：它写，这里对着你的文件核对。</b></p>
 
-<p align="center">免费开源的桌面应用，支持 macOS、Windows 和 Linux。<br>你自己的 AI 在这里生成笔记、页面、演示文稿、工作簿和 Word 文件，和你的文档、会议集中在一处。<br>逐句逐数对照原文核对，并保留每一个版本。</p>
+<p align="center">免费开源的桌面应用，支持 macOS、Windows 和 Linux。<br>你自己的 AI 在这里生成笔记、页面、演示文稿、工作簿和 Word 文件。它们和你的文档、会议集中在一处。<br>逐句逐数对照原文核对，并保留每一个版本。</p>
 
 <p align="center">不用注册 IncarnaMind 账号。连接 Claude Code 或<a href="docs/agents.zh-CN.md">你已经在用的其他 AI</a>。</p>
 
@@ -70,13 +70,13 @@ npm install && npm run dev
 
 | | |
 |---|---|
-| **你的 AI 在这里生成** | 把你的全部文档，或你选的文件夹，交给 [Claude Code](docs/claude-code.md#简体中文)、[Codex](docs/codex.md#简体中文)、OpenCode 或[你已经在用的其他 AI](docs/agents.zh-CN.md)。它生成的笔记、页面、演示文稿、工作簿和 Word 文件都会落在这里。一篇笔记就是为一个主题准备的笔记本。你让 AI 做的修改会立即写入笔记，⌘Z 就能撤销。 |
-| **全部集中在一张列表** | 你电脑上的文件（PDF、Word、PowerPoint、Excel 等，在原处直接读取）、AI 生成的内容和会议都在“全部”里，随时搜索，也能按文档、AI 生成的、会议或文件夹筛选。 |
-| **点开就是标签页** | 无论是笔记、页面、演示文稿、工作簿、Word 文件、PDF 还是会议，点一下就在标签页打开，对照你的文件阅读、编辑或核对。 |
-| **一键核对每一种内容** | 笔记、页面、演示文稿、工作簿、Word 文件、PDF 和保存的网页，用同一个“核对”按钮对照你的文件逐句逐数检查。只标出需要留意的地方并附上原文页，结果跟着当前内容和版本保留；点一下就能把句子交回给你的 AI 修改。 |
+| **你的 AI 在这里生成** | 把你的全部文档，或你选的文件夹，交给 [Claude Code](docs/claude-code.md#简体中文)、[Codex](docs/codex.md#简体中文)、OpenCode、Antigravity 或[你已经在用的其他 AI](docs/agents.zh-CN.md)。它生成的笔记、页面、演示文稿、工作簿和 Word 文件都会落在这里。一篇笔记就是为一个主题准备的笔记本。你让 AI 做的修改会直接写入笔记，⌘Z 就能撤销。 |
+| **全部集中在一张列表** | 你电脑上的文件（PDF、Word、PowerPoint、Excel 等，在原处直接读取）、AI 生成的内容和会议都在**全部**里，随时搜索，也能按你添加的、AI 生成的、会议、文件夹或格式筛选。 |
+| **点开就是标签页** | 无论是笔记、页面、演示文稿、工作簿、Word 文件、PDF 还是会议，点一下就在你文件旁的标签页打开，随时阅读、用 ⌘F 查找或核对；笔记和演示文稿还能直接在标签页里编辑。 |
+| **一键核对每一种内容** | 笔记、页面、演示文稿、工作簿、Word 文件、PDF、保存的网页和 AI 回复，用同一个“核对”按钮对照你的文件逐句逐数检查。只标出需要留意的地方并附上原文页，结果跟着当前内容和版本保留。在笔记里，点一下就能把句子交回给你的 AI 修改。 |
 | **统一的版本列表** | 每项内容的标题旁都有一个版本列表，记着谁改的、什么时候改的，文字类内容还能逐词对比。需要时一步恢复任意旧版本，⌘Z 可以撤销；电脑上的外部文件也保留只读的旧版本记录。 |
-| **会议** | 在你的电脑上录制通话并实时转写，会后笔记的每一条都引用发言人原话。你的 AI 也能和文件一起搜索、引用会议。 |
-| **Word 进出** | 把 Word 文件导入为笔记，改完再导出为 Word——没动过的部分原样保留，你的修改可写成修订；核对完的 Word 文件也能直接导出，只把需要留意的句子加为 Word 批注。 |
+| **会议** | 在你的电脑上录制通话并实时转写，会后笔记的每一条都引用发言人原话。你的 AI 也能和文件一起读取、引用会议。 |
+| **Word 进出** | 把 Word 文件导入为笔记，改完再导出为 Word：没动过的部分原样保留，你的修改可写成修订。也可以导出核对完的 Word 文件，只把需要留意的句子加为 Word 批注，或把笔记导出为带脚注的 Word。 |
 
 ## 核对是怎么做的
 
@@ -105,17 +105,17 @@ npm install && npm run dev
 
 ## 隐私
 
-不需要账号。IncarnaMind 在原处读取你的文件，只有你亲手编辑文件或确认你的 AI 提出的修改时才会修改它，并会先保留文件原样以便你一步恢复；一个问题只把它需要的内容发给你的 AI。
+不需要账号。IncarnaMind 在原处读取你的文件，只有你亲手编辑演示文稿或确认你的 AI 提出的修改时才会修改它，并会先保留文件原样以便你一步恢复。
 
 | 内容 | 去向 |
 |---|---|
 | 你的文件、笔记和搜索索引 | 你的电脑 |
-| 提问、写作和核对 | 你的 AI，只发送必需的内容 |
+| 写作和核对 | 你的 AI，仅限于你选的文件夹（及笔记的搜索范围）。后台核对只发送待核对的句子和匹配的段落 |
 | 你连接的智能体从 IncarnaMind 读取的内容 | 该智能体自己的 AI 模型，按该服务的条款处理。IncarnaMind 只向它提供你选的文件夹；开启**所有内容都留在这台电脑上**后暂停。智能体自己的其他工具仍由它自己控制 |
-| 笔记对话里你自己的 AI（Claude Code、Codex 或 OpenCode） | 可以按它自己的设置，用它自己的工具（命令、文件、网页）在这台电脑上操作。IncarnaMind 显示每一步，并把它要问你的、连同可以明确说明范围的回答转给你（Claude Code 或 Codex 的部分回答会保存在它自己的设置里）；它用这些工具做的事，IncarnaMind 看不到，也无法撤销 |
+| 笔记对话里你自己的 AI（Claude Code、Codex、OpenCode、Antigravity 等） | IncarnaMind 会把该对话可读取的文档和笔记整理成纯文本副本，放在对话的文件夹里（移出范围后几秒内清除，闲置一小时后清理）。你的 AI 还可以按它自己的设置，用它自己的工具（命令、文件、网页）在这台电脑上操作。IncarnaMind 显示每一步，并把它要问你的、连同可以明确说明范围的回答转给你（Claude Code 或 Codex 的部分回答会保存在它自己的设置里）；它用这些工具做的事，IncarnaMind 看不到，也无法撤销 |
 | 会议录音 | 在你的电脑上转写 |
-| 查找论文、打标签、扫描页、云端转写 | 你同意后才会发送 |
-| 使用数据和崩溃报告 | 你打开才会发送，绝不包括你的文件 |
+| 可选云端服务（云端转写、云端搜索、重新排序、核查参考文献、查找论文、日历、安装 Claude Code） | 你同意后才会发送 |
+| 使用数据和崩溃报告 | 正式版默认关闭（测试版可随时关闭使用数据）；崩溃报告需手动开启；绝不包括你的文件 |
 | API 密钥 | 系统自带的安全存储 |
 
 只要服务提供这个选项，IncarnaMind 都会要求它不保存你的请求，但无法强制它照做。每一项发送什么、怎么关闭，见 [docs/privacy.md](docs/privacy.md) 和**设置 → 隐私**。处理客户文件，请看[客户数据声明](docs/client-data-statement.zh-CN.md)。
@@ -126,8 +126,8 @@ npm install && npm run dev
 - **要花钱吗？** 不用，开源免费（Apache 2.0 许可证）。模型的费用由提供它的服务收取，或者由你已有的订阅承担。
 - **和 NotebookLM（现名 Gemini Notebook）有什么不同？** 它在你的电脑上运行，文件在原处读取，不需要账号。能用你已经在用的 AI，既核对它写的内容，也核对你自己写的草稿；点开引用就到原文那一页，还能导出带脚注的 Word。其余见上面的比较表。
 - **核对会漏掉什么吗？** 会：可能漏掉义务的变化，比如把“可以”写成“应当”。
-- **能用哪些 AI？** 可以连接你已经在用的智能体，比如 [Claude Code](docs/claude-code.md#简体中文)，其他的见 [docs/agents.zh-CN.md](docs/agents.zh-CN.md)。
-- **能离线用吗？** 读取文件和搜索可以离线。提问和核对需要你的 AI。
+- **能用哪些 AI？** 可以连接你已经在用的智能体，比如 [Claude Code](docs/claude-code.md#简体中文)、[Codex](docs/codex.md#简体中文)、OpenCode 或 Antigravity，其他的见 [docs/agents.zh-CN.md](docs/agents.zh-CN.md)。
+- **能离线用吗？** 读取文件、搜索和会议转写可以离线。提问和核对需要你的 AI。
 - **能用在客户文件上吗？** 你的文件留在你的电脑上，只有你连接的 AI 和你允许的服务会收到内容。请先看[客户数据声明](docs/client-data-statement.zh-CN.md)。
 - **会改动我的文件吗？** 只有你亲手编辑演示文稿，或确认你的 AI 提出的修改时才会修改它；写入前会先保留文件原样，你可以一步恢复。其余内容只写入它自己的数据文件夹和你导出的文件。
 - **怎么备份？** 复制数据文件夹就行，里面有你的笔记、搜索索引和设置。你自己的 AI 在笔记对话中处理的文件在它旁边的一个文件夹里，名称以“IncarnaMind Own AI conversations”开头。
@@ -155,4 +155,4 @@ IncarnaMind 始于 2023 年，最初是一个和 PDF 对话的 Python 工具，�
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。随应用附带的字体（Source Serif 4、JetBrains Mono、Carlito、Caladea）采用 [SIL Open Font License 1.1](https://openfontlicense.org)。引用格式和语言文件原样取自 [Citation Style Language](https://citationstyles.org/) 项目，采用 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 许可，由 [Hayagriva](https://github.com/typst/hayagriva)（MIT 或 Apache-2.0）排版。相关声明见 [`resources/notices`](resources/notices)。
+[Apache License 2.0](LICENSE)。随应用附带的字体（Source Serif 4、JetBrains Mono、Carlito、Caladea，以及用于数据分析图表中文字体的 Noto Sans SC）采用 [SIL Open Font License 1.1](https://openfontlicense.org)。引用格式和语言文件原样取自 [Citation Style Language](https://citationstyles.org/) 项目，采用 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 许可，由 [Hayagriva](https://github.com/typst/hayagriva)（MIT 或 Apache-2.0）排版。相关声明见 [`resources/notices`](resources/notices)。

@@ -3,6 +3,9 @@ import type { messages as english } from "../en/info";
 export const messages = {
   "info.added": "添加时间",
   "info.address": "网址",
+  "info.citedIn": "被引用于",
+  "info.citedIn.notes.one": "1 篇笔记",
+  "info.citedIn.notes.other": "{count} 篇笔记",
   "info.computerDate": "{date}{whose}",
   "info.convertedFrom": "转换自",
   "info.copied": "已复制",
@@ -21,6 +24,7 @@ export const messages = {
   "info.from.own": "其他文档",
   "info.get": "显示简介",
   "info.get.other": "属性",
+  "info.hiddenSheetsRead": "已连同隐藏工作表一起读取",
   "info.importedAs": "已导入为笔记",
   "info.inLibrary": "在资料库中",
   "info.label": "{name} 的简介",
@@ -28,7 +32,6 @@ export const messages = {
   "info.modified": "修改时间",
   "info.onComputer": "（这台电脑记录的日期）",
   "info.onComputer.tooltip": "复制或下载文件会改变这个日期",
-  "info.organize": "整理",
   "info.pages.one": "1 页",
   "info.pages.other": "{count} 页",
   "info.sheets.one": "1 个工作表",
@@ -37,7 +40,6 @@ export const messages = {
   "info.slides.one": "1 张幻灯片",
   "info.slides.other": "{count} 张幻灯片",
   "info.status": "状态",
-  "info.tags": "标签",
   "info.upToDate": "已是最新",
   "info.where": "位置",
 } satisfies Record<keyof typeof english, string>;

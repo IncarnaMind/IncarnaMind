@@ -35,6 +35,12 @@ const shortFirstWords = join(root, "tests/fixtures/speech/short-first-words-zh.w
 const closeVoices = join(root, "tests/fixtures/speech/close-voices.wav");
 /** Each of the handoff test's two waits before Stop: for the Transcript's first line, then the shared one. */
 const HANDOFF_WAIT_MS = 2 * 60_000;
+/**
+ * The most a recording may go without sound after Record. The runners took up to 4.1 s on macOS
+ * and 3.0 s on Windows, over 48 recordings (#1741). The fake microphone's file starts as the
+ * capture opens, so a slower start loses none of its words: only this says it was slow.
+ */
+const START_LIMIT_MS = 5000;
 
 /**
  * The two close voices, the second starting as the first stops or, with `overlap`, 400 ms before,
@@ -99,6 +105,18 @@ async function besideOnceTranscribing(window: Page, sheet: Locator): Promise<Loc
   const beside = (await openMeetingSheet(window)).getByTestId("meeting-sheet-beside");
   await expect(beside).toBeEnabled();
   return beside;
+}
+
+/** The microphone was heard within `START_LIMIT_MS` of Record: the Meeting's own count of the sound lost. */
+async function expectStartedInTime(window: Page): Promise<void> {
+  const lost = await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const [meeting] = await core.listMeetings();
+    return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
+  });
+  const atStart = lost.filter((event) => event.atMs === 0);
+  const ms = atStart.reduce((total, event) => total + event.durationMs, 0);
+  expect(ms, JSON.stringify(lost)).toBeLessThan(START_LIMIT_MS);
 }
 
 async function savedWithSpeakers(window: Page): Promise<void> {
@@ -217,7 +235,8 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   dataDir = await mkdtemp(join(tmpdir(), "incarnamind-data-"));
   folders.push(home, dataDir);
   await copyModelsIn(dataDir);
-  app = await launchPackaged(home, dataDir, { speech });
+  // Play the two-voice fixture once so Stop does not catch a clipped third play (#3708).
+  app = await launchPackaged(home, dataDir, { speech: `${speech}%noloop` });
   const window = await app.firstWindow();
   const output = join(home, "Output");
   await mkdir(output);
@@ -246,7 +265,7 @@ test("the packaged app transcribes a meeting from the microphone on this compute
     await expect(lines).toContainText(word, { timeout: 2 * 60_000 });
   }
   await expect(lines).not.toContainText(/Lindqvist|Harbor Logistics|星河科技/);
-  // The file plays again from its start, so a second line means it went on past the first.
+  // Two distinct turns in two-voices.wav produce at least two lines past the first stretch.
   await expect
     .poll(() => lines.getByTestId("transcript-line").count(), { timeout: 2 * 60_000 })
     .toBeGreaterThan(1);
@@ -257,6 +276,7 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   if (process.platform === "darwin") expect(await audioOutputsHeldBy(app)).toEqual([]);
 
   await stopMeeting(window);
+  await expectStartedInTime(window);
   await transcriptSaved(window, 5 * 60_000);
   // Finished, it is kept in the Library: its file is the data folder's own, and the chosen
   // Output location gets nothing (#763).
@@ -320,6 +340,7 @@ for (const { kind, overlap } of [
     await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
     await expect(shared).toHaveCount(0);
     expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
+    await expectStartedInTime(window);
     await copyModelsOut(dataDir);
   });
 }
@@ -359,6 +380,7 @@ test("the packaged app keeps the short first word of each Chinese line", async (
     )
     .toBeGreaterThanOrEqual(durationMs);
   await stopMeeting(window);
+  await expectStartedInTime(window);
   await savedWithSpeakers(window);
 
   // A breath can put the first word in its own cue in the same speaker's paragraph (#2305).

@@ -151,6 +151,7 @@ async function playCall({
   if (route) await until(core, id, (transcript) => transcript.cloud === route);
   else if (engineStarts === "start") await live();
 
+  const nextTimerTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   let heardByCapture = 0;
   for (let tick = 0; tick * TICK_MS < SECONDS * 1000; tick++) {
     const at = tick * TICK_MS;
@@ -170,6 +171,9 @@ async function playCall({
     }
     captured.sink?.audio("system", SYSTEM.slice(from, from + FRAME));
     await nextTurn();
+    // Cloud audio batching (channel.ts) and the pretend cloud (fakeCloud.ts) deliver on
+    // setTimeout(..., 0); wait for that timer turn before advancing the manual clock (#1741).
+    if (route) await nextTimerTurn();
   }
   answerFinishes();
   await core.stopMeeting(id);

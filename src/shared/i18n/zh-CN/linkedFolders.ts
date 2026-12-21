@@ -7,6 +7,7 @@ export const messages = {
   "linkedFolders.locate.pickTitle": "定位“{name}”",
   "linkedFolders.locateAction": "定位文件夹…",
   "linkedFolders.more": "{name} 的更多操作",
+  "linkedFolders.noAccess.notice": "IncarnaMind 无权读取“{folder}”。",
   "linkedFolders.nothingToRead.notice":
     "“{folder}”里还没有 IncarnaMind 能读取的文件。之后放进去的文件会自动读取。",
   "linkedFolders.pause": "暂停读取",
@@ -14,7 +15,7 @@ export const messages = {
   "linkedFolders.pick.title": "选择要关联的文件夹",
   "linkedFolders.preview.already": "“{name}”已是关联文件夹，其中的文件已在 IncarnaMind 中。",
   "linkedFolders.preview.becomesFolder":
-    "其中的文件会放进同名文件夹，新文件也会自动加入。IncarnaMind 不会移动或删除其中已有的文件；只有你亲手编辑，或确认你的 AI 提出的修改时才会修改文件，且可以一步恢复原样。",
+    "文件留在原处，新文件会自动加入。只有你编辑文件或接受 AI 的修改时，文件才会改动，并且可以恢复。",
   "linkedFolders.preview.cancel": "取消",
   "linkedFolders.preview.close": "关闭",
   "linkedFolders.preview.confirm": "关联文件夹",
@@ -31,7 +32,7 @@ export const messages = {
   "linkedFolders.preview.noFiles": "还没有支持的文件。之后放进去的文件会自动读取。",
   "linkedFolders.preview.onlineOnly.one": "1 个仅在云端的文件暂时跳过。",
   "linkedFolders.preview.onlineOnly.other": "{count} 个仅在云端的文件暂时跳过。",
-  "linkedFolders.preview.time": "读取需要{time}，从最新的文件开始。",
+  "linkedFolders.preview.time": "读取{time}",
   "linkedFolders.preview.title": "关联这个文件夹？",
   "linkedFolders.preview.titleLinked": "已在 IncarnaMind 中",
   "linkedFolders.resume": "继续读取",
@@ -47,6 +48,8 @@ export const messages = {
   "linkedFolders.state.indexing": "正在读取 {indexed}/{files} 个文件",
   "linkedFolders.state.indexing.compact": "{indexed}/{files}",
   "linkedFolders.state.indexing.full": "正在读取 {files} 个文件，已完成 {indexed} 个，最新的优先",
+  "linkedFolders.state.noAccess": "无权访问",
+  "linkedFolders.state.noAccess.full": "IncarnaMind 无权读取这个文件夹。",
   "linkedFolders.state.onlineOnly": "{count} 个仅在云端",
   "linkedFolders.state.onlineOnly.full.one": "1 个仅在云端的文件尚未下载，因此尚未读取",
   "linkedFolders.state.onlineOnly.full.other": "{count} 个仅在云端的文件尚未下载，因此尚未读取",
@@ -63,4 +66,10 @@ export const messages = {
   "linkedFolders.unlink.notes": "其中的笔记仍留在文件夹“{folder}”中。",
   "linkedFolders.unlink.title": "移除关联文件夹“{name}”？",
   "linkedFolders.unlinkAction": "移除关联文件夹…",
+  "linkedFolders.unreadableFolders.cantRead.one": "IncarnaMind 无法读取其中的“{folder}”。",
+  "linkedFolders.unreadableFolders.cantRead.other":
+    "IncarnaMind 无法读取其中的 {count} 个文件夹，包括“{folder}”。",
+  "linkedFolders.unreadableFolders.one": "IncarnaMind 无权读取其中的“{folder}”。",
+  "linkedFolders.unreadableFolders.other":
+    "IncarnaMind 无权读取其中的 {count} 个文件夹，包括“{folder}”。",
 } satisfies Record<keyof typeof english, string>;

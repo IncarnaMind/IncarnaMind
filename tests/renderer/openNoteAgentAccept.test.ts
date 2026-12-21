@@ -90,8 +90,6 @@ const bridge = new Proxy(
       access: "edit" as const,
     })),
     closeMind: vi.fn(async () => undefined),
-    watchComparisonMind: vi.fn(async () => undefined),
-    unwatchComparisonMind: vi.fn(async () => undefined),
   },
   {
     get(target, prop: string) {
@@ -307,7 +305,10 @@ function stageInlineProposal(
   };
   doc.transact(() => {
     text.format(at, oldWord.length, { [PROPOSAL_DELETE_MARK]: ref });
-    text.insert(at + oldWord.length, newWord, { [PROPOSAL_INSERT_MARK]: ref });
+    text.insert(at + oldWord.length, newWord, {
+      [PROPOSAL_INSERT_MARK]: ref,
+      [GENERATED_MARK]: {},
+    });
     recordProposalRequest(doc, request, made);
   }, FROM_CORE);
   return Y.encodeStateVector(doc);
@@ -1357,41 +1358,85 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     expect(appliedLineIn(editor.state)?.kind).toBe("applied");
   });
 
+  const openCopyFor = async (mindId: string, text: string, onFailed: (error: unknown) => void) => {
+    const seed = new Y.Doc();
+    const schema = new Editor({ element: null, extensions: noteExtensions() });
+    prosemirrorToYXmlFragment(
+      schema.schema.nodeFromJSON({
+        type: "doc",
+        content: [{ type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text }] }],
+      }),
+      seed.getXmlFragment(MIND_CONTENT_FIELD),
+    );
+    schema.destroy();
+    bridge.openMind.mockResolvedValueOnce({
+      state: Y.encodeStateAsUpdate(seed),
+      access: "edit" as const,
+    });
+    seed.destroy();
+    const doc = await new Promise<Y.Doc>((resolve, reject) => {
+      const stopCopy = openMindCopy(
+        mindId,
+        (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
+        onFailed,
+      );
+      cleanups.push(stopCopy);
+    });
+    return mountEditor(mindId, [], doc);
+  };
+
+  it.each([
+    ["Baseline paragraph.", "Steered write applied."],
+    ["基准段落。", "已按中途调整写入。"],
+  ])(
+    "saves the accepted paragraph in the first update after %s, with one Undo",
+    async (base, added) => {
+      cleanups.push(installOpenNoteAgentAccept());
+      const mindId = "steer";
+      const failures: unknown[] = [];
+      const { doc, editor } = await openCopyFor(mindId, base, (error) => failures.push(error));
+      const prep = await prepareOpenNoteWrite(mindId);
+      if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+      const request = "steer";
+      const stateVector = stageInsertedParagraphs(
+        doc,
+        [{ blockId: "b2", proposalId: "prop", text: added }],
+        request,
+      );
+      const saved = new Y.Doc();
+      cleanups.push(() => saved.destroy());
+      Y.applyUpdate(saved, Y.encodeStateAsUpdate(doc));
+      applyMindUpdate.mockClear();
+      expect(
+        await acceptOpenNoteWrite({
+          mindId,
+          request,
+          token: prep.token,
+          stateVector,
+          changed: 0,
+          added: 1,
+          tables: 0,
+        }),
+      ).toBe("applied");
+      expect(failures).toEqual([]);
+      // A quit can leave the core with only the first update the editor sent.
+      const first = applyMindUpdate.mock.calls[0]?.[1];
+      if (!first) throw new Error("The accepted paragraph was never sent.");
+      Y.applyUpdate(saved, first);
+      const blocks = saved.getXmlFragment(MIND_CONTENT_FIELD);
+      expect(blocks.toString()).toContain(added);
+      expect(pendingProposals(blocks)).toEqual([]);
+      expect(decisionsOn(saved, request).accepted).toBe(1);
+      expect(editor.getText()).toContain(added);
+      actOnAppliedEdit(editor, "undo");
+      expect(editor.getText()).toBe(base);
+    },
+  );
+
   // protects=when core.applyMindUpdate rejects for a non-missedChange error, acceptOpenNoteWrite does not return applied and preserves the editor error report, while a recovered missedChange retry still returns applied (#3839); fails_when=rejected save returns applied or drops the error report
   it("returns failed instead of applied when core.applyMindUpdate rejects while keeping the error report", async () => {
     const stop = installOpenNoteAgentAccept();
     cleanups.push(stop);
-
-    const openCopyFor = async (
-      mindId: string,
-      text: string,
-      onFailed: (error: unknown) => void,
-    ) => {
-      const seed = new Y.Doc();
-      const schema = new Editor({ element: null, extensions: noteExtensions() });
-      prosemirrorToYXmlFragment(
-        schema.schema.nodeFromJSON({
-          type: "doc",
-          content: [{ type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text }] }],
-        }),
-        seed.getXmlFragment(MIND_CONTENT_FIELD),
-      );
-      schema.destroy();
-      bridge.openMind.mockResolvedValueOnce({
-        state: Y.encodeStateAsUpdate(seed),
-        access: "edit" as const,
-      });
-      seed.destroy();
-      const doc = await new Promise<Y.Doc>((resolve, reject) => {
-        const stopCopy = openMindCopy(
-          mindId,
-          (copy) => (copy.doc ? resolve(copy.doc) : reject(new Error("Missing doc"))),
-          onFailed,
-        );
-        cleanups.push(stopCopy);
-      });
-      return mountEditor(mindId, [], doc);
-    };
 
     // Case 1: non-missedChange rejection -> reports error AND returns "failed", never "applied".
     const saveError = new Error("Disk full");
@@ -1441,6 +1486,16 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
     });
     expect(retryReported).toEqual([]);
     expect(retryOutcome).toBe("applied");
+    const retried = applyMindUpdate.mock.calls.at(-1)?.[1];
+    if (!retried) throw new Error("Missing retry.");
+    const restored = new Y.Doc();
+    cleanups.push(() => restored.destroy());
+    Y.applyUpdate(restored, retried);
+    const saved = restored.getXmlFragment(MIND_CONTENT_FIELD);
+    expect(saved.toString()).toContain("daily");
+    expect(saved.toString()).not.toContain("twice");
+    expect(pendingProposals(saved)).toEqual([]);
+    expect(decisionsOn(restored, "req-retry").accepted).toBe(1);
   });
 
   // protects=when acceptOpenNoteWrite fails to save, it undoes the applied transaction so the editor shows the User's text exactly as before and a following save sends nothing of the refused change (#3839); fails_when=refused text stays in the editor or leaks into core on a later save
@@ -2589,4 +2644,52 @@ describe("mounted editor lossless writes, IME protection, held reopen, and notic
       expect(editor.getText()).not.toContain(agentPara);
     },
   );
+
+  // protects=when cancelOpenNoteWrite arrives before acceptOpenNoteWrite (releasing the prepared token), acceptOpenNoteWrite returns "changed" rather than "not-open" and never applies (#4392); fails_when=pre-cancelled accept returns "not-open" and lets core fall back to core-accept
+  it("returns changed (not not-open) and skips applying when cancel arrives before accept", async () => {
+    const mindId = "mind-cancel-before-accept";
+    const request = "req-cancel-before-accept";
+    const original = "Original paragraph.";
+    const agentPara = "Must not be applied after cancel.";
+    const doc = new Y.Doc();
+    cleanups.push(() => doc.destroy());
+    const schema = new Editor({ element: null, extensions: noteExtensions() });
+    prosemirrorToYXmlFragment(
+      schema.schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          { type: "paragraph", attrs: { id: "b1" }, content: [{ type: "text", text: original }] },
+        ],
+      }),
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+    );
+    schema.destroy();
+    const { editor } = mountEditor(mindId, [], doc);
+
+    const prep = await prepareOpenNoteWrite(mindId);
+    expect(prep.open).toBe(true);
+    if (!prep.open || prep.busy) throw new Error("Expected ready token.");
+
+    const sv = stageInsertedParagraphs(
+      doc,
+      [{ blockId: "b2", proposalId: "prop-pre-cancel", text: agentPara }],
+      request,
+    );
+
+    cancelOpenNoteWrite(mindId, request, prep.token);
+
+    const outcome = await acceptOpenNoteWrite({
+      mindId,
+      request,
+      token: prep.token,
+      stateVector: sv,
+      changed: 0,
+      added: 1,
+      tables: 0,
+    });
+    expect(outcome).toBe("changed");
+    expect(appliedLineIn(editor.state)).toBeNull();
+    expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(1);
+    expect(saveCheckpoint).not.toHaveBeenCalled();
+  });
 });

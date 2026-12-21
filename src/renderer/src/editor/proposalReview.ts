@@ -1,5 +1,5 @@
 import { type Editor, Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap/core";
-import { Fragment, type MarkType, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
@@ -39,14 +39,17 @@ import {
   type ResolvedProposal,
   readProposalAttribute,
   readProposalRef,
-  spanOf,
   TABLE_PARTS,
   type TableGrid,
   type TargetReading,
   targetTextIn,
 } from "../../../shared/proposals";
 import { nameOlderCitations } from "../../../shared/signOffs";
+import { spanOf } from "../../../shared/tableRows";
 import { iconMarkup } from "../components/icons";
+import { changeWordsOf, typedIn } from "./aiWords";
+import { hasCardMarksPlugin } from "./changeStepperState";
+import { outOfDateWithFollowed } from "./followedOutOfDate";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -315,6 +318,8 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
   const tables: number[] = [];
   /** Per Proposal: those it was made from (`ProposalAttribute.follows`). */
   const follows = new Map<string, string[]>();
+  /** Inside one top-level Block, those linked by `follows`: out of date together (#4392). */
+  const changes: string[][] = [];
   doc.descendants((node, pos) => {
     const attribute = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
     if (!attribute && node.type.name === "table") tables.push(pos);
@@ -322,13 +327,15 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       const proposal = entry(attribute);
       const made = followsOf(node.attrs[PROPOSAL_ATTRIBUTE]);
       if (made.length > 0) follows.set(attribute.id, made);
+      if (made.length > 0 && doc.resolve(pos).depth > 0) changes.push([attribute.id, ...made]);
       extend(proposal, pos, pos + node.nodeSize, attribute.kind);
       // An inline node reads as one character, whatever it holds (a footnote, its text).
       const text = node.isInline
         ? NODE_CHARACTER
         : node.textBetween(0, node.content.size, "\n", NODE_CHARACTER);
-      if (attribute.kind === "insert") proposal.added += text;
-      else {
+      if (attribute.kind === "insert") {
+        proposal.added += node.isInline ? text : changeWordsOf(node, attribute, NODE_CHARACTER);
+      } else {
         proposal.removed += text;
         removes(
           attribute.id,
@@ -340,7 +347,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
         );
       }
       proposal.blockEnd = lineAfter(doc, node, pos);
-      if (node.isBlock) proposal.block = attribute.kind;
+      if (node.isBlock && proposal.block !== "insert") proposal.block = attribute.kind;
       noteCitations(node, attribute.request, attribute.kind, attribute.id);
       // A whole Block's words are its own: nothing inside it is another Proposal.
       return false;
@@ -370,10 +377,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     if (proposal) proposal.outOfDate = apart || !holdsTarget(target, text, before);
   }
   for (const pos of tables) columnPlacesIn(doc, pos, found, targets);
-  for (const [id, made] of follows) {
-    const proposal = found.get(id);
-    if (proposal && made.some((each) => found.get(each)?.outOfDate)) proposal.outOfDate = true;
-  }
+  outOfDateWithFollowed(found, follows, changes);
 
   for (const proposal of found.values()) {
     const added = addedCitations.get(proposal.request);
@@ -599,9 +603,6 @@ export function shownProposal(state: EditorState): PendingProposal | null {
   return hovered || (pendingAtSelection(state)[0] ?? null);
 }
 
-/** The text waiting for Edit with AI, or being edited from the composer. */
-export const editTarget = (state: EditorState) => proposalReviewKey.getState(state)?.target ?? null;
-
 export function setApplying(editor: Editor, applying: ReadonlySet<string>): void {
   if (editor.isDestroyed) return;
   editor.view.dispatch(editor.state.tr.setMeta(proposalReviewKey, { applying } satisfies Meta));
@@ -753,6 +754,8 @@ function decorationsFor(
 ): DecorationSet {
   const { doc } = state;
   const made = madeAgain(state);
+  // ChangeCardMarks is the single owner of `.proposal-current` when mounted (#4243).
+  const active = hasCardMarksPlugin(state.plugins) ? null : current;
   const decorations: Decoration[] = [];
   for (const range of applied.flatMap((proposal) => proposal.ranges)) {
     decorations.push(
@@ -769,22 +772,24 @@ function decorationsFor(
       // A node a Proposal adds or removes is drawn like its words (node views draw no marks).
       if (range.node) {
         const theirs = proposal.theirs ? " proposal-theirs" : "";
+        const node = doc.nodeAt(range.from);
+        const added = node ? readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) : null;
+        const typed =
+          node && added?.kind === "insert" && typedIn(node, added) ? " proposal-typed" : "";
         // A picture or chart taken out says so on its frame, not by a line across it (#3429).
-        const visual = VISUAL_NODES.has(doc.nodeAt(range.from)?.type.name ?? "");
+        const visual = VISUAL_NODES.has(node?.type.name ?? "");
+        const mark = proposal.id === active ? " proposal-current" : "";
         decorations.push(
           Decoration.node(range.from, range.to, {
-            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${proposal.id === current ? " proposal-current" : ""}`,
+            class: `proposal-node proposal-node--${range.node}${theirs}${typed}${stale}${mark}`,
             "data-proposal-id": proposal.id,
             ...(range.node === "delete" &&
               visual && { "data-removed": t("proposal.removedBlock") }),
           }),
         );
-      } else if (proposal.id === current || stale) {
-        decorations.push(
-          Decoration.inline(range.from, range.to, {
-            class: `${proposal.id === current ? "proposal-current" : ""}${stale}`.trim(),
-          }),
-        );
+      } else if (proposal.id === active || stale) {
+        const cls = `${proposal.id === active ? "proposal-current" : ""}${stale}`.trim();
+        decorations.push(Decoration.inline(range.from, range.to, { class: cls }));
       }
     }
     if (proposal.outOfDate) {
@@ -806,14 +811,6 @@ function decorationsFor(
     decorations.push(Decoration.inline(target.from, target.to, { class: "proposal-target" }));
   }
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
-}
-
-/** The marks of words the User typed or pasted into a Proposal: their words are their own. */
-function proposalMarks(state: EditorState): MarkType[] {
-  return [
-    state.schema.marks[PROPOSAL_INSERT_MARK],
-    state.schema.marks[PROPOSAL_DELETE_MARK],
-  ].filter((type): type is MarkType => type !== undefined);
 }
 
 /**
@@ -913,41 +910,6 @@ export const ProposalReview = Extension.create<{
                 : decorationsFor(state, proposals, applied, current, target, t),
             };
           },
-        },
-
-        // What the User types or pastes into a Proposal's words is theirs, not the Proposal's.
-        appendTransaction(transactions, before, after) {
-          const review = proposalReviewKey.getState(before);
-          if (!review || review.proposals.length + review.applied.length === 0) return null;
-          const typed = transactions.filter((tr) => tr.docChanged && !fromDocument(tr));
-          if (typed.length === 0) return null;
-          const marks = proposalMarks(after);
-          const ranges: { from: number; to: number }[] = [];
-          for (const [index, tr] of transactions.entries()) {
-            if (!typed.includes(tr)) continue;
-            for (const map of tr.mapping.maps) {
-              map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
-                if (newEnd > newStart) ranges.push({ from: newStart, to: newEnd });
-              });
-            }
-            // Into the last document: through the transactions after this one.
-            for (const later of transactions.slice(index + 1)) {
-              for (const range of ranges) {
-                range.from = later.mapping.map(range.from, 1);
-                range.to = later.mapping.map(range.to, -1);
-              }
-            }
-          }
-          let tr: Transaction | null = null;
-          for (const range of ranges) {
-            if (range.from >= range.to) continue;
-            for (const type of marks) {
-              if (!after.doc.rangeHasMark(range.from, range.to, type)) continue;
-              tr ??= after.tr;
-              tr.removeMark(range.from, range.to, type);
-            }
-          }
-          return tr;
         },
 
         props: {
@@ -1058,16 +1020,6 @@ export function outsideAgentOf(
   const doc = editorDoc(editor);
   const made = doc ? proposalRequestOf(doc, proposal.request) : null;
   return made?.source === "outside-agent" ? made.agent : null;
-}
-
-/** Why the assistant made a change, in the model's few words (#202); null when it didn't say. */
-export function changeReason(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "request">,
-): string | null {
-  const doc = editorDoc(editor);
-  const made = doc ? proposalRequestOf(doc, proposal.request) : null;
-  return made?.source === "edit-with-ai" ? (made.reason ?? null) : null;
 }
 
 /**

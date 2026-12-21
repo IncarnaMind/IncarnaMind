@@ -93,6 +93,8 @@ export const messages = {
     "Not checked: this Answer hit its {limit} checking limit first.",
   "citation.reason.checking": "Checking the quote, and whether it supports this sentence.",
   "citation.reason.document-removed": "The Document has been deleted.",
+  "citation.reason.hidden-sheet":
+    "The cited sheet is hidden in the workbook, and hidden sheets aren’t read.",
   "citation.reason.in-several-places":
     "The words are in several places, and nothing around them tells which.",
   "citation.reason.kept-inside": "Kept inside {folder}",
@@ -133,6 +135,7 @@ export const messages = {
     "Read on this computer. Nothing from the screen is kept after the meeting.",
   "citation.screen.picture": "The shared screen at {time}",
   "citation.screen.window": "{window} window",
+  "citation.standsAlone": "This Citation stands alone, so there’s no sentence to update.",
   "citation.steps.count": "Quote {at} of {total}",
   "citation.steps.label": "Quotes of Citation {number}",
   "citation.steps.next": "Next quote",
@@ -141,6 +144,7 @@ export const messages = {
   "citation.unnumbered.label": "Citation: {document}. {badge}",
   "citation.unsupported": "{model} can’t add Citations: nothing here is checked",
   "citation.unsupported.choose": "Choose another model",
+  "citation.notUpdated": "The sentence wasn’t updated.",
   "citation.update": "Update the sentence",
   "citation.updated": "Now citing the new version",
   "citation.useDocumentWording": "Use the Document’s wording",

@@ -5,14 +5,12 @@ import type { NoteTurnProblem, NoteUnseenTurn } from "../../../../core/api";
 
 type Translate = ReturnType<typeof useT>;
 
-import { daysAfter } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { dismissAgentNote } from "../../agentNotes";
 import { undoAsked, useAskedState } from "../../askedChanges";
 import { useAgentsToAsk } from "../../askYourAi";
 import { openClaudeCodeSignIn } from "../../claudeCodeInstall";
-import { formatResetTime } from "../../cost";
 import { pendingIn } from "../../editor/proposalReview";
 import { useLanguage, useT } from "../../i18n";
 import { showMeetingNoteView, useMeetingNoteView } from "../../meetingViews";
@@ -28,15 +26,20 @@ import {
   firstWordsOf,
   type NoteAsk,
   openOtherNoteNotice,
+  type StoredTurnAsk,
 } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
 import { CloseLineIcon, MindLineIcon } from "../icons";
 import { type ProblemAction, ProblemLine } from "../ProblemLine";
 import { useTabPlace } from "../tabs/tabItems";
-import { ReadLabel } from "./NoteReadLabel";
+import { setLineAside } from "./lineBackOnRedo";
+import { failureProblemText, landedLineWords } from "./noteAskProblemText";
 import { useAnnounce, WaitingLine } from "./OwnAsk";
+import { unaskingModeOf } from "./ownAskModes";
 import { doingOf } from "./ownAskWords";
 import { sendsAgain } from "./sendsAgain";
+
+export { failureProblemText, unaskingModeOf };
 
 /** The seconds appear once a request has run this long, as the User's AI app shows them. */
 const SECONDS_FROM = 3;
@@ -167,11 +170,14 @@ export function NoteAskPill({
   mindId,
   editor,
   onOpen,
+  turn,
 }: {
   ask: NoteAsk;
   mindId: string;
   editor: Editor;
   onOpen(): void;
+  /** The record of its request, for Try again when this window didn't send it. */
+  turn?: StoredTurnAsk | undefined;
 }) {
   const t = useT();
   const working = ask.state === "working";
@@ -179,13 +185,14 @@ export function NoteAskPill({
   const [question] = ask.questions;
   const announce = useAnnounce(question, ask.agent);
   // Undone, the change the line reports is no longer in the Note: the line goes, and the
-  // conversation keeps the reply.
+  // conversation keeps the reply. Redo brings both back (`useLineBackOnRedo`).
   const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";
   useEffect(() => {
     if (undone && (ask.state === "landed" || ask.state === "stopped")) {
+      setLineAside(ask);
       clearNoteAsk(ask.conversationId, ask.mindId, ask.pairingId, { force: true });
     }
-  }, [undone, ask.state, ask.conversationId, ask.mindId, ask.pairingId]);
+  }, [undone, ask]);
   if (working && question) {
     return (
       <div
@@ -203,35 +210,28 @@ export function NoteAskPill({
     );
   }
   if (working) {
+    const landed =
+      !ask.stopping && !ask.quiet && ask.doing?.kind === "landed" ? ask.doing.what : undefined;
     return (
       <div
         data-testid="note-ask-pill"
         data-state="working"
+        data-stopping={ask.stopping ? "" : undefined}
+        data-landed={landed}
         role="status"
         aria-live="polite"
         className="note-ask-pill"
       >
-        <span aria-hidden="true" className="note-ask-dots">
-          <span />
-          <span />
-          <span />
-        </span>
-        {!ask.quiet &&
-        ask.doing?.kind === "call" &&
-        ask.doing.tool === "read_passages" &&
-        ask.doing.readBatch &&
-        ask.doing.count <= ask.doing.readBatch.total ? (
-          <ReadLabel
-            batch={ask.doing.readBatch}
-            kind="doing"
-            className="note-ask-pill-text"
-            testId="note-ask-pill-text"
-          />
-        ) : (
-          <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
-            {doingOf(ask, t)}
+        {!landed && (
+          <span aria-hidden="true" className="note-ask-dots">
+            <span />
+            <span />
+            <span />
           </span>
         )}
+        <span data-testid="note-ask-pill-text" className="note-ask-pill-text">
+          {doingOf(ask, t)}
+        </span>
         {seconds >= SECONDS_FROM && (
           <span data-testid="note-ask-seconds" className="note-ask-pill-time">
             {t("noteAsk.seconds", { count: seconds })}
@@ -240,17 +240,19 @@ export function NoteAskPill({
       </div>
     );
   }
-  if (ask.state === "failed") {
+  if (ask.state === "failed" || (ask.state === "stopped" && ask.problem === "app-closed")) {
     return (
-      <div data-testid="note-ask-pill" data-state="failed" className="note-ask-pill note-ask-end">
-        <FailureLine ask={ask} mindId={mindId} className="note-ask-problem-line" />
+      <div
+        data-testid="note-ask-pill"
+        data-state={ask.state === "failed" ? "failed" : "stopped"}
+        className="note-ask-pill note-ask-end"
+      >
+        <FailureLine ask={ask} mindId={mindId} className="note-ask-problem-line" turn={turn} />
       </div>
     );
   }
   // Its last words say what it would do, which it didn't: the line says that.
-  const words = ask.endedAtAsk
-    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const unreadNoteWrite =
     hasUnreadDocuments(ask.reading) &&
     ask.reading &&
@@ -299,7 +301,11 @@ export const keptLine = (
   problem: NoteTurnProblem | null,
   agent: string,
 ): string | null =>
-  problem === null || problem === "background-stopped" || problem === "stalled"
+  problem === null ||
+  problem === "background-stopped" ||
+  problem === "stalled" ||
+  problem === "files-unavailable" ||
+  problem === "writing-in-reply"
     ? null
     : t("noteAsk.kept", { why: t(`noteAsk.problem.${problem}`, { agent, found: "", lowest: "" }) });
 
@@ -316,9 +322,7 @@ export function OtherNoteActivityLine({
   const minds = useAppStore((state) => state.minds);
   const ask = askFromUnseenTurn(notice);
   const noteTitle = liveMindTitle(minds, notice.mindId, notice.mindTitle, t);
-  const words = ask.endedAtAsk
-    ? t("ownAsk.endedAtAsk", { agent: ask.agent })
-    : (keptLine(t, ask.problem, ask.agent) ?? firstWordsOf(ask.newest ?? ask.reply));
+  const words = landedLineWords(t, ask, keptLine(t, ask.problem, ask.agent), firstWordsOf);
   const openTarget = () => openOtherNoteNotice(notice);
   return (
     <div data-testid="note-ask-other-note" data-state={ask.state} className="note-ask-other-note">
@@ -336,7 +340,7 @@ export function OtherNoteActivityLine({
       <span aria-hidden="true" className="note-ask-other-note-sep">
         ·
       </span>
-      {ask.state === "failed" ? (
+      {ask.state === "failed" || (ask.state === "stopped" && ask.problem === "app-closed") ? (
         <FailureLine ask={ask} mindId={ask.mindId} className="note-ask-other-note-detail" />
       ) : (
         <>
@@ -377,37 +381,6 @@ export function OtherNoteActivityLine({
   );
 }
 
-export function failureProblemText(
-  t: Translate,
-  language: "en" | "zh-CN",
-  ask: Pick<NoteAsk, "problem" | "agent" | "limit" | "versions">,
-): string {
-  if (ask.problem === "read-only") return t("noteAsk.readOnly", { agent: ask.agent });
-  if (ask.problem === "plan-limit") {
-    const limitBase =
-      ask.limit?.kind === "plan"
-        ? t("noteAsk.problem.planLimit.plan", { agent: ask.agent })
-        : ask.limit?.kind === "key"
-          ? t("noteAsk.problem.planLimit.key", { agent: ask.agent })
-          : t("noteAsk.problem.plan-limit", { agent: ask.agent });
-    const resetSuffix =
-      ask.limit?.resetsAt && !Number.isNaN(Date.parse(ask.limit.resetsAt))
-        ? `${language === "zh-CN" ? "" : " "}${t(
-            daysAfter(ask.limit.resetsAt) === 0
-              ? "noteAsk.problem.planLimit.resetsAt"
-              : "noteAsk.problem.planLimit.resetsOn",
-            { time: formatResetTime(ask.limit.resetsAt, language) },
-          )}`
-        : "";
-    return `${limitBase}${resetSuffix}`;
-  }
-  return t(`noteAsk.problem.${ask.problem ?? "failed"}`, {
-    agent: ask.agent,
-    found: ask.versions?.found ?? "",
-    lowest: ask.versions?.lowest ?? "",
-  });
-}
-
 /**
  * Why a request failed, in one line that wraps, with the one thing to do when there is one. In a
  * turn of the conversation, `turn` is that turn's record: the line is part of it, read out only as
@@ -422,7 +395,7 @@ export function FailureLine({
   ask: NoteAsk;
   mindId: string;
   className: string;
-  turn?: { request: string; quote: string };
+  turn?: StoredTurnAsk;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -438,7 +411,7 @@ export function FailureLine({
   const client = ask.client ?? pairing?.client;
   const tryAgainAction: ProblemAction | undefined = again
     ? {
-        label: t("noteAsk.tryAgain"),
+        label: t(ask.problem === "app-closed" ? "ownAsk.askAgain" : "noteAsk.tryAgain"),
         testId: "note-ask-try-again",
         onClick: () =>
           void askAgainInNote(retryMindId, again, ask.conversationId).catch(
@@ -478,7 +451,7 @@ export function FailureLine({
       action={action}
       also={also}
     >
-      {failureProblemText(t, language, ask)}
+      {failureProblemText(t, language, { ...ask, ...(client && { client }) })}
     </ProblemLine>
   );
 }

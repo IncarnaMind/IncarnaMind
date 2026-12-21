@@ -7,6 +7,7 @@ import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { translate } from "../src/shared/i18n";
 import { installAgent } from "../tests/helpers/agentInstalls";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   catchCopies,
@@ -25,6 +26,7 @@ import {
   urlsOpened,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { chooseMeetings } from "./firstRunSetup";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
@@ -181,9 +183,9 @@ async function atStep(window: Page, step: string): Promise<Locator> {
   return panel;
 }
 
-/** Your work skipped: the Your AI step, as it opens. */
+/** Choose Meetings so the tests can return to Your AI from the following step. */
 async function yourAi(window: Page): Promise<Locator> {
-  await (await atStep(window, "work")).getByTestId("setup-skip").click();
+  await chooseMeetings(window);
   return atStep(window, "ai");
 }
 
@@ -277,8 +279,12 @@ for (const language of LANGUAGES) {
     await expect(note.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted", {
       timeout: 30_000,
     });
-    await expect(window.getByTestId("example-line")).toHaveText(
-      `${say(language, "examples.line.credit")}${language === "en" ? " " : ""}${say(language, "examples.line.add")}`,
+    await expect(window.getByTestId("example-line")).toContainText(say(language, "examples.line"));
+    await expect(window.getByTestId("example-show-mismatch")).toHaveText(
+      say(language, "examples.line.credit"),
+    );
+    await expect(window.getByTestId("example-add-own")).toHaveText(
+      say(language, "examples.line.add"),
     );
     await expect(window.getByTestId("first-open-steps")).toHaveCount(0);
     await expect(window.getByTestId("ask-pill")).toHaveCount(0);
@@ -287,10 +293,6 @@ for (const language of LANGUAGES) {
       '[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]',
     );
     await expect(input).toBeVisible();
-
-    // The first open keeps the shell quiet until the User does something of their own.
-    const library = window.getByTestId("sidebar").getByTestId("open-library");
-    await expect(library).toHaveCount(0);
 
     // A line typed there and Enter: the User's AI reads the example and writes in it, here.
     await nextRun("summary");
@@ -306,7 +308,7 @@ for (const language of LANGUAGES) {
     expect(await urlsOpened(running())).toEqual([]);
     // That first ask in the example keeps the Check button visible without rearranging the sidebar (#3819).
     await expect(noteCheck(window)).toBeVisible();
-    await expect(library).toHaveCount(0);
+    await expect(window.getByTestId("sidebar-all")).toBeVisible();
   });
 
   // protects=two apps found start with one ticked, and an app that still needs the User keeps the step with its row saying what is left and its one button, Continue held until it is done or the User goes on; fails_when=both start ticked, the main button falls below the window, the step moves on with an app unfinished, or a raw command shows on the row
@@ -381,6 +383,7 @@ for (const language of LANGUAGES) {
       .getByTestId("setup-another-app")
       .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-value")));
     expect(offered).toContain("other");
+    expect(offered).not.toContain("custom-acp");
     for (const id of EIGHT) expect(offered).not.toContain(id);
     await window.keyboard.press("Escape");
     await expect(ai.getByTestId("setup-apps")).toBeVisible();
@@ -391,7 +394,8 @@ for (const language of LANGUAGES) {
     test.setTimeout(180_000);
     installer = await startInstallerStandIn({ install: "hold" });
     const window = await launch([], language, { installer });
-    const ai = await yourAi(window);
+    await (await atStep(window, "work")).getByTestId("setup-skip").click();
+    const ai = await atStep(window, "ai");
     await expect(ai.locator("#setup-title + p")).toHaveText(
       say(language, "setupPage.ai.lead.none"),
     );
@@ -412,7 +416,6 @@ for (const language of LANGUAGES) {
     expect(installer.installCalls).toBe(0);
 
     await ai.getByTestId("setup-skip").click();
-    await (await atStep(window, "meetings")).getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     expect(installer.installCalls).toBe(0);
     const note = frontMind(window);
@@ -437,6 +440,7 @@ for (const language of LANGUAGES) {
     await expect(home.getByTestId("home-new-mind")).toBeVisible();
 
     // Its button opens Settings › AI, where the AI is connected.
+    await openAll(window);
     await pointAndClick(window, exampleRow(window).first());
     await window.getByTestId("note-ask-connect").click();
     await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
@@ -906,8 +910,8 @@ test("the same app allowed again after Back keeps its one connection", async () 
   }
 });
 
-// protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to Gemini CLI
-test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping Gemini CLI blocked", async () => {
+// protects=every command-line AI whose Note conversation needs no set-up (not only OpenCode) enables Continue when falling back to copy, while a CLI without Note-conversation support still keeps Continue disabled (#3968); fails_when=the rule is hardcoded to OpenCode or leaks to OpenClaw
+test("capability rule covers Claude Code and Codex CLI copy fallbacks while keeping OpenClaw blocked", async () => {
   test.setTimeout(180_000);
   const closeRunning = async () => {
     const active = app;
@@ -976,18 +980,18 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     for (const folder of [codexData, codexHome, codexApps]) await removeDataFolder(folder);
   }
 
-  // 3. Gemini CLI (command setup, NO Note conversation) stays blocked with Continue disabled.
-  const geminiData = await createDataFolder();
-  const geminiHome = await realpath(await createDataFolder());
-  const geminiApps = await realpath(await createDataFolder());
+  // 3. OpenClaw (command setup, NO Note conversation) stays blocked with Continue disabled.
+  const openclawData = await createDataFolder();
+  const openclawHome = await realpath(await createDataFolder());
+  const openclawApps = await realpath(await createDataFolder());
   try {
-    dataDir = geminiData;
-    home = geminiHome;
-    apps = geminiApps;
-    window = await launch(["gemini-cli"], "en", { commandClients: ["gemini-cli"] });
+    dataDir = openclawData;
+    home = openclawHome;
+    apps = openclawApps;
+    window = await launch(["openclaw"], "en", { commandClients: ["openclaw"] });
     ai = await yourAi(window);
     await ai.getByTestId("setup-connect").click();
-    row = ai.locator('[data-testid="setup-done-row"][data-client="gemini-cli"]');
+    row = ai.locator('[data-testid="setup-done-row"][data-client="openclaw"]');
     await expect(row).toHaveAttribute("data-left", "true");
     await expect(row.getByTestId("setup-done-ready")).toHaveCount(0);
     await expect(row).toContainText(say("en", "setupPage.ai.row.command"));
@@ -999,6 +1003,6 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     dataDir = prev.dataDir;
     home = prev.home;
     apps = prev.apps;
-    for (const folder of [geminiData, geminiHome, geminiApps]) await removeDataFolder(folder);
+    for (const folder of [openclawData, openclawHome, openclawApps]) await removeDataFolder(folder);
   }
 });

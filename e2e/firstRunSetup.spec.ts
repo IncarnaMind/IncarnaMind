@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { EXAMPLE_SETS } from "../src/core/exampleSets";
+import { openAll } from "./all";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -14,17 +15,18 @@ import {
   openSettings,
   paletteOffers,
   removeDataFolder,
-  saveProvider,
   setWindowSize,
   startFakePostHog,
 } from "./app";
+import { chooseMeetings } from "./firstRunSetup";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
- * The first run's setup (#3296): a fresh profile opens on three short steps before the example
- * (what the User works on, their AI and meeting transcription), every one skippable. No step
+ * The first run's setup (#3296): a fresh profile opens on two or three short steps before the example
+ * (what the User works on, their AI and, for Meetings, transcription), every one skippable. No step
  * sets up a model in IncarnaMind, and Settings › AI with nothing set offers none (#3767). Every launch
- * uses the scripted chat model, and Ollama and the decision model hosts are pointed nowhere, so no
- * key reaches a service. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * runs with no model set up in the app (#4256), and Ollama and the decision model hosts are pointed
+ * nowhere, so no key reaches a service. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -36,16 +38,12 @@ async function shot(window: Page, name: string): Promise<void> {
 
 /** Nowhere: a request to it fails at once. */
 const NOWHERE = "http://127.0.0.1:9";
-const STAND_INS = { fakeChat: true, ollama: NOWHERE, decisions: NOWHERE } as const;
+const STAND_INS = { ollama: NOWHERE, decisions: NOWHERE } as const;
 
 const bridge = (window: Page) => ({
   settings: () =>
     window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getSettings(),
-    ),
-  library: () =>
-    window.evaluate(() =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getLibrary(),
     ),
   setLanguage: (language: "en" | "zh-CN") =>
     window.evaluate(
@@ -84,6 +82,7 @@ async function launch(options: Parameters<typeof launchApp>[1] = {}, width = 144
   const launched = await launchApp(dataDir, { ...STAND_INS, firstRunSetup: true, ...options });
   app = launched.app;
   await setWindowSize(launched.app, launched.window, width, 900);
+  await assertNoBuiltInChatModel(launched.window);
   return launched.window;
 }
 
@@ -98,12 +97,10 @@ async function atStep(window: Page, step: string): Promise<Locator> {
   return panel;
 }
 
-/** The setup's skip on each step from here to the end. */
-async function skipTheRest(window: Page, steps = ["ai", "meetings"]) {
-  for (const step of steps) {
-    const panel = await atStep(window, step);
-    await panel.getByTestId(step === "meetings" ? "setup-next" : "setup-skip").click();
-  }
+async function skipAiAndFinish(window: Page) {
+  const panel = await atStep(window, "ai");
+  await expect(panel.getByTestId("setup-progress-step")).toHaveCount(2);
+  await panel.getByTestId("setup-skip").click();
   await expect(panelOf(window)).toHaveCount(0);
 }
 
@@ -116,11 +113,7 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await expect(setupOf(window)).toBeVisible();
     await expect(window.getByTestId("plus-menu")).toHaveCount(0);
     const panel = await atStep(window, "work");
-    await expect(panel.getByTestId("setup-progress-step")).toHaveText([
-      "Your work",
-      "Your AI",
-      "Meetings",
-    ]);
+    await expect(panel.getByTestId("setup-progress-step")).toHaveText(["Your work", "Your AI"]);
     const choices = panel.getByTestId("setup-work");
     await expect(choices).toHaveCount(6);
     await expect(choices.last()).toHaveAttribute("data-value", "other");
@@ -134,6 +127,14 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
       panel.locator(`[data-testid="setup-work"][data-value="${value}"] input`);
     // Every choice is a pick of its own: Something else sits beside another.
     await pick("legal").check();
+    await pick("meetings").check();
+    await expect(panel.getByTestId("setup-progress-step")).toHaveText([
+      "Your work",
+      "Your AI",
+      "Meetings",
+    ]);
+    await pick("meetings").uncheck();
+    await expect(panel.getByTestId("setup-progress-step")).toHaveCount(2);
     await pick("other").check();
     await expect(pick("legal")).toBeChecked();
     await pick("other").uncheck();
@@ -177,20 +178,21 @@ test("a fresh profile opens on the setup: two picks, sent once, lead to their ex
     await expect(again.getByTestId("setup-work-sent")).toHaveCount(0);
     await again.getByTestId("setup-next").click();
 
-    await skipTheRest(window);
-    // The first pick's example is in front (#3791), and both examples are listed, its first.
-    await expectExampleInFront(window);
+    await skipAiAndFinish(window);
+    // The first pick's example is in front (#3791), and both examples are listed in All, its first.
+    await expectExampleInFront(window, "contracts");
     await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.contracts.en.title);
-    await expect(exampleRow(window)).toHaveText([
-      EXAMPLE_SETS.contracts.en.title,
-      EXAMPLE_SETS.papers.en.title,
-    ]);
     await expect(window.getByTestId("example-line")).toContainText("Add your own files");
     expect((await bridge(window).settings()).device).toMatchObject({
       work: ["legal", "research"],
       setupFinished: true,
     });
     await shot(window, "after-setup-legal-en-1440");
+    await openAll(window);
+    await expect(exampleRow(window).getByTestId("all-open")).toHaveText([
+      EXAMPLE_SETS.contracts.en.title,
+      EXAMPLE_SETS.papers.en.title,
+    ]);
     expect(posthog.events().map((each) => each.event)).toEqual(["work_picked"]);
   } finally {
     await posthog.close();
@@ -212,16 +214,21 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await app?.close();
   window = await launch();
   await atStep(window, "ai");
-  await skipTheRest(window);
+  await skipAiAndFinish(window);
 
-  await expectExampleInFront(window);
+  await expectExampleInFront(window, "credit");
   await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS.credit.en.title);
   // With no AI connected and no model, the example's foot says how to ask (#3791).
   await expect(window.getByTestId("note-ask-no-ai")).toHaveText(/Connect your AI to ask/);
   const { device, user } = await bridge(window).settings();
   expect(device).toMatchObject({ work: [], setupFinished: true, transcriptionRoute: null });
   expect(user.chatModel).toBeNull();
-  expect((await bridge(window).library()).settings.classifier).toEqual({ kind: "automatic" });
+
+  const show = window.getByTestId("example-show-mismatch");
+  await show.click();
+  await window.getByTestId("claim-card").getByTestId("claim-correct").click();
+  await expect(show).toHaveCount(0);
+  await expect(window.getByTestId("example-add-own")).toBeVisible();
 
   // ⌘J with no AI app connected focuses Connect your AI, and no assistant opens (#3819, #3767).
   await window.getByTestId("mind-editor").click();
@@ -235,7 +242,29 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   await expect(setupOf(window)).toHaveCount(0);
 });
 
-// protects=the Meetings step leads with Cloud, folds where audio goes and hourly cost behind Details, shows one main "Set up when I record" button when no key is typed (#3893, #3536), switches to Finish beside quiet skip once a key is typed/added or On this computer is chosen, and suppresses stray focus rings until Tab in English and Chinese; fails_when=a duplicate skip button or Finish shows with an empty key, Details fails to toggle CloudLine + price, empty key doesn't pass cleanly, saved key/local doesn't keep choice, or a focus ring shows at launch/mouse entry or stays hidden after Tab; no_claim=the first recording's sheet (meetingStart.spec.ts).
+// protects=an earlier install left on Meetings without picking it resumes on the last relevant step; fails_when=the panel has no current step or still asks about transcription
+test("a saved Meetings step only resumes for people who picked Meetings", async () => {
+  const window = await launch();
+  await window.evaluate(() =>
+    (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveFirstRunProgress({
+      step: "meetings",
+      work: ["legal"],
+    }),
+  );
+  await window.reload();
+  const ai = await atStep(window, "ai");
+  await ai.getByTestId("setup-back").click();
+  const work = await atStep(window, "work");
+  await expect(work.locator('[data-testid="setup-work"][data-value="legal"] input')).toBeChecked();
+  await chooseMeetings(window);
+  await (await atStep(window, "ai")).getByTestId("setup-skip").click();
+  await atStep(window, "meetings");
+  await window.reload();
+  const meetings = await atStep(window, "meetings");
+  await expect(meetings.getByTestId("setup-progress-step")).toHaveCount(3);
+});
+
+// protects=the Meetings step leads with Cloud, folds where audio goes and hourly cost behind Details, shows one main "Set up when I record" button when no key is typed (#3893, #3536), switches to Finish beside quiet skip once a key is typed/added or On this computer is chosen, and suppresses stray focus rings until Tab in English and Chinese; fails_when=a duplicate skip button or Finish shows with an empty key, Details fails to toggle CloudLine + price, empty key doesn't pass cleanly, saved key/local doesn't keep choice, or a focus ring shows at launch/mouse entry or stays hidden after Tab; no_claim=the first recording's sheet (firstRecording.spec.ts).
 test("Meetings step: quiet Details fold, single button on empty key, Finish on key/local, and quiet focus ring (en & zh-CN)", async () => {
   test.setTimeout(180_000);
   const window = await launch();
@@ -259,7 +288,7 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
   // Mouse entry into Meetings keeps DOM focus on Cloud radio without a stray focus ring until Tab.
   // A Linux CI runner has no keyring, so accept plain-text keys before mounting the key field.
   await acceptPlainTextKeys(window);
-  await work.getByTestId("setup-skip").click();
+  await chooseMeetings(window);
   await (await atStep(window, "ai")).getByTestId("setup-skip").click();
   const meetings = await atStep(window, "meetings");
   const cloudRadio = meetings.getByTestId("setup-transcription").first().locator("input");
@@ -358,23 +387,24 @@ test("Meetings step: quiet Details fold, single button on empty key, Finish on k
   });
 });
 
-// protects=with a provider key already added or On this computer chosen, Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
+// protects=with a cloud transcription key already added or On this computer chosen, Finish keeps the chosen transcription route and leaves quiet skip alongside it (#3893); fails_when=a saved key doesn't show Finish or Details, or Finish doesn't save the route; no_claim=network key checks.
 test("Meetings step: saved key and On this computer keep the choice on Finish", async () => {
   test.setTimeout(150_000);
-  // Saved OpenAI provider key -> WorksRow + Details fold + Finish keeps "openai".
+  // Saved cloud transcription key (no built-in chat model) -> WorksRow + Details fold + Finish keeps "soniox".
   const firstWindow = await launch();
-  await saveProvider(firstWindow, {
-    kind: "openai",
-    apiKey: "sk-fake-openai-key-0123456789",
-    modelId: "gpt-6-luna",
+  await acceptPlainTextKeys(firstWindow);
+  await firstWindow.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await core.setTranscriptionKey({ route: "soniox", apiKey: "soniox-test-key" });
   });
-  await (await atStep(firstWindow, "work")).getByTestId("setup-skip").click();
+  await assertNoBuiltInChatModel(firstWindow);
+  await chooseMeetings(firstWindow);
   await (await atStep(firstWindow, "ai")).getByTestId("setup-skip").click();
   const saved = await atStep(firstWindow, "meetings");
   await expect(saved.getByTestId("setup-transcription-works")).toBeVisible();
   await expect(saved.getByTestId("setup-transcription-key")).toHaveCount(0);
   await expect(saved.getByTestId("setup-transcription-summary")).toContainText(
-    "Audio goes to OpenAI while you record.",
+    "Audio goes to Soniox while you record.",
   );
   await expect(saved.getByTestId("setup-transcription-sends")).toHaveCount(0);
   await expect(saved.getByTestId("setup-skip")).toHaveText("Set up when I record");
@@ -383,7 +413,7 @@ test("Meetings step: saved key and On this computer keep the choice on Finish", 
   await expect(panelOf(firstWindow)).toHaveCount(0);
   expect((await bridge(firstWindow).settings()).device).toMatchObject({
     setupFinished: true,
-    transcriptionRoute: "openai",
+    transcriptionRoute: "soniox",
   });
   await closeApp();
 
@@ -393,7 +423,7 @@ test("Meetings step: saved key and On this computer keep the choice on Finish", 
   dataDir = secondDir;
   try {
     const secondWindow = await launch();
-    await (await atStep(secondWindow, "work")).getByTestId("setup-skip").click();
+    await chooseMeetings(secondWindow);
     await (await atStep(secondWindow, "ai")).getByTestId("setup-skip").click();
     const localStep = await atStep(secondWindow, "meetings");
     await localStep
@@ -418,6 +448,7 @@ test("Settings › AI with nothing set: Your AI, and no way to set up a model in
   test.setTimeout(120_000);
   const { app: launched, window } = await launchApp(dataDir, { ...STAND_INS, examples: true });
   app = launched;
+  await assertNoBuiltInChatModel(window);
   await openExample(window);
   const settings = await openSettings(window, "ai");
   for (const [language, width] of [
@@ -454,7 +485,7 @@ test("Settings › AI with nothing set: Your AI, and no way to set up a model in
   expect(await paletteOffers(window, "settings.addProvider", "Add an account or key")).toBe(0);
 });
 
-// protects=the setup holds its layout at 900 and 1,440 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
+// protects=the setup holds its layout at 900 and 1,440 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the foot covers the last choices, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
 test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dark", async () => {
   test.setTimeout(180_000);
   const window = await launch();
@@ -466,8 +497,12 @@ test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dar
   ] as const) {
     await bridge(window).setLanguage(language);
     await bridge(window).setAppearance(appearance);
-    for (const width of [900, 1440]) {
-      await setWindowSize(app as ElectronApplication, window, width, 900);
+    for (const [width, height] of [
+      [900, 560],
+      [900, 900],
+      [1440, 900],
+    ] as const) {
+      await setWindowSize(app as ElectronApplication, window, width, height);
       const tops: number[] = [];
       for (const step of ["work", "ai", "meetings"]) {
         const panel = await atStep(window, step);
@@ -479,8 +514,18 @@ test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dar
         const wayOn = panel.getByTestId(step === "ai" ? "setup-skip" : "setup-next");
         await expect(wayOn).toBeInViewport();
         tops.push((await panel.locator("#setup-title").boundingBox())?.y ?? -1);
-        await shot(window, `setup-${step}-${language}-${appearance}-${width}`);
-        if (step !== "meetings") await panel.getByTestId("setup-skip").click();
+        await shot(window, `setup-${step}-${language}-${appearance}-${width}x${height}`);
+        if (step === "work") {
+          const last = panel.getByTestId("setup-work").last();
+          await expect(last).toBeInViewport({ ratio: 1 });
+          const bottom = await last.evaluate((tile) => tile.getBoundingClientRect().bottom);
+          const foot = await panel
+            .getByTestId("setup-foot")
+            .evaluate((el) => el.getBoundingClientRect().top);
+          expect(bottom, `${language} ${appearance} ${width}x${height}`).toBeLessThanOrEqual(foot);
+          await chooseMeetings(window);
+        }
+        if (step === "ai") await panel.getByTestId("setup-skip").click();
       }
       expect(new Set(tops).size, `${language} ${appearance} ${width}`).toBe(1);
       // Back to the first step for the next size.

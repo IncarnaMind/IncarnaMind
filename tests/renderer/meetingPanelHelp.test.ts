@@ -119,7 +119,6 @@ vi.mock("../../src/renderer/src/store", async () => {
 vi.mock("../../src/renderer/src/conversations", async () => {
   const { create } = await import("zustand");
   return {
-    noMoveSinceAsked: () => () => true,
     openConversation: () => Promise.resolve(),
     useConversations: create(() => ({ openId: null })),
   };
@@ -790,8 +789,8 @@ describe("The Meeting's thread (#2925)", () => {
     expect(all("help-sources")).toHaveLength(1);
   });
 
-  // protects=a typed question shows as the question, its own heading, in its pending outline and once answered, with Open in assistant going on in the app's window at that Answer; a line names it by the question; fails_when=it shows under a button's name or none, or Open in assistant opens another conversation; no_claim=the main window's side.
-  test("a typed question shows as the question, with Open in assistant, and its earlier line names it", async () => {
+  // protects=a typed question shows as the question, its own heading, in its pending outline and once answered; a line names it by the question; fails_when=it shows under a button's name or none, or Open in assistant shows without the switch or opens another conversation; no_claim=the main window's side.
+  test("a typed question shows as the question, and its earlier line names it", async () => {
     const { askQuestion } = await import("../../src/renderer/src/meetingHelp");
     await changed(null);
     await run(() => void askQuestion(meetingWith(null), "When is their audit?"));
@@ -804,12 +803,8 @@ describe("The Meeting's thread (#2925)", () => {
     expect(all("help-option").map((each) => each.textContent)).toEqual([
       expect.stringContaining("The audit is in June"),
     ]);
-    await click(all("help-open-assistant")[0]);
-    expect(fake.opened).toEqual([{ conversationId: "help-chat", answerId: "answer-question" }]);
-
     await helped(["sum", "answer-sum"]);
     expect(lines()).toEqual(["2:05·When is their audit?·The audit is in June"]);
-    expect(all("help-open-assistant")).toHaveLength(0);
   });
 
   // protects=#2925: while the pointer hovers over the panel, an external ask from the app's window never collapses the suggestion under the pointer or evicts earlier lines above it; the new external ask appends quietly below as a collapsed line until the pointer leaves or the User opens it; fails_when=the hovered suggestion collapses, remounts, or loses lines above it while hovered, or fails to open normally once the pointer leaves; no_claim=pixel layout shift (covered in e2e).

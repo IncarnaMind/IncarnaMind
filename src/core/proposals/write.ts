@@ -49,7 +49,6 @@ import {
 import { MISSING_NUMBER_WORDS } from "../../shared/missingNumbers";
 import { citesSource, linkSources, type NamedSource } from "../../shared/namedSources";
 import {
-  INLINE_NODES,
   NODE_CHARACTER,
   readProposalAttribute,
   readProposalRef,
@@ -58,7 +57,7 @@ import {
   targetText,
 } from "../../shared/proposals";
 import { citationElementId } from "../../shared/signOffs";
-import { createElement, formattingOf, type NodeJSON } from "../answers/blocks";
+import { createElement, type NodeJSON } from "../answers/blocks";
 import {
   emphasisOf,
   escapeEmphasis,
@@ -108,6 +107,7 @@ import {
   type Step,
   splitWords,
 } from "./diff";
+import { keptComments, withoutProposals } from "./newWordMarks";
 import {
   CITING,
   type CitingNodes,
@@ -274,8 +274,6 @@ export interface Selection {
    * `figures`): marker "[=n]" is `figures[n - 1]`. Otherwise a figure reads as nothing.
    */
   figures: Y.XmlElement[];
-  /** The Block as the model reads it with a `Swap` made; only when one was asked for. */
-  swapped?: SwapRead;
   /** The selected text as the editor reads it: an inline node as U+FFFC, a line per paragraph. */
   plain: string;
   /**
@@ -355,26 +353,6 @@ function inProposal(element: Y.XmlElement): boolean {
   return false;
 }
 
-/**
- * A paragraph's text as it reads once every change waiting in it is accepted: what Proposals add
- * kept, what they take out left out, an inline node as the character a Citation or footnote is.
- */
-export function textOnceAccepted(element: Y.XmlElement): string {
-  let text = "";
-  for (const { node } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) {
-      text += NODE_CHARACTER;
-      continue;
-    }
-    for (const run of node.toDelta() as Run[]) {
-      if (typeof run.insert === "string" && !hasMarkIn(PROPOSAL_DELETE_MARK, run.attributes)) {
-        text += run.insert;
-      }
-    }
-  }
-  return text;
-}
-
 /** An element's children with where each starts in its text, an inline node counting as one. */
 export function layout(element: Y.XmlElement) {
   let at = 0;
@@ -408,90 +386,19 @@ const keyOf = {
   node: (name: string, n: number) => `\u0000n${name}${n}`,
 };
 
-/** An exact replacement of some words of a paragraph (#3284): `old` as the paragraph holds them. */
-export interface Swap {
-  old: string;
-  now: string;
-}
-
-/**
- * What a paragraph came to under a `Swap`: how many times `old` is in its text, whether the one
- * place it is spans a Citation, footnote or other inline node, and the paragraph as the model
- * reads it with the swap made, the same way as `Selection.text` and `Selection.named`.
- */
-export interface SwapRead {
-  count: number;
-  crosses: boolean;
-  text: string;
-  named: string;
-}
-
-/**
- * The tokens with `swap.old` replaced by `swap.now`, when it is in them once and no inline node
- * sits inside it; the words around it keep their tokens and their looks. `count` says how often
- * it is there either way.
- */
-function swapTokens(
-  tokens: readonly OldToken[],
-  swap: Swap,
-): { count: number; crosses: boolean; tokens: OldToken[] | null } {
-  const plain = tokens.map((token) => token.text ?? NODE_CHARACTER).join("");
-  let count = 0;
-  let first = -1;
-  if (swap.old !== "") {
-    for (let at = plain.indexOf(swap.old); at >= 0; at = plain.indexOf(swap.old, at + 1)) {
-      count++;
-      if (first < 0) first = at;
-    }
-  }
-  if (count !== 1) return { count, crosses: false, tokens: null };
-  const end = first + swap.old.length;
-  if (plain.slice(first, end).includes(NODE_CHARACTER)) {
-    return { count, crosses: true, tokens: null };
-  }
-  const out: OldToken[] = [];
-  let pos = 0;
-  let placed = false;
-  for (const token of tokens) {
-    const length = token.text?.length ?? 1;
-    const from = pos;
-    pos += length;
-    if (pos <= first || from >= end || token.text === undefined) {
-      out.push(token);
-      continue;
-    }
-    const attributes = token.attributes;
-    const piece = (text: string): OldToken => ({
-      key: keyOf.text(text),
-      from: token.from,
-      to: token.to,
-      target: text,
-      text,
-      ...(attributes && { attributes }),
-    });
-    if (from < first) out.push(piece(token.text.slice(0, first - from)));
-    if (!placed && swap.now !== "") out.push(piece(swap.now));
-    placed = true;
-    if (pos > end) out.push(piece(token.text.slice(end - from)));
-  }
-  return { count, crosses: false, tokens: out };
-}
-
 /**
  * Reads the text from `from` to `to`, or says why it can't be edited: a place
  * isn't in the Mind (it changed), the text holds Proposals still waiting, or
- * an Answer being written holds it. With a `swap`, over one Block, the selection also holds that
- * Block as the model reads it with the swap made (`Selection.swapped`).
+ * an Answer being written holds it.
  */
 export function readSelection(
   blocks: Y.XmlFragment,
   from: TextPlace,
   to: TextPlace,
   missingNumber: string | null = null,
-  swap?: Swap,
   figures = false,
+  all = textBlocks(blocks),
 ): ReadResult {
-  const all = textBlocks(blocks);
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
   );
@@ -512,9 +419,6 @@ export function readSelection(
   const plain: string[] = [];
   const text: string[] = [];
   const context: string[] = [];
-  const swapped: string[] = [];
-  let swapCount = 0;
-  let swapCrosses = false;
   let characters = 0;
   let marks = 0;
   /** An inline node of the selection, as the model reads it: a numbered marker, a formula. */
@@ -569,12 +473,6 @@ export function readSelection(
       .join("")
       .trim();
     const modelText = withEmphasis(tokens).trim();
-    if (swap) {
-      const read = swapTokens(tokens, swap);
-      swapCount += read.count;
-      swapCrosses ||= read.crosses;
-      swapped.push(read.tokens ? withEmphasis(read.tokens).trim() : modelText);
-    }
     const kind = start === 0 ? kindOf(element) : "paragraph";
     segments.push({
       element,
@@ -602,25 +500,9 @@ export function readSelection(
       return shown === "" || !marked ? shown : `${blockMarker(kind)}${escapeMarkers(shown, kind)}`;
     })
     .filter((each) => each !== "");
-  const swappedParagraphs = swapped
-    .map((shown, index) => {
-      const kind = segments[index]?.kind ?? "paragraph";
-      return shown === "" || !marked ? shown : `${blockMarker(kind)}${escapeMarkers(shown, kind)}`;
-    })
-    .filter((each) => each !== "");
   return {
     ok: true,
     selection: {
-      ...(swap && {
-        swapped: {
-          count: swapCount,
-          crosses: swapCrosses,
-          text: swappedParagraphs.join("\n\n"),
-          named: swappedParagraphs
-            .map((each, index) => `${paragraphName(index)} ${escapeNames(each)}`)
-            .join("\n\n"),
-        },
-      }),
       segments,
       citations,
       citedElements,
@@ -830,98 +712,6 @@ function withEmphasis(
   }
   flush();
   return out;
-}
-
-/** The words of these Blocks' paragraphs and headings, a line each, as the Mind holds them once `request`'s changes are accepted. */
-export const acceptedText = (elements: readonly Y.XmlElement[], request: string): string =>
-  elements
-    .flatMap((block) =>
-      textBlocksOf(block).flatMap(({ element }) => viewOf(element, request, true) ?? []),
-    )
-    .join("\n");
-
-/** A text Block's words as the Mind holds them without `request`'s changes, or once they are accepted; null for a Block that isn't there in that view. */
-function viewOf(element: Y.XmlElement, request: string, accepted: boolean): string | null {
-  // A list item taken out whole has its Proposal on the item, not on its paragraph (#2180).
-  for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) {
-    const whole = readProposalAttribute(at.getAttribute(PROPOSAL_ATTRIBUTE));
-    if (whole?.request === request && whole.kind === (accepted ? "delete" : "insert")) return null;
-  }
-  let text = "";
-  for (const { node } of layout(element)) {
-    if (!(node instanceof Y.XmlText)) continue;
-    for (const run of node.toDelta() as Run[]) {
-      if (typeof run.insert !== "string") continue;
-      const adds =
-        readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes))?.request === request;
-      const removes =
-        readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, run.attributes))?.request === request;
-      if (accepted ? removes : adds) continue;
-      text += run.insert;
-    }
-  }
-  return text;
-}
-
-/**
- * The text of the Blocks from `from` to `to`, a line to a Block, as the Mind holds it and as it
- * will read once the changes of `request` are accepted: what an edit really did, not what the
- * model wrote.
- */
-export function textAround(
-  blocks: Y.XmlFragment,
-  from: TextPlace,
-  to: TextPlace,
-  request: string,
-): { before: string; after: string } {
-  const all = textBlocks(blocks).map((each) => each.element);
-  const first = all.findIndex(
-    (element) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
-  );
-  const last = all.findIndex((element) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === to.blockId);
-  const chosen = first < 0 || last < first ? [] : all.slice(first, last + 1);
-  const lines = (accepted: boolean) =>
-    chosen.flatMap((element) => viewOf(element, request, accepted) ?? []).join("\n");
-  return { before: lines(false), after: lines(true) };
-}
-
-/**
- * The words of the parts a rewrite left out and kept (`LeftOutPart`), a line to a part, as they
- * were: what stays because the text didn't speak of it, not what the text's own words leave out.
- */
-export function leftOutText(
-  blocks: Y.XmlFragment,
-  parts: readonly LeftOutPart[],
-  request: string,
-): string {
-  const elements = new Map(
-    textBlocks(blocks).map(({ element }) => [element.getAttribute(BLOCK_ID_ATTRIBUTE), element]),
-  );
-  return parts
-    .map(({ blockId, from, to }) => {
-      const element = elements.get(blockId);
-      if (!element) return "";
-      let text = "";
-      let at = 0;
-      for (const { node, size } of layout(element)) {
-        if (!(node instanceof Y.XmlText)) {
-          at += size;
-          continue;
-        }
-        for (const run of node.toDelta() as Run[]) {
-          if (typeof run.insert !== "string") continue;
-          if (
-            readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, run.attributes))?.request === request
-          )
-            continue;
-          const end = at + run.insert.length;
-          text += run.insert.slice(Math.max(0, from - at), Math.max(0, to - at));
-          at = end;
-        }
-      }
-      return text;
-    })
-    .join("\n");
 }
 
 /** About this many characters of the words around a selection are shown to the model. */
@@ -1818,16 +1608,6 @@ const refOf = ({ id, request, target }: ProposalRef): ProposalRef =>
 /** The marks of words a Proposal adds: always marked as AI text (`GENERATED_MARK`). */
 const asAiText = (marks: Attributes): Attributes => ({ ...marks, [GENERATED_MARK]: {} });
 
-/** Text a Proposal adds, and its marks, with no other Proposal's. */
-function withoutProposals(attributes: Attributes | undefined): Attributes {
-  const kept: Attributes = {};
-  for (const [key, value] of Object.entries(attributes ?? {})) {
-    const mark = keyedMarkOf(key);
-    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) kept[key] = value;
-  }
-  return kept;
-}
-
 /** The marks of the text next to where words are added: no link or code, which they aren't part of. */
 function besideMarks(segment: Segment, at: number): Attributes {
   const near =
@@ -2381,7 +2161,7 @@ function writeHunks(
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
     const marks = firstWords ? withoutProposals(firstWords.attributes) : besideMarks(segment, end);
-    insertTokens(segment.element, end, added, marks, ref, newId);
+    insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
     for (const token of added) noteCitation(notes.added, token);
@@ -4136,348 +3916,6 @@ export function proposeAfter(
   );
   addAfter(top, added);
   return { proposals, droppedCitations: 0, notes: noNotes() };
-}
-
-// ---------------------------------------------------------------------------
-// An Answer written again, over the User's version
-
-/** What tells one Citation from another in an Answer: what it cites, not its number. */
-function citedKey(attributes: Attributes): string {
-  const location = attributes.location;
-  return [
-    attributes.documentId,
-    attributes.contentHash,
-    attributes.quote,
-    attributes.pageFrom,
-    attributes.pageTo,
-    location === undefined || location === null ? "" : JSON.stringify(location),
-  ]
-    .map((value) => (value === undefined || value === null ? "" : String(value)))
-    .join("\u0001");
-}
-
-/** How an inline node of an Answer is compared: a Citation by what it cites, a formula by its LaTeX. */
-function answerNodeKey(name: string, attributes: Attributes): string {
-  if (name === CITATION_NODE) return `${keyOf.citation(0).slice(0, -1)}${citedKey(attributes)}`;
-  if (name === MATH) return keyOf.math(stringOf(attributes.latex));
-  if (name === BREAK) return keyOf.break();
-  return `\u0000n${name}${JSON.stringify(withoutProposalAttribute(attributes))}`;
-}
-
-/** The attributes that make two Blocks of a type differ, beyond their text. */
-const shapeOf = (name: string, attributes: Attributes) =>
-  `${name}:${[attributes.level, attributes.start, attributes.language]
-    .map((value) => (value === undefined || value === null ? "" : String(value)))
-    .join(",")}`;
-
-/** What a Block with no text is, beyond its type: a formula's LaTeX, a chart's figures. */
-const leafOf = (attributes: Attributes) =>
-  JSON.stringify(
-    Object.entries(attributes)
-      .filter(
-        ([key, value]) =>
-          key !== BLOCK_ID_ATTRIBUTE &&
-          key !== PROPOSAL_ATTRIBUTE &&
-          value !== null &&
-          value !== undefined,
-      )
-      .sort(([a], [b]) => a.localeCompare(b)),
-  );
-
-/** How a Block of the Mind is compared with one of the new Answer: its type, shape and text. */
-function elementKey(element: Y.XmlElement): string {
-  const attributes = element.getAttributes() as Attributes;
-  if (INLINE_NODES.has(element.nodeName)) return answerNodeKey(element.nodeName, attributes);
-  if (element.length === 0 && !TEXT_BLOCKS.has(element.nodeName)) {
-    return `\u0003${element.nodeName}${leafOf(attributes)}`;
-  }
-  const inside = element
-    .toArray()
-    .map((child) => {
-      if (child instanceof Y.XmlText) {
-        return (child.toDelta() as Run[]).map((run) => stringOf(run.insert)).join("");
-      }
-      return child instanceof Y.XmlElement ? elementKey(child) : "";
-    })
-    .join("");
-  return `\u0003${shapeOf(element.nodeName, attributes)}{${inside}}`;
-}
-
-/** The same, for a Block of the new Answer. */
-function jsonKey(node: NodeJSON): string {
-  if (node.type === "text") return node.text ?? "";
-  const attributes = node.attrs ?? {};
-  if (INLINE_NODES.has(node.type)) return answerNodeKey(node.type, attributes);
-  if ((node.content ?? []).length === 0 && !TEXT_BLOCKS.has(node.type)) {
-    return `\u0003${node.type}${leafOf(attributes)}`;
-  }
-  const inside = (node.content ?? []).map(jsonKey).join("");
-  return `\u0003${shapeOf(node.type, attributes)}{${inside}}`;
-}
-
-/** The new Answer's inline content as tokens, its words with their own marks. */
-function jsonTokens(content: readonly NodeJSON[]): NewToken[] {
-  const tokens: NewToken[] = [];
-  for (const node of content) {
-    if (node.type === "text") {
-      const marks = formattingOf(node.marks) ?? {};
-      for (const word of splitWords(node.text ?? "")) {
-        tokens.push({ key: keyOf.text(word), text: word, marks });
-      }
-      continue;
-    }
-    const attributes = node.attrs ?? {};
-    tokens.push({
-      key: answerNodeKey(node.type, attributes),
-      node: { name: node.type, attributes },
-    });
-  }
-  return tokens;
-}
-
-/** Every Citation in an element, or in the new Answer's Block, by what it cites. */
-export function citationsIn(node: Y.XmlElement | NodeJSON): string[] {
-  if (node instanceof Y.XmlElement) {
-    if (node.nodeName === CITATION_NODE) return [citedKey(node.getAttributes() as Attributes)];
-    return node
-      .toArray()
-      .flatMap((child) => (child instanceof Y.XmlElement ? citationsIn(child) : []));
-  }
-  if (node.type === CITATION_NODE) return [citedKey(node.attrs ?? {})];
-  return (node.content ?? []).flatMap(citationsIn);
-}
-
-const sameShape = (element: Y.XmlElement, node: NodeJSON) =>
-  element.nodeName === node.type &&
-  shapeOf(element.nodeName, element.getAttributes() as Attributes) ===
-    shapeOf(node.type, node.attrs ?? {});
-
-/** Two Blocks whose words are compared one by one: paragraphs, or headings of a level. */
-const comparable = (element: Y.XmlElement, node: NodeJSON) =>
-  TEXT_BLOCKS.has(element.nodeName) && sameShape(element, node);
-
-const nested = (element: Y.XmlElement, node: NodeJSON) =>
-  WRAPPERS.has(element.nodeName) && sameShape(element, node);
-
-const childBlocks = (element: Y.XmlElement) =>
-  element.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
-
-const idOf = (element: Y.XmlElement) => stringOf(element.getAttribute(BLOCK_ID_ATTRIBUTE));
-
-const PAIRED_WORDS = /\p{Script=Han}+|[\p{L}\p{N}]+/gu;
-
-/**
- * The words of all the text a Block holds, in the Mind or in the new text, as `wordsOf` reads
- * them, without `splitWords`: a long Mind compares every Block with every other.
- */
-function wordsIn(block: Y.XmlElement | NodeJSON): string[] {
-  const texts: string[] = [];
-  const visit = (node: Y.XmlElement | Y.XmlText | NodeJSON) => {
-    if (node instanceof Y.XmlText) {
-      for (const run of node.toDelta() as Run[]) texts.push(stringOf(run.insert));
-      return;
-    }
-    if (!(node instanceof Y.XmlElement) && node.type === "text") {
-      texts.push(node.text ?? "");
-      return;
-    }
-    const children =
-      node instanceof Y.XmlElement
-        ? node
-            .toArray()
-            .filter((child) => child instanceof Y.XmlElement || child instanceof Y.XmlText)
-        : (node.content ?? []);
-    for (const child of children) visit(child);
-    texts.push(" ");
-  };
-  visit(block);
-  const words: string[] = [];
-  for (const [run] of texts.join("").matchAll(PAIRED_WORDS)) {
-    if (!HAN.test(run)) words.push(run.toLowerCase());
-    else if (run.length === 1) words.push(run);
-    else for (let at = 1; at < run.length; at++) words.push(run.slice(at - 1, at + 1));
-  }
-  return words;
-}
-
-function sharedIn(a: Int32Array, b: Int32Array): number {
-  let shared = 0;
-  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
-    const x = a[i] ?? 0;
-    const y = b[j] ?? 0;
-    if (x === y) shared++;
-    if (x <= y) i++;
-    if (y <= x) j++;
-  }
-  return shared;
-}
-
-/**
- * Which of `old`'s Blocks each of `content`'s is written over (null: none, it is added): the
- * pairing of the most Blocks of a kind, the more of the shorter's words the other holds the
- * better, so a paragraph made longer, split or merged pairs with the one it grew from, and one
- * the new text adds or moves never takes the place of the one after it. A list item pairs only
- * with one close to it (DESIGN.md, How a change reads).
- */
-function pairBlocks(old: readonly Y.XmlElement[], content: readonly NodeJSON[]): (number | null)[] {
-  const numbers = new Map<string, number>();
-  const read = (name: string, attributes: Attributes, block: Y.XmlElement | NodeJSON) => {
-    const words = Int32Array.from(wordsIn(block), (word) => {
-      const known = numbers.get(word);
-      if (known !== undefined) return known;
-      numbers.set(word, numbers.size);
-      return numbers.size - 1;
-    }).sort();
-    const pairs = TEXT_BLOCKS.has(name) || WRAPPERS.has(name);
-    return { shape: pairs ? shapeOf(name, attributes) : null, words };
-  };
-  const olds = old.map((element) =>
-    read(element.nodeName, element.getAttributes() as Attributes, element),
-  );
-  const news = content.map((node) => read(node.type, node.attrs ?? {}, node));
-  return bestPairing(old.length, content.length, (i, j) => {
-    const a = olds[i];
-    const b = news[j];
-    if (!a || !b || a.shape === null || a.shape !== b.shape) return null;
-    const total = a.words.length + b.words.length;
-    const shorter = Math.min(a.words.length, b.words.length);
-    const shared = shorter === 0 ? 0 : sharedIn(a.words, b.words);
-    const held = shorter === 0 ? Number(total === 0) : shared / shorter;
-    const alike = total === 0 ? 1 : (2 * shared) / total;
-    if (old[i]?.nodeName === "listItem" && alike < COUNTERPART_LIKENESS) return null;
-    return 1 + 2 * held;
-  });
-}
-
-interface BlockWriter {
-  next(target: string): ProposalRef;
-  newId(): string;
-  notes: CitationNotes;
-}
-
-/**
- * Writes `content` over `old`, Blocks side by side in `parent`, as Proposals. Blocks that are
- * the same stay as they are. Where they differ, each new Block goes over the old one it pairs
- * with (`pairBlocks`): a paragraph or heading word by word (one change if it is mostly new), a
- * list, list item or quote Block by Block inside it. The rest are removed and added whole, each
- * new one after the old ones before it. Returns the ids of the Blocks `content` is written as.
- */
-function writeBlocks(
-  parent: Y.XmlElement | Y.XmlFragment,
-  old: readonly Y.XmlElement[],
-  content: readonly NodeJSON[],
-  writer: BlockWriter,
-): string[] {
-  const ids: string[] = [];
-  let last: Y.XmlElement | null = null;
-  const keep = (element: Y.XmlElement) => {
-    last = element;
-    ids.push(idOf(element));
-  };
-  const remove = (element: Y.XmlElement) => {
-    for (const key of citationsIn(element)) writer.notes.removed.add(key);
-    setProposal(element, { ...refOf(writer.next(targetText(element))), kind: "delete" });
-    last = element;
-  };
-  const add = (node: NodeJSON) => {
-    for (const key of citationsIn(node)) writer.notes.added.add(key);
-    const element = createElement(node);
-    setProposal(element, { ...refOf(writer.next("")), kind: "insert" });
-    const [first] = old;
-    if (last) addAfter(last, [element]);
-    else if (first) addBeside(first, [element], "before");
-    else parent.insert(0, [element]);
-    keep(element);
-  };
-  const writeOver = (element: Y.XmlElement, node: NodeJSON) => {
-    const size = sizeOf(element);
-    const tokens = comparable(element, node)
-      ? tokensIn(element, 0, size, (child, attributes) => ({
-          key: answerNodeKey(child.nodeName, attributes),
-        }))
-      : null;
-    if (tokens) {
-      const segment: Segment = {
-        element,
-        from: 0,
-        to: size,
-        whole: true,
-        shown: true,
-        tokens,
-        start: 0,
-        end: size,
-        characters: size,
-        kind: kindOf(element),
-      };
-      writeHunks(segment, jsonTokens(node.content ?? []), writer.next, writer.newId, writer.notes);
-    } else if (nested(element, node)) {
-      writeBlocks(element, childBlocks(element), node.content ?? [], writer);
-    } else {
-      remove(element);
-      add(node);
-      return;
-    }
-    keep(element);
-  };
-  const steps = diffSteps(old.map(elementKey), content.map(jsonKey));
-  let at = 0;
-  for (const hunk of hunksOf(steps, () => false)) {
-    for (; at < hunk.oldFrom; at++) keep(old[at] as Y.XmlElement);
-    const removed = old.slice(hunk.oldFrom, hunk.oldTo);
-    const added = content.slice(hunk.newFrom, hunk.newTo);
-    const paired = pairBlocks(removed, added);
-    const waiting: NodeJSON[] = [];
-    let from = 0;
-    for (const [index, node] of added.entries()) {
-      const pair = paired[index];
-      if (pair === null || pair === undefined) {
-        waiting.push(node);
-        continue;
-      }
-      for (; from < pair; from++) remove(removed[from] as Y.XmlElement);
-      for (const each of waiting.splice(0)) add(each);
-      writeOver(removed[from] as Y.XmlElement, node);
-      from++;
-    }
-    for (; from < removed.length; from++) remove(removed[from] as Y.XmlElement);
-    for (const each of waiting) add(each);
-    at = hunk.oldTo;
-  }
-  for (; at < old.length; at++) keep(old[at] as Y.XmlElement);
-  return ids;
-}
-
-/**
- * Writes `content` (an Answer written again) over what `container` holds now, as Proposals of
- * `request` (`writeBlocks`): what the User wrote stays until they accept a change to it.
- * `container` must hold no Proposals. Call it in a Yjs transaction.
- */
-export function proposeBlocks(
-  container: Y.XmlElement,
-  content: readonly NodeJSON[],
-  request: string,
-  newId: () => string,
-): Written {
-  const { proposals, next } = proposalsOf(request, newId);
-  const notes = notesOf();
-  writeBlocks(container, childBlocks(container), content, { next, newId, notes });
-  return { proposals, droppedCitations: droppedOf(notes), notes: noNotes() };
-}
-
-/**
- * Writes `content` over `old`, top-level Blocks side by side in a Mind, as Proposals of
- * `request` (`writeBlocks`). Returns the ids of the top-level Blocks `content` is written as,
- * in its order. Call it in a Yjs transaction.
- */
-export function proposeOver(
-  blocks: Y.XmlFragment,
-  old: readonly Y.XmlElement[],
-  content: readonly NodeJSON[],
-  request: string,
-  newId: () => string,
-): string[] {
-  const { next } = proposalsOf(request, newId);
-  return writeBlocks(blocks, old, content, { next, newId, notes: notesOf() });
 }
 
 // ---------------------------------------------------------------------------

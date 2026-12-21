@@ -13,15 +13,8 @@ const doc = (id: string, version = 0) => ({ id, name: `${id} v${version}` }) as 
 
 const assignment = (
   documentId: string,
-  status: DocumentGroupAssignment["status"] = "pending",
-): DocumentGroupAssignment => ({
-  documentId,
-  groupId: null,
-  source: "automatic",
-  status,
-  error: null,
-  model: null,
-});
+  groupId: string | null = null,
+): DocumentGroupAssignment => ({ documentId, groupId, source: "automatic" });
 
 /** The store's list as the events used to change it, one at a time. */
 function oneByOne(documents: Document[], ops: (["upsert", Document] | ["remove", string])[]) {
@@ -137,33 +130,24 @@ describe("applying gathered assignments to the Library", () => {
     ],
     deletedGroups: [],
     assignments: [assignment("a"), assignment("b")],
-    settings: {
-      classifier: { kind: "automatic" },
-      automatic: false,
-      organizeWith: null,
-      taggingStopped: [],
-    },
-    asksFor: [],
-    reviewCount: 0,
   };
 
   test("each changes in place, a Document without one yet gets it at the end, the rest stay", () => {
     const next = applyAssignments(
       library,
       new Map([
-        ["b", assignment("b", "classified")],
+        ["b", assignment("b", "g")],
         ["c", assignment("c")],
       ]),
     );
-    expect(next.assignments.map((each) => [each.documentId, each.status])).toEqual([
-      ["a", "pending"],
-      ["b", "classified"],
-      ["c", "pending"],
+    expect(next.assignments.map((each) => [each.documentId, each.groupId])).toEqual([
+      ["a", null],
+      ["b", "g"],
+      ["c", null],
     ]);
     expect(next.assignments[0]).toBe(library.assignments[0]);
     expect(next.groups).toBe(library.groups);
-    expect(next.settings).toBe(library.settings);
-    expect(library.assignments[1]?.status).toBe("pending");
+    expect(library.assignments[1]?.groupId).toBeNull();
   });
 
   test("with nothing to change, the snapshot is the same object", () => {
@@ -198,7 +182,7 @@ describe("gathering the core's events", () => {
     // A thousand events within the next interval: one update, when it ends.
     for (let i = 0; i < 1000; i++) {
       updates.upsert([doc(`d${i % 10}`, i)]);
-      updates.assign([assignment(`d${i % 10}`, i % 2 ? "classified" : "classifying")]);
+      updates.assign([assignment(`d${i % 10}`, i % 2 ? "g" : "h")]);
       time.advance(0.05);
     }
     expect(applied).toHaveLength(1);
@@ -207,7 +191,7 @@ describe("gathering the core's events", () => {
     const second = applied[1];
     expect(second?.upserted.size).toBe(10);
     expect(second?.upserted.get("d9")).toEqual(doc("d9", 999));
-    expect(second?.assignments.get("d9")?.status).toBe("classified");
+    expect(second?.assignments.get("d9")?.groupId).toBe("g");
     expect(time.pending()).toBe(0);
   });
 
@@ -263,5 +247,42 @@ describe("gathering the core's events", () => {
     expect(time.pending()).toBe(0);
     time.advance(1000);
     expect(applied).toHaveLength(1);
+  });
+
+  test("flushIfNoneMatching keeps batching while another Document is processing, then flushes immediately once all finish", () => {
+    const { time, applied, updates } = gather();
+    const withStatus = (id: string, status: Document["status"]) =>
+      ({ id, name: id, status }) as unknown as Document;
+    const isProcessing = (each: Document) =>
+      each.status === "queued" || each.status === "extracting";
+
+    const current = [withStatus("a", "queued"), withStatus("b", "extracting")];
+    // Establish an active 100 ms throttle window.
+    updates.upsert([withStatus("a", "extracting")]);
+    time.advance(0);
+    expect(applied).toHaveLength(1);
+
+    // First Document finishes while the second is still extracting: stays buffered.
+    updates.upsert([withStatus("a", "ready")]);
+    updates.flushIfNoneMatching(current, isProcessing);
+    expect(applied).toHaveLength(1);
+    expect(time.pending()).toBe(1);
+
+    // Second Document finishes too: no Document remains processing, so flush runs at once without waiting 100 ms.
+    updates.upsert([withStatus("b", "ready")]);
+    updates.flushIfNoneMatching(current, isProcessing);
+    expect(applied).toHaveLength(2);
+    expect(time.pending()).toBe(0);
+    expect(applied[1]?.upserted.get("a")?.status).toBe("ready");
+    expect(applied[1]?.upserted.get("b")?.status).toBe("ready");
+
+    // Non-processing updates when nothing was processing stay batched for the full interval.
+    const settled = [withStatus("a", "ready"), withStatus("b", "ready")];
+    updates.upsert([withStatus("a", "ready")]);
+    updates.flushIfNoneMatching(settled, isProcessing);
+    expect(applied).toHaveLength(2);
+    expect(time.pending()).toBe(1);
+    time.advance(100);
+    expect(applied).toHaveLength(3);
   });
 });

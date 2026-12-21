@@ -11,18 +11,22 @@ import {
 } from "react";
 import { useT } from "../i18n";
 import { asOneStep } from "./editorUndo";
+import { PictureSizePopover } from "./PictureSizePopover";
 import {
   actualPictureSize,
   EXPORT_PICTURE_MAX_WIDTH,
   fitPictureSize,
   PICTURE_RESIZE_LARGE_STEP,
   PICTURE_RESIZE_STEP,
+  PICTURE_SIZE_EVENT,
   type PictureCorner,
   type PictureSize,
   pictureMetrics,
+  selectedResizablePicture,
   sizeFromCornerDrag,
   sizeFromStep,
 } from "./pictureResize";
+import { editorLengthUnit } from "./tableResizeDom";
 
 const CORNERS: readonly PictureCorner[] = ["nw", "ne", "sw", "se"];
 
@@ -55,12 +59,32 @@ export function PictureResizeFrame({
 }: PictureResizeFrameProps) {
   const t = useT();
   const [draftSize, setDraftSize] = useState<PictureSize | null>(null);
+  const [sizingOpen, setSizingOpen] = useState(false);
   const draftRef = useRef<PictureSize | null>(null);
   const cleanupDrag = useRef<(() => void) | null>(null);
+  const frameRef = useRef<HTMLDivElement & HTMLSpanElement>(null);
   const seHandleRef = useRef<HTMLSpanElement>(null);
   const keepHandleFocusRef = useRef(false);
 
   useEffect(() => () => cleanupDrag.current?.(), []);
+
+  useEffect(() => {
+    if (!selected || !editable || editor.isDestroyed) {
+      setSizingOpen(false);
+    }
+  }, [editor, selected, editable]);
+
+  useLayoutEffect(() => {
+    if (!editable || editor.isDestroyed) return;
+    const onOpen = () => {
+      const picture = selectedResizablePicture(editor);
+      if (picture && picture.pos === getPos()) setSizingOpen(true);
+    };
+    editor.view.dom.addEventListener(PICTURE_SIZE_EVENT, onOpen);
+    return () => {
+      if (!editor.isDestroyed) editor.view.dom.removeEventListener(PICTURE_SIZE_EVENT, onOpen);
+    };
+  }, [editor, editable, getPos]);
 
   const savedWidth =
     typeof node.attrs.width === "number" && node.attrs.width > 0 ? node.attrs.width : undefined;
@@ -198,6 +222,10 @@ export function PictureResizeFrame({
       event.preventDefault();
       event.stopPropagation();
       commitSize(fitPictureSize(aspect, maxWidth));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      setSizingOpen(true);
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -213,6 +241,7 @@ export function PictureResizeFrame({
 
   return (
     <Tag
+      ref={frameRef}
       className={inline ? "mind-picture-frame mind-picture-frame--inline" : "mind-picture-frame"}
       data-picture-resizing={draftSize ? "true" : undefined}
       data-stored-ratio={hasStoredRatio ? "true" : undefined}
@@ -276,6 +305,25 @@ export function PictureResizeFrame({
         >
           {draftSize.width} × {draftSize.height}
         </span>
+      )}
+      {sizingOpen && metrics && frameRef.current && (
+        <PictureSizePopover
+          anchor={frameRef.current}
+          current={metrics.current}
+          aspect={metrics.aspect}
+          minWidth={metrics.minWidth}
+          maxWidth={metrics.maxWidth}
+          unit={editorLengthUnit(imageRef.current)}
+          onApply={(size) => {
+            setSizingOpen(false);
+            commitSize(size);
+            onReturnFocus();
+          }}
+          onClose={() => {
+            setSizingOpen(false);
+            onReturnFocus();
+          }}
+        />
       )}
     </Tag>
   );

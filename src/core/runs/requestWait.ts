@@ -1,8 +1,8 @@
 /**
  * A request a rate limit refused with a stated wait is sent again once that wait is over (#2944):
  * the check's, as `runItems` does for its items (./stop), an Answer's sentence check's, and a
- * reply's, each with its own bound. Tags wait the same way (../tags/rateLimit), on the one reading
- * of what a limit says (../providers/rateLimitWait).
+ * reply's, each with its own bound, on the one reading of what a limit says
+ * (../providers/rateLimitWait).
  */
 import { APICallError, wrapLanguageModel } from "ai";
 import type { PreparedChatModel } from "../providers/chat";

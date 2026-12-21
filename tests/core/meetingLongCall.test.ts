@@ -274,7 +274,6 @@ async function filledCall(
     },
   });
   try {
-    await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
     await core.saveChatProvider(
       cloud
         ? { kind: "openai", apiKey: "sk-test", modelId: "gpt-test" }

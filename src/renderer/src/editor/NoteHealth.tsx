@@ -1,14 +1,8 @@
 import type { Editor } from "@tiptap/core";
-import { TextSelection, type Transaction } from "@tiptap/pm/state";
+import { TextSelection } from "@tiptap/pm/state";
 import { useEditorState } from "@tiptap/react";
-import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type * as Y from "yjs";
-import { ANALYSIS_TABLE_ATTRIBUTE, type CitationAttributes } from "../../../core/api";
-import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
-import { citationState } from "../../../shared/citations";
-import { keptBinding } from "../../../shared/figureRuns";
-import { verificationOf } from "../../../shared/verification";
 import {
   type CheckProblem,
   checkSentences,
@@ -19,173 +13,40 @@ import {
 } from "../checks";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
-import { useComposer } from "../composer";
 import { useContradictionLine } from "../contradictions";
 import { errorMessage } from "../errors";
 import { openFigureSchedule } from "../figures";
 import { useLanguage, useT } from "../i18n";
+import { focusNoteScope } from "../keptScope";
 import { turnOffLocalMode } from "../localMode";
 import { startMindCheck, useMindCheck, useMindCheckRun } from "../mindCheck";
 import { type NoteState, unreadForCard } from "../noteState";
 import { useLocalModelSaved } from "../savedProviders";
 import { useEmptyScopeLine } from "../scopeDocuments";
 import { useAppStore } from "../store";
-import { useKeptInsideOf } from "../turnWall";
 import { useCheckUnread } from "../unreadFiles";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
-import { CheckCardHead } from "./CheckCardHead";
+import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { AskedCheckLine, CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
 import { type CardStage, rowShownAt } from "./checkCardStage";
 import { useCardPlace } from "./checkPlace";
-import { coverageOf, keptSpans, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
+import { coverageOf, markKeyOf, sameCoverage, shownClaims } from "./claimChecks";
 import { ROW_WORDS, RowMark } from "./HealthCardBody";
-import { type CheckRow, checkRows, type NoteHealth as Health, noteHealth } from "./healthCounts";
+import { type CheckRow, checkRows, type NoteHealth as Health } from "./healthCounts";
 import { CheckedMore } from "./MindCheckLine";
 import { useRunModel } from "./ModelChip";
 import { NotYetCitedRow } from "./NotYetCitedRow";
 import { OpinionsLine } from "./OpinionsLine";
 import { useOpinionChecks } from "./opinionChecks";
-import { opinionSentenceRanges } from "./opinionLocations";
 import { focusProposal } from "./ProposalBars";
 import { pendingIn } from "./proposalReview";
 import { useSignOffCounts } from "./signOffActions";
 import { UncoveredLine } from "./UncoveredLine";
-import { COUNT_IDLE_MS } from "./WordCount";
 
-const NO_HEALTH: Health = {
-  found: [],
-  notFound: [],
-  lookClaims: [],
-  lookNotFound: [],
-  unsupported: [],
-  contradicted: [],
-  toCheck: [],
-  failed: [],
-  uncheckable: [],
-  notRecalculated: [],
-  recheck: [],
-  edited: [],
-  checking: [],
-  kept: [],
-  keptCharts: [],
-  tableCells: [],
-  noCitation: [],
-  ownNotes: [],
-  supportedAt: [],
-  notYetCited: [],
-  citable: [],
-  ownViews: [],
-  checkable: 0,
-  supported: 0,
-  checkedAt: null,
-  unexamined: [],
-  unchecked: [],
-};
-
-/** The Mind's health as drawn, and whether it is counted from the Mind as it is now. */
-export interface CountedHealth {
-  health: Health;
-  /** False while a change waits for its count, so what the card shows of it is still to land. */
-  counted(): boolean;
-}
-
-/**
- * The Mind's health, worked out a moment after it last changed, as the word count is, and at once
- * when a check starts or ends (`running`): the badge says what the run ended with, not what it
- * began with (#3487).
- */
-export function useHealth(
-  editor: Editor,
-  skipped: ReadonlySet<string>,
-  unexamined: ReadonlySet<string>,
-  unchecked: ReadonlySet<string>,
-  uncheckedBlocks: ReadonlySet<string>,
-  doc: Y.Doc,
-  running: boolean,
-): CountedHealth {
-  const documents = useAppStore((state) =>
-    state.status.kind === "ready" ? state.documents : null,
-  );
-  const kept = useAppStore((state) => state.keptCitationTexts);
-  const keptInside = useKeptInsideOf();
-  const [drawn, setDrawn] = useState({ health: NO_HEALTH, through: 0 });
-  /** The changes seen, and the last of them whose count has been drawn. */
-  const seen = useRef(0);
-  const drawnThrough = useRef(0);
-  useLayoutEffect(() => {
-    drawnThrough.current = drawn.through;
-  }, [drawn]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `running` counts the health again before the paint when a check starts or ends, so the frame it ends in shows its end (#3487).
-  useLayoutEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const count = () => {
-      timer = undefined;
-      if (editor.isDestroyed) return;
-      setDrawn({
-        through: seen.current,
-        health: noteHealth(editor.state.doc, {
-          claims: shownClaims(editor.state),
-          citationCheck: (attributes: CitationAttributes) =>
-            citationState(attributes, documents, kept).check,
-          skipped,
-          unexamined,
-          unchecked,
-          uncheckedBlocks,
-          omitted: opinionSentenceRanges(editor.state.doc, doc),
-          kept: keptSpans(editor.state),
-          tableShown: (table) =>
-            tableShownIn(doc, table.toJSON(), "en", liveVersions(documents), keptInside),
-          tableKept: (table) => keptBinding(doc, table.attrs[ANALYSIS_TABLE_ATTRIBUTE]) !== null,
-          verification: verificationOf(doc),
-        }),
-      });
-    };
-    let lastClaims = shownClaims(editor.state);
-    let lastKept = keptSpans(editor.state);
-    const later = () => {
-      seen.current += 1;
-      clearTimeout(timer);
-      timer = setTimeout(count, COUNT_IDLE_MS);
-    };
-    const onTransaction = ({ transaction }: { transaction: Transaction }) => {
-      const nextClaims = shownClaims(editor.state);
-      const nextKept = keptSpans(editor.state);
-      const changed = transaction.docChanged || nextClaims !== lastClaims || nextKept !== lastKept;
-      lastClaims = nextClaims;
-      lastKept = nextKept;
-      if (changed) later();
-    };
-    const onAfterTransaction = (tr: Y.Transaction) => {
-      // Local editor edits already trigger `onTransaction` above.
-      if (tr.origin === ySyncPluginKey) return;
-      later();
-    };
-    count();
-    editor.on("transaction", onTransaction);
-    doc.on("afterTransaction", onAfterTransaction);
-    return () => {
-      clearTimeout(timer);
-      editor.off("transaction", onTransaction);
-      doc.off("afterTransaction", onAfterTransaction);
-    };
-  }, [
-    editor,
-    doc,
-    documents,
-    kept,
-    skipped,
-    unexamined,
-    unchecked,
-    uncheckedBlocks,
-    keptInside,
-    running,
-  ]);
-  const counted = useCallback(() => drawnThrough.current === seen.current, []);
-  return { health: drawn.health, counted };
-}
+export { type CountedHealth, useHealth } from "./healthCache";
 
 /**
  * The check badge's card for a Mind (#96, #909): where its check stands, said once at its top
@@ -378,6 +239,7 @@ export function HealthCard({
     editor,
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
+  const checkedBy = useEditorState({ editor, selector: checkedByOf });
   const onlyWaiting =
     !running &&
     waitingChanges > 0 &&
@@ -386,7 +248,18 @@ export function HealthCard({
 
   return (
     <>
-      <CheckCardHead stage={stage} doc={doc} mindId={mindId} onNext={goToNext} />
+      <CheckCardHead
+        stage={stage}
+        doc={doc}
+        mindId={mindId}
+        checkedBy={checkedBy}
+        onNext={goToNext}
+      />
+      {state === null && health.skipped > 0 && !problem && !onlyWaiting && (
+        <p data-testid="health-no-claims" className="mind-health-line">
+          {t("checks.problem.no-claims")}
+        </p>
+      )}
       {onlyWaiting && (
         <ProblemLine
           testId="checks-decide-waiting"
@@ -524,7 +397,8 @@ export function HealthCard({
             testId: "checks-change-scope",
             onClick: () => {
               dismissCheckProblem(mindId);
-              useComposer.getState().requestScope();
+              setCheckCardOpen(place, false);
+              focusNoteScope(mindId);
             },
           }}
         >

@@ -21,6 +21,7 @@ import {
   type EngineModuleCheck,
 } from "../core/engineModules";
 import type { AnalysisEnd } from "../shared/analysis";
+import { runAnalysisUntilStarted } from "./analysisStart";
 import { callWatcherCheck, callWatcherPath } from "./calls/helper";
 import { EMBEDDING_PROCESS } from "./embedder";
 import { type EngineProcess, startEngineProcess } from "./engineProcess";
@@ -149,9 +150,11 @@ const PYTHON_CHECK = [
 
 async function checkPython(log: FileLogger): Promise<EngineCheck> {
   const runtime = analysisRuntime(log);
-  const { end, output } = await runtime
-    .run({ language: "python", code: PYTHON_CHECK, inputs: [] }, new AbortController().signal)
-    .finally(() => runtime.close());
+  const { end, output } = await runAnalysisUntilStarted(
+    runtime,
+    { language: "python", code: PYTHON_CHECK, inputs: [] },
+    new AbortController().signal,
+  ).finally(() => runtime.close());
   const plotProblem =
     (output.withoutGlyphs ?? []).length > 0
       ? "matplotlib couldn't draw a plot's Chinese title with the bundled font"

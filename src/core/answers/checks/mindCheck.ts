@@ -21,14 +21,15 @@
  *    many sentences have a check, and which sentences make no claim, so the
  *    next run doesn't send them again.
  */
+
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { citedCases } from "../../../shared/caseCitations";
-import { addedCouldChange, checkedSentence, isUserLibraryCheck } from "../../../shared/claimChecks";
+import { addedCouldChange, checkedSentence } from "../../../shared/claimChecks";
 import { partsToCheck } from "../../../shared/claimParts";
 import { ANALYSIS_REASONS } from "../../../shared/figureChecks";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
-import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
+import { lineKeys, readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import { mindModelOf } from "../../../shared/mindModel";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
@@ -55,6 +56,7 @@ import type {
   RunningCheckAction,
   RunningNoteCheck,
   RunStop,
+  SearchScope,
   TextStretch,
 } from "../../api";
 import { CHART_NODE } from "../../api";
@@ -66,14 +68,21 @@ import { parseMindId } from "../../minds";
 import { type CheckVerdictSummary, verdictSummaryOfMarks } from "../../ownAiUsage";
 import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
+import { skippedIn, withBlockTextKeys } from "../../referenceChecks/list";
 import { type Slots, slots } from "../../runs/stop";
 import type { CheckOutcome } from "../../usageEvents";
+import { checkingMark } from "./checkingMark";
+import {
+  admitOutsideCheckDocuments,
+  markReaderFor,
+  sentenceHasUserLibraryMark,
+} from "./chosenScopeReach";
 import type { CheckedCitation } from "./claimCheck";
 import type { DecisionReader } from "./decisionFirst";
 import { sortedByDecision } from "./decisionSort";
 import { cellHeadings, inValueCell, type TableLayout } from "./figureOccurrences";
 import { type ClaimsFound, claimsAmong } from "./findClaims";
-import { readsWithin, type Searched } from "./judgedOutside";
+import type { Searched } from "./judgedOutside";
 import { recordOpinions, type SortedSentence } from "./opinions";
 import { checkRunOf } from "./runCheck";
 import {
@@ -156,6 +165,8 @@ export interface MindCheckOptions extends RunChecksOptions {
   unread: VerifyOptions["unread"];
   recordUnread: VerifyOptions["recordUnread"];
   scopeOf(mindId: string, allDocuments: boolean): MindCheckScope;
+  /** Resolves a chosen Search scope into the live Document ids it covers (#4275). */
+  resolveScope?(scope: SearchScope, mindId?: string | null): string[] | null;
   /** Settles once `scopeOf` can tell every copy of the file a Note was imported from, or `stop` aborts (#2216). */
   evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
   /**
@@ -268,7 +279,10 @@ function parseMode(mode: unknown): CheckMindMode {
 interface Sending {
   fresh: SelectedSentence[];
   again: SelectedSentence[];
-  /** Every sentence that could make a claim now, by key: what the run's skipped list keeps to. */
+  /**
+   * The keys the run's skipped list keeps to: a sentence that could make a claim now, by its words
+   * or with its Block, and any line with its Block.
+   */
   keys: Set<string>;
   skipped: Set<string>;
   /** In "added" mode, the checks to make again in every Document, as they were made. */
@@ -447,18 +461,18 @@ export function createMindCheck(options: MindCheckOptions) {
     if (since === undefined) return found;
     const joined = new Map<boolean, { id: string; joinedAt: string }[]>();
     const joinedIn = (widened: boolean) => {
+      const cached = joined.get(widened);
+      if (cached !== undefined) return cached;
       const { check } = options.scopeOf(mindId, widened);
-      const known =
-        joined.get(widened) ??
-        options.documents.joinedAfter(
-          check.scope.documentIds,
-          since,
-          widened
-            ? null
-            : check.marked.chosen
-              ? oneFolderOf(check.marked.chosen)
-              : check.marked.folderId,
-        );
+      const known = options.documents.joinedAfter(
+        check.scope.documentIds,
+        since,
+        widened
+          ? null
+          : check.marked.chosen
+            ? oneFolderOf(check.marked.chosen)
+            : check.marked.folderId,
+      );
       joined.set(widened, known);
       return known;
     };
@@ -547,7 +561,7 @@ export function createMindCheck(options: MindCheckOptions) {
     reach: ReadonlySet<string> | null = null,
     outsideLists: LibraryLists | null = null,
   ): Sending {
-    const skipped = new Set(content.readSettings(mindId, readMindCheck)?.skipped ?? []);
+    const skipped = content.read(mindId, skippedIn);
     const versions = options.documentVersions();
     const userVersions = versionsWithLibrary(
       versions,
@@ -572,10 +586,11 @@ export function createMindCheck(options: MindCheckOptions) {
       const theAgents = reach
         ? readingOf(blocks, { versions: agentVersions, folderId, scope, reach, title })
         : theUsers;
-      const userMade = (check: ClaimCheckAttributes) =>
-        check.scope.widened || check.scope.chosen != null || isUserLibraryCheck(check);
       const shownOf = (sentence: SelectedSentence, check: ClaimCheckAttributes) =>
-        (userMade(check) ? theUsers : theAgents).ofSentence(sentence, check);
+        markReaderFor(check, reach, options.resolveScope, mindId, theUsers, theAgents).ofSentence(
+          sentence,
+          check,
+        );
       // Every sentence is read; the one count decides which have a check to make, whatever makes a claim (#1909).
       const every = everySentence(blocks);
       // A write's Check reads only that write's Blocks; the rest of the Note is the Note's own Check's.
@@ -587,17 +602,20 @@ export function createMindCheck(options: MindCheckOptions) {
       // A run keeps what makes no claim by its words, which a value cell can share with another
       // sentence or hold from a run before #2447: its figure is checked all the same.
       const leftOut = (sentence: SelectedSentence) =>
-        (skipped.has(sentenceKey(sentence.text)) && !inValueCell(sentence.figures)) ||
+        (lineKeys(sentence.blockId, sentence.text).some((key) => skipped.has(key)) &&
+          !inValueCell(sentence.figures)) ||
         opinions.some(
           (each) =>
             each.blockId === sentence.blockId &&
             each.text === sentence.text &&
             each.occurrence === sentence.occurrence,
         );
-      const keys = new Set(
-        every
-          .filter((sentence) => sentence.figures?.length || isClaim(sentence.text))
-          .map((sentence) => sentenceKey(sentence.text)),
+      // Any line left out with its Block stays so, a claim or not, for its entry's count (#4244).
+      const keys = withBlockTextKeys(
+        blocks,
+        every.flatMap(({ blockId, text, figures }) =>
+          lineKeys(blockId, text, Boolean(figures?.length) || isClaim(text)),
+        ),
       );
       const widened = new Set<SelectedSentence>();
       const userOwned = new Set<SelectedSentence>();
@@ -606,14 +624,6 @@ export function createMindCheck(options: MindCheckOptions) {
         marks.find(
           (mark) =>
             mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
-        );
-      const hasUserLibraryMark = (sentence: SelectedSentence) =>
-        marks.some(
-          (mark) =>
-            mark.element === sentence.element &&
-            mark.from < sentence.to &&
-            mark.to > sentence.from &&
-            isUserLibraryCheck(mark.check),
         );
       if (figureIds !== null) {
         const known = new Set(
@@ -646,7 +656,7 @@ export function createMindCheck(options: MindCheckOptions) {
           if (state.kind === "kept" || state.kind === "checking" || state.kind === "not-claim") {
             continue;
           }
-          if (reach && hasUserLibraryMark(sentence)) userOwned.add(sentence);
+          if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
           if (mark && (mark.check.text === sentence.text || !isClaim(sentence.text))) {
             again.push(sentence);
             if (mark.check.scope.widened) widened.add(sentence);
@@ -663,7 +673,7 @@ export function createMindCheck(options: MindCheckOptions) {
           if (!mark || !added.has(mark.check.id)) continue;
           again.push(sentence);
           if (mark.check.scope.widened) widened.add(sentence);
-          if (reach && hasUserLibraryMark(sentence)) userOwned.add(sentence);
+          if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
           continue;
         }
         const shown = mark ? shownOf(sentence, mark.check) : null;
@@ -693,7 +703,7 @@ export function createMindCheck(options: MindCheckOptions) {
           continue;
         }
         if (state.kind === "to-check") {
-          if (reach && hasUserLibraryMark(sentence)) userOwned.add(sentence);
+          if (reach && sentenceHasUserLibraryMark(marks, sentence)) userOwned.add(sentence);
           if (state.fresh || (mark?.check.text !== sentence.text && isClaim(sentence.text)))
             fresh.push(sentence);
           else {
@@ -784,7 +794,7 @@ export function createMindCheck(options: MindCheckOptions) {
       reach ?? null,
       outsideLists ?? null,
     );
-    const { fresh, again, keys, skipped, widened, userOwned } = sent;
+    const { fresh, again, keys, skipped, widened } = sent;
     if (fresh.length + again.length === 0) return { kind: "nothing" };
     await options.evidenceReady(signal, mindId);
     if (signal.aborted) return { kind: "cancelled" };
@@ -792,16 +802,9 @@ export function createMindCheck(options: MindCheckOptions) {
     if (empty) return empty;
     let scope = found;
     if (reach) {
-      // A wider or whole-Library check is the User's to run: an agent would learn from it what it may not read.
-      if (found.marked.chosen || widened.size > 0 || userOwned.size > 0)
-        throw new NotAsked("beyond-reach");
-      // A Folder with no Document searches every Document.
-      if (found.marked.widened) throw new NotAsked("no-documents");
-      const admitted = readsWithin(found.scope, reach, options.searched);
-      if (admitted === null) throw new NotAsked("beyond-reach");
-      // What was admitted is all the run searches, every request it sends: a Document filed
-      // where the agent may not read while the run goes on is never searched (#3364).
-      scope = { ...found, scope: { ...found.scope, documentIds: admitted } };
+      const admitted = admitOutsideCheckDocuments(found, reach, options.searched, sent);
+      if (!admitted.ok) throw new NotAsked(admitted.reason);
+      scope = admitted.check;
     }
     const wide = widened.size > 0 ? options.scopeOf(mindId, true).check : scope;
     const scopeFor = (claim: SelectedSentence) => (widened.has(claim) ? wide : scope);
@@ -924,28 +927,17 @@ export function createMindCheck(options: MindCheckOptions) {
       const previousParts = sameText?.parts;
       const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
       const within = scopeFor(claim);
-      const mark: ClaimCheckAttributes = {
+      const mark: ClaimCheckAttributes = checkingMark({
         id: randomUUID(),
         request: requestId,
         action: "check-against-documents",
-        state: "checking",
-        reason: null,
-        detail: null,
         providerId: ready.prepared.provider.id,
         modelId: ready.prepared.modelId,
         text: sentence.text,
-        evidence: null,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
         scope: within.marked,
-        versions: [],
-        excluded: [],
         checkedAt,
         ...(reach && { outside: true as const }),
-      };
+      });
       const {
         verification,
         tableCache,

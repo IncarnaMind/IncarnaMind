@@ -1,13 +1,15 @@
 import type * as Y from "yjs";
 import { pendingPart, planOf } from "../../../shared/claimParts";
+import { readMindCheck, sentenceKey, writeMindCheck } from "../../../shared/mindCheck";
 import {
   readOpinionSentences,
   resolveOpinions,
   writeOpinionSentences,
 } from "../../../shared/opinions";
 import { isVerifiedBlock, readVerification, writeVerification } from "../../../shared/verification";
-import { type ClaimPartPlan, MIND_SETTINGS_FIELD } from "../../api";
+import { type ClaimPartPlan, MIND_SETTINGS_FIELD, type MindCheckRun } from "../../api";
 import { everySentence, markedSentences, type SelectedSentence, unmarkSentence } from "./sentences";
+import { cellAround } from "./workbookCellTree";
 
 export interface SortedSentence extends SelectedSentence {
   parts: readonly ClaimPartPlan[];
@@ -102,15 +104,90 @@ export function recordOpinions(blocks: Y.XmlFragment, sorted: readonly SortedSen
 }
 
 export function unmarkedOpinion(blocks: Y.XmlFragment, id: string) {
-  return blocks.doc
-    ? (resolveOpinions(everySentence(blocks), readOpinionSentences(blocks.doc)).find(
-        (sentence) => sentence.id === id,
-      ) ?? null)
-    : null;
+  const doc = blocks.doc;
+  if (!doc) return null;
+  const verifying = readVerification(doc.getMap<unknown>(MIND_SETTINGS_FIELD)) !== null;
+  return (
+    resolveOpinions(everySentence(blocks, { headings: verifying }), readOpinionSentences(doc)).find(
+      (sentence) => sentence.id === id,
+    ) ?? null
+  );
 }
 
 export function removeOpinion(blocks: Y.XmlFragment, id: string): void {
   if (!blocks.doc) return;
   const kept = readOpinionSentences(blocks.doc).filter((sentence) => sentence.id !== id);
   writeOpinionSentences(blocks.doc, kept);
+}
+
+/**
+ * Records lines sorted "no" by a file's built-in check into `MindCheckRun.skipped` so `noteHealth`
+ * counts bare headings and non-claim lines the same way an own-AI check does (#4374).
+ */
+export function recordVerifiedSkips(
+  settings: Y.Map<unknown>,
+  at: string,
+  sorted: readonly Pick<SelectedSentence, "element" | "blockId" | "text" | "occurrence">[],
+  claims: readonly { blockId: string; text: string; occurrence?: number }[],
+  opinions: readonly SortedSentence[],
+  perCellWorkbook = false,
+): void {
+  const skipLines = perCellWorkbook
+    ? sorted.filter((line) => cellAround(line.element)?.nodeName !== "tableCell")
+    : sorted;
+  const skipBlocks = perCellWorkbook ? new Set(skipLines.map((line) => line.blockId)) : null;
+  const scopedClaims = skipBlocks
+    ? claims.filter((claim) => skipBlocks.has(claim.blockId))
+    : claims;
+  const liveOpinions = opinions.filter(
+    (each) => each.parts.length > 0 && (!skipBlocks || skipBlocks.has(each.blockId)),
+  );
+  const identity = (line: { blockId: string; text: string; occurrence?: number }) =>
+    JSON.stringify([line.blockId, line.text, line.occurrence ?? 0]);
+  const claimed = new Set([...scopedClaims, ...liveOpinions].map(identity));
+  const previous = readMindCheck(settings);
+  if (previous && skipLines.length === 0 && scopedClaims.length === 0 && liveOpinions.length === 0)
+    return;
+  const skipped = new Set<string>(previous?.skipped ?? []);
+  let changed = previous === null;
+  for (const line of skipLines) {
+    if (claimed.has(identity(line))) continue;
+    const key = sentenceKey(line.text);
+    if (!skipped.has(key)) {
+      skipped.add(key);
+      changed = true;
+    }
+  }
+  for (const claim of scopedClaims) if (skipped.delete(sentenceKey(claim.text))) changed = true;
+  for (const opinion of liveOpinions) if (skipped.delete(sentenceKey(opinion.text))) changed = true;
+  if (!changed) return;
+  writeMindCheck(settings, {
+    at: previous?.at ?? at,
+    sentences: previous?.sentences ?? claims.length,
+    stop: previous?.stop ?? null,
+    skipped: [...skipped],
+    unexamined: previous?.unexamined ?? [],
+    ...(previous?.unchecked && { unchecked: previous.unchecked }),
+    ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+  });
+}
+
+/** Updates a file's `MindCheckRun` once its built-in check finishes or stops early (#4374). */
+export function finishVerifiedRun(
+  blocks: Y.XmlFragment,
+  at: string,
+  stop: MindCheckRun["stop"],
+): void {
+  const settings = blocks.doc?.getMap<unknown>(MIND_SETTINGS_FIELD);
+  if (!settings) return;
+  const previous = readMindCheck(settings);
+  writeMindCheck(settings, {
+    at,
+    sentences: markedSentences(blocks).length,
+    stop,
+    skipped: previous?.skipped ?? [],
+    unexamined: previous?.unexamined ?? [],
+    ...(previous?.unchecked && { unchecked: previous.unchecked }),
+    ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+  });
 }

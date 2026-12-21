@@ -42,32 +42,27 @@ import { TranslatableError } from "../../core/errors";
 import { resolveLanguage } from "../../core/language";
 import { leadGroupOf } from "../../core/workKinds";
 import { displayName } from "../../shared/documentNames";
-import { isSearchable } from "../../shared/documentStatus";
+import { isProcessing, isSearchable } from "../../shared/documentStatus";
 import type { DocumentLocation } from "../../shared/documentViewer";
 import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { filingFolder } from "../../shared/searchScope";
-import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
-import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
-import { attentionOrder } from "./attention";
+import { showJustLinked } from "./allLinked";
+import { onlyFolderOf, showAllOf, useAllView } from "./allView";
+import { openNewNoteForScope } from "./askScopeReach";
+import { loadConnectedAgents, preloadAgentsToAsk, refreshRunsHere } from "./askYourAi";
 import { canvasOf, loadCanvases } from "./canvases";
-import {
-  deleted,
-  documentsAdded,
-  folderLinked,
-  linkedFolderPaused,
-  renamed,
-  retagged,
-} from "./changes";
+import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
+import { describeDocumentDelete, loadCitedIn, withCitedInSelection } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
-import { languageNow, translateNow } from "./i18n";
+import { languageNow } from "./i18n";
 import {
   activeTabOf,
   createLayoutSlice,
@@ -79,7 +74,8 @@ import {
   type TabNotice,
   WINDOW_ID,
 } from "./layoutSlice";
-import { type LibraryBridge, mindToAskIn } from "./libraryBridges";
+import type { LibraryBridge } from "./libraryBridges";
+import { createLibraryRefresh, librarySnapshotState } from "./libraryRefresh";
 import type { WordsInLine } from "./lineNames";
 import { formatCount, folderName as linkedFolderName } from "./linkedFolders";
 import { isListedDocument } from "./meetingTranscript";
@@ -98,17 +94,10 @@ import {
   undoMoves,
 } from "./moves";
 import { untitledFolderName } from "./newFolder";
-import { noModelSetUp } from "./noModelSetUp";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
-import {
-  pagesOffered,
-  resolveSettingsPage,
-  type SettingsPage,
-  type SettingsTarget,
-} from "./settingsPages";
-import { sortOf, useSort } from "./sortChoices";
+import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -172,8 +161,6 @@ export interface AppState extends LayoutSlice {
   settings: Settings | null;
   /** Whether Questions can be asked. Set once loaded, then follows the core's event. */
   chatReadiness: ChatReadiness | null;
-  /** Whether a Connector is on. Set once loaded, then follows the core's event. */
-  connectorsOn: boolean;
   /** Most recently added first. */
   documents: Document[];
   /**
@@ -221,47 +208,22 @@ export interface AppState extends LayoutSlice {
   linkQueue: LinkingFolder[];
   /** Every Tag, in name order. */
   tags: Tag[];
-  /** The Tags whose Documents the sidebar and the Library show: those with any of them. Empty: all. */
-  tagFilter: readonly string[];
-  tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
-  /**
-   * What the Library was asked to show: "all"; a Folder's id, "unsorted" or
-   * `LIBRARY_DELETED`, whose section the page brings into view (then "all"
-   * again); or "starters", the starter Folders at its top.
-   */
-  libraryFilter: string;
-  /** The Document the sidebar's Review asked the Library to show: its row, once the page is ready. */
-  reviewTarget: string | null;
-  /**
-   * The Documents needing attention the User has already been taken to, so the
-   * sidebar's status counts the rest and goes once every one was seen (#2308).
-   */
-  reviewedAttention: ReadonlySet<string>;
-  /** The Folder the Library is open on, for a Question's Folder in front (#2529); null: none. */
+  /** The one Folder All is filtered to, for a Question's Folder in front (#2529); null: none. */
   libraryFolderId: string | null;
   refreshLibrary(): Promise<void>;
   /**
-   * Shows the Library (one tab per window), at a Folder's section if given:
-   * its tab where it is open, else a new tab in the focused group, to the side,
-   * or behind the one shown.
+   * Shows All (one tab per window), filtered to a Folder if one is given, or with Recently deleted
+   * open (`LIBRARY_DELETED`): its tab where it is open, else a new tab in the focused group, to
+   * the side, or behind the one shown.
    */
   openLibrary(filter?: string, options?: { side?: boolean; behind?: boolean }): void;
-  /**
-   * Takes the User to the first Document needing attention the Library hasn't
-   * shown them yet, its row in view with its problem's line and action (#2308).
-   */
-  reviewAttention(): void;
-  /** Keeps only the reviewed Documents that still need attention, so a new failure shows again. */
-  keepReviewedAttention(live: ReadonlySet<string>): void;
   /**
    * Shows Home (one tab per window): its tab where it is open, else a new one
    * in the focused group; with `first`, as at a launch, just before the tab
    * that group shows.
    */
   openHome(options?: { side?: boolean; first?: boolean }): Promise<void>;
-  /** Shows the list of AI-made items (one tab per window). */
-  openArtifacts(options?: { side?: boolean; behind?: boolean }): void;
   /** Every Skill, in name order, on or off. Set once loaded, then follows the core's event. */
   skills: Skill[];
   /** The first-run example Mind and its Documents (onboarding). Null until loaded. */
@@ -316,6 +278,8 @@ export interface AppState extends LayoutSlice {
     /** Null: in no Folder, whichever Mind is in front. */
     folderId?: string | null;
     groupId?: string;
+    /** Made by New note: it goes away if its tab closes before anything is put in it (#1337). */
+    discardIfLeftEmpty?: boolean;
     /** Runs once it is made and shown, with its id. */
     made?(mindId: string): void;
   }): Promise<string | null>;
@@ -357,13 +321,6 @@ export interface AppState extends LayoutSlice {
   startQuestion(): void;
   /** Called once the Question asked for is started. */
   questionStarted(): void;
-  /**
-   * "Ask about this Folder" in the Library: a Question with the bridge's
-   * Search scope at the end of the most recent Mind (see `mindToAskIn`), or
-   * of a new Mind if there is none, with the cursor in it. A Question in a Mind
-   * already there is the note's own to undo.
-   */
-  askAbout(bridge: LibraryBridge): Promise<void>;
   /**
    * "Start a Mind from this Folder": a new Mind titled as the Library's
    * sheet, whose first Block is a Question with the bridge's Search scope.
@@ -419,6 +376,7 @@ export interface AppState extends LayoutSlice {
    * there (#2270 reads it when a Citation's page opens).
    */
   openDocument(location: DocumentLocation, how?: OpenDocumentHow): Promise<WindowLayout | null>;
+  saveSettings(patch: SettingsPatch): Promise<void>;
   updateSettings(patch: SettingsPatch): Promise<void>;
   /** Changes pane widths on screen only, e.g. while dragging a divider. */
   previewLayout(layout: Partial<DeviceSettings>): void;
@@ -521,6 +479,7 @@ export interface AppState extends LayoutSlice {
   downloadOnlineOnlyFiles(linkedFolderId: string): Promise<void>;
   /** Shows a Linked folder in the system's file manager. */
   showLinkedFolder(linkedFolderId: string): Promise<void>;
+  openFolderAccessSettings(): Promise<void>;
   /**
    * "Locate folder…": the system's folder picker, then the Linked folder is
    * looked for there, its Documents keeping their ids and Citations. Says why
@@ -529,21 +488,6 @@ export interface AppState extends LayoutSlice {
   locateLinkedFolder(linkedFolderId: string): Promise<void>;
   /** Unlinks a folder: its Documents leave the index; nothing on disk changes. */
   removeLinkedFolder(linkedFolderId: string): Promise<void>;
-  /** Adds a Tag to the filter, or takes it out if it is in it. */
-  toggleTagFilter(tagId: string): void;
-  /** Shows the Documents with any of these Tags; none shows them whatever their Tags. */
-  setTagFilter(tagIds: readonly string[]): void;
-  addDocumentTag(documentId: string, tagId: string): Promise<void>;
-  removeDocumentTag(documentId: string, tagId: string): Promise<void>;
-  /** Puts a Tag on several Documents at once, resolving to the change it put on the undo stack. */
-  addTagToDocuments(documentIds: readonly string[], tagId: string): Promise<Undoable | null>;
-  removeTagFromDocuments(documentIds: readonly string[], tagId: string): Promise<void>;
-  /** Creates a Tag; the list follows the core's event. Throws what the core throws. */
-  createTag(name: string, description?: string): Promise<Tag>;
-  /** Recomputes the automatic Tags of these Documents, or of all of them. */
-  retagDocuments(documentIds?: string[]): Promise<void>;
-  openTagsDialog(): void;
-  closeTagsDialog(): void;
   setSkillEnabled(skillId: string, enabled: boolean): Promise<void>;
   removeSkill(skillId: string): Promise<void>;
   /** Copies a Skill (a built-in one) as the User's own. */
@@ -642,7 +586,6 @@ type PushedList =
   | "tags"
   | "skills"
   | "chatReadiness"
-  | "connectorsOn"
   | "embeddingModel"
   | "embedding"
   | "rerank"
@@ -663,12 +606,6 @@ function readList<T>(list: PushedList, request: Promise<T>, readAt: Map<PushedLi
 const pushedSince = (list: PushedList, readAt: Map<PushedList, number>) =>
   (lastPushed.get(list) ?? 0) > (readAt.get(list) ?? 0);
 
-const offeredNow = (state: Pick<AppState, "chatReadiness" | "connectorsOn">) =>
-  pagesOffered({
-    noModel: noModelSetUp(state.chatReadiness),
-    connectorsOn: state.connectorsOn,
-  });
-
 const LOADED_KEY = "incarnamind.window.loaded";
 
 // A reload of the window (View › Reload) keeps the tab it showed; only a new window opens on Home.
@@ -684,7 +621,14 @@ function windowLoadedBefore(): boolean {
 }
 
 export const useAppStore = create<AppState>()((set, get) => {
-  let libraryRequest = 0;
+  const libraryRefresh = createLibraryRefresh(
+    () => core.getLibrary(),
+    (library) => {
+      // The assignments that came before the snapshot are in it already: it replaces them.
+      documentUpdates.flush();
+      set(librarySnapshotState(library, get().libraryFolderId));
+    },
+  );
   /** The interface's words, outside React: for the lines the store writes (Undo's). */
   const t = (key: MessageKey, params?: MessageParams) =>
     translate(
@@ -698,15 +642,19 @@ export const useAppStore = create<AppState>()((set, get) => {
    * Minds and the Library are read again, as it has them. Returns what it did.
    */
   const move = async (items: MoveItems, folderId: string | null) => {
+    const dropped = libraryRefresh.invalidate();
     documentUpdates.flush();
     set((state) => movedLocally(state, items, folderId));
-    try {
-      return await core.moveToFolder({ ...itemsOf(items), folderId });
-    } catch (error) {
+    const done = await core.moveToFolder({ ...itemsOf(items), folderId }).catch(async (error) => {
       set({ minds: await core.listMinds() });
       await get().refreshLibrary();
       throw error;
-    }
+    });
+    if (dropped)
+      void get()
+        .refreshLibrary()
+        .catch((error) => get().reportError(error));
+    return done;
   };
   /** Runs an action, reporting a failure instead of throwing. */
   const attempt = async (action: () => Promise<unknown>) => {
@@ -966,27 +914,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     await get().refreshLibrary();
   };
 
-  /** Each Document's name, as the undo line says it. */
-  const documentNames = (ids: readonly string[]) =>
-    ids.map((id) => {
-      const document = get().documents.find((each) => each.id === id);
-      return document ? displayName(document) : "";
-    });
-
-  /** Puts a Tag on Documents, or takes it off, with Undo: their links go back as they were. */
-  const retag = async (added: boolean, documentIds: readonly string[], tagId: string) => {
-    const ids = [...documentIds];
-    const before = tagLinks(get().documents, ids, tagId);
-    const names = documentNames(ids);
-    const again = () =>
-      added ? core.addTagToDocuments(ids, tagId) : core.removeTagFromDocuments(ids, tagId);
-    await again();
-    const tag = get().tags.find((each) => each.id === tagId)?.name ?? "";
-    const change = retagged({ added, tag, names }, before, again);
-    push(change);
-    return change;
-  };
-
   const closeTabWith = async (tab: LayoutTab) => {
     const returnFocus = returnFocusAfterTabClose(tab.id, get().layout);
     const next = await get().changeLayout({ type: "close", tabId: tab.id });
@@ -1082,7 +1009,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     offerLinks(linkable);
     const ids = result.documents.map((item) => item.id);
     if (result.added.length === 0) return ids;
-    push(documentsAdded(result.added.length, () => removeOwn(result.added)));
+    push(documentsAdded(result.added, () => removeOwn(result.added)));
     return ids;
   };
 
@@ -1125,7 +1052,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     pickingDocuments: false,
     settings: null,
     chatReadiness: null,
-    connectorsOn: false,
     documents: [],
     heldDocuments: null,
     keptCitationTexts: [],
@@ -1143,31 +1069,9 @@ export const useAppStore = create<AppState>()((set, get) => {
     linking: null,
     linkQueue: [],
     tags: [],
-    tagFilter: [],
-    tagsDialogOpen: false,
     library: null,
-    libraryFilter: "all",
-    reviewTarget: null,
-    reviewedAttention: new Set(),
     libraryFolderId: null,
-    refreshLibrary: async () => {
-      const ticket = ++libraryRequest;
-      const library = await core.getLibrary();
-      if (ticket !== libraryRequest) return;
-      // The assignments that came before the snapshot are in it already: it replaces them.
-      documentUpdates.flush();
-      set({
-        library,
-        ...(!["all", "unsorted", "starters", LIBRARY_DELETED].includes(get().libraryFilter) &&
-        !library.groups.some((g) => g.id === get().libraryFilter)
-          ? { libraryFilter: "all" }
-          : {}),
-        ...(get().libraryFolderId !== null &&
-        !library.groups.some((g) => g.id === get().libraryFolderId)
-          ? { libraryFolderId: null }
-          : {}),
-      });
-    },
+    refreshLibrary: () => libraryRefresh.refresh(),
     openHome: async (options) => {
       const { layout } = get();
       const group = layout ? focusedGroupOf(layout) : null;
@@ -1188,50 +1092,17 @@ export const useAppStore = create<AppState>()((set, get) => {
             : { in: "place" },
       });
     },
-    openArtifacts: (options) => {
-      void get().changeLayout({
-        type: "open",
-        item: { kind: "artifacts" },
-        where: options?.side ? { in: "side" } : { in: "place" },
-        ...(options?.behind && { behind: true }),
-      });
-    },
-    openLibrary: (filter = "all", options) => {
+    openLibrary: (filter, options) => {
       const folder = get().library?.groups.some((group) => group.id === filter) ?? false;
-      set({ libraryFilter: filter, libraryFolderId: folder ? filter : null });
+      if (filter !== undefined && folder) showAllOf(filter);
+      if (filter === "all") showAllOf(null);
+      if (filter === LIBRARY_DELETED) useAllView.setState({ deletedOpen: true });
       void get().changeLayout({
         type: "open",
         item: { kind: "library" },
         where: options?.side ? { in: "side" } : { in: "place" },
         ...(options?.behind && { behind: true }),
       });
-    },
-    reviewAttention: () => {
-      const state = get();
-      // The Library takes its target once the layout has answered: a press before then, as a
-      // double click's second, would count the first Document seen without showing it.
-      if (state.reviewTarget !== null) {
-        get().openLibrary();
-        return;
-      }
-      const library = state.library;
-      const own = state.documents.filter((document) => isOwnDocument(document, allExamples(state)));
-      const order = attentionOrder(
-        own,
-        library?.assignments ?? [],
-        sortOf("library:all")(useSort.getState()),
-        translateNow,
-        languageNow(),
-      );
-      const next = order.find((id) => !state.reviewedAttention.has(id));
-      if (next === undefined) return;
-      set({ reviewTarget: next, reviewedAttention: new Set([...state.reviewedAttention, next]) });
-      get().openLibrary();
-    },
-    keepReviewedAttention: (live) => {
-      const reviewed = get().reviewedAttention;
-      const kept = [...reviewed].filter((id) => live.has(id));
-      if (kept.length < reviewed.size) set({ reviewedAttention: new Set(kept) });
     },
     skills: [],
     examples: null,
@@ -1262,6 +1133,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           documentUpdates.flush();
           set({ documents });
         });
+        loadCitedIn();
         const [
           minds,
           settings,
@@ -1274,7 +1146,6 @@ export const useAppStore = create<AppState>()((set, get) => {
           linkedFolders,
           keptCitationTexts,
           everyExample,
-          connectors,
           rerank,
           privacy,
         ] = await Promise.all([
@@ -1289,7 +1160,6 @@ export const useAppStore = create<AppState>()((set, get) => {
           readList("linkedFolders", core.listLinkedFolders(), readAt),
           readList("keptCitationTexts", core.listKeptCitationTexts(), readAt),
           readEveryExample(),
-          readList("connectorsOn", core.listConnectors(), readAt),
           readList("rerank", core.getRerankSettings(), readAt),
           readList("privacy", core.getPrivacySettings(), readAt),
           documentsRead,
@@ -1322,11 +1192,10 @@ export const useAppStore = create<AppState>()((set, get) => {
           settings,
           keptCitationTexts,
           chatReadiness,
-          connectorsOn: connectors.some((connector) => connector.enabled),
           folders,
           embeddingModel,
           tags,
-          skills,
+          skills: skills.filter((skill) => skill.meetingTemplate),
           embedding,
           rerank,
           privacy,
@@ -1354,7 +1223,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           void get().updateSettings({ device: { openedBefore: true } });
         }
         await get().refreshLibrary();
-        tickIndexed(connectors.length);
+        tickIndexed();
       } catch (error) {
         set({ status: { kind: "failed", message: errorMessage(error, t) } });
       }
@@ -1397,6 +1266,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           ...(options?.title && { title: options.title }),
           ...((options?.title || options?.titled) && { headed: true }),
           ...(folderId && { folderId }),
+          ...(options?.discardIfLeftEmpty && { discardIfLeftEmpty: true }),
         });
         set(
           options?.startQuestion
@@ -1417,6 +1287,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     showNewMind: async (mind, groupId) => {
       // The "minds.changed" event may have listed it already.
       set((state) => ({ minds: [mind, ...state.minds.filter((each) => each.id !== mind.id)] }));
+      await preloadAgentsToAsk(mind.id, undefined, 150);
       return (
         (await get().changeLayout({
           type: "open",
@@ -1437,28 +1308,11 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     questionStarted: () => set({ questionToStart: null }),
 
-    async askAbout({ scope }) {
-      const { minds, layout } = get();
-      const mindId = mindToAskIn({
-        minds,
-        openMindId: currentMindIdOf(layout),
-        exampleMindIds: exampleMindIds(get()),
-      });
-      if (!mindId) {
-        await get().createMind({ startQuestion: true, scope });
-        return;
-      }
-      get().openMind(mindId);
-      set({ questionToStart: { mindId, scope } });
-    },
-
-    // From a Folder as it is, the new Mind is the Folder's.
+    // From a Folder as it is, the new Mind is the Folder's; from Documents, unfiled as before.
     startMindFrom: ({ kind, scope, title }) =>
-      get().createMind({
-        startQuestion: true,
+      openNewNoteForScope(scope, {
         title,
-        scope,
-        folderId: kind === "folder" ? (scope.folderIds[0] ?? null) : null,
+        ...(kind !== "folder" && { folderId: null }),
       }),
 
     moveToFolder: async (items, folderId) => {
@@ -1545,7 +1399,12 @@ export const useAppStore = create<AppState>()((set, get) => {
         const step = stepNamed(name);
         justMade = { id: folder.id, step, stepNamed };
         push(step);
-        if (!named?.trim()) useRequests.getState().ask({ nameFolder: folder.id });
+        if (!named?.trim()) {
+          // All shows the new Folder with its name to type, as its row in the sidebar did (#4169).
+          showAllOf(folder.id);
+          get().openLibrary();
+          useRequests.getState().ask({ nameFolder: folder.id });
+        }
         madeId = folder.id;
       });
       return madeId;
@@ -1699,19 +1558,14 @@ export const useAppStore = create<AppState>()((set, get) => {
       const ids = (kind: ObjectRef["kind"]) =>
         items.flatMap((each) => (each.kind === kind ? [each.id] : []));
       const count = items.length;
+      const said = withCitedInSelection((t) => t("object.deleted.items", { count }), items);
       // A Folder last: what was in it is put back into it once it is back.
-      return asOneStep(
-        {
-          said: (t) => t("object.deleted.items", { count }),
-          name: (t) => t("selection.delete", { count }),
-        },
-        async () => {
-          for (const id of ids("mind")) await get().deleteMind(id);
-          for (const id of ids("canvas")) await get().deleteCanvas(id);
-          if (ids("document").length > 0) await get().deleteDocuments(ids("document"));
-          for (const id of ids("folder")) await get().deleteFolder(id);
-        },
-      );
+      return asOneStep({ said, name: (t) => t("selection.delete", { count }) }, async () => {
+        for (const id of ids("mind")) await get().deleteMind(id);
+        for (const id of ids("canvas")) await get().deleteCanvas(id);
+        if (ids("document").length > 0) await get().deleteDocuments(ids("document"));
+        for (const id of ids("folder")) await get().deleteFolder(id);
+      });
     },
 
     openExamples: () =>
@@ -1925,23 +1779,21 @@ export const useAppStore = create<AppState>()((set, get) => {
       // Also a click handler: anything but a page name opens General.
       set({
         settingsOpen: true,
-        settingsPage: resolveSettingsPage(page, offeredNow(get())),
+        settingsPage: resolveSettingsPage(page),
         settingsAt: at ?? null,
       });
     },
 
     showSettingsPage(page) {
-      set({ settingsPage: resolveSettingsPage(page, offeredNow(get())) });
+      set({ settingsPage: resolveSettingsPage(page) });
     },
 
     closeSettings() {
       set({ settingsOpen: false, settingsAt: null });
     },
 
-    updateSettings: (patch) =>
-      attempt(async () => {
-        set({ settings: await core.updateSettings(patch) });
-      }),
+    saveSettings: async (patch) => set({ settings: await core.updateSettings(patch) }),
+    updateSettings: (patch) => attempt(() => get().saveSettings(patch)),
 
     previewLayout(layout) {
       const { settings } = get();
@@ -2124,10 +1976,12 @@ export const useAppStore = create<AppState>()((set, get) => {
           );
           // A Linked folder's file stays where it is: the line says so (ADR-0010, #3613).
           const onDisk = get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
-          if (live.length === 1 && onDisk) {
-            const folder = linkedFolderName(onDisk.path);
-            change.said = (t) => t("object.removed.keepsFile", { name: shown, folder });
-          }
+          describeDocumentDelete(
+            change,
+            live,
+            shown,
+            onDisk ? linkedFolderName(onDisk.path) : null,
+          );
           push(change);
         }),
       ),
@@ -2145,17 +1999,20 @@ export const useAppStore = create<AppState>()((set, get) => {
         const reread = await core.readHiddenSheets(id, readHidden);
         documentUpdates.flush();
         set((state) => ({ documents: upsert(state.documents, reread) }));
-        if (!readHidden) return;
         const again = async (read: boolean) => {
           const document = await core.readHiddenSheets(id, read);
           documentUpdates.flush();
           set((state) => ({ documents: upsert(state.documents, document) }));
         };
         push({
-          said: (t) => t("undo.readHiddenSheets", { name: displayName(reread) }),
-          name: (t) => t("undo.name.readHiddenSheets"),
-          undo: () => again(false),
-          redo: () => again(true),
+          said: (t) =>
+            t(readHidden ? "undo.readHiddenSheets" : "undo.stopReadingHiddenSheets", {
+              name: displayName(reread),
+            }),
+          name: (t) =>
+            t(readHidden ? "undo.name.readHiddenSheets" : "undo.name.stopReadingHiddenSheets"),
+          undo: () => again(!readHidden),
+          redo: () => again(readHidden),
         });
       }),
 
@@ -2315,6 +2172,8 @@ export const useAppStore = create<AppState>()((set, get) => {
         await files.showLinkedFolder(linkedFolderId);
       }),
 
+    openFolderAccessSettings: () => attempt(() => files.openFolderAccessSettings()),
+
     // Its Documents follow the core's events, as its scan finds them there.
     locateLinkedFolder: (linkedFolderId) =>
       attempt(async () => {
@@ -2337,60 +2196,6 @@ export const useAppStore = create<AppState>()((set, get) => {
         withdrawLinkSteps(linkedFolderId);
       }),
 
-    toggleTagFilter(tagId) {
-      const current = get().tagFilter;
-      set({
-        tagFilter: current.includes(tagId)
-          ? current.filter((each) => each !== tagId)
-          : [...current, tagId],
-      });
-    },
-
-    setTagFilter(tagIds) {
-      set({ tagFilter: [...new Set(tagIds)] });
-    },
-
-    // The Documents follow the core's "documents.tagged" event, which arrives before these calls return.
-    addDocumentTag: (documentId, tagId) => attempt(() => retag(true, [documentId], tagId)),
-
-    removeDocumentTag: (documentId, tagId) => attempt(() => retag(false, [documentId], tagId)),
-
-    addTagToDocuments: async (documentIds, tagId) => {
-      let change: Undoable | null = null;
-      await attempt(async () => {
-        change = await retag(true, documentIds, tagId);
-      });
-      return change;
-    },
-
-    removeTagFromDocuments: (documentIds, tagId) => attempt(() => retag(false, documentIds, tagId)),
-
-    async createTag(name, description = "") {
-      const tag = await core.createTag({ name, description });
-      // The list follows "tags.changed"; this makes the new Tag usable at once.
-      set((state) => ({
-        tags: state.tags.some((each) => each.id === tag.id)
-          ? state.tags
-          : [...state.tags, tag].sort((a, b) =>
-              a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-            ),
-      }));
-      return tag;
-    },
-
-    retagDocuments: (documentIds) =>
-      attempt(async () => {
-        await core.retagDocuments(documentIds);
-      }),
-
-    openTagsDialog() {
-      set({ tagsDialogOpen: true });
-    },
-
-    closeTagsDialog() {
-      set({ tagsDialogOpen: false });
-    },
-
     // The list follows the core's "skills.changed" event, which arrives before these calls return.
     setSkillEnabled: (skillId, enabled) =>
       attempt(async () => {
@@ -2409,7 +2214,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     restoreBuiltInSkills: () =>
       attempt(async () => {
-        await core.restoreBuiltInSkills();
+        await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
       }),
   };
 });
@@ -2497,11 +2302,11 @@ export const exampleMindIds = (state: Pick<AppState, "examples" | "otherExamples
 const readOwnDocument = (document: Document, state: AppState) =>
   isSearchable(document.status) && isOwnDocument(document, allExamples(state));
 
-/** Ticks "Add your Documents" once a Document of the User's own has been read, or there are Connectors. */
-function tickIndexed(connectors: number): void {
+/** Ticks "Add your Documents" once a Document of the User's own has been read. */
+function tickIndexed(): void {
   const state = useAppStore.getState();
   const { documents, updateGettingStarted } = state;
-  if (connectors > 0 || documents.some((each) => readOwnDocument(each, state)))
+  if (documents.some((each) => readOwnDocument(each, state)))
     updateGettingStarted({ indexed: true });
 }
 
@@ -2537,6 +2342,9 @@ followLayout(
 core.on("document.status", (changed) => {
   documentUpdates.upsert([changed]);
   const state = useAppStore.getState();
+  if (!isProcessing(changed.status) && addingBatches.size === 0) {
+    documentUpdates.flushIfNoneMatching(state.documents, (each) => isProcessing(each.status));
+  }
   if (readOwnDocument(changed, state)) state.updateGettingStarted({ indexed: true });
 });
 
@@ -2577,12 +2385,6 @@ core.on("privacy.changed", (privacy) => {
  */
 export { recordUsage };
 
-core.on("connectors.changed", (connectors) => {
-  pushed("connectorsOn");
-  useAppStore.setState({ connectorsOn: connectors.some((connector) => connector.enabled) });
-  tickIndexed(connectors.length);
-});
-
 // An Answer to a Question of the User's own: anything but the example Answer, written again.
 // Only one that arrives: not one refused or failed (#766).
 core.on("answer.finished", ({ answerId, status }) => {
@@ -2593,11 +2395,17 @@ core.on("answer.finished", ({ answerId, status }) => {
   }
 });
 
-// A request kept for the User's own AI, or a turn of it in a Note, is their ask of it, as an Answer
-// is of the assistant's: the first open ends with it (#3791).
-const askedOwnAi = () => useAppStore.getState().updateGettingStarted({ askedOwn: true });
+// A request kept for the User's own AI, or a landed turn of it in a Note, is their ask of it,
+// as a finished Answer is of the assistant's: the first open ends with it (#3791), and a failed
+// or stopped turn never counts (#766, #4256).
+const askedOwnAi = () => {
+  useAppStore.getState().updateGettingStarted({ askedOwn: true });
+  useAppStore.setState({ ownAnswerArrived: true });
+};
 core.on("agents.request", askedOwnAi);
-core.on("agents.noteTurn", askedOwnAi);
+core.on("agents.noteTurn", ({ state }) => {
+  if (state === "landed") askedOwnAi();
+});
 
 core.on("chatReadiness.changed", (chatReadiness) => {
   pushed("chatReadiness");
@@ -2659,18 +2467,16 @@ core.on("documents.renamed", (renamed) => documentUpdates.upsert(renamed));
 // Who's who in a Transcript changed, here, in another window or by Undo (#138).
 core.on("documents.speakersChanged", (changed) => documentUpdates.upsert(changed));
 
-// Tags change through this window or another: follow the list, and drop a deleted Tag from the filter.
+// The chip of a Search scope an earlier version saved shows its Tag's name from this list.
 core.on("tags.changed", (tags) => {
   pushed("tags");
-  const { tagFilter } = useAppStore.getState();
-  const kept = tagFilter.filter((value) => tags.some((tag) => tag.id === value));
-  useAppStore.setState({ tags, ...(kept.length !== tagFilter.length && { tagFilter: kept }) });
+  useAppStore.setState({ tags });
 });
 
-// Skills are imported, turned on or off, or removed, through this window or another.
+// Meeting templates are imported, turned on or off, or removed, through this window or another.
 core.on("skills.changed", (skills) => {
   pushed("skills");
-  useAppStore.setState({ skills });
+  useAppStore.setState({ skills: skills.filter((skill) => skill.meetingTemplate) });
 });
 
 // Documents' Tags, or their tagging, changed: by the User, by automatic tagging, or with a deleted Tag.
@@ -2688,4 +2494,20 @@ core.on("library.changed", () => {
     .getState()
     .refreshLibrary()
     .catch((error) => useAppStore.getState().reportError(error));
+});
+
+// The Folder All is filtered to is the one a question, Find sources or an import is about (#2529).
+useAllView.subscribe((view) => {
+  const libraryFolderId = onlyFolderOf(view);
+  if (useAppStore.getState().libraryFolderId !== libraryFolderId) {
+    useAppStore.setState({ libraryFolderId });
+  }
+});
+
+// A folder just linked: All shows it, its Documents arriving as they are read (#763).
+useRequests.subscribe((requests) => {
+  const linkedId = requests.showLinked;
+  if (linkedId === null) return;
+  useRequests.getState().clear("showLinked");
+  void showJustLinked(linkedId).catch((error) => useAppStore.getState().reportError(error));
 });

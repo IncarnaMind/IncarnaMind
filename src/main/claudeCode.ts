@@ -11,6 +11,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork } from "./claudeBackgroundWork";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
@@ -101,6 +102,8 @@ export interface ClaudeCodeTurn {
    * model call), and hears that answer once the isolation check has passed.
    */
   onModels?(answer: Record<string, unknown>): void;
+  /** Claude Code is alive in this process: it sent anything at all, or its warm process was taken (#4213). */
+  alive?(): void;
   /** The stream carries the words and each Tool call as they come (`stream_event` messages). */
   partial?: boolean;
   /**
@@ -120,7 +123,9 @@ export interface ClaudeCodeTurn {
 
 export const SYSTEM_PROMPT_FILE = "system-prompt.txt";
 
-export function buildClaudeCodeArgs(turn: ClaudeCodeTurn): string[] {
+export function buildClaudeCodeArgs(
+  turn: Pick<ClaudeCodeTurn, "server" | "own" | "model" | "session" | "partial" | "scratch">,
+): string[] {
   const { server } = turn;
   const kept = [
     ...(turn.model ? ["--model", turn.model] : []),
@@ -195,6 +200,7 @@ export function claudeCodeEnvOf(
   turn: Pick<ClaudeCodeTurn, "own" | "partial">,
 ): Record<string, string> {
   return {
+    [HOSTED_RUN_ENV]: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     ...(!turn.own && {
       ENABLE_CLAUDEAI_MCP_SERVERS: "false",
@@ -338,6 +344,23 @@ export class ClaudeCodeHookError extends Error {
 }
 
 /**
+ * Claude Code's answer to `initialize`, once it took IncarnaMind's hook. Without the hook a
+ * steering file would be written unasked, so the prompt never goes: Claude Code says it registered
+ * the hook and that a failed answer blocks; one too old to know either answers without saying so,
+ * as its own SDK reads it.
+ */
+export function tookHook(control: Record<string, unknown>): Record<string, unknown> {
+  const answer = object(control.response);
+  if (
+    control.subtype !== "success" ||
+    answer.hooks_applied !== true ||
+    answer.hook_on_failure_supported !== true
+  )
+    throw new ClaudeCodeHookError();
+  return answer;
+}
+
+/**
  * A turn that read on past a result ended otherwise than with a later one (#3897): `result` holds
  * the words read so far, and `running` says whether work in the background was still running.
  */
@@ -456,6 +479,7 @@ function readOwnTurn(
       own.meanwhile?.(send);
     },
     onMessage(msg, stdin) {
+      turn.alive?.();
       program?.receive(
         msg,
         msg.type === "user" &&
@@ -468,16 +492,7 @@ function readOwnTurn(
       if (msg.type === "control_response") {
         const control = object(msg.response);
         if (control.request_id === "models" && !prompted) {
-          const answer = object(control.response);
-          // Without its hook a steering file would be written unasked: the prompt never goes. Claude
-          // Code says it registered the hook, and that a failed answer blocks; one too old to know
-          // either answers without saying so, as its own SDK reads it.
-          if (
-            control.subtype !== "success" ||
-            answer.hooks_applied !== true ||
-            answer.hook_on_failure_supported !== true
-          )
-            throw new ClaudeCodeHookError();
+          const answer = tookHook(control);
           turn.onModels?.(answer);
           turn.signal.throwIfAborted();
           write(stdin, {

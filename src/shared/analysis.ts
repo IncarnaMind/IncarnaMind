@@ -6,8 +6,11 @@
  *
  * Pure: the core, the main process and the tests share it.
  */
+
+import type { AnalysisUnavailableReason } from "./analysisUnavailable";
 import { CHART_KINDS, type ChartKind, MAX_CHART_VALUES } from "./charts";
 import type { MessageKey } from "./i18n";
+import { isRecord } from "./record";
 
 /**
  * The languages an Analysis is written in: Python, in Pyodide or in the OS sandbox, and bash in
@@ -265,37 +268,6 @@ export interface AnalysisOutput {
   cut: AnalysisCut;
 }
 
-/**
- * Why Analyses can't run on this computer:
- * - "missing": this copy of IncarnaMind has no runtime, or its files are missing;
- * - "start": its sandbox or interpreter couldn't start;
- * - "no-sandbox": the app runs with Chromium's sandbox off (`--no-sandbox`), so
- *   nothing would keep the code from the computer;
- * - "python": `run_code`'s Python couldn't be downloaded or start (ADR-0025), so the
- *   assistant runs the Analysis in Pyodide instead.
- */
-export type AnalysisUnavailableReason = "missing" | "start" | "no-sandbox" | "python";
-
-/** How to turn the sandbox back on, for the distributions that block it. */
-export const LINUX_SANDBOX_HELP_URL =
-  "https://github.com/IncarnaMind/IncarnaMind/blob/main/docs/linux-sandbox.md";
-
-/**
- * What the User reads where an Analysis would have been, when it couldn't
- * run, and the link that says how to fix it, where there is one.
- */
-export const UNAVAILABLE_LINES: Readonly<
-  Record<AnalysisUnavailableReason, { text: MessageKey; fix?: { label: MessageKey; url: string } }>
-> = {
-  missing: { text: "analysis.unavailable.missing" },
-  start: { text: "analysis.unavailable.start" },
-  python: { text: "analysis.unavailable.python" },
-  "no-sandbox": {
-    text: "analysis.unavailable.noSandbox",
-    fix: { label: "analysis.unavailable.noSandbox.fix", url: LINUX_SANDBOX_HELP_URL },
-  },
-};
-
 /** How a run ended. */
 export type AnalysisEnd =
   | { kind: "done" }
@@ -373,9 +345,6 @@ export const endedBefore = (end: AnalysisEnd): AnalysisResult => ({
   output: noAnalysisOutput(),
   ms: 0,
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
@@ -549,11 +518,10 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 function pictureOf(item: unknown): AnalysisPicture | null {
   if (!isRecord(item) || typeof item.png !== "string") return null;
   const { png, width, height } = item;
-  const edge = (side: unknown): side is number =>
-    typeof side === "number" &&
-    Number.isSafeInteger(side) &&
-    side > 0 &&
-    side <= ANALYSIS_LIMITS.pictureEdge;
+  const edge = (side: unknown): side is number => {
+    const n = lineOf(side);
+    return n !== null && n <= ANALYSIS_LIMITS.pictureEdge;
+  };
   if (
     !png.startsWith(PNG_BASE64) ||
     png.length > Math.ceil(ANALYSIS_LIMITS.pictureBytes / 3) * 4 ||

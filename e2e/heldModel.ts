@@ -5,15 +5,13 @@ interface SlowCheck {
   holdSort: boolean;
   holdCite: boolean;
   holdAsked: boolean;
-  holdCellStart: boolean;
-  holdCellFinish: boolean;
   waiting: unknown[];
   release(): void;
 }
 
 export async function holdModel(
   app: ElectronApplication,
-  which: "hold" | "holdSort" | "holdCite" | "holdAsked" | "holdCellStart" | "holdCellFinish",
+  which: "hold" | "holdSort" | "holdCite" | "holdAsked",
   hold: boolean,
 ): Promise<void> {
   await app.evaluate(

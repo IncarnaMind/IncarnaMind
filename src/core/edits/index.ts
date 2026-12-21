@@ -35,11 +35,8 @@ import {
   outOfDateProposals,
   pendingProposals,
   proposalRequestOf,
-  removesOnlyAsked,
   resolveProposals,
-  waitingChanges,
 } from "../../shared/proposals";
-import { topLevelBlocks } from "../answers/blocks";
 import { estimateTokens } from "../answers/context";
 import { createWindowBudget } from "../answers/window";
 import {
@@ -73,17 +70,8 @@ import {
   type Made,
   type NoteCopy,
   type Refused,
-  refusalOf,
   type WriteReport,
 } from "../proposals/apply";
-import {
-  acceptOwnIn,
-  boundsOf,
-  type OwnWaiting,
-  ownAsked,
-  replaceOwn,
-  waitingIn,
-} from "../proposals/ownWaiting";
 import {
   holdsMissingNumber,
   paragraphPlaces,
@@ -93,23 +81,18 @@ import {
   unplacedSince,
 } from "../proposals/placed";
 import {
-  acceptedText,
   addNotes,
   createRewriteStream,
-  layout,
   type Notes,
   proposeAfter,
-  proposeRewrite,
   type ReadResult,
   type RewritePlace,
   type RewriteStream,
   readSelection,
   type Selection,
-  type Swap,
   selectionParts,
   someNotes,
   takeBackForRegenerate,
-  textBlocks,
   withBlocksAround,
 } from "../proposals/write";
 import type { PreparedChatModel } from "../providers/chat";
@@ -402,48 +385,6 @@ function placeOf(at: RewritePlace | null): WritingPlace | null {
   if (typeof id !== "string" || id === "") return null;
   return "over" in at ? { over: id } : { after: id };
 }
-
-/** A change the assistant asks for in a Mind (#202, `proposeInMind`). */
-export interface ProposeInput {
-  mindId: string;
-  from: TextPlace;
-  to: TextPlace;
-  instruction: string;
-  prepared: PreparedChatModel;
-  signal: AbortSignal;
-  /** A Checkpoint, just before the change first applies (#113). */
-  checkpoint(): void;
-  written(request: string, count: number): void;
-  /** What the User's words asked for, which its request records; null: neither. A revision records it only when its text was asked for too. */
-  requested: RequestedChange | null;
-  /** Requests started by this Answer, whose own changes a later call in the same turn may revise. */
-  ownRequests?: ReadonlySet<string>;
-  /** The User asked only for text to go, as the assistant says: a change that does more waits for them (#2356). */
-  removesOnly?: boolean;
-  /**
-   * An exact replacement of words in the one paragraph from `from` to `to` (#3284): no model
-   * writes it, and the Proposals are the words that differ, written as a rewrite's are.
-   */
-  replace?: Swap;
-}
-
-export interface Proposed {
-  result: EditWithAiResult;
-  length: { before: string; after: string } | null;
-  reason: string | null;
-  revised: { blockIds: string[] } | null;
-}
-
-const askOf = (input: ProposeInput): Ask => ({
-  mindId: input.mindId,
-  action: "instruction",
-  instruction: input.replace
-    ? `Replace “${input.replace.old}” with “${input.replace.now}”`
-    : input.instruction,
-  model: { providerId: input.prepared.provider.id, modelId: input.prepared.modelId },
-  ...(input.requested && { requested: input.requested }),
-  ...(input.removesOnly && { removesOnly: true }),
-});
 
 interface EditCall {
   instructions: string;
@@ -870,17 +811,12 @@ export function createEdits(options: EditsOptions) {
     hooks: Hooks,
     /** The request all the Proposals are written under: one per edit, or for all its parts (#2348). */
     request: string = randomUUID(),
-    /** The passage as it should read, given where the model would have written it (#3284). */
-    given?: string,
   ): Promise<{ result: EditWithAiResult; reply: string; reason: string | null }> {
     const { mindId, copy, selection } = draft;
     const explain = ask.action === "explain";
     const ended = (result: EditWithAiResult) => ({ result, reply: "", reason: null });
-    const call =
-      given === undefined
-        ? editCall(prepared, ask, { ...selection, quotes: quotesOf(selection) })
-        : null;
-    if (given === undefined && !call) return ended({ kind: "too-long" });
+    const call = editCall(prepared, ask, { ...selection, quotes: quotesOf(selection) });
+    if (!call) return ended({ kind: "too-long" });
     // The reply is read against the passage as the model saw it.
     const passage = passageFor(ask.action, selection);
     const named = NAMES_SHOWN.has(ask.action);
@@ -1051,28 +987,25 @@ export function createEdits(options: EditsOptions) {
     let afterBreak = false;
     let streamed: { raw: string; failure: unknown };
     try {
-      streamed =
-        given !== undefined || !call
-          ? { raw: given ?? "", failure: null }
-          : await streamEdit(prepared, call, signal, (raw, piece) => {
-              if (!stream) return false;
-              // A paragraph is finished once the next one starts after a line break: the reply is read
-              // again only at a break and just after one, not at every word.
-              const reread = piece.includes("\n") || afterBreak;
-              afterBreak = piece.includes("\n");
-              if (shown && !reread) return false;
-              const sofar = passageSoFar(raw, passage);
-              if (sofar === null) return false;
-              if (!shown) {
-                shown = true;
-                showWriting();
-              }
-              if (!reread) return false;
-              step(() => stream.write(sofar));
-              if (changedUnder() || untrusted()) return true;
-              showWriting();
-              return false;
-            });
+      streamed = await streamEdit(prepared, call, signal, (raw, piece) => {
+        if (!stream) return false;
+        // A paragraph is finished once the next one starts after a line break: the reply is read
+        // again only at a break and just after one, not at every word.
+        const reread = piece.includes("\n") || afterBreak;
+        afterBreak = piece.includes("\n");
+        if (shown && !reread) return false;
+        const sofar = passageSoFar(raw, passage);
+        if (sofar === null) return false;
+        if (!shown) {
+          shown = true;
+          showWriting();
+        }
+        if (!reread) return false;
+        step(() => stream.write(sofar));
+        if (changedUnder() || untrusted()) return true;
+        showWriting();
+        return false;
+      });
     } finally {
       if (stream) noteWriting(mindId, null);
     }
@@ -1175,10 +1108,9 @@ export function createEdits(options: EditsOptions) {
     mindId: string,
     from: TextPlace,
     to: TextPlace,
-    swap?: Swap,
   ): { ok: true; draft: Draft } | Extract<ReadResult, { ok: false }> {
     const copy = copyOf(content.state(mindId));
-    const read = readSelection(copy.blocks, from, to, options.missingNumber(), swap);
+    const read = readSelection(copy.blocks, from, to, options.missingNumber());
     if (!read.ok) {
       copy.doc.destroy();
       return read;
@@ -1251,148 +1183,6 @@ export function createEdits(options: EditsOptions) {
     }
   }
 
-  /**
-   * Revises the assistant's own changes still waiting over the stretch:
-   * their text, as it reads once accepted, is rewritten as asked in a
-   * copy of the Mind, and the new text takes their place, still waiting, as
-   * Blocks of a new request (../proposals/ownWaiting). Nothing goes into the
-   * Mind until the model is done; the User's own text isn't touched.
-   */
-  async function revise(input: ProposeInput, own: OwnWaiting): Promise<Proposed> {
-    const nothing = (result: EditWithAiResult): Proposed => ({
-      result,
-      length: null,
-      reason: null,
-      revised: null,
-    });
-    // A copy to rewrite in, its own changes accepted: only what the rewrite comes to goes into the Mind.
-    const reading = copyOf(content.state(input.mindId));
-    try {
-      const { blocks } = reading;
-      reading.doc.transact(() => acceptOwnIn(blocks, own));
-      const end = textBlocks(blocks).find(
-        ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === input.to.blockId,
-      );
-      const to = end
-        ? {
-            blockId: input.to.blockId,
-            offset: layout(end.element).reduce((sum, child) => sum + child.size, 0),
-          }
-        : input.to;
-      const read = readSelection(blocks, input.from, to, options.missingNumber());
-      const bounds = boundsOf(blocks, own);
-      if (!read.ok || !bounds) return nothing({ kind: "changed" });
-      const { selection } = read;
-      if (selection.text === "") return nothing({ kind: "unchanged" });
-      if (selection.characters > MAX_SELECTION_CHARACTERS) return nothing({ kind: "too-long" });
-      // Its length is told from its Blocks: a reply that names its paragraphs may write only some.
-      const stretch = () => {
-        const top = topLevelBlocks(blocks);
-        return top.slice(bounds.before, top.length - bounds.after);
-      };
-      const before = acceptedText(stretch(), "");
-      const call = editCall(input.prepared, askOf(input), selection);
-      if (!call) return nothing({ kind: "too-long" });
-      let streamed: { raw: string; failure: unknown };
-      options.writing(input.mindId, { over: input.from.blockId });
-      try {
-        streamed = await streamEdit(input.prepared, call, input.signal);
-      } finally {
-        options.writing(input.mindId, null);
-      }
-      if (input.signal.aborted) return nothing({ kind: "cancelled" });
-      if (streamed.failure !== null) {
-        return nothing(failedEdit(streamed.failure));
-      }
-      const ask = askOf(input);
-      const passage = passageFor(ask.action, selection);
-      const named = NAMES_SHOWN.has(ask.action);
-      const reply = readEditReply(streamed.raw, passage);
-      const unclear = unclearTypedTags(reply, passage);
-      if (unclear.length > 0) return nothing({ kind: "unplaced", quotes: unclear });
-      if (sameText(reply, passage)) return nothing({ kind: "unchanged" });
-      const request = randomUUID();
-      // A revision asked only to take text out, or of a removal that was, is held to it.
-      const removing =
-        input.removesOnly === true ||
-        content.read(input.mindId, (mind) => {
-          const doc = mind.doc;
-          return doc !== null && own.requests.some((each) => removesOnlyAsked(doc, each));
-        });
-      const placesBefore = paragraphPlaces(blocks, request);
-      const written = reading.doc.transact(() => {
-        const fresh = freshCitations(selection, options.recheck, input.mindId)(reply);
-        // Only the call's own word sets a reply aside: an inherited one only holds it (#2356).
-        const rewritten = proposeRewrite(selection, reply, request, randomUUID, fresh, {
-          named,
-          removesOnly: input.removesOnly === true,
-        });
-        resolveProposals(blocks, (each) => each.request === request, "accept");
-        return rewritten;
-      });
-      const after = acceptedText(stretch(), request);
-      const takesMark = takesMissingNumber(placesBefore, paragraphPlaces(blocks, request), {
-        removesOnly: input.removesOnly === true,
-      });
-      const refused = refusalOf(takesMark ? { ...written, takesMissingNumber: true } : written);
-      if (refused) return nothing(refusedAs(refused, textOf(reply, named)));
-      if (written.proposals.length === 0 || written.onlyAside)
-        return nothing({
-          kind: "unchanged",
-          ...(written.aside && { said: written.aside.join(" ") }),
-        });
-      const { droppedCitations, notes } = written;
-      const revised = stretch();
-      const asked =
-        input.requested !== null && content.read(input.mindId, (mind) => ownAsked(mind, own));
-      const change = options.changes.start({
-        mindId: input.mindId,
-        request,
-        made: {
-          source: "answer-added",
-          providerId: input.prepared.provider.id,
-          modelId: input.prepared.modelId,
-          instruction: input.instruction,
-          ...(asked && { requested: "edit" }),
-          ...(removing && { removesOnly: true }),
-        },
-        checkpoint: input.checkpoint,
-      });
-      const outcome = change.write((mind) => {
-        const ids = replaceOwn(
-          mind,
-          own,
-          revised.map((element) => element.clone()),
-          request,
-          input.ownRequests,
-        );
-        return { changed: ids !== null, value: ids };
-      });
-      const blockIds = outcome.kind === "written" ? outcome.value : null;
-      if (!blockIds) return nothing({ kind: "changed" });
-      const proposals = content.read(input.mindId, (mind) =>
-        waitingChanges(mind, (each) => each.request === request),
-      );
-      input.written(request, proposals);
-      return {
-        result: {
-          kind: "proposed",
-          request,
-          proposals,
-          droppedCitations,
-          outOfDate: 0,
-          ...someNotes(notes),
-          stateVector: content.stateVector(input.mindId),
-        },
-        length: { before, after },
-        reason: reasonOf(streamed.raw),
-        revised: { blockIds },
-      };
-    } finally {
-      reading.doc.destroy();
-    }
-  }
-
   /** Runs a request that `cancel` can stop by `requestId`. */
   async function stoppable(
     requestId: string,
@@ -1421,67 +1211,6 @@ export function createEdits(options: EditsOptions) {
       return stoppable(input.requestId, (signal) => regenerate(input, signal));
     },
 
-    /**
-     * A change the assistant asks for in a Mind (#202): `instruction`, over the
-     * text from `from` to `to`, on the model its Answer is written with, which
-     * the User has allowed. As Edit with AI's, it comes back as Proposals,
-     * each paragraph as it is finished. Over the assistant's own changes
-     * still waiting, it revises them instead (`revise`). `length`: the
-     * text before and after, when it proposed; `reason`: why, as the model
-     * says; `revised`: the Blocks that took the place of its waiting ones.
-     */
-    async proposeInMind(input: ProposeInput): Promise<Proposed> {
-      options.requireMind(input.mindId);
-      const nothing = (result: EditWithAiResult): Proposed => ({
-        result,
-        length: null,
-        reason: null,
-        revised: null,
-      });
-      const read = readForEdit(input.mindId, input.from, input.to, input.replace);
-      if (!read.ok) {
-        if (read.reason !== "has-proposals") return nothing({ kind: "changed" });
-        const waiting = content.read(input.mindId, (mind) =>
-          waitingIn(mind, input.from, input.to, input.ownRequests),
-        );
-        // A rewrite over its own waiting removal has no text left to rewrite (#2502).
-        return waiting.kind === "own" && !waiting.removesWhole
-          ? await revise(input, waiting)
-          : nothing({ kind: "has-proposals" });
-      }
-      const { draft } = read;
-      try {
-        const { selection } = draft;
-        if (selection.text === "") return nothing({ kind: "unchanged" });
-        if (selection.characters > MAX_SELECTION_CHARACTERS) return nothing({ kind: "too-long" });
-        // A replacement is the paragraph as it reads with the swap made, given in place of a model's
-        // reply. The words are there once when the tool finds them; if not, the text changed since.
-        const swapped = selection.swapped;
-        if (input.replace && (!swapped || swapped.count !== 1 || swapped.crosses)) {
-          return nothing({ kind: "changed" });
-        }
-        const { result, reply, reason } = await rewrite(
-          input.prepared,
-          askOf(input),
-          draft,
-          input.signal,
-          { checkpoint: input.checkpoint, written: input.written },
-          undefined,
-          input.replace && swapped
-            ? passageFor("instruction", { text: swapped.text, named: swapped.named })
-            : undefined,
-        );
-        return {
-          result,
-          length: result.kind === "proposed" ? { before: selection.text, after: reply } : null,
-          reason,
-          revised: null,
-        };
-      } finally {
-        draft.copy.doc.destroy();
-      }
-    },
-
     cancel(requestId: unknown): void {
       if (typeof requestId !== "string") throw new InvalidInputError("requestId must be text.");
       running.get(requestId)?.abort();
@@ -1495,5 +1224,3 @@ export function createEdits(options: EditsOptions) {
     },
   };
 }
-
-export type Edits = ReturnType<typeof createEdits>;

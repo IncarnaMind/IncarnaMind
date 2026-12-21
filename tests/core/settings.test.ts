@@ -78,7 +78,6 @@ describe("Settings", () => {
         webSearch: false,
         keepWebPageLook: false,
         citationNumbers: false,
-        taskNotifications: true,
         recentCitationStyles: [],
         newMindStyle: { font: "default", size: "default" },
         meetingWords: [],
@@ -89,6 +88,7 @@ describe("Settings", () => {
         noteColumnWidth: 360,
         sidebarHidden: false,
         sandboxNoticeDismissed: false,
+        updateDismissed: null,
         openedBefore: false,
         gettingStarted: {
           started: false,
@@ -226,7 +226,6 @@ describe("Settings", () => {
       webSearch: false,
       keepWebPageLook: false,
       citationNumbers: false,
-      taskNotifications: true,
       recentCitationStyles: [],
       newMindStyle: { font: "default", size: "default" },
       meetingWords: [],
@@ -237,6 +236,7 @@ describe("Settings", () => {
       noteColumnWidth: 360,
       sidebarHidden: false,
       sandboxNoticeDismissed: false,
+      updateDismissed: null,
       openedBefore: false,
       gettingStarted: {
         started: false,
@@ -279,20 +279,6 @@ describe("Settings", () => {
       motion: "system",
       appearance: "system",
     });
-  });
-
-  test("Task notifications are on until the User turns them off, and each answer is kept", async () => {
-    const dataDir = await createTempDataFolder();
-    const before = startCore(dataDir);
-    expect((await before.getSettings()).user.taskNotifications).toBe(true);
-    expect(
-      (await before.updateSettings({ user: { taskNotifications: false } })).user.taskNotifications,
-    ).toBe(false);
-    before.close();
-
-    const after = startCore(dataDir);
-    expect((await after.getSettings()).user.taskNotifications).toBe(false);
-    after.close();
   });
 
   test("Citation numbers stay hidden until the User shows them, for every Note and after a restart (#4155)", async () => {
@@ -564,6 +550,7 @@ describe("Settings", () => {
       noteColumnWidth: 480,
       sidebarHidden: true,
       sandboxNoticeDismissed: true,
+      updateDismissed: "1.2.0",
       openedBefore: true,
       gettingStarted: {
         started: true,
@@ -648,7 +635,6 @@ describe("Settings", () => {
         webSearch: true,
         keepWebPageLook: true,
         citationNumbers: true,
-        taskNotifications: true,
         recentCitationStyles: [],
         newMindStyle: { font: { family: "Georgia" }, size: "large" },
         meetingWords: ["Priya Raman", "星河科技"],
@@ -713,10 +699,6 @@ describe("Settings", () => {
       patch: { user: { meetingWords: ["x".repeat(61)] } },
     },
     { name: "a script that isn't one", patch: { user: { transcriptScript: "pinyin" } } },
-    {
-      name: "Task notifications that aren't on or off",
-      patch: { user: { taskNotifications: "sometimes" } },
-    },
     { name: "a tip shown a negative number of times", patch: { device: { tips: { a: -1 } } } },
     { name: "a tip count that isn't a number", patch: { device: { tips: { a: "twice" } } } },
     {

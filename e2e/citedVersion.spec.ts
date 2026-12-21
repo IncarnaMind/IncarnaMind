@@ -11,7 +11,6 @@ import { docxOf, xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
 import {
-  askInAssistant,
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
@@ -20,13 +19,17 @@ import {
   motionSettled,
   newMind,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   runFromPalette,
   setLanguage,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * A Citation opens the version it was made from (#2159): after its Document
@@ -181,6 +184,9 @@ async function screenshot(window: Page, name: string): Promise<void> {
 
 let dataDir: string;
 let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 let server: Server;
 let site: string;
 /** The page the test server serves now: the cited version, then the fetched-again one. */
@@ -188,6 +194,9 @@ let served: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await realpath(await createDataFolder());
+  binDir = await realpath(await createDataFolder());
+  scenarioDir = await realpath(await createDataFolder());
+  claudeBin = await installOwnAiDriverShim(binDir);
   served = article(OLD.web);
   server = createServer((request, response) => {
     if (request.url?.startsWith("/tides")) {
@@ -205,8 +214,9 @@ test.beforeEach(async () => {
 test.afterEach(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
-  await removeDataFolder(dataDir);
-  await removeDataFolder(sources);
+  for (const dir of [dataDir, sources, binDir, scenarioDir]) {
+    await removeDataFolder(dir);
+  }
 });
 
 /** The Documents as the core lists them, through the window's bridge. */
@@ -250,11 +260,16 @@ interface CitationAttrs {
   check?: string;
 }
 
-/** The Citations of an Answer in the assistant: their Document, the version they quote and their place. */
-const citationsOf = (answer: Locator) =>
-  answer.getByTestId("assistant-answer-text").evaluate((dom) => {
+/** The Citations of a seeded Note paragraph: their Document, the version they quote and their place. */
+const citationsOf = (paragraph: Locator) =>
+  paragraph.evaluate((el) => {
+    const dom = el.closest(".ProseMirror") as (Element & { editor?: Editor }) | null;
+    const editor = dom?.editor;
+    if (!editor) return [] as CitationAttrs[];
+    const pos = editor.view.posAtDOM(el, 0);
+    const block = editor.state.doc.resolve(pos).node(1);
     const found: CitationAttrs[] = [];
-    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+    block?.descendants((node) => {
       if (node.type.name !== "citation") return;
       found.push({
         documentId: typeof node.attrs.documentId === "string" ? node.attrs.documentId : null,
@@ -337,51 +352,61 @@ async function expectWashOnQuote(
   expect(center.y).toBeLessThanOrEqual(bottom + 1);
 }
 
-/** Asks in the assistant, and pins the Answer by its id: a later Question makes `.last()` another one. */
-async function asked(window: Page, question: string): Promise<Locator> {
-  const answer = await askInAssistant(window, question);
-  const id = await answer.getAttribute("data-answer-id");
-  if (!id) throw new Error("The Answer has no id.");
-  return window
-    .getByTestId("assistant")
-    .locator(`[data-testid="assistant-answer"][data-answer-id="${id}"]`);
+/** Seeds a cited paragraph into the open Note via the outside stand-in and returns its paragraph locator. */
+async function asked(
+  window: Page,
+  kind: keyof typeof OLD,
+  docId: string,
+  index: number,
+): Promise<Locator> {
+  await writeOwnAiScenario(scenarioDir, {
+    mode: "cite-script",
+    target: "note",
+    entries: [
+      {
+        docId,
+        quoteMatch: OLD[kind],
+        ...(kind === "sheet" ? { rowSpan: 1 } : {}),
+        text: `${OLD[kind]} {{H}}`,
+      },
+    ],
+  });
+  await askNoteOwnAi(window, QUESTION[kind]);
+  return window.getByTestId("mind-editor").locator(":scope > p").nth(index);
 }
 
 /** Shows a Citation's card by pointing at it, as a person does; it is put away first if it is already up. */
-async function showCard(window: Page, chip: Locator): Promise<Locator> {
-  const card = window.getByTestId("citation-card");
-  await expect(async () => {
-    if ((await card.count()) > 0) {
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0, { timeout: 1000 });
-    }
-    await window.mouse.move(0, 0);
-    await pointAt(window, chip);
-    await expect(card).toBeVisible({ timeout: 2000 });
-  }).toPass({ timeout: 20_000 });
-  return card;
-}
-
-/** Opens a Citation's card and its Open, and gives the viewer of the Document's own tab. */
+/** Opens a Citation by clicking its chip (or its card menu on narrow windows), and gives the viewer of the Document's own tab. */
 async function openCitation(
   window: Page,
   answer: Locator,
   kind: keyof typeof NAME,
 ): Promise<Locator> {
-  const card = await showCard(window, answer.getByTestId("citation-chip"));
+  const viewer = window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  const card = window.getByTestId("citation-card");
   await expect(async () => {
-    await card.getByTestId("citation-open").click({ timeout: 2000 });
-    await expect(card).toHaveCount(0, { timeout: 2000 });
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, answer.getByTestId("citation-chip"));
+    if (!(await viewer.isVisible())) {
+      await expect(card).toBeVisible({ timeout: 2000 });
+      const direct = card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway"));
+      if ((await direct.count()) > 0) {
+        await direct.first().click({ timeout: 2000 });
+      } else {
+        await card.locator("[data-object-menu]").click({ timeout: 2000 });
+        await window.getByTestId("citation.open").click({ timeout: 2000 });
+      }
+    }
+    await expect(viewer).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
-  // Its own tab: more than one Document can be open, each in its group.
-  return window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  return viewer;
 }
 
 /** Closes the Document's tab, so the next Citation opens a page of its own. */
 async function closeCitedTab(window: Page, kind: keyof typeof NAME): Promise<void> {
   const tab = window.getByTestId("document-tab").filter({ hasText: NAME[kind] }).first();
   await tab.hover();
-  await tab.getByTestId("tab-close").click();
+  await tab.locator("..").getByTestId("tab-close").click();
   await expect(window.getByTestId("document-tab").filter({ hasText: NAME[kind] })).toHaveCount(0);
 }
 
@@ -436,10 +461,14 @@ test("a Citation opens the version it was made from, for every kind of Location,
   }
 
   const port = (server.address() as AddressInfo).port;
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, web: port });
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    web: port,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
   try {
     await linkFolderFromSidebar(app, window, library);
     await window.evaluate(async (path) => {
@@ -461,14 +490,20 @@ test("a Citation opens the version it was made from, for every kind of Location,
 
     await newMind(window);
     await pointAndClick(window, window.getByTestId("mind-editor"));
+    const allDocs = await documents(window);
+    const idFor = (kind: keyof typeof NAME) => {
+      const id = allDocs.find((each) => each.name === NAME[kind])?.id;
+      if (!id) throw new Error(`Missing Document for ${kind}: ${NAME[kind]}`);
+      return id;
+    };
     const answers = {
-      pdf: await asked(window, QUESTION.pdf),
-      slide: await asked(window, QUESTION.slide),
-      sheet: await asked(window, QUESTION.sheet),
-      docx: await asked(window, QUESTION.docx),
-      md: await asked(window, QUESTION.md),
-      txt: await asked(window, QUESTION.txt),
-      web: await asked(window, QUESTION.web),
+      pdf: await asked(window, "pdf", idFor("pdf"), 0),
+      slide: await asked(window, "slide", idFor("slide"), 1),
+      sheet: await asked(window, "sheet", idFor("sheet"), 2),
+      docx: await asked(window, "docx", idFor("docx"), 3),
+      md: await asked(window, "md", idFor("md"), 4),
+      txt: await asked(window, "txt", idFor("txt"), 5),
+      web: await asked(window, "web", idFor("web"), 6),
     };
     // Each Answer cites the Document whose words the Question shares, and the version it read.
     const listed = await documents(window);

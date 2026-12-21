@@ -38,11 +38,11 @@ export const PASSAGE_PARAMETERS: PassageParameters = {
 export type PageText = UnitText;
 
 /**
- * Passages don't run from one sheet into the next: a Citation names Units
- * of one sheet. Everything else runs on.
+ * Passages don't run from one sheet into the next (a Citation names Units of one sheet), nor
+ * between a PDF's own text and its scanned pages, so reading those later keeps the rest (#3289).
  */
-const groupOf = (unit: PageText): string =>
-  unit.kind === "rows" ? `sheet:${unit.label?.sheet ?? ""}` : "";
+export const groupOf = ({ kind, label }: PageText): string =>
+  kind === "rows" ? `sheet:${label?.sheet ?? ""}` : label?.scan || label?.pending ? "scan" : "";
 
 export interface BuiltPassage {
   /** From 0, in reading order. */
@@ -218,7 +218,7 @@ function toPieces(
 }
 
 /** Lays the pages out as one text and returns it with a lookup from offset to page. */
-function layOut(pages: readonly PageText[]) {
+export function layOut(pages: readonly PageText[]) {
   const starts: { offset: number; page: number | null }[] = [];
   let offset = 0;
   for (const { page, text } of pages) {
@@ -292,7 +292,7 @@ function passageSpans(
   }));
 }
 
-function textRanges(text: string, maxTokens: number, overlapTokens: number) {
+export function textRanges(text: string, maxTokens: number, overlapTokens: number) {
   const pieces = toPieces(text, maxTokens);
   if (pieces.length === 0) return [];
 

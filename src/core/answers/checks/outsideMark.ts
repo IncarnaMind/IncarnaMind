@@ -1,0 +1,82 @@
+import { replyTurnIdOf } from "../../agents/askedChecks";
+import type {
+  ClaimCheckAttributes,
+  ClaimCheckScope,
+  JudgedWith,
+  RecordAiUseInput,
+} from "../../api";
+import type { CheckVerdictEntry } from "../../ownAiUsage";
+import { checkingMark } from "./checkingMark";
+
+export interface OutsidePendingMarkInput {
+  id: string;
+  request: string;
+  agent: string;
+  modelId?: string | null;
+  text: string;
+  scope: ClaimCheckScope;
+  checkedAt: string;
+  judgedWith?: JudgedWith;
+}
+
+/** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
+export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
+  const cleanModel = input.modelId?.trim() || null;
+  return checkingMark({
+    id: input.id,
+    request: input.request,
+    action: "check-against-documents",
+    providerId: null,
+    modelId: cleanModel,
+    agent: input.agent,
+    text: input.text,
+    scope: input.scope,
+    checkedAt: input.checkedAt,
+    outside: true,
+    ...(input.judgedWith && { judgedWith: input.judgedWith }),
+  });
+}
+
+/** Records `ai_use` rows for sentence checks landed by the User's own AI (#4303). */
+export function recordOutsideCheckUse<
+  T extends {
+    ok: boolean;
+    value?: { request?: string; verdicts?: readonly CheckVerdictEntry[] };
+  },
+>(
+  result: T,
+  mindId: string,
+  agent: string,
+  reportedModel: string | null | undefined,
+  record: (inputs: RecordAiUseInput[]) => void,
+  log?: { warn(event: string, data: Readonly<Record<string, string | null>>): void },
+): T {
+  const verdicts = result.ok && replyTurnIdOf(mindId) === null ? result.value?.verdicts : undefined;
+  if (!verdicts?.length) return result;
+  const modelId = reportedModel?.trim().slice(0, 200) || null;
+  const checkRequest = result.value?.request ?? null;
+  const inputs: RecordAiUseInput[] = verdicts
+    .filter(({ verdict }) => verdict !== "nothing_to_check")
+    .map(({ verdict }) => ({
+      mindId,
+      kind: verdict === "not_checked" ? "sentence-asked" : "sentence-checked",
+      providerId: null,
+      modelId,
+      agent,
+      checkRequest,
+      characters: 0,
+      blockIds: [],
+    }));
+  if (inputs.length > 0) {
+    try {
+      record(inputs);
+    } catch (error) {
+      log?.warn("checks.outsideAiUse.failed", {
+        mindId,
+        request: checkRequest,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+  return result;
+}

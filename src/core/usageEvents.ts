@@ -15,11 +15,11 @@
  *
  * Pure module, with no imports but types: the renderer may import it too.
  */
+import { isRecord } from "../shared/record";
 import type {
   AgentClientId,
   ChatProviderKind,
   CitationCheck,
-  ConnectorErrorKind,
   DocumentFailureReason,
   DocumentKind,
   ExampleGroup,
@@ -29,6 +29,9 @@ import type {
   WorkKind,
 } from "./api";
 import type { Language } from "./language";
+import { AI_PROGRAMS, type AiProgram, CHECK_PROGRAMS, type CheckProgram } from "./usagePrograms";
+
+export { AI_PROGRAMS, type AiProgram, CHECK_PROGRAMS, type CheckProgram };
 
 interface OneOf<V extends string> {
   readonly kind: "one-of";
@@ -91,26 +94,8 @@ const CITATION_CHECKS = [
 const EXPORT_FORMATS = ["markdown", "docx", "pdf", "source-pack", "html", "share-page"] as const;
 
 /** The Settings pages (src/renderer/src/settingsPages.ts; a test keeps them the same). */
-export const SETTINGS_PAGES = [
-  "general",
-  "ai",
-  "meetings",
-  "connectors",
-  "skills",
-  "privacy",
-] as const;
+export const SETTINGS_PAGES = ["general", "ai", "meetings", "privacy"] as const;
 
-const generalSkills = [
-  "chronology",
-  "cim-red-flags",
-  "covenant-summary",
-  "credit-memo-outline",
-  "deposition-summary",
-  "earnings-review",
-  "literature-review",
-  "mind-to-report",
-  "summarise-document",
-] as const;
 const meetingTemplates = [
   "meeting-board",
   "meeting-client",
@@ -121,13 +106,10 @@ const meetingTemplates = [
   "meeting-team",
 ] as const;
 
-export const BUILT_IN_SKILL_NAMES = [...generalSkills, ...meetingTemplates].sort();
-export const builtInSkillUsage = (name: string) =>
-  generalSkills.find((skill) => skill === name) ??
-  (meetingTemplates.some((skill) => skill === name) ? "meeting-template" : "own");
+export const BUILT_IN_SKILL_NAMES = [...meetingTemplates].sort();
 
 /** Where an error happened, for `error_occurred`. */
-const ERROR_AREAS = ["answer", "document", "connector"] as const;
+const ERROR_AREAS = ["answer", "document"] as const;
 const ANSWER_ERRORS = [
   "auth",
   "api-key-unreadable",
@@ -167,18 +149,6 @@ const DOCUMENT_ERRORS = [
   "forms-unread",
   "app-stopped",
 ] as const;
-const CONNECTOR_ERRORS = [
-  "missing-command",
-  "missing-secrets",
-  "timed-out",
-  "stopped",
-  "unreachable",
-  "key-refused",
-  "failed",
-] as const;
-
-/** Organize's model, by kind only: never which model, server or provider. */
-const ORGANIZE_MODELS = ["chat", "jev", "decision", "auto", "ollama"] as const;
 
 /** A week's model spend in US dollars, as the cost cap's estimate counts it (#1993). */
 export const SPEND_RANGES = ["0", "under_1", "1_5", "5_20", "20_50", "over_50"] as const;
@@ -212,35 +182,6 @@ export const DOCUMENT_FORMATS = [
   "web",
   "transcript",
 ] as const satisfies readonly DocumentKind[];
-
-export const AI_PROGRAMS = [
-  "claude-desktop",
-  "claude-code",
-  "codex",
-  "cursor",
-  "vscode",
-  "opencode",
-  "openclaw",
-  "antigravity",
-  "gemini-cli",
-  "devin",
-  "cline",
-  "kilo-code",
-  "zed",
-  "trae",
-  "qoder",
-  "codebuddy",
-  "qwen-code",
-  "kimi-code",
-  "workbuddy",
-  "minimax-code",
-  "other",
-] as const satisfies readonly AgentClientId[];
-
-export type AiProgram = (typeof AI_PROGRAMS)[number];
-
-export const CHECK_PROGRAMS = [...AI_PROGRAMS, "in-app"] as const;
-export type CheckProgram = (typeof CHECK_PROGRAMS)[number];
 
 export const AI_REQUEST_PLACES = ["note_conversation", "outside_agent"] as const;
 export type AiRequestPlace = (typeof AI_REQUEST_PLACES)[number];
@@ -309,11 +250,10 @@ const _inStep: [
   Exactly<typeof EXPORT_FORMATS, ExportFormat>,
   Exactly<typeof ANSWER_ERRORS, ProviderErrorKind>,
   Exactly<typeof DOCUMENT_ERRORS, DocumentFailureReason>,
-  Exactly<typeof CONNECTOR_ERRORS, ConnectorErrorKind>,
   Exactly<typeof DOCUMENT_FORMATS, DocumentKind>,
   Exactly<typeof AI_PROGRAMS, AgentClientId>,
   Exactly<typeof HANDED_FILE_KINDS, HandedFile["kind"]>,
-] = [true, true, true, true, true, true, true, true, true, true, true];
+] = [true, true, true, true, true, true, true, true, true, true];
 void _inStep;
 
 /**
@@ -388,23 +328,12 @@ export const USAGE_EVENTS = {
   },
   /** The User linked a folder. */
   folder_linked: {},
-  /** The User ran Organize: on how many Documents, whether on all of them, and the kind of model. */
-  organize_run: { documents: count, all: flag, model: oneOf(ORGANIZE_MODELS) },
   /** The User exported a Mind or their own AI saved a Word file (`save_as_word`): the format, and whether Questions were included. */
   mind_exported: { format: oneOf(EXPORT_FORMATS), questions: flag },
-  /**
-   * An Answer used a Connector, once per Connector and Answer: whether it is
-   * remote. Every Connector is the User's own, so nothing names it.
-   */
-  connector_used: { remote: flag },
-  /**
-   * The seven built-in meeting templates share a value so usage data does not identify the kind of call.
-   */
-  skill_used: { skill: oneOf([...generalSkills, "meeting-template", "own"]), forced: flag },
   /** Something failed: where, and the kind of error. Never its message. */
   error_occurred: {
     area: oneOf(ERROR_AREAS),
-    kind: oneOf([...ANSWER_ERRORS, ...DOCUMENT_ERRORS, ...CONNECTOR_ERRORS]),
+    kind: oneOf([...ANSWER_ERRORS, ...DOCUMENT_ERRORS]),
   },
   /** The User opened a Settings page. */
   settings_page_viewed: { page: oneOf(SETTINGS_PAGES) },
@@ -538,9 +467,6 @@ export type UsageValue = string | number | boolean;
 
 /** The largest count accepted: anything bigger is a bug, not a count. */
 const MAX_COUNT = 1_000_000_000;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** The reason `value` doesn't fit `field`, or null when it does. */
 function misfit(field: UsageField, value: unknown): string | null {

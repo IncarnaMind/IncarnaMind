@@ -10,15 +10,10 @@ export const messages = {
     "Matching document passages, the live transcript, and text from your selected meeting window",
   "consent.data.checked-sentences":
     "Each sentence of a note you check, with its paragraph, and the passages from your Documents found for it or cited in it, with their Documents’ names and pages",
-  "consent.data.connector-search":
-    "What you type in the Connectors search, sent on every search; IncarnaMind asks before the first one",
-  "consent.data.document-excerpts":
-    "Each Document’s name and type and an excerpt of its start (about 1,500 tokens), with a deck’s slide titles or a workbook’s sheet names",
   "consent.data.document-names":
     "The names, Folders and Tags of the Documents and notes a Question or a command finds (up to 50 Documents)",
   "consent.data.document-text":
     "The text of every Document, each passage with its Document’s name, again when you change the model",
-  "consent.data.groups": "The names and descriptions of your Folders",
   "consent.data.identifiers": "The Document’s DOI or arXiv ID, and nothing else of it",
   "consent.data.installer-request":
     "Your operating system and architecture, sent to Anthropic to download Claude Code",
@@ -32,27 +27,42 @@ export const messages = {
   "consent.data.note-catalogue":
     "The names of up to 30 of your most recently changed notes, noting which an Answer wrote",
   "consent.data.note-requests":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Claude Code keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays), and deletes one left unused for 30 days",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Claude Code keeps each conversation on this computer until you delete it from History, delete its only note for good or disconnect it (a conversation shared with another note stays), and deletes one left unused for 30 days. Taking this back stops running and queued requests and keeps saved conversations, but can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.antigravity":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Antigravity keeps each conversation’s session files on this computer in its own folder (~/.gemini) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.codex":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed; and what you ask call help. Codex keeps each conversation on this computer until you delete it from History, delete its only note for good or disconnect it (a conversation shared with another note stays). Taking this back stops running and queued requests and keeps saved conversations, but can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.gemini-cli":
+    "The note’s title, what you type in the box at the bottom of a note, the words you selected or the opening words (up to 80 characters) of the paragraph your cursor is in when nothing is selected, each time you send it, and, while the note’s call records or is paused, its Transcript’s name and the words still being transcribed. Gemini CLI keeps each conversation’s session files on this computer in its own folder (~/.gemini by default, or under GEMINI_CLI_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.goose":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Goose keeps each conversation’s session files on this computer in its own data folder until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
+  "consent.data.note-requests.custom-acp":
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. The program you chose keeps its own session files according to its settings; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.kimi-code":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Kimi Code keeps each conversation’s session files on this computer in its own sessions folder (~/.kimi-code/sessions by default, or under KIMI_CODE_HOME if set) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.opencode":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good, disconnect it or take this back (a conversation shared with another note stays)",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. OpenCode keeps each conversation on this computer until you delete it from History, delete its only note for good or disconnect it (a conversation shared with another note stays). Taking this back stops running and queued requests and keeps saved conversations, but can’t recall a request already sent, or what it carried",
   "consent.data.note-requests.qwen-code":
-    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link",
+    "What you type in the box at the bottom of a note, each time you send it, and, while the note’s call records, its Transcript’s name and the words still being transcribed. Qwen Code keeps each conversation’s session files on this computer in its own folder (~/.qwen/projects) until you remove them there; deleting the conversation from History removes IncarnaMind’s copy and session link. Taking this back can’t recall a request already sent, or what it carried",
   "consent.data.other-minds": "Part of another note, when a Question names it",
   "consent.data.own-ai-context":
     "In a note’s conversation, what Claude Code adds by its own settings: your CLAUDE.md files, its memory, your skills, and what your own servers, connectors, commands, files and web pages give it, as its settings allow",
+  "consent.data.own-ai-context.antigravity":
+    "In a note’s conversation, what Antigravity adds by its own settings: your GEMINI.md and AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. In “On its own”, Antigravity starts with --dangerously-skip-permissions when chosen before a request, and both at start and after switching during a request IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.codex":
     "In a note’s conversation, what Codex adds by its own settings: your AGENTS.md in its own folder, your skills, and what your own servers, apps, commands, files and web pages give it, as its settings allow. Its memories are off here",
+  "consent.data.own-ai-context.gemini-cli":
+    "In a note’s conversation, what Gemini CLI adds by its own settings: your GEMINI.md files, skills, extension context, hooks, and what commands, files and web pages give it, as its settings allow. Only IncarnaMind’s server starts here, not your other tool servers or extension servers",
+  "consent.data.own-ai-context.goose":
+    "In a note’s conversation, what Goose adds by its own settings: your .goosehints files, extensions, and what your own tool servers, commands, files and web pages give it, as its settings allow",
+  "consent.data.own-ai-context.custom-acp":
+    "In a note’s conversation, what the program you chose adds by its own settings: your instructions, skills, tool servers, commands, files and web pages, as its settings allow. In “On its own”, IncarnaMind answers standard one-time permission asks itself (questions still ask you, and other asks or Plan mode do not auto-allow)",
   "consent.data.own-ai-context.kimi-code":
     "In a note’s conversation, what Kimi Code adds by its own settings: your AGENTS.md files, skills, and what your own tool servers, commands, files and web pages give it, as its settings allow",
   "consent.data.own-ai-context.opencode":
     "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
   "consent.data.own-ai-context.qwen-code":
     "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
-  "consent.data.page-images": "Up to 3 page images of a scan with no text",
   "consent.data.passages":
     "passages from your Documents that match the Question, with their Documents’ names and pages",
   "consent.data.pictures":
@@ -61,19 +71,15 @@ export const messages = {
   "consent.data.queries": "Your searches: each Question’s words, or what an Answer searches for",
   "consent.data.references": "Each reference as written (authors, title, year, DOI), nothing else",
   "consent.data.scoped-minds":
-    "The shared Folders’ names, internal ids and Document counts, with each Document’s name, kind and internal id, the names, internal ids and last-change times of the notes in them and the titles, internal ids, versions and last-change times of the Canvases when the agent lists them, the part of a note it reads, with where the next part starts, a Canvas’s HTML and its files’ names, kinds and sizes when it reads one, and the numbers its code works out on this computer from those names and kinds and the Documents’ Tags, never the lists themselves",
+    "The shared Folders’ names, internal ids and Document counts, with each Document’s name, kind and internal id, the names, internal ids and last-change times of the notes in them and the titles, internal ids, versions and last-change times of the Canvases when the agent lists them, the part of a note it reads, with where the next part starts, a Canvas’s HTML and its files’ names, kinds and sizes when it reads one, and the numbers its code works out on this computer from those names and kinds, never the lists themselves",
   "consent.data.scoped-passages":
-    "For sorting, the names, kinds and opening text of waiting Documents, their version and the names and ids of available Folders and Tags. Passages from Documents in the chosen Folders, each with its Document’s name and internal id, its location and its own internal id; when it reads around a passage, the internal ids of the passages next to it; for a search, which page of results it is and whether more follow; and what IncarnaMind works out for it on this computer from numbers it quotes, or with code over a sheet or CSV file in those Folders (the figures, tables and printed text the code gives)",
+    "Passages from Documents in the chosen Folders, each with its Document’s name and internal id, its location and its own internal id; when it reads around a passage, the internal ids of the passages next to it; for a search, which page of results it is and whether more follow; and what IncarnaMind works out for it on this computer from numbers it quotes, or with code over a sheet or CSV file in those Folders (the figures, tables and printed text the code gives)",
   "consent.data.search-terms":
     "What you or an Answer search for: the words and filters, such as years. An Answer’s words are written by the model from your Question and what it read, so they can include its text.",
   "consent.data.selection": "The selected text and its paragraphs, each time you ask",
-  "consent.data.skill-files":
-    "The names and descriptions of the Skills that are on, and the instructions and files of the Skills an Answer loads",
   "consent.data.source-quotes":
     "The quotes from your Documents that the selected text’s Citations name, when a change rewrites or removes cited text",
-  "consent.data.tags": "The kinds of Document and the names and descriptions of your own Tags",
   "consent.data.tool-arguments": "What an Answer asks its Tools, such as what to look up",
-  "consent.data.tool-results": "Results of Connectors and Skill scripts an Answer uses",
   "consent.data.verified-document": "The sentences of a document you verify, to find claims",
   "consent.data.watched-sentences":
     "After a new version of a Document, the cited sentences of the notes in its Folder, to check them for contradictions",
@@ -106,12 +112,6 @@ export const messages = {
   "consent.flow.chat.purpose": "answer your Questions",
   "consent.flow.checks": "Checks",
   "consent.flow.checks.purpose": "check sentences, notes and documents against your Documents",
-  "consent.flow.classification": "Document organization",
-  "consent.flow.classification.purpose": "organize your Documents into Folders and Tags",
-  "consent.flow.connector-registry": "Connector search",
-  "consent.flow.connector-registry.purpose": "find community connectors in the MCP Registry",
-  "consent.flow.connectors": "Connectors",
-  "consent.flow.connectors.purpose": "use its Tools in your Answers",
   "consent.flow.decision-checks": "Checks by a decision model",
   "consent.flow.decision-checks.purpose":
     "read each sentence of a note you check before your AI model does",
@@ -124,6 +124,13 @@ export const messages = {
   "consent.flow.hosted-agents": "Your AI, run in the background",
   "consent.flow.hosted-agents.purpose":
     "start your own AI on this computer when you press Check, ask in a note, or ask call help",
+  "consent.flow.hosted-agents.purpose.antigravity":
+    "start Antigravity on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.gemini":
+    "start Gemini CLI on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.goose": "start Goose on this computer when you ask in a note",
+  "consent.flow.hosted-agents.purpose.customAcp":
+    "start the program you chose on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.kimi":
     "start Kimi Code on this computer when you ask in a note",
   "consent.flow.hosted-agents.purpose.noteAndCheck":
@@ -136,12 +143,8 @@ export const messages = {
   "consent.flow.reference-lookup.purpose": "fill in a Document’s details for citing it",
   "consent.flow.rerank": "Reranking",
   "consent.flow.rerank.purpose": "put the best search results first",
-  "consent.flow.scan-images": "Page images of scans",
-  "consent.flow.scan-images.purpose": "read a scan that has no text, so it can be sorted",
   "consent.flow.suggestions": "Writing suggestions",
   "consent.flow.suggestions.purpose": "suggest how your writing goes on",
-  "consent.flow.tagging": "Automatic Tags",
-  "consent.flow.tagging.purpose": "tag your Documents automatically",
   "consent.flow.transcription": "Meeting transcription",
   "consent.flow.transcription.purpose": "turn what’s said in your meetings into text",
   "consent.flow.web-search": "Web search",

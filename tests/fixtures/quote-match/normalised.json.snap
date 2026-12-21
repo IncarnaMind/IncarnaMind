@@ -45,7 +45,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 1",
-          "text": "#1e084319c8b4a074 (1446)"
+          "text": "#18726d37e338a59e (1428)"
         },
         {
           "ref": "<ref2>",
@@ -53,11 +53,11 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 29",
-          "text": "#959a61e82e80030d (1444)"
+          "text": "#3f31bae8dd2550ed (1444)"
         }
       ],
       "left": 12,
-      "how": "#d633309f806a7425 (15470)"
+      "how": "#5d9866fb1025c7d0 (16668)"
     }
   },
   {
@@ -71,7 +71,7 @@
       "unreported": [],
       "next": "#0c5b67fdb434297d (718)",
       "task": "<task2>",
-      "how": "#98b15ae62b154f89 (15549)",
+      "how": "#7f1b0c940366d138 (16747)",
       "sentences": [
         {
           "n": 4,
@@ -81,7 +81,7 @@
             "P2"
           ],
           "cited": [
-            "<cite59>"
+            "<cite57>"
           ]
         },
         {
@@ -92,7 +92,7 @@
             "P3"
           ],
           "cited": [
-            "<cite60>"
+            "<cite58>"
           ]
         },
         {
@@ -103,7 +103,7 @@
             "P2"
           ],
           "cited": [
-            "<cite61>"
+            "<cite59>"
           ]
         },
         {
@@ -114,7 +114,7 @@
             "P3"
           ],
           "cited": [
-            "<cite62>"
+            "<cite60>"
           ]
         },
         {
@@ -125,7 +125,7 @@
             "P2"
           ],
           "cited": [
-            "<cite63>"
+            "<cite61>"
           ]
         },
         {
@@ -136,7 +136,7 @@
             "P2"
           ],
           "cited": [
-            "<cite64>"
+            "<cite62>"
           ]
         },
         {
@@ -145,11 +145,11 @@
           "passages": [
             "P2",
             "P3",
-            "P1",
-            "P4"
+            "P4",
+            "P1"
           ],
           "cited": [
-            "<cite65>"
+            "<cite63>"
           ]
         },
         {
@@ -167,7 +167,7 @@
             "P4"
           ],
           "cited": [
-            "<cite66>"
+            "<cite64>"
           ]
         },
         {
@@ -177,7 +177,7 @@
             "P4"
           ],
           "cited": [
-            "<cite67>"
+            "<cite65>"
           ]
         }
       ],
@@ -188,7 +188,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 3",
-          "text": "#1e084319c8b4a074 (1446)"
+          "text": "#18726d37e338a59e (1428)"
         },
         {
           "ref": "<ref2>",
@@ -196,7 +196,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 29",
-          "text": "#959a61e82e80030d (1444)"
+          "text": "#3f31bae8dd2550ed (1444)"
         },
         {
           "ref": "<ref3>",
@@ -204,7 +204,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 50",
-          "text": "#d77579e5a2ffdc49 (1444)"
+          "text": "#7ea0d7f243cd7cef (1444)"
         },
         {
           "ref": "<ref4>",
@@ -212,7 +212,7 @@
           "documentId": "<id4>",
           "document": "潮汐",
           "location": "line 3",
-          "text": "<cite69> 大潮每月出现两次，在新月和满月的时候。\n<cite70> 小潮的潮差最小，约为一米。\n<cite71> 港口的潮位站建于1953年。\n<cite72> 潮汐是由月球和太阳的引力\n<cite73> 共同作用形成的。"
+          "text": "<cite67> 大潮每月出现两次，在新月和满月的时候。\n<cite68> 小潮的潮差最小，约为一米。\n<cite69> 港口的潮位站建于1953年。\n<cite70> 潮汐是由月球和太阳的引力\n<cite71> 共同作用形成的。"
         }
       ],
       "left": 2
@@ -231,7 +231,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The keeper rang the bell when the tide turned at noon.",
           "evidence": {
             "pageFrom": 1,
@@ -337,7 +338,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -352,7 +354,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The first ferry leaves at half past nine.",
           "evidence": {
             "pageFrom": 1,
@@ -436,7 +439,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -451,7 +455,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The last ferry leaves at half past two.",
           "evidence": {
             "pageFrom": 1,
@@ -557,7 +562,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -596,7 +602,7 @@
       "unreported": [],
       "next": "#9e9b93436a428ab4 (741)",
       "task": "<task3>",
-      "how": "#98b15ae62b154f89 (15549)",
+      "how": "#7f1b0c940366d138 (16747)",
       "sentences": [
         {
           "n": 14,
@@ -607,7 +613,7 @@
             "P3"
           ],
           "cited": [
-            "<cite74>"
+            "<cite72>"
           ]
         },
         {
@@ -617,7 +623,7 @@
             "P1"
           ],
           "cited": [
-            "<cite75>"
+            "<cite73>"
           ]
         }
       ],
@@ -628,7 +634,7 @@
           "documentId": "<id4>",
           "document": "潮汐",
           "location": "line 3",
-          "text": "<cite69> 大潮每月出现两次，在新月和满月的时候。\n<cite70> 小潮的潮差最小，约为一米。\n<cite71> 港口的潮位站建于1953年。\n<cite72> 潮汐是由月球和太阳的引力\n<cite73> 共同作用形成的。"
+          "text": "<cite67> 大潮每月出现两次，在新月和满月的时候。\n<cite68> 小潮的潮差最小，约为一米。\n<cite69> 港口的潮位站建于1953年。\n<cite70> 潮汐是由月球和太阳的引力\n<cite71> 共同作用形成的。"
         },
         {
           "ref": "<ref2>",
@@ -636,7 +642,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 50",
-          "text": "#d77579e5a2ffdc49 (1444)"
+          "text": "#7ea0d7f243cd7cef (1444)"
         },
         {
           "ref": "<ref3>",
@@ -644,7 +650,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 1",
-          "text": "#1e084319c8b4a074 (1446)"
+          "text": "#18726d37e338a59e (1428)"
         }
       ],
       "left": 0
@@ -663,7 +669,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The keeper rang the bell when the tide turned at noon.",
           "evidence": {
             "pageFrom": 1,
@@ -769,7 +776,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -784,7 +792,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The first ferry leaves at half past nine.",
           "evidence": {
             "pageFrom": 1,
@@ -868,7 +877,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -883,7 +893,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The last ferry leaves at half past two.",
           "evidence": {
             "pageFrom": 1,
@@ -989,7 +1000,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1004,7 +1016,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "A ticket costs twelve dollars.",
           "evidence": {
             "pageFrom": 1,
@@ -1110,7 +1123,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1125,7 +1139,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "A breakwater shelters the inner harbour.",
           "evidence": {
             "pageFrom": 1,
@@ -1231,7 +1246,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1246,7 +1262,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Pilots meet ships at the outside buoy.",
           "evidence": {
             "pageFrom": 1,
@@ -1321,10 +1338,10 @@
                   "pageTo": 1,
                   "location": {
                     "kind": "lines",
-                    "from": 6,
+                    "from": 5,
                     "to": 6
                   },
-                  "quote": "side buoy before dawn.",
+                  "quote": "The pilots meet every ship at the out­\nside buoy before dawn.",
                   "check": "found",
                   "checkReason": null,
                   "id": "<id21>"
@@ -1352,7 +1369,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1367,7 +1385,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The north pier gauge records the sea level every six minutes.",
           "evidence": {
             "pageFrom": 1,
@@ -1442,10 +1461,10 @@
                   "pageTo": 1,
                   "location": {
                     "kind": "lines",
-                    "from": 8,
+                    "from": 7,
                     "to": 8
                   },
-                  "quote": "records the sea level every six minutes.",
+                  "quote": "The tide gauge at the north pier\nrecords the sea level every six minutes.",
                   "check": "found",
                   "checkReason": null,
                   "id": "<id24>"
@@ -1473,7 +1492,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1488,7 +1508,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The crew is international in summer.",
           "evidence": {
             "pageFrom": 1,
@@ -1594,7 +1615,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1609,7 +1631,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Gulls follow the boats home.",
           "evidence": {
             "pageFrom": 1,
@@ -1698,7 +1721,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1713,7 +1737,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The wall was raised after the 1953 flood.",
           "evidence": {
             "pageFrom": 1,
@@ -1819,7 +1844,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1834,7 +1860,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Whales visit the harbour every spring.",
           "evidence": {
             "pageFrom": 1,
@@ -1918,7 +1945,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -1933,7 +1961,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "大潮每月出现两次。",
           "evidence": {
             "pageFrom": 1,
@@ -2039,7 +2068,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2054,7 +2084,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "小潮的潮差约为一米。",
           "evidence": {
             "pageFrom": 1,
@@ -2160,7 +2191,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2203,7 +2235,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The keeper rang the bell when the tide turned at noon.",
           "evidence": {
             "pageFrom": 1,
@@ -2309,7 +2342,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2324,7 +2358,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The first ferry leaves at half past nine.",
           "evidence": {
             "pageFrom": 1,
@@ -2408,7 +2443,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2423,7 +2459,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The last ferry leaves at half past two.",
           "evidence": {
             "pageFrom": 1,
@@ -2529,7 +2566,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2544,7 +2582,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "A ticket costs twelve dollars.",
           "evidence": {
             "pageFrom": 1,
@@ -2650,7 +2689,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2665,7 +2705,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "A breakwater shelters the inner harbour.",
           "evidence": {
             "pageFrom": 1,
@@ -2771,7 +2812,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2786,7 +2828,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Pilots meet ships at the outside buoy.",
           "evidence": {
             "pageFrom": 1,
@@ -2861,10 +2904,10 @@
                   "pageTo": 1,
                   "location": {
                     "kind": "lines",
-                    "from": 6,
+                    "from": 5,
                     "to": 6
                   },
-                  "quote": "side buoy before dawn.",
+                  "quote": "The pilots meet every ship at the out­\nside buoy before dawn.",
                   "check": "found",
                   "checkReason": null,
                   "id": "<id21>"
@@ -2892,7 +2935,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -2907,7 +2951,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The north pier gauge records the sea level every six minutes.",
           "evidence": {
             "pageFrom": 1,
@@ -2982,10 +3027,10 @@
                   "pageTo": 1,
                   "location": {
                     "kind": "lines",
-                    "from": 8,
+                    "from": 7,
                     "to": 8
                   },
-                  "quote": "records the sea level every six minutes.",
+                  "quote": "The tide gauge at the north pier\nrecords the sea level every six minutes.",
                   "check": "found",
                   "checkReason": null,
                   "id": "<id24>"
@@ -3013,7 +3058,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3028,7 +3074,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The crew is international in summer.",
           "evidence": {
             "pageFrom": 1,
@@ -3134,7 +3181,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3149,7 +3197,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Gulls follow the boats home.",
           "evidence": {
             "pageFrom": 1,
@@ -3238,7 +3287,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3253,7 +3303,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "The wall was raised after the 1953 flood.",
           "evidence": {
             "pageFrom": 1,
@@ -3359,7 +3410,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3374,7 +3426,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "Whales visit the harbour every spring.",
           "evidence": {
             "pageFrom": 1,
@@ -3458,7 +3511,8 @@
               "citedCaseFound": false,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3473,7 +3527,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "大潮每月出现两次。",
           "evidence": {
             "pageFrom": 1,
@@ -3579,7 +3634,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3594,7 +3650,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "小潮的潮差约为一米。",
           "evidence": {
             "pageFrom": 1,
@@ -3700,7 +3757,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3715,7 +3773,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "潮位站建于1953年。",
           "evidence": {
             "pageFrom": 1,
@@ -3821,7 +3880,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -3836,7 +3896,8 @@
           "reason": null,
           "detail": null,
           "providerId": null,
-          "modelId": "Claude Code",
+          "modelId": null,
+          "agent": "Claude Code",
           "text": "潮汐由月球和太阳的引力形成。",
           "evidence": {
             "pageFrom": 1,
@@ -3942,7 +4003,8 @@
               "restsOnEveryQuote": true,
               "checkedAt": "<time>",
               "providerId": null,
-              "modelId": "Claude Code"
+              "modelId": null,
+              "agent": "Claude Code"
             }
           ]
         }
@@ -4002,15 +4064,6 @@
           "document": "Harbour",
           "location": "lines 1–50",
           "text": "#31c8aa1dd9c82ff1 (1201)"
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Ferry times: 9:30, 11:00 and 14:30.",
-          "check": "not-found",
-          "cite": null,
-          "document": "Harbour",
-          "location": "lines 1–56",
-          "text": "#fc4275720da5c3cf (1201)"
         }
       ]
     }
@@ -4031,15 +4084,6 @@
           "document": "Harbour",
           "location": "line 2",
           "text": null
-        },
-        {
-          "passageId": "<passageId2>",
-          "quote": "Ferry times:9:30,11:00 and 14:30.",
-          "check": "found",
-          "cite": "<cite76>",
-          "document": "Harbour",
-          "location": "line 2",
-          "text": null
         }
       ]
     }
@@ -4056,7 +4100,7 @@
           "passageId": "<passageId1>",
           "quote": "Tickets cost １２ dollars (cash only).",
           "check": "found",
-          "cite": "<cite59>",
+          "cite": "<cite57>",
           "document": "Harbour",
           "location": "line 3",
           "text": null
@@ -4076,7 +4120,7 @@
           "passageId": "<passageId1>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite60>",
+          "cite": "<cite58>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4085,7 +4129,7 @@
           "passageId": "<passageId2>",
           "quote": "The breakwater shelters the inner harbour from storms.",
           "check": "found",
-          "cite": "<cite77>",
+          "cite": "<cite74>",
           "document": "Harbour",
           "location": "line 4",
           "text": null
@@ -4105,7 +4149,7 @@
           "passageId": "<passageId1>",
           "quote": "The pilots meet every ship at the outside buoy before dawn.",
           "check": "found",
-          "cite": "<cite61>",
+          "cite": "<cite59>",
           "document": "Harbour",
           "location": "lines 5–6",
           "text": null
@@ -4125,7 +4169,7 @@
           "passageId": "<passageId1>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite62>",
+          "cite": "<cite60>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null
@@ -4134,7 +4178,7 @@
           "passageId": "<passageId2>",
           "quote": "The tide gauge at the north pier records the sea level every six minutes.",
           "check": "found",
-          "cite": "<cite78>",
+          "cite": "<cite75>",
           "document": "Harbour",
           "location": "lines 7–8",
           "text": null
@@ -4154,7 +4198,7 @@
           "passageId": "<passageId1>",
           "quote": "The harbour has an international crew in summer.",
           "check": "found",
-          "cite": "<cite63>",
+          "cite": "<cite61>",
           "document": "Harbour",
           "location": "lines 10–11",
           "text": null
@@ -4174,7 +4218,7 @@
           "passageId": "<passageId1>",
           "quote": "Gulls follow the fishing boats home.",
           "check": "found",
-          "cite": "<cite64>",
+          "cite": "<cite62>",
           "document": "Harbour",
           "location": "line 9",
           "text": null
@@ -4194,7 +4238,7 @@
           "passageId": "<passageId2>",
           "quote": "The harbour wall was raised in 1953 after the great North Sea flood.",
           "check": "found",
-          "cite": "<cite65>",
+          "cite": "<cite63>",
           "document": "Harbour",
           "location": "lines 50–51",
           "text": null
@@ -4243,7 +4287,7 @@
           "passageId": "<passageId3>",
           "quote": "大潮每月出現兩次，在新月和滿月的時候。",
           "check": "found",
-          "cite": "<cite66>",
+          "cite": "<cite64>",
           "document": "潮汐",
           "location": "line 1",
           "text": null
@@ -4263,7 +4307,7 @@
           "passageId": "<passageId3>",
           "quote": "小潮的潮差最小, 约为一米。",
           "check": "found",
-          "cite": "<cite67>",
+          "cite": "<cite65>",
           "document": "潮汐",
           "location": "line 2",
           "text": null
@@ -4283,7 +4327,7 @@
           "passageId": "<passageId3>",
           "quote": "港口的潮位站建于１９５３年。",
           "check": "found",
-          "cite": "<cite74>",
+          "cite": "<cite72>",
           "document": "潮汐",
           "location": "line 3",
           "text": null
@@ -4312,7 +4356,7 @@
           "passageId": "<passageId3>",
           "quote": "潮汐是由月球和太阳的引力共同作用形成的。",
           "check": "found",
-          "cite": "<cite75>",
+          "cite": "<cite73>",
           "document": "潮汐",
           "location": "lines 4–5",
           "text": null

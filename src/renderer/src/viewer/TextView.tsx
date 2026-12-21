@@ -15,6 +15,7 @@ import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
+import { useViewerHandle } from "../commands/handles";
 import { DocumentFix } from "../components/DocumentFix";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
 import { logCaught } from "../errorLog";
@@ -39,8 +40,10 @@ import {
   useQuoteSteps,
 } from "./quoteSteps";
 import { sourceSelection, useSelectionReader } from "./selectedText";
+import { type DomFind, useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
+import { scrollToElement } from "./viewScroll";
 
 type TextFailure = "viewer.textTooLarge" | "viewer.textUnreadable" | "viewer.textLoadFailed";
 
@@ -71,6 +74,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [source, setSource] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const find = useDomFind({ active: loaded.kind === "ready" });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the file is read again at the User's Retry, or when its version changes.
   useEffect(() => {
@@ -137,6 +141,14 @@ export function TextView({ document, target }: { document: Document; target: Vie
   const markdown = document.kind !== "text";
   const literal = document.kind !== "markdown";
   const written = document.kind === "markdown";
+  const markdownHandle = useMemo(
+    () =>
+      written && loaded.kind === "ready"
+        ? { documentId: document.id, source, toggle: () => setSource((shown) => !shown) }
+        : null,
+    [written, loaded.kind, document.id, source],
+  );
+  useViewerHandle("markdown", markdownHandle);
   const units = useMemo(
     () =>
       loaded.kind !== "ready"
@@ -159,20 +171,8 @@ export function TextView({ document, target }: { document: Document; target: Vie
           )
         }
         placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-      >
-        {written && loaded.kind === "ready" && (
-          <button
-            type="button"
-            data-testid="viewer-markdown-source"
-            aria-pressed={source}
-            title={source ? t("viewer.markdown.showFormatted") : t("viewer.markdown.showSource")}
-            onClick={() => setSource((shown) => !shown)}
-            className="viewer-text-button"
-          >
-            {t("viewer.markdown.source")}
-          </button>
-        )}
-      </ViewerHeader>
+        find={loaded.kind === "ready" ? find : undefined}
+      />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
       ) : loaded.kind === "missing" ? (
@@ -180,7 +180,6 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ) : loaded.kind === "failed" ? (
         <DocumentFix
           document={document}
-          view
           message={loaded.message}
           reload={reload}
           fallback={
@@ -207,6 +206,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
             units={units}
             outline={outlineOpen ? outline : null}
             target={target}
+            find={find}
           />
         </MarkdownDocumentContext.Provider>
       )}
@@ -249,6 +249,7 @@ function TextContent({
   units,
   outline,
   target,
+  find,
 }: {
   documentId: string;
   text: string;
@@ -260,9 +261,9 @@ function TextContent({
   units: readonly SourceUnit[];
   outline: readonly OutlineEntry[] | null;
   target: ViewerTarget;
+  find: DomFind;
 }) {
-  const scroller = useRef<HTMLDivElement>(null);
-  const column = useRef<HTMLDivElement>(null);
+  const { scroller, root: column } = find;
   const stored = useDocumentAnnotations(documentId);
   const loadAnnotations = useAnnotations((state) => state.load);
   useEffect(() => {
@@ -273,7 +274,7 @@ function TextContent({
     useCallback(
       (range) =>
         column.current ? sourceSelection(range, column.current, text, units) : { parts: [] },
-      [text, units],
+      [column, text, units],
     ),
   );
   const appliedRequest = useRef<number | null>(null);
@@ -361,7 +362,7 @@ function TextContent({
     if (next) range.setEndBefore(next);
     else range.setEnd(element, element.childNodes.length);
     return range;
-  }, [formatted, cited, citedHeading, sectionStarts, target.pageFrom, target.pageTo]);
+  }, [column, formatted, cited, citedHeading, sectionStarts, target.pageFrom, target.pageTo]);
   useCitedArea(true, citedArea);
 
   // The Citation's mark sits beside the quote's first line, wherever the text wraps it.
@@ -406,7 +407,7 @@ function TextContent({
     else if (target.quote || target.pageFrom !== undefined || first || switched) {
       container.scrollTop = 0;
     }
-  }, [target.request, target.quote, target.pageFrom, cited, citedHeading, source]);
+  }, [scroller, target.request, target.quote, target.pageFrom, cited, citedHeading, source]);
 
   const onScroll = () => {
     const container = scroller.current;
@@ -423,7 +424,8 @@ function TextContent({
     <QuoteStepContext.Provider value={step}>
       <div className="flex min-h-0 flex-1 flex-col">
         <QuoteStepsLine stepper={stepper} />
-        <div className="flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 flex-1">
+          {find.bar}
           {outline && (
             <OutlinePanel
               entries={outline}
@@ -483,15 +485,6 @@ function TextContent({
       </div>
     </QuoteStepContext.Provider>
   );
-}
-
-/** Scrolls `container` so `element` is `offset` pixels below its top. */
-function scrollToElement(container: HTMLElement, element: Element, offset: number): void {
-  const top =
-    element.getBoundingClientRect().top -
-    container.getBoundingClientRect().top +
-    container.scrollTop;
-  container.scrollTop = Math.max(0, top - offset);
 }
 
 /**

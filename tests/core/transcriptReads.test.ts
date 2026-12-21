@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { basename, join, sep } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
+import { type StatIdentity, statIdentity } from "../../src/core/documents/files";
 import { readVtt } from "../../src/core/documents/formats/vtt";
 import type { WatchFolder, WatchListener } from "../../src/core/documents/watcher";
 import { answerEnded } from "../helpers/citations";
@@ -244,8 +245,8 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     await until(calls.core, live.id, (transcript) => transcript.lines >= 6);
     let newest = lastLineOf(calls.vttOf(live.id));
     let from = calls.calls.length;
-    const asked = await calls.core.askInConversation({
-      mindId: live.mindId,
+    const asked = await calls.core.askMeetingQuestion({
+      meetingId: live.id,
       text: "What did they just say?",
     });
     if (!asked.asked) throw new Error("Not asked.");
@@ -347,5 +348,82 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     expect(readVtt(readFileSync(after.vttOf(live.id), "utf8")).cues.length).toBeGreaterThanOrEqual(
       6,
     );
+  });
+
+  test("many lines written while a live Transcript is still being read do not trigger back-to-back rereads (#3055, #462)", async () => {
+    const calls = await recordingCalls();
+    const live = await calls.start();
+    // Feed 20 s worth of speech rapidly while the first Transcript read is running so the file's
+    // size and mtime change on disk during extraction.
+    calls.record(3 * SECOND);
+    const { documentId } = await until(calls.core, live.id, (each) => each.documentId !== null);
+    const tid = documentId as string;
+    for (let i = 0; i < 6; i += 1) {
+      calls.record(3 * SECOND);
+    }
+    await until(calls.core, live.id, (transcript) => transcript.lines >= 15);
+    await calls.reported(calls.vttOf(live.id));
+    await vi.waitFor(
+      async () => {
+        expect((await documentOf(calls.core, tid)).status).toBe("ready");
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+    // Only the initial read ran before FIRST_SPACING elapsed (never one read per written line).
+    expect(calls.reads(tid)).toBe(1);
+
+    calls.clock.advance(FIRST_SPACING);
+    await calls.readAgain(await documentOf(calls.core, tid));
+    expect(calls.reads(tid)).toBe(2);
+
+    await stoppedMeeting(calls.core, calls.dataDir, live.id);
+    expect(calls.reads(tid)).toBe(3);
+  });
+
+  // protects=adding a Transcript snapshot starts watching its folder without waiting for an asynchronous library pass, so Stop's fast refreshSnapshot path never leaves the Transcripts folder unwatched while a library pass is busy (#3055); fails_when=the folder stays unwatched until a queued library pass completes.
+  test("a saved Transcript's folder is watched immediately even while a library pass is busy", async () => {
+    const data = await createTempDataFolder();
+    const changes = reportedChanges();
+    const clock = heldClock();
+    const folder = await createSourceFolder();
+    await writeSourceFile(folder, "Slow.md", "# Slow\n\nStill scanning.\n");
+    const holdPass = Promise.withResolvers<void>();
+    const passEntered = Promise.withResolvers<void>();
+    let holdStat = false;
+    const gatedStat: StatIdentity = async (path) => {
+      if (holdStat && basename(path) === "Slow2.md") {
+        holdStat = false;
+        passEntered.resolve();
+        await holdPass.promise;
+      }
+      return statIdentity(path);
+    };
+    const { core, record } = await transcribingCore(data, {
+      engine: { lines: MINE, theirLines: THEIRS },
+      linkedFolders: { watch: changes.watch, stat: gatedStat },
+      paceTimers: clock.timers,
+    });
+    await core.addLinkedFolder(folder);
+    await core.reconcileDocuments();
+
+    await writeSourceFile(folder, "Slow2.md", "# Slow 2\n\nStill scanning.\n");
+    holdStat = true;
+    const busyPass = core.reconcileDocuments();
+    await passEntered.promise;
+
+    try {
+      const meeting = await core.createMeeting({ folderId: null });
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      await until(core, meeting.id, (transcript) => transcript.state === "live");
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 8);
+      await stoppedMeeting(core, data, meeting.id);
+
+      expect(changes.watched(join(data, "Transcripts"))).toBe(true);
+    } finally {
+      holdPass.resolve();
+      await busyPass;
+      core.close();
+    }
   });
 });

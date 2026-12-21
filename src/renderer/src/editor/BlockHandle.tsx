@@ -1,23 +1,21 @@
-import type { ComputePositionConfig, VirtualElement } from "@floating-ui/dom";
-import { DragHandle } from "@tiptap/extension-drag-handle-react";
+import type { VirtualElement } from "@floating-ui/dom";
 import { NodeRangeSelection } from "@tiptap/extension-node-range";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeSelection, Selection } from "@tiptap/pm/state";
 import { CellSelection, cellAround } from "@tiptap/pm/tables";
 import type { Editor } from "@tiptap/react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 import { QUESTION_BLOCK } from "../../../core/api";
 import { notInBlockMenu } from "../commands/blocks";
 import { GripIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { useT } from "../i18n";
+import { hostOfEditor } from "../tabEditors";
 import { findBlock, questionWithAnswer } from "./blockCommands";
 import { ClipboardMenuItems } from "./clipboardItems";
+import { focusNow } from "./footnoteSchema";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
-
-/** Centred on the point `handleAnchor` gives, to its left. */
-const HANDLE_POSITION: ComputePositionConfig = { placement: "left", middleware: [] };
 
 /** The position just inside a node's first textblock, if it has one. */
 function firstTextPos(node: ProseMirrorNode, pos: number): number | null {
@@ -288,31 +286,49 @@ export function BlockHandle({
 
   const block = findBlock(editor.state.doc, target);
   const label = t("editor.block.menu");
+  const host = hostOfEditor(editor);
+  const dragHandleElement = host?.dragHandleElement ?? null;
+
+  useLayoutEffect(() => {
+    if (!host || !enabled) return;
+    host.dragHandle = {
+      getReferencedVirtualElement: () => handleAnchor(editor, hovered.current, pointer.current),
+      onNodeChange: ({ node, pos }) => {
+        hovered.current = node ? { node, pos } : null;
+        // Tiptap hides the handle where it stood. Below a Note that has since shortened, it
+        // would keep the page long, and the Note scrolled out of view above it (#3917).
+        const handle = inside.current?.parentElement;
+        if (!node && handle) handle.style.top = "0px";
+        const id: unknown = node?.attrs[BLOCK_ID_ATTRIBUTE];
+        if (typeof id === "string" && !menuOpen.current) setTarget(id);
+        for (const shown of editor.view.dom.querySelectorAll("[data-handle-on]"))
+          shown.removeAttribute("data-handle-on");
+        // Only a Question's node view ignores attribute changes; on a text Block ProseMirror would redraw it.
+        const dom = node?.type.name === QUESTION_BLOCK ? editor.view.nodeDOM(pos) : null;
+        if (dom instanceof Element) dom.setAttribute("data-handle-on", "");
+      },
+    };
+    return () => {
+      host.dragHandle = null;
+      hovered.current = null;
+      const el = host.dragHandleElement;
+      if (el) {
+        el.style.visibility = "hidden";
+        el.style.top = "0px";
+      }
+      if (!editor.isDestroyed) {
+        for (const shown of editor.view.dom.querySelectorAll("[data-handle-on]"))
+          shown.removeAttribute("data-handle-on");
+      }
+    };
+  }, [host, editor, enabled]);
 
   return (
     <div className="contents" data-keeps-focus="" {...menu.rowProps}>
       {children}
-      {enabled && (
-        <DragHandle
-          editor={editor}
-          className="block-handle"
-          computePositionConfig={HANDLE_POSITION}
-          getReferencedVirtualElement={() => handleAnchor(editor, hovered.current, pointer.current)}
-          onNodeChange={({ node, pos }) => {
-            hovered.current = node ? { node, pos } : null;
-            // Tiptap hides the handle where it stood. Below a Note that has since shortened, it
-            // would keep the page long, and the Note scrolled out of view above it (#3917).
-            const handle = inside.current?.parentElement;
-            if (!node && handle) handle.style.top = "0px";
-            const id: unknown = node?.attrs[BLOCK_ID_ATTRIBUTE];
-            if (typeof id === "string" && !menuOpen.current) setTarget(id);
-            for (const shown of editor.view.dom.querySelectorAll("[data-handle-on]"))
-              shown.removeAttribute("data-handle-on");
-            // Only a Question's node view ignores attribute changes; on a text Block ProseMirror would redraw it.
-            const dom = node?.type.name === QUESTION_BLOCK ? editor.view.nodeDOM(pos) : null;
-            if (dom instanceof Element) dom.setAttribute("data-handle-on", "");
-          }}
-        >
+      {enabled &&
+        dragHandleElement &&
+        createPortal(
           <div
             ref={inside}
             className="contents"
@@ -346,13 +362,16 @@ export function BlockHandle({
               here={{
                 "block.delete": () => {
                   const found = findBlock(editor.state.doc, target);
-                  if (found) editor.chain().focus().deleteBlock(found.pos).run();
+                  if (found) {
+                    editor.commands.deleteBlock(found.pos);
+                    focusNow(editor);
+                  }
                 },
               }}
             />
-          </div>
-        </DragHandle>
-      )}
+          </div>,
+          dragHandleElement,
+        )}
     </div>
   );
 }

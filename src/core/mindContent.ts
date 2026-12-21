@@ -11,6 +11,14 @@ import {
 import { InvalidInputError, MindReadOnlyError } from "./errors";
 import { readContentVersion } from "./mindAccess";
 import type { Database } from "./storage";
+import {
+  COMPACT_AFTER_UPDATES,
+  createYjsUpdateStore,
+  docFromUpdates,
+  docFromUpdatesAsync,
+} from "./storage/yjsUpdates";
+
+export { COMPACT_AFTER_UPDATES };
 
 /** The origin of the core's own changes to a Mind's document. */
 const CORE_ORIGIN = Symbol("the core");
@@ -27,13 +35,6 @@ export class MindDamagedError extends Error {
 }
 
 export type MindContent = ReturnType<typeof createMindContent>;
-
-/**
- * Once a Mind has this many stored updates, they are merged into one. The same
- * default as y-leveldb's: compaction rewrites the whole document, so it
- * shouldn't run every few keystrokes. Loading or closing a Mind also compacts it.
- */
-export const COMPACT_AFTER_UPDATES = 500;
 
 /**
  * A table's element name as a stored row writes it: rows are v1 updates, which write each
@@ -149,38 +150,27 @@ export function createMindContent(
   options: MindContentOptions = {},
 ) {
   const loaded = new Map<string, LoadedMind>();
+  const updates = createYjsUpdateStore({
+    db,
+    table: { table: "mind_updates", ownerColumn: "mind_id" },
+    newId: randomUUID,
+  });
 
   const insert = (
     mindId: string,
     data: Uint8Array,
     at: string,
     deletedAt: string | null = null,
-  ): string => {
-    const id = randomUUID();
-    db.run(
-      "INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?, ?)",
-      [id, mindId, data, at, at, deletedAt],
-    );
-    return id;
-  };
+  ): string => updates.append(mindId, data, at, deletedAt);
 
-  const storedKeyOf = (mindId: string): string =>
-    db
-      .all<{ id: string }>(
-        "SELECT id FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL ORDER BY rowid",
-        [mindId],
-      )
-      .map((row) => row.id)
-      .join(",");
+  const storedKeyOf = (mindId: string): string => updates.liveIds(mindId).join(",");
 
   /** Replaces the Mind's stored rows with one row holding the document's whole state. */
   const compact = (mindId: string, mind: LoadedMind) => {
     if (mind.storedRows <= 1 || mind.deletedAt !== null) return;
-    const state = Y.encodeStateAsUpdate(mind.doc);
-    db.transaction(() => {
+    const state = updates.fold(mindId, mind.doc, now(), (replace) => {
       const before = mind.stored && options.compacted ? storedKeyOf(mindId) : null;
-      db.run("DELETE FROM mind_updates WHERE mind_id = ? AND deleted_at IS NULL", [mindId]);
-      const after = insert(mindId, state, now());
+      const after = replace();
       if (before !== null) options.compacted?.(mindId, { before, after });
     });
     mind.storedRows = 1;
@@ -195,54 +185,17 @@ export function createMindContent(
   };
 
   /** What is stored for the Mind, in order. A Mind waiting in Recently deleted has all its rows marked deleted. */
-  const storedRows = (mindId: string, deleted: boolean) =>
-    db.all<{ data: Uint8Array }>(
-      `SELECT data FROM mind_updates WHERE mind_id = ? AND deleted_at IS ${deleted ? "NOT " : ""}NULL ORDER BY rowid`,
-      [mindId],
-    );
+  const storedRows = (mindId: string, deleted: boolean) => updates.readRows(mindId, deleted);
 
   const yieldTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
-  const docOfAsync = async (rows: readonly { data: Uint8Array }[]): Promise<Y.Doc> => {
-    const doc = new Y.Doc();
-    let sliceStart = performance.now();
-    try {
-      for (const row of rows) {
-        Y.applyUpdate(doc, row.data);
-        if (performance.now() - sliceStart >= 15) {
-          await yieldTurn();
-          sliceStart = performance.now();
-        }
-      }
-    } catch (error) {
-      doc.destroy();
-      throw error;
-    }
-    return doc;
-  };
+  const docOfAsync = (rows: readonly { data: Uint8Array }[]): Promise<Y.Doc> =>
+    docFromUpdatesAsync(rows, yieldTurn);
 
-  const docOf = (rows: readonly { data: Uint8Array }[]): Y.Doc => {
-    const doc = new Y.Doc();
-    try {
-      doc.transact(() => {
-        for (const row of rows) Y.applyUpdate(doc, row.data);
-      });
-    } catch (error) {
-      doc.destroy();
-      throw error;
-    }
-    return doc;
-  };
+  const docOf = docFromUpdates;
 
   /** A new document holding what is stored for the Mind, and how many rows that took. */
-  const fromStorage = (mindId: string, deleted = false) => {
-    const rows = storedRows(mindId, deleted);
-    return {
-      doc: docOf(rows),
-      rows: rows.length,
-      singleRow: rows.length === 1 && rows[0] ? Uint8Array.from(rows[0].data) : null,
-    };
-  };
+  const fromStorage = (mindId: string, deleted = false) => updates.load(mindId, { deleted });
 
   const peekStored = <T>(
     mindId: string,
@@ -806,10 +759,7 @@ export function createMindContent(
      * follows once that commits.
      */
     remove(mindId: string, at: string): void {
-      db.run(
-        "UPDATE mind_updates SET deleted_at = ?, updated_at = ? WHERE mind_id = ? AND deleted_at IS NULL",
-        [at, at, mindId],
-      );
+      updates.softDelete(mindId, at);
     },
 
     /**
@@ -829,10 +779,7 @@ export function createMindContent(
      * restores the Mind; `restored` follows once that commits.
      */
     restore(mindId: string, deletedAt: string): void {
-      db.run(
-        "UPDATE mind_updates SET deleted_at = NULL, updated_at = ? WHERE mind_id = ? AND deleted_at = ?",
-        [now(), mindId, deletedAt],
-      );
+      updates.restore(mindId, now(), deletedAt);
     },
 
     /**

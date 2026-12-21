@@ -4,6 +4,8 @@ import { citedTextKept } from "../../../../shared/citations";
 import { useAnnotations, useDocumentAnnotations } from "../../annotations";
 import { useViewerHandle, ViewerTabContext } from "../../commands/handles";
 import { AnnotationsPanel } from "../../components/AnnotationsPanel";
+import { ReadOnlyVersionView } from "../../components/versions/ReadOnlyVersionView";
+import { useVersionView } from "../../components/versions/useVersions";
 import { useT } from "../../i18n";
 import { useNoAiConnected } from "../../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../../store";
@@ -285,19 +287,21 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   }, [inPlace, setListInPlace, viewerId]);
   const closeList = () => {
     togglePanel(false, viewerId);
-    requestAnimationFrame(() => {
-      const toggle = section?.querySelector<HTMLElement>(
-        '[data-testid="viewer-annotations-toggle"]',
-      );
-      (
-        toggle ?? section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')
-      )?.focus();
-    });
+    section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')?.focus();
   };
   const showPage = () => {
     togglePanel(false, viewerId);
-    requestAnimationFrame(() => section?.focus());
+    section?.focus();
   };
+
+  const viewing = useVersionView((state) => state.byTab[tab.id] ?? null);
+  const viewingVersion =
+    document !== undefined &&
+    viewing !== null &&
+    viewing.target.kind === "document" &&
+    viewing.target.id === document.id
+      ? viewing
+      : null;
 
   const showingCited =
     citedVersion !== null &&
@@ -327,6 +331,18 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                   <DocumentToolbar key={documentId} showingCited={showingCited}>
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
+                    ) : viewingVersion ? (
+                      <ReadOnlyVersionView
+                        target={viewingVersion.target}
+                        version={viewingVersion.version}
+                        numbered={viewingVersion.numbered}
+                        totalVersions={viewingVersion.totalVersions}
+                        comparing={viewingVersion.comparing}
+                        document={document}
+                        viewerTarget={target}
+                        onToggleCompare={() => useVersionView.getState().toggleCompare(tab.id)}
+                        onBack={() => useVersionView.getState().close(tab.id)}
+                      />
                     ) : (
                       <Suspense key={fileKey} fallback={null}>
                         <SelectionReaderContext.Provider value={lendReader}>

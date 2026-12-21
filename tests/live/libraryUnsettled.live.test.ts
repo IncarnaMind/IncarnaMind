@@ -21,6 +21,7 @@ import { readMind, writeMind } from "../helpers/minds";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { pyodideAnalysisRuntime } from "../helpers/pyodideAnalysis";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   LIBRARY_UNSETTLED_CASES as CASES,
   type LibraryUnsettledCase as Case,
@@ -157,7 +158,8 @@ async function libraryFor(
   analysisRuntime: AnalysisRuntime,
   onRequest: () => void,
 ) {
-  const core = startCore(await createTempDataFolder(), {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir, {
     createChatModel: countedModel(onRequest),
     analysisRuntime,
   });
@@ -180,10 +182,10 @@ async function libraryFor(
   }
   const byFileName = new Map(files.map((file, index) => [file.name, documents[index]] as const));
   for (const [tagName, fileNames] of Object.entries(TAGS)) {
-    const tag = await core.createTag({ name: tagName });
+    const tag = seedTag(dataDir, { name: tagName });
     for (const fileName of fileNames) {
       const document = byFileName.get(fileName);
-      if (document) await core.addDocumentTag(document.id, tag.id);
+      if (document) seedDocumentTag(dataDir, document.id, tag.id);
     }
   }
   for (const title of NOTES) await core.createMind({ title, folderId: null });

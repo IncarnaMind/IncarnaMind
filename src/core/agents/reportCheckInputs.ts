@@ -1,0 +1,173 @@
+import { z } from "zod";
+import type { Citation } from "../api";
+import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
+import { parseSentenceHandle } from "./inlineCitations";
+import { OWN_VERDICT_WORDS } from "./ownCheck";
+import type { ReportCiteOutcome } from "./reportCiteOutcome";
+
+export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
+
+const buildReportCheckInputSchema = (
+  withFileQuotes: boolean,
+  libraryDir = CONVERSATION_LIBRARY_DIR,
+) => {
+  const fileQuoteCiteSchema = z.object({
+    file: z.string(),
+    quote: z.string(),
+  });
+  const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
+  const citeDesc = withFileQuotes
+    ? `Passage handles or { file, quote } in ${libraryDir}/ (short exact deciding quotes, no duplicates).`
+    : "[:…] or [cite:…] handles.";
+  const changeWithDesc = withFileQuotes
+    ? "Replacement words (no handles)."
+    : "Replacement words (no [:…]/[cite:…]).";
+  const runDesc = withFileQuotes
+    ? "run_analysis id (sheets/CSV/Library only)."
+    : "run_analysis id.";
+  const workingDesc = withFileQuotes
+    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
+    : "Worked calculation from cited numbers.";
+  return z.object({
+    mindId: z.string(),
+    task: z.string().describe("Task id."),
+    results: z.array(
+      z.object({
+        n: z.number().int(),
+        verdict: z.enum(OWN_VERDICT_WORDS),
+        cites: z.array(citeEntry).optional().describe(citeDesc),
+        otherwise: z.array(citeEntry).optional().describe("Sources whose quote says otherwise."),
+        replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
+        change: z
+          .object({
+            replace: z.string().describe("Exact sentence words to replace."),
+            with: z.string().describe(changeWithDesc),
+          })
+          .optional()
+          .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
+        run: z.string().optional().describe(runDesc),
+        working: z
+          .object({
+            inputs: z
+              .array(
+                z.object({
+                  name: z.string(),
+                  value: z.number(),
+                  cite: citeEntry.describe("Source holding this number."),
+                }),
+              )
+              .min(1),
+            expression: z.string().describe("Formula over input names."),
+            figure: z.string().describe("Result with unit."),
+          })
+          .optional()
+          .describe(workingDesc),
+        explanation: z
+          .string()
+          .optional()
+          .describe("One sentence in the note's language (omit on supported unless replaced)."),
+      }),
+    ),
+    // Any value is taken, so a malformed answer never refuses the report: what can't be read
+    // is said back and counts for every figure (#3986).
+    rows: z
+      .unknown()
+      .optional()
+      .describe('With sheets: map of non-figure row to "all" or figure rows.'),
+    references: z.unknown().optional().describe("Reference entry b numbers."),
+  });
+};
+
+export const reportCheckInputSchema = buildReportCheckInputSchema(false);
+export const reportCheckInputSchemaWithFiles = buildReportCheckInputSchema(true);
+export const reportCheckInputSchemaForFiles = (libraryDir?: string) =>
+  !libraryDir || libraryDir === CONVERSATION_LIBRARY_DIR
+    ? reportCheckInputSchemaWithFiles
+    : buildReportCheckInputSchema(true, libraryDir);
+
+export interface ResolvedReportCites {
+  otherwise: Citation[];
+  replaced: Citation[];
+  replacedOutcomes: ReportCiteOutcome[];
+  replacedMalformed: boolean;
+  cited: Citation[];
+  outcomes: ReportCiteOutcome[];
+  workingOutcomes: { outcome: ReportCiteOutcome; isHandle: boolean }[];
+}
+
+function asReportCite(raw: unknown): ReportCiteInput | null {
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed === "" ? null : trimmed;
+  }
+  if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.file === "string" && typeof obj.quote === "string") {
+      const file = obj.file.trim();
+      const quote = obj.quote.trim();
+      if (file !== "" && quote !== "") return { file, quote };
+    }
+  }
+  return null;
+}
+
+/** Parses a `working.inputs[].cite` entry into a string handle or `{ file, quote }` object. */
+export function parseWorkedCiteInput(raw: unknown): ReportCiteInput {
+  return asReportCite(raw) ?? "";
+}
+
+export function rawReportCites(given: unknown): ReportCiteInput[] {
+  if (!Array.isArray(given)) return [];
+  const out: ReportCiteInput[] = [];
+  for (const each of given) {
+    const parsed = asReportCite(each);
+    if (parsed !== null) out.push(parsed);
+  }
+  return out;
+}
+
+const foundCitationsOf = (item: ReportCiteOutcome): readonly Citation[] =>
+  item.kind === "found" ? (item.citations ?? [item.citation]) : [];
+
+export function resolveReportResultCites(
+  each: Record<string, unknown>,
+  resolveCite: (given: ReportCiteInput) => ReportCiteOutcome,
+): ResolvedReportCites {
+  const otherwiseOutcomes = rawReportCites(each.otherwise).map(resolveCite);
+  const namedOutcomes = rawReportCites(each.cites).map(resolveCite);
+  const otherwise = otherwiseOutcomes.flatMap(foundCitationsOf);
+  const named = namedOutcomes.flatMap(foundCitationsOf);
+  const rawReplaced = Array.isArray(each.replaced) ? each.replaced : [];
+  const parsedReplaced = rawReportCites(each.replaced);
+  const replacedOutcomes = parsedReplaced.map(resolveCite);
+  const replaced = replacedOutcomes.flatMap(foundCitationsOf);
+  const replacedMalformed = rawReplaced.length > parsedReplaced.length;
+  const cited = [...named, ...otherwise.filter((citation) => !named.includes(citation))];
+  const working = each.working;
+  const workingOutcomes =
+    working !== null &&
+    typeof working === "object" &&
+    !Array.isArray(working) &&
+    Array.isArray((working as Record<string, unknown>).inputs)
+      ? ((working as Record<string, unknown>).inputs as unknown[]).flatMap((entry) => {
+          if (entry === null || typeof entry !== "object" || Array.isArray(entry)) return [];
+          const cite = asReportCite((entry as Record<string, unknown>).cite);
+          if (cite === null) return [];
+          return [
+            {
+              outcome: resolveCite(cite),
+              isHandle: typeof cite === "string" && parseSentenceHandle(cite) !== null,
+            },
+          ];
+        })
+      : [];
+  return {
+    otherwise,
+    replaced,
+    replacedOutcomes,
+    replacedMalformed,
+    cited,
+    outcomes: [...namedOutcomes, ...otherwiseOutcomes],
+    workingOutcomes,
+  };
+}

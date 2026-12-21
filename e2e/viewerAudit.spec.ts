@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { documentInAll, openAll } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -23,6 +24,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 /*
  * UI audit fixes for the Document viewer (4.1, 4.2, 4.3, 4.4) and new-window focus (12.1).
@@ -169,12 +171,12 @@ for (const cfg of MATRIX) {
     await writeFile(longPath, LONG_PDF);
 
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       extraEnv: NO_FOCUS,
     });
     try {
       await setWindowSize(app, window, cfg.w, cfg.h);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, cfg.lang);
       await setAppearance(window, cfg.appearance);
       await addDocuments(window, [shortPath, longPath]);
@@ -240,15 +242,10 @@ for (const cfg of MATRIX) {
         );
       }
 
-      // 4.1 from Library: open Library, focus a Document row, press Enter -> viewer focuses,
-      // press ⌘W -> viewer closes and focus returns to that Library row.
-      await pointAndClick(window, window.getByTestId("open-library"));
-      const library = window.getByTestId("library");
-      await expect(library).toBeVisible();
-      const shortRow = library
-        .getByTestId("library-document")
-        .filter({ hasText: "Autumn sailing consultation" })
-        .locator("[data-row-main]");
+      // 4.1 from All: open All, focus a Document, press Enter -> viewer focuses,
+      // press ⌘W -> viewer closes and focus returns to that Document in All.
+      await openAll(window);
+      const shortRow = documentInAll(window, "Autumn sailing consultation").getByTestId("all-open");
       await shortRow.focus();
       await window.keyboard.press("Enter");
       await expect(viewer).toBeVisible();
@@ -476,12 +473,12 @@ for (const lang of ["en", "zh-CN"] as const) {
     await writeFile(topPath, TOP_HEADER_PDF);
 
     const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
       extraEnv: NO_FOCUS,
     });
     try {
       await setWindowSize(app, window, 1440, 900);
       await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
       await setLanguage(window, lang);
       await addDocuments(window, [topPath]);
       await expectReadyDocuments(window, 1);
@@ -506,7 +503,11 @@ for (const lang of ["en", "zh-CN"] as const) {
       // Close the duplicate Right note tab in group 0 so group 0 holds only Left note and group 1 holds Right note.
       await pointAndClick(
         window,
-        groups.nth(0).getByRole("tab", { name: rightName, exact: true }).getByTestId("tab-close"),
+        groups
+          .nth(0)
+          .getByRole("tab", { name: rightName, exact: true })
+          .locator("..")
+          .getByTestId("tab-close"),
       );
       const leftEditor = groups.nth(0).getByTestId("mind-editor");
       const rightEditor = groups.nth(1).getByTestId("mind-editor");
@@ -564,7 +565,10 @@ for (const lang of ["en", "zh-CN"] as const) {
 
       // Close viewer via its tab close, then click past the chip at the paragraph's right edge,
       // step left onto the chip, and press Enter.
-      await pointAndClick(window, window.getByTestId("document-tab").getByTestId("tab-close"));
+      await pointAndClick(
+        window,
+        window.getByTestId("document-tab").locator("..").getByTestId("tab-close"),
+      );
       await expect(viewer).toHaveCount(0);
       const para = rightEditor.locator(":scope > p").first();
       const paraBox = await para.boundingBox();
@@ -609,6 +613,7 @@ for (const lang of ["en", "zh-CN"] as const) {
       await expect(pdfFindCount).toContainText(lang === "zh-CN" ? "1 / 3" : "1 of 3");
 
       await pointAndClick(window, rightEditor);
+      await expect(rightEditor).toBeFocused();
       await window.keyboard.press("ControlOrMeta+f");
       const noteFindField = window.getByTestId("find-field");
       const noteFindCount = window.getByTestId("find-count");

@@ -12,13 +12,7 @@ import {
   topsOfEach,
   type WindowedHit,
 } from "../../src/core/documents/searchTool";
-import {
-  askAndFinish,
-  citingModel,
-  type ShownPassage,
-  setUpWithDocuments,
-  unaskedModel,
-} from "../helpers/citations";
+import { setUpWithDocuments, unaskedModel } from "../helpers/citations";
 
 /** A hit on the Passage at `position`, whose window range is the window of 3 ending at it. */
 const hit = (position: number, score = 1): WindowedHit & { position: number } => ({
@@ -27,22 +21,6 @@ const hit = (position: number, score = 1): WindowedHit & { position: number } =>
   windowTo: position,
   score,
 });
-
-/**
- * A long, repetitive logbook: every one of `count` long sections ends with
- * the same sentence about the lighthouse keeper, so each of its Passages is
- * a weaker match than one short note about the keeper.
- */
-function logbook(count: number, book: number): string {
-  return Array.from({ length: count }, (_, index) => {
-    const day = index + 1;
-    const filler = Array.from(
-      { length: 18 },
-      (_, line) => `Book ${book} day ${day} entry ${line} notes the ordinary coastal weather.`,
-    ).join(" ");
-    return `## Day ${day}\n\n${filler} The lighthouse keeper walked the shore.`;
-  }).join("\n\n");
-}
 
 /** A Markdown Document of `count` long sections, the word "lighthouse" only in `marked`. */
 function sections(count: number, marked: number, topic: string): string {
@@ -101,93 +79,6 @@ describe("The sliding-window clustering", () => {
 });
 
 describe("The document-search Tool", { timeout: 30_000 }, () => {
-  test("returns the Passages around the best match, from the best Document first, in reading order", async () => {
-    let shown: ShownPassage[] = [];
-    const model = citingModel({
-      query: "lighthouse",
-      records: (passages) => {
-        shown = passages;
-        return [];
-      },
-      answer: "There is a lighthouse.",
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Coast.md", contents: sections(24, 12, "red") },
-      { name: "Weather.md", contents: sections(6, 0, "") },
-    ]);
-    const all = (await core.searchPassages("weather", { mode: "keyword", limit: 200 })).filter(
-      (passage) => passage.documentName === "Coast",
-    );
-    // The model sees where each new section starts, e.g. "[§ Section 3]" (ADR-0011).
-    const unmarked = (text: string) => text.replace(/(^|\n\n)\[(?:§[^\]\n]*|p\. \d+)\] /g, "$1");
-    const positionOf = (text: string) =>
-      all.find((passage) => passage.text === unmarked(text))?.position;
-
-    await askAndFinish(core, client, mind.id, "Where is the lighthouse?");
-
-    expect(shown.length).toBeLessThanOrEqual(SEARCH_TOOL_PARAMETERS.maxPassages);
-    expect(shown[0]?.document).toBe("Coast");
-    const fromCoast = shown.filter((passage) => passage.document === "Coast");
-    // Coast's Passages come first, together, in reading order.
-    expect(shown.slice(0, fromCoast.length)).toEqual(fromCoast);
-    const positions = fromCoast.map((passage) => positionOf(passage.text) as number);
-    expect(positions.every((position) => position !== undefined)).toBe(true);
-    expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    // The Passage with the match is there with its neighbours: a whole window of 3 around it.
-    const match = fromCoast.findIndex((passage) => passage.text.includes("red lighthouse"));
-    expect(match).toBeGreaterThanOrEqual(0);
-    const at = positions[match] as number;
-    const windowStarts = [at - 2, at - 1, at].filter((start) =>
-      [start, start + 1, start + 2].every((position) => positions.includes(position)),
-    );
-    expect(windowStarts.length).toBeGreaterThan(0);
-    // Every Passage has a short id to cite it by.
-    expect(new Set(shown.map((passage) => passage.id)).size).toBe(shown.length);
-    expect(shown.every((passage) => /^P\d+$/.test(passage.id))).toBe(true);
-  });
-
-  test("a short Document with the best match comes first, before long, repetitive ones whose weaker matches add up", async () => {
-    let shown: ShownPassage[] = [];
-    const model = citingModel({
-      query: "lighthouse keeper",
-      records: (passages) => {
-        shown = passages;
-        return [];
-      },
-      answer: "The keeper lit it.",
-    });
-    const { core, client, mind } = await setUpWithDocuments(
-      model,
-      [
-        { name: "Log 1.md", contents: logbook(30, 1) },
-        { name: "Log 2.md", contents: logbook(30, 2) },
-        {
-          name: "Keeper.md",
-          contents: "The lighthouse keeper lit the lamp at dusk, and kept it burning all night.",
-        },
-      ],
-      {},
-      { embeddings: true },
-    );
-    // This is about grouping by fused scores: no reranker (the default one is on).
-    await core.removeRerankSettings();
-    // The note's Passage is the best match, by keyword and by vector search alike.
-    for (const mode of ["keyword", "vector"] as const) {
-      const [best] = await core.searchPassages("lighthouse keeper", { mode });
-      expect(best?.documentName).toBe("Keeper");
-    }
-
-    await askAndFinish(core, client, mind.id, "Who lit the lighthouse lamp?");
-
-    // Summed, the logbooks' windows of three weaker hits each came first, and
-    // filled the 8 Passages: the note wasn't shown at all.
-    expect(shown[0]?.document).toBe("Keeper");
-    expect(shown.length).toBeLessThanOrEqual(SEARCH_TOOL_PARAMETERS.maxPassages);
-    expect(new Set(shown.map((passage) => passage.document))).toEqual(
-      new Set(["Keeper", "Log 1", "Log 2"]),
-    );
-  });
-
   test("a reranker plugged into the core reorders the hits before they are grouped", async () => {
     const reranked: string[] = [];
     const reranker: Reranker = async (query, candidates) => {

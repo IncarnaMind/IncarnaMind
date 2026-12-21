@@ -782,8 +782,9 @@ for (const language of ["en", "zh-CN"] as const) {
       const again = line.getByTestId("meeting-fill-again");
       await expect(fix).toBeVisible({ timeout: 30_000 });
       await expect(again).toHaveText(words.retry);
-      // The widths where the pair used to split: the note's column is narrowest there.
-      await setWindowSize(app, window, language === "en" ? 1025 : 1125, 760);
+      // Widths where the sentence fills its row: the pair used to split there. Chinese needs the
+      // least window.
+      await setWindowSize(app, window, language === "en" ? 1025 : 900, 760);
       await motionSettled(window);
       await expect
         .poll(async () => {

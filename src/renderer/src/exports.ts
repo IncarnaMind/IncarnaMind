@@ -22,7 +22,7 @@ import {
 } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import { core, files } from "./core";
-import { describeError, errorMessage } from "./errors";
+import { describeError, saveErrorMessage } from "./errors";
 import * as exportChecks from "./exportChecks";
 import { ownMindsOf } from "./home";
 import { translateNow } from "./i18n";
@@ -172,24 +172,29 @@ export const useExports = create<{
   dismiss: () => set({ result: null }),
 }));
 
+type Settle = ((next: ExportResult | null) => void) & {
+  /**
+   * The step before saving was cancelled: the line shows again what it showed before, so a
+   * failure whose folder picker was cancelled stays, with its action (#1258).
+   */
+  back(): void;
+};
+
 // Null while the same Mind is still exporting, so a held ⇧⌘E makes one file; a newer export or a
 // dismissal wins over a late answer.
-function begin(
-  mindId: string,
-  kind: ExportKind,
-  tableId?: string,
-): ((next: ExportResult | null) => void) | null {
+function begin(mindId: string, kind: ExportKind, tableId?: string): Settle | null {
   const { result } = useExports.getState();
   if (result?.mindId === mindId && result.state === "saving") return null;
   useExports.setState({
     result: { mindId, state: "saving", format: kind, ...(tableId && { tableId }) },
   });
-  return (next) => {
+  const settle = (next: ExportResult | null) => {
     const current = useExports.getState().result;
     if (current?.mindId === mindId && current.state === "saving") {
       useExports.setState({ result: next });
     }
   };
+  return Object.assign(settle, { back: () => settle(result) });
 }
 
 async function keep(update: (preferences: ExportPreferences) => ExportPreferences) {
@@ -399,10 +404,21 @@ export async function answerCitationPlace(
 }
 
 /** What a failed export says: a PDF that couldn't be laid out is tried again, anything else says why. */
-function failedResult(mindId: string, format: ExportKind, failure: unknown): ExportResult {
+function failedResult(
+  mindId: string,
+  format: ExportKind,
+  failure: unknown,
+  tableId?: string,
+): ExportResult {
   return describeError(failure).wording?.key === "error.pdf.notLaidOut"
     ? { mindId, state: "not-laid-out", format }
-    : { mindId, state: "failed", format, message: errorMessage(failure, translateNow) };
+    : {
+        mindId,
+        state: "failed",
+        format,
+        ...(tableId && { tableId }),
+        message: saveErrorMessage(failure, translateNow),
+      };
 }
 
 const NO_CHECKS: SentenceChecksExported = {
@@ -431,7 +447,9 @@ function savedResult(
         "failures" in saved
           ? saved.failures.map(({ format, message, wording }) => ({
               format,
-              reason: wording ? translateNow(wording.key, wording.values) : message,
+              reason: wording
+                ? translateNow(wording.key, wording.values)
+                : saveErrorMessage(message, translateNow),
             }))
           : [],
       folder: saved.file.folder,
@@ -505,7 +523,7 @@ export async function exportMind(
       }
     }
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = await core.saveMindExport(mindId, options);
@@ -527,7 +545,7 @@ export async function exportCheckRecord(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     settle(savedResult(mindId, "check-record", await core.saveCheckRecord(mindId)));
@@ -549,7 +567,7 @@ export async function exportComparison(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = savedResult(
@@ -559,13 +577,7 @@ export async function exportComparison(
     );
     settle(saved && { ...saved, tableId });
   } catch (failure) {
-    settle({
-      mindId,
-      state: "failed",
-      format: COMPARISON_EXCEL,
-      tableId,
-      message: errorMessage(failure, translateNow),
-    });
+    settle(failedResult(mindId, COMPARISON_EXCEL, failure, tableId));
   }
 }
 
@@ -583,7 +595,7 @@ export async function exportComparisonCsv(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     const saved = savedResult(
@@ -597,13 +609,7 @@ export async function exportComparisonCsv(
     );
     settle(saved && { ...saved, tableId });
   } catch (failure) {
-    settle({
-      mindId,
-      state: "failed",
-      format: COMPARISON_CSV,
-      tableId,
-      message: errorMessage(failure, translateNow),
-    });
+    settle(failedResult(mindId, COMPARISON_CSV, failure, tableId));
   }
 }
 
@@ -615,17 +621,12 @@ export async function exportFigureSchedule(
   if (!settle) return;
   try {
     if (first && !(await first())) {
-      settle(null);
+      settle.back();
       return;
     }
     settle(savedResult(mindId, FIGURE_SCHEDULE_EXCEL, await core.saveFigureScheduleExport(mindId)));
   } catch (error) {
-    settle({
-      mindId,
-      format: FIGURE_SCHEDULE_EXCEL,
-      state: "failed",
-      message: errorMessage(error, translateNow),
-    });
+    settle(failedResult(mindId, FIGURE_SCHEDULE_EXCEL, error));
   }
 }
 

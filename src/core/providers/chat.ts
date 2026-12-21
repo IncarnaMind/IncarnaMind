@@ -15,7 +15,6 @@ import {
   type ChatProviderKind,
   type ChatReadiness,
   type CitationSupport,
-  type CloudReadPermit,
   type ConnectionTestResult,
   type DataFlowId,
   type DataKind,
@@ -99,13 +98,10 @@ interface ListAsked {
 }
 
 /**
- * The chat flow: what a Question sends to a cloud chat provider. While a
- * Connector is on, the core adds "tool-results" (what its Tools return),
- * which makes it ask again. Skill files and Analysis reports are named
- * whatever else is on: an Answer may send them with no Connector or script.
- * The names of Documents, another Mind a Question names and a Meeting's live
- * Transcript went before the lines named them: a User who allowed the flow
- * earlier is asked once more.
+ * The chat flow: what a Question sends to a cloud chat provider. Analysis
+ * reports are named whatever else is on. The names of Documents, another Mind
+ * a Question names and a Meeting's live Transcript went before the lines named
+ * them: a User who allowed the flow earlier is asked once more.
  */
 export const CHAT_FLOW_SENDS = [
   "blocks",
@@ -117,7 +113,6 @@ export const CHAT_FLOW_SENDS = [
   // A picture the User selects in a Note to ask about (#1937): it goes only when they ask, never
   // as part of the note's text.
   "pictures",
-  "skill-files",
   "analysis-results",
 ] as const;
 
@@ -827,10 +822,7 @@ export function createChat(options: {
     return row && isKnownRow(row) ? row : undefined;
   };
 
-  /**
-   * Whether `choice` can take requests on `flow` (Questions use "chat";
-   * automatic tagging uses "tagging", with its own consent).
-   */
+  /** Whether `choice` can take requests on `flow` (Questions use "chat"). */
   const readinessFor = async (
     choice: ChatModelChoice | null,
     flow: DataFlowId,
@@ -951,7 +943,7 @@ export function createChat(options: {
       // a cloud model in it asks once, at its first send. The line doesn't name what a
       // Connector's Tools return either: with one on, the first Question asks for that.
       const service = server.kind === "ollama" || jobsOnly ? null : rowService(row);
-      if (service) consent.choose(CHOSEN_PROVIDER_FLOWS, service, ["tool-results"]);
+      if (service) consent.choose(CHOSEN_PROVIDER_FLOWS, service);
       return toProvider(row);
     },
 
@@ -1495,7 +1487,7 @@ export function createChat(options: {
     /**
      * For Answers (#29): the default model, or `choice` from a Question's model
      * picker, after checking readiness and getting consent for its service on
-     * `flow` (automatic tagging passes "tagging"). `thinking: "off"` skips
+     * `flow`. `thinking: "off"` skips
      * thinking where the model can, for a short request on the chat flow;
      * the chat flow's other requests ask for a summary of the model's
      * reasoning, at the effort the catalog gives their kind of call (an
@@ -1508,30 +1500,12 @@ export function createChat(options: {
       choice?: ChatModelChoice,
       flow: DataFlowId = "chat",
       thinking?: Exclude<ChatModelSpec["thinking"], undefined>,
-      {
-        permit,
-        sends,
-        background = false,
-      }: { permit?: CloudReadPermit; sends?: readonly DataKind[]; background?: boolean } = {},
+      { sends, background = false }: { sends?: readonly DataKind[]; background?: boolean } = {},
     ): Promise<PreparedChatModel> {
       const readiness = await readinessFor(choice ?? settings.get().user.chatModel, flow);
-      const permitted = (service: ExternalService | null | undefined) =>
-        service !== null &&
-        service !== undefined &&
-        permit?.flow === flow &&
-        permit.serviceId === service.id;
-      let provider: ChatProvider;
-      let modelId: string;
-      if (readiness.ready) {
-        provider = readiness.provider;
-        modelId = readiness.modelId;
-      } else if (readiness.reason === "consent-declined" && permitted(readiness.provider.service)) {
-        provider = readiness.provider;
-        modelId = readiness.modelId;
-      } else {
-        throw new ChatNotReadyError(readiness);
-      }
-      if (provider.service && !permitted(provider.service)) {
+      if (!readiness.ready) throw new ChatNotReadyError(readiness);
+      const { provider, modelId } = readiness;
+      if (provider.service) {
         try {
           await consent.ensure(flow, provider.service, sends, { background });
         } catch (error) {
@@ -1542,9 +1516,19 @@ export function createChat(options: {
           throw error;
         }
       }
-      const apiKey = acceptsApiKey(provider.kind, provider.catalogId)
-        ? await secrets.get(keyName(provider.id))
+      // Read again: the keyring can change while consent is asked for.
+      const key = acceptsApiKey(provider.kind, provider.catalogId)
+        ? await secrets.tryRead(keyName(provider.id))
         : null;
+      if (key?.unreadable) {
+        throw new ChatNotReadyError({
+          ready: false,
+          reason: "api-key-unreadable",
+          provider,
+          modelId,
+        });
+      }
+      const apiKey = key?.secret ?? null;
       // Ollama on this computer (its cloud models too, which it forwards) is asked first, so that
       // it not running is said at once rather than after a request's retries.
       if (
@@ -1557,8 +1541,8 @@ export function createChat(options: {
       }
       const profile = await profileFor(provider.kind, provider.baseUrl, modelId);
       checkCanChat(profile, modelId);
-      // The calls that don't write the Answer (tagging, classifying, an Answer's search query)
-      // skip thinking where they can.
+      // The calls that don't write the Answer (an Answer's search query, for one) skip thinking
+      // where they can.
       const reasoning = thinking ?? (flow === "chat" ? "summary" : "off");
       const row: ProviderRow = {
         id: provider.id,
@@ -1594,7 +1578,6 @@ export function createChat(options: {
         ),
         flow,
         provider.service,
-        permit,
       );
       const support = startingSupport(capabilities);
       const prepared = {

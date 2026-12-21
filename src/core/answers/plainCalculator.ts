@@ -7,12 +7,11 @@
  * means is the model's to say, in its label and shown text.
  */
 import { MAX_INPUTS_PER_FIGURE } from "../../shared/calculatedFigures";
-import { FORMULA_VERSION, sameNumber } from "../../shared/formula";
+import { FORMULA_VERSION } from "../../shared/formula";
 import { anchorsCovered, quoteInUnits } from "../../shared/locations";
 import {
   digitsOf,
   locate,
-  notInQuote,
   type PlainInput,
   workPlain,
   writtenNumbers,
@@ -20,7 +19,6 @@ import {
 } from "../../shared/plainFigures";
 import { anchorsOf, cellNumber } from "../../shared/units";
 import type { CalculatedFigure, FigureInput } from "../api";
-import { WORKBOOK_TOOLS } from "../tools";
 import {
   type CalculationSessionOptions,
   FIX_FIGURES,
@@ -51,8 +49,6 @@ interface GivenFigure {
   shown: string;
   formula: string;
   inputs: GivenInput[];
-  /** Numbers written in the formula that the model says are constants of the arithmetic. */
-  constants: number[];
 }
 
 const fields = (value: unknown): Record<string, unknown> =>
@@ -102,10 +98,6 @@ function givenFigure(value: unknown): GivenFigure {
     shown: text(figure.shown) ?? "",
     formula: text(figure.formula) ?? "",
     inputs: givenList(figure.inputs).map(givenInput),
-    constants: givenList(figure.constants).flatMap((each) => {
-      const value = plainValue(each);
-      return value === null ? [] : [value];
-    }),
   };
 }
 
@@ -283,17 +275,6 @@ export function createPlainCalculator(options: CalculationSessionOptions) {
     if ("problems" in worked)
       return { problems: worked.problems.map((problem) => `${lead} ${problem}`) };
     const cells = placed.map(({ quoted, value }) => cellOf(quoted, value));
-    const whatIf = whatIfProblem(
-      lead,
-      given,
-      placed.map(({ input, quoted }, at) => ({
-        name: input.name,
-        quoted,
-        cell: cells[at] ?? null,
-      })),
-      worked.literals,
-    );
-    if (whatIf) return { problems: [whatIf] };
     const inputs = placed.map(({ input, value, quoted }, at) =>
       plainFigureInput(
         input,
@@ -330,42 +311,6 @@ export function createPlainCalculator(options: CalculationSessionOptions) {
         })),
       ),
     };
-  }
-
-  /**
-   * A number written into a figure's formula beside a cell its workbook's formulas work out or read
-   * (#2372): a what-if worked out by hand leaves out every formula between them. Null when there is
-   * none, or the model named each such number a constant of the arithmetic.
-   */
-  function whatIfProblem(
-    lead: string,
-    given: GivenFigure,
-    inputs: readonly { name: string; quoted: Quoted; cell: FigureInput["cell"] }[],
-    literals: readonly { text: string; value: number }[],
-  ): string | null {
-    const { partOfFormulas } = options;
-    if (!partOfFormulas) return null;
-    const written = literals.filter(
-      (literal) =>
-        literal.value !== 0 &&
-        literal.value !== 1 &&
-        !given.constants.some((constant) => sameNumber(constant, literal.value)),
-    );
-    if (written.length === 0) return null;
-    const cells = inputs.flatMap(({ name, quoted, cell }) => {
-      const sheet = cell?.sheet;
-      return cell && sheet && partOfFormulas(quoted.citation, sheet, cell.ref)
-        ? [{ name, at: `${sheet}!${cell.ref}`, book: quoted.citation.documentName }]
-        : [];
-    });
-    const [first] = cells;
-    if (!first) return null;
-    const texts = [...new Set(written.map((literal) => literal.text))];
-    const numbers =
-      texts.length < 2 ? texts.join("") : `${texts.slice(0, -1).join(", ")} and ${texts.at(-1)}`;
-    const beside = cells.map((cell) => `${cell.name} (${cell.at})`).join(", ");
-    const one = texts.length === 1;
-    return `${lead}: ${numbers} ${one ? "is" : "are"} written into its formula beside ${beside} of ${first.book}, cells that workbook's own formulas work out or read. If ${one ? "it" : "one of them"} is a value the Question supposes for one of the workbook's inputs, this figure is a what-if, and calculate would leave out every formula between that input and the figure: call ${WORKBOOK_TOOLS.whatIf} with the figure's cell, and each input the Question supposes with its new value, instead. Only if ${one ? "it" : "each"} is a constant of the arithmetic itself (12 months in a year, say), give ${one ? "it" : "them"} as "constants" on this figure and call calculate again.`;
   }
 
   function calculate(list: readonly unknown[], { structured = false }: CiteOptions = {}): string {
@@ -444,40 +389,6 @@ export function createPlainCalculator(options: CalculationSessionOptions) {
       calls = 0;
     },
 
-    /**
-     * A number a Passage gives, as an Analysis takes it (#447): the value the model says the code
-     * reads, confirmed by its digits in its quote, as an input of `calculate` is.
-     */
-    number(raw: unknown): { input: FigureInput } | { problem: string } {
-      const given = givenInput(raw);
-      if (given.value === null)
-        return { problem: "give value, the number the code reads, as a plain number." };
-      const place = quoteOf(given, {});
-      if (typeof place === "string") return { problem: place };
-      const { quote } = place.quoted.citation;
-      const found = locate(given.value, quote, given.written);
-      if (!found) return { problem: notInQuote(given.value, quote) };
-      if (place.unsure.some((word) => word.includes(found.chars) || found.chars.includes(word)))
-        return { problem: UNSURE_INPUT };
-      const input = plainFigureInput(
-        given,
-        given.value,
-        place.quoted,
-        found,
-        cellOf(place.quoted, given.value),
-      );
-      // Checked now, as the Analysis runs on it now.
-      return { input: { ...input, citation: { ...input.citation, ...place.quoted.check() } } };
-    },
-
-    /** Records a figure an Analysis or a workbook's formulas gave (#447, #2347) under the next free marker above `above`. */
-    record(figure: CalculatedFigure, cited: readonly QuoteInput[] = [], above = 0): number {
-      const marker = Math.max(above, ...recorded.keys()) + 1;
-      recorded.set(marker, { figure, quotes: [], cited });
-      options.onRecord?.(marker, figure);
-      return marker;
-    },
-
     /** The figures given in structured output that couldn't be worked out, by marker. */
     problems(): FigureProblem[] {
       return [...failed.values()].sort((a, b) => a.marker - b.marker);
@@ -510,5 +421,3 @@ export function createPlainCalculator(options: CalculationSessionOptions) {
     },
   };
 }
-
-export type PlainCalculator = ReturnType<typeof createPlainCalculator>;

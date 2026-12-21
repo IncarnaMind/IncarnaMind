@@ -7,6 +7,7 @@ import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { buttonStyle } from "../ui";
 
 interface SummaryOption {
@@ -21,7 +22,7 @@ export function MeetingSummarySetting() {
   const t = useT();
   const selected = useAppStore((state) => state.settings?.device.meetingSummaryRoute) ?? "";
   const notesAgentId = useAppStore((state) => state.settings?.device.meetingNotesAgentId);
-  const update = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const openSettings = useAppStore((state) => state.openSettings);
   const readiness = useAppStore((state) => state.chatReadiness);
   const nameOf = useModelNames();
@@ -98,7 +99,7 @@ export function MeetingSummarySetting() {
   const choose = (value: string) => {
     if (value === "") {
       setPendingState(null);
-      void update({ device: { meetingSummaryRoute: null } });
+      void save({ device: { meetingSummaryRoute: null } });
       return;
     }
     if (activeOption?.route === value) {
@@ -114,7 +115,7 @@ export function MeetingSummarySetting() {
     if (!pending) return;
     const chosen = pending;
     setPendingState(null);
-    void update({
+    void save({
       device: {
         meetingNotesAgentId: chosen.kind === "agent" ? chosen.route : null,
         meetingSummaryRoute: chosen.route,
@@ -243,6 +244,7 @@ export function MeetingSummarySetting() {
           </div>
         </div>
       )}
+      <SettingSaveProblem failed={failed} setting={t("meetings.summary.setting")} />
     </SettingsRow>
   );
 }

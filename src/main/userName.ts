@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
 import type { Logger } from "../core/adapters";
+import { messageOf } from "../shared/errorMessage";
 
 let known: string | null = null;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The User's full name as macOS keeps it for their account ("Priya Raman"),
@@ -36,4 +35,21 @@ export function systemUserName(log: Logger): string {
   }
   known = name;
   return name;
+}
+
+/**
+ * Caches `app.getPreferredSystemLanguages()` briefly so repeated translations on Windows do not
+ * issue a Win32 locale query on every settings read.
+ */
+export function cachedSystemLanguages(
+  read: () => readonly string[],
+  ttlMs = 5_000,
+): () => readonly string[] {
+  let cached: { at: number; value: readonly string[] } | null = null;
+  return () => {
+    const now = Date.now();
+    if (cached && now >= cached.at && now - cached.at < ttlMs) return cached.value;
+    cached = { at: now, value: read() };
+    return cached.value;
+  };
 }

@@ -9,6 +9,7 @@ import { realpath } from "node:fs/promises";
 import type { Writable } from "node:stream";
 import {
   type OwnAiAsk,
+  type OwnAiDeliverPrompt,
   type OwnAiEnd,
   type OwnAiFailure,
   type OwnAiLimit,
@@ -19,6 +20,7 @@ import {
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
   object,
@@ -42,8 +44,9 @@ import {
   questionOf,
   refusalOf,
 } from "./codexAsks";
+import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
-import { createCodexStepPreviews } from "./codexStepPreviews";
+import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
@@ -58,6 +61,8 @@ import {
   type Places,
 } from "./ownPlaces";
 import { traceProgram } from "./requestProgramTrace";
+import { onHardStop } from "./stopGrace";
+import { createStreamedPart } from "./streamedPartText";
 import { shortenPlaces, withShortenedToolPaths } from "./toolOutput";
 
 /**
@@ -74,7 +79,7 @@ const TOOL_TIMEOUT_SEC = 120;
  * its model as a seventh (#3948). Called directly, the Tools would go one call at a time, as this
  * Codex asks its model for no parallel calls.
  */
-const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints IncarnaMind's skill or what its Tools return, such as Documents read with \`read_passages\`, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole: every part of every Document you read, before you write. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
+const SCRIPT_OUTPUT = `Codex gives you at most 10,000 tokens of what one \`exec\` script prints and cuts the middle out of the rest, and a Tool result a script stores or picks lines from without printing never reaches you. When a script prints what IncarnaMind's Tools return, start it with \`// @exec: {"max_output_tokens": ${TOOL_OUTPUT_TOKENS}}\` and print every result whole. If a script yields and you call \`wait\`, pass \`max_tokens: ${TOOL_OUTPUT_TOKENS}\` as well.`;
 /**
  * How long one of Codex's own steps, or a compaction, keeps the run from counting as stalled when
  * its end never comes: as long as a run's compaction may take (src/main/ownAi.ts).
@@ -92,6 +97,10 @@ function failureOf(error: unknown): OwnAiFailure | null {
   if (info === "unauthorized") return "signed-out";
   if (info === "usageLimitExceeded" || info === "sessionBudgetExceeded") return "plan-limit";
   if (info === "contextWindowExceeded") return "too-long";
+  // Codex retried and never reached its service: no status means no answer came back at all.
+  const failed = object(info);
+  const connection = failed.httpConnectionFailed ?? failed.responseStreamConnectionFailed;
+  if (connection !== undefined && object(connection).httpStatusCode == null) return "offline";
   return null;
 }
 
@@ -107,7 +116,7 @@ export interface CodexConversation {
   instructions: string;
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
-  deliverPrompt?: () => string;
+  deliverPrompt?: OwnAiDeliverPrompt;
   /** The thread Codex keeps the conversation as, to continue; null for a new one. */
   thread: string | null;
   /** Told the thread's id once Codex opened it, before the prompt goes. */
@@ -131,6 +140,8 @@ export interface CodexConversation {
   signal: AbortSignal;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Any other stop, even during the User's Stop's grace: it ends the turn at once (#4144). */
+  hardStop?: AbortSignal;
   /** Bounded grace window for protocol-native `turn/interrupt` before forcing tree termination. */
   stopGraceMs?: number;
   maxBytes: number;
@@ -210,7 +221,7 @@ export async function runCodexConversation(
     child = await processes.spawn(
       run.path,
       [...APP_SERVER_ARGS, "-c", "check_for_update_on_startup=false"],
-      { cwd: run.cwd, env: { ...run.server.env }, processGroup: true },
+      { cwd: run.cwd, env: { ...run.server.env, [HOSTED_RUN_ENV]: "1" }, processGroup: true },
     );
     const closed = new Promise((resolve) => child?.once("close", resolve));
     tree = wholeTree(child, closed, run.processes);
@@ -236,8 +247,9 @@ export async function runCodexConversation(
     return true;
   };
   // Codex's own steps going, by their item's id, and its file changes, which its question names.
-  const ownSteps = new Map<string, NoteAction>();
+  const ownSteps = createCodexOwnSteps(progress);
   const startedItems = new Set<string>();
+  const deniedItems = new Set<string>();
   const fileItems = new Map<string, Record<string, unknown>>();
   // When each began: one whose end never comes stops keeping the run from stalling (STEP_MS).
   const going = new Map<string, number>();
@@ -258,7 +270,7 @@ export async function runCodexConversation(
   let limitInfo: OwnAiLimit | undefined;
   let reply = "";
   // The words of each message as they come, by its item's id, until the message comes whole.
-  const written = new Map<string, string>();
+  const written = new Map<string, ReturnType<typeof createStreamedPart>>();
   const ourTools = new Map<string, string>();
   const wordsOf = (id: string) => `words ${id}`;
   let toldHeard = Number.NEGATIVE_INFINITY;
@@ -355,6 +367,16 @@ export async function runCodexConversation(
     return { kind: "failed", reason: "service" };
   };
 
+  const deliveredPrompt = (): string => {
+    if (!run.deliverPrompt) return run.prompt;
+    try {
+      return run.deliverPrompt();
+    } catch (error) {
+      console.warn("Could not deliver Codex turn prompt:", error);
+      return run.deliverPrompt.plain;
+    }
+  };
+
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);
     const id = object(result.thread).id;
@@ -378,14 +400,14 @@ export async function runCodexConversation(
         mode,
         sandboxed: asking.sandboxed,
       });
-      void run.kept(id).then(
-        () => startTurn(run.deliverPrompt ?? run.prompt, null),
-        (error: unknown) => {
+      void run
+        .kept(id)
+        .then(() => startTurn(deliveredPrompt(), null))
+        .catch((error: unknown) => {
           console.warn("Could not keep the id of Codex's thread:", error);
           if (warm) void warm.close();
           else tree?.end();
-        },
-      );
+        });
       return undefined;
     });
     return undefined;
@@ -415,7 +437,7 @@ export async function runCodexConversation(
       asking.sandboxed = alreadyOpen.sandboxed;
       if (alreadyOpen.mode) progress?.({ kind: "mode", mode: alreadyOpen.mode });
       if (alreadyOpen.model !== "") progress?.({ kind: "model", model: alreadyOpen.model });
-      startTurn(run.prompt, null);
+      startTurn(deliveredPrompt(), null);
       return;
     }
     // The id comes from a file of IncarnaMind's: a thread of another folder is never resumed here.
@@ -465,14 +487,13 @@ export async function runCodexConversation(
           ourTools.delete(step);
           progress?.({ kind: "tool", name: refusedOurTool, id: step, done: true, failed: true });
         } else {
-          progress?.({
-            kind: "own",
-            id: step,
-            action: ownSteps.get(step) ?? {
-              kind: "other",
-              value: text(meta.tool_name) || text(params.reason) || method,
-            },
-            state: "refused",
+          if (step !== "") {
+            deniedItems.add(step);
+            ownSteps.forgetMapped(step);
+          }
+          ownSteps.refuse(step, {
+            kind: "other",
+            value: text(meta.tool_name) || text(params.reason) || method,
           });
         }
       }
@@ -481,20 +502,23 @@ export async function runCodexConversation(
     const waiting = new AbortController();
     questions.set(id, waiting);
     const { answer, ...asked } = question;
-    const finishRefusedOurTool = () => {
+    const finishRefusedStep = () => {
       const step = text(params.itemId);
       if (step === "") return;
+      deniedItems.add(step);
+      ownSteps.forgetMapped(step);
       const toolName = ourTools.get(step);
       if (toolName === undefined) return;
       ourTools.delete(step);
       progress?.({ kind: "tool", name: toolName, id: step, done: true, failed: true });
     };
+    if (asked.step !== null) ownSteps.dropProvisional(asked.step);
     own
       .ask(asked, waiting.signal)
       .then(
         (given) => {
           if (questions.get(id) === waiting && !waiting.signal.aborted) {
-            if (given === "deny") finishRefusedOurTool();
+            if (given === "deny") finishRefusedStep();
             const answered = answer(given);
             if (answered.decision === "cancel") cancelled = true;
             writer.respond(id, answered);
@@ -507,7 +531,7 @@ export async function runCodexConversation(
             "A question of Codex's couldn't wait on the User, so it was refused:",
             error instanceof Error ? error.name : "unknown",
           );
-          finishRefusedOurTool();
+          finishRefusedStep();
           const refused = answer("deny");
           if (refused.decision === "cancel") cancelled = true;
           writer.respond(id, refused);
@@ -527,6 +551,23 @@ export async function runCodexConversation(
       : `${type}\u0000${id}`;
   };
 
+  const actionsForItem = (
+    item: Record<string, unknown>,
+    denied = false,
+  ): { actions: NoteAction[]; mapped: boolean; search?: true } => {
+    if (item.type === "commandExecution" && !denied && !deniedItems.has(text(item.id))) {
+      const mapped = codexCommandActionsOf(item, places);
+      if (mapped)
+        return {
+          actions: mapped.actions,
+          mapped: true,
+          ...(mapped.search && { search: true as const }),
+        };
+    }
+    const single = itemActionOf(item, places, asking.steering, SERVER);
+    return { actions: single ? [single] : [], mapped: false };
+  };
+
   const itemStarted = (item: Record<string, unknown>) => {
     const id = text(item.id);
     const key = itemKey(item);
@@ -541,7 +582,7 @@ export async function runCodexConversation(
     }
     if (item.type === "agentMessage") {
       previews.finishThinking();
-      written.set(id, "");
+      written.set(id, createStreamedPart(id !== "" ? id : undefined));
       return;
     }
     if (item.type === "reasoning") {
@@ -579,17 +620,17 @@ export async function runCodexConversation(
       openCommands.add(id);
     }
     if (item.type === "fileChange") fileItems.set(id, item);
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (!action || id === "") {
+    const { actions, mapped, search } =
+      id === "" ? { actions: [], mapped: false, search: undefined } : actionsForItem(item);
+    if (actions.length === 0) {
       if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
         progress?.({ kind: "outside" });
       }
       return;
     }
     previews.finishThinking();
-    ownSteps.set(id, action);
     going.set(id, performance.now());
-    progress?.({ kind: "own", id, action, state: "going" });
+    ownSteps.start(id, actions, mapped, search);
   };
 
   const itemCompleted = (item: Record<string, unknown>) => {
@@ -603,7 +644,7 @@ export async function runCodexConversation(
       const said = text(item.text);
       if (said.trim() === "") return;
       reply = said;
-      progress?.({ kind: "said", text: said });
+      progress?.({ kind: "said", text: said, ...(id !== "" && { partId: id }) });
       return;
     }
     if (item.type === "reasoning") {
@@ -653,29 +694,17 @@ export async function runCodexConversation(
       (item.type === "commandExecution" &&
         typeof item.exitCode === "number" &&
         item.exitCode !== 0);
+    const wasDenied = id !== "" && deniedItems.delete(id);
     const output = previews.takeOutput(id, item);
-    const existing = ownSteps.get(id);
-    if (existing) {
-      ownSteps.delete(id);
-      progress?.({
-        kind: "own",
-        id,
-        action: existing,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
-      return;
-    }
+    if (ownSteps.finishExisting(id, failed, output)) return;
     if (wasStarted) return;
-    const action = itemActionOf(item, places, asking.steering, SERVER);
-    if (action && id !== "") {
-      progress?.({
-        kind: "own",
-        id,
-        action,
-        state: failed ? "failed" : "done",
-        ...(output && { output }),
-      });
+    const { actions, mapped, search } =
+      id === ""
+        ? { actions: [], mapped: false, search: undefined }
+        : actionsForItem(item, wasDenied);
+    if (mapped && item.status === "declined") return;
+    if (actions.length > 0) {
+      ownSteps.finishDirect(id, actions, failed, output, search);
     } else if (!CODEX_CONVERSATION_ONLY_ITEM_TYPES.has(text(item.type))) {
       progress?.({ kind: "outside" });
     }
@@ -731,6 +760,7 @@ export async function runCodexConversation(
       stopGraceTimer = undefined;
       hardStop.abort(abortReason());
     }, run.stopGraceMs ?? DEFAULT_CODEX_STOP_GRACE_MS);
+    onHardStop(run.hardStop, clearStopGrace, () => hardStop.abort(abortReason()));
   };
   if (warm) {
     if (run.signal.aborted) {
@@ -840,6 +870,7 @@ export async function runCodexConversation(
         }
         if (warm?.cachedModels && warm.cachedModels.length > 0) {
           progress?.({ kind: "models", models: [...warm.cachedModels] });
+          if (run.signal.aborted) return;
           openThread();
           return;
         }
@@ -847,11 +878,14 @@ export async function runCodexConversation(
           const listed = codexModelsOf(object(models.result));
           if (warm && listed.length > 0) warm.cachedModels = listed;
           if (listed.length > 0) progress?.({ kind: "models", models: listed });
+          if (run.signal.aborted) return undefined;
           openThread();
           return undefined;
         });
       };
       if (warm?.initialized) {
+        // Its server answered its start already: from here the stall limit waits on it (#4213).
+        progress?.({ kind: "heard" });
         afterInit();
       } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {
@@ -907,10 +941,11 @@ export async function runCodexConversation(
       else if (method === "item/completed") itemCompleted(object(params.item));
       else if (method === "item/agentMessage/delta") {
         const id = text(params.itemId);
-        const said = `${written.get(id) ?? ""}${text(params.delta)}`;
-        written.set(id, said);
-        kept.hold(wordsOf(id), Buffer.byteLength(said));
-        if (said.trim() !== "") progress?.({ kind: "said", text: said });
+        const part = written.get(id) ?? createStreamedPart(id !== "" ? id : undefined);
+        if (!written.has(id)) written.set(id, part);
+        const step = part.append(text(params.delta));
+        kept.hold(wordsOf(id), Buffer.byteLength(part.text()));
+        if (step) progress?.(step);
       } else if (
         method === "item/reasoning/textDelta" ||
         method === "item/reasoning/summaryTextDelta"

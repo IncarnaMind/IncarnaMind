@@ -12,8 +12,8 @@ import {
   judgedOtherwise,
   type NoteFooting,
 } from "../../../shared/claimChecks";
-import { mindCheckOf } from "../../../shared/mindCheck";
 import { isVerifiedBlock, readVerification, type Verification } from "../../../shared/verification";
+import { workbookCellLines } from "../../../shared/workbookCell";
 import {
   importedSheetPages,
   liveWorkbookSheets,
@@ -23,7 +23,6 @@ import {
   type WorkbookRowInput,
   type WorkbookTableInput,
   workbookCellRowNumber,
-  workbookCellSpans,
   workbookFramingSheets,
   workbookItemKey,
   workbookReadBy,
@@ -37,6 +36,7 @@ import {
   type SearchScope,
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
+import { skippedIn } from "../../referenceChecks/list";
 import {
   framesAbove,
   type SectionsRead,
@@ -57,7 +57,9 @@ import {
   wordsOf,
   workbookCellsOfCheck,
 } from "./sentences";
+import { cachedPerVerification } from "./standingCache";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
+import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
 // A total's footing is worked out, never a model's check of it: what a run sends reads each total's
 // own check alone, so one that couldn't be made is sent whether a cell out in another check holds
@@ -84,92 +86,81 @@ function rootFragment(element: Y.XmlElement): Y.XmlFragment | null {
  * Extracts every table in `blocks` into the shared pure `WorkbookTableInput[]` shape so core and
  * renderer compute bit-identical per-cell bases and skip keys (#3920).
  */
-export function workbookTablesFromBlocks(
-  blocks: Y.XmlFragment,
-  verification: Verification,
-): WorkbookTableInput[] {
-  const workbook = workbookCellsOf(verification);
-  const cellsMap = verification.workbook?.cells;
-  const tables: WorkbookTableInput[] = [];
-  for (const child of blocks.toArray()) {
-    if (!(child instanceof Y.XmlElement) || child.nodeName !== "table") continue;
-    const before = child.prevSibling;
-    const caption =
-      before instanceof Y.XmlElement && before.nodeName !== "table" ? wordsOf(before).trim() : "";
-    const beforeId =
-      before instanceof Y.XmlElement ? before.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-    const fallbackSheetPage =
-      typeof beforeId === "string" ? (verification.pages[beforeId] ?? null) : null;
-    const rowEls = child
-      .toArray()
-      .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-    const headerRowEl = rowEls.find((each) => {
-      const firstCell = each.toArray()[0];
-      return firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
-    });
-    const headings = headerRowEl
-      ? headerRowEl.toArray().map((cell) => {
-          const para = cell instanceof Y.XmlElement ? cell.toArray()[0] : null;
-          return para instanceof Y.XmlElement ? wordsOf(para).trim() : "";
-        })
-      : [];
-    const rows: WorkbookRowInput[] = [];
-    for (const rowEl of rowEls) {
-      if (rowEl.nodeName !== "tableRow") continue;
-      let isHeader = false;
-      let sheetPage: number | null = null;
-      let excelRow: number | null = null;
-      const cells: WorkbookCellInput[] = [];
-      for (const cellEl of rowEl.toArray()) {
-        if (cellEl instanceof Y.XmlElement && cellEl.nodeName === "tableHeader") isHeader = true;
-        const para = cellEl instanceof Y.XmlElement ? cellEl.toArray()[0] : null;
-        const rawId = para instanceof Y.XmlElement ? para.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
-        const blockId = typeof rawId === "string" ? rawId : "";
-        if (blockId !== "") {
-          if (sheetPage === null) {
-            const page = verification.pages[blockId];
-            if (page !== undefined) sheetPage = page;
+export const workbookTablesFromBlocks = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification): readonly WorkbookTableInput[] => {
+    const workbook = workbookCellsOf(verification);
+    const cellsMap = verification.workbook?.cells;
+    const tables: WorkbookTableInput[] = [];
+    for (const child of blocks.toArray()) {
+      if (!(child instanceof Y.XmlElement) || child.nodeName !== "table") continue;
+      const before = child.prevSibling;
+      const caption =
+        before instanceof Y.XmlElement && before.nodeName !== "table" ? wordsOf(before).trim() : "";
+      const beforeId =
+        before instanceof Y.XmlElement ? before.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+      const fallbackSheetPage =
+        typeof beforeId === "string" ? (verification.pages[beforeId] ?? null) : null;
+      const rowEls = child
+        .toArray()
+        .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
+      const headerRowEl = rowEls.find((each) => {
+        const firstCell = each.toArray()[0];
+        return firstCell instanceof Y.XmlElement && firstCell.nodeName === "tableHeader";
+      });
+      const headings = headerRowEl
+        ? headerRowEl
+            .toArray()
+            .map((cell) =>
+              cell instanceof Y.XmlElement ? workbookCellLines(cell, cellTree).text : "",
+            )
+        : [];
+      const rows: WorkbookRowInput[] = [];
+      for (const rowEl of rowEls) {
+        if (rowEl.nodeName !== "tableRow") continue;
+        let isHeader = false;
+        let sheetPage: number | null = null;
+        let excelRow: number | null = null;
+        const cells: WorkbookCellInput[] = [];
+        for (const cellEl of rowEl.toArray()) {
+          if (cellEl instanceof Y.XmlElement && cellEl.nodeName === "tableHeader") isHeader = true;
+          const lines =
+            cellEl instanceof Y.XmlElement ? workbookCellLines(cellEl, cellTree, cellsMap) : null;
+          const blockId = lines?.blockId ?? "";
+          if (blockId !== "") {
+            if (sheetPage === null) {
+              const page = verification.pages[blockId];
+              if (page !== undefined) sheetPage = page;
+            }
+            if (excelRow === null) {
+              const ref = cellsMap?.[blockId];
+              if (ref) excelRow = workbookCellRowNumber(ref);
+            }
           }
-          if (excelRow === null) {
-            const ref = cellsMap?.[blockId];
-            if (ref) excelRow = workbookCellRowNumber(ref);
-          }
+          const isFormula = blockId !== "" && workbook?.formulas.has(blockId) === true;
+          const isTyped = blockId !== "" && workbook?.typed?.has(blockId) === true;
+          const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
+          cells.push({
+            blockId,
+            text: lines?.text ?? "",
+            ...(lines?.head !== undefined && { head: lines.head }),
+            isFormula,
+            isTyped,
+            ...(cellRef && { cellRef }),
+            sentences: !isHeader && lines && blockId !== "" ? lines.sentences() : [],
+          });
         }
-        const rawText = para instanceof Y.XmlElement ? wordsOf(para) : "";
-        const text = rawText.trim();
-        const isFormula = blockId !== "" && workbook?.formulas.has(blockId) === true;
-        const isTyped = blockId !== "" && workbook?.typed?.has(blockId) === true;
-        const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
-        const sentences: { blockId: string; occurrence: number; text: string }[] = [];
-        if (!isHeader && blockId !== "") {
-          const occurrences = new Map<string, number>();
-          for (const span of workbookCellSpans(rawText)) {
-            const sentenceText = rawText.slice(span.from, span.to);
-            const occurrence = occurrences.get(sentenceText) ?? 0;
-            occurrences.set(sentenceText, occurrence + 1);
-            sentences.push({ blockId, occurrence, text: sentenceText });
-          }
-        }
-        cells.push({
-          blockId,
-          text,
-          isFormula,
-          isTyped,
-          ...(cellRef && { cellRef }),
-          sentences,
-        });
+        rows.push({ excelRow, sheetPage, isHeader, cells });
       }
-      rows.push({ excelRow, sheetPage, isHeader, cells });
+      tables.push({
+        caption,
+        headings,
+        rows,
+        ...(fallbackSheetPage !== null && { sheetPage: fallbackSheetPage }),
+      });
     }
-    tables.push({
-      caption,
-      headings,
-      rows,
-      ...(fallbackSheetPage !== null && { sheetPage: fallbackSheetPage }),
-    });
-  }
-  return tables;
-}
+    return tables;
+  },
+);
 
 /**
  * Resolves the unified per-cell workbook basis and active skips for `blocks` using the shared
@@ -188,39 +179,39 @@ export function resolveWorkbookBasisFromBlocks(
   );
 }
 
+type ReadonlySheets = Readonly<Record<string, string>>;
+
 /**
  * Each sheet's text patched from the same resolved table rows that `resolveWorkbookBasisFromBlocks`
  * stands on (#3920, #3974): preserves unimported cover/notes sheets, keeps the general preview
  * bounded, includes every framing row (even past the preview cut) and drops deleted imported rows.
  */
-export function liveSheetText(
-  blocks: Y.XmlFragment,
-  verification: Verification,
-): Record<string, string> | undefined {
-  const stored = verification.sheets;
-  if (!stored) return undefined;
-  if (!verification.workbook?.cells) return { ...stored };
-  return liveWorkbookSheets(
-    workbookTablesFromBlocks(blocks, verification),
-    stored,
-    importedSheetPages(verification.pages),
-  );
-}
+export const liveSheetText = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification): ReadonlySheets | undefined => {
+    const stored = verification.sheets;
+    if (!stored) return undefined;
+    if (!verification.workbook?.cells) return { ...stored };
+    return liveWorkbookSheets(
+      workbookTablesFromBlocks(blocks, verification),
+      stored,
+      importedSheetPages(verification.pages),
+    );
+  },
+);
 
 /** Each sheet's resolved framing rows only, for bounded delivery when full previews exceed the Tool result bound (#3974). */
-export function liveSheetFramingText(
-  blocks: Y.XmlFragment,
-  verification: Verification,
-): Record<string, string> | undefined {
-  const stored = verification.sheets;
-  if (!stored) return undefined;
-  if (!verification.workbook?.cells) return { ...stored };
-  return workbookFramingSheets(
-    workbookTablesFromBlocks(blocks, verification),
-    stored,
-    importedSheetPages(verification.pages),
-  );
-}
+export const liveSheetFramingText = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification): ReadonlySheets | undefined => {
+    const stored = verification.sheets;
+    if (!stored) return undefined;
+    if (!verification.workbook?.cells) return { ...stored };
+    return workbookFramingSheets(
+      workbookTablesFromBlocks(blocks, verification),
+      stored,
+      importedSheetPages(verification.pages),
+    );
+  },
+);
 
 /** The slide a deck's line is on, as the file holds it (#3455); null for a line of no slide. */
 export function slideOf(
@@ -471,8 +462,10 @@ export function fileCheckLines(
   const doc = blocks.doc;
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
+  const perCell = isPerCellWorkbook(verification);
   return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
-    if (!isVerifiedBlock(doc, verification, sentence.blockId)) return [];
+    const knownBy = perCell ? cellBlockIdOf(sentence.element, workbook?.cells) : sentence.blockId;
+    if (!isVerifiedBlock(doc, verification, knownBy)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
     if (row === "not-a-claim") return [];
     const said = row ? row.claim : claimTextOf(sentence);
@@ -540,9 +533,6 @@ function fileNow(
 
 const verificationIn = (blocks: Y.XmlFragment): Verification | null =>
   blocks.doc ? (readVerification(blocks.doc.getMap<unknown>(MIND_SETTINGS_FIELD)) ?? null) : null;
-
-const skippedIn = (blocks: Y.XmlFragment): ReadonlySet<string> =>
-  new Set((blocks.doc ? mindCheckOf(blocks.doc)?.skipped : undefined) ?? []);
 
 /**
  * What each result in `blocks` that keeps what it was judged with would be judged with now, by

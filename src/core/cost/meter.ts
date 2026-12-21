@@ -1,7 +1,7 @@
 /**
  * The one counter every cloud chat model request goes through (#83): Answers
- * and their Runs, the calls that don't write the Answer, tagging,
- * classification, suggestions and Edit with AI. `Chat.prepareModel` wraps
+ * and their Runs, the calls that don't write the Answer, suggestions and
+ * Edit with AI. `Chat.prepareModel` wraps
  * each model it hands out, so nothing above it needs to know.
  *
  * - A request billed per token (catalog/billing) with a known price is first
@@ -47,14 +47,13 @@ import type {
   RunEstimate,
   RunEstimateInput,
 } from "../api";
-import { isRecord } from "../errors";
 import type { Price } from "../providers/catalog/types";
 import { ChatGptPlanError } from "../providers/chatgpt/errors";
 import type { ChatLanguageModel } from "../providers/models";
 import { tokenUsageOf } from "../providers/promptCache";
 import { CostCapError, PlanLimitError, RunBudgetError } from "../providers/providerErrors";
 import { retryAfterMs } from "../providers/retryAfter";
-import { searchFee, searchFeeOf } from "../providers/webSearch";
+import { searchFeeOf } from "../providers/webSearch";
 import { currentTask } from "../runs/current";
 import type { TokenUsage } from "../runs/engine";
 import type { Database } from "../storage";
@@ -226,24 +225,6 @@ export interface EstimatedRead {
   most: readonly EstimatedRequest[];
 }
 
-/** A request's own web searches (#128), by the name the request gives each, with what one costs. */
-function searchesOffered(tools: CallOptions["tools"]): Map<string, Money> {
-  const offered = new Map<string, Money>();
-  for (const tool of tools ?? []) {
-    const fee = tool.type === "provider" ? searchFee(tool.id) : undefined;
-    if (fee) offered.set(tool.name, fee);
-  }
-  return offered;
-}
-
-/** The name of the search tool a reply's part shows the provider using, or null for any other part. */
-function searchMade(offered: ReadonlyMap<string, Money>, part: object): string | null {
-  if (!("type" in part) || part.type !== "tool-call") return null;
-  if (!("providerExecuted" in part) || part.providerExecuted !== true) return null;
-  const name = "toolName" in part ? part.toolName : null;
-  return typeof name === "string" && offered.has(name) ? name : null;
-}
-
 /**
  * The provider never answered: it refused the request with an HTTP error or a
  * plan's limit, or couldn't be reached. It bills nothing.
@@ -410,35 +391,17 @@ export function createMeter(options: {
     const { price } = model;
     const priced = model.billing === "per-token" && price !== undefined;
     const cacheWrites = writesCache(model);
-    const offered = searchesOffered(params.tools);
-    const plugins = params.providerOptions?.openrouter?.plugins;
-    const gatewaySearch =
-      model.kind === "openrouter" &&
-      Array.isArray(plugins) &&
-      plugins.some((plugin) => isRecord(plugin) && plugin.id === "web" && plugin.engine === "exa");
-    const gatewayFee = gatewaySearch ? searchFeeOf("openrouter") : undefined;
-    if (gatewayFee) offered.set("web_search", gatewayFee);
-    /** What searches with these tools cost, in the price's currency. */
-    const feesOf = (tools: Iterable<string>) => {
-      if (!priced || !price) return 0;
-      let sum = 0;
-      for (const name of tools) {
-        const fee = offered.get(name);
-        if (fee) sum += inCurrency(fee.amount, fee.currency, price.currency);
-      }
-      return sum;
-    };
     const reserved = priced
       ? reservationOf(
           {
-            promptTokens: promptTokens + offered.size * SEARCH_INPUT_TOKENS,
+            promptTokens,
             outputTokens: params.maxOutputTokens ?? model.maxOutput ?? DEFAULT_OUTPUT_TOKENS,
             cacheWrites,
             kind: model.kind,
           },
           price,
           at,
-        ) + feesOf(offered.keys())
+        )
       : null;
     const created = at.toISOString();
     const task = currentTask.getStore();
@@ -496,10 +459,7 @@ export function createMeter(options: {
         ],
       );
     };
-    // OpenRouter's gateway searches once without a Tool-call part, even with no results (#2248).
-    const serverSearches = new Set(gatewaySearch ? ["web_search"] : []);
-    const searches = [...serverSearches];
-    /** What a usage report costs, with the searches made so far. */
+    /** What a usage report costs. */
     const counted = (usage: Usage) =>
       tokenUsageOf({
         inputTokens: usage.inputTokens.total,
@@ -518,7 +478,7 @@ export function createMeter(options: {
            cache_write_tokens = ?, output_tokens = ?, updated_at = ?
          WHERE id = ?`,
         [
-          priced ? costOf(tokens, price, at, { cacheWrites }) + feesOf(searches) : null,
+          priced ? costOf(tokens, price, at, { cacheWrites }) : null,
           tokens.inputTokens ?? null,
           tokens.cachedInputTokens ?? null,
           tokens.cacheWriteTokens ?? null,
@@ -539,27 +499,22 @@ export function createMeter(options: {
                 { promptTokens, outputTokens, cacheWrites: false, kind: model.kind },
                 price,
                 at,
-              ) + feesOf(searches),
+              ),
             )
           : null;
       close(cost, { inputTokens: promptTokens, outputTokens });
     };
 
     return {
-      /** Hears a part of the reply: a web search the provider made is billed. */
+      /** Hears a part of the reply. */
       heard(part: object) {
-        const search = searchMade(offered, part);
-        if (search && !serverSearches.has(search)) searches.push(search);
         const usage = "usage" in part ? (part.usage as Usage | undefined) : undefined;
         if (usage && !("finishReason" in part)) record(usage);
       },
       settle(usage: Usage, outputBytes: number) {
         if (!reported(usage)) return estimated(outputBytes);
         const tokens = counted(usage);
-        close(
-          priced ? costOf(tokens, price, at, { cacheWrites }) + feesOf(searches) : null,
-          tokens,
-        );
+        close(priced ? costOf(tokens, price, at, { cacheWrites }) : null, tokens);
       },
       /** It ended without a report: a failure after it began, a stop, or a provider that reports none. */
       end: estimated,
@@ -810,17 +765,17 @@ export function createMeter(options: {
     },
 
     /**
-     * What a Task's settled model requests billed per token have cost, in the
+     * What a Run's settled model requests billed per token have cost, in the
      * currency of most of it (the other at the fixed rate); null when none was priced.
      */
-    taskCost(taskId: string): Money | null {
+    runCost(runId: string): Money | null {
       const rows = db.all<{ currency: Currency; amount: number }>(
         `SELECT currency, sum(cost) AS amount
          FROM model_requests
          WHERE run_id = ? AND deleted_at IS NULL AND billing = 'per-token'
            AND currency IS NOT NULL AND status <> 'reserved'
          GROUP BY currency ORDER BY amount DESC`,
-        [taskId],
+        [runId],
       );
       const [main] = rows;
       if (!main) return null;

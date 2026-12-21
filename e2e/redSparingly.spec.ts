@@ -2,9 +2,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, type Locator, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { notesInAll, openAll, openAllItemMenu, openFolderInAll } from "./all";
 import {
   acceptPlainTextKeys,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
@@ -14,8 +14,6 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  showSettingsPage,
-  sidebarFolder,
 } from "./app";
 
 /*
@@ -92,22 +90,6 @@ test("a refused key and a variable with no name read in ink after the amber mark
     await expect(refused).toContainText("密钥被拒绝。");
     await expectProblem(refused);
     await setLanguage(window, "en");
-
-    // Connectors are listed once a model is set up (#3537).
-    await connectLocalChatModel(window);
-    await showSettingsPage(window, "connectors");
-    const page = window.getByTestId("settings-page-connectors");
-    await page.getByTestId("connector-add-custom").click();
-    await page.getByRole("tab", { name: "Command" }).click();
-    const connector = page.getByTestId("connector-form");
-    const variables = connector.getByLabel(/^Environment variables/);
-    await variables.fill("not a variable");
-    await connector.getByLabel("Name", { exact: true }).focus();
-    await expect(variables).toHaveAttribute("aria-invalid", "true");
-    await expect(variables).toHaveCSS("border-top-color", WARNING);
-    await expectProblem(connector.getByRole("alert"));
-    await variables.fill("TOKEN=value");
-    await expect(variables).not.toHaveAttribute("aria-invalid", "true");
   } finally {
     await app.close();
   }
@@ -118,10 +100,7 @@ test("Delete in a menu is red and last, Rename stays ink; the button that delete
   try {
     await dismissChatSetup(window);
     await newMind(window);
-    const mind = window.getByTestId("mind-row").first();
-    await mind.hover();
-    await mind.getByTestId("mind-menu").click();
-    const menu = mind.getByTestId("mind-actions");
+    const menu = await openAllItemMenu(window, (await notesInAll(window)).first());
     const remove = menu.getByTestId("mind.delete");
     await expect(remove).toHaveCSS("color", RED);
     await expect(remove.locator("svg")).toHaveCSS("color", RED);
@@ -129,11 +108,9 @@ test("Delete in a menu is red and last, Rename stays ink; the button that delete
     expect((await menuCommands(menu)).slice(-2)).toEqual(["—", "mind.delete"]);
     await menu.getByTestId("mind.delete").click();
 
-    await pointAndClick(window, window.getByTestId("open-library"));
-    const head = window.getByTestId("deleted-section-head");
-    if ((await head.getAttribute("data-open")) === "false") {
-      await pointAndClick(window, head.getByTestId("deleted-heading"));
-    }
+    await openAll(window);
+    const head = window.getByTestId("deleted-heading");
+    if ((await head.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, head);
     await window
       .getByTestId("recently-deleted")
       .getByTestId("deleted-item")
@@ -170,9 +147,8 @@ test("a link that can't be fetched puts the attention dot on the sidebar's statu
         description: "",
       }),
     );
-    const folder = sidebarFolder(window, "Reading");
-    await folder.getByTestId("folder-row").click();
-    await folder.getByTestId("folder-row").focus();
+    const folder = await openFolderInAll(window, "Reading");
+    await folder.getByTestId("folder-menu").focus();
     await window.evaluate((pasted) => {
       const data = new DataTransfer();
       data.setData("text/plain", pasted);

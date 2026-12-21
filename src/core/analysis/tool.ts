@@ -1,6 +1,7 @@
 import { type AnalysisInput, noAnalysisOutput } from "../../shared/analysis";
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
 import type { UnitText } from "../../shared/units";
+import { requiredSheetsOf, sheetRowsUnread } from "../../shared/unreadFiles";
 import type { AnalysisRuntime } from "../adapters";
 import { setAsideRowsOf } from "../answers/sheetRows";
 import type {
@@ -21,6 +22,7 @@ import { documentTableInput } from "./documentTables";
 import {
   type AnalysisRecorder,
   createAnalysisRecorder,
+  isUnrunAnalysisWait,
   MAX_ANALYSES_PER_ANSWER,
   noMarkers,
 } from "./recorder";
@@ -87,9 +89,11 @@ export interface AnalysisToolOptions {
   wholeFile?(source: CitationSource, signal?: AbortSignal): Promise<WholeTableRead>;
   /** What parts of `documentId` weren't read when indexed, if known (#3962). */
   unreadParts?(documentId: string): { parts: UnreadParts | null; unknown: boolean } | null;
+  /** Called as the runtime moves between starting Python and executing code (#4213). */
+  onPhase?(phase: "starting" | "running"): void;
 }
 
-const LIBRARY_INPUT = ` An input can also be one of the lists IncarnaMind keeps of the User's Library, as this check may see it, which no Passage states: {"name": "files", "library": "documents"} (one row for each Document: name, kind, folder, folder_path, tags; kind is one of ${Object.keys(DOCUMENT_KINDS).join(", ")}, and tags are joined with ", "), {"name": "folders", "library": "folders"} (one row for each Folder: name, inside, path, documents) or {"name": "notes", "library": "notes"} (one row for each other note: name, folder, folder_path). folder is the Folder's own name, and a path is its place from the top, as "Clients / Acme / Contracts", which tells two Folders of one name apart. The code reads each by the name you gave it, as inputs["files"], a DataFrame with those columns. Their rows stay on the User's computer and are never shown to you: count or look up in the code what you need and give each number with result(name, value), its name a plain text written in the code. Only those numbers come back from such a run: nothing the code prints, no table, no label worked out from the rows, and of an error only its line.`;
+const LIBRARY_INPUT = ` An input can also be one of the lists IncarnaMind keeps of the User's Library, as this check may see it, which no Passage states: {"name": "files", "library": "documents"} (one row for each Document: name, kind, folder, folder_path; kind is one of ${Object.keys(DOCUMENT_KINDS).join(", ")}), {"name": "folders", "library": "folders"} (one row for each Folder: name, inside, path, documents) or {"name": "notes", "library": "notes"} (one row for each other note: name, folder, folder_path). folder is the Folder's own name, and a path is its place from the top, as "Clients / Acme / Contracts", which tells two Folders of one name apart. The code reads each by the name you gave it, as inputs["files"], a DataFrame with those columns. Their rows stay on the User's computer and are never shown to you: count or look up in the code what you need and give each number with result(name, value), its name a plain text written in the code. Only those numbers come back from such a run: nothing the code prints, no table, no label worked out from the rows, and of an error only its line.`;
 
 /** Whether `text` stands in `code` as a quoted text of its own, so the model wrote it itself. */
 export const writtenIn = (code: string, text: string): boolean =>
@@ -98,7 +102,7 @@ export const writtenIn = (code: string, text: string): boolean =>
 /**
  * What the model is told of a run that read the Library's lists (#2525): the numbers its code
  * gave, each under a name only where the code writes that name out, and how the run ended. The
- * lists themselves (names, Folders, Tags) stay on this computer, so nothing the code printed or
+ * lists themselves (names, Folders) stay on this computer, so nothing the code printed or
  * worked out as text is here, and no word of an error's message, which can quote a cell.
  */
 function libraryRunReport(
@@ -108,7 +112,7 @@ function libraryRunReport(
 ): string {
   const { output, end, code } = analysis;
   const lines = [
-    `Analysis ${analysis.number}`,
+    analysis.number > 0 ? `Analysis ${analysis.number}` : "Analysis",
     "Inputs:",
     ...lists.map((each) => `- ${each}`),
     ...notes,
@@ -116,7 +120,11 @@ function libraryRunReport(
   if (end.kind !== "done") {
     const at = end.kind === "error" && end.line !== null ? ` on line ${end.line}` : "";
     lines.push(
-      `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
+      end.kind === "unavailable" && end.reason === "starting"
+        ? "Python is still starting on this computer. Try again in a moment."
+        : end.kind === "unavailable" && end.reason === "busy"
+          ? "Python was busy with other analyses on this computer. Try again in a moment."
+          : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
     );
     return lines.join("\n");
   }
@@ -458,7 +466,8 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
           problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(available)}${hiddenNote}`,
         };
       }
-      const read = readRange(wholeSheetRows(target), parsed.bounds, WHOLE_TABLE_LIMITS, target.cut);
+      const rows = wholeSheetRows(target);
+      const read = readRange(rows, parsed.bounds, WHOLE_TABLE_LIMITS, target.cut, named !== null);
       if (!read || read.rows.length === 0) {
         return {
           ok: false,
@@ -479,11 +488,15 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         ...file.sheetsNotRead.map((name) => ({ name })),
       ];
       const remainingUnread: UnreadParts | null =
-        file.hiddenSheets.length > 0 || file.rowsCut.length > 0 || file.sheetsNotRead.length > 0
+        file.hiddenSheets.length > 0 ||
+        file.rowsCut.length > 0 ||
+        file.sheetsNotRead.length > 0 ||
+        file.damagedSheets !== undefined
           ? {
               hiddenSheets: file.hiddenSheets,
               rowsCut: file.rowsCut,
               sheetsNotRead: file.sheetsNotRead,
+              ...(file.damagedSheets && { damagedSheets: file.damagedSheets }),
             }
           : null;
       return {
@@ -529,13 +542,17 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         parts && parts.hiddenSheets.length > 0
           ? `; hidden sheets: ${sheetListText(parts.hiddenSheets)}`
           : "";
+      const damagedSuffix = parts?.damagedSheets
+        ? `; sheets that couldn't be read whole, the file may be damaged: ${sheetListText(parts.damagedSheets)}`
+        : "";
       return {
         ok: false,
-        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}`,
+        problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(visibleIndexed)}${unreadSuffix}${hiddenSuffix}${damagedSuffix}`,
       };
     }
 
-    const read = readRange(sheetRows(units, named), parsed.bounds, undefined, sheetCutInIndex);
+    const rows = sheetRows(units, named);
+    const read = readRange(rows, parsed.bounds, undefined, sheetCutInIndex, named !== null);
     if (read?.cut && isTableFile && options.wholeFile) {
       const fromWhole = await readFromWhole();
       if (fromWhole) return fromWhole;
@@ -549,7 +566,10 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
     const visibleSheets = indexedSheetList(units, sheets, parts);
     const remainingParts =
       parts &&
-      (parts.hiddenSheets.length > 0 || parts.sheetsNotRead.length > 0 || parts.rowsCut.length > 0)
+      (parts.hiddenSheets.length > 0 ||
+        parts.sheetsNotRead.length > 0 ||
+        parts.rowsCut.length > 0 ||
+        parts.damagedSheets !== undefined)
         ? parts
         : null;
     return {
@@ -664,23 +684,18 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       if (problems.length > 0) {
         return `Nothing ran. Fix the inputs and run it again:\n- ${problems.join("\n- ")}`;
       }
-      if (recorder.full()) return analysesAtTheLimit();
-      const number = recorder.next();
       const ok = reads.flatMap((read) => (read.ok ? [read] : []));
-      const run = await runAnalysis(
-        options.runtime,
-        { language: "python", code, inputs: ok.map((read) => read.job) },
-        signal,
+      const jobs = ok.map((read) => read.job);
+      const job = { language: "python" as const, code, inputs: jobs };
+      const ran = await recorder.run(
+        () => runAnalysis(options.runtime, job, signal, options.onPhase),
+        (each) => !isUnrunAnalysisWait(each.result.end),
       );
+      if (!ran) return analysesAtTheLimit();
+      const { number, value: run } = ran;
       const output = run.result.end.kind === "unavailable" ? noAnalysisOutput() : run.result.output;
       const usable = run.result.end.kind === "done";
-      const marked = usable
-        ? recorder.mark(
-            number,
-            output,
-            ok.map((read) => read.job),
-          )
-        : { markers: noMarkers() };
+      const marked = usable ? recorder.mark(number, output, jobs) : { markers: noMarkers() };
       const inputHashes = new Map(run.inputs.map((each) => [each.name, each.sha256]));
       const analysis: AnswerAnalysis = {
         number,
@@ -704,45 +719,29 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
         ok.flatMap((read) => (read.library ? [read.library] : [])),
       );
       if (options.readCode) {
-        const codeReads: AnalysisCodeRead[] = [];
-        for (const read of ok) {
-          if (read.record?.kind !== "range") continue;
-          const { documentId, contentHash } = read.record.citation;
-          if (!read.workbook) {
-            codeReads.push({
-              documentId,
-              contentHash,
-              sheet: null,
-              requiredSheets: null,
-              wholeSheet: false,
-            });
-            continue;
-          }
-          const sheetKey = read.workbook.sheetRead ?? "";
-          const requiredSheets =
-            read.workbook.sheets.length > 0
-              ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
-              : [""];
-          const sheetRowsCut =
-            read.record.cut ||
-            (read.workbook.unread?.rowsCut.some((each) => each.sheet === sheetKey) ?? false);
-          const hasUnreadSheets = (read.workbook.unread?.sheetsNotRead.length ?? 0) > 0;
-          const wholeSheet =
-            usable &&
-            !read.workbook.ranged &&
-            !sheetRowsCut &&
-            !read.workbook.unknown &&
-            !hasUnreadSheets &&
-            requiredSheets.length > 0;
-          codeReads.push({
-            documentId,
-            contentHash,
-            sheet: sheetKey,
-            requiredSheets,
-            wholeSheet,
-          });
-        }
-        options.readCode(analysis, codeReads);
+        options.readCode(
+          analysis,
+          ok.flatMap((read): AnalysisCodeRead[] => {
+            if (read.record?.kind !== "range") return [];
+            const { documentId, contentHash } = read.record.citation;
+            if (!read.workbook) {
+              return [
+                { documentId, contentHash, sheet: null, requiredSheets: null, wholeSheet: false },
+              ];
+            }
+            const sheetKey = read.workbook.sheetRead ?? "";
+            const requiredSheets = requiredSheetsOf(read.workbook.sheets, read.workbook.unread);
+            const sheetRowsCut = read.record.cut || sheetRowsUnread(read.workbook.unread, sheetKey);
+            const wholeSheet =
+              usable &&
+              !read.workbook.ranged &&
+              !sheetRowsCut &&
+              !read.workbook.unknown &&
+              (read.workbook.unread?.sheetsNotRead.length ?? 0) === 0 &&
+              requiredSheets.length > 0;
+            return [{ documentId, contentHash, sheet: sheetKey, requiredSheets, wholeSheet }];
+          }),
+        );
       }
       options.ran(toolCallId, analysis);
       const lists = ok.flatMap(({ library, job }) =>

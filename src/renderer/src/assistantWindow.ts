@@ -6,9 +6,11 @@
  * what the assistant found, and says how it went; what it changed goes with the Answer's other
  * changes, as one Undo.
  */
+
 import type { WindowCommandEnd, WindowCommandRequest } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { COMMAND_TARGETS, type CommandTarget, type OfferedCommand } from "../../shared/commands";
+import { messageOf } from "../../shared/errorMessage";
 import { type MessageKey, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import {
@@ -21,15 +23,19 @@ import {
 } from "./commands/registry";
 import { describeError } from "./errors";
 import { translateNow } from "./i18n";
-import type { Translate } from "./objects";
+import type { ObjectKind, ObjectRef, Translate } from "./objects";
 import { objectInFront } from "./palette";
 import { useAppStore } from "./store";
 import type { Undoable } from "./undo";
 
 const english: Translate = (key, params) => translate("en", key, params);
 
-const isTarget = (kind: string): kind is CommandTarget =>
+const isTarget = (kind: ObjectKind): kind is Extract<ObjectKind, CommandTarget> =>
   COMMAND_TARGETS.some((each) => each === kind);
+
+/** What the window can act on of what the assistant found: no command acts on a Tag. */
+const refsOf = (targets: WindowCommandRequest["targets"]): ObjectRef[] =>
+  targets.flatMap(({ kind, id }) => (kind === "tag" ? [] : [{ kind, id }]));
 
 /**
  * Where the assistant's commands act with nothing found: the Note the Question was asked from,
@@ -87,9 +93,10 @@ export function offeredCommands(mindId: string | null): OfferedCommand[] {
 /** Where a command the assistant runs acts: what it found, else as `inFront`. */
 function contextFor(
   command: Command,
-  { targets, mindId, page }: WindowCommandRequest,
+  { targets: found, mindId, page }: WindowCommandRequest,
 ): CommandContext {
   if (!command.appliesTo) return { ...inFront(mindId), assistant: true };
+  const targets = refsOf(found);
   const [one] = targets;
   if (!one) return { ...inFront(mindId), assistant: true };
   return targets.length === 1
@@ -108,8 +115,6 @@ export interface AssistantRunEnd {
   result: WindowCommandEnd;
   change: Undoable | undefined;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Why ⌘K offers a command but not now, as the assistant's card says it with the Note's name. */
 const NAMED_REASONS: Partial<Record<MessageKey, MessageKey>> = {

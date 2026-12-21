@@ -9,6 +9,7 @@ import type {
   AgentPairing,
   NoteConversationSummary,
   NoteTurn,
+  NoteTurnRestoreInput,
   RestoreDiscardedResult,
 } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
@@ -25,13 +26,21 @@ const bridge = {
     return () => undefined;
   },
   discarded: [] as [string, string][],
+  discardResult: true,
   discardInNote: async (conversationId: string, turnId: string) => {
     bridge.discarded.push([conversationId, turnId]);
+    return bridge.discardResult;
   },
-  restored: [] as [string, string, string][],
+  restored: [] as [string, string, NoteTurnRestoreInput | string][],
   restoreResult: "restored" as RestoreDiscardedResult,
-  restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
-    bridge.restored.push([conversationId, turnId, request]);
+  restoreError: null as Error | null,
+  restoreDiscardedInNote: async (
+    conversationId: string,
+    turnId: string,
+    restore: NoteTurnRestoreInput | string,
+  ) => {
+    bridge.restored.push([conversationId, turnId, restore]);
+    if (bridge.restoreError) throw bridge.restoreError;
     return bridge.restoreResult;
   },
   conversations: [] as NoteConversationSummary[],
@@ -48,9 +57,14 @@ vi.stubGlobal("window", view);
 vi.stubGlobal("document", page);
 vi.stubGlobal("navigator", { userAgent: "node" });
 
-const { discardUnsentInNote, listen, selectConversation, useNoteColumns } = await import(
-  "../../src/renderer/src/ownAiInNote"
-);
+const {
+  discardInNote,
+  discardUnsentInNote,
+  listen,
+  selectConversation,
+  useNoteAsks,
+  useNoteColumns,
+} = await import("../../src/renderer/src/ownAiInNote");
 const { useUndo } = await import("../../src/renderer/src/undo");
 
 const en = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -61,8 +75,10 @@ const zh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof tra
 beforeEach(() => {
   listen();
   bridge.discarded = [];
+  bridge.discardResult = true;
   bridge.restored = [];
   bridge.restoreResult = "restored";
+  bridge.restoreError = null;
   bridge.conversations = [];
   useUndo.setState({ done: [], undone: [], line: null, running: null, making: 0, places: [] });
   useNoteColumns.setState({
@@ -93,7 +109,7 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     }));
     const before = useNoteColumns.getState().changed;
     await useUndo.getState().undo();
-    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", "And add a title"]]);
+    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", { request: "And add a title" }]]);
     expect(useNoteColumns.getState().activeByPairing.p1).toBe("conv-1");
     expect(useNoteColumns.getState().changed).toBeGreaterThan(before);
 
@@ -148,5 +164,70 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     for (const listener of bridge.changedListeners) listener({ conversationId: "conv-1" });
     expect(useNoteColumns.getState().changed).toBe(1);
     expect(useNoteColumns.getState().turnsCache).toBeNull();
+  });
+
+  test("does not mark a turn stopped or push Undo when core.discardInNote replies false (#4292)", async () => {
+    // Even before any working event reaches the renderer, core returning false (e.g. turn already
+    // promoted to running) must prevent writing endedByTurn[turnId] = stopped or pushing Undo.
+    bridge.discardResult = false;
+    useNoteAsks.setState({ byConversation: {}, endedByTurn: {}, lastByMind: {} });
+    const ok = await discardInNote("conv-1", "turn-promoted");
+    expect(ok).toBe(false);
+    expect(useNoteAsks.getState().endedByTurn["turn-promoted"]).toBeUndefined();
+
+    await discardUnsentInNote("conv-1", { id: "turn-promoted-2", request: "Still running" });
+    expect(useNoteAsks.getState().endedByTurn["turn-promoted-2"]).toBeUndefined();
+    expect(useUndo.getState().done).toHaveLength(0);
+  });
+
+  // protects=a transient non-size restore refusal keeps the Undo step for one retry with Undo's own wording so retrying Undo brings the 56,837-character Fix all back whole (#822); fails_when=a transient error drops the step immediately or uses send wording
+  test("keeps the Undo step for one retry on a transient restore refusal, then restores whole (#822)", async () => {
+    const longFixAll = `FIX-START ${"Sentence with audited revenue quote. ".repeat(1536)}FIX-END`;
+    expect(longFixAll.length).toBeGreaterThan(56_000);
+
+    await discardUnsentInNote("conv-1", { id: "turn-fix-all", request: longFixAll });
+    expect(useUndo.getState().done).toHaveLength(1);
+
+    bridge.restoreError = new Error("Database busy");
+    await useUndo.getState().undo();
+    expect(useUndo.getState().done).toHaveLength(1);
+    expect(useUndo.getState().line?.problem?.reason(en)).toBe(
+      "Couldn’t bring that message back: Database busy",
+    );
+    expect(useUndo.getState().line?.problem?.reason(zh)).toBe("无法恢复这条消息：Database busy");
+
+    bridge.restoreError = null;
+    bridge.restored = [];
+    await useUndo.getState().undo();
+    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", { request: longFixAll }]]);
+    expect(useUndo.getState().done).toHaveLength(0);
+    expect(useUndo.getState().undone).toHaveLength(1);
+  });
+
+  // protects=Undo is never stuck behind a persistent restore failure: it keeps the step for one retry with Undo's own wording, then drops it so the next Undo press reaches the earlier step (#822); fails_when=Undo stays stuck retrying a persistently failing restore
+  test("never gets stuck behind a persistent restore failure and reaches the earlier step after one retry (#822)", async () => {
+    let earlierUndone = 0;
+    useUndo.getState().push({
+      said: () => "Another earlier change.",
+      undo: async () => {
+        earlierUndone += 1;
+      },
+      redo: async () => undefined,
+    });
+    await discardUnsentInNote("conv-1", { id: "turn-stuck", request: "Still stuck" });
+    bridge.restoreError = new Error("Storage unavailable");
+    await useUndo.getState().undo();
+    expect(useUndo.getState().done).toHaveLength(2);
+    expect(useUndo.getState().line?.problem?.reason(en)).toBe(
+      "Couldn’t bring that message back: Storage unavailable",
+    );
+    expect(useUndo.getState().line?.problem?.reason(zh)).toBe(
+      "无法恢复这条消息：Storage unavailable",
+    );
+    await useUndo.getState().undo();
+    expect(useUndo.getState().done).toHaveLength(1);
+    await useUndo.getState().undo();
+    expect(earlierUndone).toBe(1);
+    expect(useUndo.getState().done).toHaveLength(0);
   });
 });

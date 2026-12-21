@@ -2,8 +2,9 @@ import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import type { TestHooks } from "../src/shared/testHooks";
+import { openFromAllByKey } from "./all";
 import {
   acceptPlainTextKeys,
   boxOf,
@@ -21,7 +22,7 @@ import {
   secondWindow,
   setLanguage,
   setWindowSize,
-  sidebarFolder,
+  toggleConversationFromPageMenu,
   writeNote,
 } from "./app";
 import {
@@ -39,6 +40,8 @@ import {
  * Stop with it open; and IncarnaMind closed with it open. With the stand-in for Claude Code (no
  * model, no key). Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
+
+test.describe.configure({ mode: "parallel" });
 
 let dataDir: string;
 let sources: string;
@@ -160,14 +163,7 @@ async function harbourNotes(window: Page): Promise<{ mindId: string; otherId: st
 }
 
 async function open(window: Page, mindId: string) {
-  const folderRow = sidebarFolder(window, "Kestrel Bay").getByTestId("folder-row");
-  if ((await folderRow.getAttribute("aria-expanded")) !== "true") {
-    await pointAndClick(window, folderRow);
-  }
-  await pointAndClick(
-    window,
-    window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first(),
-  );
+  await openFromAllByKey(window, `mind:${mindId}`);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
@@ -275,6 +271,7 @@ async function layoutOf(card: Locator): Promise<"row" | "split" | "stacked"> {
  * those two don't fit, to stand one under another in that order, each the card's full width.
  */
 async function answersOf(card: Locator): Promise<string[]> {
+  await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
   const answers = card.getByTestId("own-ask-answers");
   const laid = await answers.locator(".approval-button").evaluateAll((buttons) =>
     buttons.map((each) => {
@@ -985,7 +982,7 @@ async function conversationInColumn(app: ElectronApplication, window: Page) {
   const card = await ask(window, "ask-command", "Check the late crossings and save a table");
   await pointAndClick(window, card.getByTestId("own-ask-deny"));
   await ended(window, mindId, before);
-  await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+  await toggleConversationFromPageMenu(window, group(window));
   await fromConversationMenu(window, group(window), "conversation-move-left");
   return { mindId, column: window.getByTestId("note-column") };
 }
@@ -1417,8 +1414,7 @@ for (const [mode, kind] of Object.entries(everyKind)) {
     try {
       await setWindowSize(app, window, 1440, 900);
       const { mindId } = await harbourNotes(window);
-      await setWindowSize(app, window, 900, 560);
-      await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+      await sizeWhole(app, window, 900, 560);
 
       // In the conversation open upward, at 900 × 560 and where even the Note's height is too little.
       let before = (await outcomesOf(window, mindId)).length;
@@ -1458,8 +1454,7 @@ test("where even the Note's height is too little for a card, it gives up lines o
   try {
     await setWindowSize(app, window, 1440, 900);
     const { mindId } = await harbourNotes(window);
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
 
     for (const scrollbarMode of SCROLLBAR_MODES) {
       await setScrollbarMode(window, scrollbarMode);
@@ -2190,6 +2185,22 @@ const UNBROKEN = {
   "ask-token": `echo ${Array.from({ length: 5000 }, (_, at) => LETTERS[at % 26]).join("")}`,
 } as const;
 
+/**
+ * Sizes the page to `width` × `height`, asking again until it has both: on Linux a change of
+ * language or a zoom given back can leave a window already sized a little smaller.
+ */
+async function sizeWhole(app: ElectronApplication, window: Page, width: number, height: number) {
+  const browserWindow = await app.browserWindow(window);
+  await expect(async () => {
+    await setWindowSize(app, window, width, height);
+    const content = await browserWindow.evaluate((win) => win.getContentSize().join(" × "));
+    expect(
+      await window.evaluate(() => [innerWidth, innerHeight]),
+      `the window says its content is ${content}`,
+    ).toEqual([width, height]);
+  }).toPass({ timeout: 30_000 });
+}
+
 /** Zooms the window to `factor`, as a person's setting does, once its height in the page shows it. */
 async function zoomTo(app: ElectronApplication, window: Page, factor: number, height: number) {
   await app.evaluate(({ BrowserWindow }, by) => {
@@ -2335,9 +2346,7 @@ test("a lasting answer's Details open in a small window at 125%, folded and open
       ] as const) {
         await setLanguage(window, language);
         await zoom(1);
-        // A zoom given back can leave the window a little smaller on Linux: sized again each round.
-        await setWindowSize(app, window, 900, 560);
-        await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+        await sizeWhole(app, window, 900, 560);
         const before = (await outcomesOf(window, mindId)).length;
         let card = await ask(window, "ask-command", "Count the late crossings");
         if (place === "open") {
@@ -4588,7 +4597,7 @@ test("a question asked with the conversation folded shows whole once the convers
     await window.keyboard.type("What does the harbour plan add?");
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await toggleConversationFromPageMenu(window, group(window));
     await fromConversationMenu(window, group(window), "conversation-move-left");
     const column = window.getByTestId("note-column");
     await fromConversationMenu(window, column, "note-column-close");
@@ -4597,9 +4606,8 @@ test("a question asked with the conversation folded shows whole once the convers
     // conversation opens upward from the Note's input.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-web", "What does the harbour's notice about the ramp works say?");
-    await setWindowSize(app, window, 900, 760);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(760);
-    await pointAndClick(window, group(window).getByTestId("note-ask-conversation-toggle"));
+    await sizeWhole(app, window, 900, 760);
+    await toggleConversationFromPageMenu(window, group(window));
     await expect(column).toHaveCount(0);
     const card = group(window).getByTestId("note-ask-panel").getByTestId("own-ask-card");
     await expect(card).toBeVisible();
@@ -4675,15 +4683,10 @@ test("a question waiting shows the waiting dot on the Note's tab and row; Stop w
     await shot(window, "card-auto-en");
     await fromConversationMenu(window, panel, "note-ask-fold");
 
-    // Elsewhere: the Note's tab and its row carry the dot an approval waiting shows.
+    // Elsewhere: the Note's tab carries the dot an approval waiting shows.
     before = (await outcomesOf(window, mindId)).length;
     await ask(window, "ask-command", "Count the late crossings");
     await open(window, notes.otherId);
-    const row = window.locator(`[data-testid="mind-row"][data-mind-id="${mindId}"]`).first();
-    await expect(row.getByTestId("mind-approval")).toHaveAttribute(
-      "aria-label",
-      "Waiting for your approval",
-    );
     await expect(
       window.locator('[data-testid="mind-tab-status"][data-status="waiting-for-approval"]'),
     ).toHaveCount(1);
@@ -5026,9 +5029,7 @@ test("while a card waits, its answers and covers line stay pinned at its foot an
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    // A zoom given back can leave the window a little smaller on Linux: sized again each round.
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const pinnedAnswers = (card: Locator) =>
@@ -5431,8 +5432,7 @@ test("safety guards on the pinned ask card (#3942): in both scrollbar modes, (a)
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   try {
@@ -5670,8 +5670,7 @@ test("N1 non-command cards real-input matrix (generated 64 reader cells plus cha
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const setSidebar = async (wantOpen: boolean) => {
@@ -5972,8 +5971,7 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   const waitFrames = (n = 4) =>
@@ -6688,8 +6686,7 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
     await app.evaluate(({ BrowserWindow }) => {
       for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
     });
-    await setWindowSize(app, window, 900, 560);
-    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(560);
+    await sizeWhole(app, window, 900, 560);
     if (factor !== 1) await zoomTo(app, window, factor, 560);
   };
   try {
@@ -6817,6 +6814,208 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
     await expect(foldedCard).not.toHaveAttribute("data-answers-wait");
     await pointAndClick(window, foldedCard.getByTestId("own-ask-deny"));
     await ended(window, mindId, beforeNarrow);
+  } finally {
+    await app.close();
+  }
+});
+
+// protects=scrolling a capped ask card never re-plans layout or re-arms the 400 ms answers wait, so both clicking an answer and Shift+Tab+Enter answer the card during and just after scrolling at 100%, 125%, and 150% zoom, and resizing while scrolled plans identically to the top while still arming the wait; fails_when=scroll re-plans bodyMax at fractional zoom and re-arms data-answers-wait so click or Enter is swallowed
+test("scrolling a capped card body never re-plans layout or re-arms the answers wait: click and Shift+Tab+Enter answer during and just after scroll at 100%, 125%, and 150% zoom (#3942)", async () => {
+  test.setTimeout(300_000);
+  const { app, window } = await launched();
+  try {
+    await setWindowSize(app, window, 900, 560);
+    const { mindId } = await harbourNotes(window);
+    const waitFrames = (n = 2) =>
+      window.evaluate(
+        (count) =>
+          new Promise<void>((resolve) => {
+            let left = count;
+            const step = () => {
+              left -= 1;
+              if (left <= 0) resolve();
+              else requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }),
+        n,
+      );
+
+    const openCappedChange = async () => {
+      const before = (await outcomesOf(window, mindId)).length;
+      const card = await ask(window, "ask-change-long", "Review the long change");
+      await pointAndClick(window, card.getByTestId("own-ask-show-change"));
+      const body = card.locator(".own-ask-body");
+      await expect
+        .poll(() => body.evaluate((el) => el.scrollHeight > el.clientHeight + 1))
+        .toBe(true);
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      return { before, card, body };
+    };
+
+    const watchWaitAndMaxHeight = async (card: Locator) => {
+      await card.evaluate((node) => {
+        const body = node.querySelector<HTMLElement>(".own-ask-body");
+        const rec = {
+          waitArmed: 0,
+          heights: [body?.style.maxHeight ?? ""],
+          observer: null as MutationObserver | null,
+        };
+        const obs = new MutationObserver(() => {
+          if (node.hasAttribute("data-answers-wait")) rec.waitArmed += 1;
+          const h = body?.style.maxHeight ?? "";
+          if (h !== rec.heights.at(-1)) rec.heights.push(h);
+        });
+        obs.observe(node, { attributes: true, attributeFilter: ["data-answers-wait"] });
+        if (body) obs.observe(body, { attributes: true, attributeFilter: ["style"] });
+        rec.observer = obs;
+        (node as unknown as { __scrollWatch?: typeof rec }).__scrollWatch = rec;
+      });
+    };
+
+    const armedSoFar = (card: Locator) =>
+      card.evaluate(
+        (node) =>
+          (node as unknown as { __scrollWatch?: { waitArmed: number } }).__scrollWatch?.waitArmed ??
+          0,
+      );
+
+    const readWaitAndMaxHeight = (card: Locator) =>
+      card.evaluate((node) => {
+        const rec = (
+          node as unknown as {
+            __scrollWatch?: {
+              waitArmed: number;
+              heights: string[];
+              observer: MutationObserver | null;
+            };
+          }
+        ).__scrollWatch;
+        rec?.observer?.disconnect();
+        return { waitArmed: rec?.waitArmed ?? 0, heights: rec?.heights ?? [] };
+      });
+
+    for (const zoom of [1, 1.25, 1.5] as const) {
+      await app.evaluate(({ BrowserWindow }) => {
+        for (const each of BrowserWindow.getAllWindows()) each.webContents.setZoomFactor(1);
+      });
+      await sizeWhole(app, window, 900, 560);
+      if (zoom !== 1) await zoomTo(app, window, zoom, 560);
+
+      // 1. Click during smooth scroll (End -> Home, click mid-scroll) answers immediately.
+      {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        await body.focus();
+        await window.keyboard.press("End");
+        await waitFrames(2);
+        await window.keyboard.press("Home");
+        await waitFrames(1);
+        const mid = await readWaitAndMaxHeight(card);
+        expect([zoom, "during-click", mid.waitArmed, mid.heights.length]).toEqual([
+          zoom,
+          "during-click",
+          0,
+          1,
+        ]);
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+      }
+
+      // 2. Shift+Tab + Enter during smooth scroll (wheel + End + Home, Enter mid-scroll) answers immediately.
+      {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        const box = await body.boundingBox();
+        if (box) {
+          await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await window.mouse.wheel(0, 67);
+          await waitFrames(2);
+        }
+        await body.focus();
+        await window.keyboard.press("End");
+        await waitFrames(2);
+        await window.keyboard.press("Home");
+        await waitFrames(2);
+        const mid = await readWaitAndMaxHeight(card);
+        expect([zoom, "during-key", mid.waitArmed, mid.heights.length]).toEqual([
+          zoom,
+          "during-key",
+          0,
+          1,
+        ]);
+        await inNote(window, "note-ask-input").focus();
+        await window.keyboard.press("Shift+Tab");
+        await window.keyboard.press("Enter");
+        await ended(window, mindId, before);
+      }
+
+      // 3. Click and Shift+Tab+Enter just after wheel scrolling settle both answer immediately.
+      for (const how of ["click", "key"] as const) {
+        const { before, card, body } = await openCappedChange();
+        await watchWaitAndMaxHeight(card);
+        const box = await body.boundingBox();
+        if (box) {
+          await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await window.mouse.wheel(0, 90);
+          await waitFrames(2);
+          await window.mouse.wheel(0, -45);
+          await waitFrames(2);
+        }
+        const after = await readWaitAndMaxHeight(card);
+        expect([zoom, `after-${how}`, after.waitArmed, after.heights.length]).toEqual([
+          zoom,
+          `after-${how}`,
+          0,
+          1,
+        ]);
+        if (how === "click") {
+          await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        } else {
+          await inNote(window, "note-ask-input").focus();
+          await window.keyboard.press("Shift+Tab");
+          await window.keyboard.press("Enter");
+        }
+        await ended(window, mindId, before);
+      }
+
+      // 4. Resize while scrolled plans the exact same bodyMax as at the top and re-arms the 400 ms wait.
+      {
+        const resizeZoomed = async (width: number, height: number) => {
+          const bw = await app.browserWindow(window);
+          await bw.evaluate((win, size) => win.setContentSize(size.width, size.height), {
+            width,
+            height,
+          });
+          await expect
+            .poll(() => window.evaluate(() => [globalThis.innerWidth, globalThis.innerHeight]))
+            .toEqual([Math.round(width / zoom), Math.round(height / zoom)]);
+        };
+        const { before, card, body } = await openCappedChange();
+        const atTop = await body.evaluate((el) => el.style.maxHeight);
+        await body.evaluate((el) => {
+          el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2);
+        });
+        await waitFrames(2);
+        await watchWaitAndMaxHeight(card);
+        await resizeZoomed(990, 630);
+        // The window has its new size before the card is drawn at it, so this waits for the count.
+        await expect
+          .poll(() => armedSoFar(card), { message: `resize-armed-wait at ${zoom}` })
+          .toBeGreaterThan(0);
+        await readWaitAndMaxHeight(card);
+        await resizeZoomed(900, 560);
+        await expect
+          .poll(() => body.evaluate((el) => el.style.maxHeight), {
+            message: `resize-same-plan at ${zoom}`,
+          })
+          .toBe(atTop);
+        await expect(card).not.toHaveAttribute("data-answers-wait");
+        await pointAndClick(window, card.getByTestId("own-ask-deny"));
+        await ended(window, mindId, before);
+      }
+    }
+    await zoomTo(app, window, 1, 560);
   } finally {
     await app.close();
   }

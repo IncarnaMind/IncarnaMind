@@ -1,11 +1,11 @@
 /**
  * The changes the undo stack takes back, each with the core call that undoes
  * it and the one that does it again (docs/designs/interaction-system.md, C.6):
- * a rename by the other name, a delete by `restore`, Tags by putting their
- * links back as they were. Each says what happened in the words of the undo
+ * a rename by the other name, a delete by `restore`. Each says what happened in the words of the undo
  * line, and what it was, for the Edit menu.
  */
-import type { ExpiredAudio, RestoreRef, RestoreResult, TagLinkState } from "../../core/api";
+import type { ExpiredAudio, RestoreRef, RestoreResult } from "../../core/api";
+import { useAllView } from "./allView";
 import { core } from "./core";
 import { languageNow } from "./i18n";
 import type { Words } from "./lineNames";
@@ -105,15 +105,21 @@ export function deleted(
  * Documents added: undone by moving to Recently deleted those of the ones this add brought in that
  * are still its own, done again by bringing back exactly those. `take` says which it took.
  */
-export function documentsAdded(count: number, take: () => Promise<RestoreRef[]>): Undoable {
+export function documentsAdded(
+  ids: readonly string[],
+  take: () => Promise<RestoreRef[]>,
+): Undoable {
   let taken: RestoreRef[] = [];
-  let added = count;
+  let added = new Set(ids);
   return {
     said: (t) =>
-      t(added === 1 ? "undo.documentAdded.one" : "undo.documentsAdded", {
-        count: formatCount(added, languageNow()),
+      t(added.size === 1 ? "undo.documentAdded.one" : "undo.documentsAdded", {
+        count: formatCount(added.size, languageNow()),
       }),
     name: (t) => t("undo.name.addDocuments"),
+    get addedDocuments() {
+      return added;
+    },
     takenBack: () =>
       taken.length === 0
         ? null
@@ -123,11 +129,12 @@ export function documentsAdded(count: number, take: () => Promise<RestoreRef[]>)
             }),
     undo: async () => {
       taken = await take();
+      if (useAllView.getState().batchIds === added) useAllView.setState({ batchIds: null });
     },
     redo: async () => {
       await core.restore(taken);
       // Some may have been deleted before the Undo: it brought back only the others.
-      added = taken.length;
+      added = new Set(taken.map((ref) => ref.id));
     },
   };
 }
@@ -166,37 +173,6 @@ export function linkedFolderPaused(
     },
     redo: async () => {
       await setPaused(paused);
-    },
-  };
-}
-
-/**
- * A Tag added to or taken off Documents: undone by putting each link back as it
- * was, with who chose it and no removal recorded, so automatic tagging carries on
- * as before; done again as the User did it.
- */
-export function retagged(
-  change: { added: boolean; tag: string; names: readonly string[] },
-  before: TagLinkState[],
-  again: () => Promise<unknown>,
-): Undoable {
-  const { added, tag, names } = change;
-  const [only] = names;
-  const count = names.length;
-  return {
-    said: (t) =>
-      only !== undefined && count === 1
-        ? t(added ? "undo.tagAdded.one" : "undo.tagRemoved.one", { name: only, tag })
-        : t(added ? "undo.tagAdded" : "undo.tagRemoved", {
-            count: formatCount(count, languageNow()),
-            tag,
-          }),
-    name: (t) => t(added ? "undo.name.tagAdded" : "undo.name.tagRemoved"),
-    undo: async () => {
-      await core.revertDocumentTags(before);
-    },
-    redo: async () => {
-      await again();
     },
   };
 }

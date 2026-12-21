@@ -12,7 +12,7 @@ export const messages = {
   "agents.check.againUntracked":
     "IncarnaMind has no record of which sentences this check of every sentence again has judged, so it can’t say the check is done. Call check_mind_yourself with again: true to go on: it gives every sentence again.",
   "agents.check.allGiven":
-    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line.",
+    "Every sentence of this note is with the runs checking it beside you: nothing is left for you. Reply with one short line unless the User asked for more.",
   "agents.check.alreadyReported": "Sentences {sentences} were already reported in this check.",
   "agents.check.alreadyReported.one": "Sentence {sentences} was already reported in this check.",
   "agents.check.beyondReach":
@@ -38,6 +38,21 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "that Document",
   "agents.check.changedCites.one":
     "Sentence {sentences} wasn’t marked because that passage in {documents} changed since it was read. Read {documents} again with cited: true, then report again.",
+  "agents.check.changedFiles":
+    "Sentences {sentences} weren’t marked because {documents} changed since they were read. Their new versions are in {files}: read those files again, then report again.",
+  "agents.check.changedFiles.one":
+    "Sentence {sentences} wasn’t marked because {documents} changed since it was read. Its new version is in {files}: read that file again, then report again.",
+  "agents.check.chosenOmitted": "Some Documents in this note’s Search scope weren’t searched.",
+  "agents.check.chosenOmitted.all":
+    "None of the Documents in this note’s Search scope could be searched here.",
+  "agents.check.citedDeleted":
+    "Deleted while you worked: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedDeleted.one":
+    "Deleted while you worked: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
+  "agents.check.citedUnshared":
+    "No longer shared with you: {documents}. Sentences {sentences} weren’t marked; cite another Document for them or leave them unmarked.",
+  "agents.check.citedUnshared.one":
+    "No longer shared with you: {documents}. Sentence {sentences} wasn’t marked; cite another Document for it or leave it unmarked.",
   "agents.check.claimsLeft.one":
     "1 more checked claim didn’t fit here: read_mind reads the note’s marks.",
   "agents.check.claimsLeft.other":
@@ -48,13 +63,13 @@ export const messages = {
   "agents.check.conversationUnavailable":
     "None of your connected AIs can run this check in the background.",
   "agents.check.counted":
-    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own.",
+    "This check is done: counts gives the note’s results as its page now counts them. Tell the User these numbers, not a count of your own. Its marks are on the note; reply in one short line with these numbers and anything that needs a look, unless the User asked for more.",
   "agents.check.countedStands":
     "Every result of this check stands, its earlier pages’ as much as its last: each was judged on sentences IncarnaMind gave, though they may no longer be in your context. Answer for the whole note.",
   "agents.check.countedUnseen.one":
-    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own.",
+    "This check is done: counts gives the note’s results as you may see them. The User checked 1 of its sentences against Documents you can’t read: counts has it as not checked, though the User’s page shows its result. Tell the User these numbers, and that their page shows that one’s result, not a count of your own. Reply in one short line unless the User asked for more.",
   "agents.check.countedUnseen.other":
-    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own.",
+    "This check is done: counts gives the note’s results as you may see them. The User checked {count} of its sentences against Documents you can’t read: counts has them as not checked, though the User’s page shows their results. Tell the User these numbers, and that their page shows those results, not a count of your own. Reply in one short line unless the User asked for more.",
   "agents.check.editedInConversation":
     "Sentences {sentences} or their context changed before this report. Their results weren’t kept.",
   "agents.check.editedInConversation.one":
@@ -119,9 +134,14 @@ export const messages = {
     "The note’s next sentence is too long to come with this report. Call {call} for it.",
   "agents.check.nextPageFailed":
     "Your report landed, but the note’s next sentences couldn’t be given; call {call} to continue.",
+  "agents.check.documentsDeleted":
+    "Deleted while you worked: {documents}. This note has no Documents left to check it against; tell the User.",
+  "agents.check.documentsUnshared":
+    "No longer shared with you: {documents}. This note has no Documents left to check it against; tell the User.",
   "agents.check.noDocuments": "The note’s Folder has no Documents to check it against.",
   "agents.check.noDocuments.unfiled":
     "There are no Documents to check this note against yet. The User can add some in IncarnaMind.",
+  "agents.check.noSentences": "This note has no sentences to check. Tell the User so.",
   "agents.check.notInTask":
     "Nothing of this report was kept: task {task} didn’t give sentence {sentences}. A sentence’s number is its own in the whole check: report each sentence with the task that gave it ({tasks}).",
   "agents.check.notReady":
@@ -129,6 +149,10 @@ export const messages = {
   "agents.check.notYourTask":
     "Nothing of this report was kept: task {task} isn’t one this check gave you. Report each sentence with the task that gave it ({tasks}).",
   // An outside agent has a note it wrote checked (#3317).
+  "agents.check.heldElsewhere":
+    "Sentences {sentences} are being checked by another run, which marks them: nothing needs reporting for them.",
+  "agents.check.heldElsewhere.one":
+    "Sentence {sentences} is being checked by another run, which marks it: nothing needs reporting for it.",
   "agents.check.notYours":
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
   "agents.check.nothingLeft":
@@ -137,6 +161,10 @@ export const messages = {
     "Sentences {sentences} are no longer on this task’s latest page, so their results weren’t kept: report them when a page gives them again.",
   "agents.check.offLatestPage.one":
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
+  "agents.check.offerTaken":
+    "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.quotedRemoved":
+    "The Document at {files} was removed; {index} lists the files there now, so quote the one that holds these words instead.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.reading":
@@ -150,12 +178,18 @@ export const messages = {
     "Sentence {sentences} comes first: your report gave it no result.",
   "agents.check.redoUnreported.other":
     "Sentences {sentences} come first: your report gave them no result.",
+  "agents.check.references":
+    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that is an entry, a work the file cites rather than something it says, or part of one, or [] for none. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
   "agents.check.replyExplainInChinese":
     "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.replyExplainInEnglish":
     "Marked with an explanation in Chinese, and the reply is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   "agents.check.reportAgain":
     "Some sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  "agents.check.replacedOutsideScope":
+    "Replaced quotes for sentences {sentences} weren’t kept because their Documents are outside this note’s Search scope. Nothing more is needed for them.",
+  "agents.check.replacedOutsideScope.one":
+    "A replaced quote for sentence {sentences} wasn’t kept because its Document is outside this note’s Search scope. Nothing more is needed for it.",
   // A check IncarnaMind started hands out the note's sentences a few at a time (#3946).
   "agents.check.reportAgain.shared":
     "Some sentences of task {task} still have no result: hand them to report_check again with task {task}. A supported or contradicted result needs a Citation from cite or from its passage, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
@@ -173,9 +207,17 @@ export const messages = {
   "agents.check.rowsNotRead":
     "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
   "agents.check.rulesAlone":
-    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
+    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} with this task for it.",
+  "agents.check.rulesOnlyTask":
+    "Nothing of this report was kept: task {task} gave the rules only, no sentences. Call {call} with that task for the sentences.",
+  "agents.check.rulesPart":
+    "Part {part} of {total} of the rules to judge the note’s sentences by. Call {call} with this task for the next part before judging.",
+  "agents.check.rulesPartLast":
+    "Part {part} of {total} of the rules to judge the note’s sentences by (complete). Call {call} with this task for the sentences.",
   "agents.check.rulesRepeated":
     "These rules are the same as before, repeated here so they are in front of you.",
+  "agents.check.rulesTooLarge":
+    "The check rules are too long to fit this program’s tool-result size limit. Check this note in IncarnaMind instead.",
   "agents.check.sentenceHeld": "Sentence {n}: “{text}”",
   "agents.check.sentenceTooLong.one":
     "1 sentence was too long to check in one piece and was marked not checked.",

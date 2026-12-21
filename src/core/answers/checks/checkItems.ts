@@ -19,7 +19,6 @@ import type {
   CheckItemStart,
   CheckItemState,
   Document,
-  FileCheckMade,
   FileCheckResult,
   OwnAiCheckStart,
   RunningNoteCheck,
@@ -28,7 +27,9 @@ import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
-import type { FileCheckRequest } from "./verify";
+import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
+import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
+import { publicFileCheckMade } from "./verifyUnits";
 
 /** What the marks of a check's document count. */
 export interface CheckMarks {
@@ -42,7 +43,7 @@ export interface CheckMarks {
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
   document(documentId: string): Document;
-  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /** The file's check, one press, on IncarnaMind's own model. */
@@ -52,12 +53,14 @@ export interface CheckItemsOptions {
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {
-    check(targetId: string, pairingId?: string): Promise<OwnAiCheckStart>;
+    check: OwnAiNoteCheckStart;
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
     running(): readonly { mindId: string }[];
   };
+  /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
+  inConversation(): ConversationChecks | undefined;
   /** The marks of a check's document, a Note's or a file's; null when there is none. */
   marksOf(targetId: string): CheckMarks | null;
   /** The Note a version an agent handed over was checked in, before checks were kept with files. */
@@ -77,7 +80,6 @@ export function createCheckItems(options: CheckItemsOptions) {
    * (while its check document is made, or its model asked about) still stops it.
    */
   const presses = new Map<string, { key: string; stop: AbortController }>();
-  const making = new Map<string, Promise<FileCheckMade>>();
 
   const versionOf = (item: Extract<CheckItem, { kind: "file" }>) =>
     item.contentHash ?? options.document(item.documentId).contentHash;
@@ -114,21 +116,12 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (hash !== document.contentHash) {
         return { kind: "refused", made: { ok: false, reason: "unreadable" } };
       }
-      const key = `${document.id}:${hash}`;
-      let pending = making.get(key);
-      if (!pending) {
-        pending = options
-          .makeCheck({
-            documentId: document.id,
-            ...(document.kind === "xlsx" && { allSheets: true }),
-          })
-          .finally(() => {
-            if (making.get(key) === pending) making.delete(key);
-          });
-        making.set(key, pending);
-      }
-      const made = await pending;
-      if (!made.ok) return { kind: "refused", made };
+      const made = await options.makeCheck({
+        documentId: document.id,
+        contentHash: hash,
+        ...(document.kind === "xlsx" && { allSheets: true }),
+      });
+      if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     }
     return checkWhole(targetId, input, pairingId, stop);
@@ -186,7 +179,10 @@ export function createCheckItems(options: CheckItemsOptions) {
       }
     }
     if (stop.aborted) return { kind: "own-ai", targetId, start: { kind: "stopped" } };
-    return withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
+    const start = withOwnAi(targetId, await options.ownAi.check(targetId, pairingId));
+    const only = start.kind === "ask" ? options.inConversation() : undefined;
+    const conversationOnly = await only?.conversationOnly(targetId, pairingId);
+    return start.kind === "ask" && conversationOnly ? { ...start, conversationOnly } : start;
   }
 
   const keyOf = (item: CheckItem): string => {
@@ -243,6 +239,7 @@ export function createCheckItems(options: CheckItemsOptions) {
       const pairingId = optionalText(input.pairingId);
       const requestId = optionalText(input.requestId) ?? randomUUID();
       const allDocuments = input.allDocuments === true;
+      const again = input.again === true;
       const model = parseModel(input.model);
       if (item.kind === "file") {
         return pressed(item, requestId, (stop) =>
@@ -272,7 +269,13 @@ export function createCheckItems(options: CheckItemsOptions) {
         }
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
-        return withOwnAi(item.mindId, await options.ownAi.check(item.mindId, pairingId));
+        const start = await options.ownAi.check(item.mindId, pairingId, again, allDocuments);
+        const asked = stop.aborted
+          ? null
+          : await options
+              .inConversation()
+              ?.checkWhole(item.mindId, pairingId, again, start, allDocuments);
+        return withOwnAi(item.mindId, asked ?? start);
       });
     },
 
@@ -293,6 +296,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         if (run.mindId === targetId) options.cancel(run.requestId);
       }
       options.ownAi.stop(targetId);
+      options.inConversation()?.stopWhole(targetId);
     },
 
     /** Stops the app's run a press started, by its request. */
@@ -312,6 +316,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         ...appRuns.keys(),
         ...options.runningBuiltIn().map((run) => run.mindId),
         ...options.ownAi.running().map((run) => run.mindId),
+        ...(options.inConversation()?.runningWhole() ?? []).map((run) => run.mindId),
       ]);
       return given.map((each) => stateOf(parseItem(each), running));
     },

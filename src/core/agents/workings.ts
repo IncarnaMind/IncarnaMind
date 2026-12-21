@@ -18,8 +18,8 @@ import {
   writtenIn,
 } from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
+import { endedAs, rowsOf, workingOf } from "../answers/checks/analysisWorking";
 import { libraryRead } from "../answers/checks/checkSetup";
-import { endedAs, rowsOf, workingOf } from "../answers/checks/claimCheck";
 import type { Worked } from "../answers/checks/judgedOutside";
 import type { AnswerDocuments } from "../answers/citations";
 import type { AnswerAnalysis, Citation } from "../api";
@@ -28,6 +28,9 @@ import type { WindowedPassage } from "../documents/search";
 import { isLibraryList, type LibraryLists } from "../library/lists";
 import type { AgentCitations } from "./citations";
 import type { RunCallRead } from "./readCoverage";
+import { keepStoredReport, runCallReadsFromCode, unrunAnalysisPhase } from "./workingsReads";
+
+export { keepStoredReport };
 
 /** What a pairing may read now, as a run over the Library's lists reads it. */
 export interface AgentReach {
@@ -69,24 +72,6 @@ export const createAgentWorkings = (): AgentWorkings => ({
 
 /** The most kept, of every pairing: the oldest go first. */
 const KEPT = 500;
-/** Total characters kept across stored analysis reports in memory, evicting oldest first (#3941). */
-const MAX_REPORT_CHARS = 5 * 1024 * 1024;
-
-export function keepStoredReport(
-  reports: Map<string, StoredReport>,
-  id: string,
-  entry: StoredReport,
-): void {
-  reports.set(id, entry);
-  let keptChars = 0;
-  for (const each of reports.values()) keptChars += each.report.length;
-  for (const [old, each] of reports) {
-    if (reports.size <= KEPT && keptChars <= MAX_REPORT_CHARS) break;
-    if (old === id) continue;
-    keptChars -= each.report.length;
-    reports.delete(old);
-  }
-}
 
 export interface WorkOutDeps {
   /** Runs `run_analysis`'s code; absent where this computer can't run Python for IncarnaMind. */
@@ -120,6 +105,7 @@ interface Done<T> {
   documentIds: string[];
   codeReads?: RunCallRead[];
   touchedDocuments?: boolean;
+  failed?: true;
 }
 
 export interface AgentAnalysed {
@@ -194,6 +180,7 @@ export function createWorkOut(deps: WorkOutDeps) {
     given: Record<string, unknown>,
     to: WorkFor,
     signal: AbortSignal,
+    onPhase?: (phase: "starting" | "running" | "still-starting" | "busy") => void,
   ): Promise<Done<AgentAnalysed>> {
     const { analysisRuntime } = deps;
     if (!pythonRuns(analysisRuntime)) throw new Error("No Python runtime.");
@@ -245,6 +232,7 @@ export function createWorkOut(deps: WorkOutDeps) {
       },
       ...(deps.wholeFile && { wholeFile: deps.wholeFile }),
       ...(deps.unreadParts && { unreadParts: deps.unreadParts }),
+      ...(onPhase && { onPhase }),
     });
     const inputs = givenList(given.inputs).map((input) => {
       const { passageId, documentId, ...rest } = fields(input);
@@ -259,6 +247,17 @@ export function createWorkOut(deps: WorkOutDeps) {
         documentIds: [],
         codeReads: [],
         touchedDocuments: false,
+        failed: true,
+      };
+    }
+    const waitPhase = unrunAnalysisPhase(run.end);
+    if (waitPhase !== null) {
+      onPhase?.(waitPhase);
+      return {
+        result: { id: null, report },
+        documentIds: [],
+        codeReads: [],
+        touchedDocuments: false,
       };
     }
     const rows = rowsOf(run);
@@ -268,21 +267,7 @@ export function createWorkOut(deps: WorkOutDeps) {
         ...(read?.read.documentIds ?? []),
       ]),
     ];
-    const codeReads: RunCallRead[] = rawCodeReads.map((each) => ({
-      documentId: each.documentId,
-      contentHash: each.contentHash,
-      totalParts: 0,
-      via: "code" as const,
-      ...(each.sheet !== null && each.requiredSheets !== null
-        ? {
-            codeSheets: {
-              sheet: each.sheet,
-              requiredSheets: each.requiredSheets,
-              wholeSheet: each.wholeSheet,
-            },
-          }
-        : { codePartialOnly: true as const }),
-    }));
+    const codeReads = runCallReadsFromCode(rawCodeReads);
     const touchedDocuments =
       documentIds.length > 0 ||
       codeReads.length > 0 ||
@@ -310,7 +295,14 @@ export function createWorkOut(deps: WorkOutDeps) {
         report: fullReport,
       });
     }
-    return { result: { id, report: fullReport }, documentIds, codeReads, touchedDocuments };
+    const failed = run.end.kind !== "done" && run.end.kind !== "stopped";
+    return {
+      result: { id, report: fullReport },
+      documentIds,
+      codeReads,
+      touchedDocuments,
+      ...(failed && { failed: true as const }),
+    };
   }
 
   /**
@@ -471,19 +463,20 @@ function workedRun(
  */
 export function workedFrom(
   given: unknown,
-  citationOf: (cite: string) => Citation | null,
+  citationOf: (cite: unknown) => Citation | readonly Citation[] | null,
   withVerdict: readonly Citation[] = [],
 ): { ok: true; worked: Worked } | { ok: false; problem: string } {
   const working = fields(given);
   const expression = words(working.expression);
   const figure = words(working.figure);
   const inputs = givenList(working.inputs).map(fields);
-  if (inputs.length === 0 || expression === "" || figure === "")
+  if (inputs.length === 0 || expression === "" || figure === "") {
     return {
       ok: false,
       problem:
         "give working its inputs (name, value and cite of each), its expression and the figure it gives",
     };
+  }
   const problems: string[] = [];
   const cited = inputs.flatMap((input) => {
     const name = words(input.name) || "input";
@@ -493,58 +486,53 @@ export function workedFrom(
         : words(input.value)
           ? Number(input.value)
           : NaN;
-    const citation = citationOf(words(input.cite));
+    const raw = citationOf(typeof input.cite === "string" ? words(input.cite) : input.cite);
+    const citations = raw === null ? [] : Array.isArray(raw) ? raw : [raw];
     if (!Number.isFinite(value)) {
       problems.push(`${name}: give its value as a plain number`);
       return [];
     }
-    if (!citation) {
+    if (citations.length === 0) {
       problems.push(
         `${name}: give the [:…] or [cite:…] of a quote you can read now that holds its number`,
       );
       return [];
     }
-    return [{ name, value, citation }];
+    return [{ name, value, citations }];
   });
   if (problems.length > 0) return { ok: false, problem: problems.join("; ") };
-  const worked = workPlain({
-    inputs: cited.map(({ name, value, citation }) => ({ name, value, quote: citation.quote })),
-    formula: expression,
-    shown: figure,
-  });
+  const inputCitations = cited.flatMap((each) => each.citations);
+  const plainInputs = cited.map(({ name, value, citations }) => ({
+    name,
+    value,
+    quote: citations.map((each) => each.quote).join("\n"),
+  }));
+  const worked = workPlain({ inputs: plainInputs, formula: expression, shown: figure });
   if ("problems" in worked) return { ok: false, problem: worked.problems.join("; ") };
-  const quotes = [...withVerdict, ...cited.map((each) => each.citation)].map((each) => each.quote);
+  const quotes = [...withVerdict, ...inputCitations].map((each) => each.quote);
   const wrote = worked.literals.filter((each) => !NOT_DATA.includes(each.value));
   // A quote cited with the verdict that gives a written number is read as the inputs' are: its
   // Document's version is recorded, and must be one the check may read.
-  const backers = withVerdict.filter((citation) =>
-    wrote.some((each) => quoted(each.value, [citation.quote])),
-  );
+  const backers = withVerdict.filter((c) => wrote.some((each) => quoted(each.value, [c.quote])));
   const written = [
     ...new Set(
-      worked.literals.flatMap((each) =>
-        NOT_DATA.includes(each.value) || quoted(each.value, quotes) ? [] : [each.text],
+      worked.literals.flatMap((e) =>
+        NOT_DATA.includes(e.value) || quoted(e.value, quotes) ? [] : [e.text],
       ),
     ),
   ];
   if (written.length > 0) {
     const one = written.length === 1;
-    return {
-      ok: false,
-      problem: `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`,
-    };
+    const problem = `${written.join(", ")} ${one ? "is" : "are"} written into the expression, and no quote gives ${one ? "it" : "them"}: give ${one ? "it" : "each"} as an input with the [:…] or [cite:…] of a quote that holds ${one ? "it" : "its number"}; for a scale or a unit, give the input's value in it instead (the quote's digits moved by a power of ten); if no Document states ${one ? "it" : "them"}, report the sentence as not found`;
+    return { ok: false, problem };
   }
-  const evidence = [...cited.map((each) => each.citation), ...backers];
-  return {
-    ok: true,
-    worked: {
-      ok: true,
-      backing: {
-        evidence,
-        workedOut: worked.working,
-        versions: versionsOf(evidence),
-        documentIds: [...new Set(evidence.map((each) => each.documentId))],
-      },
-    },
+  const evidence = [...inputCitations, ...backers];
+  const documentIds = [...new Set(evidence.map((each) => each.documentId))];
+  const backing = {
+    evidence,
+    workedOut: worked.working,
+    versions: versionsOf(evidence),
+    documentIds,
   };
+  return { ok: true, worked: { ok: true, backing } };
 }

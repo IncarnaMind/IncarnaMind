@@ -1,0 +1,82 @@
+import type { AgentPairing, OwnAiCheckStart, OwnAiCheckStarted } from "../../core/api";
+import type { AgentAsked } from "./askedAgent";
+import * as inConversation from "./askedInConversation";
+
+export interface BackgroundCheckProgress {
+  done: number;
+  total: number;
+}
+
+export interface ExistingBackgroundCheck {
+  agent: AgentPairing;
+  state: string;
+  background?: boolean;
+  progress?: BackgroundCheckProgress;
+}
+
+function preservedProgress(
+  pairingId: string,
+  next: BackgroundCheckProgress | undefined,
+  prev: ExistingBackgroundCheck | undefined,
+): BackgroundCheckProgress | undefined {
+  const existing =
+    prev?.background && prev.agent.id === pairingId && prev.state === "working"
+      ? prev.progress
+      : undefined;
+  if (!next) return existing;
+  if (!existing) return next;
+  return {
+    done: Math.max(existing.done, next.done),
+    total: Math.max(existing.total, next.total),
+  };
+}
+
+/** Builds the `AgentAsked` entry for `agents.ownCheckStarted`, preserving monotonic progress (#4036). */
+export function backgroundStartedEntry(
+  started: OwnAiCheckStarted,
+  prev: ExistingBackgroundCheck | undefined,
+) {
+  const progress = preservedProgress(started.pairing.id, started.progress, prev);
+  return {
+    agent: started.pairing,
+    for: { kind: "check" as const, mindId: started.mindId },
+    copied: false,
+    state: "working" as const,
+    at: started.at,
+    seen: true,
+    background: true as const,
+    ...inConversation.inConversationOf(started),
+    ...(progress && { progress }),
+  };
+}
+
+/** Builds the `AgentAsked` entry for `core.checkItem`'s `OwnAiCheckStart`, preserving monotonic progress (#4036). */
+export function backgroundStartResultEntry(
+  mindId: string,
+  started: Extract<OwnAiCheckStart, { kind: "started" | "problem" }>,
+  prev: ExistingBackgroundCheck | undefined,
+) {
+  const progress =
+    started.kind === "started"
+      ? preservedProgress(started.pairing.id, started.progress, prev)
+      : undefined;
+  const problem: AgentAsked["problem"] =
+    started.kind === "problem"
+      ? {
+          problem: started.problem,
+          ...(started.versions && { versions: started.versions }),
+          ...(started.chosen && { chosen: started.chosen }),
+        }
+      : undefined;
+  return {
+    agent: started.pairing,
+    for: { kind: "check" as const, mindId },
+    copied: false,
+    state: started.kind === "started" ? ("working" as const) : ("failed" as const),
+    at: new Date().toISOString(),
+    seen: true,
+    background: true as const,
+    ...(progress && { progress }),
+    ...(problem && { problem }),
+  };
+}

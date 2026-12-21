@@ -3,7 +3,7 @@
  * when the app is launched with INCARNAMIND_TEST_HOOKS=1.
  */
 import type { DocumentLocation } from "./documentViewer";
-import type { PanelName } from "./panels";
+import type { PanelFaultOptions, PanelName } from "./panels";
 
 export interface TestHooks {
   /**
@@ -24,9 +24,10 @@ export interface TestHooks {
   addPaths(paths: string[]): Promise<void>;
   /**
    * Makes a part of the window fail while it draws, as an error in it would (#1500): it shows
-   * "This panel stopped working" with Reload, and the rest stays.
+   * "This panel stopped working" with Reload, and the rest stays. `tabId` fails that tab's
+   * content alone; `inEffect` throws from an effect rather than while drawing (#1732).
    */
-  failPanel(name: PanelName): void;
+  failPanel(name: PanelName, options?: PanelFaultOptions): void;
   /**
    * The command registry as plain data, for the conformance spec (e2e/conformance.spec.ts):
    * the menu groups in order, each kind's menu as command IDs with their sections, and what
@@ -47,11 +48,6 @@ export interface TestHooks {
     found: readonly string[];
   };
   /**
-   * How long an Answer may have no words before its line says how long it
-   * usually takes (15 seconds), so a test needn't wait for it.
-   */
-  setSilentWaitMs(ms: number): void;
-  /**
    * Shortens how long a Document may take to open before the viewer says it couldn't (15
    * seconds), so a test needn't wait for it.
    */
@@ -60,11 +56,6 @@ export interface TestHooks {
   holdDeckWrites(hold: boolean): void;
   /** Home's Coming up shows these meetings, as a calendar would give them. */
   setComingUp(meetings: { id: string; title: string; start: string }[]): void;
-  /**
-   * The Library's Organize estimate line, as if a run over this many Documents would cost this
-   * many US dollars: a run really costing over $1 needs a paid model.
-   */
-  showOrganizeEstimate(documents: number, dollars: number): void;
   /**
    * While true, the citation style picker's list of every style doesn't arrive, as on a slow
    * computer: it finds only the common styles until this is set back to false.

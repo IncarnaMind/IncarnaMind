@@ -4,6 +4,7 @@
  * and whether it still holds: a check made from text, Documents or a scope
  * that have changed since needs a re-check.
  */
+
 import {
   type CheckedVersion,
   type Citation,
@@ -57,6 +58,8 @@ import {
   readLibraryVersion,
 } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { isRecord } from "./record";
+import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
 import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
 
@@ -74,9 +77,6 @@ const STATES: readonly ClaimCheckAttributes["state"][] = [
   "not-checked",
 ];
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 function readOf(value: unknown): WholeRead | null {
@@ -87,10 +87,13 @@ function readOf(value: unknown): WholeRead | null {
     : null;
 }
 
-/** Where a check looked: the Mind's chosen scope, else its Folder; null for every Document. */
+/**
+ * Where a check looked: what it searched of the Mind's chosen scope or its reach, else the chosen
+ * scope, else its Folder; null for every Document.
+ */
 export function checkedScope(scope: ClaimCheckScope): SearchScope | null {
-  if (scope.chosen) return scope.chosen;
-  return !scope.widened && scope.folderId !== null ? folderScope(scope.folderId) : null;
+  const s = scope.searched ?? scope.chosen;
+  return s ?? (!scope.widened && scope.folderId !== null ? folderScope(scope.folderId) : null);
 }
 
 /** Whether a check looked in a scope narrower than all Documents: a Folder, a Tag, or Documents the User picked. */
@@ -261,6 +264,11 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   const otherwise = Array.isArray(value.otherwise)
     ? value.otherwise.filter((quote): quote is string => typeof quote === "string")
     : [];
+  const replaced = Array.isArray(value.replaced)
+    ? value.replaced.filter(
+        (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
+      )
+    : [];
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
   const readBeyondEvidence =
@@ -269,6 +277,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       ? [...new Set(value.readBeyondEvidence.filter((id) => !isLibraryDocumentId(id)))]
       : undefined;
   const detailDocumentId = text(value.detailDocumentId);
+  const agent = text(value.agent);
   const check: ClaimCheckAttributes = {
     id,
     request: text(value.request) ?? "",
@@ -279,11 +288,14 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(detailDocumentId !== null && { detailDocumentId }),
     providerId: text(value.providerId),
     modelId: text(value.modelId),
+    ...(agent !== null && { agent }),
     text: text(value.text) ?? "",
     evidence: isRecord(value.evidence) ? (value.evidence as unknown as CitationAttributes) : null,
     ...(state === "contradicted" && correction && { correction }),
     ...(change && { change }),
     ...(otherwise.length > 0 && { otherwise }),
+    ...(replaced.length > 0 && { replaced }),
+    ...keepScanFields({ state, reason: value.reason }, readScanFields(value)),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),
@@ -317,6 +329,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       check.state = "not-checked";
       check.reason = "malformed";
       check.detail = null;
+      check.evidence = null;
       delete check.detailDocumentId;
     } else if (check.state !== "checking") {
       const result = resultFromParts(parts);
@@ -331,6 +344,7 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       if (result.verdict === "not-checked") {
         check.reason = result.reason;
         check.detail = result.detail;
+        check.evidence = result.evidence ?? null;
         if (result.detailDocumentId) check.detailDocumentId = result.detailDocumentId;
         else delete check.detailDocumentId;
       } else {
@@ -347,12 +361,12 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
       }
     }
     if (check.state === "not-checked") {
-      check.evidence = null;
       check.says = null;
       check.unsupported = null;
       check.calculation = null;
       check.citedCaseUnchecked = false;
       check.citedCaseFound = false;
+      delete check.replaced;
     }
   }
   return check;
@@ -363,10 +377,9 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
   if (!basis || !isRecord(value)) return null;
   if (basis.parts) {
     const { recordCites, ...check } = basis;
-    return keepRecordCites(
-      check.kept ? keepCheckAsView(check) : checkWithParts(check, check.parts ?? []),
-      recordCites,
-    );
+    if (check.kept) return keepRecordCites(keepCheckAsView(check), recordCites);
+    const read = checkWithParts(check, check.parts ?? []);
+    return keepRecordCites({ ...read, ...keepScanFields(read, check) }, recordCites);
   }
   const figures: FigureCheckAttributes[] = [];
   if (value.figures != null) {
@@ -389,74 +402,13 @@ export function readClaimCheck(value: unknown): ClaimCheckAttributes | null {
   };
 }
 
-/** A model that judged what a sentence's verdict shows, and when. */
-export interface CheckJudge {
-  providerId: string | null;
-  modelId: string;
-  checkedAt: string;
-}
-
-const isVerdict = (state: unknown): boolean =>
-  state === "supported" || state === "unsupported" || state === "contradicted";
-
-/**
- * Who judged what a sentence's verdict shows (#1667), oldest first: each part's own model and time,
- * a figure's and the rest of its sentence's where they were judged apart, else the check's. A
- * judgment with no model or time named is left out; none for a sentence with no verdict.
- */
-export function checkJudges(check: ClaimCheckAttributes): CheckJudge[] {
-  if (!isVerdict(check.state)) return [];
-  type Judged = {
-    providerId?: string | null;
-    modelId?: string | null;
-    checkedAt?: string;
-    kept?: true;
-  };
-  // A judgment without a model or time of its own has its owner's: a part's figure its part's.
-  const judge = (...owners: Judged[]): CheckJudge[] => {
-    const chain = [...owners, check];
-    const by = chain.find((each) => each.modelId !== undefined);
-    const checkedAt = chain.find((each) => each.checkedAt)?.checkedAt;
-    return by?.modelId && checkedAt
-      ? [{ providerId: by.providerId ?? null, modelId: by.modelId, checkedAt }]
-      : [];
-  };
-  const shown = (each: { verdict?: unknown; state?: unknown; kept?: true }) =>
-    isVerdict(each.verdict ?? each.state) && !each.kept;
-  const judges = check.parts?.length
-    ? check.parts.filter(shown).flatMap((part) => {
-        const within = [
-          ...(part.figures ?? []).map((figure) => figure.result),
-          ...(part.remainder ? [part.remainder] : []),
-        ].filter(shown);
-        return within.length > 0 ? within.flatMap((result) => judge(result, part)) : judge(part);
-      })
-    : check.figures?.length
-      ? [...check.figures, ...(check.remainder ? [check.remainder] : [])]
-          .filter(shown)
-          .flatMap((child) => judge(child))
-      : judge(check);
-  return judges.sort((a, b) => a.checkedAt.localeCompare(b.checkedAt));
-}
-
-/**
- * The models a verdict card's last line names, each once in the order used, and the latest time
- * (#1667); null when no judgment names one.
- */
-export function checkedWith(
-  check: ClaimCheckAttributes,
-): { models: { providerId: string | null; modelId: string }[]; checkedAt: string } | null {
-  const judges = checkJudges(check);
-  const latest = judges.at(-1);
-  if (!latest) return null;
-  const models = new Map(
-    judges.map(({ providerId, modelId }) => [
-      `${providerId}\u0000${modelId}`,
-      { providerId, modelId },
-    ]),
-  );
-  return { models: [...models.values()], checkedAt: latest.checkedAt };
-}
+export {
+  type CheckJudge,
+  checkedWith,
+  checkJudges,
+  inheritJudgeIdentity,
+} from "./claimCheckJudges";
+export { withPageConfirmed } from "./scanConfirmed";
 
 /**
  * Why a check no longer holds: its sentence was edited (an accepted change
@@ -508,6 +460,9 @@ export const UNCHECKABLE_FAILURES: ReadonlySet<ClaimCheckFailure> = new Set([
   "outside-scope",
   "library-unsettled",
   "too-long",
+  "unsure-word",
+  "no-text",
+  "document-removed",
 ]);
 
 /** Whether a check's result is one a check cannot settle for this sentence, rather than one still to make. */
@@ -758,6 +713,8 @@ export function restsOn(check: ClaimCheckAttributes): (CitationAttributes | Cita
   const inputs = check.calculation ? citedInputs(check.calculation.figure) : [];
   return [
     check.evidence,
+    ...(check.scanQuotes ?? []),
+    ...(check.given?.found ?? []),
     ...(check.correction?.choices.map((choice) => choice.evidence) ?? []),
     check.unsupported?.quoted ?? null,
     ...inputs.flatMap((input) => [input.citation, input.unitStatement?.citation ?? null]),
@@ -1059,8 +1016,7 @@ function libraryInReach(
   check: ClaimCheckAttributes,
   now: Pick<ClaimCheckNow, "versions">,
 ): boolean {
-  const current = now.versions?.get(LIBRARY_FACTS);
-  if (current === undefined || check.outside !== true || isUserLibraryCheck(check)) return false;
+  if (check.outside !== true || isUserLibraryCheck(check)) return false;
   const citations = restsOn(check).filter((each) => each.documentId === LIBRARY_FACTS);
   const grantVersions = [...resultsIn(check)].flatMap((each) => [
     ...each.versions.filter((version) => version.documentId === GRANT_LIBRARY_FACTS),
@@ -1073,6 +1029,8 @@ function libraryInReach(
     check.reason === "library-unsettled" &&
     grantVersions.length > 0
   ) {
+    const current = now.versions?.get(LIBRARY_FACTS);
+    if (current === undefined) return false;
     return (
       citations.length === 0 && grantVersions.every((version) => version.contentHash === current)
     );
@@ -1084,6 +1042,8 @@ function libraryInReach(
     ),
   ]);
   if (citations.length === 0 && versions.length === 0) return false;
+  const current = now.versions?.get(LIBRARY_FACTS);
+  if (current === undefined) return false;
   return (
     citations.every(
       (each) =>
@@ -1147,7 +1107,7 @@ export function judgedShown(
 
 function shownNow(check: ClaimCheckAttributes, now: ClaimCheckNow): ClaimCheckShown {
   if (!check.figures?.length || check.kept) {
-    return basisShown(asCitedNow(check, now.citations ?? [], now.text), now);
+    return basisShown(asCitedNow(withPageConfirmed(check), now.citations ?? [], now.text), now);
   }
   if (
     comparableCheckSentence(now.text) === comparableCheckSentence(check.text) &&
@@ -1375,6 +1335,8 @@ export function checkedSentence(input: {
   skipped: boolean;
   /** A kept mark is at this sentence's place. */
   kept: boolean;
+  /** Every line with words is checked until a check skips it (someone else's file, #3412, #4374). */
+  allLines?: boolean;
 }): CheckedSentence {
   // A check that shows decides first: a verdict on a figure or a short line is still a verdict (#1909).
   if (input.check) {
@@ -1398,15 +1360,12 @@ export function checkedSentence(input: {
     }
   }
   if (input.kept) return { kind: "kept" };
-  if (input.skipped || (!input.hasFigures && !isClaim(input.text))) return { kind: "not-claim" };
+  if (
+    input.skipped ||
+    (input.allLines ? !/[\p{L}\p{N}]/u.test(input.text) : !input.hasFigures && !isClaim(input.text))
+  )
+    return { kind: "not-claim" };
   return { kind: "to-check", fresh: true, why: "none" };
-}
-
-/** How many of these sentences a check still has to make: the one count (#1909). */
-export function toCheckCount(sentences: Iterable<CheckedSentence>): number {
-  let count = 0;
-  for (const sentence of sentences) if (sentence.kind === "to-check") count++;
-  return count;
 }
 
 /**

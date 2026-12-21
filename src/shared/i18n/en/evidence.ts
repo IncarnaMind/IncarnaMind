@@ -35,7 +35,7 @@ export const messages = {
   "evidence.ownFile": "IncarnaMind wrote this file, so checks don’t count it as evidence",
   "evidence.settings.body": "Exports don’t count as evidence.",
   "evidence.settings.body.details":
-    "This covers the exports and source packs IncarnaMind saved, when it checks your writing or compares Documents. A Folder, or one Document, can still count them. Copies of the document being checked are always left out. Transcripts and saved web pages count as usual.",
+    "This covers the exports and source packs IncarnaMind saved, when it checks your writing. A Folder, or one Document, can still count them. Copies of the document being checked are always left out. Transcripts and saved web pages count as usual.",
   "evidence.settings.switch": "Leave out files IncarnaMind wrote",
   "evidence.settings.title": "Checks",
 } as const satisfies Record<string, string>;

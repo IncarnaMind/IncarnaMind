@@ -28,6 +28,7 @@ import {
   SURFACES,
   type Surface,
 } from "../commands/registry";
+import { focusNow } from "../editor/footnoteSchema";
 import { useT } from "../i18n";
 import type { ObjectKind, ObjectRef } from "../objects";
 import { useSelection } from "../selection";
@@ -52,15 +53,12 @@ const TEST_ID_PREFIX: Record<ObjectKind, string> = {
   canvas: "canvas",
   annotation: "annotation",
   folder: "folder",
-  tag: "tag",
   linkedFolder: "linked-folder",
   deleted: "deleted",
   citation: "citation",
   chart: "chart",
-  comparisonColumn: "comparison-column",
   comparisonCell: "comparison-cell",
   comparisonTable: "comparison-table",
-  comparisonRow: "comparison-row",
   answer: "answer",
   check: "check",
   block: "block",
@@ -146,26 +144,6 @@ export function useObjectMenu(
   };
 }
 
-/**
- * "Tags…" opens the Tag picker the Document's row or header already has, once the menu has closed;
- * for several Documents selected, the one beside the selection (the Library's bar, the sidebar's line).
- */
-function tagsHere(
-  target: ObjectRef,
-  from: HTMLElement | null,
-  selection: readonly ObjectRef[],
-): CommandContext["here"] {
-  const picker =
-    target.kind !== "document"
-      ? null
-      : selection.length > 1
-        ? from?.closest("[data-surface]")?.querySelector<HTMLButtonElement>("[data-selection-tags]")
-        : from
-            ?.closest(ROW)
-            ?.querySelector<HTMLButtonElement>('[data-testid="document-tags-menu"]');
-  return picker ? { "document.tags": () => requestAnimationFrame(() => picker.click()) } : {};
-}
-
 const surfaceOf = (element: Element | null): Surface => {
   const marked = element?.closest<HTMLElement>("[data-surface]")?.dataset.surface;
   return SURFACES.find((each) => each === marked) ?? "sidebar";
@@ -204,10 +182,13 @@ export function ObjectMenu({
   hint,
   onOpenChange,
   note,
+  tabId,
 }: {
   target: ObjectRef;
   /** For a Block's menu: the Note's editor it is opened in, which its commands act in. */
   note?: Editor;
+  /** The tab this menu belongs to, so commands know whether that tab shows an older version. */
+  tabId?: string;
   /** What the button and the menu are called: "More for Board minutes". */
   label: string;
   /** In place of the ⋯, for a button that is the object's own handle. */
@@ -247,7 +228,7 @@ export function ObjectMenu({
   foot?: ReactNode | ((close: () => void) => ReactNode);
 }) {
   const t = useT();
-  const { kind, id } = target;
+  const { kind } = target;
   const without = menuLeavesOut(kind, leftOut, only);
   // The first item, though a switch at its foot is checked.
   const menu = usePopoverMenu({ focus: "first", ...(align && { align }) });
@@ -268,9 +249,8 @@ export function ObjectMenu({
   useEffect(() => {
     const element = button.current;
     if (!element) return;
-    const alone: ObjectRef = { kind, id };
-    return showPlace(element, () => ({ ...tagsHere(alone, element, []), ...hereNow.current }));
-  }, [button, kind, id]);
+    return showPlace(element, () => ({ ...hereNow.current }));
+  }, [button]);
   // Selected, the menu is for the whole selection; else for this one alone.
   const held = useSelection((state) => (state.keys.has(keyOf(target)) ? state : null));
 
@@ -282,8 +262,9 @@ export function ObjectMenu({
       : [],
     focus: target,
     surface,
-    here: { ...tagsHere(target, button.current, chosen), ...here },
+    here,
     ...(note && { note }),
+    ...(tabId && { tabId }),
   };
   const mixed = new Set(forSelection.selection.map((each) => each.kind)).size > 1;
   const selectionEntries = !menu.open
@@ -293,14 +274,14 @@ export function ObjectMenu({
       : buildMenu(target.kind, forSelection, without);
   // Kinds mixed in the selection that share no command: the menu is this row's own.
   const alone = menu.open && forSelection.selection.length > 0 && selectionEntries.length === 0;
-  const ctx: CommandContext = alone
-    ? { ...forSelection, selection: [], here: { ...tagsHere(target, button.current, []), ...here } }
-    : forSelection;
+  const ctx: CommandContext = alone ? { ...forSelection, selection: [], here } : forSelection;
   const entries = alone ? buildMenu(target.kind, ctx, without) : selectionEntries;
 
   const run = (item: MenuItem) => {
     if (item.enabled !== true) return;
-    menu.close();
+    if (note) focusNow(note);
+    fold.close({ instant: true });
+    menu.close({ instant: true });
     commands.run(item.command.id, ctx).catch(useAppStore.getState().reportError);
   };
 
@@ -361,6 +342,8 @@ export function ObjectMenu({
     return commandItem(entry);
   };
 
+  const firstItems = menu.open && first ? first(menu.close) : null;
+
   return (
     <>
       <button
@@ -383,21 +366,22 @@ export function ObjectMenu({
         title=""
         className={menuClass}
         onKeyDown={(event) => {
+          if (event.key === "Escape" && note) focusNow(note);
           menu.menuProps.onKeyDown(event);
           // The ⋯ button can be out of sight, so Esc returns to the row.
           if (event.key === "Escape") focusRow(button.current);
         }}
       >
-        {menu.open && first && (
+        {firstItems && (
           <>
-            {first(menu.close)}
+            {firstItems}
             {entries.length > 0 && <div className={menuRuleClass} />}
           </>
         )}
         {entries.slice(0, dangerAt).map((entry, index) => itemOf(entry, index))}
         {menu.open && more && (
           <>
-            {(first || dangerAt > 0) && !moreInGroup && <div className={menuRuleClass} />}
+            {(firstItems || dangerAt > 0) && !moreInGroup && <div className={menuRuleClass} />}
             {more(menu.close)}
           </>
         )}
@@ -405,7 +389,7 @@ export function ObjectMenu({
         {menu.open && foot && (
           // A long menu scrolls; its foot stays in view, covering the menu's bottom padding.
           <div className="sticky -bottom-1 -mb-1 bg-sheet pb-1">
-            {(entries.length > 0 || more || first) && <div className={menuRuleClass} />}
+            {(entries.length > 0 || more || firstItems) && <div className={menuRuleClass} />}
             {typeof foot === "function" ? foot(menu.close) : foot}
           </div>
         )}

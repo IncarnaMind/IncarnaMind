@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { Meeting } from "../src/core/api";
 import { readVtt } from "../src/core/documents/formats/vtt";
+import { openFromAllByKey } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -73,7 +74,10 @@ const secondsOf = (time: string | null) =>
   (time ?? "").split(":").reduce((total, part) => total * 60 + Number(part), 0);
 
 const tabTime = (window: Page, mindId: string) =>
-  window.locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`).getByTestId("mind-tab-time");
+  window
+    .locator(`[data-testid="mind-tab"][data-mind-id="${mindId}"]`)
+    .locator("..")
+    .getByTestId("mind-tab-time");
 
 /** Stop at the control, then wait until the Transcript is saved to its file again. */
 async function stopAndSave(window: Page, meetingId: string): Promise<Meeting> {
@@ -247,11 +251,8 @@ for (const language of ["en", "zh-CN"] as const) {
     window = again.window;
     await setWindowSize(again.app, window, 1440, 900);
     await setLanguage(window, language);
-    // On Linux the relaunched window doesn't bring the Note's tab back; the sidebar lists it on every system.
-    await pointAndClick(
-      window,
-      window.locator(`[data-testid="mind-list-item"][data-mind-id="${recording.mindId}"]`),
-    );
+    // On Linux the relaunched window doesn't bring the Note's tab back; All lists it on every system.
+    await openFromAllByKey(window, `mind:${recording.mindId}`);
     await expect(window.getByTestId("mind-pane")).toHaveAttribute("data-mind-id", recording.mindId);
     expect(await meetingOf(window, recording.id)).toMatchObject({
       status: "stopped",

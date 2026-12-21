@@ -35,8 +35,10 @@ import { mapOfficeFontNames } from "./officeFontNames";
 import { CitationMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import { isCurrentQuote, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
 import { domSelection, useSelectionReader } from "./selectedText";
-import { useDocumentFile } from "./useDocumentFile";
+import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
+import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
+import { scrollToElement } from "./viewScroll";
 import { type DrawnTarget, drawnAt, drawnTargetOf } from "./wordPlaces";
 
 /** docx-preview's class prefix: a paragraph in style "Heading2" is `p.docx_heading2`. */
@@ -119,6 +121,7 @@ function DocxPages({
   const content = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const styles = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: host });
   // A comment's note in the margin is read alone; its text isn't the page's.
   useSelectionReader(
     useCallback((range) => {
@@ -140,7 +143,7 @@ function DocxPages({
   const mark = useMemo(() => quoteMarkOf(target.citation), [target.citation]);
   const comments = useRef<DocxComment[]>([]);
   const t = useT();
-  const fileCheck = useFileCheck(document.id, null);
+  const fileCheck = useFileCheck(document.id, useVersionContentHash());
   const { docx } = loaded;
   // Where the paragraph a Mind's caret was in is among those drawn (#736).
   const [placed, setPlaced] = useState<{ place: string; target: DrawnTarget | null } | null>(null);
@@ -210,7 +213,8 @@ function DocxPages({
       },
       (error: unknown) => {
         if (cancelled) return;
-        setFailure(error instanceof Error ? error.message : String(error));
+        console.error("viewer.docx.render", error);
+        setFailure(t("viewer.docx.renderFailed"));
         setRendered("failed");
       },
     );
@@ -450,14 +454,9 @@ function DocxPages({
     [docx],
   );
   const goTo = (index: number) => {
-    const container = scroller.current;
     const element = headingElements()[index];
-    if (!container || !element) return;
-    container.scrollTop =
-      element.getBoundingClientRect().top -
-      container.getBoundingClientRect().top +
-      container.scrollTop -
-      PADDING;
+    if (!scroller.current || !element) return;
+    scrollToElement(scroller.current, element, PADDING);
     setCurrent(index);
   };
 
@@ -470,9 +469,11 @@ function DocxPages({
           )
         }
         placeGone={citedPlaceGone(target, docx.units.length)}
+        find={find}
       />
       <QuoteStepsLine stepper={stepper} />
       <div className="relative flex min-h-0 flex-1">
+        {find.bar}
         {fileCheck && <ExportResultLine mindId={fileCheck.checkDoc.targetId} />}
         {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
         <div

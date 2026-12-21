@@ -1,5 +1,6 @@
 /** A chart as a standalone SVG document, on white, for an export's picture (#436). */
 import { CHART_FONT_SIZE, type ChartInk, type ChartLayout } from "./chartLayout";
+import { escapeXml } from "./escaping";
 
 /** The light theme's values of the tokens the editor draws charts with (styles.css, `.chart-*`): a page is white. */
 export const LIGHT_CHART_COLOURS = {
@@ -26,11 +27,6 @@ export const LIGHT_CHART_COLOURS = {
 /** The app's font (DESIGN.md, Typography): the picture is drawn on this computer, with its fonts. */
 const FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif';
-
-const escapeXml = (text: string) =>
-  text.replace(/[&<>"]/g, (char) =>
-    char === "&" ? "&amp;" : char === "<" ? "&lt;" : char === ">" ? "&gt;" : "&quot;",
-  );
 
 const round = (value: number) => Number(value.toFixed(1));
 

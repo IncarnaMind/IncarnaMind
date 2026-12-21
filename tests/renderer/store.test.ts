@@ -13,9 +13,11 @@ import {
   type MovedDocument,
   type WindowLayout,
 } from "../../src/core/api";
+import { speakerLabels } from "../../src/core/meetings/speakerPass";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import type { Translate } from "../../src/renderer/src/objects";
 import { translate } from "../../src/shared/i18n";
+import { partsOf, speakerOf } from "../../src/shared/speakers";
 import { isFreed } from "../helpers/freed";
 import { undoLines } from "../helpers/undoLines";
 
@@ -69,16 +71,8 @@ const doc = (id: string, version = 0) =>
 
 const assignment = (
   documentId: string,
-  status: DocumentGroupAssignment["status"],
   groupId: string | null = null,
-): DocumentGroupAssignment => ({
-  documentId,
-  groupId,
-  source: "automatic",
-  status,
-  error: null,
-  model: null,
-});
+): DocumentGroupAssignment => ({ documentId, groupId, source: "automatic" });
 
 /** A Document a move moved, with the rows before and after as the core returns them. */
 const movedDocument = (
@@ -88,9 +82,9 @@ const movedDocument = (
   to: string | null,
 ): MovedDocument => {
   const state = (item: DocumentGroupAssignment | null) => {
-    if (!item) return { assignment: null, tagging: null };
-    const { documentId: _id, tagging: _tagging, ...fields } = item;
-    return { assignment: fields, tagging: null };
+    if (!item) return { assignment: null };
+    const { documentId: _id, ...fields } = item;
+    return { assignment: fields };
   };
   return {
     id,
@@ -102,9 +96,6 @@ const movedDocument = (
         documentId: id,
         groupId: to,
         source: "user",
-        status: "classified",
-        error: null,
-        model: null,
       }),
     },
   };
@@ -126,14 +117,6 @@ const snapshot = (assignments: DocumentGroupAssignment[]): LibrarySnapshot => ({
   groups: [researchGroup()],
   deletedGroups: [],
   assignments,
-  settings: {
-    classifier: { kind: "automatic" },
-    automatic: false,
-    organizeWith: null,
-    taggingStopped: [],
-  },
-  asksFor: [],
-  reviewCount: 0,
 });
 
 let useAppStore: typeof import("../../src/renderer/src/store").useAppStore;
@@ -168,9 +151,10 @@ beforeEach(() => {
   for (const each of methods.values()) each.mockReset();
   filesBridge.pickDocuments.mockReset();
   method("restore").mockResolvedValue({ audioLost: [], audioExpired: [] });
+  method("listCitedIn").mockResolvedValue([]);
   useAppStore.setState({
     documents: [doc("a"), doc("b"), doc("c")],
-    library: snapshot([assignment("a", "pending"), assignment("b", "pending")]),
+    library: snapshot([assignment("a"), assignment("b")]),
   });
 });
 
@@ -198,7 +182,7 @@ describe("the store follows the core's per-Document events", () => {
     const stop = useAppStore.subscribe(updates);
     for (let i = 1; i <= 300; i++) {
       emit("documents.tagged", [doc(i % 2 ? "a" : "b", i)]);
-      emit("library.assignments", [assignment(i % 2 ? "a" : "b", "classifying")]);
+      emit("library.assignments", [assignment(i % 2 ? "a" : "b", "g")]);
       vi.advanceTimersByTime(2);
     }
     vi.advanceTimersByTime(100);
@@ -230,16 +214,14 @@ describe("the store follows the core's per-Document events", () => {
 describe("the store follows the Library's assignments", () => {
   test("they change in place, without reading the whole Library again", () => {
     const before = useAppStore.getState().library;
-    emit("library.assignments", [assignment("b", "classified", "g"), assignment("c", "pending")]);
+    emit("library.assignments", [assignment("b", "g"), assignment("c")]);
     vi.advanceTimersByTime(100);
     const library = useAppStore.getState().library;
     expect(method("getLibrary")).not.toHaveBeenCalled();
-    expect(
-      library?.assignments.map((each) => [each.documentId, each.status, each.groupId]),
-    ).toEqual([
-      ["a", "pending", null],
-      ["b", "classified", "g"],
-      ["c", "pending", null],
+    expect(library?.assignments.map((each) => [each.documentId, each.groupId])).toEqual([
+      ["a", null],
+      ["b", "g"],
+      ["c", null],
     ]);
     expect(library?.assignments[0]).toBe(before?.assignments[0]);
     expect(library?.groups).toBe(before?.groups);
@@ -247,28 +229,23 @@ describe("the store follows the Library's assignments", () => {
 
   test("a change to the Folders reads the Library again, and older assignments don't land on it", async () => {
     // Waiting, not yet applied: the snapshot read after it has it already, and newer.
-    emit("library.assignments", [assignment("a", "classifying")]);
-    method("getLibrary").mockResolvedValue(
-      snapshot([assignment("a", "classified", "g"), assignment("b", "pending")]),
-    );
+    emit("library.assignments", [assignment("a", "h")]);
+    method("getLibrary").mockResolvedValue(snapshot([assignment("a", "g"), assignment("b")]));
     emit("library.changed", null);
     expect(method("getLibrary")).toHaveBeenCalledTimes(1);
     await settle();
-    expect(useAppStore.getState().library?.assignments[0]?.status).toBe("classified");
+    expect(useAppStore.getState().library?.assignments[0]?.groupId).toBe("g");
     vi.advanceTimersByTime(1000);
-    expect(useAppStore.getState().library?.assignments[0]).toMatchObject({
-      status: "classified",
-      groupId: "g",
-    });
+    expect(useAppStore.getState().library?.assignments[0]?.groupId).toBe("g");
     // Assignments after the snapshot change it as usual.
-    emit("library.assignments", [assignment("b", "failed")]);
+    emit("library.assignments", [assignment("b", "h")]);
     vi.advanceTimersByTime(1000);
-    expect(useAppStore.getState().library?.assignments[1]?.status).toBe("failed");
+    expect(useAppStore.getState().library?.assignments[1]?.groupId).toBe("h");
   });
 
   test("before the Library is loaded, its assignments wait for the snapshot loading reads", () => {
     useAppStore.setState({ library: null });
-    emit("library.assignments", [assignment("a", "classified")]);
+    emit("library.assignments", [assignment("a")]);
     emit("documents.tagged", [doc("a", 1)]);
     vi.advanceTimersByTime(100);
     expect(useAppStore.getState().library).toBeNull();
@@ -276,33 +253,10 @@ describe("the store follows the Library's assignments", () => {
   });
 });
 
-describe("the sidebar's Review (#2308)", () => {
-  test("a second press before the Library has shown the first Document keeps it; the next press after goes on", () => {
-    useAppStore.setState({
-      library: snapshot([assignment("a", "failed"), assignment("b", "failed")]),
-      reviewTarget: null,
-      reviewedAttention: new Set(),
-    });
-    const { reviewAttention } = useAppStore.getState();
-
-    // A double click: the Library opens only once the layout answers, so it hasn't taken "a" yet.
-    reviewAttention();
-    reviewAttention();
-    expect(useAppStore.getState().reviewTarget).toBe("a");
-    expect([...useAppStore.getState().reviewedAttention]).toEqual(["a"]);
-
-    // The Library shows "a" and clears the target, as LibraryPane does.
-    useAppStore.setState({ reviewTarget: null });
-    reviewAttention();
-    expect(useAppStore.getState().reviewTarget).toBe("b");
-    expect([...useAppStore.getState().reviewedAttention]).toEqual(["a", "b"]);
-  });
-});
-
 describe("undoing a move", () => {
   test("moves each Mind back, and puts each Document's assignment back with who chose it", async () => {
     const { useUndo } = await import("../../src/renderer/src/undo");
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({
       minds: [
         {
@@ -427,7 +381,7 @@ describe("changes the User can take back", () => {
 
   test("moving out of a walled Folder says what changed", async () => {
     const group = researchGroup(true);
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({ library: { ...snapshot([filed]), groups: [group] } });
     method("moveToFolder").mockResolvedValue({
       folderId: null,
@@ -442,7 +396,7 @@ describe("changes the User can take back", () => {
   // protects=turning off filing as one Folder for a Folder that keeps its work inside it says its files are no longer kept inside it, as a move out does, with Undo; one with no wall says only that filing stopped (#3613); fails_when=its files leave the wall with no word of it
   test("turning off filing as one Folder for a walled Folder says its files leave the wall", async () => {
     const group = { ...researchGroup(true), boundFolderId: "on-disk" };
-    const filed = { ...assignment("a", "classified", "g"), source: "user" as const };
+    const filed = { ...assignment("a", "g"), source: "user" as const };
     useAppStore.setState({ library: { ...snapshot([filed]), groups: [group] } });
     method("unbindFolder").mockResolvedValue({
       groupId: "g",
@@ -451,7 +405,7 @@ describe("changes the User can take back", () => {
       refiled: [],
     });
     method("getLibrary").mockResolvedValue({
-      ...snapshot([assignment("a", "classified")]),
+      ...snapshot([assignment("a")]),
       groups: [group],
     });
     await useAppStore.getState().stopFilingAsFolder("g");
@@ -462,7 +416,7 @@ describe("changes the User can take back", () => {
     const open = { ...group, keepInside: false };
     useAppStore.setState({ library: { ...snapshot([filed]), groups: [open] } });
     method("getLibrary").mockResolvedValue({
-      ...snapshot([assignment("a", "classified")]),
+      ...snapshot([assignment("a")]),
       groups: [open],
     });
     await useAppStore.getState().stopFilingAsFolder("g");
@@ -472,7 +426,7 @@ describe("changes the User can take back", () => {
   test("a Document moved behind the same wall says nothing", async () => {
     const group = researchGroup(true);
     const inner = { ...researchGroup(), id: "inner", name: "Inner", parentId: "g" };
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({ library: { ...snapshot([filed]), groups: [group, inner] } });
     method("moveToFolder").mockResolvedValue({
       folderId: "inner",
@@ -502,7 +456,7 @@ describe("changes the User can take back", () => {
 
   test("making a Folder with an item from a walled Folder says it moved out", async () => {
     const group = researchGroup(true);
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({ library: { ...snapshot([filed]), groups: [group] } });
     method("createLibraryGroup").mockResolvedValue({ ...researchGroup(), id: "n", name: "New" });
     method("moveToFolder").mockResolvedValue({
@@ -670,6 +624,83 @@ describe("changes the User can take back", () => {
     );
   });
 
+  // protects=deleting a Document the User's Notes cite says how many, each Note once (#345); fails_when=the line says nothing of them, counts a Note twice, or counts a deleted or unlisted Note; no_claim=which Notes the core finds.
+  test("a delete says how many Notes cite what went, each once, in English and Chinese", async () => {
+    const chinese = undoLines((key, params) => translate("zh-CN", key, params)).said;
+    const other = { ...mind, id: "m2" };
+    const earlier = { ...mind, id: "m3", supersededBy: "m" };
+    useAppStore.setState({ minds: [mind, other, earlier] });
+    const notes = [
+      { mindId: "m", cited: [{ documentId: "a", blockId: "p1" }] },
+      {
+        mindId: "m2",
+        cited: [
+          { documentId: "b", blockId: "p2" },
+          { documentId: "a", blockId: "p3" },
+        ],
+      },
+      { mindId: "m3", cited: [{ documentId: "a", blockId: "p4" }] },
+      { mindId: "gone", cited: [{ documentId: "a", blockId: "p5" }] },
+    ];
+    emit("citations.changed", { notes });
+
+    await useAppStore.getState().deleteDocuments(["a"]);
+    expect(said(top())).toBe("Moved “a v0” to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将“a v0”移到回收站 · 2\u00a0篇笔记引用了它");
+    useAppStore.setState({ documents: [doc("a"), doc("b"), doc("c")] });
+    await useAppStore.getState().deleteDocuments(["a", "b"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2\u00a0篇笔记引用了它们");
+    await useAppStore.getState().deleteDocuments(["c"]);
+    expect(said(top())).toBe("Moved “c v0” to Recently deleted");
+
+    // Singular count (1 note citing 1 Document, and 1 note citing several), Linked folder file, and mixed selection.
+    useAppStore.setState({
+      documents: [{ ...doc("b"), linkedFolderId: "lf1" }, doc("c")],
+      linkedFolders: [{ id: "lf1", path: "/tmp/Research" } as never],
+    });
+    await useAppStore.getState().deleteDocuments(["b"]);
+    expect(said(top())).toBe(
+      "Removed “b v0” from IncarnaMind · cited in 1 note. The file stays in “Research”.",
+    );
+    expect(chinese(top())).toBe(
+      "已从 IncarnaMind 中移除“b v0” · 1\u00a0篇笔记引用了它，文件仍在“Research”中。",
+    );
+
+    useAppStore.setState({ documents: [doc("b"), doc("c")], linkedFolders: [] });
+    await useAppStore.getState().deleteDocuments(["b", "c"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 1\u00a0篇笔记引用了它们");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "folder", id: "g" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 2\u00a0篇笔记引用了它");
+
+    // A citing Note deleted in the same mixed selection isn't counted as still citing the Document.
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 1\u00a0篇笔记引用了它");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+      { kind: "mind", id: "m2" },
+    ]);
+    expect(said(top())).toBe("Moved 3 items to Recently deleted");
+    expect(chinese(top())).toBe("已将 3 项移到回收站");
+
+    emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
+  });
+
   const slow = () => {
     let finish: () => void = () => undefined;
     const done = new Promise<void>((resolve) => {
@@ -751,34 +782,8 @@ describe("changes the User can take back", () => {
     expect(ids()).toEqual(["a", "b", "c"]);
   });
 
-  test("a Tag added is undone by putting each link back as it was, with who chose it", async () => {
-    useAppStore.setState({
-      tags: [{ id: "t", name: "Contract" } as never],
-      documents: [
-        {
-          ...doc("a"),
-          tags: [{ tagId: "t", source: "automatic", confidence: 0.4, needsReview: true }],
-        } as unknown as Document,
-        doc("b"),
-      ],
-    });
-    await useAppStore.getState().addTagToDocuments(["a", "b"], "t");
-    expect(said(top())).toBe("Tagged 2 Documents Contract");
-    await useUndo.getState().undo();
-    expect(method("revertDocumentTags")).toHaveBeenCalledWith([
-      {
-        documentId: "a",
-        tagId: "t",
-        link: { source: "automatic", confidence: 0.4, needsReview: true },
-      },
-      { documentId: "b", tagId: "t", link: null },
-    ]);
-    await useUndo.getState().redo();
-    expect(method("addTagToDocuments")).toHaveBeenCalledTimes(2);
-  });
-
   test("a move is done again where it went, and refused, with Restore, once the Folder it came from is gone", async () => {
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({ library: snapshot([filed]) });
     const moved = movedDocument("a", "g", filed, null);
     method("moveToFolder").mockResolvedValue({
@@ -1221,15 +1226,22 @@ describe("making a Mind", () => {
       useNotices.getState().dismissError(notice.id);
   });
 
-  test("asking about Documents makes a Mind only when there is none to ask in", async () => {
-    const scope = { folderIds: [], tagIds: [], documentIds: ["a"] };
-    const bridge = { kind: "documents" as const, title: "a", count: 1, scope };
-    await useAppStore.getState().askAbout(bridge);
-    expect(method("createMind")).toHaveBeenCalledTimes(1);
-    expect(useUndo.getState().done).toEqual([]);
-    useAppStore.setState({ minds: [made] });
-    await useAppStore.getState().askAbout(bridge);
-    expect(method("createMind")).toHaveBeenCalledTimes(1);
+  // protects=a slow PATH scan in listNoteAgents never keeps New note or Duplicate from opening (#1741); fails_when=showNewMind waits indefinitely for preloadAgentsToAsk before calling changeLayout
+  test("opens a new Note even when listNoteAgents never resolves", async () => {
+    method("listAgentsToAsk").mockResolvedValueOnce([]);
+    method("listNoteAgents").mockReturnValueOnce(new Promise(() => undefined));
+    const opening = useAppStore.getState().createMind({ titled: true });
+    await vi.advanceTimersByTimeAsync(150);
+    await settle();
+    const opened = await Promise.race([opening, Promise.resolve("pending" as const)]);
+    expect(opened).toBe(made.id);
+    expect(method("changeLayout")).toHaveBeenCalledWith(
+      "main",
+      expect.objectContaining({
+        type: "open",
+        item: { kind: "mind", mindId: made.id },
+      }),
+    );
   });
 });
 
@@ -1285,16 +1297,6 @@ describe("Get started's Add your Documents", () => {
       expect(ticked()).toBe(false);
     }
     emit("document.status", inFolder("mine", null, "waiting-for-model"));
-    expect(ticked()).toBe(true);
-  });
-
-  test("the Documents already there tick it only when one of the User's own has been read (#1457)", () => {
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null, "failed")] });
-    emit("connectors.changed", []);
-    expect(ticked()).toBe(false);
-
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null)] });
-    emit("connectors.changed", []);
     expect(ticked()).toBe(true);
   });
 });
@@ -1420,6 +1422,168 @@ describe("making a Folder", () => {
     expect(method("restore")).toHaveBeenCalledWith([{ kind: "folder", id: "n" }]);
   });
 
+  test("createFolder waits for a superseding library.changed refresh before moving so the new Folder and its Documents stay in the Library (#1741)", async () => {
+    const preMove = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    let resolveFirst!: (value: typeof preMove) => void;
+    let resolveSecond!: (value: typeof preMove) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          if (calls === 1) resolveFirst = resolve;
+          else resolveSecond = resolve;
+        }),
+    );
+    useAppStore.setState({ documents: [doc("a"), doc("b")], library: snapshot([]) });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n"), movedDocument("b", null, null, "n")],
+      conversations: [],
+    });
+
+    const creating = useAppStore.getState().createFolder({ documentIds: ["a", "b"] });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    resolveFirst(preMove);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Move waits until the superseding refresh lands, so the pre-move read cannot overwrite it later.
+    expect(method("moveToFolder")).not.toHaveBeenCalled();
+
+    resolveSecond(preMove);
+    expect(await creating).toBe("n");
+
+    const library = useAppStore.getState().library;
+    expect(library?.groups.some((group) => group.id === "n")).toBe(true);
+    expect(
+      library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+    ).toEqual(["a", "b"]);
+  });
+
+  test("an in-flight library refresh started before a move does not wipe the moved Documents' assignments (#1741)", async () => {
+    const preMove = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const postMove = {
+      ...snapshot([assignment("a", "n"), assignment("b", "n")]),
+      groups: [...snapshot([]).groups, made],
+    };
+    let resolveStale!: (value: typeof preMove) => void;
+    let resolveAfter!: (value: typeof postMove) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          if (calls === 1) resolveStale = resolve;
+          else resolveAfter = resolve;
+        }),
+    );
+    useAppStore.setState({ documents: [doc("a"), doc("b")], library: preMove });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n"), movedDocument("b", null, null, "n")],
+      conversations: [],
+    });
+
+    const refresh = useAppStore.getState().refreshLibrary();
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a", "b"] }, "n");
+    emit("library.assignments", [assignment("a", "n"), assignment("b", "n")]);
+    resolveStale(preMove);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const duringMove = useAppStore
+      .getState()
+      .library?.assignments.filter((each) => each.groupId === "n")
+      .map((each) => each.documentId);
+    expect(duringMove).toEqual(["a", "b"]);
+
+    if (calls >= 2) resolveAfter(postMove);
+    await Promise.all([moving, refresh]);
+  });
+
+  test("a move that drops an in-flight library.changed refresh re-reads so both the new Folder and the moved Document show (#1741)", async () => {
+    const other = { ...made, id: "other", name: "Other" };
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const withOther = { ...snapshot([]), groups: [...before.groups, other] };
+    const withBoth = { ...snapshot([assignment("a", "n")]), groups: [...before.groups, other] };
+    let resolveChanged!: (value: typeof withOther) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.resolve(withBoth);
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(withOther);
+    await moving;
+
+    await vi.waitFor(() => {
+      const library = useAppStore.getState().library;
+      expect(library?.groups.some((group) => group.id === "other")).toBe(true);
+      expect(
+        library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+      ).toEqual(["a"]);
+    });
+  });
+
+  test("a failing library refresh after a committed move still returns the move and records Undo (#1741)", async () => {
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    let resolveChanged!: (value: typeof before) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.reject(new Error("Library read failed."));
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const change = await useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(before);
+
+    expect(change).not.toBeNull();
+    expect(top()).toBe(change);
+    await vi.waitFor(() =>
+      expect(
+        useNotices.getState().errors.some((e) => e.message.includes("Library read failed")),
+      ).toBe(true),
+    );
+    for (const notice of [...useNotices.getState().errors]) {
+      useNotices.getState().dismissError(notice.id);
+    }
+  });
+
   test("a Folder the core can't make is a problem in place, with no step to undo", async () => {
     method("createLibraryGroup").mockRejectedValue(
       new Error("A Folder with this name already exists."),
@@ -1486,7 +1650,7 @@ describe("making a Folder", () => {
   });
 
   test("with Documents and Minds: they move in at once, in one step, and Undo puts each back before the Folder goes", async () => {
-    const filed = assignment("a", "classified", "g");
+    const filed = assignment("a", "g");
     useAppStore.setState({
       documents: [doc("a"), doc("b"), doc("c")],
       minds: [
@@ -1573,7 +1737,7 @@ describe("making a Folder", () => {
   test("a Document filed in the new Folder since keeps it, and the line says so in English and in Chinese", async () => {
     await useAppStore.getState().createFolder();
     // Another window filed it here after the Folder was made: Undo leaves that work where it is.
-    withNewFolder(made.name, [assignment("later", "classified", "n")]);
+    withNewFolder(made.name, [assignment("later", "n")]);
     await useUndo.getState().undo();
     expect(method("deleteLibraryGroup")).not.toHaveBeenCalled();
     expect(noteNow()).toBe("Kept the Folder “Untitled Folder”: you’ve filed things in it since.");
@@ -1581,7 +1745,7 @@ describe("making a Folder", () => {
     useUndo.setState({ done: [], undone: [], line: null });
     useAppStore.setState({ settings: { language: "zh-CN" } as never });
     await useAppStore.getState().createFolder();
-    withNewFolder("未命名文件夹", [assignment("later", "classified", "n")]);
+    withNewFolder("未命名文件夹", [assignment("later", "n")]);
     await useUndo.getState().undo();
     expect(method("deleteLibraryGroup")).not.toHaveBeenCalled();
     expect(noteNow()).toBe("保留了文件夹“未命名文件夹”：之后你在里面放了其他内容。");
@@ -1883,8 +2047,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   };
 
   test("a Folder pushed while loading still waits stays", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([folder("mine")]);
 
     const loading = useAppStore.getState().load();
@@ -1892,7 +2056,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     await settle();
     // The example Linked folder's first scan makes its Folder after the list was read.
     emit("folders.changed", [folder("mine"), folder("examples")]);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
 
     expect(folderIds()).toEqual(["mine", "examples"]);
@@ -1900,7 +2064,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
 
   test("a list pushed before it was read gives way to the read, which is newer", async () => {
     const folders = later<Folder[]>();
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockReturnValue(folders.promise);
 
     const loading = useAppStore.getState().load();
@@ -1913,8 +2077,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   });
 
   test("a Document read while loading still waits shows the status the core gave it since (#1741)", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([]);
     const reading = { ...doc("example"), status: "extracting" } as Document;
     method("listDocuments").mockResolvedValue([reading, doc("mine")]);
@@ -1925,7 +2089,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     // The example's PDF, cut off by the last quit, is read to the end while loading waits.
     emit("document.status", { ...reading, status: "ready" });
     vi.advanceTimersByTime(100);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
     vi.advanceTimersByTime(100);
 
@@ -1955,7 +2119,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     method("getSettings").mockResolvedValue({
       device: { openedBefore: true, gettingStarted: { askedOwn: false }, work: [] },
     });
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockResolvedValue([]);
     method("listDocuments").mockResolvedValue([]);
     method("getLayout").mockResolvedValue({ groups: [], focusedGroupId: null });
@@ -2003,11 +2167,9 @@ describe("an undo line keeps only what it shows", () => {
     updatedAt: "",
   };
   let useUndo: typeof import("../../src/renderer/src/undo").useUndo;
-  let stopTagging: typeof import("../../src/renderer/src/taggingStop").stopTagging;
 
   beforeAll(async () => {
     ({ useUndo } = await import("../../src/renderer/src/undo"));
-    ({ stopTagging } = await import("../../src/renderer/src/taggingStop"));
   });
 
   beforeEach(() => {
@@ -2021,7 +2183,7 @@ describe("an undo line keeps only what it shows", () => {
 
   /** The lists the store holds, held nowhere else: each is freed once the store holds others. */
   const holdLists = () => {
-    const library = snapshot([assignment("a", "classified")]);
+    const library = snapshot([assignment("a")]);
     const documents = [doc("a"), doc("b")];
     const minds = [plan];
     useAppStore.setState({ library, documents, minds });
@@ -2093,18 +2255,6 @@ describe("an undo line keeps only what it shows", () => {
     expect(method("setCountedAsEvidence")).toHaveBeenLastCalledWith("b", false);
   });
 
-  test("tagging Documents", async () => {
-    const { retagged } = await import("../../src/renderer/src/changes");
-    const tag = () => {
-      const names = ["a v0", "b v0"];
-      const change = retagged({ added: true, tag: "Report", names }, [], async () => undefined);
-      return { change, held: new WeakRef(names) };
-    };
-    const { change, held } = tag();
-    expect(await isFreed(held)).toBe(true);
-    expect(said(change)).toBe("Tagged 2 Documents Report");
-  });
-
   test("importing references", async () => {
     const { useReferenceImport } = await import("../../src/renderer/src/referenceImport");
     const read = async () => {
@@ -2133,14 +2283,6 @@ describe("an undo line keeps only what it shows", () => {
     expect(said(change)).toBe("Imported references from “tides.bib”");
     await change?.undo();
     expect(method("undoReferenceImport")).toHaveBeenCalledWith("i");
-  });
-
-  test("stopping Tagging", async () => {
-    const held = holdLists();
-    method("stopTagging").mockResolvedValue(["g", null]);
-    const change = await stopTagging();
-    await freedOnceReplaced(held);
-    expect(said(change)).toBe("Stopped Tagging Documents in “Research” and not in a Folder");
   });
 });
 
@@ -2233,8 +2375,6 @@ describe("a batch of Documents being added (#1329)", () => {
     documentIds: [],
     adding: true,
     read: 0,
-    sorted: 0,
-    suggested: [],
     ...over,
   });
 
@@ -2426,6 +2566,54 @@ describe("who's who in a Transcript (#138)", () => {
     await again?.amend(told);
     expect(useUndo.getState().done).toHaveLength(4);
     expect(shownNow()).toEqual(told);
+  });
+
+  test("one Undo brings back an unsplit line with its original speaker after a punctuation-snapped split", async () => {
+    const cue = {
+      startMs: 0,
+      endMs: 8000,
+      text: "We can book the conference room near the station. Everyone gets there on time.",
+      speaker: "Speaker ?",
+    };
+    const fileLine = { ...cue, label: "Speaker ?" };
+    const snapped = speakerLabels(
+      [cue],
+      [
+        { startMs: 0, endMs: 5000, voice: 0 },
+        { startMs: 5000, endMs: 8000, voice: 1 },
+      ],
+      false,
+    );
+    if (!snapped) throw new Error("Expected punctuation-snapped split");
+    method("setTranscriptSpeakers").mockImplementation(async (input) => {
+      const { speakers } = input as { speakers: NonNullable<Document["speakers"]> };
+      const hasEntries =
+        Object.keys(speakers.labels).length > 0 ||
+        Object.keys(speakers.lines).length > 0 ||
+        Object.keys(speakers.splits ?? {}).length > 0;
+      return { ...transcript, speakers: hasEntries ? speakers : null };
+    });
+
+    await useAppStore.getState().setTranscriptSpeakers(
+      "t",
+      snapped,
+      (t) => t("transcript.split.done"),
+      (t) => t("undo.name.splitLine"),
+    );
+    expect(
+      partsOf(shownNow(), fileLine).map((part) => [
+        part.text,
+        speakerOf(shownNow(), part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["We can book the conference room near the station.", "Speaker 1"],
+      ["Everyone gets there on time.", "Speaker 2"],
+    ]);
+
+    await useUndo.getState().undo();
+    expect(partsOf(shownNow(), fileLine)).toHaveLength(1);
+    expect(partsOf(shownNow(), fileLine)[0]?.text).toBe(cue.text);
+    expect(speakerOf(shownNow(), cue.startMs, cue.speaker)).toBe("Speaker ?");
   });
 
   // protects=a name the core refuses goes from the screen again, says why, and leaves no step to undo; fails_when=the refused name stays shown, or Undo offers to take back what never happened; no_claim=the wording of the core's refusal.

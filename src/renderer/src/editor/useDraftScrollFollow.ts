@@ -50,6 +50,11 @@ export function useDraftScrollFollow(
   const hasDraftRef = useRef(hasDraft);
   hasDraftRef.current = hasDraft;
   const [showGoToWriting, setShowGoToWriting] = useState(false);
+  const showGoToWritingRef = useRef(false);
+  const setShowGoTo = useCallback((next: boolean) => {
+    showGoToWritingRef.current = next;
+    setShowGoToWriting(next);
+  }, []);
   const followingRef = useRef(false);
   const programmaticRef = useRef(false);
   const activeElementRef = useRef<HTMLElement | null>(null);
@@ -60,25 +65,14 @@ export function useDraftScrollFollow(
     if (!hasDraft) {
       activeElementRef.current = null;
       followingRef.current = false;
-      setShowGoToWriting(false);
-      if (scroller) {
-        lastScrollRef.current = {
-          top: scroller.scrollTop,
-          height: scroller.scrollHeight,
-          atFoot: isAtFoot(scroller),
-        };
-      }
+      setShowGoTo(false);
+      lastScrollRef.current = null;
     }
-  }, [hasDraft, scroller]);
+  }, [hasDraft, setShowGoTo]);
 
   // Track foot state before writing starts and permanently pause follow once the User scrolls away.
   useEffect(() => {
     if (!scroller) return;
-    lastScrollRef.current = {
-      top: scroller.scrollTop,
-      height: scroller.scrollHeight,
-      atFoot: isAtFoot(scroller),
-    };
     const onScroll = () => {
       if (programmaticRef.current) return;
       const atFoot = isAtFoot(scroller);
@@ -93,11 +87,11 @@ export function useDraftScrollFollow(
       }
       const el = activeElementRef.current;
       const tailInView = el ? isDraftTailInView(scroller, el) : atFoot;
-      setShowGoToWriting(!tailInView);
+      setShowGoTo(!tailInView);
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
     return () => scroller.removeEventListener("scroll", onScroll);
-  }, [scroller]);
+  }, [scroller, setShowGoTo]);
 
   // Follow draft DOM growth only if the User was at the Note's foot when writing began.
   useEffect(() => {
@@ -115,17 +109,21 @@ export function useDraftScrollFollow(
             prev?.atFoot && scroller.scrollTop === prev.top && scroller.scrollHeight > prev.height,
           );
         followingRef.current = wasAtFoot;
-        setShowGoToWriting(!wasAtFoot && !isDraftTailInView(scroller, element));
+        setShowGoTo(!wasAtFoot && !isDraftTailInView(scroller, element));
       }
-      if (!followingRef.current) {
-        if (!isDraftTailInView(scroller, element)) setShowGoToWriting(true);
-        return;
-      }
+      // Once the foot control is already shown and follow is paused, skip layout reads on growth.
+      if (!followingRef.current && showGoToWritingRef.current) return;
       if (raf !== 0) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
         const el = activeElementRef.current;
-        if (!el || !followingRef.current) return;
+        if (!el) return;
+        if (!followingRef.current) {
+          if (!showGoToWritingRef.current && !isDraftTailInView(scroller, el)) {
+            setShowGoTo(true);
+          }
+          return;
+        }
         const nextTop = targetScrollTopFor(scroller, el);
         if (Math.abs(nextTop - scroller.scrollTop) > 1) {
           programmaticRef.current = true;
@@ -140,12 +138,12 @@ export function useDraftScrollFollow(
       unsub();
       if (raf !== 0) cancelAnimationFrame(raf);
     };
-  }, [scroller, mindId]);
+  }, [scroller, mindId, setShowGoTo]);
 
   const goToWriting = useCallback(() => {
     if (!scroller) return;
     const el = activeElementRef.current;
-    setShowGoToWriting(false);
+    setShowGoTo(false);
     programmaticRef.current = true;
     scroller.scrollTop = el
       ? targetScrollTopFor(scroller, el)
@@ -153,7 +151,7 @@ export function useDraftScrollFollow(
     requestAnimationFrame(() => {
       programmaticRef.current = false;
     });
-  }, [scroller]);
+  }, [scroller, setShowGoTo]);
 
   return { showGoToWriting: hasDraft && showGoToWriting, goToWriting };
 }

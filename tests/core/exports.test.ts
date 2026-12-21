@@ -1,18 +1,26 @@
 import { createHash } from "node:crypto";
+import { dirname } from "node:path";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
+  ANALYSIS_TABLE_ATTRIBUTE,
+  ANALYSIS_TABLE_NODE,
+  CHART_NODE,
   type CitationCheck,
   type CitationCheckReason,
   type Document,
   InvalidInputError,
+  MISSING_NUMBER_NODE,
   type MindExport,
   messageReference,
   NotFoundError,
+  PICTURE_NODE,
+  type RetainedFigureAnalysis,
 } from "../../src/core";
 import { picturesBeside } from "../../src/core/exports/markdown";
 import type { Block, Inline } from "../../src/core/mindText";
+import { installFigureRuns } from "../../src/shared/figureRuns";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, footnotesOf, paragraphsOf, part, textOf, unzip } from "../helpers/docx";
@@ -1340,6 +1348,183 @@ describe("exporting a Mind", () => {
     await expect(core.previewMindExport(mind.id, { format: "docx" })).rejects.toThrow(
       NotFoundError,
     );
+  });
+
+  test("exports an Analysis table's footnote via boundTableOf/prepare/readInlineElement and a missing-number placeholder (#4689)", async () => {
+    const { core, mind, client, tides } = await setUp("Analysis Export");
+    const runId = "run-1";
+    const binding = { id: runId, table: { result: "totals" } };
+    const run: RetainedFigureAnalysis = {
+      id: runId,
+      language: "python",
+      title: "Region totals",
+      code: "print(10)",
+      codeSha256: "a".repeat(64),
+      ranAt: "2026-03-01T10:00:00.000Z",
+      inputs: [
+        {
+          kind: "range",
+          name: "sales",
+          sha256: "b".repeat(64),
+          range: "A1:B2",
+          rows: 2,
+          columns: 2,
+          rowCount: 2,
+          cut: false,
+          citation: {
+            documentId: tides.id,
+            documentName: tides.name,
+            contentHash: tides.contentHash,
+            passageId: "p-1",
+            pageFrom: 1,
+            pageTo: 1,
+            location: null,
+            quote: "Spring tides happen at new moon.",
+            check: "found",
+            checkReason: null,
+          },
+        },
+      ],
+      versions: null,
+      values: [],
+      tables: [
+        {
+          key: { result: "totals" },
+          label: "Region totals",
+          table: {
+            columns: ["Region", "Total"],
+            rows: [
+              ["North", 10],
+              ["South", 20],
+            ],
+            rowCount: 2,
+            columnCount: 2,
+          },
+          columns: [],
+        },
+      ],
+    };
+
+    client.doc.transact(() => {
+      installFigureRuns(client.doc, [run]);
+      const caption = new Y.XmlElement("paragraph");
+      caption.setAttribute("id", "cap-1");
+      const marker = new Y.XmlElement(ANALYSIS_TABLE_NODE);
+      marker.setAttribute(ANALYSIS_TABLE_ATTRIBUTE, binding as unknown as string);
+      caption.insert(0, [new Y.XmlText("Region totals "), marker]);
+
+      const table = new Y.XmlElement("table");
+      table.setAttribute("id", "tbl-1");
+      table.setAttribute(ANALYSIS_TABLE_ATTRIBUTE, binding as unknown as string);
+      const cell = (kind: "tableHeader" | "tableCell", value: string) =>
+        element(kind, {}, [element("paragraph", {}, [value])]);
+      table.insert(0, [
+        element("tableRow", {}, [cell("tableHeader", "Region"), cell("tableHeader", "Total")]),
+        element("tableRow", {}, [cell("tableCell", "North"), cell("tableCell", "10")]),
+        element("tableRow", {}, [cell("tableCell", "South"), cell("tableCell", "20")]),
+      ]);
+
+      const missing = new Y.XmlElement("paragraph");
+      missing.setAttribute("id", "miss-1");
+      missing.insert(0, [
+        new Y.XmlText("Margin: "),
+        new Y.XmlElement(MISSING_NUMBER_NODE),
+        new Y.XmlText("."),
+      ]);
+
+      client.blocks.insert(0, [caption, table, missing]);
+    });
+    await client.settled();
+
+    const md = decode(await core.exportMind(mind.id, { format: "markdown" }));
+    expect(md).toContain("Region totals[^1]");
+    expect(md).toContain("[^1]: Calculated by the Analysis “Region totals” from 2 rows of Tides.");
+    expect(md).toContain("Margin: \\[number missing\\].");
+  });
+
+  test("reuses an existing Markdown picture file via isPictureFile, writes cut-series chartSources, and logs when chart picture drawing fails (#4689)", async () => {
+    const dataDir = await createTempDataFolder();
+    const warnings: { event: string; fields?: Record<string, unknown> }[] = [];
+    const core = startCore(dataDir, {
+      now: manualClock().now,
+      pictures: {
+        png: vi.fn(async () => {
+          throw new Error("svg render unavailable");
+        }),
+      },
+      log: {
+        info: () => {},
+        warn: (event, fields) => warnings.push({ event, fields }),
+        error: () => {},
+      },
+    });
+    try {
+      const mind = await core.createMind({ title: "Visual Export" });
+      const client = await connectToMind(core, mind.id);
+      client.doc.transact(() => {
+        const pic = new Y.XmlElement(PICTURE_NODE);
+        pic.setAttribute("id", "pic-1");
+        pic.setAttribute("src", PIXEL);
+        pic.setAttribute("alt", "Pixel");
+
+        const chart = new Y.XmlElement(CHART_NODE);
+        chart.setAttribute("id", "chart-1");
+        chart.setAttribute("kind", "bar");
+        chart.setAttribute("title", "Monthly sales");
+        chart.setAttribute("source", { kind: "figures" } as unknown as string);
+        chart.setAttribute("data", {
+          labelHeading: "Month",
+          series: ["Sales"],
+          rows: [
+            {
+              label: "Jan",
+              values: [{ shown: "10", value: 10, from: { kind: "cell", row: 1, column: 1 } }],
+            },
+            {
+              label: "Feb",
+              values: [{ shown: "20", value: 20, from: { kind: "cell", row: 2, column: 1 } }],
+            },
+          ],
+          cutFrom: 15,
+          cutRows: [
+            {
+              label: "Mar",
+              values: [{ shown: "30", value: 30, from: { kind: "cell", row: 3, column: 1 } }],
+            },
+          ],
+        } as unknown as string);
+
+        client.blocks.insert(0, [pic, chart]);
+      });
+      await client.settled();
+
+      // Markdown export includes chartSources's cut-series wording
+      const md = decode(await core.exportMind(mind.id, { format: "markdown" }));
+      expect(md).toContain("Only the first 2 of 15 rows are charted.");
+
+      // Saving Markdown twice to the same output folder skips rewriting the identical picture file (`isPictureFile`)
+      const firstSave = await core.saveMindExport(mind.id, { format: "markdown" });
+      expect(firstSave.status).toBe("saved");
+      if (firstSave.status !== "saved") throw new Error("Export wasn't saved.");
+      const preview = await core.previewMindExport(
+        mind.id,
+        { format: "markdown" },
+        dirname(firstSave.file.path),
+      );
+      expect(preview.pictures).toEqual([]);
+
+      // Exporting Word when `pictures.png` fails catches the error (`withPictures`), logs `export.chartPicture`, and still exports
+      const docx = await core.exportMind(mind.id, { format: "docx" });
+      expect(docx.data.byteLength).toBeGreaterThan(0);
+      expect(warnings).toContainEqual(
+        expect.objectContaining({
+          event: "export.chartPicture",
+          fields: expect.objectContaining({ message: "svg render unavailable" }),
+        }),
+      );
+    } finally {
+      core.close();
+    }
   });
 });
 

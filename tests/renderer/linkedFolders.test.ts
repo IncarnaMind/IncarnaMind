@@ -5,9 +5,9 @@ import {
   folderName,
   formatCount,
   formatDuration,
-  indexingShare,
   linkedFolderRowState,
   rowStateLabel,
+  unreadableFoldersMessageKey,
 } from "../../src/renderer/src/linkedFolders";
 import { formatBytes } from "../../src/shared/bytes";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -15,7 +15,7 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 
-type Shape = Pick<LinkedFolder, "status" | "progress" | "onlineOnly">;
+type Shape = Pick<LinkedFolder, "status" | "progress" | "onlineOnly" | "noAccess">;
 
 /** A Linked folder that is up to date, with ten files indexed and nothing online only. */
 const folder = (changes: Partial<Shape> = {}): Shape => ({
@@ -76,6 +76,51 @@ describe("a Linked folder's row state", () => {
     });
   });
 
+  // protects=a folder that is there but may not be read says No access, not Unavailable, in both languages; fails_when=it reads as an unplugged drive
+  test("a folder IncarnaMind may not read says No access", () => {
+    for (const noAccess of ["system", "permissions"] as const) {
+      const state = linkedFolderRowState(folder({ status: "unavailable", noAccess }), true);
+      expect(state).toEqual({ kind: "no-access" });
+      expect(rowStateLabel(state, en, "en")).toEqual({
+        short: "No access",
+        compact: "No access",
+        full: "IncarnaMind isn’t allowed to read this folder.",
+      });
+      expect(rowStateLabel(state, zh, "zh-CN")?.short).toBe("无权访问");
+    }
+    expect(linkedFolderRowState(folder({ status: "unavailable" }), true).kind).toBe("unavailable");
+  });
+
+  // protects=subfolder listing failures say "isn't allowed to read" only for EACCES and EPERM, and use can't-read wording for other errors such as EIO in both English and Chinese; fails_when=an I/O error is shown as "not allowed to read"
+  test("unreadable subfolder wording says not allowed only for EACCES and EPERM", () => {
+    for (const code of ["EACCES", "EPERM"]) {
+      const oneKey = unreadableFoldersMessageKey({ first: "Taxes", count: 1, codes: [code] });
+      expect(en(oneKey, { folder: "Taxes", count: "1" })).toBe(
+        "IncarnaMind isn’t allowed to read “Taxes” in this folder.",
+      );
+      expect(zh(oneKey, { folder: "Taxes", count: "1" })).toBe(
+        "IncarnaMind 无权读取其中的“Taxes”。",
+      );
+    }
+    const ioOne = unreadableFoldersMessageKey({ first: "Taxes", count: 1, codes: ["EIO"] });
+    expect(en(ioOne, { folder: "Taxes", count: "1" })).toBe(
+      "IncarnaMind couldn’t read “Taxes” in this folder.",
+    );
+    expect(zh(ioOne, { folder: "Taxes", count: "1" })).toBe("IncarnaMind 无法读取其中的“Taxes”。");
+
+    const ioMany = unreadableFoldersMessageKey({
+      first: "Accounts/Bank",
+      count: 2,
+      codes: ["EACCES", "EIO"],
+    });
+    expect(en(ioMany, { folder: "Accounts/Bank", count: "2" })).toBe(
+      "IncarnaMind couldn’t read 2 folders in this folder, “Accounts/Bank” among them.",
+    );
+    expect(zh(ioMany, { folder: "Accounts/Bank", count: "2" })).toBe(
+      "IncarnaMind 无法读取其中的 2 个文件夹，包括“Accounts/Bank”。",
+    );
+  });
+
   test("online-only files show once everything else is indexed, ahead of an empty folder", () => {
     const onlineOnly = { files: 12, bytes: 5_000_000, downloading: false };
     expect(linkedFolderRowState(folder({ onlineOnly }), true)).toEqual({
@@ -86,22 +131,14 @@ describe("a Linked folder's row state", () => {
       linkedFolderRowState(folder({ onlineOnly, progress: { files: 0, indexed: 0 } }), false),
     ).toEqual({ kind: "online-only", files: 12 });
   });
-
-  test("the thin bar shows how far indexing is, only while there is some left", () => {
-    expect(indexingShare({ kind: "indexing", files: 4, indexed: 1 })).toBe(0.25);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 3 })).toBe(0.75);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 4 })).toBeNull();
-    expect(indexingShare({ kind: "checking" })).toBeNull();
-    expect(indexingShare({ kind: "idle" })).toBeNull();
-  });
 });
 
 describe("what a Linked folder's row says", () => {
   test("indexing counts with digit grouping, and has a shorter form for a narrow sidebar", () => {
     expect(rowStateLabel({ kind: "indexing", indexed: 120, files: 3214 }, en, "en")).toEqual({
-      short: "Indexing 120 of 3,214",
+      short: "Reading 120 of 3,214 files",
       compact: "120 of 3,214",
-      full: "Indexing 120 of 3,214 files, newest first",
+      full: "Reading 120 of 3,214 files, newest first",
     });
     expect(rowStateLabel({ kind: "indexing", indexed: 120, files: 3214 }, zh, "zh-CN")).toEqual({
       short: "正在读取 120/3,214 个文件",

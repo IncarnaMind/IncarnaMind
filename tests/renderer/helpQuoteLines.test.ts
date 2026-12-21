@@ -383,6 +383,27 @@ describe("Under each line of call help, the app draws its Citations' quotes (#28
     },
   );
 
+  // protects=a number whose Citation cites a sheet the workbook hides, now turned off, says why on hover (#2338); fails_when=its hover gives no reason
+  test.each(["en", "zh-CN"] as const)(
+    "a Citation into a hidden sheet says why on hover (%s)",
+    async (language) => {
+      fake.language = language;
+      await show(
+        "answer",
+        answerOf("★ Enterprise is $40 a seat [^1]\n→ answers at once", [
+          sheet(1, "Enterprise is $40 a seat.", {
+            check: "cant-check",
+            checkReason: "hidden-sheet",
+          }),
+        ]),
+      );
+      const [chip] = all("help-citation");
+      expect(chip?.getAttribute("title")).toContain(
+        translate(language, "citation.reason.hidden-sheet"),
+      );
+    },
+  );
+
   test("a line with no Citation has no quote line, and a number no Citation came for goes at the end", async () => {
     await show(
       "answer",

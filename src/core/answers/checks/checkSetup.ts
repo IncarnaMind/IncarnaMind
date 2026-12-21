@@ -254,7 +254,7 @@ export function setUpRun(
         searchSignal,
         // The check's model reads every Passage a search hands it and searches again in other
         // words, as an Answer's does, so no reranking model orders them first (#3326).
-        request.about ?? NOT_READ,
+        { about: request.about ?? NOT_READ, checkRank: true },
       );
       // A web search's result never settles a citation of a court decision.
       const passages = found.passages.filter(
@@ -353,7 +353,7 @@ export function setUpRun(
         figure: () => ++figures,
         language: answerLanguage(request.claim),
         now: () => new Date(),
-        ran: (_call, run) => workings.push(run),
+        ran: (_call, run) => (run.number > 0 ? workings.push(run) : undefined),
         ...(deps.documents.wholeFile && { wholeFile: deps.documents.wholeFile }),
         ...(deps.documents.unreadParts && { unreadParts: deps.documents.unreadParts }),
         ...(libraryLists && {
@@ -506,5 +506,3 @@ export async function courtDecisions(
     }),
   };
 }
-
-export type CourtDecisions = Awaited<ReturnType<typeof courtDecisions>>;

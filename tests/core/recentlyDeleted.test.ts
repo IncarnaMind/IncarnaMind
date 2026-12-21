@@ -1,16 +1,9 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type {
-  CitationAttributes,
-  Core,
-  CoreAdapters,
-  Document,
-  DocumentGroupAssignment,
-} from "../../src/core";
+import type { CitationAttributes, Core, CoreAdapters, Document } from "../../src/core";
 import { citationState } from "../../src/shared/citations";
 import { translate } from "../../src/shared/i18n";
-import { answerEnded } from "../helpers/citations";
 import {
   createTempDataFolder,
   manualClock,
@@ -26,12 +19,10 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
-import { classifierModel, proposedFor } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
-import { proposedTagNamesOf, taggingModel, tagNamed, waitForTagging } from "../helpers/tags";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -41,9 +32,6 @@ const byId = <T extends { id: string }>(items: readonly T[]) =>
 /** Restoring is a change, so only `updatedAt` may differ from before the delete. */
 const withoutTimes = <T extends { id: string; updatedAt: string }>(items: readonly T[]) =>
   byId(items).map((item) => ({ ...item, updatedAt: "" }));
-
-/** An assignment without the Document's tagging row it was read with: a restore writes that row anew. */
-const withoutTagging = ({ tagging: _tagging, ...item }: DocumentGroupAssignment) => item;
 
 /** A core on a clock that moves only when the test moves it, so each change has its own time. */
 async function start(overrides: Partial<CoreAdapters> = {}, dataDir?: string) {
@@ -61,43 +49,11 @@ async function addText(core: Core, name: string, text: string): Promise<Document
   return document;
 }
 
-/** A core whose Organize proposes for each Document the Folder `fake.choose` names (#1569). */
-async function startOrganizing() {
-  const fake = classifierModel();
-  const { core, clock } = await start({ createChatModel: () => fake.model });
-  const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-  const finance = await core.createLibraryGroup({ name: "Finance", description: "Money." });
-  const research = await core.createLibraryGroup({ name: "Research", description: "Papers." });
-  await core.saveLibrarySettings({
-    classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
-    automatic: false,
-  });
-  /** Organizes a Document, which proposes `folderId` for it, and returns its assignment. */
-  const suggest = async (documentId: string, folderId: string) => {
-    fake.choose(folderId);
-    await core.classifyDocuments([documentId]);
-    return vi.waitFor(async () => {
-      const assignment = await assignmentOf(core, documentId);
-      expect(assignment).toMatchObject({ status: "classified" });
-      expect(await proposedFor(core, documentId)).toBe(folderId);
-      return assignment;
-    });
-  };
-  return { core, clock, fake, finance, research, suggest };
-}
-
 const documentOf = async (core: Core, id: string) =>
   (await core.listDocuments()).find((each) => each.id === id);
 
 const assignmentOf = async (core: Core, id: string) =>
   (await core.getLibrary()).assignments.find((each) => each.documentId === id);
-
-/** An assignment as a change carries it: its own fields, without its Document or tagging row. */
-const withoutDocument = ({
-  documentId: _id,
-  tagging: _tagging,
-  ...fields
-}: DocumentGroupAssignment) => fields;
 
 describe("Restoring what was deleted", { timeout: 30_000 }, () => {
   test("Minds come back with their content", async () => {
@@ -140,7 +96,7 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
 
   test("a Document added on its own comes back with its text, vectors, Tags and Folder, and its file isn't touched", async () => {
     const embedder = createControlledEmbedder();
-    const { core, clock } = await start({ embedder });
+    const { core, clock, dataDir } = await start({ embedder });
     await turnOnEmbeddings(core);
     const path = await writeSourceFile(
       await createSourceFolder(),
@@ -149,8 +105,8 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     );
     const [document] = await addAndProcess(core, [path]);
     if (!document) throw new Error("Nothing was added.");
-    const paper = await tagNamed(core, "Paper");
-    await core.addDocumentTag(document.id, paper.id);
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple" });
+    seedDocumentTag(dataDir, document.id, paper.id);
     const ocean = await core.createLibraryGroup({ name: "Ocean", description: "The sea." });
     await core.assignDocumentGroup(document.id, ocean.id);
     const before = { ...(await documentOf(core, document.id)), updatedAt: "" };
@@ -180,11 +136,11 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     await core.restore([{ kind: "document", id: document.id }]);
 
     expect((await status).id).toBe(document.id);
-    expect((await assigned).map(withoutTagging)).toEqual([withoutTagging(assignment)]);
+    expect(await assigned).toEqual([assignment]);
     expect({ ...(await documentOf(core, document.id)), updatedAt: "" }).toEqual(before);
     const restored = await assignmentOf(core, document.id);
     if (!restored) throw new Error("No assignment.");
-    expect(withoutTagging(restored)).toEqual(withoutTagging(assignment));
+    expect(restored).toEqual(assignment);
     expect(ids(await core.listDocuments({ tagId: paper.id }))).toEqual([document.id]);
     expect((await core.searchPassages("spring tides"))[0]?.documentId).toBe(document.id);
     expect((await core.searchPassages("moon", { mode: "vector" }))[0]?.documentId).toBe(
@@ -212,54 +168,6 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     expect((await core.getLibrary()).assignments).toEqual([]);
   });
 
-  test("a Document restored outside any Folder has no assignment again, and ones in a Folder or with a suggestion keep theirs whole (#1433)", async () => {
-    const fake = classifierModel();
-    const { core, clock } = await start({ createChatModel: () => fake.model });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    // Added before any Folder exists, so none is filed or waits.
-    const tides = await addText(core, "Tides.txt", "Spring tides follow the new moon.");
-    const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
-    const paper = await addText(core, "Paper.txt", "A paper about tides.");
-    const finance = await core.createLibraryGroup({ name: "Finance", description: "Money." });
-    const research = await core.createLibraryGroup({ name: "Research", description: "Papers." });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
-      automatic: true,
-    });
-    await core.assignDocumentGroup(invoice.id, finance.id);
-    fake.choose(research.id);
-    await core.classifyDocuments([paper.id]);
-    await vi.waitFor(async () => {
-      expect(await assignmentOf(core, paper.id)).toMatchObject({
-        groupId: null,
-        source: "automatic",
-        status: "classified",
-      });
-      expect(await proposedFor(core, paper.id)).toBe(research.id);
-    });
-    const before = (await core.getLibrary()).assignments.toSorted((a, b) =>
-      a.documentId.localeCompare(b.documentId),
-    );
-    expect(before).toHaveLength(2);
-
-    clock.advance(1000);
-    await core.deleteDocuments([tides.id, invoice.id, paper.id]);
-    clock.advance(1000);
-    await core.restore([
-      { kind: "document", id: tides.id },
-      { kind: "document", id: invoice.id },
-      { kind: "document", id: paper.id },
-    ]);
-
-    expect(
-      (await core.getLibrary()).assignments
-        .toSorted((a, b) => a.documentId.localeCompare(b.documentId))
-        .map(withoutTagging),
-    ).toEqual(before.map(withoutTagging));
-    expect(await assignmentOf(core, tides.id)).toBeUndefined();
-    expect(await proposedFor(core, paper.id)).toBe(research.id);
-  });
-
   test("a Document embedded again after a restore isn't claimed by Organize (#1433)", async () => {
     const embedder = createControlledEmbedder();
     const { core, clock } = await start({ embedder });
@@ -279,35 +187,6 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     );
     expect(await assignmentOf(core, tides.id)).toBeUndefined();
     expect((await core.getLibrary()).assignments).toEqual([]);
-  });
-
-  test("a Document waiting for Organize when it was deleted goes on once it is back (#1433)", async () => {
-    const fake = classifierModel();
-    const { core, clock } = await start({ createChatModel: () => fake.model });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    const finance = await core.createLibraryGroup({ name: "Finance", description: "Money." });
-    // No Organize model yet: the new Document waits for one.
-    const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
-    await vi.waitFor(async () =>
-      expect(await assignmentOf(core, invoice.id)).toMatchObject({
-        groupId: null,
-        status: "waiting",
-      }),
-    );
-
-    clock.advance(1000);
-    await core.deleteDocument(invoice.id);
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
-      automatic: true,
-    });
-
-    clock.advance(1000);
-    await core.restore([{ kind: "document", id: invoice.id }]);
-    await vi.waitFor(async () => {
-      expect(await assignmentOf(core, invoice.id)).toMatchObject({ status: "classified" });
-      expect(await proposedFor(core, invoice.id)).toBe(finance.id);
-    });
   });
 
   test("a Document in a Linked folder comes back, and the next scan keeps it", async () => {
@@ -409,45 +288,17 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     expect((await core.getLibrary()).assignments).toEqual(before.assignments);
   });
 
-  test("a Folder holding a chosen Document, and one proposed for it, gives each back as it was", async () => {
-    const { core, clock, finance, suggest } = await startOrganizing();
-    const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
-    const budget = await addText(core, "Budget.txt", "The budget for next year.");
-    await suggest(invoice.id, finance.id);
-    await core.assignDocumentGroup(budget.id, finance.id);
-    const before = (await core.getLibrary()).assignments;
-    expect(before.map((each) => [each.documentId, each.groupId, each.source])).toEqual([
-      [invoice.id, null, "automatic"],
-      [budget.id, finance.id, "user"],
-    ]);
-    const review = await core.getOrganizeReview();
-
-    clock.advance(1000);
-    await core.deleteLibraryGroup(finance.id);
-    // Its proposal waits while the Folder is gone, and shows again once it is back (#1569).
-    expect((await core.getOrganizeReview()).items).toEqual([]);
-    clock.advance(1000);
-    await core.restore([{ kind: "folder", id: finance.id }]);
-
-    expect((await core.getLibrary()).assignments).toEqual(before);
-    expect(await core.getOrganizeReview()).toEqual(review);
-  });
-
   test("a Tag comes back with its links", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const a = await addText(core, "A.txt", "Notes about the first harbour.");
     const b = await addText(core, "B.txt", "Notes about the second harbour.");
-    const paper = await tagNamed(core, "Paper");
-    const report = await tagNamed(core, "Report");
-    await core.addTagToDocuments([a.id, b.id], paper.id);
-    await core.addDocumentTag(a.id, report.id);
-    const before = {
-      tags: withoutTimes(await core.listTags()),
-      documents: await core.listDocuments(),
-    };
-
+    const report = seedTag(dataDir, { name: "Report", colour: "blue" });
+    seedDocumentTag(dataDir, a.id, report.id);
     clock.advance(1000);
-    await core.deleteTag(paper.id);
+    const deletedAt = clock.now().toISOString();
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple", deletedAt });
+    seedDocumentTag(dataDir, a.id, paper.id, { deletedAt });
+    seedDocumentTag(dataDir, b.id, paper.id, { deletedAt });
     expect((await documentOf(core, a.id))?.tags.map((link) => link.tagId)).toEqual([report.id]);
 
     const tagsChanged = nextEvent(core, "tags.changed");
@@ -457,20 +308,21 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
 
     expect(ids(await tagsChanged)).toContain(paper.id);
     expect(ids(byId(await tagged))).toEqual(ids(byId([a, b])));
-    expect(withoutTimes(await core.listTags())).toEqual(before.tags);
-    expect((await core.listDocuments()).map((each) => each.tags)).toEqual(
-      before.documents.map((each) => each.tags),
-    );
+    expect((await documentOf(core, a.id))?.tags.map((link) => link.tagId)).toEqual([
+      paper.id,
+      report.id,
+    ]);
+    expect((await documentOf(core, b.id))?.tags.map((link) => link.tagId)).toEqual([paper.id]);
   });
 
   test("restoring is all or none, and says why it can't in plain words, as a wording for either language", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const mind = await core.createMind({ title: "Tides" });
-    const paper = await tagNamed(core, "Paper");
     clock.advance(1000);
     await core.deleteMind(mind.id);
-    await core.deleteTag(paper.id);
-    await core.createTag({ name: "paper" });
+    const deletedAt = clock.now().toISOString();
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple", deletedAt });
+    seedTag(dataDir, { name: "paper", colour: "blue", at: deletedAt });
 
     const both = [
       { kind: "mind", id: mind.id },
@@ -492,242 +344,22 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
       wording: { key: "error.restore.unknown" },
     });
   });
-
-  test("a kind's Tag waits under its kind's name in the interface's language, and that name in either language is taken", async () => {
-    const { core, clock } = await start();
-    const paper = await tagNamed(core, "Paper");
-    clock.advance(1000);
-    await core.deleteTag(paper.id);
-    const listed = async () =>
-      (await core.listDeleted()).filter((each) => each.kind === "tag").map((each) => each.name);
-    expect(await listed()).toEqual(["Paper"]);
-    await core.updateSettings({ user: { language: "zh-CN" } });
-    expect(await listed()).toEqual(["论文"]);
-
-    // Its English name, taken while it was away: it can't come back beside it.
-    const named = await core.createTag({ name: "Paper" });
-    await expect(core.restore([{ kind: "tag", id: paper.id }])).rejects.toMatchObject({
-      wording: { key: "error.restore.tagNameTaken", values: { name: "论文" } },
-    });
-
-    // The other way round: with the kind's Tag back, a Tag of its English name can't come back.
-    clock.advance(1000);
-    await core.deleteTag(named.id);
-    await core.restore([{ kind: "tag", id: paper.id }]);
-    await expect(core.restore([{ kind: "tag", id: named.id }])).rejects.toMatchObject({
-      wording: { key: "error.restore.tagNameTaken", values: { name: "Paper" } },
-    });
-    expect(
-      (await core.listTags()).filter((tag) => tag.kind === "paper").map((tag) => tag.name),
-    ).toEqual(["论文"]);
-  });
-});
-
-describe("Moving back and untagging", { timeout: 30_000 }, () => {
-  test("a Document Organize proposed a Folder for, moved by hand, goes back to no Folder, still Organize's to propose for", async () => {
-    const { core, finance, research, suggest } = await startOrganizing();
-    const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
-    const waiting = await suggest(invoice.id, finance.id);
-    if (!waiting) throw new Error("No assignment.");
-    expect(waiting).toMatchObject({ groupId: null, source: "automatic" });
-    const previous = await core.assignDocumentGroup(invoice.id, research.id);
-    // The assign moved the place alone: its tagging was already up to date, so nothing of it is carried.
-    expect(previous.before.assignment).toEqual(withoutDocument(waiting));
-    expect(previous.before.tagging).toBeNull();
-    expect(previous.after.assignment).toMatchObject({ groupId: research.id, source: "user" });
-    expect(previous.after.tagging).toBeNull();
-    const assigned = nextEvent(core, "library.assignments");
-    await core.restoreAssignment(invoice.id, previous.before, previous.after);
-    expect(await assigned).toEqual([waiting]);
-    expect(await assignmentOf(core, invoice.id)).toEqual(waiting);
-
-    // The same through a move, as the sidebar's drag and "Move to…" make one.
-    const move = await core.moveToFolder({ documentIds: [invoice.id], folderId: research.id });
-    const moved = move.documents[0];
-    if (!moved) throw new Error("Not moved.");
-    expect(moved.from).toBeNull();
-    expect(moved.change.before.assignment).toEqual(withoutDocument(waiting));
-    expect(moved.change.before.tagging).toBeNull();
-    expect(moved.change.after.assignment).toMatchObject({ groupId: research.id, source: "user" });
-    expect(moved.change.after.tagging).toBeNull();
-    expect(await assignmentOf(core, invoice.id)).toMatchObject({ source: "user" });
-    await core.restoreAssignment(invoice.id, moved.change.before, moved.change.after);
-    expect(await assignmentOf(core, invoice.id)).toEqual(waiting);
-
-    // Still automatic: Organize may propose another Folder for it.
-    expect(await suggest(invoice.id, research.id)).toMatchObject({ source: "automatic" });
-
-    // One that had no assignment has none again.
-    const budget = await addText(core, "Budget.txt", "The budget for next year.");
-    const first = await core.assignDocumentGroup(budget.id, finance.id);
-    expect(first.before.assignment).toBeNull();
-    await core.restoreAssignment(budget.id, first.before, first.after);
-    expect(await assignmentOf(core, budget.id)).toBeUndefined();
-  });
-
-  test("a Document moved by hand while it waits in Suggestions, and moved back, waits there still, and the User can still turn it down", async () => {
-    const { core, fake, finance, research, suggest } = await startOrganizing();
-    const invoice = await addText(core, "Invoice.txt", "Invoice for the harbour dues.");
-    const waiting = await suggest(invoice.id, finance.id);
-
-    const move = await core.moveToFolder({ documentIds: [invoice.id], folderId: research.id });
-    expect(await assignmentOf(core, invoice.id)).toMatchObject({
-      groupId: research.id,
-      source: "user",
-    });
-    const moved = move.documents[0];
-    if (!moved) throw new Error("Not moved.");
-    await core.restoreAssignment(invoice.id, moved.change.before, moved.change.after);
-    expect(await assignmentOf(core, invoice.id)).toEqual(waiting);
-    expect(await proposedFor(core, invoice.id)).toBe(finance.id);
-
-    // Unticked and confirmed: it stays in no Folder, and the next run doesn't propose Finance.
-    const row = (await core.getOrganizeReview()).items.find(
-      (each) => each.documentId === invoice.id,
-    );
-    if (!row) throw new Error("Nothing waits for it.");
-    await core.editOrganizeReview({ kind: "tick", itemIds: [row.id], ticked: false });
-    await core.confirmOrganizeReview([row.id]);
-    expect(await assignmentOf(core, invoice.id)).toMatchObject({ groupId: null });
-    const asked = fake.calls.length;
-    fake.choose(finance.id);
-    await core.classifyDocuments([invoice.id]);
-    await vi.waitFor(async () => {
-      expect(fake.calls).toHaveLength(asked + 1);
-      expect(await assignmentOf(core, invoice.id)).toMatchObject({ status: "classified" });
-    });
-    expect(await proposedFor(core, invoice.id)).toBeNull();
-  });
-
-  test("Tags put back as they were record no removal, so tagging can still propose them", async () => {
-    const tagging = taggingModel([]);
-    const { core } = await start({
-      createChatModel: scriptedModels(tagging.model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const document = await addText(core, "Attention.md", "Attention is all you need.");
-    await waitForTagging(core, [document.id]);
-    const paper = await tagNamed(core, "Paper");
-
-    await core.addTagToDocuments([document.id], paper.id);
-    const tagged = nextEvent(core, "documents.tagged");
-    const [reverted] = await core.revertDocumentTags([
-      { documentId: document.id, tagId: paper.id, link: null },
-    ]);
-    expect(reverted?.tags).toEqual([]);
-    expect(ids(await tagged)).toEqual([document.id]);
-
-    tagging.choose(["Paper"]);
-    await core.retagDocuments([document.id]);
-    await waitForTagging(core, [document.id]);
-    expect(await proposedTagNamesOf(core, document.id)).toEqual(["Paper"]);
-    expect((await documentOf(core, document.id))?.tags).toEqual([]);
-  });
-
-  test("restoring a merged Tag undoes the merge: both Tags and their links are as they were", async () => {
-    const tagging = taggingModel([]);
-    const { core, clock } = await start({
-      createChatModel: scriptedModels(tagging.model).createChatModel,
-    });
-    tagging.choose((request) => (request.text.includes("Attention") ? ["Report"] : []));
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const auto = await addText(core, "Auto.md", "Attention is all you need.");
-    const user = await addText(core, "User.txt", "Notes about the user, kept for later.");
-    const both = await addText(core, "Both.txt", "Notes about both, kept for later.");
-    const removed = await addText(core, "Removed.txt", "Notes about removal, kept.");
-    await waitForTagging(core, [auto.id, user.id, both.id, removed.id]);
-    const report = await tagNamed(core, "Report");
-    const findings = await core.createTag({ name: "Findings", description: "Results" });
-    await core.addDocumentTag(removed.id, report.id);
-    await core.addDocumentTag(user.id, findings.id);
-    await core.addDocumentTag(both.id, findings.id);
-    await core.addDocumentTag(both.id, report.id);
-    await core.removeDocumentTag(removed.id, report.id);
-    const before = {
-      tags: withoutTimes(await core.listTags()),
-      documents: await core.listDocuments(),
-    };
-
-    clock.advance(1000);
-    const merge = await core.mergeTags(report.id, findings.id);
-    expect(merge.tag).toMatchObject({ id: findings.id, name: "Findings" });
-    expect(merge.merged).toMatchObject({ kind: "tag", id: report.id });
-
-    const tagsChanged = nextEvent(core, "tags.changed");
-    const tagged = nextEvent(core, "documents.tagged");
-    clock.advance(1000);
-    await core.restore([merge.merged]);
-    expect(ids(await tagsChanged)).toContain(report.id);
-    expect(ids(await tagged).length).toBeGreaterThan(0);
-    expect(withoutTimes(await core.listTags())).toEqual(before.tags);
-    expect((await core.listDocuments()).map((each) => [each.id, each.tags])).toEqual(
-      before.documents.map((each) => [each.id, each.tags]),
-    );
-
-    // The removal the merge carried over to Findings is gone; the User's of Report stays.
-    tagging.choose(["Findings", "Report"]);
-    await core.retagDocuments([removed.id]);
-    await waitForTagging(core, [removed.id]);
-    expect(await proposedTagNamesOf(core, removed.id)).toEqual(["Findings"]);
-  });
-
-  test("a merge and a Document deleted after it come back together, whatever the order", async () => {
-    const { core, clock } = await start();
-    const kept = await addText(core, "Kept.txt", "Notes kept for later.");
-    const report = await tagNamed(core, "Report");
-    const findings = await core.createTag({ name: "Findings" });
-    await core.addDocumentTag(kept.id, report.id);
-    const before = (await core.listDocuments()).map((each) => [each.id, each.tags]);
-
-    clock.advance(1000);
-    const merge = await core.mergeTags(report.id, findings.id);
-    clock.advance(1000);
-    await core.deleteDocument(kept.id);
-    clock.advance(1000);
-    await core.restore([merge.merged, { kind: "document", id: kept.id }]);
-
-    expect((await core.listDocuments()).map((each) => [each.id, each.tags])).toEqual(before);
-  });
-
-  test("a merge leaves deleted Documents as they were, so it can be undone and they restored", async () => {
-    const { core, clock } = await start();
-    const kept = await addText(core, "Kept.txt", "Notes kept for later.");
-    const removed = await addText(core, "Removed.txt", "Notes about removal, kept.");
-    const carried = await addText(core, "Carried.txt", "Notes carried away.");
-    const report = await tagNamed(core, "Report");
-    const findings = await core.createTag({ name: "Findings" });
-    await core.addTagToDocuments([kept.id, removed.id, carried.id], report.id);
-    await core.removeDocumentTag(removed.id, report.id);
-    const before = (await core.listDocuments()).map((each) => [each.id, each.tags]);
-    clock.advance(1000);
-    await core.deleteDocument(removed.id);
-    await core.deleteDocument(carried.id);
-
-    clock.advance(1000);
-    const merge = await core.mergeTags(report.id, findings.id);
-    expect(merge.merged.links?.map((link) => link.documentId)).toEqual([kept.id]);
-    clock.advance(1000);
-    await core.restore([
-      merge.merged,
-      { kind: "document", id: removed.id },
-      { kind: "document", id: carried.id },
-    ]);
-
-    expect((await core.listDocuments()).map((each) => [each.id, each.tags])).toEqual(before);
-  });
 });
 
 describe("Recently deleted", { timeout: 30_000 }, () => {
   test("lists only the last 30 days' deletions, newest first", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const old = await core.createMind({ title: "Old" });
     await core.deleteMind(old.id);
     clock.advance(20 * DAY);
     const recent = await core.createMind({ title: "Recent" });
     await core.deleteMind(recent.id);
-    const tag = await tagNamed(core, "Slides");
     clock.advance(DAY);
-    await core.deleteTag(tag.id);
+    const tag = seedTag(dataDir, {
+      name: "Slides",
+      colour: "yellow",
+      deletedAt: clock.now().toISOString(),
+    });
     expect(ids(await core.listDeleted())).toEqual([tag.id, recent.id, old.id]);
 
     clock.advance(10 * DAY);
@@ -821,36 +453,6 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
 });
 
 describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 30_000 }, () => {
-  test("a Document, Note and conversation keep the Folder deleted after them", async () => {
-    const model = scriptedModel(() => ({ text: "Twice a day." }));
-    const { core, clock } = await start({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
-    const leases = await addText(core, "Leases.txt", "The leases of the harbour.");
-    await core.assignDocumentGroup(leases.id, archive.id);
-    const plan = await core.createMind({ title: "Plan", folderId: archive.id });
-    const asked = await core.askInConversation({ text: "How often are high tides?" });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-    await core.moveToFolder({ conversationIds: [asked.conversation.id], folderId: archive.id });
-
-    clock.advance(1000);
-    await core.deleteDocuments([leases.id]);
-    await core.deleteMind(plan.id);
-    await core.deleteConversation(asked.conversation.id);
-    clock.advance(1000);
-    expect((await core.deleteLibraryGroup(archive.id)).assignments).toEqual([]);
-
-    expect((await core.listDeleted()).map(({ kind, groupId }) => [kind, groupId])).toEqual([
-      ["folder", null],
-      ["mind", archive.id],
-      ["conversation", archive.id],
-      ["document", archive.id],
-    ]);
-  });
-
   test("restoring the Folder first puts the Document back in it; restoring the Document alone puts it in no Folder", async () => {
     const { core, clock } = await start();
     const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
@@ -921,39 +523,6 @@ describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 
     await core.restore([{ kind: "folder", id: archive.id }]);
     await core.restore([{ kind: "document", id: leases.id }]);
     expect(await assignmentOf(core, leases.id)).toMatchObject({ groupId: archive.id });
-  });
-
-  test("Undo of restoring one alone, a Document, Note or conversation, keeps its Folder and its 30 days", async () => {
-    const model = scriptedModel(() => ({ text: "Twice a day." }));
-    const { core, clock } = await start({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
-    const leases = await addText(core, "Leases.txt", "The leases of the harbour.");
-    await core.assignDocumentGroup(leases.id, archive.id);
-    const plan = await core.createMind({ title: "Plan", folderId: archive.id });
-    const asked = await core.askInConversation({ text: "How often are high tides?" });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-    await core.moveToFolder({ conversationIds: [asked.conversation.id], folderId: archive.id });
-    clock.advance(1000);
-    await core.deleteDocuments([leases.id]);
-    await core.deleteMind(plan.id);
-    await core.deleteConversation(asked.conversation.id);
-    clock.advance(1000);
-    await core.deleteLibraryGroup(archive.id);
-    const deleted = (await core.listDeleted()).filter((each) => each.kind !== "folder");
-    expect(deleted.map((each) => each.groupId)).toEqual([archive.id, archive.id, archive.id]);
-
-    for (const item of deleted) {
-      await core.restore([{ kind: item.kind, id: item.id }]);
-      await core.deleteAgain([{ kind: item.kind, id: item.id, deletedAt: item.deletedAt }]);
-      expect((await core.listDeleted()).find((each) => each.id === item.id)).toMatchObject({
-        groupId: archive.id,
-        deletedAt: item.deletedAt,
-      });
-    }
   });
 
   test("a Folder deleted in the same moment as a Document, after it, is still the Folder it was in", async () => {

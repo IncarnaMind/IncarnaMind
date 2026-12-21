@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   type AgentActivity,
   type AgentPairing,
+  ALL_SHARED_ID,
   type AskAgentInput,
   type AskedCheckEnd,
   type AssistantPlace,
@@ -18,6 +19,9 @@ import {
   type CheckItemInput,
   type CheckItemStart,
   DEFAULT_ASSISTANT,
+  NOT_IN_A_FOLDER_ID,
+  type NoteRequestInput,
+  type NoteRequestStart,
   type OwnAiCheckEnd,
   type OwnAiCheckProgress,
   type OwnAiCheckStart,
@@ -89,10 +93,30 @@ const bridge = {
   /** Whether the User's command line is on this computer, as the core finds it (#3627). */
   runsHere: [] as string[],
   ownAiRunsHere: async () => bridge.runsHere,
-  listAgentsToAsk: async () => bridge.agents,
+  /** Optional per-item filter for listAgentsToAsk in tests with a connected AI that can't read everything. */
+  canRead: null as
+    | ((agent: AgentPairing, mindId: string | null, documentId?: string) => boolean)
+    | null,
+  noteAgents: null as AgentPairing[] | null,
+  noteAskStarts: [] as NoteRequestInput[],
+  nextNoteAskStart: null as ((input: NoteRequestInput) => NoteRequestStart) | null,
+  askInNote: async (input: NoteRequestInput): Promise<NoteRequestStart> => {
+    bridge.noteAskStarts.push(input);
+    if (bridge.nextNoteAskStart) return bridge.nextNoteAskStart(input);
+    return { kind: "link" };
+  },
+  listNoteAgents: async () =>
+    bridge.noteAgents ??
+    bridge.agents.filter((agent) => bridge.runsHere.includes(agent.client ?? "")),
+  listAgentsToAsk: async (mindId: string | null, documentId?: string) =>
+    bridge.canRead
+      ? bridge.agents.filter((agent) => bridge.canRead?.(agent, mindId, documentId))
+      : bridge.agents,
   // Connecting an agent turns connecting on.
   getAgents: async () => ({ enabled: bridge.agents.length > 0, pairings: bridge.agents }),
   listConversations: async () => [],
+  listNoteConversations: async () => [],
+  noteConversation: async () => [],
   listChatProviders: async () => [],
   askAgent: async (input: AskAgentInput) => {
     bridge.asked.push(input);
@@ -155,23 +179,33 @@ const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
-const { askInAssistant } = await import("../../src/renderer/src/conversations");
 const {
   askAgent,
   askedAbout,
+  askFirstAgent,
+  askOwnAiAbout,
+  loadConnectedAgents,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
+  useConnectedAgentsRead,
+  useNoteAgentsRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
-const { composerKey } = await import("../../src/renderer/src/composer");
-const { useFoldForOwnAi, useOwnAiPillAt } = await import("../../src/renderer/src/ownAiPanel");
-const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
+const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
+const { cantReadWordingFor, decideNoneNotice } = await import(
+  "../../src/renderer/src/askNoneNotice"
+);
+const { agentReachesScopeForNote, agentReachesScopeItems, targetFolderForScope } = await import(
+  "../../src/renderer/src/askScopeReach"
+);
+const { noteScopeOutsideOf } = await import("../../src/renderer/src/noteScopeNotice");
+const { searchWebWithOwnAi } = await import("../../src/renderer/src/askAboutNote");
+const { askInNote } = await import("../../src/renderer/src/ownAiInNote");
+const { useHomeView } = await import("../../src/renderer/src/home");
+const { useOwnAiPillAt, useOwnAiRead } = await import("../../src/renderer/src/ownAiPanel");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
-const noticePath = "../../src/renderer/src/components/providers/ChatReadinessNotice.tsx";
-const { ChatReadinessNotice }: { ChatReadinessNotice: ComponentType<{ mindId: string }> } =
-  await import(noticePath);
 const checkNotReadyPath = "../../src/renderer/src/editor/CheckNotReady.tsx";
 const {
   CheckNotReady,
@@ -215,6 +249,7 @@ function user(
   assistant: AssistantPlace = DEFAULT_ASSISTANT,
 ) {
   bridge.agents = agents;
+  bridge.noteAgents = null;
   bridge.layout = {
     groups: [
       {
@@ -246,34 +281,25 @@ function user(
   } as never);
 }
 
-/** The window as the User finds it: folded or not, its rail (out of sight while quiet), and the pill. */
-async function windowShown(): Promise<{
-  folded: boolean;
-  rail: boolean;
-  quiet: boolean;
-  pill: OwnAiPill | null;
-}> {
+/** The pill that asks the User's own AI about the Note, once their AIs are read. */
+async function pillShown(): Promise<OwnAiPill | null> {
   const container = page.createElement("div", {});
   page.body.append(container);
   const root = createRoot(container);
   let pill: OwnAiPill | null = null;
-  let quiet = false;
   const Probe = () => {
-    useFoldForOwnAi();
+    useOwnAiRead();
     pill = useOwnAiPillAt(MIND);
-    quiet = useQuietAssistant();
     return null;
   };
   await act(async () => root.render(createElement(Probe)));
-  // The agents are read, then the fold is kept through the core.
   await act(async () => undefined);
   await act(async () => undefined);
   unmount = async () => {
     await act(() => root.unmount());
     container.remove();
   };
-  const folded = useAppStore.getState().layout?.assistant.folded === true;
-  return { folded, rail: folded && !quiet, quiet, pill };
+  return pill;
 }
 
 let unmount: (() => Promise<void>) | null = null;
@@ -293,22 +319,9 @@ async function checkLine(readiness: Extract<ChatReadiness, { ready: false }>) {
   return container as unknown as HTMLElement;
 }
 
-async function lineAbove(): Promise<HTMLElement> {
-  const container = page.createElement("div", {});
-  page.body.append(container);
-  const root = createRoot(container);
-  await act(async () => root.render(createElement(ChatReadinessNotice, { mindId: MIND })));
-  // The agents are read from the core as the Note shows.
-  await act(async () => undefined);
-  unmount = async () => {
-    await act(() => root.unmount());
-    container.remove();
-  };
-  return container as unknown as HTMLElement;
-}
-
 beforeEach(() => {
   bridge.asked = [];
+  bridge.canRead = null;
   bridge.background = { kind: "link" };
   bridge.inBackground = [];
   bridge.stopped = [];
@@ -326,96 +339,77 @@ afterEach(async () => {
   unmount = null;
 });
 
-describe("the line above a Note", () => {
-  // protects=a User with their own AI and no model is never asked for a model above a Note, while one with neither still is and one with a model sees nothing; fails_when=the agent User gets any line, or either other User's line changes
-  test("with an agent and no model: none; with neither: Asking needs your AI; with a model: none", async () => {
-    user(NO_MODEL, [pairing("Claude Code", "claude-code"), pairing("VS Code", "vscode")]);
-    expect((await lineAbove()).textContent).toBe("");
-    await unmount?.();
-    user(MODEL, [pairing("Claude Code", "claude-code")]);
-    expect((await lineAbove()).textContent).toBe("");
-    await unmount?.();
-    user(NO_MODEL, []);
-    const line = await lineAbove();
-    expect(line.textContent).toContain("Asking needs your AI");
-    expect(line.textContent).toContain("Connect your AI");
-    expect(line.textContent).not.toContain("Claude Code");
-  });
-});
-
-describe("the assistant and its pill", () => {
+describe("the pill that asks the User's own AI", () => {
   const agents = [pairing("Claude Code", "claude-code"), pairing("VS Code", "vscode")];
   /** Agents reached only through their own apps: the pill asks them. */
   const desktop = [pairing("Claude", "claude-desktop"), pairing("VS Code", "vscode")];
 
-  // protects=a User with only their own AI who never opened or folded the assistant finds it out of sight, no rail, with a pill that asks that AI about the Note; fails_when=it stays open, a rail shows, or no pill offers their AI
-  test("with an agent and no model: folded out of sight for them, no rail, and the pill asks it", async () => {
+  // protects=every profile, with a model set up in the app or not, gets the pill that asks its own AI about the Note, and none with no AI connected (#4255); fails_when=a model set up hides the pill, or a pill shows with no AI to ask
+  test("asks the AIs connected, whatever model is set up, and is not there with none", async () => {
     user(NO_MODEL, desktop);
-    const shown = await windowShown();
-    expect(shown).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-    expect(useAppStore.getState().layout?.assistant.foldedBy).toBe("agent");
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents: desktop });
+    await unmount?.();
+    user(MODEL, desktop);
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents: desktop });
+    await unmount?.();
+    user(MODEL, []);
+    expect(await pillShown()).toBeNull();
+    await unmount?.();
+    user(NO_MODEL, []);
+    expect(await pillShown()).toBeNull();
   });
 
   // protects=a Note whose agent IncarnaMind runs in the background asks from its own input at its foot, so the pill gives way there; where its command line isn't on this computer, the pill still asks it by its link (#3627); fails_when=the pill and the Note's input both offer to ask, or a Note offers an input that can only open the link
   test("a Note whose agent runs in the background has its own input, not the pill", async () => {
     bridge.runsHere = ["claude-code"];
     user(NO_MODEL, agents);
-    expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
+    expect(await pillShown()).toBeNull();
     await unmount?.();
     bridge.runsHere = [];
     user(NO_MODEL, agents);
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents },
-    });
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents });
   });
 
-  // protects=with only their own AI the panel is never shown, even where they opened or folded it themselves before (#3612): no panel, no rail, and the pill asks; one they had open is folded for their AI, so a window opened again shows nothing of it before their AI is known; fails_when=a place they kept brings the panel or its rail back
-  test("a place they kept is out of sight too, with the pill", async () => {
-    user(NO_MODEL, desktop, "en", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" });
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-    expect(useAppStore.getState().layout?.assistant.foldedBy).toBe("agent");
+  // protects=opening a Note whose connected AI runs in-app never flashes the Ask pill before listNoteAgents resolves (#1741); fails_when=useOwnAiPillAt renders a non-null pill between listAgentsToAsk and listNoteAgents resolving
+  test("never flashes the Ask pill while listNoteAgents is still in flight for a newly opened Note", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const freshMind = "mind-fresh-pill-flash";
+    bridge.runsHere = ["claude-code"];
+    user(NO_MODEL, [claudeCode]);
+    // Seed runsHereRead as startup does, then open a brand-new Note where listNoteAgents arrives
+    // after listAgentsToAsk.
+    await pillShown();
     await unmount?.();
-    user(NO_MODEL, desktop, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" });
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-  });
 
-  // protects=a User with a model keeps the assistant as it was: open, or folded to its rail, with no agent's pill; fails_when=it is folded, loses the rail or gets the agent's pill
-  test("with a model: as before", async () => {
-    user(MODEL, agents);
-    expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
-    await unmount?.();
-    user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" });
-    expect(await windowShown()).toEqual({ folded: true, rail: true, quiet: false, pill: null });
-  });
-
-  // protects=a User with neither a model nor an AI meets no assistant: no column, no rail, no pill (#3767); fails_when=the assistant opens, its rail shows or a pill floats
-  test("with neither a model nor an AI: no assistant", async () => {
-    user(NO_MODEL, []);
-    expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
-  });
-
-  // protects=a fold made only for the User's own AI goes once they set up a model; fails_when=it stays folded for a User with a model who never folded it
-  test("set up a model, and the fold made for their AI goes", async () => {
-    user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" });
-    expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
+    let releaseNoteAgents: ((agents: AgentPairing[]) => void) | null = null;
+    const originalListNoteAgents = bridge.listNoteAgents;
+    bridge.listNoteAgents = async () =>
+      await new Promise<AgentPairing[]>((resolve) => {
+        releaseNoteAgents = resolve;
+      });
+    const seen: (OwnAiPill | null)[] = [];
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    const Probe = () => {
+      seen.push(useOwnAiPillAt(freshMind));
+      return null;
+    };
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+      await act(async () => {
+        releaseNoteAgents?.([claudeCode]);
+      });
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+    } finally {
+      bridge.listNoteAgents = originalListNoteAgents;
+      await act(() => root.unmount());
+      container.remove();
+    }
   });
 });
 
@@ -547,6 +541,163 @@ describe("the agents read again as they were (#3943)", () => {
       bridge.listAgentsToAsk = realListAgentsToAsk;
     }
   });
+
+  // protects=when showNewMind's 150 ms preload bound expires before a slow listNoteAgents PATH scan resolves, the Note renders its settled footer on frame 0 and late arrival causes no state flip or focus change (#1741)
+  test("late-arriving listNoteAgents after bounded preload causes no layout-affecting state flip or focus change (#1741)", async () => {
+    const claude: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    user(NO_MODEL, [claude]);
+    const realListNoteAgents = bridge.listNoteAgents;
+    let releaseNoteAgents: (value: AgentPairing[]) => void = () => undefined;
+    try {
+      // Startup read already knows Claude Code is installed and runs in Notes.
+      bridge.listNoteAgents = async () => [claude];
+      await loadConnectedAgents();
+
+      // New Note: listAgentsToAsk is fast, but listNoteAgents is stuck behind a slow PATH scan.
+      const newMindId = "slow-path-note";
+      useAppStore.setState({
+        minds: [
+          {
+            id: newMindId,
+            kind: "note",
+            title: "",
+            autoTitle: "",
+            folderId: null,
+            createdAt: "2026-12-20T10:00:00.000Z",
+            updatedAt: "2026-12-20T10:00:00.000Z",
+          },
+        ],
+      });
+      bridge.listNoteAgents = (mindId?: string | null) =>
+        mindId === newMindId
+          ? new Promise<AgentPairing[]>((resolve) => {
+              releaseNoteAgents = resolve;
+            })
+          : Promise.resolve([claude]);
+
+      // Bounded preload returns before the slow PATH scan resolves.
+      await preloadAgentsToAsk(newMindId, undefined, 20);
+
+      // Focus sits on the newly opened Note's editor.
+      const editor = page.createElement("div", {});
+      editor.setAttribute("tabindex", "0");
+      page.body.append(editor);
+      let active: Element | null = editor;
+      Object.defineProperty(page, "activeElement", {
+        configurable: true,
+        get: () => active,
+      });
+      const noteSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const externalSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const Probe = () => {
+        noteSnapshots.push(useNoteAgentsRead(newMindId));
+        externalSnapshots.push(useAgentsToAskRead(newMindId));
+        return null;
+      };
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      unmount = async () => {
+        await act(() => root.unmount());
+        container.remove();
+        editor.remove();
+        active = null;
+      };
+
+      await act(async () => root.render(createElement(Probe)));
+      // Frame 0 already sees the settled hosted and external agents — no empty-then-pop-in flip.
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(externalSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      const rendersBeforeArrival = noteSnapshots.length;
+
+      // Late arrival of listNoteAgents resolves after the Note is already open.
+      releaseNoteAgents([claude]);
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(noteSnapshots.length).toBe(rendersBeforeArrival);
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+    }
+  });
+
+  // protects=a failed listNoteAgents read reports the error and keeps the last known hosted list instead of publishing an empty list, while a successful empty read stays authoritative (#4800)
+  test("failed listNoteAgents keeps the cached hosted list while a successful empty list clears it", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(NO_MODEL, [claude]);
+    bridge.runsHere = ["claude-code"];
+    bridge.changed = [];
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realReportError = useAppStore.getState().reportError;
+    const reported: unknown[] = [];
+    useAppStore.setState({ reportError: (error: unknown) => reported.push(error) });
+
+    const seen: {
+      hosted: readonly AgentPairing[] | null;
+      connected: readonly AgentPairing[] | null;
+    } = { hosted: null, connected: null };
+    const Probe = () => {
+      useReadAgentsToAsk(MIND);
+      seen.hosted = useNoteAgentsRead(MIND);
+      seen.connected = useConnectedAgentsRead(MIND);
+      return null;
+    };
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      // Seed the hosted list first (runsHereRead is still false, then becomes true).
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload after runsHereRead=true reports the error and keeps the cached hosted list.
+      const firstFailure = new Error("hosted read failed");
+      bridge.listNoteAgents = async () => {
+        throw firstFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(firstFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload on the unread runsHereRead=false path also keeps the cached hosted list.
+      useAskable.setState({ runsHereRead: false });
+      const secondFailure = new Error("hosted read failed before runsHere");
+      bridge.listNoteAgents = async () => {
+        throw secondFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(secondFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A successful empty list stays authoritative and clears the cached hosted list.
+      bridge.listNoteAgents = async () => [];
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.hosted).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      useAppStore.setState({ reportError: realReportError });
+    }
+  });
 });
 
 describe("asking an agent", () => {
@@ -606,29 +757,6 @@ describe("a sentence the User asked their AI to fix (#3419)", () => {
       askedAbout([request(null)], agents, "check-1", "Gross margin was 38.1% in Q3."),
     ).toBeNull();
     expect(askedAbout([request(null)], [], "check-1", sentence)).toBeNull();
-  });
-});
-
-describe("a Question in the chat box with no model", () => {
-  const input = { mindId: MIND, text: "What did fuel cost in 2025?" };
-
-  // protects=with the User's own AI connected the chat box offers it, the words kept; with none, the box says what asking needs and no model's setup waits on it (#3767); fails_when=the Question waits for a model, or the box says nothing
-  test("offers the User's own AI where one is connected, else says what asking needs", async () => {
-    user(NO_MODEL, [pairing("Claude Code", "claude-code")]);
-    await lineAbove();
-    expect(await askInAssistant(input)).toBe(false);
-    expect(useAnswers.getState().blocked[composerKey(MIND)]).toMatchObject({
-      kind: "not-ready",
-    });
-    await unmount?.();
-
-    user(NO_MODEL, []);
-    await lineAbove();
-    expect(await askInAssistant(input)).toBe(false);
-    expect(useAnswers.getState().blocked[composerKey(MIND)]).toMatchObject({
-      kind: "not-ready",
-      readiness: { reason: "no-provider" },
-    });
   });
 });
 
@@ -946,19 +1074,16 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     }
   });
 
-  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear, while an Organize asked of it stays the User's own AI's (#3587); fails_when=the asked line or state for the check outlives the model's setup, or the Organize's ask goes with it
-  test("a model set up meanwhile ends the asked check, and only it", async () => {
+  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear (#3587); fails_when=the asked line or state for the check outlives the model's setup
+  test("a model set up meanwhile ends the asked check", async () => {
     user(NO_MODEL, [codex]);
     expect(await askAgent(codex, MIND, { kind: "check" })).toBe(true);
-    expect(await askAgent(codex, null, { kind: "organize", target: { ids: null } })).toBe(true);
     const { container, part } = await askedLine();
     expect(part("checks-asked")?.dataset.state).toBe("asked");
 
     await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
     expect(container.textContent).toBe("");
-    expect(Object.values(useAgentAsked.getState().byKey).map((each) => each.for)).toEqual([
-      { kind: "organize", target: { ids: null } },
-    ]);
+    expect(Object.values(useAgentAsked.getState().byKey)).toEqual([]);
   });
 
   // protects=while a check is asked, Ask again's ⌄ also offers Continue in the open chat, and choosing it asks the same AI for the chat the User has open and keeps the check asked, reading as copied (#3588); fails_when=the asked line's ⌄ lacks the choice, it asks for a new chat, or the line drops the asked state or still reads as opened
@@ -1064,6 +1189,36 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
   );
 
   // protects=a run that can't start or fails says why in plain words, in English and Chinese, naming no terminal when signed out and offering Sign in beside Check again, which runs it in the background again (#3815); fails_when=a failure leaves the line checking, names a terminal, omits Sign in, or Check again opens the link
+  test.each(["settings-unreadable", "settings-invalid"] as const)(
+    "a settings problem offers a retry in the background: %s",
+    async (problem) => {
+      user(NO_MODEL, [codex], "en");
+      bridge.background = { kind: "problem", pairing: codex, problem };
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
+      const { part } = await askedLine();
+      expect(part("checks-asked-line-ask")?.textContent).toBe("Try again");
+      bridge.background = { kind: "started", pairing: codex };
+      await act(async () => part("checks-asked-line-ask")?.click());
+      await act(async () => undefined);
+      expect(bridge.inBackground.at(-1)).toEqual({ mindId: MIND, pairingId: codex.id });
+      expect(bridge.asked).toEqual([]);
+    },
+  );
+
+  test.each(["codex", "opencode"] as const)(
+    "a settings-limited check opens the conversation: %s",
+    async (client) => {
+      const agent = pairing(client === "codex" ? "Codex" : "OpenCode", client);
+      user(NO_MODEL, [agent], "en");
+      bridge.background = { kind: "problem", pairing: agent, problem: "managed-settings" };
+      expect(await pressCheck({ kind: "note", mindId: MIND })).toBe(true);
+      const { part } = await askedLine();
+      await act(async () => part("checks-asked-line-ask")?.click());
+      await act(async () => undefined);
+      expect(bridge.asked).toEqual([{ pairingId: agent.id, mindId: MIND, ask: { kind: "check" } }]);
+    },
+  );
+
   test.each([
     [
       "en",
@@ -1077,7 +1232,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       "Claude Code 尚未在这台电脑上登录。",
       "Claude Code 已停止：你的 Claude 订阅或 API 密钥已达用量上限。稍后再试。",
       "登录",
-      "再次核对",
+      "重新核对",
     ],
   ] as const)(
     "a run that can't start or fails says why, with Sign in and Check again (%s)",
@@ -1127,7 +1282,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     [
       "zh-CN",
       "Claude Code 写出的内容超过了 IncarnaMind 为一次核对保留的上限，核对已停止。再试一次。已核对的句子保留标记。",
-      "再次核对",
+      "重新核对",
     ],
   ] as const)(
     "a check that stopped part way says its marks stay (%s)",
@@ -1159,7 +1314,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       "Codex isn’t signed in on this computer. Sign in to Codex, then Check again.",
       "Check again",
     ],
-    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“再次核对”。", "再次核对"],
+    ["zh-CN", "Codex 尚未在这台电脑上登录。先登录 Codex，再点“重新核对”。", "重新核对"],
   ] as const)(
     "a signed-out Codex check gives a clear way forward without Claude Code's Sign in button (%s)",
     async (language, expectedWords, again) => {
@@ -1186,5 +1341,1072 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("asks with no connected AI say Asking needs your AI · Connect your AI (#4255)", () => {
+  test.each([
+    ["with a model and no AI", MODEL],
+    ["with neither model nor AI", NO_MODEL],
+  ] as const)(
+    "Folder, two Documents, one Document and Search the web all show the connect-AI notice (%s)",
+    async (_label, readiness) => {
+      user(readiness, []);
+      const openSettings = vi.fn();
+      useAppStore.setState({ openSettings } as never);
+      const cases: readonly [string, () => Promise<unknown>][] = [
+        ["Folder", () => askOwnAiAbout({ folderIds: ["folder-1"], documentIds: [], tagIds: [] })],
+        [
+          "two Documents",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+        ],
+        [
+          "one Document",
+          () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] }),
+        ],
+        [
+          "Search the web",
+          () =>
+            askFirstAgent(
+              MIND,
+              { kind: "question", text: "Search the web for this claim." },
+              { reportNone: true },
+            ),
+        ],
+      ];
+      for (const [name, run] of cases) {
+        useNotices.setState({ errors: [], confirmation: null });
+        openSettings.mockClear();
+        await run();
+        const errors = useNotices.getState().errors;
+        expect(errors, name).toHaveLength(1);
+        expect(errors[0]?.wording, name).toEqual({ key: "noteAsk.noAi" });
+        expect(
+          errors[0]?.action?.label((key, params) => translate("en", key, params)),
+          name,
+        ).toBe("Connect your AI");
+        expect(
+          errors[0]?.action?.label((key, params) => translate("zh-CN", key, params)),
+          name,
+        ).toBe("连接你的 AI");
+        await errors[0]?.action?.run();
+        expect(openSettings, name).toHaveBeenCalledWith("ai");
+      }
+    },
+  );
+
+  test("an AI connected and given the item asks it for Folder, two Documents, one Document and Search the web", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    bridge.canRead = () => true;
+    const cases: readonly [string, () => Promise<unknown>][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-ferries"], documentIds: [], tagIds: [] }),
+      ],
+      [
+        "two Documents",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] }),
+      ],
+      ["one Document", () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-1"], tagIds: [] })],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+      ],
+    ];
+    for (const [name, run] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      await run();
+      expect(bridge.asked, name).toHaveLength(1);
+      expect(useNotices.getState().errors, name).toEqual([]);
+      expect(useNotices.getState().confirmation, name).not.toBeNull();
+    }
+  });
+
+  test("an AI connected and NOT given the item shows the not-given notice naming it (never Connect your AI) for all four entries", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(MODEL, [claude]);
+    const openSettings = vi.fn();
+    useAppStore.setState({ openSettings } as never);
+    // Connected to folder-ferries only; cannot read folder-other, doc-unshared-*, or MIND.
+    bridge.canRead = (_agent, mindId, documentId) => mindId === null && documentId === undefined;
+    const cases: readonly [string, () => Promise<unknown>, string, string, string][] = [
+      [
+        "Folder",
+        () => askOwnAiAbout({ folderIds: ["folder-other"], documentIds: [], tagIds: [] }),
+        "noteAsk.cantReadFolder.one",
+        "Claude Code wasn’t given this Folder",
+        "Claude Code 无权读取这个文件夹",
+      ],
+      [
+        "two Documents",
+        () =>
+          askOwnAiAbout({
+            folderIds: [],
+            documentIds: ["doc-unshared-1", "doc-unshared-2"],
+            tagIds: [],
+          }),
+        "noteAsk.cantReadDocuments.one",
+        "Claude Code wasn’t given these Documents",
+        "Claude Code 无权读取这些文档",
+      ],
+      [
+        "one Document",
+        () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-unshared-1"], tagIds: [] }),
+        "noteAsk.cantReadDocument.one",
+        "Claude Code wasn’t given this Document",
+        "Claude Code 无权读取这个文档",
+      ],
+      [
+        "Search the web",
+        () =>
+          askFirstAgent(
+            MIND,
+            { kind: "question", text: "Search the web for this claim." },
+            { reportNone: true },
+          ),
+        "noteAsk.cantRead.one",
+        "Claude Code can’t read this note",
+        "Claude Code 无法读取这篇笔记",
+      ],
+    ];
+    for (const [name, run, key, enLine, zhLine] of cases) {
+      useNotices.setState({ errors: [], confirmation: null });
+      bridge.asked.length = 0;
+      openSettings.mockClear();
+      await run();
+      expect(bridge.asked, name).toEqual([]);
+      const errors = useNotices.getState().errors;
+      expect(errors, name).toHaveLength(1);
+      expect(errors[0]?.wording, name).toEqual({ key, values: { agent: "Claude Code" } });
+      expect(translate("en", key as never, { agent: "Claude Code" }), name).toBe(enLine);
+      expect(translate("zh-CN", key as never, { agent: "Claude Code" }), name).toBe(zhLine);
+      expect(
+        errors[0]?.action?.label((k, p) => translate("en", k, p)),
+        name,
+      ).toBe("Settings › AI");
+      expect(
+        errors[0]?.action?.label((k, p) => translate("zh-CN", k, p)),
+        name,
+      ).toBe("设置 › AI");
+      await errors[0]?.action?.run();
+      expect(openSettings, name).toHaveBeenCalledWith("ai");
+    }
+  });
+
+  test("decideNoneNotice table: eight profiles across Folder, two Documents, one Document, Search the web and Home next step (#4255, #4275)", () => {
+    const claude = pairing("Claude", "claude-desktop");
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const entries: Record<
+      "folder" | "twoDocs" | "oneDoc" | "web" | "home",
+      { documentId?: string; scope?: SearchScope }
+    > = {
+      folder: { scope: { folderIds: ["folder-b"], documentIds: [], tagIds: [] } },
+      twoDocs: { scope: { folderIds: [], documentIds: ["doc-1", "doc-2"], tagIds: [] } },
+      oneDoc: { documentId: "doc-1" },
+      web: {},
+      home: {},
+    };
+    const allSame = (value: string) => ({
+      folder: value,
+      twoDocs: value,
+      oneDoc: value,
+      web: value,
+      home: value,
+    });
+
+    const profiles: readonly [
+      string,
+      Parameters<typeof decideNoneNotice>[0],
+      Record<keyof typeof entries, string>,
+    ][] = [
+      [
+        "1. no pairing of any kind",
+        { pairings: [], askable: [], hosted: [], enabled: false, paused: null, tickedOnly: [] },
+        allSame("connect"),
+      ],
+      [
+        "2. outside AI askable now, not given item",
+        {
+          pairings: [claude],
+          askable: [claude],
+          hosted: [],
+          enabled: true,
+          paused: null,
+          tickedOnly: [],
+        },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude",
+          web: "cant-read:noteAsk.cantRead.one:Claude",
+          home: "cant-read:noteAsk.cantRead.one:Claude",
+        },
+      ],
+      [
+        "3. ticked-only Claude Code active, not given item",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [claudeCode],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder.one:Claude Code",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments.one:Claude Code",
+          oneDoc: "cant-read:noteAsk.cantReadDocument.one:Claude Code",
+          web: "cant-read:noteAsk.cantRead.one:Claude Code",
+          home: "cant-read:noteAsk.cantRead.one:Claude Code",
+        },
+      ],
+      [
+        "4. ticked-only Claude Code not found on this computer",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+          listenerUnavailable: false,
+        },
+        allSame("paused:unavailable:noteAsk.paused.unavailable.one:Claude Code:ai"),
+      ],
+      [
+        "4b. ticked-only Claude Code installed, local listener unavailable",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+          listenerUnavailable: true,
+        },
+        allSame("paused:unreachable:noteAsk.paused.unreachable.one:Claude Code:ai"),
+      ],
+      [
+        "5. outside Claude, outside access switched off",
+        {
+          pairings: [claude],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [],
+        },
+        allSame("paused:off:noteAsk.paused.off::ai"),
+      ],
+      [
+        "6. connected AI, Local mode on",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: "local-mode",
+          tickedOnly: [claudeCode.id],
+        },
+        allSame("paused:local-mode:noteAsk.paused.localMode::privacy"),
+      ],
+      [
+        "7. ticked-only Claude Code, consent taken back in Privacy",
+        {
+          pairings: [claudeCode],
+          askable: [],
+          hosted: [],
+          enabled: false,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+          consentTakenBack: [claudeCode.id],
+        },
+        allSame("paused:consent:noteAsk.paused.consent.one:Claude Code:privacy"),
+      ],
+      [
+        "8. outside Claude, consent taken back",
+        {
+          pairings: [claude],
+          askable: [],
+          hosted: [],
+          enabled: true,
+          paused: null,
+          tickedOnly: [],
+          consentTakenBack: [claude.id],
+        },
+        allSame("paused:consent:noteAsk.paused.consent.one:Claude:privacy"),
+      ],
+      [
+        "9. ticked Claude Code + outside Claude given A only (asked about B)",
+        {
+          pairings: [claudeCode, claude],
+          askable: [claude],
+          hosted: [claudeCode],
+          enabled: true,
+          paused: null,
+          tickedOnly: [claudeCode.id],
+        },
+        {
+          folder: "cant-read:noteAsk.cantReadFolder:",
+          twoDocs: "cant-read:noteAsk.cantReadDocuments:",
+          oneDoc: "cant-read:noteAsk.cantReadDocument:",
+          web: "cant-read:noteAsk.cantRead:",
+          home: "cant-read:noteAsk.cantRead:",
+        },
+      ],
+    ];
+
+    for (const [profile, state, expected] of profiles) {
+      for (const [entry, target] of Object.entries(entries) as [
+        keyof typeof entries,
+        (typeof entries)[keyof typeof entries],
+      ][]) {
+        const result = decideNoneNotice(state, target);
+        const actual =
+          result.kind === "cant-read"
+            ? `cant-read:${result.wording.key}:${String(result.wording.values?.agent ?? "")}`
+            : result.kind === "paused"
+              ? `paused:${result.reason}:${result.wording.key}:${String(result.wording.values?.agent ?? "")}:${result.settings}`
+              : result.kind;
+        expect(actual, `${profile} / ${entry}`).toBe(expected[entry]);
+      }
+    }
+  });
+
+  test("askOwnAiAbout routes a ticked-only AI to Home with scope set, and paused states each show their own notice with Settings link (#4275)", async () => {
+    const claudeCode: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const claude = pairing("Claude", "claude-desktop");
+    const realGetAgents = bridge.getAgents;
+    const openHome = vi.fn(async () => {});
+    const openSettings = vi.fn();
+    user(NO_MODEL, []);
+    useAppStore.setState({
+      openHome,
+      openSettings,
+      library: {
+        groups: [
+          { id: "folder-a", name: "Folder A", parentId: null, keepInside: false },
+          { id: "folder-b", name: "Folder B", parentId: null, keepInside: false },
+        ],
+        assignments: [
+          { documentId: "doc-a1", groupId: "folder-a" },
+          { documentId: "doc-b1", groupId: "folder-b" },
+          { documentId: "doc-b2", groupId: "folder-b" },
+        ],
+      },
+    } as never);
+    try {
+      // Active ticked-only AI with all Documents: Folder, two Documents, one Document all open Home with scope.
+      bridge.noteAgents = [claudeCode];
+      const scopes: readonly [string, SearchScope][] = [
+        ["Folder", { folderIds: ["folder-a"], documentIds: [], tagIds: [] }],
+        ["two Documents", { folderIds: [], documentIds: ["doc-b1", "doc-b2"], tagIds: [] }],
+        ["one Document", { folderIds: [], documentIds: ["doc-a1"], tagIds: [] }],
+      ];
+      for (const [label, scope] of scopes) {
+        openHome.mockClear();
+        useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+        useNotices.setState({ errors: [], confirmation: null });
+        await askOwnAiAbout(scope);
+        expect(openHome, label).toHaveBeenCalledTimes(1);
+        expect(useHomeView.getState().askScope, label).toEqual(scope);
+        expect(useHomeView.getState().askFocusSeq, label).toBe(1);
+        expect(useNotices.getState().errors, label).toEqual([]);
+      }
+
+      // Partial-Folder ticked-only AI (given folder-a only) asked about folder-b: not-given notice, not Home.
+      const partialCode: AgentPairing = {
+        ...claudeCode,
+        folderIds: ["folder-a"],
+      };
+      bridge.noteAgents = [partialCode];
+      bridge.getAgents = async () =>
+        ({
+          enabled: false,
+          paused: null,
+          pairings: [partialCode],
+          tickedOnly: [partialCode.id],
+          consentTakenBack: [],
+        }) as never;
+      openHome.mockClear();
+      openSettings.mockClear();
+      useNotices.setState({ errors: [], confirmation: null });
+      await askOwnAiAbout({ folderIds: ["folder-b"], documentIds: [], tagIds: [] });
+      expect(openHome).not.toHaveBeenCalled();
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.one",
+        values: { agent: "Claude Code" },
+      });
+      await useNotices.getState().errors[0]?.action?.run();
+      expect(openSettings).toHaveBeenCalledWith("ai");
+
+      // Paused states: each shows its own plain line and opens Privacy or AI Settings (never silent, never Connect AI).
+      const pausedStates: readonly [string, Record<string, unknown>, string, "ai" | "privacy"][] = [
+        [
+          "Local mode",
+          {
+            enabled: false,
+            paused: "local-mode",
+            pairings: [claudeCode],
+            tickedOnly: [claudeCode.id],
+            consentTakenBack: [],
+          },
+          "noteAsk.paused.localMode",
+          "privacy",
+        ],
+        [
+          "Connect AI agents off",
+          {
+            enabled: false,
+            paused: null,
+            pairings: [claude],
+            tickedOnly: [],
+            consentTakenBack: [],
+          },
+          "noteAsk.paused.off",
+          "ai",
+        ],
+        [
+          "Consent taken back",
+          {
+            enabled: false,
+            paused: null,
+            pairings: [claudeCode],
+            tickedOnly: [claudeCode.id],
+            consentTakenBack: [claudeCode.id],
+          },
+          "noteAsk.paused.consent.one",
+          "privacy",
+        ],
+        [
+          "CLI not found on this computer",
+          {
+            enabled: false,
+            paused: null,
+            pairings: [claudeCode],
+            tickedOnly: [claudeCode.id],
+            consentTakenBack: [],
+          },
+          "noteAsk.paused.unavailable.one",
+          "ai",
+        ],
+        [
+          "Local listener unavailable",
+          {
+            enabled: false,
+            paused: null,
+            pairings: [claudeCode],
+            tickedOnly: [claudeCode.id],
+            consentTakenBack: [],
+            listenerUnavailable: true,
+          },
+          "noteAsk.paused.unreachable.one",
+          "ai",
+        ],
+      ];
+      bridge.noteAgents = [];
+      bridge.agents = [];
+      for (const [label, agentState, expectedKey, expectedTab] of pausedStates) {
+        bridge.getAgents = async () => agentState as never;
+        for (const [entryName, run] of [
+          ["Folder", () => askOwnAiAbout({ folderIds: ["folder-a"], documentIds: [], tagIds: [] })],
+          [
+            "two Documents",
+            () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-b1", "doc-b2"], tagIds: [] }),
+          ],
+          [
+            "one Document",
+            () => askOwnAiAbout({ folderIds: [], documentIds: ["doc-a1"], tagIds: [] }),
+          ],
+          [
+            "Search the web",
+            () =>
+              askFirstAgent(
+                MIND,
+                { kind: "question", text: "Search the web for this claim." },
+                { reportNone: true },
+              ),
+          ],
+        ] as const) {
+          openSettings.mockClear();
+          useNotices.setState({ errors: [], confirmation: null });
+          await run();
+          const errors = useNotices.getState().errors;
+          expect(errors, `${label} / ${entryName}`).toHaveLength(1);
+          expect(errors[0]?.wording?.key, `${label} / ${entryName}`).toBe(expectedKey);
+          await errors[0]?.action?.run();
+          expect(openSettings, `${label} / ${entryName}`).toHaveBeenCalledWith(expectedTab);
+        }
+      }
+    } finally {
+      bridge.getAgents = realGetAgents;
+      bridge.noteAgents = null;
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+    }
+  });
+
+  test("outside-connected Claude Code with program installed runs in window; without program installed hands off by link (B2)", async () => {
+    const outsideCli: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a"],
+    };
+    const openHome = vi.fn(async () => {});
+    useAppStore.setState({
+      openHome,
+      library: {
+        groups: [{ id: "folder-a", name: "Folder A", parentId: null, keepInside: false }],
+        assignments: [{ documentId: "doc-a1", groupId: "folder-a" }],
+        tags: [],
+        documentTags: [],
+        counts: {},
+      } as never,
+    });
+    const realGetAgents = bridge.getAgents;
+    try {
+      bridge.agents = [outsideCli];
+      bridge.getAgents = async () => ({ enabled: true, pairings: [outsideCli] });
+
+      // Program installed: Ask about Folder opens Home with scope chip, Search the web goes into Note's conversation.
+      bridge.noteAgents = [outsideCli];
+      bridge.asked = [];
+      bridge.noteAskStarts = [];
+      bridge.nextNoteAskStart = () => ({
+        kind: "started",
+        pairing: outsideCli,
+        conversationId: "conv-b2",
+        turnId: "turn-b2",
+      });
+      await askOwnAiAbout({ folderIds: ["folder-a"], documentIds: [], tagIds: [] });
+      expect(openHome).toHaveBeenCalledTimes(1);
+      expect(useHomeView.getState().askScope).toEqual({
+        folderIds: ["folder-a"],
+        documentIds: [],
+        tagIds: [],
+      });
+      expect(bridge.asked).toHaveLength(0);
+
+      await searchWebWithOwnAi(MIND, "Spring tides peak at equinox.");
+      expect(bridge.noteAskStarts).toHaveLength(1);
+      expect(bridge.asked).toHaveLength(0);
+
+      // Program NOT installed: both hand off by link via core.askAgent, never opening Home or askInNote.
+      openHome.mockClear();
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+      bridge.noteAgents = [];
+      bridge.asked = [];
+      bridge.noteAskStarts = [];
+      await askOwnAiAbout({ folderIds: ["folder-a"], documentIds: [], tagIds: [] });
+      expect(openHome).not.toHaveBeenCalled();
+      expect(bridge.asked).toHaveLength(1);
+
+      await searchWebWithOwnAi(MIND, "Spring tides peak at equinox.");
+      expect(bridge.noteAskStarts).toHaveLength(0);
+      expect(bridge.asked).toHaveLength(2);
+    } finally {
+      bridge.getAgents = realGetAgents;
+      bridge.noteAgents = null;
+      bridge.nextNoteAskStart = null;
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+    }
+  });
+
+  test("Home reach guard counts Documents and work walls (M1g, M1h)", () => {
+    const groups = [
+      { id: "folder-a", name: "Folder A", parentId: null, keepInside: false },
+      { id: "folder-b", name: "Folder B", parentId: null, keepInside: false },
+      { id: "folder-c", name: "Walled C", parentId: null, keepInside: true },
+    ];
+    const folderByDoc = new Map<string, string | null>([
+      ["doc-a1", "folder-a"],
+      ["doc-b1", "folder-b"],
+      ["doc-c1", "folder-c"],
+    ]);
+    const onlyA: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a"],
+    };
+    const allAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const bothAC: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a", "folder-c"],
+    };
+
+    // M1g: Document in Folder B is outside an AI given Folder A only.
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-b1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1", "doc-b1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        onlyA,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+
+    // M1h: A scope crossing a work wall is rejected even when the pairing lists both Folders.
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: ["folder-a", "folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: [], tagIds: [], documentIds: ["doc-a1", "doc-c1"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    // Walled Folder alone is not part of ALL_SHARED_ID, but IS reachable when shared on its own.
+    expect(
+      agentReachesScopeForNote(
+        allAi,
+        { folderIds: ["folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        bothAC,
+        { folderIds: ["folder-c"], tagIds: [], documentIds: [] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+  });
+
+  test("AI given only Not in a Folder opens Home on an unfiled Document with cant-read before typing; walled Folder asked of an All AI says it keeps its work inside it (#4292)", async () => {
+    const unfiledAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [NOT_IN_A_FOLDER_ID],
+    };
+    const allAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const groups = [{ id: "folder-c", name: "Vault", parentId: null, keepInside: true }];
+    const folderByDoc = new Map<string, string | null>([
+      ["doc-unfiled", null],
+      ["doc-walled", "folder-c"],
+    ]);
+
+    // Item 3 (#4292): Not in a Folder reaches the unfiled Document item, but CANNOT read a new
+    // unfiled Note, so Home opens with the chip and shows "can't read new notes" before typing.
+    expect(
+      agentReachesScopeItems(
+        unfiledAi,
+        { folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+    expect(
+      agentReachesScopeForNote(
+        unfiledAi,
+        { folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(false);
+    expect(
+      agentReachesScopeForNote(
+        allAi,
+        { folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] },
+        groups,
+        folderByDoc,
+      ),
+    ).toBe(true);
+
+    const openHome = vi.fn(async () => {});
+    const openSettings = vi.fn();
+    useAppStore.setState({
+      openHome,
+      openSettings,
+      library: {
+        groups,
+        assignments: [
+          { documentId: "doc-unfiled", groupId: null },
+          { documentId: "doc-walled", groupId: "folder-c" },
+        ],
+        tags: [],
+        documentTags: [],
+        counts: {},
+      } as never,
+    });
+    const realGetAgents = bridge.getAgents;
+    try {
+      bridge.noteAgents = [unfiledAi];
+      bridge.agents = [];
+      bridge.getAgents = async () =>
+        ({ enabled: false, pairings: [unfiledAi], tickedOnly: [unfiledAi.id] }) as never;
+      useNotices.setState({ errors: [], confirmation: null });
+
+      await askOwnAiAbout({ folderIds: [], tagIds: [], documentIds: ["doc-unfiled"] });
+      expect(openHome).toHaveBeenCalledTimes(1);
+      expect(useNotices.getState().errors).toHaveLength(0);
+
+      // 4b: Walled Folder asked of an AI given ALL must not say "wasn't given this Folder".
+      openHome.mockClear();
+      bridge.noteAgents = [allAi];
+      bridge.agents = [];
+      bridge.getAgents = async () =>
+        ({ enabled: false, pairings: [allAi], tickedOnly: [allAi.id] }) as never;
+      useNotices.setState({ errors: [], confirmation: null });
+
+      await askOwnAiAbout({ folderIds: ["folder-c"], tagIds: [], documentIds: [] });
+      expect(openHome).not.toHaveBeenCalled();
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadFolder.walled.one",
+        values: { agent: "Claude Code" },
+      });
+      expect(
+        translate("en", "noteAsk.cantReadFolder.walled.one", { agent: "Claude Code" }),
+      ).not.toContain("wasn’t given");
+
+      // Walled Document asked of an AI given ALL says its Folder keeps its work inside it.
+      useNotices.setState({ errors: [], confirmation: null });
+      await askOwnAiAbout({ folderIds: [], tagIds: [], documentIds: ["doc-walled"] });
+      expect(useNotices.getState().errors).toHaveLength(1);
+      expect(useNotices.getState().errors[0]?.wording).toEqual({
+        key: "noteAsk.cantReadDocument.walled.one",
+        values: { agent: "Claude Code" },
+      });
+    } finally {
+      bridge.getAgents = realGetAgents;
+      bridge.noteAgents = null;
+      useHomeView.setState({ askScope: null, askFocusSeq: 0 });
+    }
+  });
+
+  test("out-of-reach Note scope never raises the generic error toast and is reported reactively by noteScopeOutsideOf (#4292)", async () => {
+    const claudeCode: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["folder-a"],
+    };
+    const allAi: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const groups = [
+      { id: "folder-a", name: "Harbor", parentId: null, keepInside: false },
+      { id: "folder-b", name: "Desert", parentId: null, keepInside: false },
+      { id: "folder-w", name: "Vault", parentId: null, keepInside: true },
+    ];
+    const docs = [{ id: "doc-a" }, { id: "doc-b1" }, { id: "doc-b2" }, { id: "doc-w" }];
+    const assignments = [
+      { documentId: "doc-a", groupId: "folder-a" },
+      { documentId: "doc-b1", groupId: "folder-b" },
+      { documentId: "doc-b2", groupId: "folder-b" },
+      { documentId: "doc-w", groupId: "folder-w" },
+    ];
+
+    // Starting or queueing a turn with scopeOutside never surfaces a generic error toast (#4292 item 1).
+    try {
+      for (const kind of ["started", "sent"] as const) {
+        bridge.nextNoteAskStart = () => ({
+          kind,
+          pairing: claudeCode,
+          conversationId: `conv-out-${kind}`,
+          turnId: `turn-out-${kind}`,
+          scopeOutside: { target: "folder" },
+        });
+        useNotices.setState({ errors: [], confirmation: null });
+        await askInNote(MIND, { words: "Check scope.", quote: "", selection: null });
+        expect(useNotices.getState().errors).toHaveLength(0);
+      }
+    } finally {
+      bridge.nextNoteAskStart = null;
+    }
+
+    // Reactive helper mirrors resolveNoteScopeOutside and clears as soon as cause goes.
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: ["folder-b"], tagIds: [], documentIds: [] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toEqual({ target: "folder" });
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toEqual({ target: "document" });
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: [], tagIds: [], documentIds: ["doc-b1", "doc-b2"] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toEqual({ target: "documents" });
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: ["folder-w"], tagIds: [], documentIds: [] },
+        allAi,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toEqual({ target: "folder", walled: true });
+    // Tag-only scope expanded with live tagged Documents reports out-of-reach Documents too.
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: [], tagIds: ["tag-desert"], documentIds: [] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+        ["doc-b1"],
+      ),
+    ).toEqual({ target: "document" });
+    // Deleted items are ignored; clearing scope or sharing clears the line.
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: ["deleted-folder"], tagIds: [], documentIds: ["deleted-doc"] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toBeNull();
+    expect(
+      noteScopeOutsideOf(
+        { folderIds: ["folder-a"], tagIds: [], documentIds: [] },
+        claudeCode,
+        groups,
+        docs,
+        assignments,
+      ),
+    ).toBeNull();
+    expect(noteScopeOutsideOf(null, claudeCode, groups, docs, assignments)).toBeNull();
+
+    // Quiet-line wording in en and zh-CN for walled Folder, walled Document(s), partly outside,
+    // and queued turns (#4292 review point 3).
+    const docsWithTwoWalled = [...docs, { id: "doc-w2" }];
+    const assignmentsWithTwoWalled = [
+      ...assignments,
+      { documentId: "doc-w2", groupId: "folder-w" },
+    ];
+    const renderQuietLine = (
+      lang: "en" | "zh-CN",
+      scope: { folderIds: string[]; tagIds: string[]; documentIds: string[] },
+      who: AgentPairing,
+    ) => {
+      const outside = noteScopeOutsideOf(
+        scope,
+        who,
+        groups,
+        docsWithTwoWalled,
+        assignmentsWithTwoWalled,
+      );
+      if (!outside) return null;
+      const wording = cantReadWordingFor(who.name, outside.target, outside.walled === true);
+      return translate(lang, wording.key, wording.values);
+    };
+
+    // 1. Walled Folder under ALL_SHARED_ID.
+    expect(
+      renderQuietLine("en", { folderIds: ["folder-w"], tagIds: [], documentIds: [] }, allAi),
+    ).toBe("Claude Code can’t read this Folder: it keeps its work inside it.");
+    expect(
+      renderQuietLine("zh-CN", { folderIds: ["folder-w"], tagIds: [], documentIds: [] }, allAi),
+    ).toBe("Claude Code 无法读取这个文件夹：此文件夹只在本文件夹内工作。");
+
+    // 2. A walled Document (and multiple walled Documents) under ALL_SHARED_ID.
+    expect(
+      renderQuietLine("en", { folderIds: [], tagIds: [], documentIds: ["doc-w"] }, allAi),
+    ).toBe("Claude Code can’t read this Document: its Folder keeps its work inside it.");
+    expect(
+      renderQuietLine("zh-CN", { folderIds: [], tagIds: [], documentIds: ["doc-w"] }, allAi),
+    ).toBe("Claude Code 无法读取这个文档：所在文件夹只在本文件夹内工作。");
+    expect(
+      renderQuietLine("en", { folderIds: [], tagIds: [], documentIds: ["doc-w", "doc-w2"] }, allAi),
+    ).toBe("Claude Code can’t read these Documents: their Folder keeps its work inside it.");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-w", "doc-w2"] },
+        allAi,
+      ),
+    ).toBe("Claude Code 无法读取这些文档：所在文件夹只在本文件夹内工作。");
+
+    // 3. Partly outside (1 reachable + 1 outside; 1 reachable + 2 outside; 1 reachable + 1 outside Folder).
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given this Document");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这个文档");
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1", "doc-b2"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given these Documents");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1", "doc-b2"] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这些文档");
+    expect(
+      renderQuietLine(
+        "en",
+        { folderIds: ["folder-a", "folder-b"], tagIds: [], documentIds: [] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code wasn’t given this Folder");
+    expect(
+      renderQuietLine(
+        "zh-CN",
+        { folderIds: ["folder-a", "folder-b"], tagIds: [], documentIds: [] },
+        claudeCode,
+      ),
+    ).toBe("Claude Code 无权读取这个文件夹");
+
+    // 4. Queued turn while a previous turn runs: zero error toast, queued turn accepted, quiet line still resolves.
+    try {
+      let calls = 0;
+      bridge.nextNoteAskStart = () => {
+        calls += 1;
+        return calls === 1
+          ? {
+              kind: "started",
+              pairing: claudeCode,
+              conversationId: "conv-queued",
+              turnId: "turn-q1",
+              scopeOutside: { target: "document" },
+            }
+          : {
+              kind: "sent",
+              pairing: claudeCode,
+              conversationId: "conv-queued",
+              turnId: "turn-q2",
+              scopeOutside: { target: "document" },
+            };
+      };
+      useNotices.setState({ errors: [], confirmation: null });
+      const first = await askInNote(MIND, { words: "First ask.", quote: "", selection: null });
+      const queued = await askInNote(MIND, { words: "Queued ask.", quote: "", selection: null });
+      expect(first).toBe("started");
+      expect(queued).toBe("sent");
+      expect(useNotices.getState().errors).toHaveLength(0);
+      expect(
+        renderQuietLine(
+          "en",
+          { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b1"] },
+          claudeCode,
+        ),
+      ).toBe("Claude Code wasn’t given this Document");
+    } finally {
+      bridge.nextNoteAskStart = null;
+    }
+
+    // Item 7 (#4292): ruled paused wordings in en and zh-CN (short statement + fixing action link).
+    expect(translate("en", "noteAsk.paused.consent.one", { agent: "Claude Code" })).toBe(
+      "Claude Code is paused",
+    );
+    expect(translate("en", "noteAsk.paused.consent")).toBe("Your AI is paused");
+    expect(translate("en", "noteAsk.allowInPrivacy")).toBe("Allow it in Privacy");
+    expect(translate("zh-CN", "noteAsk.paused.consent.one", { agent: "Claude Code" })).toBe(
+      "Claude Code 已暂停",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.consent")).toBe("你的 AI 已暂停");
+    expect(translate("zh-CN", "noteAsk.allowInPrivacy")).toBe("在“隐私”中允许");
+
+    expect(translate("en", "noteAsk.paused.unavailable.one", { agent: "Claude Code" })).toBe(
+      "Claude Code wasn’t found on this computer",
+    );
+    expect(translate("en", "noteAsk.paused.unavailable")).toBe(
+      "Your AI wasn’t found on this computer",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unavailable.one", { agent: "Claude Code" })).toBe(
+      "此电脑上未找到 Claude Code",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unavailable")).toBe("此电脑上未找到你的 AI");
+
+    expect(translate("en", "noteAsk.paused.unreachable.one", { agent: "Claude Code" })).toBe(
+      "Claude Code can’t be reached right now",
+    );
+    expect(translate("en", "noteAsk.paused.unreachable")).toBe(
+      "Your AI can’t be reached right now",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unreachable.one", { agent: "Claude Code" })).toBe(
+      "暂时无法连接 Claude Code",
+    );
+    expect(translate("zh-CN", "noteAsk.paused.unreachable")).toBe("暂时无法连接你的 AI");
+  });
+
+  test("targetFolderForScope keeps main's result for a single unbound Linked folder so HomeAsk lets a folder-scoped AI read it", () => {
+    const groups = [{ id: "group-research", name: "Research", parentId: null, keepInside: false }];
+    const emptyDocs = new Map<string, string | null>();
+    const organizedScope = { folderIds: ["group-research"], tagIds: [], documentIds: [] };
+    const unboundLinkedScope = { folderIds: ["disk-folder-1"], tagIds: [], documentIds: [] };
+    const allAgent: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    const linkedAgent: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: ["disk-folder-1"],
+    };
+
+    expect(targetFolderForScope(allAgent, organizedScope, groups, emptyDocs)).toBe(
+      "group-research",
+    );
+    expect(targetFolderForScope(allAgent, unboundLinkedScope, groups, emptyDocs)).toBe(
+      "disk-folder-1",
+    );
+    expect(agentReachesScopeForNote(linkedAgent, unboundLinkedScope, groups, emptyDocs)).toBe(true);
   });
 });

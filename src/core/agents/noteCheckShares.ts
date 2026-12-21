@@ -83,6 +83,9 @@ export function standaloneNoteCheckShare(numbering?: CheckNumbering): NoteCheckS
 export function createNoteCheckShares() {
   const active = new Map<string, { share: CheckShare; holders: Map<symbol, Set<string>> }>();
   return {
+    peek(mindId: string): CheckShare | undefined {
+      return active.get(mindId)?.share;
+    },
     acquire(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease {
       let entry = active.get(mindId);
       if (!entry) {
@@ -128,6 +131,7 @@ export function createNoteCheckShares() {
 
 export interface TurnCheckTrackerOptions {
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
+  peekShare?(mindId: string): CheckShare | undefined;
   numberingFor?(mindId: string): CheckNumbering;
   checkProgress?(
     mindId: string,
@@ -182,6 +186,10 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       }
       return lease?.share;
     },
+    peekShare(mindId: string): CheckShare | undefined {
+      if (finished) return undefined;
+      return leases.get(mindId)?.share ?? options.peekShare?.(mindId);
+    },
     claim(mindId: string, task: string): void {
       leases.get(mindId)?.claim(task);
     },
@@ -204,6 +212,20 @@ export function createTurnChecks(options: TurnCheckTrackerOptions) {
       }
       if (prev?.mindId === mindId) progress = null;
       return false;
+    },
+    /** Ends one Note's check share immediately without finalizing unkept evidence (e.g. read-only Note). */
+    end(mindId: string): void {
+      const lease = leases.get(mindId);
+      if (lease) {
+        try {
+          lease.releaseOwn();
+        } finally {
+          lease.end();
+          leases.delete(mindId);
+        }
+      }
+      floorByMind.delete(mindId);
+      if (progress?.mindId === mindId) progress = null;
     },
     /**
      * Finalizes unkept evidence (when `finalize` is true), releases every held share lease, and

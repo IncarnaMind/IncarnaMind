@@ -8,11 +8,7 @@ import type {
 } from "../../src/core/api";
 import { agentFolderRows } from "../../src/renderer/src/agentFolders";
 import { documentOrFolderChoices } from "../../src/renderer/src/components/documentOrFolder";
-import {
-  folderIdOfDocument,
-  isListedDocument,
-  meetingHitsOf,
-} from "../../src/renderer/src/meetingTranscript";
+import { folderIdOfDocument, isListedDocument } from "../../src/renderer/src/meetingTranscript";
 import type * as Palette from "../../src/renderer/src/palette";
 import {
   blockedFrom,
@@ -22,7 +18,7 @@ import {
   scopeChoices,
   scopeCounts,
 } from "../../src/renderer/src/scope";
-import { keptInsideName, scopeOutsideWalls } from "../../src/renderer/src/walls";
+import { keptInsideName } from "../../src/renderer/src/walls";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 /*
@@ -132,7 +128,7 @@ describe("A hit inside a meeting's Transcript", () => {
         kind: "passage",
         documentId: transcript.id,
         mindId: weekly.id,
-        name: "Weekly call · Transcript, 00:07",
+        name: "Weekly call · Transcript, 0:07",
         meta: "",
       }),
     ]);
@@ -202,9 +198,9 @@ describe("A meeting in a Search scope", () => {
         name,
         meeting,
       })),
-    ).toEqual([{ id: transcript.id, name: "Weekly call · Transcript, 00:01", meeting: true }]);
+    ).toEqual([{ id: transcript.id, name: "Weekly call · Transcript, 0:01", meeting: true }]);
     expect(meetingChoices({ ...library(true), t: zh }, none, found, [])[0]?.name).toBe(
-      "Weekly call · 转写稿 00:01",
+      "Weekly call · 转写稿 0:01",
     );
     // Not twice: once offered by its name, or once in the scope, and never without its Note.
     const byName = scopeChoices(library(true), none, "weekly");
@@ -252,8 +248,6 @@ describe("The lines about meetings an earlier version filed apart", () => {
     expect(
       translate("zh-CN", "meetings.joined.transcript", { meeting: "周会", folder: "Vault" }),
     ).toBe("“周会”的转写稿已移到“Vault”，与笔记放在一起");
-    expect(translate("en", "error.transcript.tagWithNote")).toBe("Tag the meeting’s note instead.");
-    expect(translate("zh-CN", "error.transcript.tagWithNote")).toBe("请改为给会议的笔记加标签。");
     // The Library's search lists meetings under Notes, as the sidebar does.
     expect(translate("en", "sidebar.notes")).toBe("Notes");
     expect(translate("zh-CN", "sidebar.notes")).toBe("笔记");
@@ -284,9 +278,6 @@ describe("A meeting's Transcript is placed where its Note is", () => {
     expect(keptInsideName(walls, owned.id, null)).toBe("Vault");
     expect(keptInsideName(walls, owned.id, vault.id)).toBeNull();
     expect(keptInsideName({ ...walls, documentWalls: {} }, owned.id, null)).toBeNull();
-    const scope = { folderIds: [], tagIds: [], documentIds: [owned.id, lease.id] };
-    expect(scopeOutsideWalls(walls, scope, null)?.documentIds).toEqual([]);
-    expect(scopeOutsideWalls(walls, scope, vault.id)?.documentIds).toEqual([owned.id, lease.id]);
   });
 
   test("in Get info's Folder, its Note's", () => {
@@ -312,16 +303,5 @@ describe("A meeting's Transcript is placed where its Note is", () => {
     if (!choice) throw new Error("Not offered.");
     expect(blockedFrom(scope, choice, vault.id)).toBe(false);
     expect(blockedFrom(scope, choice, null)).toBe(true);
-  });
-
-  test("and the Library's search finds it as its Note's", () => {
-    const found = new Map([
-      [owned.id, hit(owned.id, 1_750)],
-      [lease.id, hit(lease.id, null)],
-    ]);
-    expect(meetingHitsOf(found, [lease, owned], [inVault]).map((each) => each.note.id)).toEqual([
-      inVault.id,
-    ]);
-    expect(meetingHitsOf(found, [lease, owned], [])).toEqual([]);
   });
 });

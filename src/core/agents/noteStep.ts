@@ -1,16 +1,37 @@
+import type { NoteReadBatch } from "../../shared/noteRead";
 import type {
   AgentHandedFileInfo,
   AgentSavedFile,
   AgentToolName,
   NoteAction,
   NoteAnswered,
-  NoteReadBatch,
   NoteWriteProblem,
 } from "../api";
+
+export type NoteActionLibrary =
+  | { kind: "documents"; query?: string }
+  | { kind: "document"; name: string; query?: string }
+  | { kind: "folder"; name: string }
+  | { kind: "library" };
+
+/**
+ * A part of a plan, which `read_passages` reads again whole by its plan and part number, with the
+ * call's own Documents and `cited` so a narrowed read stays narrowed.
+ */
+export interface NotePartRead {
+  plan: string;
+  part: number;
+  folderId?: string;
+  documentIds?: string[];
+  documentId?: string;
+  cited?: boolean;
+}
 
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
+  /** Read the conversation's mirrored Library index file (`INDEX.txt`), shown with its own plain line (#4392). */
+  | { kind: "libraryIndex"; going?: true; stopped?: true; done?: boolean; durationMs?: number }
   | {
       kind: "reasoning";
       id: string;
@@ -31,6 +52,7 @@ export type NoteStep =
       stopped?: true;
       failed?: true;
       output?: string;
+      durationMs?: number;
     }
   | {
       kind: "call";
@@ -39,15 +61,15 @@ export type NoteStep =
       going?: true;
       stopped?: true;
       summary: string;
-      /** Bounded names and total count for multi-Document or Folder reads (#3977). */
+      /** Bounded names and total count for persisted multi-Document or Folder read steps (#3977, #4818). */
       readBatch?: NoteReadBatch;
       /** The Document it read, for a single-Document read. */
       documentId?: string;
-      /** Unique Document ids read, for multi-Document or Folder reads (#3977). */
+      /** Unique Document ids read (#3977). */
       documentIds?: readonly string[];
-      /** How much of that Document it has read by now, in percent, when it isn't all of it. */
+      /** Persisted percentage read on an older `read_passages` step (#4818). */
       part?: number;
-      /** Continuation cursor (`read_passages` `from`) when a read stopped early or its output was cut (#3948). */
+      /** Persisted continuation cursor on an older `read_passages` step (#3948, #4818). */
       next?: string;
       /** The Note it wrote or changed, other than the one in front. */
       mindId?: string;
@@ -59,6 +81,13 @@ export type NoteStep =
       blockIds?: string[];
       /** False when the call was refused or failed. */
       done?: boolean;
+      durationMs?: number;
+      /** Live-only: Python is starting before `run_analysis` executes (#4213). */
+      startingPython?: true;
+      /** True when `run_analysis` reached its start wait bound while Python kept starting (#4213). */
+      stillStarting?: true;
+      /** True when `run_analysis` reached its wait bound while Python was busy with other analyses (#4213). */
+      pythonBusy?: true;
       writeProblem?: NoteWriteProblem;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;

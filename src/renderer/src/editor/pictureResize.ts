@@ -16,6 +16,13 @@ export const EXPORT_PICTURE_MAX_WIDTH = twipsToPixels(PAPER.a4.width - 2 * MARGI
 export const MIN_PICTURE_WIDTH = 48;
 export const PICTURE_RESIZE_STEP = 24;
 export const PICTURE_RESIZE_LARGE_STEP = 64;
+export const PICTURE_SIZE_EVENT = "incarnamind:picture-size";
+
+export function openSelectedPictureSize(editor: Editor): void {
+  if (!editor.isDestroyed) {
+    editor.view.dom.dispatchEvent(new CustomEvent(PICTURE_SIZE_EVENT));
+  }
+}
 
 export function exportPictureMaxWidth(setup: PageSetup): number {
   const section = setup.sections[0];

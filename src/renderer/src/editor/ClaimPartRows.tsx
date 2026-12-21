@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { useContext, useId } from "react";
 import type {
   CitationAttributes,
-  CitationLocation,
   ClaimCalculation,
   ClaimCheckPart,
   ClaimCheckScope,
@@ -15,9 +14,7 @@ import type {
 import type { Language } from "../../../core/language";
 import {
   citationState,
-  citedName,
   citedSpeakers,
-  type LiveDocument,
   type QuotedWordsOnPage,
   shownDocumentName,
 } from "../../../shared/citations";
@@ -26,12 +23,7 @@ import { coverageCount, isOwnView } from "../../../shared/claimParts";
 import { partQuotes, partReasonText, partVerdictKey } from "../../../shared/claimReason";
 import { cardRows, hasKnownDomain } from "../../../shared/claimRows";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
-import {
-  citationLocation,
-  formatLocation,
-  locationSpeaker,
-  openKind,
-} from "../../../shared/locations";
+import { citationLocation, formatLocation, openKind } from "../../../shared/locations";
 import { checkedByMe } from "../../../shared/signOffs";
 import { CircleCheckIcon, ClaimMarkIcon, PencilLineIcon, QuoteIcon } from "../components/icons";
 import { MetaLine } from "../components/MetaLine";
@@ -46,12 +38,17 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
+import { QuoteSource } from "./QuoteSource";
+
+export { QuoteSource };
+
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
 import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { evidenceCheck, quotePlace } from "./quoteGroups";
 import { SignOffLine } from "./SignOff";
 import {
   citationSignOff,
@@ -217,68 +214,6 @@ export function useLookedIn(scope?: ClaimCheckScope): string {
 }
 
 /**
- * A quote's Location line (#3715): who said it where the Document knows its speakers, the
- * Document, which gives way first, then the place, which is never cut, and `children` right after
- * it (the Citation's number, as the sentence shows it), then `extras`, each after a dot.
- */
-export function QuoteSource({
-  citation,
-  location,
-  documents,
-  testId,
-  lineTestId,
-  extras = [],
-  children,
-}: {
-  citation: CitationAttributes;
-  location: CitationLocation | null;
-  documents: readonly LiveDocument[] | null;
-  testId: string;
-  lineTestId?: string;
-  extras?: readonly ReactNode[];
-  children?: ReactNode;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const speakers = citedSpeakers(citation, documents);
-  const who = location ? locationSpeaker(location, t, { speakers, quote: citation.quote }) : null;
-  const place = location
-    ? formatLocation(location, t, { speaker: false, speakers, quote: citation.quote })
-    : null;
-  const name = citedName(
-    {
-      ...citation,
-      documentName: shownDocumentName(citation, documents) || t("export.unnamedDocument"),
-    },
-    t,
-    language,
-  );
-  return (
-    <MetaLine
-      className="claim-quote-where claim-source-line"
-      data-testid={lineTestId}
-      parts={[
-        who && (
-          <span key="who" className="claim-source-who">
-            {who}
-          </span>
-        ),
-        <span key="name" className="claim-source-name" data-testid={testId} title={name}>
-          {name}
-        </span>,
-        (place || children) && (
-          <span key="place" className="claim-source-place">
-            {place}
-            {children}
-          </span>
-        ),
-        ...extras,
-      ]}
-    />
-  );
-}
-
-/**
  * One quote and its Location line: the Document, the place, the Citation's number where the
  * sentence cites it, a count of more that opens the rest, and what can be done with its Citation
  * (#2869). The quote opens the Document at it; its own menu (right-click, or the menu key on the
@@ -286,6 +221,7 @@ export function QuoteSource({
  */
 export function PartQuote({
   editor,
+  claim,
   citation,
   decision,
   more,
@@ -295,6 +231,7 @@ export function PartQuote({
   signedAll = false,
 }: {
   editor: Editor;
+  claim?: ShownClaim;
   citation: CitationAttributes;
   decision?: CitationDecision;
   /** The count of the part's other quotes, which opens them. */
@@ -341,7 +278,12 @@ export function PartQuote({
     if (property) return showFileProperties(citation.documentId, onOpen);
     void openCited(
       { ...citation, documentId: state.documentId ?? citation.documentId },
-      { origin, check: state.check, withQuote: quoteSaysSo(state.check), label: where },
+      {
+        origin,
+        check: evidenceCheck(claim, citation, state.check),
+        withQuote: quoteSaysSo(state.check),
+        label: where,
+      },
     );
     onOpen();
   };
@@ -476,6 +418,7 @@ export function PartQuote({
  */
 export function PartBlock({
   editor,
+  claim,
   row,
   stale,
   checking,
@@ -494,6 +437,7 @@ export function PartBlock({
   citations,
 }: {
   editor: Editor;
+  claim?: ShownClaim;
   row: CardPart;
   stale: boolean;
   checking: boolean;
@@ -624,19 +568,10 @@ export function PartBlock({
         const decision = decisionOf(citation);
         return (
           <PartQuote
-            key={
-              citation.id ??
-              JSON.stringify([
-                citation.documentId,
-                citation.contentHash,
-                citation.pageFrom,
-                citation.pageTo,
-                citation.location,
-                citation.quote,
-              ])
-            }
+            key={citation.id ?? quotePlace(citation)}
             editor={editor}
             citation={citation}
+            claim={claim}
             part={part}
             decision={
               decision?.kind === "already" || citation === firstCiting ? decision : undefined
@@ -772,10 +707,7 @@ export function PartsCoverage({
             {part.coverage.domainEvidence.map((citation) => (
               <PartQuote
                 editor={editor}
-                key={
-                  citation.id ??
-                  JSON.stringify([citation.documentId, citation.contentHash, citation.quote])
-                }
+                key={citation.id ?? quotePlace(citation)}
                 citation={citation}
                 part={part}
                 signedAll={signedAll}

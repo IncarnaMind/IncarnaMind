@@ -26,9 +26,8 @@
  * take it out again, whichever release wrote it; a copy the User changed stays
  * (./skillFiles, #3430).
  */
-import { constants, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import {
-  access,
   lstat,
   mkdir,
   readdir,
@@ -59,15 +58,14 @@ import type {
 } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { AGENT_CLIENT_DEFINITIONS } from "./clientDefinitions";
 import {
-  AGENT_CLIENT_DEFINITIONS,
   backupPathOf,
   type ClientDefinition,
   clientDefinition,
   codexTable,
   hideToken,
   holdsMcpServers,
-  type InstallLook,
   isCommandInstalled,
   isEmptySettings,
   isInstalled,
@@ -84,6 +82,7 @@ import {
   writtenEntry,
 } from "./clients";
 import type { ConnectedBefore, PairingEvents } from "./index";
+import { createDiskLook } from "./installLook";
 import { SKILL_MARKDOWN } from "./skill";
 import type { SkillFiles } from "./skillFiles";
 
@@ -146,33 +145,6 @@ interface Written {
   path: string;
   before: string | null;
   after: string;
-}
-
-/**
- * `isInstalled`'s reads. A file or folder that can't be read is not there, for this purpose. On
- * Windows a Store app's command is a link no `stat` follows, so the link itself is what counts there,
- * and any file there is one to run. A command is a file, never a folder.
- */
-function diskLook(platform: NodeJS.Platform): InstallLook {
-  const windows = platform === "win32";
-  const found = async (path: string, file: boolean) => {
-    const target = await stat(path).catch(() => null);
-    if (target) return !file || target.isFile();
-    const link = windows ? await lstat(path).catch(() => null) : null;
-    return link !== null && !(file && link.isDirectory());
-  };
-  return {
-    exists: (path) => found(path, false),
-    runnable: async (path) =>
-      (await found(path, true)) &&
-      (windows ||
-        (await access(path, constants.X_OK).then(
-          () => true,
-          () => false,
-        ))),
-    read: (path) => readFile(path, "utf8").catch(() => null),
-    list: (folder) => readdir(folder).catch(() => []),
-  };
 }
 
 async function readText(path: string): Promise<string | null> {
@@ -789,40 +761,52 @@ export function createAgentSetup(options: AgentSetupOptions) {
     madeAgain.delete(pairingId);
   };
 
+  let listingClients: Promise<AgentClient[]> | null = null;
+
   return {
     /** Every agent, those on this computer first, in the catalog's order otherwise. */
-    async clients(): Promise<AgentClient[]> {
-      const look = diskLook(options.platform);
-      const places = {
-        home: options.home,
-        platform: options.platform,
-        applications: options.applications,
-        commandFolders: await options.commandFolders(),
+    clients(): Promise<AgentClient[]> {
+      if (listingClients) return listingClients;
+      const scan = (async () => {
+        const commandFolders = await options.commandFolders();
+        const look = await createDiskLook(options.platform, commandFolders);
+        const places = {
+          home: options.home,
+          platform: options.platform,
+          applications: options.applications,
+          commandFolders,
+        };
+        const listed = AGENT_CLIENT_DEFINITIONS.filter((c) => c.id !== "custom-acp");
+        const all = await Promise.all(
+          listed.map(async (client) => {
+            const cmd =
+              client.noteConversation === true && (await isCommandInstalled(client, places, look));
+            const installed =
+              client.id !== "other" && (cmd || (await isInstalled(client, places, look)));
+            return {
+              id: client.id,
+              name: client.name,
+              otherNames: [...(client.otherNames ?? [])],
+              chat: client.chat === true,
+              installed,
+              setup: client.setup,
+              skillPath: skillPathsFor(options.home, client.id)[0] ?? null,
+              ...(client.noteConversation && {
+                noteConversation: true,
+                noteConversationReady: cmd,
+              }),
+              ...(client.installUrl && { installUrl: client.installUrl }),
+            };
+          }),
+        );
+        return [...all.filter((each) => each.installed), ...all.filter((each) => !each.installed)];
+      })();
+      listingClients = scan;
+      const clear = () => {
+        if (listingClients === scan) listingClients = null;
       };
-      const all = await Promise.all(
-        AGENT_CLIENT_DEFINITIONS.map(async (client) => {
-          const commandInstalled =
-            client.noteConversation === true && (await isCommandInstalled(client, places, look));
-          const installed =
-            client.id !== "other" &&
-            (commandInstalled || (await isInstalled(client, places, look)));
-          return {
-            id: client.id,
-            name: client.name,
-            otherNames: [...(client.otherNames ?? [])],
-            chat: client.chat === true,
-            installed,
-            setup: client.setup,
-            skillPath: skillPathsFor(options.home, client.id)[0] ?? null,
-            ...(client.noteConversation && {
-              noteConversation: true,
-              noteConversationReady: commandInstalled,
-            }),
-            ...(client.installUrl && { installUrl: client.installUrl }),
-          };
-        }),
-      );
-      return [...all.filter((each) => each.installed), ...all.filter((each) => !each.installed)];
+      scan.then(clear, clear);
+      return scan;
     },
 
     preview(clientId: unknown): AgentSetupPreview | null {

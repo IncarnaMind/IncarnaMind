@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
-import { app, net, safeStorage, session, shell } from "electron";
+import { app, net, powerMonitor, safeStorage, session, shell } from "electron";
 import {
   type AnalysisRuntime,
   type AudioCapture,
@@ -41,6 +41,7 @@ import {
   type SystemCalendarFixture,
 } from "../core/calendars/fakeSystem";
 import { scansAtOnce } from "../core/documents/processor";
+import { type Resolve, systemResolve } from "../core/documents/web/addresses";
 import type { PageFetch } from "../core/documents/web/fetch";
 import { isModelHost, type ModelCopies } from "../core/embedding/modelSources";
 import { createFakeCapture, type FakeCapture, wavSamples } from "../core/meetings/fakeCapture";
@@ -48,14 +49,13 @@ import type { ModelFactsLayer } from "../core/providers/capabilities";
 import { DECISION_HOSTS } from "../core/providers/catalog/decisions";
 import { COPILOT_PROFILES } from "../core/providers/copilot/config";
 import { type LocalServers, scriptedLocalServers } from "../core/providers/localServers";
-import { type Resolve, systemResolve } from "../core/tools/web/addresses";
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
-import { PLOT_FONT } from "../shared/analysisWindow";
 import { processes as agentProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
+import shimScript from "./agentShim?modulePath";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
 import { buildIdentity } from "./buildIdentity";
@@ -63,11 +63,14 @@ import { createCanvasFiles } from "./canvasFiles";
 import { createCitedPageCapture } from "./citedPageCapture";
 import { createClaudeCodeInstaller } from "./claudeCodeInstaller";
 import { cliSearchFolders } from "./cliPresence";
+import { createHostConversationFilesAdapters } from "./conversationFilesHost";
 import { appDataFolder, type OwnAiPlaces, ownAiFolders, realFolder } from "./conversationsFolder";
 import { createSentryCrashReporter } from "./crashReports";
 import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
+import { isInHostedProcessTree } from "./hostedProcessTree";
+import { scheduleLeftoverPythonCleanup } from "./leftoverPython";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -84,16 +87,19 @@ import { createElectronPrinter } from "./printPdf";
 import { createLoginShellProcesses } from "./processes";
 import { createRequestTraceStore } from "./requestTraceStore";
 import { createUtilityProcessCrossEncoder } from "./reranker";
-import { createCodeHost } from "./runCode/host";
-import { readPythonManifest, runtimePlatform } from "./runCode/manifest";
 import { interpreterRoots, loadOsSandbox, readDeniedFolders } from "./sandbox";
 import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
 import { createUtilityProcessSeparator } from "./speakerSeparator";
 import { createSystemCalendar } from "./systemCalendar";
+import {
+  createTestOwnAiRunner,
+  readTestOwnAiCommands,
+  wrapTestMeetingSummaryAgent,
+} from "./testOwnAiEnv";
 import { createUtilityProcessTranscriber } from "./transcriber";
 import { createPostHogSender } from "./usageData";
-import { systemUserName } from "./userName";
+import { cachedSystemLanguages, systemUserName } from "./userName";
 
 /**
  * `safeStorage` encrypts with a key held by the OS secret store: the macOS
@@ -190,28 +196,13 @@ const testOllamaApp =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OLLAMA_APP : undefined;
 
 /**
- * Test-only launch flag: the command that stands in for the User's Claude Code in a check run in the
- * background. Without it a test build runs none, so no test starts the computer's own `claude`.
- */
-const testOwnAi = import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_AI : undefined;
-/**
  * Test-only launch flag: how long, in ms, the stand-in may send nothing before its run stops as
  * stalled, so a spec sees the stopped line without waiting three minutes.
  */
 const testOwnAiStallMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_STALL_MS ?? 0) : 0;
-/** Test-only launch flag: the same for the User's Codex (#3639), so no test starts the computer's own `codex`. */
-const testOwnCodex =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_CODEX : undefined;
-/** Test-only launch flag: the same for the User's OpenCode (#3653), so no test starts the computer's own `opencode`. */
-const testOwnOpenCode =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_OPENCODE : undefined;
-/** Test-only launch flag: the same for the User's Qwen Code (#4049). */
-const testOwnQwen =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_QWEN : undefined;
-/** Test-only launch flag: the same for the User's Kimi Code (#4049). */
-const testOwnKimi =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_OWN_KIMI : undefined;
+/** Test-only launch flags: stand-in CLI paths so no test starts the computer's own AIs. */
+const testOwnAiCommands = import.meta.env.MODE === "test" ? readTestOwnAiCommands(process.env) : {};
 /** Test-only launch flag: the run's time bound, in ms, so a spec sees a run end at it without waiting 15 minutes. */
 const testOwnAiRunMs =
   import.meta.env.MODE === "test" ? Number(process.env.INCARNAMIND_TEST_OWN_AI_RUN_MS ?? 0) : 0;
@@ -556,32 +547,6 @@ function testAgentCallHold(): Pick<NonNullable<CoreAdapters["agents"]>, "beforeC
   };
 }
 
-/**
- * What `run_code` runs with (ADR-0025): the manifest of IncarnaMind's own Python this build was
- * made with, beside the app's other resources (in a test build, the one the test names), and
- * the plot font Analyses bundle. None on Windows, where code has no OS sandbox to run in.
- */
-function codeRuntime(log: Logger): CoreAdapters["codeRuntime"] {
-  if (process.platform === "win32") return undefined;
-  const testManifest =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_PYTHON_RUNTIME : undefined;
-  const manifest =
-    testManifest ||
-    (app.isPackaged
-      ? join(process.resourcesPath, "python-native", "runtime.json")
-      : join(app.getAppPath(), "resources", "python-native", "runtime.json"));
-  return createCodeHost({
-    python: readPythonManifest(
-      manifest,
-      runtimePlatform(process.platform, process.arch),
-      (reason) => log.warn("pythonRuntime.manifest", { reason }),
-      { standIn: import.meta.env.MODE === "test" },
-    ),
-    font: join(pythonFolder(), PLOT_FONT),
-    appVersion: app.getVersion(),
-  });
-}
-
 export function analysisRuntime(log: Logger): AnalysisRuntime {
   const runtime = createElectronAnalysisRuntime({
     log,
@@ -750,25 +715,6 @@ const sourceProvidersUrl =
  */
 const contradictionWatchDelay =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONTRADICTION_DELAY_MS : undefined;
-
-/**
- * Test-only launch flag: a JSON file of Connectors directory entries (#148)
- * in place of the list that ships with the app, so the smoke tests connect
- * an entry served by a local stand-in. Only a test build honours it.
- */
-function testConnectorDirectory(): unknown {
-  const file =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONNECTOR_DIRECTORY : undefined;
-  return file ? JSON.parse(readFileSync(file, "utf8")) : undefined;
-}
-
-/**
- * Test-only launch flag: where the Connectors search asks the MCP Registry
- * (#148), a local stand-in, so the smoke tests reach no registry. Only a
- * test build honours it.
- */
-const connectorRegistryUrl =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONNECTOR_REGISTRY : undefined;
 
 /**
  * Test-only launch flag: the port of a local server standing in for the web
@@ -1140,6 +1086,7 @@ export async function createElectronAdapters(
   log.info("secrets.encryption.waiting");
   await secretsReady;
   log.info("secrets.encryption.ready", { protection: safeStorageCipher.protection() });
+  scheduleLeftoverPythonCleanup(dataDir, log);
   const crashReporter = createCrashReporter(dataDir);
   const usageData = createUsageDataSender();
   const chatGptStore = chatGptTestProfile(log, safeStorageCipher);
@@ -1148,7 +1095,6 @@ export async function createElectronAdapters(
   const copilotProfiles = copilotStandIn();
   const web = webStandIn();
   const standIn = standInPort();
-  const connectorDirectory = testConnectorDirectory();
   const captureWindows = createCaptureWindows({
     log,
     rendererUrl: process.env.ELECTRON_RENDERER_URL,
@@ -1165,12 +1111,34 @@ export async function createElectronAdapters(
       processEnv: process.env,
       shellEnv: await loginShellProcesses.environment(),
       platform: process.platform,
-      home: app.getPath("home"),
+      home: homeFolder(),
     });
+  const ownAi =
+    import.meta.env.MODE !== "test"
+      ? createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders })
+      : createTestOwnAiRunner(
+          ownAiPlaces,
+          testOwnAiCommands,
+          cliFolders,
+          testOwnAiInstalledMs,
+          testOwnAiStallMs,
+          testOwnAiRunMs,
+        );
+  const conversationFilesAdapters = createHostConversationFilesAdapters(
+    ownAi,
+    () => {
+      try {
+        return ownAiPlaces().conversations;
+      } catch {
+        return null;
+      }
+    },
+    join(dataDir, "conversation-files-dirs.json"),
+    log,
+  );
+  const deckFiles = createHostDeckFiles();
   return {
-    requestTraces: createRequestTraceStore(dataDir, log),
-    ...(connectorDirectory !== undefined && { connectorDirectory }),
-    ...(connectorRegistryUrl && { connectorRegistryUrl }),
+    requestTraces: createRequestTraceStore(dataDir, log, (wake) => powerMonitor.on("resume", wake)),
     ...(chatGptStore && { chatGptStore }),
     ...(chatGptPlan && { chatGptPlan }),
     ...(claudeAccount && { claudeAccount }),
@@ -1215,7 +1183,6 @@ export async function createElectronAdapters(
     ...calendarAdapters(log),
     capturePage: createCitedPageCapture({ rendererUrl: process.env.ELECTRON_RENDERER_URL, log }),
     analysisRuntime: analysisRuntime(log),
-    codeRuntime: codeRuntime(log),
     ...testModelFacts(),
     ...testReadingHold(),
     build: buildIdentity(app.getVersion(), app.isPackaged, __dirname),
@@ -1242,7 +1209,7 @@ export async function createElectronAdapters(
           : documentsFolder(() => app.getPath("documents"), homeFolder(), log);
       },
     },
-    systemLanguages: () => app.getPreferredSystemLanguages(),
+    systemLanguages: cachedSystemLanguages(() => app.getPreferredSystemLanguages()),
     systemRegion: () => app.getLocaleCountryCode(),
     // Chromium's network stack follows the system proxy, which is how many Users reach
     // Hugging Face at all (#1578); Node's own fetch doesn't.
@@ -1274,34 +1241,35 @@ export async function createElectronAdapters(
     }),
     pictures: createElectronPictures(log),
     processes: loginShellProcesses,
-    // JavaScript Skill scripts run on Electron's own Node, as plain Node: nothing to install.
-    scriptRuntimes: {
-      node: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } },
-    },
-    // An outside agent starts the shim (#351) the same way: this app's binary, as plain Node,
-    // running the shim built beside this file (inside app.asar, which Node mode reads).
+    // Claude Desktop copies just the script into its extension, so ?modulePath builds it
+    // separately. Sharing a build with the app can leave imports pointing inside app.asar.
     agents: {
       offered: SHOW_AGENT_CONNECTION,
       runtimeDir: process.env.XDG_RUNTIME_DIR,
       launcher: agentLauncher({
         execPath: process.execPath,
-        shim: join(__dirname, "agentShim.js"),
+        shim: shimScript,
         appImage: process.env.APPIMAGE,
         dataFolder: app.getPath("userData"),
       }),
-      shimScript: join(__dirname, "agentShim.js"),
+      shimScript,
+      isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
       applications:
-        testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
+        testAgentApplications ?? appFolders(process.platform, homeFolder(), process.env),
       commandFolders: cliFolders,
       ...testAgentCallHold(),
     },
     embedder: createUtilityProcessEmbedder({ fake: fakeEmbedder }),
-    summarizeWithMeetingAgent,
+    summarizeWithMeetingAgent:
+      import.meta.env.MODE === "test"
+        ? wrapTestMeetingSummaryAgent(summarizeWithMeetingAgent, testOwnAiCommands)
+        : summarizeWithMeetingAgent,
+    ...(ownAi && { ownAi: { online: net.isOnline, ...ownAi } }),
+    ...conversationFilesAdapters,
     ...(import.meta.env.MODE !== "test"
       ? {
-          ownAi: createOwnAiWhenPlaced(ownAiPlaces, { extraSearchFolders: cliFolders }),
           claudeCodeInstaller: createClaudeCodeInstaller({
             home: homeFolder(),
             environment: () => loginShellProcesses.environment(),
@@ -1312,35 +1280,6 @@ export async function createElectronAdapters(
           }),
         }
       : {
-          ...((testOwnAi ||
-            testOwnCodex ||
-            testOwnOpenCode ||
-            testOwnQwen ||
-            testOwnKimi ||
-            testOwnAiInstalledMs > 0) && {
-            ownAi: (() => {
-              const runner = createOwnAiWhenPlaced(ownAiPlaces, {
-                command: testOwnAi ?? null,
-                codexCommand: testOwnCodex ?? null,
-                opencodeCommand: testOwnOpenCode ?? null,
-                qwenCommand: testOwnQwen ?? null,
-                kimiCommand: testOwnKimi ?? null,
-                ...(testOwnAiStallMs > 0 && {
-                  stallMs: testOwnAiStallMs,
-                  codexStallMs: testOwnAiStallMs,
-                }),
-                ...(testOwnAiRunMs > 0 && { runMs: testOwnAiRunMs }),
-              });
-              if (testOwnAiInstalledMs <= 0) return runner;
-              return {
-                ...runner,
-                async installed(client) {
-                  await new Promise((resolve) => setTimeout(resolve, testOwnAiInstalledMs));
-                  return runner.installed(client);
-                },
-              };
-            })(),
-          }),
           claudeCodeInstaller: testClaudeCodeInstaller(
             process.env.INCARNAMIND_TEST_CLAUDE_INSTALLER,
             homeFolder(),
@@ -1379,6 +1318,8 @@ export async function createElectronAdapters(
     }),
     scansAtOnce:
       testScansAtOnce > 0 ? testScansAtOnce : scansAtOnce(availableParallelism(), totalmem()),
+    cores: availableParallelism(),
+    onBattery: () => powerMonitor.isOnBatteryPower() === true,
     // The fake models have no files to download.
     ...(fakeEmbedder && {
       embeddingModelSource: testModelDownloads?.source ?? {
@@ -1390,9 +1331,6 @@ export async function createElectronAdapters(
     ...(fakeRecognizer && {
       textRecognitionModelSource: { baseUrl: "http://localhost/", files: [] },
     }),
-    ...(() => {
-      const deckFiles = createHostDeckFiles();
-      return deckFiles ? { deckFiles } : {};
-    })(),
+    ...(deckFiles && { deckFiles }),
   };
 }

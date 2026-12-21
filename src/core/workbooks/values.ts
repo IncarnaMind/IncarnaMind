@@ -154,6 +154,88 @@ export class Refusal extends Error {
   }
 }
 
+/**
+ * Excel's limit on the characters a single cell can hold (32,767). Text formulas that would pass
+ * it stop before allocating so a workbook can't exhaust memory while read (#3963).
+ */
+export const MAX_FORMULA_TEXT = 32_767;
+
+/** Refuses a formula whose text result would pass `MAX_FORMULA_TEXT`. */
+export function assertTextLength(length: number): void {
+  if (length > MAX_FORMULA_TEXT) throw new Refusal("too-large");
+}
+
+/** Returns `text` when within `MAX_FORMULA_TEXT`, else refuses with `"too-large"`. */
+export function boundedText(text: string): string {
+  assertTextLength(text.length);
+  return text;
+}
+
+const plainText = (value: Scalar | undefined): string => {
+  const read = toText(value ?? null);
+  return isError(read) ? "" : read;
+};
+
+/** Evaluates `&` on two scalars, refusing before allocating if the result passes `MAX_FORMULA_TEXT`. */
+export function joinPair(a: Scalar, b: Scalar): Scalar {
+  const left = toText(a);
+  const right = toText(b);
+  if (isError(left)) return left;
+  if (isError(right)) return right;
+  assertTextLength(left.length + right.length);
+  return left + right;
+}
+
+/** Evaluates `CONCATENATE` within `MAX_FORMULA_TEXT`. */
+export function concatenateValues(values: readonly Scalar[]): string {
+  const parts = values.map(plainText);
+  let length = 0;
+  for (const part of parts) {
+    length += part.length;
+    assertTextLength(length);
+  }
+  return parts.join("");
+}
+
+/** Evaluates `REPT(value, times)` within `MAX_FORMULA_TEXT`. */
+export function repeatValue([value, times]: readonly Scalar[]): Scalar {
+  const n = toNumber(times ?? null);
+  if (isError(n)) return n;
+  if (n < 0) return VALUE;
+  const whole = plainText(value);
+  const count = Math.trunc(n);
+  if (whole.length === 0 || count === 0) return "";
+  if (count > Math.floor(MAX_FORMULA_TEXT / whole.length)) throw new Refusal("too-large");
+  return whole.repeat(count);
+}
+
+/** Evaluates `SUBSTITUTE(value, old, now, [instance])` within `MAX_FORMULA_TEXT`. */
+export function substituteValue(
+  [value, old, now, instance]: readonly Scalar[],
+  given: readonly boolean[],
+): Scalar {
+  const whole = plainText(value);
+  const from = plainText(old);
+  const to = plainText(now);
+  if (from === "") return whole;
+  if (!given[3]) {
+    let count = 0;
+    for (let at = whole.indexOf(from); at >= 0; at = whole.indexOf(from, at + from.length)) count++;
+    assertTextLength(whole.length + count * (to.length - from.length));
+    return count === 0 ? whole : whole.split(from).join(to);
+  }
+  const n = toNumber(instance ?? null);
+  if (isError(n)) return n;
+  let seen = 0;
+  for (let at = whole.indexOf(from); at >= 0; at = whole.indexOf(from, at + from.length)) {
+    if (++seen === Math.trunc(n)) {
+      assertTextLength(whole.length - from.length + to.length);
+      return whole.slice(0, at) + to + whole.slice(at + from.length);
+    }
+  }
+  return whole;
+}
+
 /** Two numbers as Excel compares them: the same when they agree to 15 significant digits. */
 export const sameNumber = (a: number, b: number): boolean =>
   a === b || (Number.isFinite(a) && Number.isFinite(b) && a.toPrecision(15) === b.toPrecision(15));

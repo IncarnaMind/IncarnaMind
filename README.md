@@ -13,7 +13,7 @@
 
 <p align="center"><b>The artifact layer for any agent: what your AI writes, checked against your files.</b></p>
 
-<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your own AI writes here—notes, pages, decks, workbooks and Word files—kept in one place with your files and meetings.<br>Check every sentence and figure against the page it came from, and keep every version.</p>
+<p align="center">A free, open-source desktop app for macOS, Windows and Linux.<br>Your own AI writes here: notes, pages, decks, workbooks and Word files. They stay in one place with your files and meetings.<br>Check every sentence and figure against the page it came from, and keep every version.</p>
 
 <p align="center">No IncarnaMind account needed. Connect Claude Code or <a href="docs/agents.md">another AI you already use</a>.</p>
 
@@ -70,13 +70,13 @@ npm install && npm run dev
 
 | | |
 |---|---|
-| **Your AI makes it here** | Connect [Claude Code](docs/claude-code.md), [Codex](docs/codex.md), OpenCode or [another AI you already use](docs/agents.md) to all your Documents, or the Folders you choose. What it makes lands here: a Note, a page, a deck, a workbook or a Word file. A Note is a notebook for one topic. Changes you ask for write into your Note at once, and ⌘Z takes them back. |
-| **All in one list** | Your own files (PDF, Word, PowerPoint, Excel and more, read where they sit on disk), everything your AI made and your meetings sit in one searchable list, **All**, filtered by Documents, Made by AI, Meetings or any Folder. |
-| **Open as a tab** | Click any item—a Note, a page, a deck, a workbook, a Word file, a PDF or a meeting—and it opens in a tab, ready to read, edit or check beside your files. |
-| **One Check for every item** | One press checks a Note, page, deck, workbook, Word file, PDF or saved web page against your files, sentence by sentence and figure by figure. Only what needs a look is marked, with the page that decides it, and the result stays with that item and version; one click hands a sentence back to your AI to fix. |
+| **Your AI makes it here** | Connect [Claude Code](docs/claude-code.md), [Codex](docs/codex.md), OpenCode, Antigravity or [another AI you already use](docs/agents.md) to all your Documents, or the Folders you choose. What it makes lands here: a Note, a page, a deck, a workbook or a Word file. A Note is a notebook for one topic. Changes you ask for write straight into your Note at once, and ⌘Z takes them back. |
+| **All in one list** | Your own files (PDF, Word, PowerPoint, Excel and more, read where they sit on disk), everything your AI made and your meetings sit in one searchable list, **All**, filtered by Added by you, Made by AI, Meetings, Folder or Format. |
+| **Open as a tab** | Click any item (a Note, a page, a deck, a workbook, a Word file, a PDF or a meeting) and it opens in a tab beside your files, ready to read, find with ⌘F or check; Notes and decks can be edited right in the tab. |
+| **One Check for every item** | One press checks a Note, page, deck, workbook, Word file, PDF, saved web page or AI reply against your files, sentence by sentence and figure by figure. Only what needs a look is marked, with the page that decides it, and the result stays with that item and version. On a Note, one click hands a sentence back to your AI to fix. |
 | **One version list** | Every item keeps one version list beside its title: who changed it, when, and word-by-word comparison for text. Put back any earlier version in one step, undoable with ⌘Z; external files keep their older versions read-only. |
-| **Meetings** | Record a call and transcribe it on your computer, with a live transcript and a Note that cites who said what. Your AI can search and cite meetings alongside your files. |
-| **Word in and out** | Import a Word file as a Note and export it back as Word—the untouched parts stay as they were, and your edits can go in as tracked changes—or export a checked Word file with only the sentences that need a look marked as Word comments. |
+| **Meetings** | Record a call and transcribe it on your computer, with a live transcript and a Note that cites who said what. Your AI can read and cite meetings alongside your files. |
+| **Word in and out** | Import a Word file as a Note and export it back as Word: the untouched parts stay as they were, and your edits can go in as tracked changes. Or export a checked Word file with only the sentences that need a look marked as Word comments, or export a Note to Word with footnotes. |
 
 ## How the check works
 
@@ -105,17 +105,17 @@ Code confirms that every quote a verdict rests on is on its page. "Quote found" 
 
 ## Privacy
 
-You don't need an account. IncarnaMind reads your files where they are and changes a file of yours only when you edit it by hand or confirm a change your AI proposes, keeping the file as it was first so you can put it back in one step; a question sends only what it needs to your AI.
+You don't need an account. IncarnaMind reads your files where they are and changes a file of yours only when you edit a deck by hand or confirm a change your AI proposes, keeping the file as it was first so you can put it back in one step.
 
 | What | Where it goes |
 |---|---|
 | Your files, Notes and search index | Your computer |
-| Questions, writing and checks | Your AI, with only what each needs |
+| Writing and checks | Your AI, limited to the Folders you chose (and a Note's Search scope). A background Check sends only the sentences being checked and matching Passages |
 | What an agent you connected reads from IncarnaMind | That agent's own AI model, under its service's terms. IncarnaMind gives it only the Folders you chose, and nothing while **Keep everything on this computer** is on. The agent's other tools stay under its own control |
-| Your own AI in a note's conversation (Claude Code, Codex or OpenCode) | It can act on this computer with its own tools (commands, files, the web), by its own settings for them. IncarnaMind shows each step and passes on what it asks, with the answers it can show plainly, one of which can be kept in Claude Code's or Codex's own settings; it can't see or undo what those tools do |
+| Your own AI in a note's conversation (Claude Code, Codex, OpenCode, Antigravity and others) | IncarnaMind lays out plain-text copies of the Documents and Notes it may read in the conversation's folder (removed within seconds if taken out of reach, cleaned up after an hour idle). Your AI can also act on this computer with its own tools (commands, files, the web), by its own settings for them. IncarnaMind shows each step and passes on what it asks, with the answers it can show plainly, one of which can be kept in Claude Code's or Codex's own settings; it can't see or undo what those tools do |
 | Meeting audio | Transcribed on your computer |
-| Finding papers, tagging, scans, cloud transcription | Only after you say yes |
-| Usage data and crash reports | Only if you turn them on, never with your files |
+| Optional cloud services (cloud transcription, cloud search, reranking, checking references, finding papers, calendars, installing Claude Code) | Only after you say yes |
+| Usage data and crash reports | Off by default in release builds (test builds can switch usage data off at any time); crash reports are opt-in; never with your files |
 | API keys | Your system's secure storage |
 
 Where a provider offers the choice, IncarnaMind asks it not to keep your requests. It can't make a provider comply. What each one sends, and how to turn it off, is in [docs/privacy.md](docs/privacy.md) and **Settings → Privacy**. For client work, read the [client data statement](docs/client-data-statement.md).
@@ -126,8 +126,8 @@ Where a provider offers the choice, IncarnaMind asks it not to keep your request
 - **Is it free?** Yes, open source under Apache 2.0. The model is billed by its provider, or covered by a plan you already have.
 - **How is it different from NotebookLM (now Gemini Notebook)?** It runs on your computer, reads your files where they are and needs no account. It works with the AI you already use, checks what that AI writes as well as your own drafts, opens each citation at its page and exports to Word with footnotes. The table above has the rest.
 - **Can a check miss something?** Yes: a check can miss a change of obligation, such as “should” where the Document says “may”.
-- **Which AI can I use?** Connect an agent you already use, such as [Claude Code](docs/claude-code.md); [docs/agents.md](docs/agents.md) lists the others.
-- **Does it work offline?** Reading files and search do. Asking and checks need your AI.
+- **Which AI can I use?** Connect an agent you already use, such as [Claude Code](docs/claude-code.md), [Codex](docs/codex.md), OpenCode or Antigravity; [docs/agents.md](docs/agents.md) lists the others.
+- **Does it work offline?** Reading files, search and meeting transcription do. Asking and checks need your AI.
 - **Can I use it on client documents?** Your files stay on your computer, and only the AI you connected and the services you allow receive anything. Read the [client data statement](docs/client-data-statement.md) first.
 - **Will it change my files?** Only when you edit a deck in it by hand or confirm a change your AI proposes. Before writing, it keeps the file as it was so you can put it back in one step. Everything else goes only to its own data folder and the files you export.
 - **How do I back up?** Copy the data folder. It holds your Notes, the search index and your settings. The files your own AI works with in a Note's conversation are in a folder beside it, whose name starts with "IncarnaMind Own AI conversations".

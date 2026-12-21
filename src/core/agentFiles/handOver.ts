@@ -12,11 +12,23 @@ import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import type { Logger } from "../adapters";
 import type { FoundClaim, HandedCheck, HandOverDone } from "../agents/handedFiles";
 import { AgentRefusedError } from "../agents/refusals";
-import type { UnaskedCheck, UnaskedOptions } from "../answers/checks/verify";
-import type { Document, FileCheckMade, HandedFile } from "../api";
+import type {
+  MakeFileCheckInput,
+  MakeFileCheckResult,
+  UnaskedCheck,
+  UnaskedOptions,
+} from "../answers/checks/verify";
+import type { Document, HandedFile } from "../api";
 import { hashBytes, hashFile, isGone } from "../documents/files";
 import { type WrittenFile, writeWholeFile } from "../documents/writeWhole";
 import type { Language } from "../language";
+import {
+  cardNotCheckedWords,
+  cardUnreadWords,
+  createUnreadTracker,
+  notCheckedWords,
+  unreadWords,
+} from "./handOverUnread";
 import type { AgentFiles, StoredHandedFile, StoredHandedVersion } from "./index";
 
 /** The data folder's folder of handed-over files. */
@@ -103,8 +115,10 @@ export interface HandOverDeps {
   announceDocument(documentId: string): void;
   rename(documentId: string, name: string): void;
   assign(documentId: string, folderId: string): void;
+  /** An existing saved check target for this Document version, if one is already live (#4392). */
+  existingCheck?(documentId: string, contentHash: string): string | null;
   /** The version's check, kept with it, not in a Note (#4170). */
-  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   checkUnasked(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck>;
   mindTitle(mindId: string): string;
   /**
@@ -206,7 +220,11 @@ interface Made {
     mindId: string;
     left: Left;
     renamed: { mindId: string; title: string; as: string } | null;
+    /** Adopted an existing or shared check, so takeBack must not discard it (#4392). */
+    adopted?: true;
   } | null;
+  /** An earlier unread version resumed once its bytes became current again (#4392). */
+  resumedUnread: { versionId: string; unread: string; changed: boolean } | null;
   /** The item's title before this version gave it its own. */
   title: string | null;
 }
@@ -224,6 +242,7 @@ const nothingMade = (item: boolean): Made => ({
   rewrote: null,
   linked: null,
   checked: null,
+  resumedUnread: null,
   title: null,
 });
 
@@ -342,6 +361,7 @@ export function createHandOver(deps: HandOverDeps) {
   const runs = new Map<string, CheckRun>();
   /** User-facing unread reason for a version whose card copy differs from what the AI reads (#3653). */
   const cardUnreads = new Map<string, string>();
+  const unreadTracker = createUnreadTracker(deps);
   // The turn starts with the start, called now: it reads the tables before the core can close, and
   // every hand-over and hand edit waits for it.
   let queue: Promise<unknown> = start().catch((error: unknown) =>
@@ -454,38 +474,6 @@ export function createHandOver(deps: HandOverDeps) {
     });
     runs.set(mindId, run);
   }
-
-  const unreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
-    switch (result.reason) {
-      case "too-many":
-        return deps.say(
-          result.kind === "items"
-            ? "agents.handOver.unread.too-many-items"
-            : "agents.handOver.unread.too-many",
-          {
-            typed: result.typed,
-            most: result.most,
-          },
-        );
-      case "password-protected":
-      case "no-text":
-      case "range":
-        return deps.say(`agents.handOver.unread.${result.reason}`);
-      default:
-        return deps.say("agents.handOver.unread.unreadable");
-    }
-  };
-
-  const cardUnreadWords = (result: Exclude<FileCheckMade, { ok: true }>): string => {
-    if (result.reason === "too-many") {
-      const most = new Intl.NumberFormat(deps.language?.() ?? "en").format(result.most);
-      return deps.say(
-        result.kind === "items" ? "noteColumn.saved.tooManyItems" : "noteColumn.saved.tooMany",
-        { most },
-      );
-    }
-    return unreadWords(result);
-  };
 
   const doneOf = (
     file: StoredHandedFile,
@@ -625,14 +613,22 @@ export function createHandOver(deps: HandOverDeps) {
     }
     const title = store.get(file.id)?.title ?? file.title;
     if (checked) runs.get(checked.mindId)?.stop.abort();
-    if (version) cardUnreads.delete(version.id);
+    if (version) {
+      cardUnreads.delete(version.id);
+      unreadTracker.clear(version.id);
+    }
     try {
-      store.takeBack(file.id, {
-        versionId: version?.id ?? null,
-        ...(added && !made.item && { documentBefore: added.before }),
-        ...(made.title !== null && { title: made.title }),
-        made: made.item,
-      });
+      if (made.resumedUnread) {
+        store.setUnread(made.resumedUnread.versionId, made.resumedUnread.unread);
+        if (made.resumedUnread.changed) unreadTracker.markChanged(made.resumedUnread.versionId);
+      } else {
+        store.takeBack(file.id, {
+          versionId: version?.id ?? null,
+          ...(added && !made.item && { documentBefore: added.before }),
+          ...(made.title !== null && { title: made.title }),
+          made: made.item,
+        });
+      }
     } catch (error) {
       failed("records", error);
       return;
@@ -703,14 +699,16 @@ export function createHandOver(deps: HandOverDeps) {
       });
     }
     if (checked) {
-      // One the User changed since is theirs, a Note no version is the check of.
-      if (noteAsLeft(checked)) {
-        runs.get(checked.mindId)?.stop.abort();
-        runs.delete(checked.mindId);
-        await step("check note", () =>
-          deps.discard({ documentIds: [], mindIds: [checked.mindId], copies: [] }),
-        );
-      } else kept("check note");
+      runs.get(checked.mindId)?.stop.abort();
+      runs.delete(checked.mindId);
+      // One the User changed since — or one adopted from another check (#4392) — stays.
+      if (!checked.adopted) {
+        if (noteAsLeft(checked)) {
+          await step("check note", () =>
+            deps.discard({ documentIds: [], mindIds: [checked.mindId], copies: [] }),
+          );
+        } else kept("check note");
+      }
     }
     // The file in its Linked folder stays; with no item it is no agent's file, and a source again.
     if (linkedDocId !== null) {
@@ -1143,27 +1141,34 @@ export function createHandOver(deps: HandOverDeps) {
     requireReach(input, file);
     const made = await deps.makeCheck({
       documentId,
+      contentHash,
       ...(file.kind === "xlsx" && { allSheets: true }),
     });
     if (deps.signal.aborted) throw new Error("Closed.");
     stillThere(file);
     if (!made.ok) {
-      const words = unreadWords(made);
-      const cardWords = cardUnreadWords(made);
+      const words = unreadWords(deps, made);
+      const cardWords = cardUnreadWords(deps, made);
       if (cardWords !== words) cardUnreads.set(version.id, cardWords);
+      unreadTracker.record(version.id, made);
       store.setUnread(version.id, words);
       return doneOf(file, { ...version, unread: words });
     }
     try {
       store.setMind(version.id, made.targetId);
     } catch (error) {
-      await deps.discard({ documentIds: [], mindIds: [made.targetId], copies: [] });
+      if (!made.adopted) {
+        await deps.discard({ documentIds: [], mindIds: [made.targetId], copies: [] });
+      }
       throw error;
     }
+    unreadTracker.clear(version.id);
+    cardUnreads.delete(version.id);
     takes.checked = {
       mindId: made.targetId,
       left: leftOf(deps.noteAt(made.targetId)),
       renamed: null,
+      ...(made.adopted && { adopted: true }),
     };
     const before = store
       .versions(file.id)
@@ -1187,9 +1192,14 @@ export function createHandOver(deps: HandOverDeps) {
     // still stands (#3412): only what changed, or what its Documents changed under, is checked again.
     // With checking as it lands off, the version waits for the User's Check (#3576). Its evidence
     // is what the agent reaches now, after the wait for the Note.
-    if (deps.checksWritten())
-      startCheck(made.targetId, { carryFrom: before?.mindId ?? null, reach: input.reach() });
-    return doneOf(file, { ...version, mindId: made.targetId });
+    if (deps.checksWritten()) {
+      startCheck(made.targetId, {
+        carryFrom: before?.mindId ?? null,
+        ...(made.adopted && { keep: true }),
+        reach: input.reach(),
+      });
+    }
+    return doneOf(file, { ...version, mindId: made.targetId, unread: null });
   }
 
   /**
@@ -1221,7 +1231,21 @@ export function createHandOver(deps: HandOverDeps) {
     const place = requireReach(input, known);
     const newest = known ? store.versions(known.id).at(-1) : undefined;
     if (known && newest && newest.contentHash === contentHash) {
-      if (newest.mindId !== null || newest.unread !== null) return doneOf(known, newest);
+      if (newest.mindId !== null) return doneOf(known, newest);
+      if (newest.unread !== null) {
+        if (!unreadTracker.canResume(liveDocumentOf(known), newest, contentHash)) {
+          return doneOf(known, newest);
+        }
+        const takes: Made = {
+          ...nothingMade(false),
+          resumedUnread: {
+            versionId: newest.id,
+            unread: newest.unread,
+            changed: unreadTracker.isChanged(newest.id),
+          },
+        };
+        return taking(known, takes, () => complete(known, newest, input, contentHash, takes));
+      }
       // A version a same-run failure cut short (or a non-Linked-folder copy after restart) goes on
       // here, and is this call's to take back if refused, with what the try before made of its
       // Document; an unfinished Linked-folder item with no finished version was ended at start.
@@ -1280,57 +1304,8 @@ export function createHandOver(deps: HandOverDeps) {
     });
   }
 
-  const notChecked = (outcome: UnaskedCheck): string | null => {
-    switch (outcome.kind) {
-      case "checked":
-      case "nothing":
-        return null;
-      case "not-asked":
-        return deps.say(
-          `agents.handOver.notChecked.${
-            outcome.reason === "consent-needed" || outcome.reason === "local-mode"
-              ? outcome.reason
-              : outcome.reason === "no-documents"
-                ? "no-documents"
-                : "not-ready"
-          }`,
-        );
-      case "no-documents":
-        return deps.say("agents.handOver.notChecked.no-documents");
-      case "local-mode":
-        return deps.say("agents.handOver.notChecked.local-mode");
-      case "failed":
-        return deps.say("agents.handOver.notChecked.failed", { message: outcome.error.message });
-      case "cancelled":
-        return deps.say("agents.check.stopped.user");
-      default:
-        return deps.say("agents.handOver.notChecked.not-ready");
-    }
-  };
-
-  const cardNotChecked = (outcome: UnaskedCheck): string | null => {
-    switch (outcome.kind) {
-      case "checked":
-      case "nothing":
-        return null;
-      case "not-asked":
-        return outcome.reason === "consent-needed" ||
-          outcome.reason === "local-mode" ||
-          outcome.reason === "no-documents"
-          ? deps.say(`noteColumn.saved.notChecked.${outcome.reason}`)
-          : null;
-      case "no-documents":
-        return deps.say("noteColumn.saved.notChecked.no-documents");
-      case "local-mode":
-        return deps.say("noteColumn.saved.notChecked.local-mode");
-      case "failed":
-        return deps.say("noteColumn.saved.notChecked.failed", { message: outcome.error.message });
-      case "cancelled":
-        return deps.say("noteColumn.saved.notChecked.cancelled");
-      default:
-        return null;
-    }
-  };
+  const notChecked = (outcome: UnaskedCheck) => notCheckedWords(deps, outcome);
+  const cardNotChecked = (outcome: UnaskedCheck) => cardNotCheckedWords(deps, outcome);
 
   return {
     handOver: (input: HandOverInput): Promise<HandOverDone> => inTurn(() => handOverNow(input)),
@@ -1452,5 +1427,3 @@ export function createHandOver(deps: HandOverDeps) {
     ofMind: store.ofMind,
   };
 }
-
-export type HandOver = ReturnType<typeof createHandOver>;

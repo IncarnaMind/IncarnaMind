@@ -193,42 +193,66 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(undo.undoStack).toHaveLength(0);
   });
 
-  // protects=a 200-row Markdown table streams row-by-row holding incomplete rows until newline, appends <tr> without rebuilding <table>/<tbody>, and keeps every row well under 50 ms (#4046); fails_when=partial rows appear mid-row, the table DOM rebuilds on every row, or a row append stalls
+  // protects=a 200-row Markdown table streams row-by-row holding incomplete rows until newline, appends <tr> without rebuilding <table>/<tbody>/earlier <tr> nodes, and scales linearly with row count (#4046); fails_when=partial rows appear mid-row, the table DOM rebuilds on every row, or row appends become O(N²)
   it("streams a 200-row table row-by-row with partial row holdback and O(1) DOM appends (Cases 1, 17)", () => {
-    const dom = new IncrementalDraftDom({
-      doc: document,
-      mode: "apply",
-      wordLookKey: null,
-      draftId: "c1:tbl",
-      partIndex: 0,
-    });
-    dom.append("| Port | Trips |\n| --- | --- |\n");
-    const table = dom.root.querySelector("table");
-    const tbody = dom.root.querySelector("tbody");
-    expect(table).not.toBeNull();
-    expect(tbody).not.toBeNull();
-    // Header row is present; no body rows yet.
-    expect(tbody?.querySelectorAll("tr").length).toBe(1);
+    const streamTable = (rowCount: number, tag: string, verifyNodes: boolean) => {
+      const dom = new IncrementalDraftDom({
+        doc: document,
+        mode: "apply",
+        wordLookKey: null,
+        draftId: `c1:tbl:${tag}`,
+        partIndex: 0,
+      });
+      dom.append("| Port | Trips |\n| --- | --- |\n");
+      const table = dom.root.querySelector("table");
+      const tbody = dom.root.querySelector("tbody");
+      const headerRow = tbody?.querySelector("tr") ?? null;
+      if (verifyNodes) {
+        expect(table).not.toBeNull();
+        expect(tbody).not.toBeNull();
+        expect(tbody?.querySelectorAll("tr").length).toBe(1);
+      }
 
-    let maxRowMs = 0;
-    for (let i = 1; i <= 200; i += 1) {
-      // Mid-row fragment (no trailing newline yet): must NOT render until \n arrives.
-      dom.append(`| Port ${i} |`);
-      expect(tbody?.querySelectorAll("tr").length).toBe(i);
+      const keptRows: HTMLTableRowElement[] = [];
+      for (let i = 1; i <= rowCount; i += 1) {
+        // Mid-row fragment (no trailing newline yet): must NOT render until \n arrives.
+        dom.append(`| Port ${i} |`);
+        if (verifyNodes) expect(tbody?.querySelectorAll("tr").length).toBe(i);
 
+        dom.append(` ${i * 10} |\n`);
+        if (verifyNodes) {
+          const rows = tbody?.querySelectorAll("tr");
+          expect(rows?.length).toBe(i + 1);
+          // Same <table>, <tbody>, header <tr>, and earlier body <tr> nodes reused — never rebuilt!
+          expect(dom.root.querySelector("table")).toBe(table);
+          expect(dom.root.querySelector("tbody")).toBe(tbody);
+          expect(rows?.[0]).toBe(headerRow);
+          if (i === 1 && rows?.[1]) keptRows.push(rows[1]);
+          else if (keptRows[0]) expect(rows?.[1]).toBe(keptRows[0]);
+        }
+      }
+      if (verifyNodes) expect(tbody?.querySelectorAll("tr").length).toBe(rowCount + 1);
+    };
+
+    const timeTables = (counts: readonly number[], tag: string) => {
       const started = performance.now();
-      dom.append(` ${i * 10} |\n`);
-      const elapsed = performance.now() - started;
-      if (elapsed > maxRowMs) maxRowMs = elapsed;
+      for (const [idx, n] of counts.entries()) streamTable(n, `${tag}-${idx}`, false);
+      return performance.now() - started;
+    };
 
-      expect(tbody?.querySelectorAll("tr").length).toBe(i + 1);
-      // Same <table> and <tbody> DOM nodes reused — never rebuilt!
-      expect(dom.root.querySelector("table")).toBe(table);
-      expect(dom.root.querySelector("tbody")).toBe(tbody);
+    // Structural & identity check on the full 200-row table.
+    streamTable(200, "check", true);
+
+    // Warm up JIT, then compare four 50-row tables (200 rows) against one 200-row table, best of three.
+    timeTables([50], "warm");
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      smallSamples.push(timeTables([50, 50, 50, 50], `s${r}`));
+      bigSamples.push(timeTables([200], `b${r}`));
     }
-
-    expect(tbody?.querySelectorAll("tr").length).toBe(201);
-    expect(maxRowMs).toBeLessThan(50);
+    // Same 200 total rows: O(1) per-row appends stay near 1×; O(N²) rebuilds scale ~4×.
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
   });
 
   // protects=full-width pipe tables (｜) stream as real <table> rows with incomplete-row holdback and O(1) appends, matching the landed Markdown AST with zero jump (#4046); fails_when=full-width pipe rows render as plain paragraphs while streaming or lose holdback
@@ -288,37 +312,50 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(borderless.root.innerHTML).toBe(landed.innerHTML);
   });
 
-  // protects=word-by-word tokens ending in spaces preserve spaces and keep a 100,000-character stream O(delta) well under 50 ms per chunk (#4046); fails_when=spaces drop between chunks or growing paragraphs re-parse O(N^2)
+  // protects=word-by-word tokens ending in spaces preserve spaces and keep a 100,000-character stream O(delta) (#4046); fails_when=spaces drop between chunks or growing paragraphs re-parse O(N^2)
   it("preserves trailing spaces across chunks and streams 100,000 characters in O(delta) (Cases 2, 16)", () => {
-    const dom = new IncrementalDraftDom({
-      doc: document,
-      mode: "apply",
-      wordLookKey: null,
-      draftId: "c1:big",
-      partIndex: 0,
-    });
-    for (const token of ["The ", "ferry ", "carried ", "212,000."]) {
-      dom.append(token);
-    }
-    expect(dom.root.textContent).toBe("The ferry carried 212,000.");
-
     const unit = "North Harbor seasonal route carried steady traffic across all crossings. ";
-    const pNode = dom.root.querySelector("p");
-    expect(pNode).not.toBeNull();
-    let maxChunkMs = 0;
-    const totalStarted = performance.now();
-    for (let i = 0; i < 1400; i += 1) {
-      const t0 = performance.now();
-      dom.append(unit);
-      const dt = performance.now() - t0;
-      if (dt > maxChunkMs) maxChunkMs = dt;
+    const runStream = (chunks: number, tag: string) => {
+      const dom = new IncrementalDraftDom({
+        doc: document,
+        mode: "apply",
+        wordLookKey: null,
+        draftId: `c1:big:${tag}`,
+        partIndex: 0,
+      });
+      for (const token of ["The ", "ferry ", "carried ", "212,000."]) {
+        dom.append(token);
+      }
+      if (tag === "check") expect(dom.root.textContent).toBe("The ferry carried 212,000.");
+      const pNode = dom.root.querySelector("p");
+      const textNode = pNode?.firstChild ?? null;
+      for (let i = 0; i < chunks; i += 1) dom.append(unit);
+      return { dom, pNode, textNode };
+    };
+
+    const checked = runStream(1400, "check");
+    expect(checked.pNode).not.toBeNull();
+    expect(checked.textNode).not.toBeNull();
+    expect(checked.dom.root.textContent?.length).toBeGreaterThan(100_000);
+    // Same <p> and Text DOM nodes reused across the entire 100K-char paragraph (fastTailText O(delta) path).
+    expect(checked.dom.root.querySelector("p")).toBe(checked.pNode);
+    expect(checked.pNode?.firstChild).toBe(checked.textNode);
+
+    const timeStreams = (counts: readonly number[], tag: string) => {
+      const started = performance.now();
+      for (const [idx, n] of counts.entries()) runStream(n, `${tag}-${idx}`);
+      return performance.now() - started;
+    };
+    // Warm up JIT, then compare four 350-chunk streams (~100k total) against one 1,400-chunk stream, best of three.
+    timeStreams([350], "warm");
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      smallSamples.push(timeStreams([350, 350, 350, 350], `s${r}`));
+      bigSamples.push(timeStreams([1400], `b${r}`));
     }
-    const totalMs = performance.now() - totalStarted;
-    expect(dom.root.textContent?.length).toBeGreaterThan(100_000);
-    // Same <p> DOM node reused across the entire 100K-char paragraph.
-    expect(dom.root.querySelector("p")).toBe(pNode);
-    expect(maxChunkMs).toBeLessThan(50);
-    expect(totalMs).toBeLessThan(200);
+    // Reusing fastTailText stays well below O(N²) full-paragraph Markdown re-parsing (which scales 20×+).
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 8);
   });
 
   // protects=straight-in replacement hides the old paragraph without mutating Yjs, excludes it from selection and copy, preserves its height as min-height, and restores it cleanly on clear; user typing in another paragraph never moves the caret (#4046); fails_when=old paragraph stays visible or copyable, min-height is missing, clear fails to restore it, or typing elsewhere moves caret
@@ -889,6 +926,178 @@ describe("Streamed Note draft renderer (#4046)", () => {
     });
     expect(paneA.scroller.scrollTop).toBeGreaterThan(0);
     expect(paneA.stateRef.showGoToWriting).toBe(false);
+  });
+
+  // protects=pausing scroll-follow coalesces tail-in-view checks to rAF and stops reading layout once Go to writing is shown (#1741); fails_when=growth deltas synchronously force layout via getBoundingClientRect while paused
+  it("skips synchronous layout reads on draft growth once scroll-follow is paused (#1741)", () => {
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Top." }] },
+    ]);
+
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queued.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id: number) => {
+      queued.delete(id);
+    };
+    const flushRaf = () => {
+      const batch = [...queued.values()];
+      queued.clear();
+      for (const cb of batch) cb(performance.now());
+    };
+    onTestFinished(() => {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const scroller = document.createElement("div");
+    Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(scroller, "scrollHeight", { value: 1200, configurable: true });
+    scroller.scrollTop = 800;
+    let scrollerRectReads = 0;
+    scroller.getBoundingClientRect = () => {
+      scrollerRectReads += 1;
+      return {
+        top: 0,
+        bottom: 400,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 400,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    container.appendChild(scroller);
+
+    const editorHost = document.createElement("div");
+    scroller.appendChild(editorHost);
+    const editor = new Editor({
+      element: editorHost,
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        StreamedDraft.configure({ mindId: "mind-paused", doc }),
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+
+    let showGoTo = false;
+    const hookHost = document.createElement("div");
+    container.appendChild(hookHost);
+    const root = createRoot(hookHost);
+    function Probe() {
+      const result = useDraftScrollFollow(scroller, "mind-paused");
+      useEffect(() => {
+        showGoTo = result.showGoToWriting;
+      });
+      return createElement("div", { "data-show": String(result.showGoToWriting) });
+    }
+    act(() => {
+      root.render(createElement(Probe));
+    });
+    onTestFinished(() => {
+      act(() => root.unmount());
+      editor.destroy();
+      container.remove();
+    });
+
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:paused",
+        conversationId: "c1",
+        mindId: "mind-paused",
+        mode: "apply",
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Line 1\n" }],
+      });
+      flushRaf();
+      flushRaf();
+    });
+
+    const widget = editorHost.querySelector<HTMLElement>('[data-testid="streamed-draft"]');
+    expect(widget).not.toBeNull();
+    let tailBottom = 350;
+    let widgetRectReads = 0;
+    if (widget) {
+      widget.getBoundingClientRect = () => {
+        widgetRectReads += 1;
+        return {
+          top: tailBottom - 40,
+          bottom: tailBottom,
+          left: 0,
+          right: 500,
+          width: 500,
+          height: 40,
+          x: 0,
+          y: tailBottom - 40,
+          toJSON: () => ({}),
+        } as DOMRect;
+      };
+    }
+
+    // Scroll slightly off the foot while the draft tail is still visible: follow pauses, button stays hidden.
+    act(() => {
+      scroller.scrollTop = 700;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(showGoTo).toBe(false);
+
+    // Ten deltas while the tail moves below the viewport must not read layout synchronously,
+    // and must coalesce into a single rAF check that reveals "Go to writing".
+    scrollerRectReads = 0;
+    widgetRectReads = 0;
+    tailBottom = 600;
+    act(() => {
+      for (let i = 0; i < 10; i += 1) {
+        emit({
+          kind: "delta",
+          draftId: "c1:paused",
+          conversationId: "c1",
+          mindId: "mind-paused",
+          mode: "apply",
+          parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: `Chunk ${i}\n` }],
+        });
+      }
+    });
+    expect(scrollerRectReads).toBe(0);
+    expect(widgetRectReads).toBe(0);
+
+    act(() => {
+      flushRaf();
+    });
+    expect(showGoTo).toBe(true);
+    expect(scrollerRectReads).toBe(1);
+    expect(widgetRectReads).toBe(1);
+
+    // Once "Go to writing" is already shown, further deltas must read layout zero times.
+    scrollerRectReads = 0;
+    widgetRectReads = 0;
+    act(() => {
+      for (let i = 0; i < 20; i += 1) {
+        emit({
+          kind: "delta",
+          draftId: "c1:paused",
+          conversationId: "c1",
+          mindId: "mind-paused",
+          mode: "apply",
+          parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: `More ${i}\n` }],
+        });
+      }
+      flushRaf();
+    });
+    expect(showGoTo).toBe(true);
+    expect(scrollerRectReads).toBe(0);
+    expect(widgetRectReads).toBe(0);
   });
 
   // protects=reconciling snapshots and live events never resurrects a cleared draft in a second window and never loses the prefix when a live suffix arrives before its snapshot (#4046); fails_when=a stale snapshot restores a stopped draft or drops the prefix before a live suffix
@@ -1476,11 +1685,11 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
     ]);
   });
 
-  // protects=inside code a complete handle stays literal and only a half-typed one is held back, as the write leaves code untouched (#4153); fails_when=code loses a handle or shows half of one
+  // protects=inside code a complete handle among other code stays literal and only a half-typed one is held back, while standalone wrapped handles are hidden in the draft as the write resolves them (#4153, #4383); fails_when=code loses a handle among other code, shows half of one, or flashes standalone wrapped handles or a lone trailing backtick
   it("keeps handles in code literal and holds back only a half-typed one", () => {
     const dom = draftOf("c1:handle-code");
-    dom.append("Write `[:1.2ka]` after it.\n\n```\nx = [:81.2");
-    expect(dom.root.querySelector("p code")?.textContent).toBe("[:1.2ka]");
+    dom.append("Write `x = [:1.2ka]` after it.\n\n```\nx = [:81.2");
+    expect(dom.root.querySelector("p code")?.textContent).toBe("x = [:1.2ka]");
     const code = () => dom.root.querySelector(".code-block code")?.textContent;
     expect(code()).toBe("x = ");
 
@@ -1495,5 +1704,71 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
 
     dom.append("3ab]\n```\n");
     expect(code()).toBe("x = [:81.2qq] + y[:3]\n[:12.3ab]");
+  });
+
+  // protects=wrapped standalone handles, wrapped lists, and wrapped passage quote tags do not flash as inline code while a Note draft streams, and half-typed wrapped handles never leave a lone backtick (#4383); fails_when=backtick-wrapped handles or a stray trailing backtick appear in streamed draft text
+  it("strips wrapped handles, lists, and quote tags and holds back half-typed wrapped handles without a lone backtick (#4383)", () => {
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka]`.", false)).toBe("Ferries sailed.");
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka, 1.3ab]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[cite:p-1: exact quote]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[cite:abc12345]`.", false)).toBe(
+      "Ferries sailed.",
+    );
+    expect(stripStreamedCitations("Ferries sailed `[:1.2", true)).toBe("Ferries sailed");
+    expect(stripStreamedCitations("Ferries sailed `[:1.2ka]", true)).toBe("Ferries sailed");
+    expect(stripStreamedCitations("Code `a[:1]` and `[:1.2ka] + x` stay.", false)).toBe(
+      "Code `a[:1]` and `[:1.2ka] + x` stay.",
+    );
+  });
+
+  // protects=StreamedDraft toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is active so styles.css needs no :has() on the editor frame (#1741); fails_when=data-streamed-draft is missing while streaming or sticks after drop/destroy
+  it("toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is mounted (#1741)", () => {
+    const frame = document.createElement("div");
+    frame.className = "mind-editor-frame";
+    const host = document.createElement("div");
+    frame.appendChild(host);
+    document.body.appendChild(frame);
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Intro." }] },
+    ]);
+    const editor = new Editor({
+      element: host,
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        StreamedDraft.configure({ mindId: "mind-attr", doc }),
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+    onTestFinished(() => {
+      if (!editor.isDestroyed) editor.destroy();
+      frame.remove();
+    });
+
+    expect(editor.view.dom.dataset.streamedDraft).toBeUndefined();
+    expect(frame.dataset.streamedDraft).toBeUndefined();
+
+    emit({
+      kind: "delta",
+      draftId: "c1:attr",
+      conversationId: "c1",
+      mindId: "mind-attr",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Draft line." }],
+    });
+    expect(editor.view.dom.dataset.streamedDraft).toBe("true");
+    expect(frame.dataset.streamedDraft).toBe("true");
+
+    emit({
+      kind: "clear",
+      draftId: "c1:attr",
+      mindId: "mind-attr",
+    });
+    expect(editor.view.dom.dataset.streamedDraft).toBeUndefined();
+    expect(frame.dataset.streamedDraft).toBeUndefined();
   });
 });

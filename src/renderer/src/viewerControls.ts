@@ -11,7 +11,6 @@
  * picker's list of every style, or a deck's hand edits before they reach the core.
  */
 import type { TestHooks } from "../../shared/testHooks";
-import { setSilentWaitMs } from "./answerWaitWords";
 import { holdStyleCatalogue } from "./citationStylePicker";
 import { showComingUp } from "./comingUp";
 import { menuEntries, menuGroupOf, menuKinds } from "./commands/menus";
@@ -21,7 +20,6 @@ import { usePanelFault } from "./components/PanelBoundary";
 import { findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
 import { leavingCopies, motionRunning, setMotionSpeed } from "./motion";
-import { useOrganizeReview } from "./organizeReview";
 import { interceptSkillPicker } from "./skills";
 import { useAppStore } from "./store";
 import { setViewerOpenLimitMs } from "./viewer/openLimit";
@@ -45,7 +43,8 @@ export function installTestHooks(): void {
     },
     interceptSkillPicker,
     addPaths: (paths) => useAppStore.getState().addPaths(paths),
-    failPanel: (name) => usePanelFault.setState({ failing: name }),
+    failPanel: (name, { tabId, inEffect } = {}) =>
+      usePanelFault.setState({ failing: name, tabId: tabId ?? null, inEffect: inEffect ?? false }),
     registry: () => ({
       groups: COMMAND_GROUPS,
       menus: Object.fromEntries(
@@ -76,27 +75,9 @@ export function installTestHooks(): void {
       ),
       found: findable.all().map((kind) => kind.kind),
     }),
-    setSilentWaitMs,
     setViewerOpenLimitMs,
     setComingUp: showComingUp,
     holdDeckWrites,
-    showOrganizeEstimate: (documents, dollars) =>
-      useOrganizeReview.setState({
-        estimate: {
-          count: documents,
-          input: {},
-          estimate: {
-            billing: "per-token",
-            providerId: "test",
-            calls: 1,
-            tokens: 1,
-            cost: { currency: "USD", amount: dollars },
-            spentTowardCap: null,
-            setAsideTowardCap: null,
-            cap: null,
-          },
-        },
-      }),
     holdStyleCatalogue,
     askCardAlone,
     motionRunning,

@@ -1,10 +1,11 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import { wordFile } from "../tests/helpers/word";
+import { openFromAll } from "./all";
 import {
   addDocuments,
   checkNote,
@@ -19,17 +20,15 @@ import {
   noteCheck,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setGroupBeside,
   setLanguage,
   setWindowSize,
   showEveryCheckResult,
-  sizeMind,
   sizeNote,
   slideSelect,
-  useLocalChatModel,
   wordsBox,
 } from "./app";
+import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * The Mind's column at every width (DESIGN.md, Layout, Mind column): the text
@@ -61,6 +60,23 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
 });
+
+/** Sizes the Mind's column to `width`, splitting a group beside it for narrow widths. */
+async function sizeColumn(app: ElectronApplication, window: Page, width: number): Promise<void> {
+  const beside = width <= 760;
+  await setGroupBeside(window, beside);
+  const column = window.locator(".mind-column");
+  let windowWidth = beside ? Math.max(width * 2 + 265, 1000) : Math.max(width + 265, 1000);
+  for (let tries = 0; tries < 6; tries++) {
+    await setWindowSize(app, window, windowWidth, 900);
+    const have = (await column.boundingBox())?.width ?? 0;
+    if (Math.abs(have - width) <= 1) return;
+    windowWidth = Math.max(1000, windowWidth + Math.round((width - have) * (beside ? 2 : 1)));
+  }
+  await expect
+    .poll(async () => Math.abs(((await column.boundingBox())?.width ?? 0) - width))
+    .toBeLessThanOrEqual(1);
+}
 
 async function box(locator: Locator) {
   const found = await locator.boundingBox();
@@ -94,9 +110,10 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`the Mind's column keeps its 40px gutters and its checks follow the text edge at every width (${language})`, async () => {
     test.setTimeout(300_000);
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchWithOwnAi(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await connectOwnAiStandIn(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await setWindowSize(app, window, 1400, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -104,7 +121,7 @@ for (const language of ["en", "zh-CN"] as const) {
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
     );
     await newMind(window);
-    await sizeMind(app, window, 1100);
+    await sizeColumn(app, window, 1100);
     const editor = window.getByTestId("mind-editor");
     await editor.evaluate(
       (dom, content) => {
@@ -177,20 +194,15 @@ for (const language of ["en", "zh-CN"] as const) {
       editor.locator(":scope > p").nth(1),
     ];
     await slideSelect(window, first, "Spring tides", { line: second, words: "harbour wall." });
+    await pointAndClick(window, window.getByTestId("sidebar-search"));
+    await expect(window.getByTestId("palette-search")).toBeFocused();
+    await window.keyboard.type(language === "en" ? "Check against Documents" : "对照文档核对");
     await pointAndClick(
       window,
-      window.getByTestId("selection-menu").getByTestId("selection-action-check-against-documents"),
+      window.getByTestId("palette").locator('[data-key="command:check.againstDocuments"]'),
     );
-    await expect(window.getByTestId("claim-mark")).toHaveCount(2, { timeout: 60_000 });
     const button = noteCheck(window);
     await expect(button).toBeVisible({ timeout: 60_000 });
-    // The check finishes before any shot: no mark is still checking, and the button says its state.
-    await expect(window.locator('[data-testid="claim-mark"][data-check="checking"]')).toHaveCount(
-      0,
-      {
-        timeout: 60_000,
-      },
-    );
     // Before a whole check the two bullets wait for Check, so the button is Check 2, and its
     // tooltip explains those 2 first with what needs a look beside them (#3840).
     const title =
@@ -198,15 +210,22 @@ for (const language of ["en", "zh-CN"] as const) {
         ? "2 sentences not checked yet · 1 needs a look"
         : "2 句未核对 · 需要留意 1 处";
     await expect(button).toHaveAttribute("data-state", "check", { timeout: 60_000 });
-    await expect(button.locator(".note-check-count")).toHaveText("2");
-    await expect(button).toHaveAttribute("title", title);
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
+    await expect(button).toHaveAttribute("title", title, { timeout: 60_000 });
     // Where both marks stand, the ✓ included, which shows with every result (#3358).
     await showEveryCheckResult(window);
+    await expect(window.getByTestId("claim-mark")).toHaveCount(2, { timeout: 60_000 });
+    await expect(window.locator('[data-testid="claim-mark"][data-check="checking"]')).toHaveCount(
+      0,
+      {
+        timeout: 60_000,
+      },
+    );
     // Resizing the Note across the 760px fold, both ways, never changes what its checks say.
     for (const across of [800, 700, 800]) {
-      await sizeMind(app, window, across);
+      await sizeColumn(app, window, across);
       await expect(button).toHaveAttribute("data-state", "check");
-      await expect(button.locator(".note-check-count")).toHaveText("2");
+      await expect(button.locator(".note-check-count")).toHaveCount(0);
       await expect(button).toHaveAttribute("title", title);
     }
 
@@ -214,7 +233,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const citation = editor.getByTestId("citation-chip").first();
 
     for (const width of WIDTHS) {
-      await sizeMind(app, window, width);
+      await sizeColumn(app, window, width);
       await motionSettled(window);
       const pane = await box(paneOf(window));
       const columnBox = await box(column);
@@ -396,6 +415,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await expect(window.getByTestId("citation-card")).toHaveCount(0);
       await setGroupBeside(window, false);
+      if (width <= 760) await setGroupBeside(window, true);
 
       await expect(button).toBeVisible();
       const buttonBox = await box(button);
@@ -423,11 +443,9 @@ for (const language of ["en", "zh-CN"] as const) {
       430,
     );
     const strip = window.locator('[data-testid="tab-strip"]:has([data-testid="note-check"])');
-    const count = button.locator(".note-check-count");
-    await expect(count, "the count at a 480px Note").toBeVisible();
-    await expect(count).toHaveText("2");
+    await expect(button.locator(".note-check-count")).toHaveCount(0);
     await expect(button, "the words are the button's name").toHaveAccessibleName(
-      language === "en" ? "Check 2" : "核对 2",
+      language === "en" ? "Check" : "核对",
     );
     if ((await strip.getAttribute("data-check-compact")) === null) {
       expect(
@@ -453,15 +471,15 @@ for (const language of ["en", "zh-CN"] as const) {
 for (const language of ["en", "zh-CN"] as const) {
   test(`a Question's fold chevron and its Block handle meet at the text edge at every width (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await mindWrittenBefore(window, "Tides", [
       { note: "Spring tides follow the Moon." },
       { question: "When do spring tides happen?", answer: "At new moon and at full moon." },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     const question = editor.getByTestId("question");
@@ -469,7 +487,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const handle = window.getByTestId("block-menu");
 
     for (const width of WIDTHS) {
-      await sizeMind(app, window, width);
+      await sizeColumn(app, window, width);
       await motionSettled(window);
       const pane = await box(paneOf(window));
       const text = await textColumn(editor);
@@ -516,8 +534,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(180_000);
     const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    // The narrow page this tests is the one an assistant beside it leaves; with no model and no AI there is none (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await importWordFile(
       app,
@@ -536,7 +553,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(editor).toBeVisible();
 
     for (const width of WIDTHS) {
-      await sizeMind(app, window, width);
+      await sizeColumn(app, window, width);
       await motionSettled(window);
       const pane = await box(paneOf(window));
       const text = await textColumn(editor);
@@ -570,14 +587,15 @@ for (const language of ["en", "zh-CN"] as const) {
 test("a Chinese sentence's mark stays with its last character at 480 and 600px, and no line starts with a mark", async () => {
   test.setTimeout(240_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true });
+  const { app, window } = await launchWithOwnAi(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
+  await connectOwnAiStandIn(window);
+  await assertNoBuiltInChatModel(window);
   await setLanguage(window, "zh-CN");
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
-  await sizeMind(app, window, 480);
+  await sizeColumn(app, window, 480);
 
   // A Chinese sentence whose last character ends within its mark's room of the measure's edge.
   let count = 40;
@@ -625,7 +643,7 @@ test("a Chinese sentence's mark stays with its last character at 480 and 600px, 
   await expect(window.getByTestId("check-card")).toHaveCount(0);
 
   for (const width of [480, 600]) {
-    await sizeMind(app, window, width);
+    await sizeColumn(app, window, width);
     await motionSettled(window);
     const text = await textColumn(editor);
     const last = await line.evaluate((paragraph) => {
@@ -666,9 +684,9 @@ test("a Chinese sentence's mark stays with its last character at 480 and 600px, 
 for (const language of ["en", "zh-CN"] as const) {
   test(`480px: a Question's handle meets its chevron, and the handle on item 10 shares the list's room (${language})`, async () => {
     test.setTimeout(180_000);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
-    await useLocalChatModel(window);
+    await assertNoBuiltInChatModel(window);
     await setLanguage(window, language);
     await mindWrittenBefore(window, "Tides", [
       { note: "Spring tides follow the Moon." },
@@ -677,7 +695,7 @@ for (const language of ["en", "zh-CN"] as const) {
         answer: "At new moon and at full moon.",
       },
     ]);
-    await window.getByTestId("mind-list-item").filter({ hasText: "Tides" }).click();
+    await openFromAll(window, "Tides", false);
     const editor = window.getByTestId("mind-editor");
     await expect(editor.getByTestId("answer")).toHaveAttribute("data-status", "done");
     await editor.evaluate(
@@ -698,7 +716,7 @@ for (const language of ["en", "zh-CN"] as const) {
         },
       ],
     );
-    await sizeMind(app, window, 480);
+    await sizeColumn(app, window, 480);
     const question = editor.getByTestId("question");
     const handle = window.getByTestId("block-menu");
     if (SHOTS) {

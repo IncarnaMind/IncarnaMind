@@ -9,26 +9,21 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { LayoutGroup } from "../../../../core/api";
-import { GROUP_MIN_WIDTH } from "../../assistantPlace";
+import { pruneCardRooms } from "../../editor/cardRoom";
 import { useExportDialog } from "../../exportDialog";
+import { GROUP_MIN_WIDTH } from "../../groupWidths";
 import { useT } from "../../i18n";
 import { activeTabOf, currentTabOf, focusedGroupOf, useCardWidth } from "../../layoutSlice";
 import { useShareDialog } from "../../shareDialog";
 import { useAppStore } from "../../store";
 import { forgetTabCloseFocus, resumeTabCloseFocus } from "../../tabFocus";
 import { useGroupsMerged } from "../../useWindowWidth";
-import { ArtifactsPage } from "../artifacts/ArtifactsPage";
-import { CanvasTab } from "../canvases/CanvasTab";
 import { ExportDialog } from "../ExportDialog";
-import { FigureScheduleTab } from "../figures/FigureScheduleTab";
-import { HomePane } from "../home/HomePane";
-import { LibraryPane } from "../LibraryPane";
 import { ResizeRod } from "../ResizeRod";
 import { ShareDialog } from "../ShareDialog";
-import { DocumentTab } from "./DocumentTab";
-import { MindTab, NoTabOpen } from "./MindTab";
+import { NoTabOpen } from "./MindTab";
+import { TabContent } from "./TabContent";
 import { TabStrip } from "./TabStrip";
-import { TabPlaceContext } from "./tabItems";
 import { type DropTarget, type TabDrag, useTabDrag } from "./useTabDrag";
 import {
   COLUMN_DEFAULT,
@@ -50,6 +45,7 @@ import {
  */
 export function TabGroups() {
   const layout = useAppStore((state) => state.layout);
+  useEffect(() => pruneCardRooms(layout), [layout]);
   const merged = useGroupsMerged();
   const drag = useTabDrag(merged);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
@@ -341,6 +337,13 @@ function TabGroup({
     resumeTabCloseFocus();
     return () => forgetTabCloseFocus(group.id, group.activeTabId);
   }, [group.id, group.activeTabId]);
+  const focusIfNeeded = (target: EventTarget) => {
+    if (merged || (target as Element).closest('[data-testid="sidebar-toggle"]')) return;
+    const state = useAppStore.getState();
+    if (state.layout?.focusedGroupId !== group.id) {
+      void state.changeLayout({ type: "focus", groupId: group.id });
+    }
+  };
   return (
     <section
       data-testid="tab-group"
@@ -349,14 +352,8 @@ function TabGroup({
       aria-label={t("tabs.group", { n: index + 1 })}
       className="tab-group"
       style={{ flexGrow: share }}
-      onPointerDownCapture={(event) => {
-        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
-          void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
-      }}
-      onFocusCapture={(event) => {
-        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
-          void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
-      }}
+      onPointerDownCapture={(event) => focusIfNeeded(event.target)}
+      onFocusCapture={(event) => focusIfNeeded(event.target)}
     >
       <TabStrip group={group} index={index} merged={merged} drag={drag} />
       <div
@@ -368,28 +365,7 @@ function TabGroup({
           "aria-labelledby": `tab-${tab.id}`,
         })}
       >
-        {!tab ? (
-          <NoTabOpen />
-        ) : (
-          <TabPlaceContext.Provider value={{ tabId: tab.id, groupId: group.id }}>
-            {tab.item.kind === "mind" ? (
-              // Keyed, so another Mind starts a fresh title field and editor.
-              <MindTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "figures" ? (
-              <FigureScheduleTab key={`${tab.id}:${tab.item.mindId}`} mindId={tab.item.mindId} />
-            ) : tab.item.kind === "library" ? (
-              <LibraryPane />
-            ) : tab.item.kind === "home" ? (
-              <HomePane />
-            ) : tab.item.kind === "artifacts" ? (
-              <ArtifactsPage />
-            ) : tab.item.kind === "canvas" ? (
-              <CanvasTab key={`${tab.id}:${tab.item.canvasId}`} canvasId={tab.item.canvasId} />
-            ) : (
-              <DocumentTab key={tab.id} tab={tab} />
-            )}
-          </TabPlaceContext.Provider>
-        )}
+        {!tab ? <NoTabOpen /> : <TabContent tab={tab} groupId={group.id} />}
       </div>
     </section>
   );

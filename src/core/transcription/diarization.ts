@@ -8,7 +8,16 @@
 import { readFileSync, statSync } from "node:fs";
 import type { SpeakerEmbeddingExtractor } from "sherpa-onnx-node";
 import { MEETING_SAMPLE_RATE, type SpeakerModelFiles, type VoiceTurn } from "../adapters";
+import {
+  cosineSimilarity as cosine,
+  MIN_PROFILE_MATCH,
+  normalizeVector as normalize,
+  refineTurnsWithSpans,
+  type TimeSpan,
+} from "./diarizationRefine";
 import { SHERPA } from "./sherpa";
+
+export { refineTurnsWithSpans, type TimeSpan };
 
 /**
  * The engine joins stretches whose voiceprints are closer than this (a distance: 1 less how alike
@@ -29,11 +38,18 @@ export const SAME_PERSON = 0.65;
  * `ROUGH_PRINT_SAME` alike, rising evenly to `SAME_PERSON` at `SOLID_SOLO_SECONDS`, without
  * pulling solid voiceprints toward each other (#138).
  */
-const ROUGH_PRINT_SAME = 0.3;
+const ROUGH_PRINT_SAME = MIN_PROFILE_MATCH;
 const SOLID_SOLO_SECONDS = 5;
-/** A voice with less of the speech than this (or less than `MIN_SOLO_SECONDS` solo) is stray. */
+/** A voice with less of the speech than this (or less than `MIN_KEPT_SPEAKER_SOLO_SECONDS` solo) is stray. */
 const STRAY_SHARE = 0.02;
-const MIN_SOLO_SECONDS = 0.5;
+/** Minimum solo speech needed to build a voiceprint from solo stretches alone and to floor merge weights. */
+const MIN_VOICEPRINT_SOLO_SECONDS = 0.5;
+/**
+ * A separate voice needs at least this much solo speech to stay its own speaker: a single clipped
+ * word produces an unstable voiceprint and would otherwise invent a phantom speaker in a short
+ * recording (#3708).
+ */
+const MIN_KEPT_SPEAKER_SOLO_SECONDS = 1.0;
 const MIN_SOLO_STRETCH_SECONDS = 0.3;
 /** A voiceprint is taken from a voice's longest solo stretches, up to this much of them. */
 const PRINT_SECONDS = 30;
@@ -44,23 +60,12 @@ const PRINT_SECONDS = 30;
  */
 export const WINDOW_SECONDS = 60 * 60;
 
-/** Matches speakerPass's MIN_COVERED so cue-span refinement never masks a broken separation. */
-const MIN_REFINE_COVERED = 0.5;
 const MIN_EMBED_SECONDS = 0.25;
-const MIN_SHORT_SPAN_MS = 350;
-const MAX_SHORT_SPAN_MS = 4500;
-const MIN_GAP_MS = 400;
-const GAP_CHUNK_MS = 3000;
 
 const WAV_HEADER_BYTES = 44;
 const SAMPLES_PER_MS = MEETING_SAMPLE_RATE / 1000;
 
 const samplesIn = (bytes: number) => Math.max(0, Math.floor((bytes - WAV_HEADER_BYTES) / 2));
-
-export interface TimeSpan {
-  startMs: number;
-  endMs: number;
-}
 
 export interface SeparationRequest {
   parts: readonly { path: string; offsetMs: number }[];
@@ -133,6 +138,17 @@ export function toMeetingTime(
   return meetingTurns(segments, spans).turns;
 }
 
+/** Maps segments through `joined`, omitting any unmapped stray voice so it produces no turn (#3708). */
+export function mapVoiceSegments(
+  segments: readonly Segment[],
+  joined: ReadonlyMap<number, number>,
+): Segment[] {
+  return segments.flatMap((segment) => {
+    const speaker = joined.get(segment.speaker);
+    return speaker === undefined ? [] : [{ ...segment, speaker }];
+  });
+}
+
 export interface Segment {
   start: number;
   end: number;
@@ -143,28 +159,6 @@ interface Interval {
   start: number;
   end: number;
 }
-
-function normalize(vector: Float32Array): Float32Array {
-  let sum = 0;
-  for (const value of vector) sum += value * value;
-  if (sum === 0) return new Float32Array(vector.length);
-  const scale = 1 / Math.sqrt(sum);
-  return vector.map((value) => value * scale);
-}
-
-const cosine = (a: Float32Array, b: Float32Array) => {
-  let dot = 0;
-  let aa = 0;
-  let bb = 0;
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i] ?? 0;
-    const y = b[i] ?? 0;
-    dot += x * y;
-    aa += x * x;
-    bb += y * y;
-  }
-  return aa === 0 || bb === 0 ? 0 : dot / Math.sqrt(aa * bb);
-};
 
 /**
  * The stretches where only `speaker` is active, dropping parts overlapped by another voice and
@@ -209,8 +203,8 @@ interface Group extends Voice {
 }
 
 function mergeGroup(into: Group, from: Group): void {
-  const intoWeight = Math.max(MIN_SOLO_SECONDS, into.soloSeconds);
-  const fromWeight = Math.max(MIN_SOLO_SECONDS, from.soloSeconds);
+  const intoWeight = Math.max(MIN_VOICEPRINT_SOLO_SECONDS, into.soloSeconds);
+  const fromWeight = Math.max(MIN_VOICEPRINT_SOLO_SECONDS, from.soloSeconds);
   const combined = new Float32Array(Math.max(into.print.length, from.print.length));
   for (let i = 0; i < combined.length; i++) {
     combined[i] = (into.print[i] ?? 0) * intoWeight + (from.print[i] ?? 0) * fromWeight;
@@ -302,12 +296,13 @@ function joinVoiceGroups(
 
   const speech = solids.reduce((sum, group) => sum + group.seconds, 0);
   const kept = solids.filter(
-    (group) => group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_SOLO_SECONDS,
+    (group) =>
+      group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_KEPT_SPEAKER_SOLO_SECONDS,
   );
   const final = kept.length > 0 ? kept : solids;
   for (const stray of solids.filter((group) => !final.includes(group))) {
     const match = nearestGroup(stray, final);
-    if (match) absorb(match.group, stray);
+    if (match && match.alike >= rough) absorb(match.group, stray);
   }
 
   const map = new Map<number, number>();
@@ -348,7 +343,7 @@ function voiceprintsOf(
   for (const [speaker, own] of bySpeaker) {
     const solo = soloIntervalsOf(segments, speaker);
     const soloSeconds = solo.reduce((sum, interval) => sum + interval.end - interval.start, 0);
-    const stretches = (soloSeconds >= MIN_SOLO_SECONDS ? solo : own)
+    const stretches = (soloSeconds >= MIN_VOICEPRINT_SOLO_SECONDS ? solo : own)
       .slice()
       .sort((a, b) => b.end - b.start - (a.end - a.start));
     const stream = extractor.createStream();
@@ -376,134 +371,6 @@ function voiceprintsOf(
     });
   }
   return voices;
-}
-
-function mergeTimeSpans(spans: readonly TimeSpan[]): TimeSpan[] {
-  const merged: TimeSpan[] = [];
-  for (const span of [...spans].sort((a, b) => a.startMs - b.startMs)) {
-    const last = merged.at(-1);
-    if (last && span.startMs <= last.endMs) last.endMs = Math.max(last.endMs, span.endMs);
-    else merged.push({ startMs: span.startMs, endMs: span.endMs });
-  }
-  return merged;
-}
-
-function hasCleanHandoff(overlapping: readonly VoiceTurn[]): boolean {
-  const voices = new Set(overlapping.map((turn) => turn.voice));
-  if (voices.size < 2) return false;
-  for (const [at, a] of overlapping.entries()) {
-    for (const b of overlapping.slice(at + 1)) {
-      if (a.voice !== b.voice && Math.min(a.endMs, b.endMs) > Math.max(a.startMs, b.startMs)) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
-function bestMatchingVoice(
-  embedding: Float32Array,
-  prints: ReadonlyMap<number, Float32Array>,
-): number | null {
-  let bestVoice: number | null = null;
-  let bestAlike = -Infinity;
-  for (const [voice, print] of prints) {
-    const alike = cosine(embedding, print);
-    if (alike > bestAlike) {
-      bestAlike = alike;
-      bestVoice = voice;
-    }
-  }
-  return bestVoice;
-}
-
-function splitGap(startMs: number, endMs: number): TimeSpan[] {
-  const duration = endMs - startMs;
-  if (duration < MIN_GAP_MS) return [];
-  const parts = duration > MAX_SHORT_SPAN_MS ? Math.ceil(duration / GAP_CHUNK_MS) : 1;
-  const step = duration / parts;
-  return Array.from({ length: parts }, (_, index) => ({
-    startMs: startMs + index * step,
-    endMs: startMs + (index + 1) * step,
-  }));
-}
-
-/**
- * Uses the kept voices' solo voiceprints to classify speech inside `spans` that pyannote missed
- * and to clarify short non-handoff lines, while preserving clean consecutive voice handoffs for
- * word-aligned splits and skipping refinement when base turns cover less than half of `spans`.
- */
-export function refineTurnsWithSpans(
-  baseTurns: readonly VoiceTurn[],
-  prints: ReadonlyMap<number, Float32Array>,
-  spans: readonly TimeSpan[],
-  embed: (startMs: number, endMs: number) => Float32Array | null,
-): VoiceTurn[] {
-  if (prints.size < 2 || spans.length === 0) return [...baseTurns];
-  const covered = mergeTimeSpans(baseTurns);
-  let totalMs = 0;
-  let coveredMs = 0;
-  for (const span of spans) {
-    totalMs += Math.max(0, span.endMs - span.startMs);
-    for (const range of covered) {
-      const shared = Math.min(span.endMs, range.endMs) - Math.max(span.startMs, range.startMs);
-      if (shared > 0) coveredMs += shared;
-    }
-  }
-  if (totalMs === 0 || coveredMs / totalMs < MIN_REFINE_COVERED) return [...baseTurns];
-
-  const overrides: VoiceTurn[] = [];
-  const gapTurns: VoiceTurn[] = [];
-  for (const span of spans) {
-    const duration = span.endMs - span.startMs;
-    const overlapping = baseTurns.filter(
-      (turn) => Math.min(turn.endMs, span.endMs) > Math.max(turn.startMs, span.startMs),
-    );
-    if (
-      duration >= MIN_SHORT_SPAN_MS &&
-      duration <= MAX_SHORT_SPAN_MS &&
-      !hasCleanHandoff(overlapping)
-    ) {
-      const embedding = embed(span.startMs, span.endMs);
-      const voice = embedding ? bestMatchingVoice(embedding, prints) : null;
-      if (voice !== null) {
-        overrides.push({ startMs: span.startMs, endMs: span.endMs, voice });
-        continue;
-      }
-    }
-    let cursor = span.startMs;
-    const chunks: TimeSpan[] = [];
-    for (const range of covered) {
-      if (range.endMs <= cursor) continue;
-      if (range.startMs >= span.endMs) break;
-      if (range.startMs > cursor) chunks.push(...splitGap(cursor, range.startMs));
-      cursor = Math.max(cursor, range.endMs);
-      if (cursor >= span.endMs) break;
-    }
-    if (cursor < span.endMs) chunks.push(...splitGap(cursor, span.endMs));
-    for (const chunk of chunks) {
-      const embedding = embed(chunk.startMs, chunk.endMs);
-      const voice = embedding ? bestMatchingVoice(embedding, prints) : null;
-      if (voice !== null) gapTurns.push({ startMs: chunk.startMs, endMs: chunk.endMs, voice });
-    }
-  }
-
-  const overrideRanges = mergeTimeSpans(overrides);
-  const clipped: VoiceTurn[] = [];
-  for (const turn of baseTurns) {
-    let cursor = turn.startMs;
-    for (const range of overrideRanges) {
-      if (range.endMs <= cursor) continue;
-      if (range.startMs >= turn.endMs) break;
-      if (range.startMs > cursor)
-        clipped.push({ startMs: cursor, endMs: range.startMs, voice: turn.voice });
-      cursor = Math.max(cursor, range.endMs);
-      if (cursor >= turn.endMs) break;
-    }
-    if (cursor < turn.endMs)
-      clipped.push({ startMs: cursor, endMs: turn.endMs, voice: turn.voice });
-  }
-  return [...clipped, ...overrides, ...gapTurns].sort((a, b) => a.startMs - b.startMs);
 }
 
 function embedMeetingRange(
@@ -599,13 +466,7 @@ export async function createSherpaSeparator({
       voiceprintsOf(extractor, samples, segments),
       samePerson,
     );
-    const { turns, voiceOf } = meetingTurns(
-      segments.map((segment) => ({
-        ...segment,
-        speaker: joined.get(segment.speaker) ?? segment.speaker,
-      })),
-      partSpans,
-    );
+    const { turns, voiceOf } = meetingTurns(mapVoiceSegments(segments, joined), partSpans);
     if (!request.spans?.length || prints.size < 2) return turns;
     const voicePrints = new Map<number, Float32Array>();
     for (const [speaker, print] of prints) {

@@ -28,7 +28,8 @@ export const useDeleted = create<DeletedState>()((set) => ({
   items: null,
   async refresh() {
     const ticket = ++reads;
-    const items = await core.listDeleted();
+    // A Tag an earlier version deleted has nowhere to come back to: it isn't listed.
+    const items = (await core.listDeleted()).filter((item) => item.kind !== "tag");
     if (ticket === reads) set({ items });
   },
 }));
@@ -178,7 +179,6 @@ export function watchDeleted(onChange: () => void): () => void {
   const stops = [
     core.on("minds.changed", onChange),
     core.on("conversations.changed", onChange),
-    core.on("tags.changed", onChange),
     core.on("library.changed", onChange),
     core.on("documents.removed", onChange),
     core.on("canvases.changed", onChange),

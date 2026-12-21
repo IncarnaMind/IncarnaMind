@@ -1,13 +1,20 @@
+import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from "react";
 import type * as Y from "yjs";
 import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
 import { ClaimMarkIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
-import { useFolderHoldsDocuments, useScopeDocumentCount, useScopeName } from "../scopeDocuments";
+import {
+  useCheckReach,
+  useFolderHoldsDocuments,
+  useScopeDocumentCount,
+  useScopeName,
+} from "../scopeDocuments";
 import { useAppStore } from "../store";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
+import { type ShownClaim, shownClaims } from "./claimChecks";
 import type { CheckRow } from "./healthCounts";
 
 /**
@@ -20,11 +27,14 @@ export function CheckCardHead({
   stage,
   doc,
   mindId,
+  checkedBy,
   onNext,
 }: {
   stage: CardStage | null;
   doc: Y.Doc;
   mindId: string;
+  /** The AI whose reach bounded the Note's landed checks (`checkedWithinReach`). */
+  checkedBy: string | null;
   /** Goes to the next sentence of the row the line stands for. */
   onNext: (row: CheckRow) => void;
 }) {
@@ -32,11 +42,8 @@ export function CheckCardHead({
   const language = useLanguage();
   const top = useRef<HTMLDivElement>(null);
   const kind = stage?.kind ?? null;
-  const against = useCheckedAgainst(
-    doc,
-    mindId,
-    (stage?.kind === "not-checked" && !stage.inRow) || kind === "clean",
-  );
+  const toCheck = stage?.kind === "not-checked" && !stage.inRow;
+  const against = useCheckedAgainst(doc, mindId, toCheck || kind === "clean", toCheck);
   // A run that ends with the card open says its end at the top, which the held body may have
   // scrolled away from while results landed.
   useLayoutEffect(() => {
@@ -46,7 +53,7 @@ export function CheckCardHead({
   if (stage === null) return null;
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const { words, aside } = cardHeadWords(stage, t, language);
-  const line = lineOf(stage, against, t, format);
+  const line = lineOf(stage, against, checkedBy, t, format);
   return (
     <div ref={top} className="check-card-top" data-testid="check-card-top">
       <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
@@ -100,6 +107,7 @@ export function CheckCardHead({
 function lineOf(
   stage: CardStage,
   against: CheckedAgainst,
+  checkedBy: string | null,
   t: ReturnType<typeof useT>,
   format: (value: number) => string,
 ): { row: CheckRow; count: number; words: string; shown: ReactNode } | null {
@@ -125,7 +133,7 @@ function lineOf(
     };
   }
   if (stage.kind !== "clean") return null;
-  const checked = checkedWords(stage.sentences, against, t, format);
+  const checked = checkedWords(stage.sentences, against.scope, checkedBy, t, format);
   return {
     row: "supported",
     count: stage.sentences,
@@ -136,18 +144,24 @@ function lineOf(
 
 /**
  * What the Note's check reads against: its Search scope by name, or every Document, and how many
- * Documents that is.
+ * Documents that is; `reach`: with no scope, the AI that runs it when it may search fewer.
  */
 interface CheckedAgainst {
   scope: string | null;
   documents: number | null;
+  reach: { agent: string; documents: number } | null;
 }
 
 /**
  * The Search scope the Note's check reads, as the composer's chips name it; counted only while
- * `shown`.
+ * `shown`. What the AI that runs it may read now is asked only for the next check (`toCheck`).
  */
-function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedAgainst {
+function useCheckedAgainst(
+  doc: Y.Doc,
+  mindId: string,
+  shown: boolean,
+  toCheck: boolean,
+): CheckedAgainst {
   const t = useT();
   const chosen = useMindScope(doc);
   const folderId = useAppStore(
@@ -162,6 +176,7 @@ function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedA
   const documents = useScopeDocumentCount(shown && hasSearchScope(scope) ? scope : null, {
     everyDocument: shown,
   });
+  const reach = useCheckReach(mindId, toCheck && !hasSearchScope(scope));
   return {
     scope: named
       ? named.more > 0
@@ -169,15 +184,21 @@ function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedA
         : named.name
       : null,
     documents,
+    reach,
   };
 }
 
 function againstWords(
-  { scope, documents }: CheckedAgainst,
+  { scope, documents, reach }: CheckedAgainst,
   t: ReturnType<typeof useT>,
   format: (value: number) => string,
 ): string {
   const count = documents === null ? "" : format(documents);
+  if (scope === null && reach !== null && reach.documents > 0) {
+    const key =
+      reach.documents === 1 ? "checks.head.against.reach.one" : "checks.head.against.reach";
+    return t(key, { agent: reach.agent, count: format(reach.documents) });
+  }
   if (scope === null) {
     if (documents === null) return t("checks.head.against.all.uncounted");
     if (documents === 0) return t("checks.head.against.all.none");
@@ -192,14 +213,31 @@ function againstWords(
 
 function checkedWords(
   sentences: number,
-  { scope }: CheckedAgainst,
+  scope: string | null,
+  checkedBy: string | null,
   t: ReturnType<typeof useT>,
   format: (value: number) => string,
 ): string {
   const count = format(sentences);
+  if (scope === null && checkedBy !== null) {
+    const key = sentences === 1 ? "checks.head.checked.reach.one" : "checks.head.checked.reach";
+    return t(key, { agent: checkedBy, count });
+  }
   if (scope === null)
     return t(sentences === 1 ? "checks.head.checked.all.one" : "checks.head.checked.all", {
       count,
     });
   return t(sentences === 1 ? "checks.head.checked.one" : "checks.head.checked", { scope, count });
 }
+
+/**
+ * The AI whose reach bounded the landed checks of a Note in no Folder and with no Search scope
+ * (#4292), as the marks keep it: a finished check is told by what it searched, never by what that
+ * AI may read now. Null when they searched every Document.
+ */
+export const checkedWithinReach = (claims: readonly ShownClaim[]): string | null =>
+  claims.find(({ check: { scope } }) => scope.searched && !scope.chosen && scope.folderId === null)
+    ?.check.agent ?? null;
+
+export const checkedByOf = ({ editor }: { editor: Editor }): string | null =>
+  checkedWithinReach(shownClaims(editor.state));

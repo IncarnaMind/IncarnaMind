@@ -34,16 +34,6 @@ export const SCENE_TABLE: readonly SceneRow[] = [
     },
   },
   {
-    scene: "organize",
-    film: true,
-    still: "sort",
-    caption: "organize",
-    shows: {
-      en: "Both linked folders are read; Organize suggests a Folder and Tags for each new Document, and one click accepts them.",
-      "zh-CN": "关联的两个文件夹都已读入；“整理”为每个新文件建议文件夹和标签，一键全部接受。",
-    },
-  },
-  {
     scene: "ask",
     film: false,
     still: "ask",

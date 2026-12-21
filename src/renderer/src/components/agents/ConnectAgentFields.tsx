@@ -96,7 +96,8 @@ export function ConnectAgentFields({
   const t = useT();
   const gap = useGap();
   const folders = useShareFolders();
-  const { storage, canKeepKey, accept: acceptPlainText } = useSecretStorage(client.id);
+  const secretState = useSecretStorage(client.id);
+  const { canKeepKey } = secretState;
   /** The name the User gives "Other agent". */
   const [name, setName] = useState("");
   const [propose, setPropose] = useState(true);
@@ -158,6 +159,21 @@ export function ConnectAgentFields({
       {client.id === "kimi-code" && (
         <p data-testid="connect-agent-background" className={dialogTextClass}>
           {t("agents.connect.background.kimi")}
+        </p>
+      )}
+      {client.id === "antigravity" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.antigravity")}
+        </p>
+      )}
+      {client.id === "gemini-cli" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.gemini")}
+        </p>
+      )}
+      {client.id === "goose" && (
+        <p data-testid="connect-agent-background" className={dialogTextClass}>
+          {t("agents.connect.background.goose")}
         </p>
       )}
       {client.id === "other" && (
@@ -225,7 +241,7 @@ export function ConnectAgentFields({
         </div>
       </details>
       {allowed.length === 0 && <p className={hintClass}>{t("agents.connect.pickOne")}</p>}
-      <AgentSecretNotice storage={storage} onAccept={acceptPlainText} />
+      <AgentSecretNotice state={secretState} />
       {problem && (
         <p data-testid="connect-agent-problem" role="alert" className={errorTextClass}>
           <ProblemMark />

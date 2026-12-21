@@ -4,6 +4,7 @@ import { displayName } from "../../../shared/documentNames";
 import { askOwnAiAbout } from "../askYourAi";
 import { boundPlaceOf } from "../boundFolders";
 import { core, files } from "../core";
+import { hasHiddenSheets } from "../documentFacts";
 import { useDocumentPasswords } from "../documentPasswords";
 import { showFileLabelKey, userFile } from "../fileInfo";
 import { isInsideFolder } from "../folders";
@@ -11,15 +12,12 @@ import { countNow, translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
 import { bridgeFrom, type LibraryBridge } from "../libraryBridges";
 import { fileStatusLabel, folderName } from "../linkedFolders";
-import { organizeFolder } from "../organizeDocuments";
-import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
-import { findTab } from "../tabs";
-import { deleteTag } from "../tagChanges";
-import { stoppedPlaces, tagWithAi } from "../taggingStop";
+import { citationHandle } from "./handles";
+import { openDocument } from "./openDocument";
 import { type Command, type CommandContext, needsHere } from "./registry";
-import { documentsOf, everyDocument, idsOf, onlyOne } from "./targets";
+import { documentsOf, everyDocument, idsOf, liveObjectMindId, onlyOne } from "./targets";
 
 const store = () => useAppStore.getState();
 const reportError = (error: unknown) => store().reportError(error);
@@ -40,10 +38,7 @@ const besideFront = (ctx: CommandContext, kind: "mind" | "document"): boolean =>
 
 /** The Mind a Mind's row, or the tab showing it, stands for. */
 const mindOf = (ctx: CommandContext) => {
-  const target = ctx.selection[0] ?? ctx.focus;
-  const shown = target?.kind === "tab" ? findTab(store().layout, target.id)?.item : undefined;
-  const id =
-    shown?.kind === "mind" ? shown.mindId : target?.kind === "mind" ? target.id : undefined;
+  const id = liveObjectMindId(ctx);
   return store().minds.find((each) => each.id === id);
 };
 const ofMind = (ctx: CommandContext) => mindOf(ctx) !== undefined;
@@ -248,8 +243,7 @@ export const documentCommands: readonly Command[] = [
     run(ctx) {
       const bridge = bridgeOf(ctx);
       if (!bridge) return;
-      // With only their own AI, the line names what it is about and they ask there (#3612).
-      return hiddenForOwnAiNow() ? askOwnAiAbout(bridge.scope) : store().askAbout(bridge);
+      return askOwnAiAbout(bridge.scope);
     },
   },
   {
@@ -317,12 +311,16 @@ export const documentCommands: readonly Command[] = [
           document.fileStatus === "available" &&
           document.status !== "queued" &&
           document.status !== "extracting" &&
-          (document.unreadParts?.hiddenSheets.length ?? 0) > 0,
+          hasHiddenSheets(document),
       ),
+    // Ticked while they are read, so the same row turns them off, also after a restart (#2338).
+    checked: (ctx) => everyDocument(ctx, (document) => document.readHiddenSheets),
     reversible: true,
     run: async (ctx) => {
-      const id = idsOf(ctx, "document")[0];
-      if (id) await store().readHiddenSheets(id);
+      const document = documentsOf(ctx)[0];
+      if (!document) return;
+      if (document.readHiddenSheets) await store().readHiddenSheets(document.id, false);
+      else await store().readHiddenSheets(document.id);
     },
   },
   {
@@ -357,16 +355,6 @@ export const documentCommands: readonly Command[] = [
     },
   },
   {
-    id: "document.tags",
-    label: "document.tags",
-    group: "tags",
-    top: 31,
-    appliesTo: ["document"],
-    reversible: true,
-    ...needsHere("document.tags"),
-    when: (ctx) => ctx.here?.["document.tags"] !== undefined && ownRows(ctx),
-  },
-  {
     id: "document.rename",
     label: "documents.renameAction",
     keywords: ["command.rename.keywords"],
@@ -387,9 +375,7 @@ export const documentCommands: readonly Command[] = [
     // Its file isn't where it was: the item says why.
     enabled: fileReason,
     reversible: true,
-    run(ctx) {
-      for (const id of idsOf(ctx, "document")) files.openDocumentExternally(id).catch(reportError);
-    },
+    run: (ctx) => openDocument(ctx, "document.openExternally", idsOf(ctx, "document")),
   },
   {
     id: "document.showInFolder",
@@ -495,41 +481,7 @@ export const folderCommands: readonly Command[] = [
     run(ctx) {
       const bridge = folderBridge(ctx);
       if (!bridge) return;
-      // With only their own AI, the line names what it is about and they ask there (#3612).
-      return hiddenForOwnAiNow() ? askOwnAiAbout(bridge.scope) : store().askAbout(bridge);
-    },
-  },
-  {
-    id: "folder.organize",
-    label: "folder.organize",
-    group: "main",
-    top: 24,
-    appliesTo: ["folder"],
-    enabled: (ctx) =>
-      folderDocumentIds(ctx).length > 0 ? true : { reason: "folder.organize.empty" },
-    // What it proposes waits in the Review, where nothing moves before Confirm (#1569).
-    reversible: true,
-    // The assistant's Organize is documents.organize, which replies with its Review (#2252).
-    assistant: false,
-    async run(ctx) {
-      const id = idsOf(ctx, "folder")[0];
-      if (id) await organizeFolder(id);
-    },
-  },
-  {
-    id: "folder.tagWithAi",
-    label: "folder.tagWithAi",
-    keywords: ["tagging.resume.keywords"],
-    group: "main",
-    appliesTo: ["folder"],
-    when: (ctx) => {
-      const id = idsOf(ctx, "folder")[0];
-      return !!id && stoppedPlaces(store().library).includes(id);
-    },
-    reversible: true,
-    async run(ctx) {
-      const id = idsOf(ctx, "folder")[0];
-      if (id) return tagWithAi([id]);
+      return askOwnAiAbout(bridge.scope);
     },
   },
   {
@@ -590,101 +542,6 @@ export const folderCommands: readonly Command[] = [
       const folder = folderOf(ctx);
       if (folder) await store().deleteFolder(folder.id);
     },
-  },
-];
-
-/** Opens Manage Tags on one Tag, to edit it or to merge it into another. */
-const manageTag = (ctx: CommandContext, mode: "edit" | "merge") => {
-  useRequests.getState().ask({ manageTag: { id: idsOf(ctx, "tag")[0] ?? "", mode } });
-  store().openTagsDialog();
-};
-
-const liveTags = () => store().tags.length;
-
-export const tagCommands: readonly Command[] = [
-  {
-    id: "tag.open",
-    label: "mind.open",
-    group: "open",
-    appliesTo: ["tag"],
-    reversible: true,
-    run(ctx) {
-      // Its Documents, in the Library: the Tag filter the Library and the sidebar share.
-      store().setTagFilter(idsOf(ctx, "tag").slice(0, 1));
-      store().openLibrary();
-    },
-  },
-  {
-    id: "tag.colour",
-    label: "tag.changeColor",
-    menuLabel: "tag.color",
-    keywords: ["tags.colour.label"],
-    group: "main",
-    appliesTo: ["tag"],
-    reversible: true,
-    run(ctx) {
-      // In its row, its dot opens the eight colours; elsewhere, in the Tags dialog.
-      if (ctx.here?.["tag.colour"]) return ctx.here["tag.colour"]();
-      manageTag(ctx, "edit");
-    },
-  },
-  {
-    id: "tag.editDescription",
-    label: "tag.editDescription",
-    group: "main",
-    appliesTo: ["tag"],
-    reversible: true,
-    run: (ctx) => manageTag(ctx, "edit"),
-  },
-  {
-    id: "tag.merge",
-    label: "tag.merge",
-    group: "main",
-    appliesTo: ["tag"],
-    // Another Tag is what a merge needs.
-    when: () => liveTags() > 1,
-    reversible: true,
-    run: (ctx) => manageTag(ctx, "merge"),
-  },
-  {
-    id: "tag.rename",
-    label: "tag.rename",
-    keywords: ["command.rename.keywords"],
-    rowKeys: RENAME_KEYS,
-    group: "edit",
-    appliesTo: ["tag"],
-    reversible: true,
-    run(ctx) {
-      // In its row where it has a field; elsewhere, in the Tags dialog.
-      if (ctx.here?.["tag.rename"]) return ctx.here["tag.rename"]();
-      useRequests.getState().ask({ manageTag: { id: idsOf(ctx, "tag")[0] ?? "" } });
-      store().openTagsDialog();
-    },
-  },
-  {
-    id: "tag.delete",
-    label: "tag.delete",
-    group: "danger",
-    destructive: true,
-    appliesTo: ["tag"],
-    reversible: true,
-    run: (ctx) => deleteTag(idsOf(ctx, "tag")[0] ?? "").catch(reportError),
-  },
-  {
-    id: "tag.manage",
-    label: "tags.menu.manage",
-    group: "edit",
-    appliesTo: ["tag"],
-    reversible: true,
-    run: () => store().openTagsDialog(),
-  },
-  {
-    // From anywhere: ⌘K offers it with no Tag row focused.
-    id: "tags.manage",
-    label: "tags.menu.manage",
-    group: "main",
-    reversible: true,
-    run: () => store().openTagsDialog(),
   },
 ];
 
@@ -805,7 +662,7 @@ export const linkedFolderCommands: readonly Command[] = [
     appliesTo: ["linkedFolder", "folder"],
     when: (ctx) => linkedOf(ctx) !== undefined,
     enabled: (ctx) =>
-      linkedOf(ctx)?.status === "unavailable"
+      linkedOf(ctx)?.status === "unavailable" && !linkedOf(ctx)?.noAccess
         ? { reason: "linkedFolders.reveal.unavailableReason" }
         : true,
     reversible: true,
@@ -854,11 +711,21 @@ export const answerCommands: readonly Command[] = [
   },
   {
     id: "answer.regenerate",
-    label: "answer.regenerate",
+    label: (ctx, t) =>
+      t(
+        ctx.focus?.kind === "citation" || (ctx.surface === "palette" && citationHandle.current)
+          ? "citation.regenerate"
+          : "answer.regenerate",
+      ),
     group: "main",
-    appliesTo: ["answer"],
     reversible: true,
-    ...needsHere("answer.regenerate"),
+    when: (ctx) =>
+      !!ctx.here?.["answer.regenerate"] ||
+      (ctx.surface === "palette" && !!citationHandle.current?.here()?.["answer.regenerate"]),
+    run: (ctx) =>
+      (
+        ctx.here?.["answer.regenerate"] ?? citationHandle.current?.here()?.["answer.regenerate"]
+      )?.(),
   },
 ];
 

@@ -1,10 +1,22 @@
 import type { LayoutChange, LayoutGroup, LayoutTab, TabItem, WindowLayout } from "../core/api";
 
 /** Items that have at most one tab per window: revealed wherever they are open. */
-export const oneTabEach = (
-  item: TabItem,
-): item is { kind: "library" } | { kind: "home" } | { kind: "artifacts" } =>
-  item.kind === "library" || item.kind === "home" || item.kind === "artifacts";
+export const oneTabEach = (item: TabItem): item is { kind: "library" } | { kind: "home" } =>
+  item.kind === "library" || item.kind === "home";
+
+/**
+ * A filter that lets through the first tab of each one-tab kind and drops the rest: a Library tab
+ * and a Made by AI tab saved side by side are both All now (#4169).
+ */
+export function firstOfOneTabEach(): (item: TabItem) => boolean {
+  const seen = new Set<TabItem["kind"]>();
+  return (item) => {
+    if (!oneTabEach(item)) return true;
+    if (seen.has(item.kind)) return false;
+    seen.add(item.kind);
+    return true;
+  };
+}
 
 export const sameTabItem = (a: TabItem, b: TabItem): boolean =>
   a.kind === b.kind &&
@@ -32,11 +44,16 @@ export function findOpenTab(
 }
 
 /**
- * The next layout when `change` only reveals a tab that is already open (`show`, or an in-place
- * `open` of a single-tab item such as Library or Home with no `behind` or `place`), or null when
- * the change creates, moves, or updates a tab or is already shown.
+ * The next layout when `change` only reveals a tab or focuses a group that is already open
+ * (`focus`, `show`, or an in-place `open` of a single-tab item such as Library or Home with no
+ * `behind` or `place`), or null when the change creates, moves, or updates a tab or is a no-op.
  */
 export function revealExistingTab(layout: WindowLayout, change: LayoutChange): WindowLayout | null {
+  if (change.type === "focus") {
+    const group = layout.groups.find((each) => each.id === change.groupId);
+    if (!group || layout.focusedGroupId === group.id) return null;
+    return { ...layout, focusedGroupId: group.id };
+  }
   let target: { group: LayoutGroup; tab: LayoutTab; focus: boolean } | null = null;
   if (change.type === "show") {
     for (const group of layout.groups) {

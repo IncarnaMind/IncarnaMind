@@ -39,6 +39,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { conversationFilesOn } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -112,7 +113,10 @@ async function setup(ownAi: OwnAiRunner) {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi },
+    {
+      canvasFiles,
+      ...(await conversationFilesOn(ownAi)),
+    },
     { modelSetUp: false },
   );
   const { core, dataDir } = started;
@@ -201,114 +205,12 @@ function readCheckMarks(bytes: Uint8Array) {
   }
 }
 
-describe("Note-input reply Citations and on-press Check (#3889)", () => {
+describe("Note-input reply Check (#3889, #4392)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
 
-  it("verifies sentence handles and inline quotes against live Passages, keeps not-found chips without dropping or leaking out-of-scope Docs, and survives restart", async () => {
-    let vaultPassageId = "";
-    const run = runner(async (agent) => {
-      const search = structured<{
-        passages: { passageId: string; text: string }[];
-      }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers ramp", cited: true },
-        }),
-      );
-      const passage = search.passages[0];
-      expect(passage).toBeDefined();
-      const handleMatch = passage?.text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/);
-      const firstHandle = handleMatch?.[1] ?? "";
-      expect(firstHandle).not.toBe("");
-      return {
-        kind: "finished",
-        reply: [
-          `The ferry carried 212,000 passengers in 2025. ${firstHandle}`,
-          `The second ramp is due in 2027. [cite:${passage?.passageId ?? ""}: ${RAMP}]`,
-          `Traffic doubled in 2026. [cite:${passage?.passageId ?? ""}: Traffic doubled in 2026.]`,
-          "Unknown handle claim. [cite:zzzzzz.9]",
-          `Out-of-scope claim. [cite:${vaultPassageId}: ${SECRET}]`,
-          "Invented minted token ignored. [cite:k3x9a2b7]",
-        ].join("\n\n"),
-      };
-    });
-
-    const ctx = await setup(run.adapter);
-    vaultPassageId = ctx.vaultPassageId;
-    expect(vaultPassageId).not.toBe("");
-
-    const start = await ctx.core.askInNote({
-      mindId: ctx.mindId,
-      words: "What does the report say about passengers and the ramp?",
-    });
-    expect(start.kind).toBe("started");
-    const end = await ctx.waitForEndedTurn(1);
-    expect(end?.state).toBe("landed");
-    expect(end?.citations).toHaveLength(5);
-
-    const byQuote = (fragment: string) =>
-      end?.citations.find((each) => each.quote.includes(fragment));
-
-    // 1. Sentence handle -> found
-    expect(byQuote("212,000")?.citation).toMatchObject({
-      check: "found",
-      documentId: ctx.report.id,
-      documentName: "Harbour Report",
-    });
-    // 2. Inline exact passage quote -> found
-    expect(byQuote("scheduled for 2027")?.citation).toMatchObject({
-      check: "found",
-      documentId: ctx.report.id,
-    });
-    // 3. In-scope inline mismatched quote -> kept as not-found (never dropped!)
-    const badInScope = byQuote("Traffic doubled in 2026.");
-    expect(badInScope?.citation).toMatchObject({
-      check: "not-found",
-      documentId: ctx.report.id,
-      documentName: "Harbour Report",
-    });
-    expect(badInScope?.token).toMatch(/^r[a-z0-9]{9}$/);
-    // 4. Unknown sentence handle -> kept as not-found with empty documentId (no leak)
-    const unknownHandle = end?.citations.find((each) => each.quote === "");
-    expect(unknownHandle?.citation).toMatchObject({
-      check: "not-found",
-      documentId: "",
-      documentName: "",
-    });
-    // 5. Out-of-scope inline passage quote -> kept as not-found with empty documentId (zero leak of Vault doc)
-    const outOfScope = byQuote(SECRET);
-    expect(outOfScope?.citation).toMatchObject({
-      check: "not-found",
-      documentId: "",
-      documentName: "",
-      passageId: "",
-    });
-    // 6. Invented 8-char minted-style token is NOT treated as a Citation
-    expect(end?.citations.find((each) => each.token === "k3x9a2b7")).toBeUndefined();
-
-    // Restart core on the same data folder and verify both minted and synthetic not-found Citations hydrate identically
-    const turnId = end?.turnId ?? "";
-    await ctx.core.close();
-
-    const reopened = await startCore(ctx.dataDir, {
-      canvasFiles: ctx.canvasFiles,
-      ownAi: run.adapter,
-      agents: await agentsAdapter(ctx.dataDir),
-    });
-    const persisted = await reopened.noteTurnsForMind(ctx.mindId);
-    const turn = persisted.find((each) => each.id === turnId);
-    expect(turn?.citations).toHaveLength(5);
-    expect(turn?.citations.filter((each) => each.citation.check === "found")).toHaveLength(2);
-    expect(turn?.citations.filter((each) => each.citation.check === "not-found")).toHaveLength(3);
-    expect(turn?.citations.find((each) => each.quote.includes(SECRET))?.citation).toMatchObject({
-      check: "not-found",
-      documentId: "",
-    });
-  });
-
-  it("checks a cited reply on press via sealed CheckRun, lands ClaimCheck marks across restart, refuses other targets and uncited replies, and wipes on delete", async () => {
+  it("checks a reply on press via sealed CheckRun, lands ClaimCheck marks across restart, refuses other targets and empty replies, and wipes on delete", async () => {
     let askCount = 0;
     let otherMindRefusal = "";
     const run = runner(async (agent, request) => {
@@ -358,54 +260,43 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
 
       askCount += 1;
       if (askCount === 1) {
-        return { kind: "finished", reply: "Hey! How can I help with your notes?" };
+        return { kind: "finished", reply: "" };
       }
-      const search = structured<{
-        passages: { passageId: string; text: string }[];
-      }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers ramp", cited: true },
-        }),
-      );
-      const text = search.passages[0]?.text ?? "";
-      const s1 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/)?.[1] ?? "";
-      const s2 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*2027/)?.[1] ?? "";
       return {
         kind: "finished",
-        reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2029. ${s2}`,
+        reply: "The ferry carried 212,000 passengers in 2025. The second ramp opens in 2029.",
       };
     });
 
     const ctx = await setup(run.adapter);
 
-    // 1. Non-Document reply carries no Citations and cannot be checked.
+    // 1. Empty reply cannot be checked.
     await ctx.core.askInNote({ mindId: ctx.mindId, words: "hey" });
-    const greeting = await ctx.waitForEndedTurn(1);
-    expect(greeting?.citations).toEqual([]);
-    expect(greeting?.checkDoc).toBeNull();
-    await expect(ctx.core.checkReplyWithOwnAi(greeting?.turnId ?? "")).rejects.toThrow(
+    const empty = await ctx.waitForEndedTurn(1);
+    expect(empty?.citations).toEqual([]);
+    expect(empty?.checkDoc).toBeNull();
+    await expect(ctx.core.checkReplyWithOwnAi(empty?.turnId ?? "")).rejects.toThrow(
       InvalidInputError,
     );
     expect(run.runs).toHaveLength(1);
 
-    // 2. Cited reply carries Citations, nothing checked automatically (ADR-0032).
+    // 2. Plain reply carries no Citations and nothing is checked automatically (ADR-0032).
     await ctx.core.askInNote({
       mindId: ctx.mindId,
       words: "Summarize passengers and ramp timeline",
     });
-    const citedTurn = await ctx.waitForEndedTurn(2);
-    expect(citedTurn?.citations).toHaveLength(2);
-    expect(citedTurn?.checkDoc).toBeNull();
+    const replyTurn = await ctx.waitForEndedTurn(2);
+    expect(replyTurn?.citations).toEqual([]);
+    expect(replyTurn?.checkDoc).toBeNull();
     expect(run.runs).toHaveLength(2);
 
     // 3. Pressing Check starts the sealed check run on `reply:<turnId>`.
-    const started = await ctx.core.checkReplyWithOwnAi(citedTurn?.turnId ?? "");
+    const started = await ctx.core.checkReplyWithOwnAi(replyTurn?.turnId ?? "");
     expect(started).toMatchObject({ kind: "started", pairing: { id: ctx.claude.pairing.id } });
     await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
     expect(ctx.checks[0]).toMatchObject({
-      turnId: citedTurn?.turnId,
-      conversationId: citedTurn?.conversationId,
+      turnId: replyTurn?.turnId,
+      conversationId: replyTurn?.conversationId,
       mindId: ctx.mindId,
       outcome: "landed",
       problem: null,
@@ -415,7 +306,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     // Updated agents.noteTurn carries persisted checkDoc bytes with both ClaimCheck marks & MindCheckRun.
     const checkedEvent = [...ctx.turns]
       .reverse()
-      .find((each) => each.turnId === citedTurn?.turnId && each.checkDoc !== null);
+      .find((each) => each.turnId === replyTurn?.turnId && each.checkDoc !== null);
     expect(checkedEvent?.checkDoc).toBeInstanceOf(Uint8Array);
     const decoded = readCheckMarks(checkedEvent?.checkDoc as Uint8Array);
     expect(decoded.marks.map((mark) => mark.state)).toEqual(["supported", "contradicted"]);
@@ -426,13 +317,13 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     const retentionsBefore = queryDatabase<{ owner_id: string }>(
       ctx.dataDir,
       "SELECT owner_id FROM retained_versions WHERE kind = 'check-result' AND owner_id = ? AND deleted_at IS NULL",
-      [`reply:${citedTurn?.turnId ?? ""}`],
+      [`reply:${replyTurn?.turnId ?? ""}`],
     );
     expect(retentionsBefore.length).toBeGreaterThan(0);
 
-    // 4. Restart persists checkDoc and citations identically.
-    const conversationId = citedTurn?.conversationId ?? "";
-    const turnId = citedTurn?.turnId ?? "";
+    // 4. Restart persists checkDoc identically.
+    const conversationId = replyTurn?.conversationId ?? "";
+    const turnId = replyTurn?.turnId ?? "";
     await ctx.core.close();
 
     const reopened = await startCore(ctx.dataDir, {
@@ -443,7 +334,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     const persisted = (await reopened.noteTurnsForMind(ctx.mindId)).find(
       (each) => each.id === turnId,
     );
-    expect(persisted?.citations).toHaveLength(2);
+    expect(persisted?.citations).toEqual([]);
     expect(persisted?.checkDoc).toBeInstanceOf(Uint8Array);
     const afterRestart = readCheckMarks(persisted?.checkDoc as Uint8Array);
     expect(afterRestart.marks.map((mark) => mark.state)).toEqual(["supported", "contradicted"]);
@@ -464,25 +355,16 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     expect(retentionsAfter).toEqual([]);
   });
 
-  // protects=a request the run's limit ended with work still in the background keeps the words it had read as a reply that can be checked like any other, its Citations live; one the limit ended before any words has nothing to check (#3903); fails_when=the kept words lose their Citations or refuse the check, or an empty end can be checked
+  // protects=a request the run's limit ended with work still in the background keeps the words it had read as a reply that can be checked like any other; one the limit ended before any words has nothing to check (#3903); fails_when=the kept words refuse the check, or an empty end can be checked
   it("lets the words a request kept at the run's limit be checked, and nothing when it kept none", async () => {
     let asked = 0;
-    const run = runner(async (agent, request) => {
+    const run = runner(async (_agent, request) => {
       if (mindIdOf(request).startsWith("reply:")) return { kind: "finished", reply: "Checked." };
       asked += 1;
       if (asked === 2) return { kind: "finished", reply: "", backgroundStopped: true };
-      const search = structured<{ passages: { text: string }[] }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers ramp", cited: true },
-        }),
-      );
-      const text = search.passages[0]?.text ?? "";
-      const s1 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*212,000/)?.[1] ?? "";
-      const s2 = text.match(/(\[:\d+\.\d+[a-z]{2}\])\s*[^\n]*2027/)?.[1] ?? "";
       return {
         kind: "finished",
-        reply: `The ferry carried 212,000 passengers in 2025. ${s1} The second ramp opens in 2027. ${s2}`,
+        reply: "The ferry carried 212,000 passengers in 2025. The second ramp opens in 2027.",
         backgroundStopped: true,
       };
     });
@@ -491,7 +373,6 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await ctx.core.askInNote({ mindId: ctx.mindId, words: "start the preview, then summarise" });
     const kept = await ctx.waitForEndedTurn(1);
     expect(kept).toMatchObject({ state: "failed", problem: "background-stopped" });
-    expect(kept?.citations.map((each) => each.citation.check)).toEqual(["found", "found"]);
     await expect(ctx.core.checkReplyWithOwnAi(kept?.turnId ?? "")).resolves.toMatchObject({
       kind: "started",
     });
@@ -512,7 +393,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
 
   it("stops an active reply check cleanly via stopReplyCheck", async () => {
     const checkStarted = gate();
-    const run = runner(async (agent, request) => {
+    const run = runner(async (_agent, request) => {
       const targetId = mindIdOf(request);
       if (targetId.startsWith("reply:")) {
         checkStarted.reached();
@@ -522,16 +403,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
         });
         return { kind: "finished", reply: "" };
       }
-      const search = structured<{
-        passages: { text: string }[];
-      }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers", cited: true },
-        }),
-      );
-      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-      return { kind: "finished", reply: `${FERRY} ${s1}` };
+      return { kind: "finished", reply: FERRY };
     });
 
     const ctx = await setup(run.adapter);
@@ -604,14 +476,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
         );
         return { kind: "finished", reply: "" };
       }
-      const search = structured<{ passages: { text: string }[] }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers", cited: true },
-        }),
-      );
-      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-      return { kind: "finished", reply: `${FERRY} ${s1}` };
+      return { kind: "finished", reply: FERRY };
     });
 
     const ctx = await setup(run.adapter);
@@ -641,106 +506,6 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     const activity = await ctx.core.listAgentActivity(ctx.claude.pairing.id);
     expect(activity.filter((each) => each.tool === "report_check")).toEqual([]);
     expect(activity.filter((each) => each.tool === "check_mind_yourself")).toHaveLength(1);
-  });
-
-  it("retains old Document versions quoted by a landed reply across restart until the conversation is deleted (#3889)", async () => {
-    const run = runner(async (agent) => {
-      const search = structured<{ passages: { text: string }[] }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers", cited: true },
-        }),
-      );
-      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-      return { kind: "finished", reply: `${FERRY} ${s1}` };
-    });
-
-    const ctx = await setup(run.adapter);
-    const originalHash = ctx.report.contentHash;
-    await ctx.core.askInNote({ mindId: ctx.mindId, words: "How many passengers?" });
-    const turn = await ctx.waitForEndedTurn(1);
-    expect(turn?.citations).toHaveLength(1);
-    const conversationId = turn?.conversationId ?? "";
-
-    // Modify the cited Document on disk and reconcile so a newer contentHash exists alongside the old version.
-    await writeFile(
-      ctx.report.path,
-      "# Harbour Report\n\nUpdated ferry figures: 250,000 passengers in 2026.\n",
-    );
-    await ctx.core.reconcileDocuments();
-    const [updated] = await waitForProcessing(ctx.core, [ctx.report.id]);
-    expect(updated?.contentHash).not.toBe(originalHash);
-    await ctx.core.close();
-
-    // First restart: the landed reply still cites originalHash, so startup GC must keep its old version.
-    const reopened = await startCore(ctx.dataDir, {
-      canvasFiles: ctx.canvasFiles,
-      ownAi: run.adapter,
-      agents: await agentsAdapter(ctx.dataDir),
-    });
-    const versionsWhileKept = queryDatabase<{ content_hash: string }>(
-      ctx.dataDir,
-      "SELECT DISTINCT content_hash FROM passages WHERE document_id = ?",
-      [ctx.report.id],
-    ).map((row) => row.content_hash);
-    expect(versionsWhileKept).toContain(originalHash);
-
-    // Deleting the conversation releases the reply's citation, so the next restart collects originalHash.
-    await reopened.deleteNoteConversation(conversationId);
-    await reopened.close();
-
-    const afterDelete = await startCore(ctx.dataDir, {
-      canvasFiles: ctx.canvasFiles,
-      ownAi: run.adapter,
-      agents: await agentsAdapter(ctx.dataDir),
-    });
-    const versionsAfterDelete = queryDatabase<{ content_hash: string }>(
-      ctx.dataDir,
-      "SELECT DISTINCT content_hash FROM passages WHERE document_id = ?",
-      [ctx.report.id],
-    ).map((row) => row.content_hash);
-    expect(versionsAfterDelete).not.toContain(originalHash);
-    await afterDelete.close();
-  });
-
-  it("lands file-path [cite:/path/file: quote] tags as cant-check rather than not-found and persists them across restart (#3889)", async () => {
-    const run = runner(async () => ({
-      kind: "finished",
-      reply: `External note claim. [cite:/tmp/harbour-notes.md: ${FERRY}]`,
-    }));
-
-    const ctx = await setup(run.adapter);
-    await ctx.core.askInNote({ mindId: ctx.mindId, words: "Cite from a local file" });
-    const end = await ctx.waitForEndedTurn(1);
-    expect(end?.state).toBe("landed");
-    expect(end?.citations).toHaveLength(1);
-    expect(end?.citations[0]?.citation).toMatchObject({
-      check: "cant-check",
-      checkReason: null,
-      documentId: "",
-      documentName: "",
-      quote: FERRY,
-    });
-
-    const turnId = end?.turnId ?? "";
-    await ctx.core.close();
-
-    const reopened = await startCore(ctx.dataDir, {
-      canvasFiles: ctx.canvasFiles,
-      ownAi: run.adapter,
-      agents: await agentsAdapter(ctx.dataDir),
-    });
-    const persisted = (await reopened.noteTurnsForMind(ctx.mindId)).find(
-      (each) => each.id === turnId,
-    );
-    expect(persisted?.citations).toHaveLength(1);
-    expect(persisted?.citations[0]?.citation).toMatchObject({
-      check: "cant-check",
-      checkReason: null,
-      documentId: "",
-      quote: FERRY,
-    });
-    await reopened.close();
   });
 
   it("retains Document versions for ClaimCheck marks copied from a checked reply into a Note even after the conversation is deleted (#3889)", async () => {
@@ -779,14 +544,7 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
         );
         return { kind: "finished", reply: "Checked." };
       }
-      const search = structured<{ passages: { text: string }[] }>(
-        await agent.callTool({
-          name: "search",
-          arguments: { query: "ferry passengers", cited: true },
-        }),
-      );
-      const s1 = search.passages[0]?.text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ?? "";
-      return { kind: "finished", reply: `${FERRY} ${s1}` };
+      return { kind: "finished", reply: FERRY };
     });
 
     const ctx = await setup(run.adapter);
@@ -1030,7 +788,6 @@ describe("Note-input reply Citations and on-press Check (#3889)", () => {
     await core.askInNote({ mindId: mind.id, words: "How many passengers did the ferry carry?" });
     await expect.poll(ended, { timeout: 5_000 }).toBeDefined();
     const turnId = ended()?.turnId ?? "";
-    expect(ended()?.citations).toHaveLength(1);
 
     expect(await core.checkReplyWithOwnAi(turnId)).toMatchObject({
       kind: "problem",

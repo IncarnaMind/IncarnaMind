@@ -3,6 +3,7 @@ export const messages = {
   "agents.reason.chat-not-ready": "no AI model was ready",
   "agents.reason.consent": "it wasn’t allowed",
   "agents.reason.failed": "something went wrong",
+  "agents.reason.files-clear-failed": "couldn’t remove the conversation’s copies of your Documents",
   "agents.reason.invalid": "a request IncarnaMind couldn’t read",
   "agents.reason.local-mode": "everything was kept on this computer",
   "agents.reason.no-folders": "it had no Folders to read",

@@ -2,7 +2,6 @@ import { appendFile, copyFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type CoreAdapters, type EvidenceSearchResult, InvalidInputError } from "../../src/core";
-import { askAndFinish } from "../helpers/citations";
 import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -233,27 +232,6 @@ describe("Files IncarnaMind wrote aren't evidence", () => {
     await copyFile(saved.file.path, join(papers, "Neap tides.md"));
     const theirs = await indexed(core, join(papers, "Neap tides.md"));
     expect(theirs.ownFile).toBeNull();
-  });
-
-  test("an ordinary Answer's search still finds IncarnaMind's files", async () => {
-    const model = scriptedModel(
-      (call) =>
-        call.results.length === 0
-          ? { calls: [{ tool: "search_documents", input: { query: "spring tides full moon" } }] }
-          : { text: "Twice a month." },
-      { generate: judgesNothing },
-    );
-    const { core } = await setUp({ createChatModel: scriptedModels(model).createChatModel });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await exportMind(core, "Tides", NOTE);
-    const mind = await core.createMind({ title: "Questions" });
-    const client = await connectToMind(core, mind.id);
-    await askAndFinish(core, client, mind.id, "How often do spring tides come?");
-    // The search Tool's result, as the model read it: the export's text, beside the User's note.
-    const [, answered] = model.doStreamCalls;
-    const results = JSON.stringify(answered?.prompt ?? []);
-    expect(results).toContain("twice a month");
-    expect(results).toContain("pull together");
   });
 
   test("a sentence's check doesn't read IncarnaMind's files, and names the one that matched, for Count it", async () => {

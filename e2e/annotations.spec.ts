@@ -23,6 +23,7 @@ import {
   useLocalChatModel,
   wordsBox,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /**
  * Highlights and comments on a Document (#327): made from the viewer's selection
@@ -129,20 +130,12 @@ async function openPanel(window: Page, viewer: Locator): Promise<Locator> {
   const panel = window.getByTestId("annotations-panel");
   // It stays open across a viewer's reload, as a new version makes.
   if (await panel.isVisible()) return panel;
-  // Its button in the toolbar, or the Document's menu where a narrow toolbar folds it away.
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
-  if (await toggle.isVisible()) {
-    if ((await toggle.getAttribute("aria-pressed")) !== "true") await pointAndClick(window, toggle);
-  } else {
-    // Where a narrow toolbar folds the button away, the Document's menu has it: opened by the
-    // keyboard, which the window takes before its first pointer press does.
-    const more = viewer.getByTestId("document-file-menu").first();
-    await more.focus();
-    await window.keyboard.press("Enter");
-    const item = window.getByTestId("document.showAnnotations").first();
-    await expect(item).toBeVisible({ timeout: 5_000 });
-    await item.click();
-  }
+  const more = viewer.getByTestId("document-file-menu").first();
+  await more.focus();
+  await window.keyboard.press("Enter");
+  const item = window.getByTestId("document.showAnnotations").first();
+  await expect(item).toBeVisible({ timeout: 5_000 });
+  await item.click();
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -185,8 +178,12 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   // Its colour, from the highlight's own menu.
   await pointAndClick(window, popover.getByTestId("annotation-colour-pink"));
   await expect(viewer.locator("[data-annotation-id]").first()).toHaveClass(/pink/);
-  // Esc closes the note.
+  // Esc and an outside press both close the note.
   await window.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await pointAndClick(window, noteMark(viewer));
+  await expect(popover).toBeVisible();
+  await pointAndClick(window, window.getByTestId("viewer-title"));
   await expect(popover).toHaveCount(0);
 
   // Its Document's tab lists it, with its quote, note and Location.
@@ -202,10 +199,6 @@ test("by the mouse: a highlight is drawn in the page, noted, recoloured, listed 
   await row.click({ button: "right" });
   await expect(window.getByTestId("annotation.collect")).toContainText("Collect into a note");
   await window.keyboard.press("Escape");
-
-  // The Library's row says it has one.
-  await pointAndClick(window, window.getByTestId("open-library"));
-  await expect(window.getByTestId("library-annotation-count").first()).toHaveText("1");
 
   // Delete, with Undo that puts it back: back in the Document's tab.
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
@@ -447,8 +440,8 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
   const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
-  await useLocalChatModel(window);
+  // An AI of the User's, so the toolbar keeps the area pick: with none it offers no Ask (#3764).
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [path]);
   await expectReadyDocuments(window, 1);
   await openDocumentAt(window, { documentId: await documentIdOf(window) });
@@ -480,6 +473,137 @@ test("a PDF's area is highlighted from ⌘K, drawn as a region, listed with its 
   await window.keyboard.press("ControlOrMeta+z");
   await expect(wash).toHaveCount(0);
   await expect(panel.getByTestId("annotation-row")).toHaveCount(0);
+  await app.close();
+});
+
+/** How many of the page's drawn pixels under `target` are ink. */
+async function inkUnder(page: Locator, target: Locator): Promise<number> {
+  const box = await target.boundingBox();
+  if (!box) throw new Error("The mark isn't in view.");
+  return page.evaluate((element, at) => {
+    const canvas = element.querySelector("canvas");
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return -1;
+    const sheet = canvas.getBoundingClientRect();
+    const ratio = canvas.width / sheet.width;
+    const x = Math.max(0, Math.floor((at.x - sheet.left) * ratio));
+    const y = Math.max(0, Math.floor((at.y - sheet.top) * ratio));
+    const width = Math.min(canvas.width - x, Math.ceil(at.width * ratio));
+    const height = Math.min(canvas.height - y, Math.ceil(at.height * ratio));
+    if (width <= 0 || height <= 0) return 0;
+    const pixels = context.getImageData(x, y, width, height).data;
+    let ink = 0;
+    for (let index = 0; index < pixels.length; index += 4) {
+      // Small words are drawn grey at their edges: anything darker than the paper is ink.
+      if ((pixels[index] as number) < 200) ink++;
+    }
+    return ink;
+  }, box);
+}
+
+/** `target`'s box as fractions of `page`'s. */
+async function placeOn(page: Locator, target: Locator) {
+  const sheet = await page.boundingBox();
+  const box = await target.boundingBox();
+  if (!sheet || !box) throw new Error("The page or the mark isn't in view.");
+  return {
+    x: (box.x - sheet.x) / sheet.width,
+    y: (box.y - sheet.y) / sheet.height,
+    width: box.width / sheet.width,
+    height: box.height / sheet.height,
+  };
+}
+
+test("on a turned page and a page Fit width drew smaller, a highlight lands on its words and an area highlight stays where it was drawn (#1464)", async () => {
+  const path = join(sources, "Ledger.pdf");
+  await writeFile(
+    path,
+    buildPdf([
+      { lines: ["Harbour ledger"] },
+      { lines: ["Rotated ledger column", "Berth 7 rotated total 1,204"], rotation: 90 },
+      {
+        lines: ["Wide ledger"],
+        placed: [{ text: "Right edge total 4,812", x: 1060, y: 400 }],
+        size: [1224, 792],
+      },
+    ]),
+  );
+  const { app, window } = await launchApp(dataDir);
+  await setWindowSize(app, window, 1440, 900);
+  await dismissChatSetup(window);
+  await useLocalChatModel(window);
+  await addDocuments(window, [path]);
+  await expectReadyDocuments(window, 1);
+  await openDocumentAt(window, { documentId: await documentIdOf(window) });
+  const viewer = window.getByTestId("viewer");
+
+  for (const [number, words, area] of [
+    [2, "Berth 7 rotated total 1,204", "Rotated ledger column"],
+    [3, "Right edge total 4,812", "Wide ledger"],
+  ] as const) {
+    await window.getByTestId("pdf-page-number").fill(String(number));
+    await window.getByTestId("pdf-page-number").press("Enter");
+    const page = viewer.locator(`[data-page-number="${number}"]`);
+    await expect(page).toHaveAttribute("data-drawn", "true");
+    const line = (text: string) =>
+      page.locator(".textLayer span").filter({ hasText: text }).first();
+    await expect(line(words)).toBeInViewport();
+
+    // Words selected along their line from inside it, as a person drags over them: down a
+    // turned page's. A press that lands between glyphs can anchor the selection elsewhere: again.
+    await expect(async () => {
+      await clearSelection(window);
+      const box = await line(words).boundingBox();
+      if (!box) throw new Error("The words aren't in view.");
+      const across = box.width >= box.height;
+      const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await window.mouse.move(across ? box.x + 2 : middle.x, across ? middle.y : box.y + 2, {
+        steps: 4,
+      });
+      await window.mouse.down();
+      await window.mouse.move(
+        across ? box.x + box.width - 2 : middle.x,
+        across ? middle.y : box.y + box.height - 2,
+        { steps: 12 },
+      );
+      await window.mouse.up();
+      const selected = (await window.evaluate(() => getSelection()?.toString())) ?? "";
+      expect(selected).toContain("total");
+      expect(words).toContain(selected.trim());
+    }).toPass();
+    await pointAndClick(window, window.getByTestId("viewer-selection-highlight-yellow"));
+    const mark = page.locator("[data-annotation-id]").first();
+    await expect(mark).toContainText("total");
+    await expect(page.locator("[data-annotation-id]")).toHaveCount(1);
+    // Kept by its words, the highlight lies on their ink.
+    expect(await inkUnder(page, mark)).toBeGreaterThan(20);
+
+    // Kept by its place on the page, an area highlight stays where it was drawn, through a zoom.
+    await runCommand(window, "viewer.area.highlight", "Highlight an area");
+    const region = await line(area).boundingBox();
+    if (!region) throw new Error("The area's words aren't in view.");
+    await window.mouse.move(region.x - 6, region.y - 6, { steps: 4 });
+    await window.mouse.down();
+    await window.mouse.move(region.x + region.width + 6, region.y + region.height + 6, {
+      steps: 10,
+    });
+    await window.mouse.up();
+    const wash = viewer.getByTestId("annotation-area");
+    await expect(wash).toHaveCount(1);
+    const drawn = await placeOn(page, wash);
+    expect(await inkUnder(page, wash)).toBeGreaterThan(20);
+    await window.getByTestId("pdf-zoom-in").click();
+    await expect(window.getByTestId("pdf-fit-width")).toHaveAttribute("aria-pressed", "false");
+    await expect(async () => {
+      const zoomed = await placeOn(page, wash);
+      for (const side of ["x", "y", "width", "height"] as const) {
+        expect(Math.abs(zoomed[side] - drawn[side])).toBeLessThan(0.005);
+      }
+    }).toPass();
+    await window.getByTestId("pdf-fit-width").click();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(wash).toHaveCount(0);
+  }
   await app.close();
 });
 
@@ -630,11 +754,16 @@ test("a PDF zoom closes a selection's menu with its words", async () => {
 async function viewerWidth(window: Page, wanted: number): Promise<void> {
   await window.evaluate(async (width) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const layout = await bridge.getLayout("main");
     const groups = document.querySelector('[data-testid="tab-groups"]');
     if (!groups) throw new Error("No groups.");
     const room = groups.getBoundingClientRect().width - 1;
     if (room - width <= 0) throw new Error(`The viewer width ${width} leaves no room in ${room}.`);
-    await bridge.changeLayout("main", { type: "resize", widths: [room - width, width] });
+    const viewerAt = layout.groups.findLastIndex((group) =>
+      group.tabs.some((tab) => tab.item.kind === "document"),
+    );
+    const widths = viewerAt === 0 ? [width, room - width] : [room - width, width];
+    await bridge.changeLayout("main", { type: "resize", widths });
   }, wanted);
   await expect
     .poll(async () => (await window.getByTestId("viewer").last().boundingBox())?.width ?? 0)
@@ -653,15 +782,10 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
   };
   const words = "4% is held";
   await highlight(window, viewer, words);
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
   const panel = window.getByTestId("annotations-panel");
   const panelClose = window.getByTestId("annotations-close");
-  // The three ways close the list in either form: its ×, Esc, and the pressed toolbar button.
   const close = async () => {
-    if (await panel.isVisible()) {
-      if (await toggle.isVisible()) await pointAndClick(window, toggle);
-      else await pointAndClick(window, panelClose);
-    }
+    if (await panel.isVisible()) await pointAndClick(window, panelClose);
     await expect(panel).toHaveCount(0);
   };
   const listName = (language: "en" | "zh-CN") =>
@@ -673,25 +797,24 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
       await viewerWidth(window, width);
       await ensureViewer();
       await close();
-      await pointAndClick(window, toggle);
+      await openPanel(window, viewer);
       await expect(panel).toBeVisible();
       expect((await header.boundingBox())?.height, `header at ${width}`).toBe(36);
-      await expect(viewer.getByTestId("viewer-open-externally")).toBeVisible();
       await expect(header.getByTestId("document-file-menu").first()).toBeVisible();
+      await pointAndClick(window, header.getByTestId("document-file-menu").first());
+      await expect(window.getByTestId("document.openExternally").first()).toBeVisible();
+      await window.keyboard.press("Escape");
       if (width < 760) {
         await expect(panel).toHaveClass(/annotations-panel--in-place/);
         const panelBox = await panel.boundingBox();
         const headerBox = await header.boundingBox();
         if (!panelBox || !headerBox) throw new Error("The list or the toolbar has no box.");
         expect(panelBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
-        // The page's own controls are dimmed and out of reach; the list's own stay live.
-        expect(
-          await header
-            .locator("[inert] > *")
-            .first()
-            .evaluate((element) => getComputedStyle(element).opacity),
-        ).toBe("0.4");
-        await expect(viewer.getByTestId("viewer-open-externally")).toBeEnabled();
+        // The page's own controls are out of reach; the list's own stay live.
+        await expect(header.locator("[inert]")).toHaveCount(1);
+        await pointAndClick(window, header.getByTestId("document-file-menu").first());
+        await expect(window.getByTestId("document.openExternally").first()).toBeEnabled();
+        await window.keyboard.press("Escape");
       } else {
         await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
         const pageBox = await viewer.getByTestId("viewer-text").boundingBox();
@@ -709,18 +832,12 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
       await pointAndClick(window, panelClose);
       await expect(panel).toHaveCount(0);
       // Esc, from the list.
-      await pointAndClick(window, toggle);
+      await openPanel(window, viewer);
       await window.getByTestId("annotations-list").click();
       await window.keyboard.press("Escape");
       await expect(panel).toHaveCount(0);
-      // The pressed toolbar button, where the toolbar still shows it.
-      await pointAndClick(window, toggle);
-      if (await toggle.isVisible()) {
-        await expect(toggle).toHaveAttribute("aria-pressed", "true");
-        await pointAndClick(window, toggle);
-      } else {
-        await pointAndClick(window, panelClose);
-      }
+      await openPanel(window, viewer);
+      await pointAndClick(window, panelClose);
       await expect(panel).toHaveCount(0);
     }
   }
@@ -729,19 +846,19 @@ test("the list takes the page's place below 760 and sits beside it from 760, in 
   await viewerWidth(window, 700);
   await ensureViewer();
   await expect(panel).toHaveCount(0);
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await pointAndClick(window, panel.getByTestId("annotation-quote").first());
   await expect(panel).toHaveCount(0);
   await expect(viewer.locator("[data-annotation-id]").first()).toContainText(words);
 
   // Resizing: a widened in-place list becomes the pane; a narrowed pane closes and keeps the page.
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await expect(panel).toHaveClass(/annotations-panel--in-place/);
   await viewerWidth(window, 800);
   await ensureViewer();
   await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
   await close();
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   await expect(panel).not.toHaveClass(/annotations-panel--in-place/);
   await viewerWidth(window, 700);
   await ensureViewer();
@@ -820,26 +937,35 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await viewerWidth(window, 760);
     const left = viewers.nth(0);
     const right = viewers.nth(1);
-    const leftToggle = left.getByTestId("viewer-annotations-toggle");
-    const rightToggle = right.getByTestId("viewer-annotations-toggle");
     // One viewer's list opens in that viewer only; the same Document's other viewer is untouched.
-    await pointAndClick(window, rightToggle);
+    await openPanel(window, right);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
-    await expect(rightToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "false");
-    await pointAndClick(window, window.getByTestId("annotations-close"));
+    await expect(right.getByTestId("annotations-panel")).toBeVisible();
+    await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
+    // Move to the other viewer before the next frame, while the old list is returning focus.
+    const menu = left.getByTestId("document-file-menu").first();
+    await right.getByTestId("annotations-close").evaluate(
+      (close: HTMLButtonElement, target) => {
+        close.click();
+        target.focus();
+        return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      },
+      await menu.elementHandle(),
+    );
     await expect(window.getByTestId("annotations-panel")).toHaveCount(0);
-    await pointAndClick(window, leftToggle);
+    await expect(menu).toBeFocused();
+    await openPanel(window, left);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
-    await expect(rightToggle).toHaveAttribute("aria-pressed", "false");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("annotations-close"));
+    await expect(menu).toBeFocused();
 
     // A narrow copy never disables or closes the wide viewer's list.
     await viewerWidth(window, 405);
-    await expect(rightToggle).toBeHidden();
-    await pointAndClick(window, leftToggle);
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await openPanel(window, left);
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
+    await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
@@ -847,7 +973,7 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await pointAndClick(window, left);
     await pointAndClick(window, left.getByTestId("document-file-menu").first());
     await pointAndClick(window, window.getByTestId("document.showAnnotations").first());
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
     await runCommand(
@@ -857,7 +983,7 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
         ? "Show this Document’s highlights and comments"
         : "显示这个文档的高亮和批注",
     );
-    await expect(leftToggle).toHaveAttribute("aria-pressed", "true");
+    await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await pointAndClick(window, window.getByTestId("annotations-close"));
 
@@ -895,8 +1021,7 @@ test("the in-place list fills the viewer, scrolls, and its × closes it", async 
   };
   await viewerWidth(window, 700);
   await showViewer();
-  const toggle = viewer.getByTestId("viewer-annotations-toggle");
-  await pointAndClick(window, toggle);
+  await openPanel(window, viewer);
   const panel = window.getByTestId("annotations-panel");
   await expect(panel).toBeVisible();
   await expect(panel).toHaveClass(/annotations-panel--in-place/);

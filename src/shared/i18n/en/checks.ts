@@ -19,6 +19,9 @@ export const messages = {
   "checks.file.beyondReach":
     "This file is in a Folder your AI can’t read. Check its Folders in Settings.",
   "checks.file.busy": "This file is being checked already.",
+  "checks.file.conversationOnly":
+    "{agent} can’t check files. Choose {names} in Settings › AI to check them.",
+  "checks.file.conversationOnly.none": "{agent} can’t check files. Install {names} to check them.",
   "checks.file.exportWord": "Export to Word with comments",
   "checks.file.more": "More options",
   "checks.file.none": "This file has no sentences to check.",
@@ -29,16 +32,22 @@ export const messages = {
   "checks.head.against.all.uncounted": "against all Documents",
   "checks.head.against.none": "against “{scope}” (no Documents)",
   "checks.head.against.one": "against “{scope}” (1 Document)",
+  "checks.head.against.reach": "against the {count} Documents {agent} can read",
+  "checks.head.against.reach.one": "against the 1 Document {agent} can read",
   "checks.head.against.uncounted": "against “{scope}”",
   "checks.head.checked": "{count} sentences checked against “{scope}”.",
   "checks.head.checked.all": "{count} sentences checked against all Documents.",
   "checks.head.checked.all.one": "1 sentence checked against all Documents.",
   "checks.head.checked.one": "1 sentence checked against “{scope}”.",
+  "checks.head.checked.reach":
+    "{count} sentences checked against the Documents {agent} could read.",
+  "checks.head.checked.reach.one": "1 sentence checked against the Documents {agent} could read.",
   "checks.head.done": "Check done",
   "checks.head.notChecked": "Not checked yet",
   "checks.head.progress": "{done} of {total}",
   "checks.head.sentences": "{count} sentences",
   "checks.head.sentences.one": "1 sentence",
+  "checks.inConversation.request": "Check this note against my Documents.",
   "checks.problem.cannot-read":
     "This can’t be read whole. Choose a smaller Document, or fewer Documents.",
   "checks.problem.failed": "Couldn’t check",
@@ -92,6 +101,7 @@ export const messages = {
   "checks.running.reading": "Waiting for the Documents to be read…",
   "checks.smallModel": "Small model: its verdicts may be wrong. A larger one is more reliable.",
   "checks.stop": "Stop",
+  "checks.resultsUnreadable": "Couldn’t read the results",
   "checks.tryAgain": "Try again",
   "checks.uncovered": "Your Documents don’t cover most of this",
 } as const satisfies Record<string, string>;

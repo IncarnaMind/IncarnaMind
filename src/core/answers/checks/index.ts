@@ -42,7 +42,7 @@ import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/re
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
 import { judgesUnreliably } from "../../../shared/smallModel";
-import { recordCheckUnread } from "../../../shared/unreadFiles";
+import { verificationOf } from "../../../shared/verification";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   type ChatModelChoice,
@@ -77,7 +77,6 @@ import {
   type SearchScope,
   type TextPlace,
   type TextStretch,
-  type UnreadFile,
   type UnsupportedReason,
 } from "../../api";
 import type { Consent } from "../../consent";
@@ -104,8 +103,6 @@ import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
-import { withoutDateSuffix } from "../../providers/catalog";
-import { type CheckPathsOverride, quickLooksFirst } from "../../providers/catalog/checkPaths";
 import type { PreparedChatModel } from "../../providers/chat";
 import { type RecordCiteSource, recordCiteLibrary } from "../../recordCites/documents";
 import { parseRecordCite, recordCiteTokens } from "../../recordCites/parser";
@@ -117,32 +114,36 @@ import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { inCheck } from "./checkedText";
+import { checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
+import { chosenMark, emptyInReach } from "./chosenScopeReach";
 import {
   type CheckedCitation,
   type ClaimCheckDependencies,
   type ClaimCheckRequest,
   createClaimCheck,
 } from "./claimCheck";
+import { searchableIdsOf } from "./claimCheckDocuments";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
-import { createFastPaths } from "./fastPaths";
-import { withFileChecks } from "./fileChecks";
-import {
-  type CheckDraw,
-  type CheckShare,
-  createJudgedOutside,
-  retainedEvidenceOf,
-} from "./judgedOutside";
+import { enrichOutsideResult } from "./excludedOutside";
+import { routeCheckContent, withFileChecks } from "./fileChecks";
+import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
+import { byTheUser, checkWrites } from "./keptApplied";
 import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./mindCheck";
+import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
+import { recordOutsideCheckUse } from "./outsideMark";
+import { heldWhileRead, SEARCHED_BEFORE_START, scannedPagesLanded } from "./pagesReading";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
   unplacedRecordCites,
   withRecordCites,
 } from "./recordCites";
+import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
+import { markWithScanQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -166,7 +167,6 @@ import { framingReader } from "./standing";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
-import { createWrittenCheck, type WrittenCheckOptions } from "./written";
 
 /**
  * What the "checks" flow sends: the sentences checked, with their paragraphs,
@@ -233,12 +233,11 @@ export interface ChecksOptions
     VerifyOptions,
     | "document"
     | "onStatus"
-    | "readText"
-    | "readUnits"
+    | "readUnitsInPages"
     | "readTables"
     | "readSlides"
     | "readWordBlocks"
-    | "readScanned"
+    | "existingCheck"
     | "createCheck"
     | "recordAiUse"
     | "unread"
@@ -323,8 +322,6 @@ export interface ChecksOptions
    * of (#3005): this call's or an earlier one's; null for any other Document, and with no `callIn`.
    */
   callMark?(callIn: string | null, documentId: string): BatchCall | null;
-  /** Which written sentences take the fast paths, instead of the list beside the catalog. */
-  checkPaths?: CheckPathsOverride;
   consent: Consent;
   /** Local mode: only models on this computer. */
   localOnly(): boolean;
@@ -339,6 +336,8 @@ export interface ChecksOptions
       unsearchable(documentIds: readonly string[] | null): { reading: number; unreadable: number };
       /** Every live Document's names: what the Citations a sentence already has are named by. */
       names(): readonly LiveDocument[];
+      /** The Documents usable while their scanned pages are still read (#3289). */
+      stillReading(): readonly string[];
       /** The live Documents of these, in the order given. */
       live(documentIds: readonly string[]): Document[];
       /** A live Document's Passages, in reading order. */
@@ -369,9 +368,9 @@ export interface ChecksOptions
   checkingEarly(event: MindCheckEarly): void;
   decision?: MindCheckOptions["decision"];
   libraryLists?: ClaimCheckDependencies["libraryLists"];
-  /** How far the check of what the assistant wrote is (./written). */
-  writtenProgress: WrittenCheckOptions["progress"];
   engine: AnswerEngine;
+  ownAiCheckSentences?: OwnAiNarrowRunner;
+  ownAiCheckRunning?(mindId: string): boolean;
   retention: Pick<VersionRetention, "retain" | "retainedBy">;
   now(): Date;
 }
@@ -488,6 +487,7 @@ const citationAttributes = (citation: CitationAttributes): CitationAttributes =>
   ...(citation.yourNoteAt && { yourNoteAt: citation.yourNoteAt }),
   check: citation.check,
   checkReason: citation.checkReason,
+  ...(citation.unsure && citation.unsure.length > 0 && { unsure: citation.unsure }),
   ...(citation.id && { id: citation.id }),
 });
 
@@ -533,7 +533,7 @@ function withJudgment(check: ClaimCheckBasis, result: ClaimJudgment, at: string)
           reason: result.reason,
           detail: result.detail,
           ...(result.detailDocumentId ? { detailDocumentId: result.detailDocumentId } : {}),
-          evidence: null,
+          evidence: evidenceOf(result.evidence ?? null),
           says: null,
           unsupported: null,
           calculation: null,
@@ -734,12 +734,16 @@ function chooseInput(value: unknown): ChooseRecordCiteSourceInput {
 
 export function createChecks(given: ChecksOptions) {
   const files = given.fileTarget?.content;
-  const options = files ? { ...given, content: withFileChecks(given.content, files) } : given;
+  const options = {
+    ...given,
+    content: checkWrites(files ? withFileChecks(given.content, files) : given.content),
+  };
   const { content, chat } = options;
   /** A Note's own title; an Answer's sentences have none. */
   const titleOf = (targetId: string) =>
     replyTurnIdOf(targetId) !== null ? "" : (options.mindTitle?.(targetId) ?? "");
 
+  const landings = scannedPagesLanded(options.now);
   function noteResult(
     check: ClaimCheckAttributes,
     result: ClaimCheckResult,
@@ -751,13 +755,16 @@ export function createChecks(given: ChecksOptions) {
     previous: ClaimCheckAttributes | null = null,
     sameText?: EarlierCheck,
     alreadyInNote = true,
+    outside?: { from?: string; reach?: ReadonlySet<string> },
   ): ClaimCheckAttributes {
     // An earlier result is kept for the words it judged only: words edited since are new (#3087).
     const before = previous?.text === check.text ? previous : check;
-    const behindAnotherWall = (citation: CitationAttributes | null | undefined) => {
-      const wall = citation?.documentId ? options.walledDocument(citation.documentId) : null;
+    const walledOff = (documentId: string) => {
+      const wall = options.walledDocument(documentId);
       return wall !== null && wall !== options.walledFolder(mindId);
     };
+    const behindAnotherWall = (citation: CitationAttributes | null | undefined) =>
+      !!citation?.documentId && walledOff(citation.documentId);
     if (
       result.verdict === "not-checked" &&
       result.reason === "kept-inside" &&
@@ -808,16 +815,20 @@ export function createChecks(given: ChecksOptions) {
         carried = sameText;
       }
     }
+    const searchedFrom = outside?.from ?? check.checkedAt;
+    // Pages the AI that judged it may not read wouldn't back it once read either (#4292).
+    const inReach = (id: string) => outside?.reach?.has(id) ?? true;
+    const reading = () =>
+      [...options.documents.stillReading(), ...landings.since(searchedFrom)].filter(inReach);
+    const sentence = { blocks, check, mindId, reading, readable: (id: string) => !walledOff(id) };
+    result = heldWhileRead(result, options.documents, sentence, scopeOf);
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
-    return withResult(
-      carried ? judgedAs(check, carried) : check,
+    return markWithScanQuotes(
+      withResult(carried ? judgedAs(check, carried) : check, result, at, sourceText, priorParts),
       result,
-      at,
-      sourceText,
-      priorParts,
     );
   }
   /** The requests running, by id: how to stop each, and its Mind. */
@@ -1116,12 +1127,6 @@ export function createChecks(given: ChecksOptions) {
     });
   }
 
-  function recordUnread(blocks: Y.XmlFragment, request: string, files: readonly UnreadFile[]) {
-    if (!blocks.doc) return;
-    const requests = new Set(markedSentences(blocks).map(({ check }) => check.request));
-    recordCheckUnread(blocks.doc, request, files, requests);
-  }
-
   function leftOutOf(mindId: string, checked: CheckedDocument = {}): CheckedDocument {
     const original = options.originalOf(mindId);
     return {
@@ -1152,11 +1157,11 @@ export function createChecks(given: ChecksOptions) {
     const folderId = oneFolderOf(wanted);
     const inChosen = chosen !== null && wanted !== null && (own === null || folderId !== own);
     // An own Folder that holds no Document searches everything, as "Search all Documents" does.
-    const marked: ClaimCheckScope = inChosen
-      ? { folderId: own, widened: false, chosen: wanted }
-      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const leftOut = leftOutOf(mindId, checked);
     const resolved = options.scopeDocuments(wanted, mindId);
+    const marked: ClaimCheckScope = inChosen
+      ? chosenMark(own, wanted, resolved, searched)
+      : { folderId: own, widened: walled ? false : allDocuments || own !== folderId };
     const scope = options.evidence.scope(mindId, resolved, leftOut);
     const searchable = options.documents.searchableCount(scope.documentIds);
     // A Document not read yet has no Passages, so it counted as none (#3906).
@@ -1230,28 +1235,17 @@ export function createChecks(given: ChecksOptions) {
       owner?.check ?? (priorOwners.length === 1 ? priorOwners[0]?.check : undefined);
     const prior = physicalPrior?.text === sentence.text ? physicalPrior : undefined;
     const previous = earlierOf(owner ? owner.check : prior, owner?.parts ?? prior?.parts);
-    const check: ClaimCheckAttributes = {
+    const check: ClaimCheckAttributes = checkingMark({
       id: input.part?.id ?? randomUUID(),
       request: input.requestId,
       action: input.action,
-      state: "checking",
-      reason: null,
-      detail: null,
       providerId: prepared.provider.id,
       modelId: prepared.modelId,
       text: sentence.text,
-      evidence: null,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
       scope: owner?.check?.scope ?? scope,
-      versions: [],
-      excluded: [],
       checkedAt: startedAt,
       judgedWith: { framing },
-    };
+    });
     const priorFigures =
       allMarks(blocks).find(
         (mark) =>
@@ -1338,7 +1332,42 @@ export function createChecks(given: ChecksOptions) {
     const { scope: evidenceScope, marked: scope } = check;
 
     const ready = await prepare(input.model ?? options.defaultModel());
-    if (!ready.ok) return ready.result;
+    if (!ready.ok) {
+      const { ownAiCheckSentences } = options;
+      if (
+        !input.model &&
+        ready.result.kind === "not-ready" &&
+        ready.result.readiness.reason === "no-provider" &&
+        ownAiCheckSentences
+      ) {
+        if (options.ownAiCheckRunning?.(mindId)) return { kind: "cancelled" };
+        if (signal.aborted) return { kind: "cancelled" };
+        if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
+        return runNarrowCheckOnOwnAi({
+          content,
+          input,
+          scope,
+          unread: options.unread(check.wanted),
+          signal,
+          select: (blocks) => selectedSentences(blocks, stretches),
+          ownerOf: (blocks) => (input.part ? partOwner(blocks, input.part) : null),
+          removeOpinion,
+          recordOpinions: (blocks) => recordOpinions(blocks, []),
+          recordUnread,
+          framingOf: framingReader(titleOf(mindId)),
+          settleChecking,
+          failChecking: (blocks, id, reason, detail, at) =>
+            updateCheck(blocks, id, (e) =>
+              notCheckedMark(e, blocks, { withResult: noteResult, mindId, at }, reason, detail),
+            ),
+          retainEvidence,
+          now: options.now,
+          run: ownAiCheckSentences,
+          fallback: ready.result,
+        });
+      }
+      return ready.result;
+    }
     if (signal.aborted) return { kind: "cancelled" };
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
@@ -1571,6 +1600,7 @@ export function createChecks(given: ChecksOptions) {
         leftOutOf(mindId, { documentIds: [...citedIds] }),
       ),
     searchableCount: (documentIds) => options.documents.searchableCount(documentIds),
+    stillReading: () => options.documents.stillReading(),
     prepare,
     waitsForRemovedModel: (own) => options.chat.waitsForRemovedModel(own),
     prepareQuietly: (choice) => prepareQuietly(choice, WATCH_SENDS),
@@ -1587,6 +1617,7 @@ export function createChecks(given: ChecksOptions) {
 
   const verify = createVerify({
     ...options,
+    lifetime: options.closed,
     log: options.watch.log,
     documentVersions: options.watch.documentVersions,
     prepare,
@@ -1602,9 +1633,7 @@ export function createChecks(given: ChecksOptions) {
     track,
   });
 
-  const searched = (documentIds: readonly string[] | null) =>
-    options.documents.searchableBySize(documentIds).map((each) => each.id);
-
+  const searched = (ids: readonly string[] | null) => searchableIdsOf(options.documents, ids);
   const mindCheck = createMindCheck({
     ...options,
     lifetime: options.closed,
@@ -1649,12 +1678,7 @@ export function createChecks(given: ChecksOptions) {
   };
   const contentForTarget = (targetId: string) =>
     replyTurnIdOf(targetId) !== null && options.replyTarget ? options.replyTarget.content : content;
-  const judgedContent: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> = {
-    read: (targetId, look) => contentForTarget(targetId).read(targetId, look),
-    edit: (targetId, change) => contentForTarget(targetId).edit(targetId, change),
-    readSettings: (targetId, look) => contentForTarget(targetId).readSettings(targetId, look),
-    editSettings: (targetId, change) => contentForTarget(targetId).editSettings(targetId, change),
-  };
+  const judgedContent = routeCheckContent(contentForTarget);
 
   const { libraryLists } = options;
   const judgedOutside = createJudgedOutside({
@@ -1669,21 +1693,22 @@ export function createChecks(given: ChecksOptions) {
       (options.documents.live([documentId])[0]?.citedBy ?? null) !== null,
     requireMind: (targetId) => options.requireMind(scopeMindOf(targetId)),
     titleOf,
-    withResult: (check, result, at, blocks, targetId, sourceText) =>
-      noteResult(
-        check,
+    withResult: (check, result, at, blocks, targetId, text, from, reach) => {
+      const id = scopeMindOf(targetId);
+      const next = enrichOutsideResult(
+        check.text,
         result,
-        at,
-        blocks,
-        scopeMindOf(targetId),
-        sourceText,
-        undefined,
-        null,
-        undefined,
-        false,
-      ),
+        () => scopeOf(id, false).check.scope.excluded,
+        () => scopeOf(id, check.scope.widened).check.scope.documentIds,
+        options.documents,
+        blocks.doc ? (verificationOf(blocks.doc)?.documentId ?? null) : null,
+      );
+      const ran = { from: from ?? SEARCHED_BEFORE_START, reach };
+      return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, ran);
+    },
     keepEvidence: (targetId, versions) => keepEvidenceOn(targetId, versions),
     retainEvidence: (targetId) => retainEvidenceOn(contentForTarget(targetId), targetId),
+    unread: options.unread,
     onRetainError: (targetId, error) => {
       options.watch.log.warn("checks.retainEvidence.failed", {
         mindId: targetId,
@@ -1691,64 +1716,6 @@ export function createChecks(given: ChecksOptions) {
       });
     },
     now: options.now,
-  });
-
-  /**
-   * The quick model that looks first at a write's sentences checked on `prepared` (./fastPaths):
-   * another model than the Answers model, so none once the User has set the quick-tasks model to
-   * it; listed beside the catalog with this Answers model; and on the same provider, so the same
-   * service.
-   */
-  async function quickModelOf(prepared: PreparedChatModel): Promise<PreparedChatModel | null> {
-    const answers = { providerId: prepared.provider.id, modelId: prepared.modelId };
-    const quick = chat.quickTasksModel(answers);
-    const { catalogId } = prepared.provider;
-    const looks =
-      quick !== null &&
-      quick.providerId === answers.providerId &&
-      withoutDateSuffix(quick.modelId) !== withoutDateSuffix(answers.modelId) &&
-      quickLooksFirst(
-        { catalogId, modelId: answers.modelId },
-        { catalogId, modelId: quick.modelId },
-        options.checkPaths,
-      );
-    return looks ? prepareQuietly(quick, WRITTEN_SENDS) : null;
-  }
-
-  const firstLook = createFastPaths({
-    citationSource: (passageId) => options.documents.citationSource(passageId),
-    pageTexts: (documentId, contentHash, from, to) =>
-      options.documents.pageTexts(documentId, contentHash, from, to),
-    othersHoldTerms: (text, documentId, scope) =>
-      options.documents.othersHoldTerms(text, documentId, scope.documentIds ?? undefined, [
-        ...scope.excluded.keys(),
-      ]),
-    walled: (documentId) => options.walledDocument(documentId) !== null,
-    versionNow: (documentId) => options.documents.live([documentId])[0]?.contentHash ?? null,
-  });
-
-  const written = createWrittenCheck({
-    ...options,
-    prepare: (answer) =>
-      prepareQuietly({ providerId: answer.provider.id, modelId: answer.modelId }, WRITTEN_SENDS),
-    widened: ({ provider: { service } }) => waitsFor(service, WRITTEN_SENDS),
-    quickModel: quickModelOf,
-    firstLook,
-    claimCheck: unaskedCheck,
-    scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
-    evidenceReady,
-    citedNow,
-    withResult: noteResult,
-    read: (mindId, look) => content.read(mindId, look),
-    retainEvidence,
-    ...(options.sortTimeLimit && { sortTimeLimit: options.sortTimeLimit }),
-    track,
-    settleStopped,
-    // A write a Redo brings back was ended by its Undo: its check runs no more.
-    settleBroughtBack: (mindId, request) => {
-      if (!options.closed.aborted) settleChecking(mindId, request);
-    },
-    progress: options.writtenProgress,
   });
 
   /**
@@ -1864,12 +1831,6 @@ export function createChecks(given: ChecksOptions) {
   return {
     ...verify,
 
-    /** What the assistant wrote in a Mind, checked once it lands, the turn not waiting (./written). */
-    checkWritten: written.checkWritten,
-
-    /** A Mind changed: the check of a write an Undo took away ends (./written). */
-    mindChanged: written.mindChanged,
-
     /** An Answer's sentences with Citations, checked before it ends (./answerCheck). */
     checkAnswer: answerCheck.check,
     /** What judging an Answer's sentences would cost (#2311); null when nothing is left to judge. */
@@ -1943,76 +1904,42 @@ export function createChecks(given: ChecksOptions) {
     checkMind: (input: unknown) => mindCheck.checkMind(input),
     checkMindOutside: (mindId: string, reach: ReadonlySet<string>, outsideLists?: LibraryLists) =>
       mindCheck.checkOutside(mindId, reach, outsideLists),
-    checkTaskOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      every = false,
-      agentLibraryVersion?: string | null,
-      draw?: CheckDraw,
-      peek = false,
-      runKey?: string,
-      apart?: string,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.task(mindId, reach, every, agentLibraryVersion, draw, peek, runKey, apart),
-      ),
+    checkTaskOutside: (...args: Parameters<typeof judgedOutside.task>) =>
+      withScopeMind(args[0], () => judgedOutside.task(...args)),
     checkSheetsOutside: (
       mindId: string,
       reach: ReadonlySet<string>,
       agentLibraryVersion?: string | null,
-    ) => withScopeMind(mindId, () => judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion)),
-    sheetDeliveryOutside: judgedOutside.sheetDelivery,
-    landJudgedOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      agent: string,
-      task: string,
-      judged: Parameters<typeof judgedOutside.land>[4],
-      agentLibraryVersion?: string | null,
-      share?: CheckShare,
-      runKey?: string,
-      sessionReadIds?: readonly string[] | null,
+      allDocuments?: boolean,
     ) =>
       withScopeMind(mindId, () =>
-        judgedOutside.land(
-          mindId,
-          reach,
-          agent,
-          task,
-          judged,
-          agentLibraryVersion,
-          share,
-          runKey,
-          sessionReadIds,
-        ),
+        judgedOutside.sheetsOf(mindId, reach, agentLibraryVersion, allDocuments),
       ),
+    sheetDeliveryOutside: judgedOutside.sheetDelivery,
+    landJudgedOutside: (...args: Parameters<typeof judgedOutside.land>) => {
+      const landed = withScopeMind(args[0], () => judgedOutside.land(...args));
+      const { recordAiUse, watch } = options;
+      return recordOutsideCheckUse(landed, args[0], args[2], args[10], recordAiUse, watch.log);
+    },
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
     clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
     giveBackOutside: (task: string, share: CheckShare, redoIds?: ReadonlySet<string>) =>
       judgedOutside.giveBack(task, share, redoIds),
+    referenceQuestions: judgedOutside.referenceQuestions,
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
     keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
       judgedOutside.keepOnly(mindId, task, ns),
-    markTooLongOutside: (
-      mindId: string,
-      reach: ReadonlySet<string>,
-      agent: string,
-      task: string,
-      ns: readonly number[],
-      agentLibraryVersion?: string | null,
-      share?: CheckShare,
-    ) =>
-      withScopeMind(mindId, () =>
-        judgedOutside.markTooLong(mindId, reach, agent, task, ns, agentLibraryVersion, share),
-      ),
+    markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
+      withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
+    heldEarlyOutside: (mindId: string, share: CheckShare) => judgedOutside.heldEarly(mindId, share),
     toJudgeOutside: (mindId: string) => judgedOutside.toJudge(mindId),
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */
-    documentChanged: (document: Document) => watch.documentChanged(document),
+    documentChanged: (document: Document) => watch.documentChanged(landings.changed(document)),
 
     /** A Note joined a Folder: the background watch a change in the Folder's contents starts. */
     mindJoinedFolder: (mindId: string) => watch.mindJoinedFolder(mindId),
@@ -2173,7 +2100,7 @@ export function createChecks(given: ChecksOptions) {
       if (!final?.location) throw new InvalidInputError({ key: "error.recordCite.unresolved" });
       const alias = parsed.status === "parsed" ? recordCiteChoiceAlias(parsed) : null;
       let replaced = false;
-      content.edit(input.mindId, (blocks) =>
+      byTheUser(content).edit(input.mindId, (blocks) =>
         updateCheck(blocks, input.checkId, (check) => {
           if (check.text !== stored.check.text) return check;
           const recordCites = (check.recordCites ?? []).map((each) => {
@@ -2215,9 +2142,12 @@ export function createChecks(given: ChecksOptions) {
     /** Updates retained Document versions for any ClaimCheck marks currently in `mindId` (#3889). */
     retainEvidence,
 
-    /** None of the Documents the Note is checked against is read yet, and some are being read (#3906). */
-    stillReading: (mindId: string): boolean =>
-      scopeOf(mindId, false).empty?.unsearchable === "reading",
+    /**
+     * Why the Note's Check would search no Document, a file's copies left out; null if it has one.
+     * `reach`: the Documents the AI that runs it may search, which a run admits (#4292).
+     */
+    emptyScope: (mindId: string, allDocuments: boolean, reach?: ReadonlySet<string>) =>
+      emptyInReach(scopeOf(mindId, allDocuments), reach, searched, allDocuments, options.documents),
 
     /** Built-in Note Checks running right now, for windows opening mid-check (#3937). */
     runningChecks(): RunningNoteCheck[] {
@@ -2265,7 +2195,6 @@ export function createChecks(given: ChecksOptions) {
     /** Stops every request, as IncarnaMind quits: their sentences not checked yet say "stopped". */
     stopAll(): void {
       watch.close();
-      written.stopAll();
       for (const [requestId, { controller, mindId }] of running) {
         controller.abort();
         try {

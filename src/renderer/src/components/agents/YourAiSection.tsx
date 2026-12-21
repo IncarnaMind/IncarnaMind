@@ -21,21 +21,18 @@ import {
   SettingsSwitchRow,
 } from "../settings/SettingsGroup";
 import { buttonStyle, noticeClass } from "../ui";
-import { AgentFinder } from "./AgentFinder";
+import { useAgentFinder } from "./AgentFinder";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
-import {
-  DisconnectAll,
-  type LeftBehind,
-  RepairAll,
-  useAgentsNeedingRepair,
-} from "./AllAgentsActions";
+import { DisconnectAll, RepairAll, useAgentsNeedingRepair } from "./AllAgentsActions";
 import { clientName, kindWords } from "./agentWords";
 import { ClaudeCodeInstallRow } from "./ClaudeCodeInstallRow";
 import { ConnectAgentDialog } from "./ConnectAgentDialog";
 import { type AgentChoice, useAgentConnection } from "./ConnectAgentFields";
 import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
+import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
+import { leftBehindBy } from "./leftBehind";
 import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
 
 /** One empty list for every read before the Library is: a new one each time would redraw forever. */
@@ -145,32 +142,6 @@ export function useAgentsRead(): AgentsRead {
 }
 
 /**
- * What each Disconnect left, by the app that had it: the Skills the User changed, and the settings
- * files whose entry it couldn't take out.
- */
-const leftBehindBy = (left: readonly LeftBehind[]) =>
-  left.flatMap((each) => [
-    ...(each.left.skillsLeft.length > 0
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.skillsLeft.map((skill) => skill.shown),
-            words: "agents.settings.skillLeft" as const,
-          },
-        ]
-      : []),
-    ...(each.left.settingsLeft
-      ? [
-          {
-            agent: each.agent,
-            paths: each.left.settingsLeft.map((file) => file.shown),
-            words: "agents.settings.settingsLeft" as const,
-          },
-        ]
-      : []),
-  ]);
-
-/**
  * Settings › AI › Your AI (#351, #3645): the AI the User already uses (Claude Code, Codex, Claude's
  * app…), searching what they share, with checked Citations. It leads the page. While nothing is
  * set up it lists the agents to connect, those on this computer first; otherwise each connected
@@ -208,17 +179,17 @@ export function YourAiSection({
   // What a Disconnect left, said until the page goes.
   const [leftBehind, setLeftBehind] = useState<ReturnType<typeof leftBehindBy>>([]);
   const [addingAnother, setAddingAnother] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
 
   const connected = settings?.pairings ?? NO_PAIRINGS;
   const repair = useAgentsNeedingRepair(connected);
   const hasClaudeCodePairing = connected.some((each) => each.client === "claude-code");
   const foundPrograms = (clients ?? []).filter(
-    (client) => client.noteConversation === true && client.noteConversationReady === true,
+    (c) => c.id !== "custom-acp" && c.noteConversation === true && c.noteConversationReady === true,
   );
   // Keep Your AI folded to a single row when a chat model is already set up and nothing is connected.
   const showPrograms =
-    foundPrograms.length > 0 && (noModel || connected.length > 0 || addingAnother);
+    (foundPrograms.length > 0 || Boolean(settings?.customAcpCommand) || clients !== null) &&
+    (noModel || connected.length > 0 || addingAnother);
   // Open while nothing at all is set up (and no local CLI programs were found); otherwise one row unfolds it.
   const listed = (connected.length === 0 && foundPrograms.length === 0 && noModel) || addingAnother;
 
@@ -253,9 +224,12 @@ export function YourAiSection({
     }
   }, [clients, connected, connection]);
 
-  useEffect(() => {
-    if (addingAnother) list.current?.querySelector<HTMLInputElement>("input")?.focus();
-  }, [addingAnother]);
+  const { search, searching, shown, showClient, showPairing } = useAgentFinder(
+    clients,
+    connected,
+    listed && !clientsFailed,
+    addingAnother,
+  );
 
   if (failed) {
     return (
@@ -290,6 +264,9 @@ export function YourAiSection({
     (!installAvailability.cliAgentPresent ||
       (installState.kind !== "idle" && installState.kind !== "signed-in"));
 
+  const offerInstall =
+    showInstallRow && (showClient("claude-code") || installState.kind !== "idle");
+
   const clientRow = (client: AgentClient) => (
     <SettingsRow
       key={client.id}
@@ -304,6 +281,7 @@ export function YourAiSection({
           <button
             type="button"
             data-testid="agent-connect"
+            aria-label={t("agents.settings.connectNamed", { agent: clientName(client, t) })}
             onClick={() => setConnecting(client)}
             className={buttonStyle("secondary", "sm")}
           >
@@ -318,26 +296,39 @@ export function YourAiSection({
   const tickedOnly = new Set(settings.tickedOnly ?? []);
   const foundProgramIds = new Set<string>(foundPrograms.map((client) => client.id));
   const missingPrograms = (clients ?? []).filter(
-    (client) =>
-      client.noteConversation === true &&
-      client.noteConversationReady !== true &&
-      !inUse.has(client.id) &&
-      !(showInstallRow && client.id === "claude-code"),
+    (c) =>
+      c.id !== "custom-acp" &&
+      c.noteConversation === true &&
+      c.noteConversationReady !== true &&
+      !inUse.has(c.id) &&
+      !(showInstallRow && c.id === "claude-code"),
   );
   const missingProgramIds = new Set(missingPrograms.map((client) => client.id));
   const otherConnected = connected.filter(
-    (pairing) => !(pairing.client && foundProgramIds.has(pairing.client)),
+    (p) =>
+      p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)) && showPairing(p),
   );
-  const externalConnected = connected.filter((pairing) => !tickedOnly.has(pairing.id));
-  const toConnect = (clients ?? []).filter(
-    (client) =>
-      client.id === "other" ||
-      (!inUse.has(client.id) &&
-        !(showInstallRow && client.id === "claude-code") &&
-        !(
-          foundPrograms.length > 0 &&
-          (foundProgramIds.has(client.id) || missingProgramIds.has(client.id))
-        )),
+  const externalConnected = searching
+    ? []
+    : connected.filter((pairing) => !tickedOnly.has(pairing.id));
+  // A program IncarnaMind starts, gone from the computer: its card says so where the foot sent the
+  // User (#4292). One connected from outside runs as that app does.
+  const programMissing = (pairing: AgentPairing) => {
+    const client = clients?.find((each) => each.id === pairing.client);
+    return client && !client.installed && tickedOnly.has(pairing.id)
+      ? { missing: client.installUrl ?? null }
+      : {};
+  };
+  const toConnect = shown.filter(
+    (c) =>
+      c.id !== "custom-acp" &&
+      (c.id === "other" ||
+        (!inUse.has(c.id) &&
+          !(showInstallRow && c.id === "claude-code") &&
+          !(
+            foundPrograms.length > 0 &&
+            (foundProgramIds.has(c.id) || missingProgramIds.has(c.id))
+          ))),
   );
   const foundToConnect = toConnect.filter((client) => client.installed && client.id !== "other");
 
@@ -355,7 +346,7 @@ export function YourAiSection({
   };
 
   const connectAllRow =
-    foundToConnect.length >= 2 ? (
+    !searching && foundToConnect.length >= 2 ? (
       <SettingsRow
         data-testid="agents-connect-all-row"
         label={t("agents.connectAll.row", { count: foundToConnect.length })}
@@ -436,10 +427,11 @@ export function YourAiSection({
         }
       >
         <div className="flex flex-col gap-3">
-          {showPrograms && (
+          {search}
+          {showPrograms && foundPrograms.length > 0 && (
             <OwnAiProgramsSection
-              found={foundPrograms}
-              missing={missingPrograms}
+              found={foundPrograms.filter((client) => showClient(client.id))}
+              missing={missingPrograms.filter((client) => showClient(client.id))}
               settings={settings}
               folders={folders}
               repairNeeds={repair.needs}
@@ -463,7 +455,10 @@ export function YourAiSection({
               onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
             />
           )}
-          {(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) && (
+          {(otherConnected.length > 0 ||
+            (switchShown && connected.length > 0) ||
+            !listed ||
+            offerInstall) && (
             <SettingsGroup>
               {switchShown && connected.length > 0 && (
                 <SettingsSwitchRow
@@ -485,6 +480,7 @@ export function YourAiSection({
                   awaitingInstall={settings.awaitingInstall.includes(pairing.id)}
                   shimOutOfDate={settings.shimsOutOfDate.includes(pairing.id)}
                   broken={repair.needs?.has(pairing.id) ?? false}
+                  {...programMissing(pairing)}
                   onRepaired={() => void repair.read()}
                   isBundleClient={
                     clients?.some(
@@ -507,7 +503,7 @@ export function YourAiSection({
                   onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
                 />
               ))}
-              {showInstallRow && (
+              {offerInstall && (
                 <ClaudeCodeInstallRow
                   pairings={connected}
                   onSignedIn={openClaudeCodeConnect}
@@ -532,16 +528,6 @@ export function YourAiSection({
             pairings={externalConnected}
             onDisconnected={(left) => setLeftBehind(leftBehindBy(left))}
           />
-          {!(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) &&
-            showInstallRow && (
-              <SettingsGroup>
-                <ClaudeCodeInstallRow
-                  pairings={connected}
-                  onSignedIn={openClaudeCodeConnect}
-                  onKeepDesktop={keepDesktop}
-                />
-              </SettingsGroup>
-            )}
           {listed && clientsFailed && (
             <ProblemLine
               testId="agents-list-failed"
@@ -552,15 +538,16 @@ export function YourAiSection({
             </ProblemLine>
           )}
           {listed && clients && !clientsFailed && (
-            <div ref={list} data-testid="agents-clients">
-              <AgentFinder clients={toConnect} testId="agents-list">
-                {(shown) => (
-                  <SettingsGroup data-testid="agents-list">
-                    {connectAllRow}
-                    {shown.map(clientRow)}
-                  </SettingsGroup>
-                )}
-              </AgentFinder>
+            <SettingsGroup data-testid="agents-list">
+              {connectAllRow}
+              {toConnect.map(clientRow)}
+            </SettingsGroup>
+          )}
+          {showPrograms && (
+            <div hidden={!showClient("custom-acp")}>
+              <SettingsGroup>
+                <CustomAcpProgramRow settings={settings} onSettingsChange={setSettings} />
+              </SettingsGroup>
             </div>
           )}
         </div>

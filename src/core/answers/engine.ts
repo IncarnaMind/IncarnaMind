@@ -64,6 +64,7 @@
  * never cited. With Skills or Connector Tools but no Documents, the loop runs with
  * those alone; a model that can't call Tools answers without.
  */
+
 import {
   generateText,
   jsonSchema,
@@ -72,6 +73,7 @@ import {
   parsePartialJson,
   streamText,
 } from "ai";
+import { messageOf } from "../../shared/errorMessage";
 import { FiguresNotRead } from "../../shared/figures";
 import type {
   AnswerPhase,
@@ -507,8 +509,6 @@ export interface AnswerRequest {
    * it, every call runs.
    */
   gate?(tool: Tool, call: GatedCall): Promise<GateDecision>;
-  /** Whether a Tool hears its calls' input as it comes (see `RunRequest.streamsInput`). Without it, none does. */
-  streamsInput?(tool: Tool): boolean;
   /** Which Tools the Run is offered. Absent: "answer", every Tool. */
   toolSet?: ToolSet;
   /** The output limit of each of its replies, when it writes more than an Answer. Absent: by `toolSet`. */
@@ -755,8 +755,6 @@ export interface AiSdkAnswerEngineOptions {
 
 /** Model calls per Answer: a few searches, the records, and the Answer, with room to spare. */
 const MAX_STEPS = 10;
-/** The most model calls one Answer's Tool loop sends: its steps, and one more that writes after a call on the last. */
-export const MOST_TOOL_LOOP_CALLS = MAX_STEPS + 1;
 /** More model calls for an Answer offered `run_analysis` (#447): its runs, and fixing their code. */
 const ANALYSIS_STEPS = 6;
 
@@ -1054,8 +1052,6 @@ export function parseRecords(value: unknown): CitationRecordInput[] {
     ];
   });
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The JSON a model is writing, parsed as far as it goes, even inside a Markdown code fence: only
@@ -1417,19 +1413,6 @@ function createWritingEngine(options: AiSdkAnswerEngineOptions): AnswerEngine {
         (request.support ?? "tools") === "tools" &&
         (request.documents.unreadDocuments?.().length ?? 0) > 0;
       if (request.documents.documentCount === 0 && !savesDocuments && !hasUnread) {
-        if (request.tools.length > 0 && (request.support ?? "tools") === "tools") {
-          let unsupported = false;
-          for await (const event of fitted(() =>
-            tempered((sent) => toolLoop(request, engine, maxSteps, "no-documents", sent, budget)),
-          )) {
-            if (event.type === "unsupported") {
-              unsupported = true;
-              break;
-            }
-            yield event;
-          }
-          if (!unsupported || signal.aborted) return;
-        }
         for await (const event of onePass("no-documents")) {
           if (event.type === "unsupported") return;
           yield event;
@@ -2050,17 +2033,6 @@ function offeredWith(
   return [...offered.values()];
 }
 
-const MEASURING: DocumentToolsHooks = {
-  fit: (found) => found,
-  searched: () => undefined,
-  cited: () => undefined,
-};
-
-/** The Tools' definitions each request of a Run on these Documents sends, as its Tool loop offers them. */
-export function documentToolDefinitions(documents: AnswerTools, toolSet: ToolSet): string {
-  return definitions(offeredWith(documentTools(documents, MEASURING, toolSet), []));
-}
-
 /**
  * The Tools' definitions as the window's estimate counts them: by name, each
  * with its description and JSON Schema (written out as the AI SDK's `ToolSet`
@@ -2432,10 +2404,6 @@ async function* toolLoop(
       return tool && request.gate
         ? request.gate(tool, { ...call, tainted, thirdParty: [...thirdParty] })
         : RUN;
-    },
-    streamsInput: (name) => {
-      const tool = offered.get(name);
-      return tool !== undefined && (request.streamsInput?.(tool) ?? false);
     },
     window,
     // The Answer written beside `cite` or `calculate`, with all they were given taken, is complete:

@@ -58,7 +58,7 @@ beforeAll(async () => {
 });
 
 describe("the menus", () => {
-  test("a Mind's is Open, Open in new tab, Duplicate, Check this note, Tie out figures, Export…, History, More, then Move to and Rename together, then Delete after a rule", () => {
+  test("a Mind's is Open, Open in new tab, Duplicate, Check this note, Tie out figures, Export…, More, then Move to and Rename together, then Delete after a rule", () => {
     const here = {
       "mind.moveTo": () => undefined,
       "mind.rename": () => undefined,
@@ -72,7 +72,6 @@ describe("the menus", () => {
       "mind.check",
       "mind.tieOut",
       "mind.exportMenu",
-      "mind.history",
       "more",
       "—",
       "mind.moveTo",
@@ -89,7 +88,6 @@ describe("the menus", () => {
       "mind.check",
       "mind.tieOut",
       "mind.exportMenu",
-      "mind.history",
       "more",
       "—",
       "mind.delete",
@@ -106,7 +104,6 @@ describe("the menus", () => {
     expect(moreIn(buildMenu("mind", focusOn("mind")))).toEqual([
       "mind.checkContradictions",
       "mind.useAsSource",
-      "skill.fromMind",
       "folder.newWith",
     ]);
     // The outline: for a Note shown with two headings or more (#3414).
@@ -338,17 +335,6 @@ describe("the menus", () => {
         .some((item) => item.key === "command:folder.addDocuments");
     expect(inPalette(one)).toBe(true);
     expect(inPalette(two)).toBe(false);
-  });
-
-  test("a comparison column's menu shows the heading's own keys: F2 edits it and Delete removes it", async () => {
-    const { menuKeysLabel } = await import("../../src/renderer/src/commands/keymap");
-    const edit = commands.get("comparison.column.edit");
-    const remove = commands.get("comparison.column.remove");
-    expect(edit?.rowKeys).toBe("F2");
-    expect(remove?.rowKeys).toBe("Delete");
-    expect(edit && menuKeysLabel(edit)).toBe("F2");
-    const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-    expect(remove && menuKeysLabel(remove)).toBe(mac ? "⌦" : "Delete");
   });
 
   test("the check menu keeps its full order from objectMenus without waiting for editor views", () => {

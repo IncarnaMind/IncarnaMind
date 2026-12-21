@@ -9,13 +9,10 @@ import {
   InvalidInputError,
   type Mind,
   NotFoundError,
-  type SearchScope,
 } from "../../src/core";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
-import { answerEnded, recordSearches, setUpWithDocuments } from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import type { MindClient } from "../helpers/mindClient";
-import { question, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -25,9 +22,8 @@ import { type ModelCall, scriptedModel } from "../helpers/models";
  * scopes that name it.
  */
 
-/** An assignment as a change carries it: its own fields, without its Document or tagging row. */
-const fieldsOf = ({ documentId: _id, tagging: _tagging, ...fields }: DocumentGroupAssignment) =>
-  fields;
+/** An assignment as a change carries it: its own fields, without its Document. */
+const fieldsOf = ({ documentId: _id, ...fields }: DocumentGroupAssignment) => fields;
 
 const FILES = [
   { name: "Harbour.txt", contents: "Harbour tides rise twice a day along the quay.\n" },
@@ -56,17 +52,6 @@ async function setUp() {
   >;
   const id = (name: string) => (byName[name] as Document).id;
   return { ...setup, searches, id };
-}
-
-/** Writes a Question with a Search scope, asks it, and waits for its Answer. */
-async function ask(core: Core, client: MindClient, mindId: string, scope: Partial<SearchScope>) {
-  const asked = question("What do my Documents say about tides?", undefined, scope);
-  writeMind(client, [asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  const ended = await answerEnded(core, result.answerId);
-  if (ended.event !== "finished") throw new Error(JSON.stringify(ended.payload));
 }
 
 /** Each "minds.changed" list from now on. */
@@ -135,9 +120,7 @@ describe("A Mind in a Folder", () => {
     expect(move.conversations).toEqual([]);
     expect(moon.from).toBe(research.id);
     expect(moon.change.before.assignment).toEqual(fieldsOf(filed));
-    expect(moon.change.before.tagging).toBeNull();
     expect(moon.change.after.assignment).toMatchObject({ groupId: finance.id, source: "user" });
-    expect(moon.change.after.tagging).toBeNull();
     expect(harbour.from).toBeNull();
     expect(harbour.change.before.assignment).toBeNull();
     expect((await core.listMinds())[0]?.folderId).toBe(finance.id);
@@ -251,58 +234,5 @@ describe("A Mind in a Folder", () => {
     // Kept across a restart.
     const reopened = startCore(dataDir);
     expect((await reopened.listMinds())[0]?.folderId).toBe(folder.id);
-  });
-});
-
-describe("A Folder's Mind searches its Folder", { timeout: 30_000 }, () => {
-  test("its Folder as the Search scope is resolved when asked: Documents filed in join, those filed out leave", async () => {
-    const { core, client, mind, searches, id } = await setUp();
-    const research = await core.createLibraryGroup({ name: "Research", description: "" });
-    await core.moveToFolder({
-      mindIds: [mind.id],
-      documentIds: [id("Moon")],
-      folderId: research.id,
-    });
-
-    await ask(core, client, mind.id, { folderIds: [research.id] });
-    // Filed in by hand, as Organize would.
-    await core.moveToFolder({ documentIds: [id("Harbour")], folderId: research.id });
-    await ask(core, client, mind.id, { folderIds: [research.id] });
-    // Filed out.
-    await core.assignDocumentGroup(id("Moon"), null);
-    await ask(core, client, mind.id, { folderIds: [research.id] });
-
-    expect(searches).toEqual([["Moon"], ["Harbour", "Moon"], ["Harbour"]]);
-  });
-
-  test("with its Folder taken out of the scope, a Question searches everything", async () => {
-    const { core, client, mind, searches, id } = await setUp();
-    const research = await core.createLibraryGroup({ name: "Research", description: "" });
-    await core.moveToFolder({
-      mindIds: [mind.id],
-      documentIds: [id("Moon")],
-      folderId: research.id,
-    });
-
-    await ask(core, client, mind.id, {});
-
-    expect(searches).toEqual([["Harbour", "Moon", "Recipes"]]);
-  });
-
-  test("once its Folder is deleted, a Question that named it searches nothing, never everything", async () => {
-    const { core, client, mind, searches, id } = await setUp();
-    const research = await core.createLibraryGroup({ name: "Research", description: "" });
-    await core.moveToFolder({
-      mindIds: [mind.id],
-      documentIds: [id("Moon")],
-      folderId: research.id,
-    });
-    await core.deleteLibraryGroup(research.id);
-
-    await ask(core, client, mind.id, { folderIds: [research.id] });
-    // The Mind is Not in a Folder now: its next Questions search everything.
-    await ask(core, client, mind.id, {});
-
-    expect(searches).toEqual([["Harbour", "Moon", "Recipes"]]);
   });
 });

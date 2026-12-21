@@ -10,10 +10,11 @@ export const messages = {
   "error.meeting.briefIncomplete": "模型未能准备好三个问题，请重新生成会前简报。",
   "error.meeting.briefTooLong":
     "本次会议的资料超过了模型的上下文长度。请为这篇笔记选择支持更长上下文的模型。",
+  "error.meeting.callHelpAgentConsent":
+    "请在“设置 › 隐私”中重新允许该 AI，或在会议设置中选择其他 AI。",
   "error.meeting.callHelpAgentDenied":
     "请将会议所在的文件夹共享给所选 AI，或在会议设置中选择其他 AI。",
   "error.meeting.callHelpAgentFailed": "所选 AI 未能回答。请在通话助手中重试。",
-  "error.meeting.callHelpAgentRetry": "请在会议进行时回到通话助手重新提问。",
   "error.meeting.callHelpQuestionTooLong": "请缩短问题后再提问。",
   "error.meeting.candidateReviewFailed": "所选 AI 未能核对转写稿。重试会重新发起核对。",
   "error.meeting.candidateReviewIncomplete": "AI 返回的原话列表不完整。重试会重新发起核对。",

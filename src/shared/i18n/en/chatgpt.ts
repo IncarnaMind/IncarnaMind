@@ -13,7 +13,6 @@ export const messages = {
   "chatgpt.inUse": "Using ChatGPT plan",
   "chatgpt.late": "Didn’t finish? Open the sign-in page again.",
   "chatgpt.manageUsage": "Manage usage",
-  "chatgpt.menu.hint": "Use your Plus or Pro plan",
   "chatgpt.nothingExtra": "OpenAI may ask you to allow IncarnaMind.",
   "chatgpt.page.failure.body": "Close this tab and try again in IncarnaMind.",
   "chatgpt.page.failure.title": "The ChatGPT sign-in didn’t work",

@@ -2,6 +2,7 @@ import { SENTENCE_RESULT_LABELS } from "../../shared/claimChecks";
 import type { HeadVerdictWord } from "../../shared/claimReason";
 import { formatFullDateTime } from "../../shared/dates";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { formatModelAtPlace } from "../../shared/modelName";
 import type { CitationCheck, RecordCiteResult, SignOffNow } from "../api";
 import type { ModelDescription, ModelPlace } from "../chatModelNames";
 import type { Language } from "../language";
@@ -42,11 +43,16 @@ export function resultKey(item: RecordItem): MessageKey {
 }
 
 /**
- * What the check record prints under "What it says": a supported sentence keeps only its verdict
- * and Passage, never an explanation, even on older marks that stored one.
+ * What the check record prints under "What it says": on a supported sentence, only when the mark
+ * carries at least one visible confirmed `replaced` quote (#4376); blank for every other supported
+ * mark.
  */
 export const shownSays = (item: RecordItem): string | null =>
-  item.kind === "sentence" && item.result === "supported" ? null : item.says;
+  item.kind === "sentence" && item.result === "supported"
+    ? (item.replaced?.length ?? 0) > 0
+      ? item.says
+      : null
+    : item.says;
 
 export function recordCiteResultLabel(
   outcome: RecordCiteResult["outcome"],
@@ -94,7 +100,12 @@ export function placeText(place: ModelPlace, t: Translator): string {
 }
 
 export const modelLabel = ({ name, place }: ModelDescription, t: Translator): string =>
-  t("checkRecord.modelAt", { name, place: placeText(place, t) });
+  formatModelAtPlace(name, placeText(place, t), (n, p) =>
+    t("checkRecord.modelAt", { name: n, place: p }),
+  );
+
+export const formatChecker = (by: { name: string; place: string | null }, t: Translator): string =>
+  formatModelAtPlace(by.name, by.place, (name, place) => t("checkRecord.modelAt", { name, place }));
 
 /** Who made a check, and where: IncarnaMind for a Citation, a model for a sentence, nothing where no check ran. */
 export function checkedBy(

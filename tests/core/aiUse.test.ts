@@ -317,6 +317,7 @@ describe("The record of AI use", () => {
         "agent",
         "blocks",
         "characters",
+        "check_request",
         "created_at",
         "deleted_at",
         "id",

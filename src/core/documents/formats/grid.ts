@@ -52,6 +52,8 @@ export interface Cell {
 
 export interface Sheet {
   name: string;
+  /** Hidden or very hidden in the workbook, read because the User asked (#2338). */
+  hidden?: true;
   cells: Cell[];
   /** Merged ranges, e.g. "A1:F1". */
   merges: string[];
@@ -71,6 +73,9 @@ export interface Sheet {
   /** Rows the file sets aside, as `UnitLabel.struckRows` and `hiddenRows` (#1979). */
   struckRows?: Set<number>;
   hiddenRows?: Set<number>;
+  /** Current rows out of view, as `UnitLabel.filteredRows` and `collapsedRows` (#3963). */
+  filteredRows?: Set<number>;
+  collapsedRows?: Set<number>;
 }
 
 export interface Workbook {
@@ -83,12 +88,16 @@ export interface Workbook {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read (#740). */
   sheetsNotRead: string[];
+  /** Sheets whose part is missing or broken: the rows before the damage are read (#3963). */
+  damagedSheets?: string[];
   /** The workbook's styles, when the sheet preview asked for them. */
   layout?: WorkbookLayout;
   /** What its formulas need beyond its cells (#2347). */
   facts?: WorkbookFacts;
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
   unreadable: string[];
+  /** Its shared strings were cut short: a sheet is read up to a cell whose words were lost (#3963). */
+  stringsCut?: true;
 }
 
 /** A figure's text: digits, with the separators, currency and percent a sheet shows. */
@@ -289,6 +298,8 @@ export function gridUnits(
       const repeatHeader = header !== null && headerLine !== null && first > header;
       const struckRows = block.filter((row) => sheet.struckRows?.has(row));
       const hiddenRows = block.filter((row) => sheet.hiddenRows?.has(row));
+      const filteredRows = block.filter((row) => sheet.filteredRows?.has(row));
+      const collapsedRows = block.filter((row) => sheet.collapsedRows?.has(row));
       const label: UnitLabel = {
         ...(named ? { sheet: sheet.name } : {}),
         from: first,
@@ -299,6 +310,8 @@ export function gridUnits(
         ...(Object.keys(values).length > 0 ? { values } : {}),
         ...(struckRows.length > 0 ? { struckRows } : {}),
         ...(hiddenRows.length > 0 ? { hiddenRows } : {}),
+        ...(filteredRows.length > 0 ? { filteredRows } : {}),
+        ...(collapsedRows.length > 0 ? { collapsedRows } : {}),
       };
       labels.push({ rows: block, label });
       units.push({

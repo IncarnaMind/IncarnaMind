@@ -10,7 +10,6 @@ import {
   type AnswerPathsOverride,
   type AnswerSearchTuning,
   type ChatModelFactory,
-  type CheckPathsOverride,
   type Core,
   type CoreAdapters,
   type CrossEncoder,
@@ -102,15 +101,12 @@ export interface LibraryOptions {
   recordTimings?: boolean;
   /** Which models take the faster Answer paths, instead of the lists beside the catalog. */
   answerPaths?: AnswerPathsOverride;
-  /** Which written sentences take the check's fast paths, instead of the list beside the catalog. */
-  checkPaths?: CheckPathsOverride;
   /** How outside agents reach this core (#351): where its socket is and the shim they start. */
   agents?: CoreAdapters["agents"];
   /** The host sandbox for evaluation of Analysis Answers; absent: no Analysis Tool. */
   analysisRuntime?: CoreAdapters["analysisRuntime"];
-  /** Runs `run_code` (ADR-0025): the OS sandbox's Executor and what code runs with. */
+  /** The OS sandbox's Executor. */
   executor?: Executor;
-  codeRuntime?: CoreAdapters["codeRuntime"];
   /** Facts laid over the catalog's, as a run that measures a Tool the catalog doesn't offer yet. */
   modelFacts?: CoreAdapters["modelFacts"];
   /** Where a decision host is reached instead of its own address: a server on this computer, for a run that costs nothing. */
@@ -319,7 +315,6 @@ export async function openLibrary(options: LibraryOptions): Promise<Library> {
     ...(options.agents && { agents: options.agents }),
     ...(options.analysisRuntime && { analysisRuntime: options.analysisRuntime }),
     ...(options.executor && { executor: options.executor }),
-    ...(options.codeRuntime && { codeRuntime: options.codeRuntime }),
     ...(options.modelFacts && { modelFacts: options.modelFacts }),
     ...(options.decisionOrigins && { decisionOrigins: options.decisionOrigins }),
     // A run measures the AI model's check alone, as its baselines did, unless it sets a decision
@@ -347,7 +342,6 @@ export async function openLibrary(options: LibraryOptions): Promise<Library> {
     ...(chatModels && { createChatModel: chatModels }),
     ...(timings && { answerEngine: timings.engine }),
     ...(options.answerPaths && { answerPaths: options.answerPaths }),
-    ...(options.checkPaths && { checkPaths: options.checkPaths }),
     ...(options.notesBeforeSpeakers && { notesBeforeSpeakers: options.notesBeforeSpeakers }),
     ...(options.helpFormJudged && { helpFormJudged: options.helpFormJudged }),
     ...(options.quotesAsGiven && { quotesAsGiven: options.quotesAsGiven }),

@@ -1,9 +1,10 @@
 import type { Appearance } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import { chooseAppearance } from "../appearance";
+import { saveAppearance } from "../appearance";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 const appearanceOptions: readonly { value: Appearance; label: MessageKey }[] = [
   { value: "light", label: "settings.appearance.light" },
@@ -15,6 +16,7 @@ const appearanceOptions: readonly { value: Appearance; label: MessageKey }[] = [
 export function AppearanceRow() {
   const t = useT();
   const appearance = useAppStore((state) => state.settings?.device.appearance ?? "system");
+  const { failed, run } = useSettingSave();
   return (
     <SettingsPopUpRow
       testId="appearance-settings"
@@ -26,8 +28,10 @@ export function AppearanceRow() {
         label: t(option.label),
       }))}
       onChange={(value) => {
-        if (value !== appearance) void chooseAppearance(value);
+        if (value !== appearance) void run(() => saveAppearance(value));
       }}
-    />
+    >
+      <SettingSaveProblem failed={failed} setting={t("settings.appearance")} />
+    </SettingsPopUpRow>
   );
 }

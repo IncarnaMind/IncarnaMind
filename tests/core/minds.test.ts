@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { InvalidInputError, type Mind, NotFoundError } from "../../src/core";
+import { InvalidInputError, MIND_SETTINGS_FIELD, type Mind, NotFoundError } from "../../src/core";
 import { EDIT_TOUCH_INTERVAL_MS } from "../../src/core/minds";
 import {
   createTempDataFolder,
@@ -198,6 +198,29 @@ describe("Duplicating Minds", () => {
     const mind = await core.createMind();
 
     expect((await core.duplicateMind(mind.id)).title).toBe("Untitled (copy)");
+  });
+
+  test("duplicating a Mind does not copy its persisted applied-change marker", async () => {
+    const core = startCore(await createTempDataFolder());
+    const mind = await core.createMind({ title: "Tides" });
+    const client = await connectToMind(core, mind.id);
+    client.doc.transact(() => {
+      client.doc.getMap(MIND_SETTINGS_FIELD).set("appliedChange", {
+        id: "rec-1",
+        agent: "Claude Code",
+        appliedAt: "2026-12-06T10:00:00.000Z",
+        blockIds: ["blk-1"],
+        changed: 1,
+        added: 0,
+        tables: 0,
+        checkpointId: null,
+      });
+    });
+    await client.settled();
+
+    const copy = await core.duplicateMind(mind.id);
+    const copyClient = await connectToMind(core, copy.id);
+    expect(copyClient.doc.getMap(MIND_SETTINGS_FIELD).get("appliedChange")).toBeUndefined();
   });
 });
 

@@ -12,6 +12,7 @@ import {
   NodeSelection,
   Plugin,
   PluginKey,
+  Selection,
   TextSelection,
 } from "@tiptap/pm/state";
 import {
@@ -296,4 +297,14 @@ export function returnToFootnote(editor: Editor, id: string): void {
  */
 export function focusNow(editor: Editor): void {
   if (!editor.isDestroyed && !editor.view.hasFocus()) editor.view.focus();
+}
+
+/** Places the caret at the start or end and focuses synchronously so it cannot steal a later click. */
+export function focusAtEdge(editor: Editor, edge: "start" | "end"): void {
+  if (editor.isDestroyed || editor.view.hasFocus()) return;
+  const tr = editor.state.tr;
+  const target = edge === "start" ? Selection.atStart(tr.doc) : Selection.atEnd(tr.doc);
+  if (!tr.selection.eq(target)) tr.setSelection(target);
+  editor.view.dispatch(tr.scrollIntoView());
+  focusNow(editor);
 }

@@ -21,7 +21,6 @@ import { TranscriptionRouteSelect } from "../meetings/TranscriptionRouteSelect";
 import { TranscriptionRouteConsent } from "../meetings/TranscriptionSettings";
 import { useTranscriptionSetUp } from "../meetings/TranscriptionSetUp";
 import { ModelHealthLine, useModelHealthFailure } from "../providers/ModelHealthLine";
-import type { useSorting } from "../providers/SortingChoice";
 import { providerLabel } from "../providers/shared";
 import {
   SettingsGroup,
@@ -29,23 +28,22 @@ import {
   SettingsSection,
   SettingsSwitch,
 } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { CheckDecisionRow } from "./CheckDecisionRow";
 import { CheckWritesRow } from "./CheckWritesRow";
 import { DocumentSearchRows } from "./DocumentSearchRows";
-import { OrganizeRows } from "./OrganizeRow";
 import { popUpWidth, type Role, RoleSelect, useModelRoles } from "./RoleSelect";
 
 /**
  * Settings › AI › What each job uses: one row and one picker per job, and no other place chooses
- * it. `services`, `sorting`, `rerank` and `checkDecision`: the page's one read of each. With no
- * model set up (`noModel`), only the jobs that run without one are listed: checking what the
- * User's own AI writes, Organize, meeting transcription and Document search.
+ * it. `services`, `rerank` and `checkDecision`: the page's one read of each. With no model set up
+ * (`noModel`), only the jobs that run without one are listed: checking what the User's own AI
+ * writes, meeting transcription and Document search.
  */
 export function JobsSection({
   groups,
   providers,
   services,
-  sorting,
   rerank,
   onRerank,
   checkDecision,
@@ -54,7 +52,6 @@ export function JobsSection({
   groups: readonly ChatModelGroup[];
   providers: readonly ChatProvider[];
   services: ServicesView;
-  sorting: ReturnType<typeof useSorting>;
   rerank: RerankSettings | null;
   onRerank(rerank: RerankSettings): void;
   checkDecision: CheckDecisionStatus | null;
@@ -126,7 +123,6 @@ export function JobsSection({
             roles={roles}
           />
         )}
-        <OrganizeRows id={`${id}-organize`} sorting={sorting} />
         <TranscriptionRow id={`${id}-meetings`} services={services} />
         <DocumentSearchRows
           id={`${id}-search`}
@@ -165,6 +161,7 @@ function ModelRow({
   roles: ModelRoles | null;
   children?: React.ReactNode;
 }) {
+  const { failed, save } = useSettingSave();
   const focusPicker = useCallback(() => document.getElementById(id)?.focus(), [id]);
   const reached = useSettingsTarget<HTMLDivElement>(
     job === "chatModel" ? ANSWERS : NONE,
@@ -189,10 +186,12 @@ function ModelRow({
           providers={providers}
           roles={roles}
           describedBy={tip === undefined ? `${id}-line` : `${id}-line ${id}-tip`}
+          onSave={save}
         />
       }
     >
       {children}
+      <SettingSaveProblem failed={failed} setting={label} />
     </SettingsRow>
   );
 }
@@ -203,6 +202,7 @@ const TRANSCRIPTION: readonly SettingsTarget[] = ["transcription"];
 function TranscriptionRow({ id, services }: { id: string; services: ServicesView }) {
   const t = useT();
   const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
+  const { failed, save } = useSettingSave();
   const setUp = useTranscriptionSetUp(id, services);
   const reached = useSettingsTarget<HTMLDivElement>(TRANSCRIPTION, true, () =>
     document.getElementById(id)?.focus(),
@@ -232,10 +232,12 @@ function TranscriptionRow({ id, services }: { id: string; services: ServicesView
           setUp={setUp.rows}
           onAddKey={() => useAppStore.getState().openSettings("ai", "add-provider")}
           onChosen={setUp.onChosen}
+          onSave={save}
         />
       }
     >
       {setUp.panel}
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.transcription")} />
     </SettingsRow>
   );
 }
@@ -252,7 +254,7 @@ function WebSearchRow({ id }: { id: string }) {
   const on = useAppStore((state) => state.settings?.user.webSearch);
   const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
   const readiness = useAppStore((state) => state.chatReadiness);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
 
   const reached = useSettingsTarget<HTMLDivElement>(WEB, on !== undefined, () =>
     document.getElementById(id)?.focus({ preventScroll: true }),
@@ -288,10 +290,12 @@ function WebSearchRow({ id }: { id: string }) {
         <SettingsSwitch
           id={id}
           checked={on}
-          onChange={(next) => void updateSettings({ user: { webSearch: next } })}
+          onChange={(next) => void save({ user: { webSearch: next } })}
           testId="web-search-switch"
         />
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.web")} />
+    </SettingsRow>
   );
 }

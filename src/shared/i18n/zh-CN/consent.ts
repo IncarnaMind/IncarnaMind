@@ -11,13 +11,8 @@ export const messages = {
     "与问题相关的文档段落；会议中提问时，还会包含最新转写和你所选窗口中的文字",
   "consent.data.checked-sentences":
     "你核对的笔记中的每个句子及其所在段落，以及为它找到或它引用的文档段落，连同所属文档的名称和页码",
-  "consent.data.connector-search":
-    "你在连接器搜索框里输入的内容，每次搜索都会发送；第一次搜索前会先询问",
-  "consent.data.document-excerpts":
-    "每个文档的名称、类型和开头的一段摘录（约 1,500 token），演示文稿还有幻灯片标题，工作簿还有工作表名称",
   "consent.data.document-names": "问题或命令找到的文档和笔记：名称、文件夹和标签（最多 50 个文档）",
   "consent.data.document-text": "每个文档的文字，每段都带着所属文档的名称；更换模型时会重新发送",
-  "consent.data.groups": "文件夹名称及描述",
   "consent.data.identifiers": "文档的 DOI 或 arXiv 编号，不含文档的其他任何内容",
   "consent.data.installer-request":
     "此电脑的操作系统与架构信息，发送给 Anthropic 以下载 Claude Code",
@@ -30,45 +25,57 @@ export const messages = {
     "你的名字、要识别的词、每场会议所在文件夹的名称，以及会议笔记、日历事件和该文件夹文档里的名字和首字母大写的词",
   "consent.data.note-catalogue": "最近修改的最多 30 篇笔记的名称（标出由回答写成的）",
   "consent.data.note-requests":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Claude Code 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）；闲置 30 天的对话它也会删除",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Claude Code 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记或断开它（与其他笔记共用的对话会保留）；闲置 30 天的对话它也会删除。在这里撤回会停止正在运行和排队中的请求，但不会删除已保存的对话，也无法收回已经发出的请求及其附带的内容",
+  "consent.data.note-requests.antigravity":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Antigravity 会在它自己的文件夹（~/.gemini）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
   "consent.data.note-requests.codex":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Codex 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话；以及你向通话助手提的问题。Codex 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记或断开它（与其他笔记共用的对话会保留）。在这里撤回会停止正在运行和排队中的请求，但不会删除已保存的对话，也无法收回已经发出的请求及其附带的内容",
+  "consent.data.note-requests.gemini-cli":
+    "笔记标题、你每次在笔记底部输入框里发送的内容、你选中的文字（未选中文字时，为光标所在段落开头的文字，最多 80 个字符），以及笔记的通话正在录制或已暂停时转写稿的名称和仍在转写、尚未定稿的话。Gemini CLI 会在它自己的文件夹（默认为 ~/.gemini；设置了 GEMINI_CLI_HOME 时，为该变量指向的文件夹）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
+  "consent.data.note-requests.goose":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Goose 会在它自己的数据文件夹里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
+  "consent.data.note-requests.custom-acp":
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。你选择的程序会按它自己的设置保存会话文件；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
   "consent.data.note-requests.kimi-code":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的数据文件夹里的 sessions 子文件夹保存每段对话的会话文件（默认为 ~/.kimi-code/sessions；设置了 KIMI_CODE_HOME 时，为该变量指向的文件夹下的 sessions），直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Kimi Code 会在它自己的数据文件夹里的 sessions 子文件夹保存每段对话的会话文件（默认为 ~/.kimi-code/sessions；设置了 KIMI_CODE_HOME 时，为该变量指向的文件夹下的 sessions），直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
   "consent.data.note-requests.opencode":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记、断开它或在这里撤回（与其他笔记共用的对话会保留）",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。OpenCode 会把每段对话保存在这台电脑上，直到你在历史对话中删除、彻底删除它唯一涉及的笔记或断开它（与其他笔记共用的对话会保留）。在这里撤回会停止正在运行和排队中的请求，但不会删除已保存的对话，也无法收回已经发出的请求及其附带的内容",
   "consent.data.note-requests.qwen-code":
-    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联",
+    "你每次在笔记底部输入框里发送的内容，笔记的通话正在录制时还有转写稿的名称和仍在转写、尚未定稿的话。Qwen Code 会在它自己的文件夹（~/.qwen/projects）里保存每段对话的会话文件，直到你在那里清除；在历史对话中删除会移除 IncarnaMind 里的记录和会话关联。在这里撤回无法收回已经发出的请求及其附带的内容",
   "consent.data.other-minds": "问题中提到的另一篇笔记的部分内容",
   "consent.data.own-ai-context":
     "在笔记的对话里，Claude Code 按它自己的设置加入的内容：你的 CLAUDE.md 文件、它的记忆、你的技能，以及你自己的服务器、连接器、命令、文件和网页给它的内容，以它的设置允许的为限",
+  "consent.data.own-ai-context.antigravity":
+    "在笔记的对话里，Antigravity 按它自己的设置加入的内容：你的 GEMINI.md 和 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。在“自主执行”下，请求开始前选择时 Antigravity 会带上 --dangerously-skip-permissions 启动；无论在开始前选择还是在请求中途切换为“自主执行”，IncarnaMind 都会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
   "consent.data.own-ai-context.codex":
     "在笔记的对话里，Codex 按它自己的设置加入的内容：你在它自己文件夹里的 AGENTS.md、你的技能，以及你自己的服务器、应用、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用它的记忆",
+  "consent.data.own-ai-context.gemini-cli":
+    "在笔记的对话里，Gemini CLI 按它自己的设置加入的内容：你的 GEMINI.md 文件、技能、扩展上下文、钩子，以及命令、文件和网页给它的内容，以它的设置允许的为限。这里只启动 IncarnaMind 的服务器，不启动你的其他工具服务器或扩展服务器",
+  "consent.data.own-ai-context.goose":
+    "在笔记的对话里，Goose 按它自己的设置加入的内容：你的 .goosehints 文件、扩展，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
+  "consent.data.own-ai-context.custom-acp":
+    "在笔记的对话里，你选择的程序按它自己的设置加入的内容：你的说明文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。选择“自主执行”时，IncarnaMind 会代为一次性允许标准的权限询问（向你提问时仍会询问，其他询问或 Plan 模式下不会自动允许）",
   "consent.data.own-ai-context.kimi-code":
     "在笔记的对话里，Kimi Code 按它自己的设置加入的内容：你的 AGENTS.md 文件、技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
   "consent.data.own-ai-context.opencode":
     "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
   "consent.data.own-ai-context.qwen-code":
     "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
-  "consent.data.page-images": "没有文字的扫描件：最多 3 页的页面图片",
   "consent.data.passages": "文档中与问题相关的段落，连同所属文档的名称和页码",
   "consent.data.pictures": "你在笔记中选中的图片，以及会议中针对画面提问时所选窗口的一张截图",
   "consent.data.provider-key": "你为此服务添加的密钥，它需要密钥才能使用",
   "consent.data.queries": "你的搜索：每个问题的文字，或回答要搜索的内容",
   "consent.data.references": "每条参考文献原文：作者、标题、年份和 DOI，不含其他内容",
   "consent.data.scoped-minds":
-    "共享文件夹的名称、内部 ID 和文档数，以及其中每个文档的名称、类型和内部 ID；智能体列出时，其中笔记的名称、内部 ID 和最后修改时间，以及页面的标题、内部 ID、版本号和最后修改时间；智能体读取时，笔记的部分内容和下一部分的起始位置，或页面的 HTML 及其中文件的名称、类型和大小；以及它的代码在这台电脑上根据这些名称、类型和文档的标签算出的数字，不含列表本身",
+    "共享文件夹的名称、内部 ID 和文档数，以及其中每个文档的名称、类型和内部 ID；智能体列出时，其中笔记的名称、内部 ID 和最后修改时间，以及页面的标题、内部 ID、版本号和最后修改时间；智能体读取时，笔记的部分内容和下一部分的起始位置，或页面的 HTML 及其中文件的名称、类型和大小；以及它的代码在这台电脑上根据这些名称和类型算出的数字，不含列表本身",
   "consent.data.scoped-passages":
-    "整理时会读取待整理文档的名称、类型、开头的文字和版本，以及可选文件夹和标签的名称和内部 ID。所选文件夹中文档的段落，每段连同文档名称和内部 ID、位置及该段的内部 ID；读取某段前后内容时，还会发送相邻段落的内部 ID；搜索时还会发送结果的页码和是否还有更多；以及 IncarnaMind 在这台电脑上为它推算的结果：根据它引用的数字推算，或用代码处理这些文件夹中的表格或 CSV 文件（代码给出的数字、表格和打印的文字）",
+    "所选文件夹中文档的段落，每段连同文档名称和内部 ID、位置及该段的内部 ID；读取某段前后内容时，还会发送相邻段落的内部 ID；搜索时还会发送结果的页码和是否还有更多；以及 IncarnaMind 在这台电脑上为它推算的结果：根据它引用的数字推算，或用代码处理这些文件夹中的表格或 CSV 文件（代码给出的数字、表格和打印的文字）",
   "consent.data.search-terms":
     "你或回答要搜索的内容：关键词和筛选条件，例如年份。回答的搜索词由模型根据问题和它读过的内容写出，因此可能包含其中的文字。",
   "consent.data.selection": "你选中的文字及其所在段落，每次提出要求时发送",
-  "consent.data.skill-files": "已开启技能的名称和描述，以及回答加载的技能的说明和文件",
   "consent.data.source-quotes":
     "选中文字中引用所指的文档引文，在修改会改写或删除带引用的文字时发送",
-  "consent.data.tags": "文档类别以及你自己的标签的名称和描述",
   "consent.data.tool-arguments": "回答向工具提出的请求，例如要查询的内容",
-  "consent.data.tool-results": "回答所用连接器和技能脚本返回的结果",
   "consent.data.verified-document": "你要核对的文档中的句子，用于找出需核对的说法",
   "consent.data.watched-sentences": "文档有新版本后，所在文件夹中笔记里带引用的句子，用于查找矛盾",
   "consent.data.web-searches": "回答要联网搜索的内容，根据你的问题生成",
@@ -96,12 +103,6 @@ export const messages = {
   "consent.flow.chat.purpose": "回答你的问题",
   "consent.flow.checks": "核对",
   "consent.flow.checks.purpose": "对照你的文档核对句子、笔记和文档",
-  "consent.flow.classification": "文档整理",
-  "consent.flow.classification.purpose": "将文档整理到文件夹并添加标签",
-  "consent.flow.connector-registry": "连接器搜索",
-  "consent.flow.connector-registry.purpose": "在 MCP 注册表里查找社区连接器",
-  "consent.flow.connectors": "连接器",
-  "consent.flow.connectors.purpose": "在回答中使用它的工具",
   "consent.flow.decision-checks": "决策模型核对",
   "consent.flow.decision-checks.purpose": "核对笔记时，先于你的 AI 模型读每个句子",
   "consent.flow.edits": "用 AI 编辑",
@@ -113,6 +114,12 @@ export const messages = {
   "consent.flow.hosted-agents": "在后台运行你的 AI",
   "consent.flow.hosted-agents.purpose":
     "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
+  "consent.flow.hosted-agents.purpose.antigravity":
+    "在你于笔记底部提问时，在这台电脑上启动 Antigravity",
+  "consent.flow.hosted-agents.purpose.gemini": "在你于笔记底部提问时，在这台电脑上启动 Gemini CLI",
+  "consent.flow.hosted-agents.purpose.goose": "在你于笔记底部提问时，在这台电脑上启动 Goose",
+  "consent.flow.hosted-agents.purpose.customAcp":
+    "在你于笔记底部提问时，在这台电脑上启动你选择的程序",
   "consent.flow.hosted-agents.purpose.kimi": "在你于笔记底部提问时，在这台电脑上启动 Kimi Code",
   "consent.flow.hosted-agents.purpose.noteAndCheck":
     "在你点“核对”或在笔记底部提问时，在这台电脑上启动你自己的 AI",
@@ -123,12 +130,8 @@ export const messages = {
   "consent.flow.reference-lookup.purpose": "补全文档的引用信息",
   "consent.flow.rerank": "重新排序",
   "consent.flow.rerank.purpose": "把最好的搜索结果排在前面",
-  "consent.flow.scan-images": "扫描件的页面图片",
-  "consent.flow.scan-images.purpose": "读取没有文字的扫描件，以便整理",
   "consent.flow.suggestions": "写作建议",
   "consent.flow.suggestions.purpose": "建议你接下来可以怎么写",
-  "consent.flow.tagging": "自动打标签",
-  "consent.flow.tagging.purpose": "自动为你的文档打标签",
   "consent.flow.transcription": "会议转写",
   "consent.flow.transcription.purpose": "把会议中说的话转成文字",
   "consent.flow.web-search": "联网搜索",

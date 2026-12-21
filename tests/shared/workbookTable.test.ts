@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { buildSheetFramingPlan, packWorkbookSheets } from "../../src/core/agents/sheetParts";
 import { targetHash } from "../../src/shared/proposals";
 import {
@@ -39,6 +39,25 @@ const asStored = (sheets: readonly string[]): string =>
   sheets.join("\n").replace(/^[^\n!]+!(\d+): /gm, "Row $1: ");
 
 describe("workbookTable shared rules (#3920)", () => {
+  test("repeated cells are split once and returned spans remain independent", () => {
+    const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    try {
+      for (const [count, text] of [
+        [1250, "Repeated small cell."],
+        [5000, "Repeated large cell."],
+      ] as const) {
+        segment.mockClear();
+        for (let index = 0; index < count; index++)
+          expect(workbookCellSpans(text)).toEqual([{ from: 0, to: text.length }]);
+        expect(segment).toHaveBeenCalledTimes(1);
+        const first = workbookCellSpans(text);
+        if (first[0]) first[0].from = 2;
+        expect(workbookCellSpans(text)).toEqual([{ from: 0, to: text.length }]);
+      }
+    } finally {
+      segment.mockRestore();
+    }
+  });
   test("workbookFingerprint uses targetHash (cyrb53 base36) and parseWorkbookSkipKey round-trips", () => {
     const inputs = [
       ["", ""],
@@ -2004,45 +2023,75 @@ describe("workbookTable shared rules (#3920)", () => {
   });
 
   test("O(1) per-item memory and time on 5,000-row × 4,000-item sheet (#3974)", () => {
-    const rows: WorkbookRowInput[] = [
-      {
-        excelRow: 1,
-        sheetPage: 1,
-        isHeader: true,
-        cells: [mkCell("h1", "Item"), mkCell("h2", "FY25")],
-      },
-    ];
-    for (let r = 2; r <= 4001; r++) {
-      rows.push({
-        excelRow: r,
-        sheetPage: 1,
-        isHeader: false,
-        cells: [mkCell(`a${r}`, `Metric ${r}`), mkCell(`b${r}`, String(10_000 + r), true)],
-      });
-    }
-    for (let r = 4002; r <= 5000; r++) {
-      rows.push({
-        excelRow: r,
-        sheetPage: 1,
-        isHeader: false,
-        cells: [mkCell(`a${r}`, `Commentary ${r}`), mkCell(`b${r}`, `Note text ${"x".repeat(70)}`)],
-      });
-    }
-    const tables: WorkbookTableInput[] = [{ caption: "Big", headings: ["Item", "FY25"], rows }];
-    const stored = { "1": 'Sheet "Big":\nRow 1: Item | FY25\n… (4999 more rows omitted)' };
+    const buildSheet = (totalRows: number) => {
+      const numericRows = Math.round(totalRows * 0.8);
+      const sheetRows: WorkbookRowInput[] = [
+        {
+          excelRow: 1,
+          sheetPage: 1,
+          isHeader: true,
+          cells: [mkCell("h1", "Item"), mkCell("h2", "FY25")],
+        },
+      ];
+      for (let r = 2; r <= numericRows + 1; r++) {
+        sheetRows.push({
+          excelRow: r,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [mkCell(`a${r}`, `Metric ${r}`), mkCell(`b${r}`, String(10_000 + r), true)],
+        });
+      }
+      for (let r = numericRows + 2; r <= totalRows; r++) {
+        sheetRows.push({
+          excelRow: r,
+          sheetPage: 1,
+          isHeader: false,
+          cells: [
+            mkCell(`a${r}`, `Commentary ${r}`),
+            mkCell(`b${r}`, `Note text ${"x".repeat(70)}`),
+          ],
+        });
+      }
+      const tables: WorkbookTableInput[] = [
+        { caption: "Big", headings: ["Item", "FY25"], rows: sheetRows },
+      ];
+      const stored = {
+        "1": `Sheet "Big":\nRow 1: Item | FY25\n… (${totalRows - 1} more rows omitted)`,
+      };
+      return { tables, stored };
+    };
+
+    const big = buildSheet(5_000);
+    const small = buildSheet(1_000);
 
     const heapBefore = process.memoryUsage().heapUsed;
-    const t0 = performance.now();
-    const basis = resolveWorkbookBasis(tables, stored, new Set(), new Set(["1"]));
-    const sheets = resolveWorkbookSheets(tables, stored, new Set(["1"]));
-    const elapsedMs = performance.now() - t0;
+    const basis = resolveWorkbookBasis(big.tables, big.stored, new Set(), new Set(["1"]));
+    const sheets = resolveWorkbookSheets(big.tables, big.stored, new Set(["1"]));
     const heapDeltaMb = (process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024);
 
     expect(basis.items.size).toBeGreaterThanOrEqual(4_000);
     expect(sheets?.["1"]?.class2Lines.length).toBe(999);
-    // CI-safe ceilings: O(N) stays well under 5,000 ms and 150 MB (vs OOM at >2 GB previously).
-    expect(elapsedMs).toBeLessThan(5_000);
+    // Memory bound stays below 150 MB (vs OOM at >2 GB previously).
     expect(heapDeltaMb).toBeLessThan(150);
+
+    const timeSheet = (input: ReturnType<typeof buildSheet>, reps: number) => {
+      const t0 = performance.now();
+      for (let i = 0; i < reps; i += 1) {
+        resolveWorkbookBasis(input.tables, input.stored, new Set(), new Set(["1"]));
+        resolveWorkbookSheets(input.tables, input.stored, new Set(["1"]));
+      }
+      return performance.now() - t0;
+    };
+    // Warm up JIT, then compare five 1,000-row sheets (5,000 rows) against one 5,000-row sheet, best of three.
+    timeSheet(small, 1);
+    const smallSamples: number[] = [];
+    const bigSamples: number[] = [];
+    for (let r = 0; r < 3; r += 1) {
+      smallSamples.push(timeSheet(small, 5));
+      bigSamples.push(timeSheet(big, 1));
+    }
+    // Same 5,000 total rows: linear O(N) stays near 1×; O(N²) scales ~5×.
+    expect(Math.min(...bigSamples)).toBeLessThan(Math.min(...smallSamples) * 2.5);
   });
 
   test("strict basis-vs-delivered invariant across full previews, fallback, parts, and capped modes × {50, 500, 5000} rows + second table (#3974)", () => {

@@ -1,65 +1,117 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
+import type { ReferencePatch } from "../src/core/api";
+import { buildPdf } from "../tests/helpers/pdf";
 import {
-  useLocalChatModel as connectLocalChatModel,
+  addDocuments,
   coreOf,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   launchApp,
   newMind,
+  pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
  * The prompts that teach a later feature (docs/agents/interaction.md, rule 14) wait for the
  * User's second own note or their first export of one of their own, the milestone Home's row
- * reads (gettingStarted.exported). The citation style and suggestion offers are covered in their
- * own specs; this is the guide's Connect an app offer, which lives in an empty note's steps.
+ * reads (gettingStarted.exported). The citation-style prompt waits for that milestone and still
+ * shows after a restart.
  */
 
+const TIDES = buildPdf([
+  { lines: ["Tides and the Moon", "Spring tides happen at new moon and at full moon."] },
+]);
+
+const TIDES_RECORD: ReferencePatch = {
+  type: "article-journal",
+  title: "Tides and the Moon",
+  authors: [{ family: "Bowler", given: "Diana E." }],
+  issued: "2010",
+  containerTitle: "Ocean Review",
+  volume: "12",
+  pages: "1–20",
+  language: "en",
+};
+
 let dataDir: string;
+let sources: string;
+let binDir: string;
+let scenarioDir: string;
+let claudeBin: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  sources = await createDataFolder();
+  binDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
+  claudeBin = await installOwnAiDriverShim(binDir);
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
+  await removeDataFolder(binDir);
+  await removeDataFolder(scenarioDir);
+});
+
+const ownAiOptions = () => ({
+  ownAi: claudeBin,
+  extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  examples: false,
 });
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`Connect an app waits for a second own note, and still shows after a restart (${language})`, async () => {
-    let { app, window } = await launchApp(dataDir, { examples: false, fakeChat: true });
+  test(`Citation style prompt waits for a second own note, and still shows after a restart (${language})`, async () => {
+    await writeFile(join(sources, "Tides.pdf"), TIDES);
+    let { app, window } = await launchApp(dataDir, ownAiOptions());
     try {
       await setWindowSize(app, window, 900, 800);
       await dismissChatSetup(window);
-      await connectLocalChatModel(window);
+      await connectOwnAiStandIn(window);
       await setLanguage(window, language);
-      // The steps are open but their first-run card was never drawn: an empty note of the
-      // User's own is where the guide, and with it the connect offer, shows.
-      await (await coreOf(window)).evaluate(async (core) => {
-        const { device } = await core.getSettings();
-        await core.updateSettings({
-          device: { gettingStarted: { ...device.gettingStarted, started: true, seen: false } },
-        });
-      });
+      await addDocuments(window, [join(sources, "Tides.pdf")]);
+      const docId = await documentIdOf(window, "Tides");
+      await (await coreOf(window)).evaluate(
+        (core, [id, patch]) => core.updateReference(id, patch),
+        [docId, TIDES_RECORD] as const,
+      );
+
       await newMind(window);
-      const connect = window.getByTestId("start-connect-app");
+      const editor = window.getByTestId("mind-editor");
+      await pointAndClick(window, editor);
+      await writeOwnAiScenario(scenarioDir, {
+        mode: "cite-script",
+        target: "note",
+        join: "inline",
+        entries: [{ docId, quoteMatch: "Spring tides happen", text: "Spring tides {{H}}." }],
+      });
+      await askNoteOwnAi(window, "When do spring tides happen?");
+      await expect(editor.getByTestId("citation").first()).toBeVisible();
+
+      const prompt = window.getByTestId("citation-style-prompt");
       for (const width of [900, 1600]) {
         await setWindowSize(app, window, width, 800);
-        await expect(window.getByTestId("start-guide")).toBeVisible();
-        await expect(connect).toHaveCount(0);
+        await expect(prompt).toHaveCount(0);
       }
-      await setWindowSize(app, window, 900, 800);
-      await newMind(window);
-      await expect(window.getByTestId("tip")).toHaveAttribute("data-tip", "connect-app");
-      await expect(connect).toBeVisible();
+
+      // A second own Note unlocks the later prompt.
+      await (await coreOf(window)).evaluate((core) => core.createMind({ title: "Second note" }));
+      await expect(prompt).toBeVisible();
       await app.close();
 
-      ({ app, window } = await launchApp(dataDir, { examples: false, fakeChat: true }));
+      ({ app, window } = await launchApp(dataDir, ownAiOptions()));
       await setWindowSize(app, window, 1600, 800);
-      await expect(window.getByTestId("start-connect-app")).toBeVisible();
-      await window.getByTestId("start-connect-app").click();
-      await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "connectors");
+      await expect(window.getByTestId("citation-style-prompt")).toBeVisible();
     } finally {
       await app.close();
     }

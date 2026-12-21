@@ -16,6 +16,9 @@ export const messages = {
     "IncarnaMind 找不到上一处修改结束的段落：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
   "agents.propose.bareAddWaiting":
     "你在这篇笔记上的上一处修改仍在等待用户确认，无法用 ¶+ 接着写：请写明位置（¶N+），用 ¶0+ 写在开头，或用 ¶end+ 写在末尾。",
+  "agents.propose.citationClosest":
+    "未添加：{typed} 不是此处给出的引用标识。最接近的是：{closest}。请换上正确的那一个，无需再次搜索。",
+  "agents.propose.citationClosestItem": "{cite}（“{quote}”，“{document}”）",
   "agents.propose.citationCantCheck":
     "未添加：无法核对该段落中的这条引文。请从下方段落原样复制更长的一段话并更新笔记：",
   "agents.propose.citationCantCheckShort": "未添加：无法核对该段落中的这条引文。",
@@ -23,8 +26,6 @@ export const messages = {
     "未添加：读取之后该文档有了改动，这句话已不在原来的位置。请带 cited: true 重新读取。",
   "agents.propose.citationHandleChangedNamed":
     "未添加：读取之后“{document}”的该段落有了改动。请带 cited: true 重新读取“{document}”。",
-  "agents.propose.citationHandleOutOfReach":
-    "未添加：该段落已不再共享或已变更，请带 cited: true 重新读取文档。",
   "agents.propose.citationInParagraph": "在 {where} 中：{text}",
   "agents.propose.citationMalformed":
     "未添加：引用标记格式有误。请使用 cited: true 返回的 [:…] 句子引用标识、[cite:passageId: 原文引文]，或 cite 返回的 [cite:…] 引用标识。",
@@ -46,12 +47,23 @@ export const messages = {
     "未添加：第 {index} 句超出范围，“{document}”（{location}）的该段落只有 1 句。请带 cited: true 重新读取该段落以获取正确的句子引用标识。",
   "agents.propose.citationTooManyFiles":
     "未添加：单次调用最多核对 {max} 处文件引文，请分批补充其余引用。",
+  "agents.propose.citationUnknownFilesPath":
+    "未添加：请用纯 Markdown 直接引用文档原文；引用来自核对。",
   "agents.propose.citationUnknownHandle":
     "未添加：该句引用标识无效或已过期，请带 cited: true 重新读取该段落。",
   "agents.propose.citationUnknownPassage":
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownToken":
     "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
+  "agents.propose.doneApplied":
+    "修改已写入笔记。如果没有其他要求，用一句话说明写了或改了什么以及位置，并写出笔记标题或称“这篇笔记”。",
+  "agents.propose.doneWaiting":
+    "修改已在笔记中等待用户确认。如果没有其他要求，用一句话说明写了或改了什么以及位置，写出笔记标题或称“这篇笔记”，并说明正在等待确认。",
+  "agents.propose.elsewhere.agent":
+    "你读取这篇笔记后，另一个 AI 修改了其他部分；如需用到，请重新读取。",
+  "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",
+  "agents.propose.keptTyping":
+    "你上一次修改从这篇笔记删去的一段又回来了：用户当时正在其中输入。不要告诉用户它已删除。",
   "agents.propose.emptyTab":
     "{name} 中有一个空的标签页：请在它的 ```tab 块之后写上其中的内容，让用户能看到并决定是否接受。",
   "agents.propose.figureHandle":
@@ -75,6 +87,12 @@ export const messages = {
     "列出 1 到 {max} 处修改。其余的请在下一次 propose_changes 调用中发送，基于这次返回的 version。",
   "agents.propose.lost":
     "{name} 中有引用放在了公式或链接地址这类无法保留引用的地方：把它写在所引用的文字之后。",
+  "agents.propose.meetingKeepUser.one":
+    "未写入任何内容：{name} 不属于此前的会议笔记（是用户自己的内容，或由其他请求写的），整理会议笔记时不能删除或替换。请保留 {name} 原样，只修改或替换此前的会议笔记（没有这类标记的段落），或新增内容。",
+  "agents.propose.meetingKeepUser.other":
+    "未写入任何内容：{names} 不属于此前的会议笔记（是用户自己的内容，或由其他请求写的），整理会议笔记时不能删除或替换。请保留这些段落原样，只修改或替换此前的会议笔记（没有这类标记的段落），或新增内容。",
+  "agents.propose.meetingKeepUserTable":
+    "未写入任何内容：对 {names} 的修改会连带删除或覆盖表格 {table} 中用户自己的内容（在被替换的行、列或单元格里），整理会议笔记时不能删除这些内容。请保留用户写的部分：只修改 AI 写的单元格本身的文字，或新增行，然后重新发送。",
   "agents.propose.misnamed": "{name} 的文字没有说清替换哪一段，因此没有写入任何修改。",
   "agents.propose.missingNumber":
     "{name} 的文字漏掉了[缺少数字]，它表示一个未能计算的数字，因此没有写入任何修改。请按原样保留[缺少数字]。",
@@ -88,6 +106,16 @@ export const messages = {
     "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 {last}），用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
   "agents.propose.namesFromTo": "{from} 至 {to}",
   "agents.propose.namesJoin": "、",
+  "agents.propose.replyFallbackChanged":
+    "写入期间笔记内容已变动，无法直接放入笔记。你可以从这里复制进去：",
+  "agents.propose.replyFallbackOther": "无法直接放入笔记。你可以从这里复制进去：",
+  "agents.propose.replyFallbackTooLong": "内容过长，无法直接放入笔记。你可以从这里复制进去：",
+  "agents.propose.previousWritingNotPlaced":
+    "上一段写入的内容未能放入笔记：{reason}本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOut":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。本次 {tool} 调用没有执行，如仍需要请重新调用。",
+  "agents.propose.previousWritingTimedOutNoTool":
+    "上一段写入的内容未能及时放入笔记，已保留在回复中供用户复制，请勿重新写入。",
   "agents.propose.namesMore": "另外 {count} 个段落",
   "agents.propose.namesNoRecord":
     "IncarnaMind 没有记录你在这篇笔记中读取过的段落名称：请先带 named: true 调用 read_mind 读取这篇笔记。",
@@ -154,6 +182,18 @@ export const messages = {
   "agents.propose.tableWordsWithTable":
     "{name} 是一张 {rows}的表格，不是表格的文字会取代整张表格。要把文字加在表格前面，把文字连同其后的整张表格一起发送给 {name}；要修改表格，把整张表格发送给 {name}；要删除表格，对 {name} 只给出 remove。",
   "agents.propose.text": "给出 {name} 的文字。",
+  "agents.propose.updateCitationEmpty":
+    "更新引用时不能删去原句或将其留空。请只改写这一句，使其与新版本一致。",
+  "agents.propose.updateCitationNeedNewCite":
+    "改写后的句子必须引用文档的新版本，并替换原有的旧引用。请带 cited: true 读取或搜索新版本，把它的 [:…] 标记放在这一句中。",
+  "agents.propose.updateCitationOtherNote":
+    "这次更新只能修改点击了引用的那篇笔记，不要改动其他笔记。",
+  "agents.propose.updateCitationOutside":
+    "这次修改改动了被引用句子之外的文字或格式。请保持笔记中其他段落、句子和引用不变，只改写被引用的这一句。",
+  "agents.propose.updateCitationTargetGone":
+    "点击“更新这句话”后，用户修改或删除了被引用的句子，这次改写未应用。请用 read_mind（named: true）重新读取笔记或告知用户。",
+  "agents.propose.updateCitationUnchanged":
+    "被引用句子的文字没有变化。请按新版本改写这句话的文字，而不要只替换引用。",
   "agents.propose.textTooLong":
     "本次调用的文字超过 {max} 个字符。单次最多发送 {max} 个字符，其余内容请带上返回的 version，再调用一次 propose_changes。",
   "agents.propose.twice": "{name} 写了两次：每个段落只修改一次。",

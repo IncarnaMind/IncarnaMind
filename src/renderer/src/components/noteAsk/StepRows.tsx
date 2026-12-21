@@ -18,6 +18,7 @@ import {
   ownToolText,
 } from "./ownAskWords";
 import { StepIcon, type StepIconKind, type StepStatus } from "./StepIcon";
+import { formatStepDuration, stepDurationOf, sumReadDurationMs } from "./stepDuration";
 
 type Translate = ReturnType<typeof useT>;
 
@@ -41,7 +42,7 @@ const COMMAND_TOOLS: ReadonlySet<AgentToolName> = new Set(["run_analysis", "calc
 
 /** What a row's mark says instead of the step's kind. A step not run says so in its words. */
 function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
-  if (step.kind !== "call" && step.kind !== "own") return undefined;
+  if (step.kind !== "call" && step.kind !== "own" && step.kind !== "libraryIndex") return undefined;
   if (step.going) return "running";
   if (!going && isFailedStep(step)) return "failed";
   if (step.stopped || (step.kind === "own" && step.by === "stopped")) return "stopped";
@@ -49,13 +50,18 @@ function stepStatus(step: NoteStep, going: boolean): StepStatus | undefined {
 }
 
 function stepIconKind(step: NoteStep): StepIconKind {
+  if (step.kind === "libraryIndex") return "list";
   if (step.kind === "own") {
     if (step.action.kind === "change" || step.action.kind === "write") return "changed";
-    if (step.action.kind === "read" || step.action.kind === "search") return "read";
+    if (step.action.kind === "find" || step.action.kind === "search") return "search";
+    if (step.action.kind === "list") return "list";
+    if (step.action.kind === "read") return "read";
     if (step.action.kind === "web") return "file";
     return "command";
   }
   if (step.kind === "call") {
+    if (step.tool === "search") return "search";
+    if (step.tool === "list_sorting" || step.tool === "list_minds") return "list";
     if (CHANGED_TOOLS.has(step.tool)) return "changed";
     if (FILE_OR_PAGE_TOOLS.has(step.tool)) return "file";
     if (COMMAND_TOOLS.has(step.tool)) return "command";
@@ -155,6 +161,10 @@ export function commandStepLabel(
 export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.kind === "reasoning") return t("noteAsk.pill.thinking");
   if (step.kind === "said") return going ? t("noteAsk.doing.reply") : "";
+  if (step.kind === "libraryIndex") {
+    if (!going && step.done === false) return t("noteColumn.failed.libraryIndex");
+    return t(going ? "noteAsk.doing.libraryIndex" : "noteAsk.did.libraryIndex");
+  }
   if (step.kind === "own") {
     if (step.action.kind === "command") return commandStepLabel(step, going, t);
     if (step.action.kind !== "other" || step.by !== undefined) return step.action.value;
@@ -172,7 +182,12 @@ export function stepText(step: NoteStep, t: Translate, going: boolean): string {
   if (step.tool === "read_passages" && step.readBatch) {
     return noteReadText(step.readBatch, going ? "doing" : "did", t);
   }
-  if (!going) return doneCallText(step.tool, step.summary, t);
+  if (!going) {
+    if (step.stillStarting) return t("noteColumn.analysis.stillStarting");
+    if (step.pythonBusy) return t("noteColumn.analysis.busy");
+    return doneCallText(step.tool, step.summary, t);
+  }
+  if (step.tool === "run_analysis" && step.startingPython) return t("noteAsk.doing.startingPython");
   const started = step.summary === "" ? AGENT_STARTED[step.tool] : undefined;
   if (started) return t(started);
   return t(AGENT_DOING[step.tool], { summary: step.summary, agent: "" });
@@ -196,6 +211,7 @@ function CommandStepRow({
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
   const preview = step.going ? commandPurpose(step.action.description) : "";
+  const duration = stepDurationOf(step, going, t);
   const iconKind: StepIconKind = status ?? "command";
   if (command === "") {
     return (
@@ -209,6 +225,11 @@ function CommandStepRow({
         <StepIcon kind={iconKind} />
         <span className="note-column-step-label">{parts.label}</span>
         {parts.suffix && <span className="note-column-step-suffix">{parts.suffix}</span>}
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
       </div>
     );
   }
@@ -230,6 +251,11 @@ function CommandStepRow({
         <span className="note-column-step-label">{parts.label}</span>
         {parts.suffix && <span className="note-column-step-suffix">{parts.suffix}</span>}
         {preview && <span className="note-column-step-preview">{preview}</span>}
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
         <ChevronRightLineIcon
           className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
           aria-hidden="true"
@@ -270,6 +296,7 @@ export function StepLine({
   const status = stepStatus(step, going);
   const failed = status === "failed";
   const state = status ?? "done";
+  const duration = stepDurationOf(step, going, t);
   const icon = <StepIcon kind={status ?? stepIconKind(step)} />;
   if (step.kind === "own" && (step.action.kind !== "other" || step.by !== undefined)) {
     return (
@@ -283,7 +310,9 @@ export function StepLine({
             className="note-column-step-label"
           />
         }
+        duration={duration}
         state={state}
+        command={step.action.library ? (step.action.command ?? step.action.value) : undefined}
         output={moreThanRow(step)}
       />
     );
@@ -306,6 +335,7 @@ export function StepLine({
         )
       }
       preview={step.kind === "own" && step.action.kind === "other" ? step.action.value : undefined}
+      duration={duration}
       state={state}
       output={step.kind === "own" ? moreThanRow(step) : undefined}
     />
@@ -318,6 +348,7 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
   const [expanded, setExpanded] = useState(false);
   const count = countUniqueReads(documents);
   const label = count === 1 ? t("noteColumn.readDocs.one") : t("noteColumn.readDocs", { count });
+  const duration = formatStepDuration(sumReadDurationMs(documents), t);
   return (
     <li className="note-column-step-item">
       <button
@@ -330,6 +361,11 @@ function ReadGroupRow({ documents }: { documents: readonly GroupedDocumentRead[]
       >
         <StepIcon kind="read" />
         <span className="note-column-step-label">{label}</span>
+        {duration && (
+          <span data-testid="note-column-step-duration" className="note-column-step-duration">
+            {duration}
+          </span>
+        )}
         <ChevronRightLineIcon
           className={`answer-steps-icon ${expanded ? "rotate-90" : ""}`}
           aria-hidden="true"
@@ -400,6 +436,7 @@ export function GroupedStepsList({
                   icon={<StepIcon kind="read" />}
                   title={label}
                   label={only.readBatch ? <ReadLabel batch={only.readBatch} kind="did" /> : label}
+                  duration={formatStepDuration(only.durationMs, t)}
                   state="done"
                 />
               </li>

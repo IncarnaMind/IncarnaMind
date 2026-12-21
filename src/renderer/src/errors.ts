@@ -1,8 +1,13 @@
 import type { ProviderError } from "../../core/api";
-import { type ErrorWording, TranslatableError } from "../../core/errors";
-import { takeWording } from "../../shared/errorWording";
-import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { systemReason } from "../../shared/systemReasons";
+import {
+  type ErrorWording,
+  InvalidInputError,
+  SecretsFileDamagedError,
+  TranslatableError,
+} from "../../core/errors";
+import { errorPathOf, takePath, takeWording } from "../../shared/errorWording";
+import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import { saveFailureReason, systemErrorPath, systemReason } from "../../shared/systemReasons";
 
 /**
  * What a failure says, split between the notice's line, its "Details" in plain words
@@ -16,6 +21,10 @@ export interface ErrorDescription {
   wording: ErrorWording | null;
   /** Plain words, in the dictionary, for a failure of the system's (a full disk, a name too long). */
   reason: MessageKey | null;
+  /** The real file or folder path the failure itself reports; null when absent (never guessed). */
+  path: string | null;
+  /** The error class name, when known, for classifying typed failures that crossed IPC. */
+  className: string | null;
   /**
    * The core call that failed ("renameDocument"), for saying what was tried in words
    * (`errorDoing`); null for a failure that never crossed the bridge. Never shown as it is.
@@ -33,6 +42,8 @@ export interface ErrorDescription {
   programError: boolean;
   /** A call to a method the core doesn't have: a restart loads the window and the main process together. */
   stale: boolean;
+  /** Direct, causeless `InvalidInputError` with a wording (not wrapped, no cause) (#822). */
+  directInvalidInput: boolean;
 }
 
 /** The failures this window's own code raises, whose sentences name code rather than what happened. */
@@ -59,14 +70,16 @@ export function describeError(error: unknown): ErrorDescription {
   const wrapped = IPC_WRAPPING.exec(text);
   const inner = wrapped ? (wrapped[2] ?? "") : text;
   const named = CLASS_NAME.exec(inner);
-  const className = named ? named[1] : error instanceof Error ? error.name : null;
+  const className = (named ? named[1] : error instanceof Error ? error.name : null) ?? null;
   const taken = takeWording(named ? (named[2] ?? "") : inner);
-  const { sentence } = taken;
+  const takenPath = takePath(taken.sentence);
+  const { sentence } = takenPath;
   // One thrown in this window never crossed from the main process, so its wording is still on it.
   const wording =
     error instanceof TranslatableError && error.wording ? error.wording : taken.wording;
   const message = sentence.replace(STACK_FROM, "").trim();
   const reason = systemReason(message);
+  const path = errorPathOf(error) ?? takenPath.path ?? systemErrorPath(message);
   const call = /^core:(\w+)$/.exec(wrapped?.[1] ?? "")?.[1] ?? null;
   const said = `${className || "Error"}: ${message}`;
   const programError =
@@ -76,19 +89,33 @@ export function describeError(error: unknown): ErrorDescription {
     error instanceof Error &&
     PROGRAM_FAILURE.test(error.name);
   const stale = programError && error instanceof TypeError && MISSING_METHOD.test(message);
-  const cause =
-    error instanceof Error && error.cause !== undefined
-      ? `\nCaused by: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
-      : "";
+  const hasCause = error instanceof Error && error.cause !== undefined;
+  const cause = hasCause
+    ? `\nCaused by: ${error.cause instanceof Error ? error.cause.message : String(error.cause)}`
+    : "";
+  const directInvalidInput =
+    !hasCause &&
+    ((wrapped !== null &&
+      call !== null &&
+      error instanceof Error &&
+      error.name === "Error" &&
+      named?.[1] === "InvalidInputError" &&
+      taken.wording !== null &&
+      !STACK_FROM.test(sentence) &&
+      message === translate("en", taken.wording.key, taken.wording.values)) ||
+      (error instanceof InvalidInputError && error.wording !== null));
   const stack = programError && error instanceof Error && error.stack ? `\n${error.stack}` : "";
   return {
     message,
     wording,
     reason,
+    path,
+    className,
     call,
     log: (wrapped?.[1] ? `${wrapped[1]}\n${said}` : said) + stack + cause,
     programError,
     stale,
+    directInvalidInput,
   };
 }
 
@@ -97,8 +124,64 @@ export function errorMessage(
   error: unknown,
   t: (key: MessageKey, params?: MessageParams) => string,
 ): string {
-  const { message, wording } = describeError(error);
-  return wording ? t(wording.key, wording.values) : message;
+  const { message, wording, reason, programError } = describeError(error);
+  if (programError) return t("error.action.plain");
+  if (wording) return t(wording.key, wording.values);
+  return reason ? t(reason) : message;
+}
+
+/**
+ * Why a file couldn't be saved, opened, or revealed, in the few words a line after
+ * "Couldn't save:" has room for: the short save reason for a system failure, else `errorMessage`.
+ */
+export function saveErrorMessage(
+  error: unknown,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string {
+  const { message, wording, programError } = describeError(error);
+  if (programError) return t("error.action.plain");
+  if (wording) return t(wording.key, wording.values);
+  const reason = saveFailureReason(message);
+  return reason ? t(reason.key, reason.values) : message;
+}
+
+const SETTING_SAVE_PATH_KEYS: Partial<Record<MessageKey, MessageKey>> = {
+  "error.system.notAllowed": "settings.saveFailed.notAllowed",
+  "error.system.full": "settings.saveFailed.full",
+  "error.system.busy": "settings.saveFailed.busy",
+  "error.system.fileBusy": "settings.saveFailed.busy",
+  "error.system.diskError": "settings.saveFailed.diskError",
+  "error.system.gone": "settings.saveFailed.gone",
+  "error.system.dataFolder": "settings.saveFailed.dataFolder",
+  "error.system.corrupt": "settings.saveFailed.corrupt",
+};
+
+/**
+ * Why a setting wasn't saved, in one plain line under its row (#2008): names the setting, and
+ * the real file or folder path when the failure itself carries one (never guessed).
+ */
+export function settingSaveMessage(
+  error: unknown,
+  setting: string,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string {
+  const { message, wording, reason, path, className, programError } = describeError(error);
+  if (wording) return t(wording.key, wording.values);
+  if (path) {
+    const key =
+      (reason ? SETTING_SAVE_PATH_KEYS[reason] : undefined) ??
+      (error instanceof SecretsFileDamagedError || className === "SecretsFileDamagedError"
+        ? "settings.saveFailed.corrupt"
+        : "settings.saveFailed.path");
+    return t(key, { setting, path });
+  }
+  if (programError) {
+    return t("settings.saveFailed.reason", { setting, reason: t("error.action.plain") });
+  }
+  const detail = reason ? t(reason) : message;
+  return detail
+    ? t("settings.saveFailed.reason", { setting, reason: detail })
+    : t("settings.saveFailed.plain", { setting });
 }
 
 /** What a provider's error says, in the interface language when the core worded it. */

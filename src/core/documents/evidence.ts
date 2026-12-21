@@ -31,10 +31,10 @@ import type {
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import type { Database } from "../storage";
+import { createEvidenceSnapshotCache } from "./evidenceCache";
 import { PASSAGE_PARAMETERS } from "./passages";
 import type { WindowedPassage } from "./search";
-import type { Reranker, SearchToolOptions, SearchToolParameters } from "./searchTool";
-import { isSource } from "./sources";
+import type { EvidenceSearchToolOptions, Reranker, SearchToolParameters } from "./searchTool";
 import type { TextCopies, TextVersion } from "./textCopies";
 
 const EXCLUDED_DOCUMENTS = 4;
@@ -95,10 +95,7 @@ export interface EvidenceDependencies {
   /** Settings leaves IncarnaMind's own files out (`UserSettings.leaveOutOwnFiles`). */
   leaveOutOwnFiles(): boolean;
   /** The search Tool (see ./searchTool), reranked as Answers are unless `rerank` orders its hits. */
-  search(
-    query: string,
-    options: Pick<SearchToolOptions, "documentIds" | "parameters" | "signal" | "rerank">,
-  ): Promise<WindowedPassage[]>;
+  search(query: string, options: EvidenceSearchToolOptions): Promise<WindowedPassage[]>;
   /** Hybrid search's best `limit` Passages, the best first, each alone and as search ranks it. */
   best(
     query: string,
@@ -167,6 +164,7 @@ export function parseCheckedDocument(input: unknown): CheckedDocument {
 
 export function createEvidence(deps: EvidenceDependencies) {
   const { db } = deps;
+  const snapshot = createEvidenceSnapshotCache(db);
 
   /**
    * Every fingerprint of the document being checked: those given, and each
@@ -174,16 +172,22 @@ export function createEvidence(deps: EvidenceDependencies) {
    * ones whose text or Passages are still kept, and those retained.
    */
   const fingerprintsOf = (checked: CheckedDocument): string[] => {
-    const ids = JSON.stringify(checked.documentIds ?? []);
+    const rawIds = checked.documentIds ?? [];
+    if (rawIds.length === 0) return [...new Set(checked.contentHashes ?? [])];
+    const ids = JSON.stringify(rawIds);
+    // Passages' two indexes each hold only live or only dropped rows: asked for both at once,
+    // SQLite reads every Passage of the Library, seconds of the main process in a large one.
     const known = db.all<{ content_hash: string }>(
       `SELECT content_hash FROM documents WHERE ${inList("id")}
        UNION SELECT content_hash FROM document_pages
          WHERE ${inList("document_id")} AND content_hash IS NOT NULL
        UNION SELECT content_hash FROM passages
-         WHERE ${inList("document_id")} AND content_hash IS NOT NULL
+         WHERE ${inList("document_id")} AND deleted_at IS NULL AND content_hash IS NOT NULL
+       UNION SELECT content_hash FROM passages
+         WHERE ${inList("document_id")} AND deleted_at IS NOT NULL AND content_hash IS NOT NULL
        UNION SELECT content_hash FROM retained_versions
          WHERE ${inList("document_id")} AND deleted_at IS NULL`,
-      [ids, ids, ids, ids],
+      [ids, ids, ids, ids, ids],
     );
     return [
       ...new Set([...(checked.contentHashes ?? []), ...known.map((row) => row.content_hash)]),
@@ -200,7 +204,7 @@ export function createEvidence(deps: EvidenceDependencies) {
       .all<{ document_id: string; content_hash: string }>(
         `SELECT MIN(p.document_id) AS document_id, p.content_hash FROM document_pages p
          JOIN documents d ON d.id = p.document_id
-         WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND p.content_hash IS NOT NULL
+         WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 AND p.content_hash IS NOT NULL
            AND (${inList("p.document_id")} OR ${inList("p.content_hash")})
          GROUP BY p.content_hash`,
         [JSON.stringify(ids), JSON.stringify(fingerprints)],
@@ -211,7 +215,7 @@ export function createEvidence(deps: EvidenceDependencies) {
   const textStored = (sha256: string) =>
     db.get(
       `SELECT 1 FROM document_pages p JOIN documents d ON d.id = p.document_id
-       WHERE p.content_hash = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL LIMIT 1`,
+       WHERE p.content_hash = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 LIMIT 1`,
       [sha256],
     ) !== undefined;
 
@@ -293,66 +297,47 @@ export function createEvidence(deps: EvidenceDependencies) {
       checked: CheckedDocument = {},
     ): EvidenceScope {
       const excluded = new Map<string, EvidenceExclusion>();
+      const snap = snapshot();
       // A file an agent cited by path is evidence for what cites it wherever it is (#3509): what
       // leaves a Document out of the check leaves it out too.
       const among =
         documentIds === null
           ? null
-          : [
-              ...documentIds,
-              ...db
-                .all<{ id: string }>(
-                  "SELECT id FROM documents WHERE cited_by IS NOT NULL AND deleted_at IS NULL",
-                )
-                .map((row) => row.id),
-            ];
-      const scoped = among === null ? "" : `AND ${inList("d.id")}`;
-      const scopeParams = among === null ? [] : [JSON.stringify(among)];
+          : snap.citedByIds.length === 0
+            ? documentIds
+            : [...documentIds, ...snap.citedByIds];
+      const amongSet = among === null ? null : new Set(among);
+      const inScope = (id: string) => amongSet === null || amongSet.has(id);
 
       if (deps.leaveOutOwnFiles()) {
-        const own = db.all<{ id: string }>(
-          `SELECT d.id FROM documents d
-           WHERE d.deleted_at IS NULL AND d.own_file IS NOT NULL AND d.counted_as_evidence = 0
-             AND NOT EXISTS (
-               SELECT 1 FROM document_groups a JOIN library_groups g ON g.id = a.group_id
-               WHERE a.document_id = d.id AND a.deleted_at IS NULL AND g.deleted_at IS NULL
-                 AND g.counts_own_files = 1
-             )
-             ${scoped}`,
-          scopeParams,
-        );
-        for (const row of own) excluded.set(row.id, "own-file");
+        for (const id of snap.ownFileExcluded) {
+          if (inScope(id)) excluded.set(id, "own-file");
+        }
       }
 
-      const workings = db.all<{ id: string }>(
-        `SELECT d.id FROM documents d
-         WHERE d.deleted_at IS NULL AND d.not_cited = 1 AND ${isSource("d")} ${scoped}`,
-        scopeParams,
-      );
-      for (const row of workings) excluded.set(row.id, "own-workings");
+      for (const id of snap.ownWorkings) {
+        if (inScope(id)) excluded.set(id, "own-workings");
+      }
 
       const ownNoteMinds = new Set(checked.ownNoteMindIds ?? []);
       if (mindId !== null) ownNoteMinds.add(mindId);
-      if (ownNoteMinds.size > 0) {
+      if (ownNoteMinds.size > 0 && snap.ownNoteDocs.length > 0) {
         // A copy's own snapshot is left out too, and its source's, all the way up the copy line.
-        const notes = db.all<{ id: string }>(
-          `WITH RECURSIVE line(id) AS (
-             SELECT value FROM json_each(?)
-             UNION
-             SELECT m.duplicated_from_mind_id FROM minds m JOIN line ON m.id = line.id
-             WHERE m.duplicated_from_mind_id IS NOT NULL
-           )
-           SELECT d.id FROM documents d
-           WHERE d.deleted_at IS NULL AND d.your_note_mind_id IN (SELECT id FROM line)
-             ${scoped}`,
-          [JSON.stringify([...ownNoteMinds]), ...scopeParams],
-        );
-        for (const row of notes) excluded.set(row.id, "own-note");
+        const line = new Set(ownNoteMinds);
+        for (const id of line) {
+          const source = snap.duplicatedFrom.get(id);
+          if (source !== undefined && !line.has(source)) line.add(source);
+        }
+        for (const doc of snap.ownNoteDocs) {
+          if (line.has(doc.mindId) && inScope(doc.id)) excluded.set(doc.id, "own-note");
+        }
       }
 
       const fingerprints = fingerprintsOf(checked);
       const checkedIds = checked.documentIds ?? [];
       if (fingerprints.length > 0 || checkedIds.length > 0) {
+        const scoped = among === null ? "" : `AND ${inList("d.id")}`;
+        const scopeParams = among === null ? [] : [JSON.stringify(among)];
         const copies = db.all<{ id: string }>(
           `SELECT d.id FROM documents d
            WHERE d.deleted_at IS NULL AND (${inList("d.content_hash")} OR ${inList("d.id")})
@@ -394,15 +379,18 @@ export function createEvidence(deps: EvidenceDependencies) {
       query: string,
       scope: EvidenceScope,
       signal?: AbortSignal,
-      about?: ReadonlyMap<string, number>,
+      options?: { about?: ReadonlyMap<string, number>; checkRank?: boolean },
     ): Promise<EvidenceSearch> {
-      const rerank = about && orderedByReading(about);
+      const extra: Pick<EvidenceSearchToolOptions, "rerank" | "checkRank"> = {
+        ...(options?.about && { rerank: orderedByReading(options.about) }),
+        ...(options?.checkRank && { checkRank: true }),
+      };
       const passages = await deps.search(query, {
         documentIds: scope.documentIds ?? undefined,
         signal,
-        ...(rerank && { rerank }),
+        ...extra,
       });
-      return { passages, excluded: await excludedMatches(query, scope, signal, rerank) };
+      return { passages, excluded: await excludedMatches(query, scope, signal, extra) };
     },
 
     /**
@@ -418,10 +406,8 @@ export function createEvidence(deps: EvidenceDependencies) {
       signal?: AbortSignal,
     ): Promise<EvidenceSearch> {
       const passages = await deps.best(query, limit, scope.documentIds ?? undefined);
-      return {
-        passages,
-        excluded: await excludedMatches(query, scope, signal, AS_SEARCH_RANKS),
-      };
+      const extra = { rerank: AS_SEARCH_RANKS, checkRank: true };
+      return { passages, excluded: await excludedMatches(query, scope, signal, extra) };
     },
   };
 
@@ -430,14 +416,14 @@ export function createEvidence(deps: EvidenceDependencies) {
     query: string,
     scope: EvidenceScope,
     signal?: AbortSignal,
-    rerank?: Reranker,
+    extra?: Pick<EvidenceSearchToolOptions, "rerank" | "checkRank">,
   ): Promise<ExcludedEvidence[]> {
     if (scope.excluded.size === 0) return [];
     const matched = await deps.search(query, {
       documentIds: [...scope.excluded.keys()],
       parameters: EXCLUDED_PARAMETERS,
       signal,
-      ...(rerank && { rerank }),
+      ...extra,
     });
     // The search Tool gives its Passages by Document, the best Document first.
     const byDocument = new Map<string, ExcludedEvidence>();
@@ -474,7 +460,7 @@ export function createEvidence(deps: EvidenceDependencies) {
         `SELECT p.id AS passage_id, p.document_id, d.name AS document_name, p.page_from,
            p.page_to, p.position, p.text
          FROM passages p JOIN documents d ON d.id = p.document_id
-         WHERE d.deleted_at IS NULL AND p.deleted_at IS NULL AND ${inList("d.id")}
+         WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND p.deleted_at IS NULL AND ${inList("d.id")}
            AND d.content_hash = (SELECT content_hash FROM documents WHERE id = ?)
            AND p.content_hash = d.content_hash AND ${inList("p.position")}
          ORDER BY d.created_at, d.rowid, p.position`,

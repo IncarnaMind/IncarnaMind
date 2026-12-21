@@ -12,20 +12,18 @@ export const messages = {
   "analysis.call.running": "Running the analysis…",
   "analysis.call.stopped": "Stopped the analysis",
   "analysis.call.timedOut": "The analysis took longer than {seconds} s and was stopped",
-  "analysis.chip": "Analyse data",
-  "analysis.chip.hint": "The next Question may run an Analysis in Python over the data it finds",
-  "analysis.chip.remove": "Don’t analyse data",
-  "analysis.command": "Analyse data…",
-  "analysis.command.keywords": "analysis analyze python pandas data sheet csv calculate table",
   "analysis.crashed": "The analysis stopped unexpectedly. Run it again.",
-  "analysis.planOpen": "Close the Research plan to analyse data.",
   "analysis.python.failure.load": "it doesn’t run on this computer",
   "analysis.table.more": "{count} more rows are in the Analysis.",
   "analysis.table.more.one": "1 more row is in the Analysis.",
+  "analysis.unavailable.busy":
+    "Analysis couldn’t run: Python was busy with other analyses. Try again in a moment.",
   "analysis.unavailable.missing":
     "Analysis can’t run: some of its files are missing. Reinstall IncarnaMind.",
   "analysis.unavailable.noSandbox": "Analyses need the app’s sandbox, which is off",
   "analysis.unavailable.noSandbox.fix": "How to fix",
   "analysis.unavailable.python": "Analysis couldn’t get Python: {reason}.",
   "analysis.unavailable.start": "Analysis can’t run on this computer: its sandbox couldn’t start.",
+  "analysis.unavailable.starting":
+    "Analysis isn’t ready yet: Python is still starting. Try again in a moment.",
 } as const satisfies Record<string, string>;

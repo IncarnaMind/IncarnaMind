@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openFirstNote } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -11,6 +12,7 @@ import {
   setLanguage,
   slideToHandle,
 } from "./app";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -26,6 +28,7 @@ test("a heading and a formula inserted from the slash menu are still there, rend
   const first = await launchApp(dataDir);
   const { window } = first;
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -71,11 +74,20 @@ test("a heading and a formula inserted from the slash menu are still there, rend
   const formula = editor.locator('[data-type="block-math"]');
   await expect(formula).toHaveAttribute("data-latex", "E = mc^2");
   await expect(formula.locator(".katex")).toBeVisible();
+  // Reopening the math popover: both Escape and clicking elsewhere in the Note dismiss it.
+  await formula.click();
+  await expect(latexField).toBeVisible();
+  await window.keyboard.press("Escape");
+  await expect(latexField).toHaveCount(0);
+  await formula.click();
+  await expect(latexField).toBeVisible();
+  await heading.click();
+  await expect(latexField).toHaveCount(0);
   await first.app.close();
 
   // After a restart: the same heading Block, and the formula rendered by KaTeX.
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor");
   await expect(reopened.locator("h1")).toHaveText("Results");
   await expect(reopened.locator("h1")).toHaveAttribute("data-id", `${headingId}`);
@@ -89,6 +101,7 @@ test("a Block dragged above another stays there after reopening the app", async 
   const first = await launchApp(dataDir);
   const { window } = first;
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -106,7 +119,7 @@ test("a Block dragged above another stays there after reopening the app", async 
   await first.app.close();
 
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   await expect(second.window.getByTestId("mind-editor").locator("p")).toHaveText([
     "Third",
     "First",
@@ -118,6 +131,7 @@ test("a Block dragged above another stays there after reopening the app", async 
 test("Esc closes a Block's menu, and the handle then moves on to the Block under the mouse", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -161,6 +175,7 @@ test("Esc closes a Block's menu, and the handle then moves on to the Block under
 test("a paragraph's right-click has Cut, Copy and Paste first, in English and Chinese; its handle's menu has the Block's own items", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -238,6 +253,7 @@ test("a paragraph's right-click has Cut, Copy and Paste first, in English and Ch
 test("a Block is deleted from its handle's menu, and with the keyboard", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -268,6 +284,7 @@ test("a Block is deleted from its handle's menu, and with the keyboard", async (
 test("the app and a Mind's writing are in the system's font and its scale, and in the bundled Source Serif 4 once in the Serif style, Chinese in a system face of the same kind", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -308,10 +325,9 @@ test("the app and a Mind's writing are in the system's font and its scale, and i
   const system =
     /^-apple-system, (?:BlinkMacSystemFont|"system-ui"), "SF Pro Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif$/;
 
-  // The sidebar, the assistant and the writing are the system's font, which nothing bundled draws.
+  // The sidebar and the writing are the system's font, which nothing bundled draws.
   for (const family of [
     await typeOf('[data-testid="sidebar"]').then((type) => type.family),
-    await typeOf('[data-testid="assistant"]').then((type) => type.family),
     await familyOf(),
   ])
     expect(family).toMatch(system);
@@ -375,6 +391,7 @@ test("text highlighted with the keyboard stays highlighted after reopening the a
   const first = await launchApp(dataDir);
   const { window } = first;
   await dismissChatSetup(window);
+  await assertNoBuiltInChatModel(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
   await editor.click();
@@ -397,7 +414,7 @@ test("text highlighted with the keyboard stays highlighted after reopening the a
   await first.app.close();
 
   const second = await launchApp(dataDir);
-  await second.window.getByTestId("mind-list-item").click();
+  await openFirstNote(second.window);
   const reopened = second.window.getByTestId("mind-editor");
   await expect(reopened.locator("p")).toHaveText([
     "“Neap” tides — the weakest",

@@ -10,7 +10,6 @@ import {
   launchApp,
   panelOf,
   panelOpen,
-  pointAndClick,
   pressHelp,
   pressHelpPrompt,
   recordMeeting,
@@ -482,8 +481,8 @@ for (const call of CALLS) {
   });
 }
 
-// protects=an option the model wrapped in its own quotation marks shows in the panel in one pair of the panel's own with its quote line's ✓, and the assistant shows the reply without the model's marks (#2925, #2847); fails_when=the panel shows two pairs, the quote line misses its ✓, or the assistant shows the model's marks; no_claim=how often a model wraps an option.
-test("call help: an option the model wrapped in quotation marks shows in one pair, its quote line with ✓, and the assistant shows it without the model's marks", async () => {
+// protects=an option the model wrapped in its own quotation marks shows in the panel in one pair of the panel's own with its quote line's ✓ (#2925, #2847); fails_when=the panel shows two pairs or the quote line misses its ✓; no_claim=how often a model wraps an option.
+test("call help: an option the model wrapped in quotation marks shows in one pair, its quote line with ✓", async () => {
   const [call] = CALLS;
   if (!call) throw new Error("No call.");
   const { app, window, panel } = await callWithSheet(call, "fake-model-options-quoted");
@@ -497,24 +496,5 @@ test("call help: an option the model wrapped in quotation marks shows in one pai
     found: true,
   });
   await shot(panel, "call-help-quoted-option-panel-en");
-
-  // The panel closed, the buttons sit at the top of the assistant, which shows the help asked there.
-  const close = panel.getByTestId("panel-close");
-  await close.hover();
-  // The window goes as the click lands, which a click Playwright waits on would call a failure.
-  await close.evaluate((button) => setTimeout(() => (button as HTMLElement).click(), 0));
-  await expect.poll(() => panelOpen(app)).toBe(false);
-  await pointAndClick(
-    window,
-    window.getByTestId("help-strip").getByTestId("help-button").filter({ hasText: call.answer }),
-  );
-  const reply = window.getByTestId("assistant-answer").last();
-  await expect(reply).toHaveAttribute("data-status", "done", { timeout: 20_000 });
-  await expect(reply).toContainText("Yes: Enterprise plan: $45 per seat a month");
-  await expect(reply).not.toContainText('"');
-  await expect(reply.getByTestId("citation-chip").first()).toHaveAttribute("data-check", "found", {
-    timeout: 20_000,
-  });
-  await shot(window, "call-help-quoted-option-assistant-en");
   await app.close();
 });

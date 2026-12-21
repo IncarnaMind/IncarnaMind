@@ -8,6 +8,7 @@ import type { Language } from "../language";
 import type { CheckRecord } from "./index";
 import {
   checkersOf,
+  formatChecker,
   KIND_LABELS,
   ORIGIN_LABELS,
   partCheckerOf,
@@ -40,6 +41,7 @@ function evidenceDetails(
   passageLabel: string,
   fullHash: boolean,
   { t, number }: RenderContext,
+  documentLabel = t("checkRecord.column.document"),
 ): { document: string | null; passage: string | null; file: string | null } {
   const where = evidence
     ? [evidence.name, evidence.location].filter((part) => part !== null && part !== "")
@@ -59,10 +61,7 @@ function evidenceDetails(
     : [];
   return {
     document: evidence
-      ? detail(
-          t("checkRecord.column.document"),
-          escapeHtml(where.join(t("export.citation.separator"))),
-        )
+      ? detail(documentLabel, escapeHtml(where.join(t("export.citation.separator"))))
       : null,
     passage: evidence?.quote ? detail(passageLabel, `“${escapeHtml(evidence.quote)}”`) : null,
     file:
@@ -80,11 +79,7 @@ function checkerDetails(
     detail(
       t("checkRecord.checkedBy"),
       [
-        escapeHtml(
-          by.place === null
-            ? by.name
-            : t("checkRecord.modelAt", { name: by.name, place: by.place }),
-        ),
+        escapeHtml(formatChecker(by, t)),
         ...(by.at ? [escapeHtml(recordTime(by.at, language, t))] : []),
       ].join(" · "),
     ),
@@ -253,24 +248,28 @@ function renderFigures(
   ].join("");
 }
 
+const extraDetails = (
+  docs: readonly RecordDocument[] | undefined,
+  quoteLabel: string,
+  context: RenderContext,
+  documentLabel?: string,
+) =>
+  (docs ?? []).flatMap((doc) => {
+    const details = evidenceDetails(doc, quoteLabel, false, context, documentLabel);
+    return [details.document, details.passage, details.file];
+  });
+
 function renderPart(part: SentencePartItem, context: RenderContext): string {
   const { t, language } = context;
   const quoteLabel = t("checkRecord.column.quote");
   const source = evidenceDetails(part.evidence, quoteLabel, false, context);
-  const more = (part.moreEvidence ?? []).flatMap((extra) => {
-    const details = evidenceDetails(extra, quoteLabel, false, context);
-    return [details.document, details.passage, details.file];
-  });
+  const more = extraDetails(part.moreEvidence, quoteLabel, context);
   const by = partCheckerOf(part.check, t);
   const checked = by
     ? detail(
         t("checkRecord.checkedBy"),
         [
-          escapeHtml(
-            by.place === null
-              ? by.name
-              : t("checkRecord.modelAt", { name: by.name, place: by.place }),
-          ),
+          escapeHtml(formatChecker(by, t)),
           ...(by.at ? [escapeHtml(recordTime(by.at, language, t))] : []),
         ].join(" · "),
       )
@@ -295,12 +294,10 @@ function renderItem(each: RecordItem, context: RenderContext): string {
   const { t, language } = context;
   const quoteLabel = t("checkRecord.column.quote");
   const source = evidenceDetails(each.evidence, quoteLabel, false, context);
-  const more =
-    each.kind === "sentence" && each.moreEvidence
-      ? each.moreEvidence.flatMap((extra) => {
-          const details = evidenceDetails(extra, quoteLabel, false, context);
-          return [details.document, details.passage, details.file];
-        })
+  const more = each.kind === "sentence" ? extraDetails(each.moreEvidence, quoteLabel, context) : [];
+  const replaced =
+    each.kind === "sentence"
+      ? extraDetails(each.replaced, quoteLabel, context, t("claim.group.replaced"))
       : [];
   const parts =
     each.kind === "sentence" && each.parts && each.parts.length > 0
@@ -321,6 +318,7 @@ function renderItem(each: RecordItem, context: RenderContext): string {
       says ? detail(t("checkRecord.column.says"), escapeHtml(says)) : null,
       source.file,
       ...more,
+      ...replaced,
       parts,
       checkerDetails(each, context),
       person ? detail(t("checkRecord.column.person"), escapeHtml(person)) : null,

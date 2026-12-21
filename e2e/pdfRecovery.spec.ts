@@ -4,6 +4,7 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
+import { expectDocumentStatus, openDocumentFromAll } from "./all";
 import {
   coreOf,
   createDataFolder,
@@ -23,7 +24,9 @@ const ORIGINAL = buildPdf([
   { lines: ["Approved forecast", QUOTE] },
   { lines: ["Review complete", "The forecast has three pages."] },
 ]);
-const BROKEN = "%PDF-1.7\nSynthetic interrupted write: no catalog or pages.\n";
+// It ends as a finished PDF does, so it is read at once: a file cut off before its end waits three
+// minutes to be read (#4407).
+const BROKEN = "%PDF-1.7\nSynthetic damaged file: no catalog or pages.\nstartxref\n0\n%%EOF\n";
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
@@ -67,8 +70,7 @@ for (const language of ["en", "zh-CN"] as const) {
     const states: unknown[] = [];
     try {
       await window.getByTestId("add-documents-input").setInputFiles(path);
-      const item = window.getByTestId("document-list-item");
-      await expect(item).toHaveAttribute("data-status", "ready");
+      await expectDocumentStatus(window);
       const original = await documentState(window);
       const bridge = await coreOf(window);
       const indexed = await bridge.evaluate((core, id) => core.readDocumentText(id), original.id);
@@ -99,7 +101,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(editor.getByTestId("citation-chip")).toBeVisible();
       await pointAndClick(window, window.getByTestId("sidebar-home"));
       await expect(editor).toHaveCount(0);
-      await pointAndClick(window, item.getByTestId("open-document"));
+      await openDocumentFromAll(window, /./);
       const viewer = window.getByTestId("viewer");
       await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
       for (let cycle = 1; cycle <= 2; cycle++) {
@@ -107,14 +109,14 @@ for (const language of ["en", "zh-CN"] as const) {
         await pointAndClick(window, window.getByTestId("sidebar-home"));
         await expect(viewer).toHaveCount(0);
         await replaceFile(path, BROKEN);
-        await expect(item).toHaveAttribute("data-status", "failed", { timeout: 20_000 });
+        await expectDocumentStatus(window, undefined, "failed", { timeout: 20_000 });
         states.push({
           stage: "failed",
           cycle,
           ...(await documentState(window)),
           requests: requests.length,
         });
-        await pointAndClick(window, item.getByTestId("open-document"));
+        await openDocumentFromAll(window, /./);
         // A damaged PDF says so in the same plain words as its Library row (#763), with the
         // reader's own message only on hover.
         const problem = viewer.getByTestId("viewer-problem");
@@ -169,11 +171,11 @@ for (const language of ["en", "zh-CN"] as const) {
               "title",
               /Invalid PDF structure/,
             );
-            await expect(item).toHaveAttribute("data-status", "failed", { timeout: 20_000 });
+            await expectDocumentStatus(window, undefined, "failed", { timeout: 20_000 });
           }
         }
         await replaceFile(path, ORIGINAL);
-        await expect(item).toHaveAttribute("data-status", "ready", { timeout: 20_000 });
+        await expectDocumentStatus(window, undefined, "ready", { timeout: 20_000 });
         expect(await documentState(window)).toEqual(original);
         states.push({
           stage: "repaired",
@@ -231,13 +233,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await setWindowSize(app, window, 900, 800);
       await pointAndClick(window, window.getByTestId("sidebar-home"));
       await replaceFile(path, BROKEN);
-      await expect(item).toHaveAttribute("data-status", "failed", { timeout: 20_000 });
-      await pointAndClick(window, item.getByTestId("open-document"));
+      await expectDocumentStatus(window, undefined, "failed", { timeout: 20_000 });
+      await openDocumentFromAll(window, /./);
       await expect(viewer.getByTestId("viewer-retry")).toBeVisible();
       await pointAndClick(window, window.getByTestId("sidebar-home"));
       await replaceFile(path, ORIGINAL);
-      await expect(item).toHaveAttribute("data-status", "ready", { timeout: 20_000 });
-      await pointAndClick(window, item.getByTestId("open-document"));
+      await expectDocumentStatus(window, undefined, "ready", { timeout: 20_000 });
+      await openDocumentFromAll(window, /./);
       await expect(viewer.locator('[data-page-number="1"]')).toHaveAttribute("data-drawn", "true");
       expect(await documentState(window)).toEqual(original);
     } finally {

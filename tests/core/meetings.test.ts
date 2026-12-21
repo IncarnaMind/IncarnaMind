@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { Core, Embedder, Meeting } from "../../src/core";
+import { type Core, DATABASE_FILE, type Embedder, type Meeting } from "../../src/core";
 import { MEETING_AUDIO_KEPT_MS, type Settings } from "../../src/core/api";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { listParts, meetingFolder } from "../../src/core/meetings/audioFiles";
@@ -351,7 +352,7 @@ describe("The computer's sound", () => {
       }
     };
     nothing(14 * SECOND);
-    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
     const silent = nextEvent(core, "meetings.changed");
     nothing(SECOND);
     expect((await silent).find((each) => each.id === id)?.sources.microphone).toBe("silent");
@@ -370,6 +371,99 @@ describe("The computer's sound", () => {
     ]);
     await core.stopMeeting(id);
   });
+
+  /** Seconds pass with nothing from the microphone, the computer's sound coming meanwhile when asked for. */
+  const withoutMicrophone =
+    (
+      clock: ReturnType<typeof manualClock>,
+      capture: { push: (source: "system", ms: number) => void },
+    ) =>
+    (ms: number, system = false) => {
+      for (let at = 0; at < ms; at += SECOND) {
+        clock.advance(SECOND);
+        if (system) capture.push("system", SECOND);
+        vi.advanceTimersByTime(SECOND);
+      }
+    };
+
+  // protects=a microphone that gives nothing after Record is waited for from two seconds, the call's sound not hiding it, until its first sound; fails_when=the wait shows before two seconds, the computer's sound ends it, or sound doesn't; no_claim=the words on screen, which the smoke test covers.
+  test("a microphone that gives nothing for two seconds after Record is waited for, while the computer's sound comes, until its sound comes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dataDir = await createTempDataFolder();
+    const { core, capture, clock, record } = await meetingCore(dataDir);
+    const { id } = await core.createMeeting();
+    await core.startMeeting({ meetingId: id });
+    const wait = withoutMicrophone(clock, capture);
+    wait(SECOND, true);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    wait(SECOND, true);
+    expect((await meetingOf(core, id)).sources).toEqual({
+      microphone: "late",
+      system: "recording",
+    });
+    wait(3 * SECOND, true);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+
+    record(SECOND);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    await core.stopMeeting(id);
+  });
+
+  // protects=a device that gives only silence is waited for too, then said not to be heard at fifteen seconds; fails_when=all-silent frames end the wait, or fifteen seconds of them aren't silent
+  test("a microphone that gives only silence from the start is waited for, then isn't heard at fifteen seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await meetingCore(dataDir, manualClock(), {
+      systemAudio: false,
+      microphone: "silent",
+    });
+    const { id } = await core.createMeeting();
+    await core.startMeeting({ meetingId: id, systemAudio: false });
+    record(1500, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    record(SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+    record(12 * SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+    record(SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("silent");
+    await core.stopMeeting(id);
+  });
+
+  // protects=each way the microphone opens again (Resume after Pause, unmuting it, a new device) waits for it anew, and a pause ends the wait; fails_when=a reopened microphone is never waited for, or a paused one is
+  test.each(["Pause and Resume", "unmuting it", "a new device"] as const)(
+    "the microphone is waited for again from %s on",
+    async (reopening) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const dataDir = await createTempDataFolder();
+      const { core, capture, clock, record } = await meetingCore(dataDir, manualClock(), {
+        systemAudio: false,
+      });
+      const { id } = await core.createMeeting();
+      await core.startMeeting({ meetingId: id, systemAudio: false });
+      record(3 * SECOND, ["microphone"]);
+      const wait = withoutMicrophone(clock, capture);
+      if (reopening === "Pause and Resume") {
+        await core.pauseMeeting(id);
+        wait(10 * SECOND);
+        await core.resumeMeeting(id);
+      } else if (reopening === "unmuting it") {
+        await core.setMeetingMicrophone({ meetingId: id, paused: true });
+        wait(10 * SECOND);
+        expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+        await core.setMeetingMicrophone({ meetingId: id, paused: false });
+      } else {
+        capture.report("microphone", "recording");
+      }
+      wait(SECOND);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+      wait(SECOND);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+      record(SECOND, ["microphone"]);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+      await core.stopMeeting(id);
+    },
+  );
 
   test("a recording that never got any audio says so when it stops (#3248)", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -1151,6 +1245,46 @@ describe("What a Meeting needs", () => {
     });
     expect((await core.startMeeting({ meetingId: id })).status).toBe("recording");
     core.close();
+  });
+
+  // protects=Record and Resume ask the capture to open before the Meeting's change is written to disk, then write it once, with the first recording's notice, so a slow disk can't hold the microphone back (#1741); fails_when=a write is made before the capture is asked to start, or the notice is told before it is written
+  test("the capture is asked to open before starting or resuming is written to disk", async () => {
+    const dataDir = await createTempDataFolder();
+    const working = createFakeCapture();
+    const statusOnDisk = (id: string) =>
+      (written.prepare("SELECT status FROM meetings WHERE id = ?").get(id) as { status: string })
+        .status;
+    const told: Settings[] = [];
+    const atStart: { status: string; told: number }[] = [];
+    let meetingId = "";
+    const core = startCore(dataDir, {
+      audioCapture: {
+        systemAudio: working.systemAudio,
+        openSettings: (source) => working.openSettings(source),
+        start: (request, sink) => {
+          atStart.push({ status: statusOnDisk(meetingId), told: told.length });
+          return working.start(request, sink);
+        },
+      },
+    });
+    const written = new DatabaseSync(join(dataDir, DATABASE_FILE), { readOnly: true });
+    core.on("settings.changed", (settings) => told.push(settings));
+    try {
+      meetingId = (await core.createMeeting()).id;
+      await core.startMeeting({ meetingId });
+      expect(statusOnDisk(meetingId)).toBe("recording");
+      expect(told.map((settings) => settings.device.meetingNoticeAccepted)).toEqual([true]);
+      await core.pauseMeeting(meetingId);
+      await core.resumeMeeting(meetingId);
+      expect(statusOnDisk(meetingId)).toBe("recording");
+      expect(atStart).toEqual([
+        { status: "ready", told: 0 },
+        { status: "paused", told: 1 },
+      ]);
+    } finally {
+      core.close();
+      written.close();
+    }
   });
 
   test("one Meeting records at a time", async () => {

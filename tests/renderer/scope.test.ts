@@ -40,10 +40,9 @@ const noScope: SearchScope = { folderIds: [], tagIds: [], documentIds: [] };
 const names = (query: string) => scopeChoices(library, noScope, query).map((choice) => choice.name);
 
 describe('the "@" picker\'s choices', () => {
-  test("a Chinese Folder or Tag is found by its pinyin, its initials and another of a character's readings", () => {
+  test("a Chinese Folder is found by its pinyin, its initials and another of a character's readings", () => {
     expect(names("caiwu")).toEqual(["财务"]);
     expect(names("cw")).toEqual(["财务"]);
-    expect(names("baogao")).toEqual(["报告"]);
     expect(names("chongming")).toEqual(["重命名"]);
     expect(names("cmm")).toEqual(["重命名"]);
     expect(names("zhongming")).toEqual(["重命名"]);
@@ -51,7 +50,12 @@ describe('the "@" picker\'s choices', () => {
 
   test("a name that starts with the word comes before one that only holds it", () => {
     expect(names("fin")).toEqual(["Finance", "Refinance"]);
-    expect(names("")).toEqual(["Finance", "Refinance", "财务", "重命名", "报告"]);
+    expect(names("")).toEqual(["Finance", "Refinance", "财务", "重命名"]);
+  });
+
+  test("a Tag isn't offered, by its name or with nothing typed", () => {
+    expect(names("baogao")).toEqual([]);
+    expect(names("报告")).toEqual([]);
   });
 
   test("a typo doesn't offer one: typing over a name still adds the name itself", () => {

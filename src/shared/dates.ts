@@ -46,10 +46,17 @@ function formatterFor(locale: string, options: Intl.DateTimeFormatOptions): Intl
   return found;
 }
 
+const twelveHourByLocale = new Map<string, boolean>();
+
 /** Whether a locale writes its clock in 12 hours: "en-US" does, "en-GB" and "zh-CN" don't. */
 export function usesTwelveHour(locale?: string): boolean {
+  const key = locale ?? "";
+  const cached = twelveHourByLocale.get(key);
+  if (cached !== undefined) return cached;
   const cycle = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hourCycle;
-  return cycle === "h11" || cycle === "h12";
+  const result = cycle === "h11" || cycle === "h12";
+  twelveHourByLocale.set(key, result);
+  return result;
 }
 
 const toDate = (moment: Moment): Date => (moment instanceof Date ? moment : new Date(moment));
@@ -90,6 +97,20 @@ export function formatDay(moment: Moment, language: Language, options: DateOptio
   return format(moment, language, options, { day: "numeric", month: "long" });
 }
 
+/** A source date with the full month and year; an invalid date throws. */
+export function formatLongDate(
+  moment: Moment,
+  language: Language,
+  options: DateOptions = {},
+): string {
+  return formatterFor(LOCALES[language], {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: options.timeZone,
+  }).format(toDate(moment));
+}
+
 /** "12 Oct 2026", "2026年10月12日": always with the year. */
 export function formatDate(moment: Moment, language: Language, options: DateOptions = {}): string {
   return format(moment, language, options, { day: "numeric", month: "short", year: "numeric" });
@@ -102,21 +123,6 @@ export function formatShortDate(
   options: DateOptions = {},
 ): string {
   return format(moment, language, options, { day: "numeric", month: "short" }, true);
-}
-
-/** A day with its weekday: "Friday 9 Oct", "10月9日星期五"; with the year when it isn't this one. */
-export function formatWeekdayDate(
-  moment: Moment,
-  language: Language,
-  options: DateOptions = {},
-): string {
-  return format(
-    moment,
-    language,
-    options,
-    { weekday: "long", day: "numeric", month: "short" },
-    true,
-  );
 }
 
 /** "Monday 12 October", "10月12日 星期一": a day named in full; with the year when it isn't this one. */

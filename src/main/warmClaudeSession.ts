@@ -34,10 +34,12 @@ import {
   keptOfClaudeCode,
   MODE_REFUSALS,
   SYSTEM_PROMPT_FILE,
+  tookHook,
 } from "./claudeCode";
 import { STEERING_HOOK, STEERING_HOOKS, steeringAnswer } from "./claudeCodeAsks";
 import { writeClaudeMcpConfig } from "./claudeMcpConfig";
 import { claudeWriter, traceProgram } from "./requestProgramTrace";
+import { onHardStop } from "./stopGrace";
 
 export const WARM_CLAUDE_IDLE_MS = 60_000;
 export const WARM_CLAUDE_STOP_GRACE_MS = 3_000;
@@ -54,6 +56,8 @@ export interface WarmClaudeTurnRequest extends Omit<ClaudeCodeTurn, "scratch" | 
   own: NonNullable<ClaudeCodeTurn["own"]>;
   /** User-initiated Stop signal, distinct from the run's working-time timeout signal. */
   stopSignal?: AbortSignal;
+  /** Any other stop, even during the User's Stop's grace: it ends the turn at once (#4144). */
+  hardStop?: AbortSignal;
 }
 
 interface WarmClaudeEntry {
@@ -204,7 +208,7 @@ export function createWarmClaudePool(
       let entryRef: WarmClaudeEntry | null = null;
       const proc = openPersistentJsonProcess(child, {
         agent: "Claude Code",
-        end: tree.end,
+        tree,
         onIdleMessage(msg, stdin) {
           if (msg.type === "control_request" && typeof msg.request_id === "string") {
             writeLine(stdin, {
@@ -426,6 +430,7 @@ export function createWarmClaudePool(
         stopGraceTimer = undefined;
         hardStop.abort(abortReason());
       }, stopGraceMs);
+      onHardStop(request.hardStop, clearStopGrace, () => hardStop.abort(abortReason()));
     };
     if (request.signal.aborted) {
       hardStop.abort(abortReason());
@@ -452,6 +457,7 @@ export function createWarmClaudePool(
         begin(stdin) {
           input = stdin;
           if (isWarmReuse) {
+            request.alive?.();
             if (own.modes?.start !== undefined && own.modes.start !== entry.confirmedMode) {
               prompted = false;
               const id = `mode-${++entry.nextRequestId}`;
@@ -484,6 +490,7 @@ export function createWarmClaudePool(
           own.meanwhile?.(send);
         },
         onMessage(msg, stdin) {
+          request.alive?.();
           program?.receive(
             msg,
             msg.type === "user" &&
@@ -538,14 +545,7 @@ export function createWarmClaudePool(
               return undefined;
             }
             if (control.request_id === "models" && !initDone) {
-              const answer = object(control.response);
-              if (
-                control.subtype !== "success" ||
-                answer.hooks_applied !== true ||
-                answer.hook_on_failure_supported !== true
-              ) {
-                throw new ClaudeCodeHookError();
-              }
+              const answer = tookHook(control);
               entry.supportsCancelQueued =
                 Array.isArray(answer.capabilities) &&
                 answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);

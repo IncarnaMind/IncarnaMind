@@ -11,7 +11,7 @@ import type {
   ClaudeCodeSignInResult,
 } from "../core/adapters";
 import { stopProcessTree } from "../core/execution";
-import { envValue, localClaudeBinaryPath, resolveCommandOnPath } from "./claudeBinary";
+import { createCommandFinder, envValue, localClaudeBinaryPath } from "./claudeBinary";
 
 /** Official unmodified Anthropic Claude Code installer URLs over HTTPS (#3638). */
 const MAC_LINUX_INSTALLER_URL = "https://claude.ai/install.sh";
@@ -194,8 +194,7 @@ export function createClaudeCodeInstaller(
   const home = options.home;
   const localBinaryPath = localClaudeBinaryPath(home, platform);
 
-  const findBinary = (): Promise<string | null> =>
-    resolveCommandOnPath("claude", { environment, home, platform });
+  const findBinary = createCommandFinder("claude", { environment, home, platform });
 
   const resolvedChildEnv = async (): Promise<NodeJS.ProcessEnv> =>
     childEnvironment({ ...baseEnv, ...(await environment()) }, home, platform);

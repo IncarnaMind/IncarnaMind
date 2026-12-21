@@ -1,6 +1,6 @@
 /**
- * An agent connected to a User who set up no AI model in IncarnaMind (#3533): the Tools that can
- * only refuse without one are not in its list, and are in it again once a model is set up, for an
+ * An agent connected to a User who set up no AI model in IncarnaMind (#3533): the Tool that can
+ * only refuse without one is not in its list, and is in it again once a model is set up, for an
  * agent that follows a changed list and for one that reads the list at its next start.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -12,8 +12,8 @@ import {
 } from "../helpers/agents";
 import { replyingModel } from "../helpers/models";
 
-/** `ask` hands the Question to IncarnaMind's model and `check_mind` has it check each sentence. */
-const NEED_A_MODEL = ["ask", "check_mind"];
+/** `check_mind` has IncarnaMind's model check each sentence. */
+const NEED_A_MODEL = ["check_mind"];
 
 /** A core with agents on and no model set up, and one pairing. */
 async function withoutAModel() {
@@ -35,8 +35,8 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=an agent isn't offered a Tool that can only refuse, whichever protocol it speaks, and keeps every Tool that has a way to work; fails_when=ask or check_mind is listed with no model, or a Tool that works without one is hidden
-  it("aren't offered the Tools that can only refuse, and keep every other", async () => {
+  // protects=an agent isn't offered a Tool that can only refuse, whichever protocol it speaks, and keeps every Tool that has a way to work; fails_when=check_mind is listed with no model, or a Tool that works without one is hidden
+  it("aren't offered the Tool that can only refuse, and keep every other", async () => {
     const { launch } = await withoutAModel();
     for (const agent of [await connectLegacyAgent(launch), await connectModernAgent(launch)]) {
       const names = await namesOf(agent);
@@ -58,7 +58,8 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
           "run_analysis",
         ]),
       );
-      expect(names).toHaveLength(22);
+      // The two sorting Tools aren't offered while Organize is frozen (#4649).
+      expect(names).toHaveLength(20);
     }
   });
 
@@ -70,7 +71,7 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
     const legacy = await connectLegacyAgent(launch, (names) => legacyHeard.push(names));
     const modern = await connectModernAgent(launch, (names) => modernHeard.push(names));
     const ignoring = await connectLegacyAgent(launch);
-    expect(await namesOf(legacy)).not.toContain("ask");
+    expect(await namesOf(legacy)).not.toContain("check_mind");
 
     const provider = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
     for (const heard of [legacyHeard, modernHeard]) {
@@ -86,7 +87,7 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
 
     await core.deleteChatProvider(provider.id);
     for (const heard of [legacyHeard, modernHeard]) {
-      await vi.waitFor(() => expect(heard.at(-1)).not.toContain("ask"));
+      await vi.waitFor(() => expect(heard.at(-1)).not.toContain("check_mind"));
     }
     expect(await namesOf(await connectLegacyAgent(launch))).not.toContain("check_mind");
   });
@@ -99,6 +100,7 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
     const { launch } = await started.core.connectAgent({ name: "Codex", folderIds: [folder.id] });
     const names = await namesOf(await connectLegacyAgent(launch));
     expect(names).toEqual(expect.arrayContaining(NEED_A_MODEL));
-    expect(names).toHaveLength(24);
+    // Every Tool but the two sorting ones, which aren't offered while Organize is frozen (#4649).
+    expect(names).toHaveLength(21);
   });
 });

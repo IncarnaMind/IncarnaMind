@@ -2,7 +2,8 @@
 // Speaks Claude Code's stream-json + partial-messages + MCP stdio protocol, driven by a
 // JSON scenario file named by INCARNAMIND_STREAM_REPLY_FILE and gated by "<file>.step".
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -79,9 +80,25 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   await runTurn();
 });
 
-function extractHandles(raw) {
-  const text = (raw?.content ?? []).map((item) => item?.text ?? "").join("\n");
-  return [...new Set(text.match(/\[:[1-9]\d*\.[1-9]\d*[a-z]{2}\]/g) ?? [])];
+function pickMirroredFile(query) {
+  const indexPath = join(process.cwd(), "library", "INDEX.txt");
+  if (!existsSync(indexPath)) return null;
+  const index = readFileSync(indexPath, "utf8");
+  const paths = [...index.matchAll(/^- ([^|\n]+?)\s*\|/gm)].map((m) => m[1].trim());
+  const firstWord = String(query ?? "")
+    .trim()
+    .split(/\s+/)[0]
+    ?.toLowerCase();
+  const rel =
+    paths.find((p) => {
+      const full = join(process.cwd(), p);
+      return (
+        existsSync(full) &&
+        firstWord &&
+        readFileSync(full, "utf8").toLowerCase().includes(firstWord)
+      );
+    }) ?? paths[0];
+  return rel ? join(process.cwd(), rel) : null;
 }
 
 async function runTurn() {
@@ -101,13 +118,26 @@ async function runTurn() {
       mcp_servers: [{ name: "incarnamind", status: "connected" }],
     });
 
-    const found = await agent.callTool({
-      name: "search",
-      arguments: { query: scenario.query, cited: true },
-    });
-    const handles = extractHandles(found);
-    const h1 = handles[0] ?? "";
-    const h2 = handles[1] ?? h1;
+    const mirrored = pickMirroredFile(scenario.query);
+    if (mirrored) {
+      const id = "read-mirrored-1";
+      say({
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id, name: "Read", input: { file_path: mirrored } }],
+        },
+      });
+      say({
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: id, content: readFileSync(mirrored, "utf8") },
+          ],
+        },
+      });
+    }
+    const h1 = "[:1.1ab]";
+    const h2 = "[:1.2cd]";
     const expand = (chunk) =>
       chunk
         .replaceAll("{{H1_HEAD}}", h1.slice(0, 5))

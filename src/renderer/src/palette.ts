@@ -25,11 +25,10 @@ import { isListedMind } from "../../shared/listedMinds";
 import { formatLocation } from "../../shared/locations";
 import { mindName } from "../../shared/naming";
 import { useAnnotations } from "./annotations";
-import { focusComposer } from "./commands/assistant";
 import { placeAt } from "./commands/edit";
 import { citationHandle, noteHandle, paletteOpen } from "./commands/handles";
 import { placeHere } from "./commands/here";
-import { menuKeysLabel, objectAt } from "./commands/keymap";
+import { amongSelectedRows, menuKeysLabel, objectAt } from "./commands/keymap";
 import {
   COMMAND_GROUPS,
   type Command,
@@ -38,23 +37,20 @@ import {
   isEnabled,
   labelOf,
 } from "./commands/registry";
-import { useComposer } from "./composer";
+import { paletteFocusOf } from "./commands/targets";
 import { conversationLabel, openConversation } from "./conversations";
 import { figureHandle } from "./editor/figureHandle";
-import { noteHolding } from "./editor/noteKeymap";
+import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
 import { matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
-import { hiddenForOwnAiNow } from "./ownAiPanel";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
 import { useAppStore } from "./store";
-import { findTab } from "./tabs";
-import { taskAt } from "./taskFocus";
 import { openTranscriptOfNote } from "./transcripts";
 import { viewerTabOf } from "./viewerTab";
 
@@ -70,13 +66,6 @@ function objectShown(item: TabItem | undefined): ObjectRef | null {
 /** What the tab in front shows, as an object. */
 export const objectInFront = () => objectShown(currentTabOf(useAppStore.getState().layout)?.item);
 
-/** A tab's Mind or Document is what ⌘K acts on, not the tab: its Rename and Move to… are the object's. */
-function underTab(focus: ObjectRef | null): ObjectRef | null {
-  if (focus?.kind !== "tab") return focus;
-  const shown = objectShown(findTab(useAppStore.getState().layout, focus.id)?.item);
-  return shown ?? focus;
-}
-
 /** Whether words are selected in the Note last written in; a picture or a Block is not text. */
 function textSelected(): boolean {
   const note = noteHandle.current;
@@ -88,7 +77,7 @@ function textSelected(): boolean {
 function acting(
   target: ObjectRef | undefined,
   active: Element | null,
-  on: Pick<CommandContext, "selection" | "focus" | "picked">,
+  on: Pick<CommandContext, "selection" | "focus" | "picked" | "tabId">,
 ): CommandContext {
   const targets = on.selection.length > 0 ? on.selection : on.focus ? [on.focus] : [];
   const moveTo = () => moveFromPalette(targets);
@@ -98,7 +87,6 @@ function acting(
     ...on,
     ...(textSelected() && { textSelected: true }),
     place: placeAt(active),
-    task: taskAt(active),
     here: {
       "mind.moveTo": moveTo,
       "document.moveTo": moveTo,
@@ -117,17 +105,15 @@ function acting(
  */
 export function contextAt(active: Element | null): CommandContext {
   const { surface, items, picked } = useSelection.getState();
-  // By the list's own mark: the Figure schedule holds a selection without being a command surface.
-  const list = active?.closest<HTMLElement>("[data-surface]")?.dataset.surface;
-  if (surface !== null && items.length > 0 && list === surface) {
+  if (surface !== null && items.length > 0 && amongSelectedRows(active, surface)) {
     return acting(items.length === 1 ? items[0] : undefined, active, {
       selection: items,
       focus: null,
       ...(picked && { picked: true }),
     });
   }
-  const focus = underTab(objectAt(active)) ?? objectInFront();
-  return acting(focus ?? undefined, active, { selection: [], focus });
+  const { focus, tabId } = paletteFocusOf(objectAt(active), objectShown);
+  return acting(focus ?? undefined, active, { selection: [], focus, ...(tabId && { tabId }) });
 }
 
 interface PaletteState {
@@ -216,8 +202,7 @@ export type PaletteItem =
       meta: string;
       excerpt: string;
       highlights: TextRange[];
-    }
-  | { kind: "ask"; key: string; text: string; name: string; meta: string };
+    };
 
 export interface PaletteGroup {
   /** A registered kind's group, or the palette's own: recent, actions, notes, documentText, conversationText, ask. */
@@ -594,56 +579,17 @@ export function conversationTextGroup(found: readonly ConversationMatch[]): Pale
 }
 
 /**
- * The typed words as a Question, in the assistant's open conversation. None for a User with only
- * their own AI: a Note's own input is the one place to ask, and ⌘K only finds (#3764).
- */
-export function askGroup(text: string, conversation: string, t: Translate): PaletteGroup[] {
-  if (hiddenForOwnAiNow()) return [];
-  return [
-    {
-      id: "ask",
-      items: [
-        {
-          kind: "ask",
-          key: "ask",
-          text,
-          name: t("palette.askRow", { text }),
-          meta: t("palette.ask.in", { conversation }),
-        },
-      ],
-    },
-  ];
-}
-
-/**
- * The row Enter acts on: the one chosen with the arrows or the pointer, else the
- * first that isn't the Ask row. While the words inside are still being searched
- * for, the Ask row isn't the fallback: more may be found, and a row lit
- * for a moment would lose the highlight to it.
+ * The row Enter acts on: the one chosen with the arrows or the pointer, else the first. While
+ * the words inside are still being searched for, a row from an earlier query is never the
+ * target: Enter must not open a stale hit while results for the current query are still coming.
  */
 export function activeOf(
   items: readonly PaletteItem[],
   chosen: string | null,
-  searching: boolean,
+  isStale?: (item: PaletteItem) => boolean,
 ): PaletteItem | undefined {
-  return (
-    items.find((item) => item.key === chosen) ??
-    items.find((item) => item.kind !== "ask") ??
-    (searching ? undefined : items[0])
-  );
-}
-
-/** Resolves with the open note that holds the Block, once its Mind shows; null if it doesn't. */
-function noteShowing(blockId: string, timeoutMs = 5_000) {
-  const until = performance.now() + timeoutMs;
-  return new Promise<ReturnType<typeof noteHolding>>((resolve) => {
-    const look = () => {
-      const editor = noteHolding(blockId);
-      if (editor || performance.now() > until) resolve(editor);
-      else requestAnimationFrame(look);
-    };
-    look();
-  });
+  const fresh = (item: PaletteItem) => !isStale?.(item);
+  return items.find((item) => item.key === chosen && fresh(item)) ?? items.find(fresh);
 }
 
 /** Whether Enter opens this item in a preview tab that the next Document replaces. */
@@ -706,10 +652,6 @@ export async function runItem(
       return;
     case "said":
       await openConversation(item.conversationId, item.answerId ?? undefined);
-      return;
-    case "ask":
-      focusComposer();
-      useComposer.getState().requestAsk(item.text);
       return;
   }
 }

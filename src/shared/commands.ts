@@ -1,5 +1,4 @@
-import type { Language } from "../core/language";
-import { type MessageKey, translate } from "./i18n";
+import type { MessageKey } from "./i18n";
 
 /** What a command acts on, then what it does: "mind.new", "document.moveTo". */
 export type CommandId = `${string}.${string}`;
@@ -129,19 +128,6 @@ export const yoursWordsOf = (
   what === "wall" && folder
     ? { said: "commands.yours.wall.named", opens: "folderMenu" }
     : YOURS_WORDS[what];
-
-/**
- * A refusal's sentence in `language`: the card's, and the one the core ends the reply with, so the
- * card leaves it out and shows only its button (#2252).
- */
-export const yoursLine = (
-  language: Language,
-  what: Yours,
-  folder?: { name: string } | null,
-): string => translate(language, yoursWordsOf(what, folder).said, { folder: folder?.name ?? "" });
-
-/** The same words, with a model's straight quotes read as the app's typographic ones (#2252). */
-export const sameWords = (text: string): string => text.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
 
 /** The switch of a Folder's wall (#1934): the User's alone, never offered to the assistant. */
 export const WALL_SWITCH = "folder.keepInside" satisfies CommandId;

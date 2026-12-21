@@ -16,6 +16,7 @@
  *   the model's service, never asks, respects the monthly cap, and records
  *   what it found and cost in the Mind (src/shared/contradictionWatch.ts).
  */
+
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
@@ -48,6 +49,7 @@ import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
+import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import {
   type CheckOutcome,
@@ -114,6 +116,8 @@ export interface WatchOptions extends CheckRuns {
   evidenceReady(stop: AbortSignal, mindId: string): Promise<void>;
   /** Every live Document's current version, for telling a new one when it arrives. */
   documentVersions(): ReadonlyMap<string, string>;
+  /** The Documents usable while their scanned pages are still read (#3289). */
+  stillReading(): readonly string[];
   defaultModel(): ChatModelChoice | null;
   modelInUse(own: ChatModelChoice | null): ChatModelChoice | null;
   /** Whether a Note whose own pick is `own` waits for the User before background work uses the default (#2853). */
@@ -200,6 +204,13 @@ const requestOf = (
 });
 
 export function createContradictionWatch(options: WatchOptions) {
+  // A version whose scanned pages are still read isn't seen yet: it is watched once they land,
+  // even when the app started again in between (#3289).
+  const known = () => {
+    const seen = new Map(options.documentVersions());
+    for (const id of options.stillReading()) seen.delete(id);
+    return seen;
+  };
   const { content } = options;
 
   // The background queue runs one check at a time, so background runs land in order. A Check for
@@ -335,28 +346,17 @@ export function createContradictionWatch(options: WatchOptions) {
         unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
         return true;
       }
-      const check: ClaimCheckAttributes = {
+      const check: ClaimCheckAttributes = checkingMark({
         id: randomUUID(),
         request,
         action: ACTION,
-        state: "checking",
-        reason: null,
-        detail: null,
         providerId: prepared.provider.id,
         modelId: prepared.modelId,
         text: sentence.text,
-        evidence: null,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
         scope: { folderId, widened: false },
-        versions: [],
-        excluded: [],
         checkedAt: at,
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
-      };
+      });
       const pending = check;
       markSentence(
         sentence.element,
@@ -683,8 +683,10 @@ export function createContradictionWatch(options: WatchOptions) {
      */
     documentChanged(document: Document): void {
       if (closed) return;
-      versions ??= new Map(options.documentVersions());
-      if (!READ.includes(document.status)) return;
+      versions ??= known();
+      // Usable while its scanned pages are still read, the version is watched once they land, so
+      // the run reads what they say (#3289).
+      if (!READ.includes(document.status) || document.stillReading) return;
       const before = versions.get(document.id);
       // One this watch has never seen was added while IncarnaMind runs: wait until it can be
       // searched, so the run reads it. A version that changes is read already.
@@ -715,7 +717,7 @@ export function createContradictionWatch(options: WatchOptions) {
 
     /** Seeds the versions known now, so the first change after start-up counts. */
     start(): void {
-      versions ??= new Map(options.documentVersions());
+      versions ??= known();
     },
 
     close(): void {

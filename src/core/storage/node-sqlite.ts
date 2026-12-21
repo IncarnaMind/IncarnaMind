@@ -8,9 +8,30 @@ export const MAPPED_WAL_RETRY_MS = 5_000;
 const MAPPED_WAL_PAUSE_MS = 250;
 const WAL = "PRAGMA journal_mode = WAL";
 
+const SQLITE_ERROR_CODE = "ERR_SQLITE_ERROR";
 const SQLITE_BUSY = 5;
 /** SQLITE_IOERR_TRUNCATE: on Windows, another process still maps the `-shm` file. */
 const SQLITE_IOERR_TRUNCATE = 1546;
+
+const realFileOf = (file: string): string | null =>
+  file === ":memory:" || file.startsWith("file::memory:") ? null : file;
+
+/** Attaches the database's real file path to a SQLite failure so callers can name it without guessing (#2008). */
+function attachPath(error: unknown, file: string | null): unknown {
+  if (
+    file !== null &&
+    isRecord(error) &&
+    error.code === SQLITE_ERROR_CODE &&
+    typeof error.path !== "string"
+  ) {
+    try {
+      Object.defineProperty(error, "path", { value: file, configurable: true });
+    } catch {
+      // Leave non-extensible errors as thrown.
+    }
+  }
+  return error;
+}
 
 const errcodeOf = (error: unknown) =>
   isRecord(error) && typeof error.errcode === "number" ? error.errcode : undefined;
@@ -35,16 +56,23 @@ export function heldByAnotherProcess(error: unknown): boolean {
  * failed attempt to open the WAL with its SQLite extended code.
  */
 export function openNodeSqlite(file: string, log?: Logger): Database {
-  const db = new DatabaseSync(file);
+  const dbFile = realFileOf(file);
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(file);
+  } catch (error) {
+    throw attachPath(error, dbFile);
+  }
   try {
     setUp(db, log);
   } catch (error) {
     // A handle left open keeps the file, and on Windows its mapped `-shm`, from the next open (#2067).
     db.close();
-    throw error;
+    throw attachPath(error, dbFile);
   }
 
   const reads = new Map<string, StatementSync>();
+  const rowReads = new Map<string, StatementSync>();
   const writes = new Map<string, StatementSync>();
   const prepare = (sql: string, cache: Map<string, StatementSync>): StatementSync => {
     let statement = cache.get(sql);
@@ -54,6 +82,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
       // its tombstone page's, past 2^53. Node 26 throws reading that as a number, after the write
       // is done (#1289).
       if (cache === writes) statement.setReadBigInts(true);
+      if (cache === rowReads) statement.setReturnArrays(true);
       cache.set(sql, statement);
     }
     return statement;
@@ -62,28 +91,59 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
 
   return {
     exec(sql) {
-      db.exec(sql);
+      try {
+        db.exec(sql);
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
     },
     run(sql, params: readonly SqlValue[] = []) {
-      prepare(sql, writes).run(...params);
+      try {
+        prepare(sql, writes).run(...params);
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
     },
     get<Row>(sql: string, params: readonly SqlValue[] = []) {
-      return prepare(sql, reads).get(...params) as Row | undefined;
+      try {
+        return prepare(sql, reads).get(...params) as Row | undefined;
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
     },
     all<Row>(sql: string, params: readonly SqlValue[] = []) {
-      return prepare(sql, reads).all(...params) as Row[];
+      try {
+        return prepare(sql, reads).all(...params) as Row[];
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
+    },
+    eachRow(sql, params, onRow) {
+      try {
+        for (const row of prepare(sql, rowReads).iterate(...params)) {
+          if (onRow(row as unknown as readonly SqlValue[]) === false) break;
+        }
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
     },
     transaction(fn) {
       if (transactionDepth > 0) return fn();
-      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.exec("BEGIN IMMEDIATE");
+      } catch (error) {
+        throw attachPath(error, dbFile);
+      }
       transactionDepth++;
       try {
         const result = fn();
         db.exec("COMMIT");
         return result;
       } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
+        // A full disk or an I/O error has SQLite roll back on its own; a second ROLLBACK would
+        // throw and hide why the write failed.
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw attachPath(error, dbFile);
       } finally {
         transactionDepth--;
       }
@@ -91,6 +151,7 @@ export function openNodeSqlite(file: string, log?: Logger): Database {
     close() {
       if (!db.isOpen) return;
       reads.clear();
+      rowReads.clear();
       writes.clear();
       db.close();
     },

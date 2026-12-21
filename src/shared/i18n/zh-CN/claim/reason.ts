@@ -10,10 +10,15 @@ export const messages = {
   "claim.reason.analysis-unnamed": "句中没有写明这个数字是{detail}",
   "claim.reason.answer-failed": "回答出错停止，这句话尚未核对。",
   "claim.reason.assistant-conclusion": "助手自己的结论未核对。句子的其余部分有依据。",
+  "claim.reason.beyond-reach":
+    "{detail} 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
+  "claim.reason.beyond-reach.unnamed":
+    "你的 AI 无法读取这次搜索中的全部文档。在“设置 › AI”中共享文件夹，或移至其他文件夹。",
   "claim.reason.consent-revoked": "未核对：你关闭了向此服务发送内容。",
   "claim.reason.consent-widened": "核对现在发送的内容比你当初允许的更多",
   "claim.reason.cost-cap": "核对这句话可能超出你设置的每月上限。",
   "claim.reason.cut-short": "模型的回复达到长度上限，已截断。",
+  "claim.reason.document-removed": "这个文档已删除。",
   "claim.reason.empty": "模型的回复是空的。",
   "claim.reason.evidence-unkept": "IncarnaMind 未能保留这句话的依据。请再试一次。",
   "claim.reason.failed": "无法核对：{detail}",
@@ -29,6 +34,7 @@ export const messages = {
   "claim.reason.malformed": "无法读取模型的回复。",
   "claim.reason.no-evidence": "不显示结论：模型给出的引文不在那个文档中。",
   "claim.reason.no-quote": "不显示结论：模型没有给出引文。",
+  "claim.reason.no-text": "所引位置没有文字，例如扫描页。",
   "claim.reason.number-not-worked-out":
     "不显示结论：没有引文给出这个数字，也没能算出它。请对照文档核实。",
   "claim.reason.number-unquoted":
@@ -37,6 +43,8 @@ export const messages = {
   "claim.reason.out-of-credit": "模型服务提示余额不足。",
   "claim.reason.outside-scope": "“{detail}”不在这篇笔记的搜索范围内。",
   "claim.reason.outside-scope.unnamed": "有一份文档不在这篇笔记的搜索范围内。",
+  "claim.reason.pages-reading": "尚未核对：“{detail}”还有页面在识别。",
+  "claim.reason.pages-reading-many": "尚未核对：{detail} 个文档还有页面在识别。",
   "claim.reason.plan-limit": "已达到套餐的用量上限。",
   "claim.reason.rate-limit": "模型服务暂时繁忙，请稍后重新核对。",
   "claim.reason.read-budget": "已停止 · 已花费{spent}",
@@ -52,6 +60,8 @@ export const messages = {
   "claim.reason.sign-unclear": "文档未说明这一括号金额的正负号，所以未核对。",
   "claim.reason.sign-word": "附近的“{word}”可能表示“{amount}”是负数，所以未核对。",
   "claim.reason.sign-word.unknown": "附近的词可能表示这里的数字是负数，所以未核对。",
+  "claim.reason.signed-out": "{detail} 尚未在这台电脑上登录。",
+  "claim.reason.signed-out.unnamed": "你的 AI 尚未在这台电脑上登录。",
   "claim.reason.stopped": "核对前已停止。",
   "claim.reason.timed-out": "模型在 {detail} 秒内没有回复。",
   "claim.reason.too-long": "这句话太长，无法一次核对。",
@@ -59,6 +69,10 @@ export const messages = {
   "claim.reason.two-readings": "“{shown}”可能是 {first}，也可能是 {second}，所以未核对。",
   "claim.reason.two-readings.unknown": "这里的数字有多种读法，所以未核对。",
   "claim.reason.unread": "不显示结论：模型没有读取你的文档。",
+  "claim.reason.unsure-word":
+    "无法核对这段引文：扫描件中的“{detail}”可能识别有误，请对照原页核对。",
+  "claim.reason.unsure-word.unnamed":
+    "无法核对这段引文：扫描件中有词可能识别有误，请对照原页核对。",
   "claim.reason.workbook-changed": "工作簿现在已得不出这个数：请重新提问，按现在的内容再算一次。",
   "claim.reason.workbook-circular": "它的公式相互引用，因此无法核对这个数。",
   "claim.reason.workbook-differs":

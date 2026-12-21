@@ -1,0 +1,206 @@
+import { fingerprintOfBlocks } from "../../shared/mindState";
+import { judgedNow } from "../answers/checks/standing";
+import { InvalidInputError, isRecord } from "../errors";
+import { inFlow } from "../timing/flows";
+import type { Stage36 } from "./setupFinalWiring";
+import type { Core } from "./types";
+
+export function apiChecks(
+  ctx: Stage36,
+): Pick<
+  Core,
+  | "suggestNext"
+  | "cancelSuggestion"
+  | "acceptSuggestion"
+  | "getSuggestionStatus"
+  | "editWithAi"
+  | "regenerateProposal"
+  | "cancelEdit"
+  | "respondToEditAsk"
+  | "checkSentences"
+  | "cancelCheck"
+  | "checkClaim"
+  | "chooseRecordCiteSource"
+  | "checkItem"
+  | "stopItemCheck"
+  | "checkStates"
+  | "readCheckDoc"
+  | "planContradictionCheck"
+  | "checkContradictions"
+  | "planMindCheck"
+  | "holdMindCheck"
+  | "waitForCheckDocuments"
+  | "findMindClaims"
+  | "checkMind"
+  | "libraryListsVersion"
+  | "getFigureSchedule"
+  | "getFigureScheduleChange"
+  | "judgedWithNow"
+  | "documentsAddedSinceChecks"
+  | "getJevSettings"
+  | "saveJevSettings"
+  | "removeJevSettings"
+  | "listDecisionHosts"
+  | "setDecisionKey"
+  | "removeDecisionKey"
+  | "getCheckDecision"
+  | "listSkills"
+  | "previewSkillImport"
+  | "importSkill"
+  | "cancelSkillImport"
+  | "setSkillEnabled"
+  | "removeSkill"
+  | "duplicateSkill"
+  | "setMeetingTemplateFillUncovered"
+  | "getSkillDraft"
+  | "createSkill"
+  | "updateSkill"
+  | "listRemovedBuiltInSkills"
+  | "restoreBuiltInSkills"
+> {
+  const {
+    aiOutputs,
+    checkDecisionKeyGone,
+    checkItems,
+    checkTargets,
+    checks,
+    decisionChoice,
+    decisionHosts,
+    decisionsChanged,
+    editAsks,
+    edits,
+    figureScheduleChangeFor,
+    handedFiles,
+    jev,
+    jevChanged,
+    lifetime,
+    readFigureSchedule,
+    skills,
+    skillsChanged,
+    suggestions,
+    userLibraryVersion,
+    withWholeTableRelease,
+  } = ctx;
+  return {
+    suggestNext: (request) => inFlow("suggestion", () => suggestions.suggest(request)),
+    cancelSuggestion: async (requestId) => suggestions.cancel(requestId),
+    acceptSuggestion: async (input) => suggestions.accept(input),
+    getSuggestionStatus: () => suggestions.status(),
+    editWithAi: (input) => edits.editWithAi(input),
+    regenerateProposal: (input) => edits.regenerateProposal(input),
+    cancelEdit: async (requestId) => edits.cancel(requestId),
+    respondToEditAsk: async (input) => {
+      if (!isRecord(input) || typeof input.requestId !== "string") {
+        throw new InvalidInputError({ key: "error.edit.ask" });
+      }
+      editAsks.get(input.requestId)?.(input.accept === true);
+    },
+    checkSentences: (input) => inFlow(input.action, () => checks.checkSentences(input)),
+    cancelCheck: async (requestId) => {
+      checkItems.cancel(requestId);
+      checks.cancel(requestId);
+    },
+    checkClaim: (input) => inFlow("check-claim", () => checks.checkClaim(input)),
+    chooseRecordCiteSource: (input) =>
+      inFlow("check-claim", () => checks.chooseRecordCiteSource(input)),
+    checkItem: (input) => inFlow("verify", () => checkItems.checkItem(input)),
+    stopItemCheck: async (item) => checkItems.stopItemCheck(item),
+    checkStates: async (items) => checkItems.checkStates(items),
+    readCheckDoc: async (item) => checkItems.readCheckDoc(item),
+    planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
+    checkContradictions: (input) =>
+      inFlow("contradictions", () =>
+        withWholeTableRelease(() => checks.checkContradictions(input)),
+      ),
+    planMindCheck: (mindId, mode, allDocuments, figureIds, blockIds) =>
+      checks.planMindCheck(mindId, mode, allDocuments, figureIds, blockIds),
+    holdMindCheck: async (input) => checks.holdMindCheck(input),
+    waitForCheckDocuments: (input) => checks.waitForCheckDocuments(input),
+    findMindClaims: (input) => inFlow("check-mind", () => checks.findMindClaims(input)),
+    checkMind: async (input) => {
+      const result = await inFlow("check-mind", () =>
+        withWholeTableRelease(() => checks.checkMind(input)),
+      );
+      if (
+        !lifetime.signal.aborted &&
+        typeof input?.mindId === "string" &&
+        handedFiles.ofMind(input.mindId)
+      ) {
+        aiOutputs.notify();
+      }
+      return result;
+    },
+    libraryListsVersion: async (mindId) => userLibraryVersion(mindId),
+    getFigureSchedule: async (mindId) => readFigureSchedule(mindId),
+    getFigureScheduleChange: async (mindId, since) => figureScheduleChangeFor(mindId, since),
+    judgedWithNow: async (mindId) => {
+      const title = checkTargets.title(mindId);
+      return checkTargets.peek(mindId, (fragment) => ({
+        mindId,
+        basis: fingerprintOfBlocks(fragment),
+        lines: Object.fromEntries(judgedNow(fragment, title)),
+      }));
+    },
+    documentsAddedSinceChecks: async (mindId) => checks.documentsAddedSinceChecks(mindId),
+    getJevSettings: () => jev.status(),
+    saveJevSettings: async (input) => {
+      await jev.save(input);
+      return jevChanged();
+    },
+    removeJevSettings: async () => {
+      await jev.remove();
+      return jevChanged();
+    },
+    listDecisionHosts: () => decisionHosts.list(),
+    setDecisionKey: async (input) => decisionsChanged(await decisionHosts.setKey(input)),
+    removeDecisionKey: async (host) => {
+      checkDecisionKeyGone([host]);
+      return decisionsChanged(await decisionHosts.removeKey(host));
+    },
+    getCheckDecision: () => decisionChoice.status(),
+    listSkills: async () => skills.list(),
+    previewSkillImport: (path) => skills.preview(path),
+    importSkill: async (importId) => {
+      const skill = await skills.import(importId);
+      skillsChanged();
+      return skill;
+    },
+    cancelSkillImport: async (importId) => skills.cancel(importId),
+    setSkillEnabled: async (skillId, enabled) => {
+      const skill = skills.setEnabled(skillId, enabled);
+      skillsChanged();
+      return skill;
+    },
+    removeSkill: async (skillId) => {
+      await skills.remove(skillId);
+      skillsChanged();
+    },
+    duplicateSkill: async (skillId) => {
+      const skill = await skills.duplicate(skillId);
+      skillsChanged();
+      return skill;
+    },
+    setMeetingTemplateFillUncovered: async (skillId, fill) => {
+      const skill = skills.setMeetingFillUncovered(skillId, fill);
+      skillsChanged();
+      return skill;
+    },
+    getSkillDraft: async (skillId) => skills.draftOf(skillId),
+    createSkill: async (draft) => {
+      const result = await skills.create(draft);
+      if (result.ok) skillsChanged();
+      return result;
+    },
+    updateSkill: async (skillId, draft) => {
+      const result = await skills.update(skillId, draft);
+      if (result.ok) skillsChanged();
+      return result;
+    },
+    listRemovedBuiltInSkills: async (options) => skills.removedBuiltIns(options),
+    restoreBuiltInSkills: async (options) => {
+      const restored = await skills.restoreBuiltIns(options);
+      if (restored.length > 0) skillsChanged();
+      return restored;
+    },
+  };
+}

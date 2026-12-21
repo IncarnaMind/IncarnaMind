@@ -28,6 +28,7 @@ export function NativeChatToolLine({
   icon,
   title,
   preview,
+  duration,
   state,
   detail,
   open,
@@ -39,6 +40,7 @@ export function NativeChatToolLine({
   /** The row's words in full, for hover: a Document's name may be cut short in the row. */
   title?: string;
   preview?: string;
+  duration?: string;
   state: State;
   detail?: ReactNode;
   open: boolean;
@@ -51,6 +53,11 @@ export function NativeChatToolLine({
       {preview && (
         <span className="note-column-step-preview" title={visible(preview)}>
           {visible(preview)}
+        </span>
+      )}
+      {duration && (
+        <span data-testid="note-column-step-duration" className="note-column-step-duration">
+          {duration}
         </span>
       )}
     </>
@@ -95,17 +102,33 @@ export function NativeChatToolRun({
   icon,
   title,
   preview,
+  duration,
   state,
+  command,
   output,
 }: {
   label: ReactNode;
   icon: ReactNode;
   title?: string;
   preview?: string;
+  duration?: string;
   state: State;
+  command?: string;
   output?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const rawCommand = command ? visible(command).trim() : "";
+  const detail =
+    rawCommand || output ? (
+      <>
+        {rawCommand && (
+          <pre data-testid="note-column-command-code" className="note-column-command-code">
+            <code>{rawCommand}</code>
+          </pre>
+        )}
+        {output && <NativeChatToolOutput text={output} output />}
+      </>
+    ) : undefined;
   return (
     <NativeChatToolLine
       label={label}
@@ -113,9 +136,10 @@ export function NativeChatToolRun({
       title={title}
       state={state}
       preview={preview}
+      duration={duration}
       open={open}
       onOpenChange={setOpen}
-      detail={output && <NativeChatToolOutput text={output} output />}
+      detail={detail}
     />
   );
 }

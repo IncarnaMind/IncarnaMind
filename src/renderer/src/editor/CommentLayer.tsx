@@ -39,6 +39,7 @@ import { useLanguage, useT } from "../i18n";
 import { COMMENTS_REDRAWN, commentRuns } from "./commentSchema";
 import { noteTabsOf, tabHiddenRanges } from "./noteTabs";
 import { Popover } from "./Popover";
+import { observeEditorLayout } from "./tableResizeDom";
 
 /**
  * The room a card beside the text takes, as `styles.css` › `.comment-card-place`
@@ -206,14 +207,11 @@ export function CommentLayer({
     for (const card of layer.current?.querySelectorAll("[data-comment-card]") ?? []) {
       observer.observe(card);
     }
-    const changed = () => later();
-    editor.on("update", changed);
-    window.addEventListener("resize", changed);
+    const stopLayout = observeEditorLayout(editor, later);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
-      if (!editor.isDestroyed) editor.off("update", changed);
-      window.removeEventListener("resize", changed);
+      stopLayout();
     };
   }, [beside, editor, measure, shownKey]);
 
@@ -573,9 +571,10 @@ export function CommentCard({
               <Popover
                 anchor={menuButton.current}
                 placement="bottom-end"
+                role="menu"
                 onDismiss={() => setMenuOpen(false)}
               >
-                <div role="menu" className="comment-menu">
+                <div className="comment-menu">
                   {comment.author === null && (
                     <button
                       type="button"

@@ -32,76 +32,19 @@ import type {
 import { claimCheckActions } from "../core/api";
 import { citedInputs } from "./calculatedFigures";
 import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
+import { hasValidJudgeIdentity, inheritJudgeIdentity, readJudgeIdentity } from "./claimCheckJudges";
+import { CLAIM_CHECK_FAILURES } from "./claimFailures";
 import { aggregateFigureResults, readFigureFinding } from "./figureChecks";
 import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
 import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { QUOTE_REASONS } from "./quoteReasons";
+import { isRecord } from "./record";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
-// Keyed by every reason, so a new one that isn't listed fails to compile instead of reading back
-// from a saved Note as another (#1443).
-const FAILURES: Record<ClaimCheckFailure, true> = {
-  refused: true,
-  malformed: true,
-  empty: true,
-  "no-evidence": true,
-  "no-quote": true,
-  "number-unquoted": true,
-  "number-not-worked-out": true,
-  unread: true,
-  "rate-limit": true,
-  "cost-cap": true,
-  "plan-limit": true,
-  "out-of-credit": true,
-  failed: true,
-  "timed-out": true,
-  stopped: true,
-  "answer-failed": true,
-  "too-many": true,
-  "consent-revoked": true,
-  "local-mode": true,
-  "consent-widened": true,
-  "kept-inside": true,
-  "outside-scope": true,
-  "rows-run-failed": true,
-  "rows-run-timed-out": true,
-  "rows-unavailable": true,
-  "rows-cut": true,
-  analysis: true,
-  "analysis-gone": true,
-  "absence-read-limit": true,
-  "absence-unconfirmed": true,
-  "absence-other-document": true,
-  "found-elsewhere": true,
-  "cut-short": true,
-  "read-budget": true,
-  "workbook-changed": true,
-  "workbook-differs": true,
-  "workbook-external": true,
-  "workbook-volatile": true,
-  "workbook-circular": true,
-  "workbook-not-read": true,
-  "workbook-no-saved-value": true,
-  "other-cell": true,
-  "workbook-unsupported": true,
-  "workbook-text": true,
-  "figures-not-read": true,
-  "sentence-figures-not-read": true,
-  "two-readings": true,
-  "sign-word": true,
-  "sign-unclear": true,
-  "readings-unsettled": true,
-  "library-unsettled": true,
-  "analysis-unnamed": true,
-  "working-not-sent": true,
-  "assistant-conclusion": true,
-  "evidence-unkept": true,
-  "too-long": true,
-};
-export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(
-  (key): key is ClaimCheckFailure => Object.hasOwn(FAILURES, key),
-);
+export { CLAIM_CHECK_FAILURES };
+
 // A part the model answered that the check couldn't take: a limit or a stop on another part of the
 // sentence is its reason instead, so the run waits it out or stops (#3022). Among these, a number
 // no quote gives, a quote the sentence's Citations don't hold (#3019) or a figure read more than
@@ -114,6 +57,7 @@ const SAYS_WHAT_TO_DO: ReadonlySet<ClaimCheckFailure> = new Set([
   "sign-word",
   "sign-unclear",
   "readings-unsettled",
+  "unsure-word",
 ]);
 const ANSWERED: ReadonlySet<ClaimCheckFailure> = new Set([
   ...SAYS_WHAT_TO_DO,
@@ -129,26 +73,22 @@ const EXCLUSIONS: readonly EvidenceExclusion[] = [
   "same-text",
 ];
 const CITATION_REASONS: readonly CitationCheckReason[] = [
-  "quote-not-on-pages",
-  "quoted-words-not-on-pages",
-  "pages-outside-passage",
-  "too-many-pages",
-  "in-several-places",
-  "no-text",
-  "document-removed",
+  ...QUOTE_REASONS,
+  "picture",
+  "unsure-word",
 ];
 const VERDICTS: readonly ClaimVerdict[] = ["supported", "unsupported", "contradicted"];
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 export function readClaimScope(value: unknown): ClaimCheckScope {
   if (!isRecord(value)) return { folderId: null, widened: false };
   const chosen = storedSearchScope(value.chosen);
+  const searched = storedSearchScope(value.searched);
   return {
     folderId: text(value.folderId),
     widened: value.widened === true,
     ...(chosen && hasSearchScope(chosen) && { chosen }),
+    ...(searched && hasSearchScope(searched) && { searched }),
   };
 }
 
@@ -340,6 +280,8 @@ function citationOf(value: unknown): CitationAttributes | null {
     ...(read.yourNoteAt && { yourNoteAt: read.yourNoteAt }),
     check,
     checkReason,
+    ...(read.unsure && read.unsure.length > 0 && { unsure: read.unsure }),
+    ...(read.pageChecked && { pageChecked: true }),
     ...(typeof value.id === "string" && value.id && { id: value.id }),
     ...(read.verdict !== undefined && { verdict: read.verdict }),
     ...(quotedWords && { quotedWords }),
@@ -466,6 +408,7 @@ export function boundedCheck(check: ClaimCheckBasis): ClaimCheckBasis {
   return {
     ...check,
     ...(check.evidence && { evidence: withQuote(check.evidence) }),
+    ...(check.replaced && { replaced: check.replaced.map(withQuote) }),
     ...(check.correction && { correction: boundedCorrection(check.correction) }),
     ...(check.unsupported?.quoted && {
       unsupported: { ...check.unsupported, quoted: withQuote(check.unsupported.quoted) },
@@ -777,9 +720,7 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
         (value.scope.folderId !== null && typeof value.scope.folderId !== "string") ||
         typeof value.scope.widened !== "boolean" ||
         (value.scope.chosen !== undefined && !storedSearchScope(value.scope.chosen)))) ||
-    ["providerId", "modelId"].some(
-      (key) => value[key] !== undefined && value[key] !== null && typeof value[key] !== "string",
-    )
+    !hasValidJudgeIdentity(value)
   )
     return null;
   const common = {
@@ -796,12 +737,7 @@ function judgmentOf(value: unknown): ClaimPartJudgment | null {
     ...(value.scope !== undefined && { scope: readClaimScope(value.scope) }),
     ...(typeof value.request === "string" && { request: value.request }),
     ...(typeof value.checkedAt === "string" && { checkedAt: value.checkedAt }),
-    ...((value.providerId === null || typeof value.providerId === "string") && {
-      providerId: value.providerId,
-    }),
-    ...((value.modelId === null || typeof value.modelId === "string") && {
-      modelId: value.modelId,
-    }),
+    ...readJudgeIdentity(value),
   };
   if (value.verdict === "checking") return { ...common, verdict: "checking" };
   if (value.verdict === "not-checked") {
@@ -906,6 +842,7 @@ const judgedBy = (part: ClaimCheckPart) => ({
   ...(part.checkedAt !== undefined && { checkedAt: part.checkedAt }),
   ...(part.providerId !== undefined && { providerId: part.providerId }),
   ...(part.modelId !== undefined && { modelId: part.modelId }),
+  ...(part.agent !== undefined && { agent: part.agent }),
   ...(part.firstReading && { firstReading: part.firstReading }),
 });
 
@@ -967,9 +904,7 @@ export function readClaimParts(
       return null;
     if (
       (each.checkedAt !== undefined && typeof each.checkedAt !== "string") ||
-      ["providerId", "modelId"].some(
-        (key) => each[key] !== undefined && each[key] !== null && typeof each[key] !== "string",
-      )
+      !hasValidJudgeIdentity(each)
     )
       return null;
     const unsupported = readUnsupportedReason(each.unsupported);
@@ -1061,12 +996,7 @@ export function readClaimParts(
       ...(each.figures !== undefined && { figures }),
       ...(remainder !== undefined && { remainder }),
       ...(typeof each.checkedAt === "string" && { checkedAt: each.checkedAt }),
-      ...((each.providerId === null || typeof each.providerId === "string") && {
-        providerId: each.providerId,
-      }),
-      ...((each.modelId === null || typeof each.modelId === "string") && {
-        modelId: each.modelId,
-      }),
+      ...readJudgeIdentity(each),
     });
   }
   return parts;
@@ -1128,7 +1058,7 @@ export function partWithResult(
   }
   const correction = result.verdict === "contradicted" ? result.correction : undefined;
   const citations = [
-    ...(result.verdict !== "not-checked" && result.evidence ? [result.evidence] : []),
+    ...(result.evidence ? [result.evidence] : []),
     ...(correction?.choices.map((choice) => choice.evidence) ?? []),
     ...(evidence ?? []),
     ...(result.figures
@@ -1265,6 +1195,48 @@ export function checkedCitation(citation: CitationAttributes | undefined): Citat
     contentHash,
     quote,
     ...(quotedWords && { quotedWords }),
+  };
+}
+
+/** A stored `cant-check` receipt (e.g. `unsure-word` or `no-text`) kept on a Not checked mark (#4346). */
+function cantCheckCitation(citation: CitationAttributes | undefined): Citation | null {
+  if (
+    citation?.check !== "cant-check" ||
+    (citation.checkReason !== "unsure-word" &&
+      citation.checkReason !== "no-text" &&
+      citation.checkReason !== "picture") ||
+    typeof citation.passageId !== "string" ||
+    typeof citation.documentId !== "string" ||
+    typeof citation.documentName !== "string" ||
+    typeof citation.contentHash !== "string" ||
+    typeof citation.quote !== "string" ||
+    !citation.documentId ||
+    !citation.contentHash
+  )
+    return null;
+  const {
+    passageId,
+    documentId,
+    documentName,
+    contentHash,
+    quote,
+    quotedWords,
+    unsure,
+    pageChecked,
+    verdictDocuments: _verdictDocuments,
+    ...rest
+  } = citation;
+  return {
+    ...rest,
+    passageId,
+    documentId,
+    documentName,
+    contentHash,
+    quote,
+    ...(quotedWords && { quotedWords }),
+    ...(unsure && unsure.length > 0 && { unsure }),
+    // The User's word that it matches its page (#4346): what shows the verdict it holds back.
+    ...(pageChecked === true && { pageChecked: true }),
   };
 }
 
@@ -1492,12 +1464,14 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
     reason: ClaimCheckFailure,
     detail: string | null = null,
     detailDocumentId?: string,
+    evidence?: Citation | null,
   ): ClaimCheckResult => ({
     ...common,
     verdict: "not-checked",
     reason,
     detail,
     ...(detailDocumentId ? { detailDocumentId } : {}),
+    ...(evidence ? { evidence } : {}),
   });
   if (new Set(native.map((figure) => figure.id)).size !== native.length) return failed("malformed");
   const judged = outcomes.filter(({ part }) => part.verdict !== null && !part.kept);
@@ -1534,6 +1508,7 @@ export function resultFromParts(parts: readonly ClaimCheckPart[]): ClaimCheckRes
       failure.part.reason ?? "failed",
       failure.part.detail,
       failure.part.detailDocumentId,
+      cantCheckCitation(failure.part.evidence[0]),
     );
   // Only once every part judged is supported, as this reason's words say.
   if (!adverse && outcomes.some(({ part }) => leftOutByAssistant(part)))
@@ -1641,7 +1616,9 @@ export function partCitations(
         ? [figure.result.unsupported.quoted]
         : []),
     ]),
-    ...(part.remainder && "evidence" in part.remainder
+    ...(part.remainder &&
+    part.remainder.verdict !== "checking" &&
+    part.remainder.verdict !== "not-checked"
       ? [
           ...(part.remainder.evidence ? [part.remainder.evidence] : []),
           ...(part.remainder.unsupported?.quoted ? [part.remainder.unsupported.quoted] : []),
@@ -1650,7 +1627,9 @@ export function partCitations(
             ...(input.unitStatement ? [input.unitStatement.citation] : []),
           ]) ?? []),
         ]
-      : []),
+      : part.remainder?.verdict === "not-checked" && part.remainder.evidence
+        ? [part.remainder.evidence]
+        : []),
   ];
 }
 
@@ -1676,6 +1655,7 @@ function judgmentMetadata(result: ClaimPartJudgment) {
     ...(result.checkedAt !== undefined && { checkedAt: result.checkedAt }),
     ...(result.providerId !== undefined && { providerId: result.providerId }),
     ...(result.modelId !== undefined && { modelId: result.modelId }),
+    ...(result.agent !== undefined && { agent: result.agent }),
   };
 }
 
@@ -1688,8 +1668,7 @@ function judgmentOn(result: ClaimPartJudgment, basis: ClaimCheckBasis): ClaimPar
     text: result.text === undefined ? basis.text : result.text,
     scope: result.scope === undefined ? basis.scope : result.scope,
     checkedAt: result.checkedAt === undefined ? basis.checkedAt : result.checkedAt,
-    providerId: result.providerId === undefined ? basis.providerId : result.providerId,
-    modelId: result.modelId === undefined ? basis.modelId : result.modelId,
+    ...inheritJudgeIdentity(result, basis),
   };
 }
 
@@ -1700,6 +1679,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     readDocuments: _read,
     correction: _correction,
     detailDocumentId: _detailDoc,
+    given: _given,
+    scanQuotes: _scanQuotes,
     ...old
   } = basis;
   const common = {
@@ -1710,6 +1691,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     ...(result.verdict !== "checking" &&
       result.readDocuments !== undefined && { readDocuments: result.readDocuments }),
     ...(result.kept && { kept: true as const }),
+    ...(result.verdict !== "checking" &&
+      result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
   };
   return result.verdict === "checking" || result.verdict === "not-checked"
     ? {
@@ -1719,7 +1702,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         detail: result.verdict === "not-checked" ? result.detail : null,
         ...(result.verdict === "not-checked" &&
           result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
-        evidence: null,
+        evidence: result.verdict === "not-checked" ? (result.evidence ?? null) : null,
+        ...(result.verdict === "not-checked" && result.given && { given: result.given }),
         says: null,
         unsupported: null,
         calculation: null,
@@ -1757,8 +1741,7 @@ export function checkWithParts(
     ...part,
     // A part with no model of its own was judged by the check that wrote this one.
     checkedAt: part.checkedAt ?? check.checkedAt,
-    providerId: part.providerId === undefined ? check.providerId : part.providerId,
-    modelId: part.modelId === undefined ? check.modelId : part.modelId,
+    ...inheritJudgeIdentity(part, check),
     ...(part.figures && {
       figures: part.figures.map((figure) => ({
         ...figure,

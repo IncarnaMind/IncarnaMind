@@ -24,7 +24,9 @@ import type {
 import type { PrintDocument } from "../shared/printDocument";
 import type { AgentLauncher } from "./agents";
 import type { NoteConversationClientId } from "./agents/clients";
+import type { ConversationFilesAdapter } from "./agents/conversationFilesAdapter";
 import type { OwnAiProgress } from "./agents/ownAiProgress";
+import type { OwnAiRunRequest } from "./agents/ownAiRunRequest";
 import type { AnswerEngine } from "./answers/engine";
 import type {
   AgentLaunch,
@@ -36,7 +38,7 @@ import type {
   EngineSwitchReason,
   ExternalService,
   NoteAction,
-  NoteAnswer,
+  NoteAskOption,
   NoteSuggested,
   OpenAtLogin,
   SandboxLevel,
@@ -52,12 +54,12 @@ import type { Reranker } from "./documents/searchTool";
 import type { AnswerSearchTuning } from "./documents/searchTuning";
 import type { WatchFolder } from "./documents/watcher";
 import type { FetchLimits, PageFetch } from "./documents/web/fetch";
+import type { PublicFetchOptions } from "./documents/web/fetcher";
 import type { PictureLimits } from "./documents/web/pictures";
 import type { ModelCopies } from "./embedding/modelSources";
 import type { Logger } from "./logger";
 import type { ModelFactsLayer } from "./providers/capabilities";
 import type { AnswerPathsOverride } from "./providers/catalog/answerPaths";
-import type { CheckPathsOverride } from "./providers/catalog/checkPaths";
 import type { ChatGptPlanEndpoints } from "./providers/chatgpt/plan";
 import type { AnthropicOAuthConfig } from "./providers/claudeAccount/config";
 import type { CopilotProfile } from "./providers/copilot/config";
@@ -66,16 +68,22 @@ import type { LocalServers } from "./providers/localServers";
 import type { ChatModelFactory } from "./providers/models";
 import type { OllamaModels } from "./providers/ollamaModels";
 import type { RerankingModelFactory } from "./providers/rerank";
-import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
-import type { TaskKind } from "./runs/tasks";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
-import type { PublicFetchOptions } from "./tools/web/fetcher";
 import type { UsageEventName, UsageValue } from "./usageEvents";
 
 export type { LogFields, Logger, LogValue } from "./logger";
 export type { OpenNoteAcceptInput, OpenNoteAcceptResult, OpenNoteEditor, OpenNotePrepareResult };
+
+/** Process ids reported by an `agentShim` v2 handshake so the host can check its process tree (#4049). */
+export interface AgentPeerProcess {
+  pid?: number;
+  ppid?: number;
+}
+
+/** Whether an incoming `agentShim` sits inside a live hosted run, outside, or could not be classified. */
+export type HostedDescendantResult = "hosted" | "outside" | "indeterminate";
 
 export interface Paths {
   /**
@@ -503,26 +511,6 @@ export interface Executor {
   run(request: ExecRequest): Promise<ExecResult>;
 }
 
-/**
- * What Skill scripts run with (see `src/core/skills/scripts.ts`). bash, and
- * Python until `codeRuntime` has IncarnaMind's own installed, come from the
- * User's login-shell PATH; JavaScript runs on the app's own Node.js, so the
- * User needn't install one.
- */
-export interface ScriptRuntimes {
-  /**
-   * The Node.js that runs JavaScript scripts. Defaults to the one running the
-   * core (`process.execPath`) with `ELECTRON_RUN_AS_NODE=1`: in the desktop
-   * app that is Electron's bundled Node, running as plain Node.
-   */
-  node?: { command: string; env?: Readonly<Record<string, string>> };
-  /**
-   * The OS whose interpreters are used: `python` instead of `python3`, and no
-   * shell scripts, on Windows. Defaults to `process.platform`; tests pretend.
-   */
-  platform?: NodeJS.Platform;
-}
-
 /** The built-in embedding model's downloaded files, as the core hands them to an `Embedder`. */
 export interface EmbeddingModelFiles {
   /** The ONNX model, an absolute path. */
@@ -820,7 +808,8 @@ export interface AudioCapture {
   /**
    * Starts capturing the microphone, and the computer's sound when
    * `systemAudio` is true. Never throws: each source's state reaches the sink,
-   * including a source that can't start.
+   * including a source that can't start. No sound reaches the sink before it returns: a Meeting
+   * writes its start in the same transaction, and nothing rolled back may have heard anything.
    */
   start(request: { systemAudio: boolean }, sink: AudioSink): CaptureSession;
   /** Opens the system's settings where the User allows IncarnaMind to record this source. */
@@ -1167,7 +1156,11 @@ export interface AnalysisRuntime {
    * a failure is how the result ends (an error in the code, timed out,
    * stopped, out of memory, or unavailable).
    */
-  run(job: AnalysisJob, signal: AbortSignal): Promise<AnalysisResult>;
+  run(
+    job: AnalysisJob,
+    signal: AbortSignal,
+    onPhase?: (phase: "starting" | "running") => void,
+  ): Promise<AnalysisResult>;
   /** Stops what is running and frees the interpreter's memory; the next run starts another. */
   close(): void;
 }
@@ -1335,17 +1328,9 @@ export interface CoreAdapters {
    * passes the OS sandbox's where it can start.
    */
   executor?: Executor;
-  /** What Skill scripts run with (see `ScriptRuntimes`); the defaults suit the desktop app. */
-  scriptRuntimes?: ScriptRuntimes;
-  /**
-   * Runs `run_code` (ADR-0025), on an `executor` at level "os" only: the host copies the
-   * Documents, runs the code with IncarnaMind's own Python or bash, and reads back what it left.
-   * Absent: no Answer is offered `run_code`.
-   */
-  codeRuntime?: CodeHost;
   /**
    * Facts laid over every source's for a model, `provider` as the catalog names it: a test's, to
-   * turn a Tool on or off for a model whatever the catalog says (`codeTool: false`). The app passes
+   * turn a Tool on or off for a model whatever the catalog says. The app passes
    * none.
    */
   modelFacts?(provider: string, modelId: string): ModelFactsLayer | undefined;
@@ -1375,6 +1360,8 @@ export interface CoreAdapters {
     version?: string;
     /** The shim's script, built (`out/main/agentShim.js`): Claude's install file carries a copy. */
     shimScript?: string;
+    /** Classifies whether an incoming `agentShim` process sits inside a live hosted AI run's process tree (#4049). */
+    isHostedDescendant?(peer: AgentPeerProcess): Promise<HostedDescendantResult>;
     /**
      * Where apps are installed, to tell which agents are on this computer: macOS's Applications
      * folders, Windows' program folders, Linux's folders of launchers. Defaults, on macOS, to the
@@ -1427,6 +1414,10 @@ export interface CoreAdapters {
    * out with `scansAtOnce` (src/core/documents/processor.ts). Absent: one.
    */
   scansAtOnce?: number;
+  /** Logical CPU cores on this computer. Absent: background work assumes a small machine. */
+  cores?: number;
+  /** Whether this computer is running on battery power right now. Absent: assumed plugged in. */
+  onBattery?: () => boolean;
   /**
    * Test-only (#3906): Documents wait to be read until this settles, as they wait while a meeting
    * is recorded, so a smoke test can press Check while the Documents are still being read.
@@ -1465,18 +1456,6 @@ export interface CoreAdapters {
   /** Looks for the servers of the presets on this computer. Tests pass a stand-in, so none is asked. */
   localServers?: LocalServers;
   /**
-   * Where Ollama is for the Tagging setting's Automatic when no Ollama
-   * provider is saved. Defaults to OLLAMA_HOST, else 127.0.0.1:11434.
-   */
-  ollamaUrl?: string;
-  /**
-   * Which models Ollama has installed at an address, for Automatic tagging's
-   * local decision models. Defaults to asking Ollama (`/api/tags`);
-   * tests, and the smoke tests' scripted model, give their own, so nothing
-   * reaches an Ollama that happens to run on the computer.
-   */
-  localModels?(baseUrl: string): Promise<readonly string[]>;
-  /**
    * Where the ChatGPT plan provider signs in and sends Questions. Defaults to
    * OpenAI's servers; tests point it at a local fake authorization server and API.
    */
@@ -1495,12 +1474,6 @@ export interface CoreAdapters {
    * (a ChatGPT test profile, see docs/agents/checks.md); release builds never do.
    */
   chatGptStore?: { keychain: Keychain; lockFile: string };
-  /**
-   * How long a remote Connector's browser sign-in waits for the User.
-   * Defaults to five minutes; tests shorten it.
-   */
-  connectorSignInTimeoutMs?: number;
-  connectorFetch?: typeof fetch;
   /**
    * Timings tests shorten: how long after a new version of a Document its
    * Folder's Minds are watched for contradictions (#112, 30 seconds), and how
@@ -1527,22 +1500,6 @@ export interface CoreAdapters {
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
    */
   ownAiCheckMs?: number;
-  /**
-   * The Connectors directory's entries, in its JSON form, in place of the
-   * list that ships with the app; tests point an entry at a local stand-in.
-   */
-  connectorDirectory?: unknown;
-  /**
-   * Where the Connectors search asks the MCP Registry. Defaults to the
-   * official one; tests point it at a local stand-in. Consent is still the Registry's.
-   */
-  connectorRegistryUrl?: string;
-  /**
-   * Where requests to TypeSafe's hosted Jev go. Defaults to
-   * https://api.typesafe.ai; tests point it at a local fake server. Consent
-   * still treats them as going to TypeSafe.
-   */
-  jevHostedUrl?: string;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
   decisionOrigins?: Partial<Record<DecisionHost, string>>;
   /**
@@ -1587,16 +1544,14 @@ export interface CoreAdapters {
    */
   runEngine?: RunEngine;
   /**
-   * Shows a Task's system notification (#126) when the User isn't looking
-   * at its Mind. Absent: Tasks notify nobody.
+   * Shows a system notification, such as a Meeting's notes being ready, when
+   * the User isn't looking at its Mind. Absent: nobody is notified.
    */
   notifications?: SystemNotifications;
   /** Which call apps use the microphone, for the offers to take notes (#208). Absent: no offers. */
   callWatcher?: CallWatcher;
   /** Opening at login (#189). Absent: Settings doesn't offer it. */
   loginItem?: LoginItem;
-  /** Kinds of Task the host adds to the core's own (`Core.startTask`): a test build's scripted one. */
-  taskKinds?: readonly TaskKind[];
   /**
    * Builds embedding models for the providers the User can choose instead of
    * the built-in model. Defaults to the AI SDK providers; tests pass AI SDK
@@ -1619,11 +1574,6 @@ export interface CoreAdapters {
    * (../providers/catalog/answerPaths). Only tests and the evaluation pass one.
    */
   answerPaths?: AnswerPathsOverride;
-  /**
-   * Which written sentences take the check's fast paths, instead of the list beside the catalog
-   * (../providers/catalog/checkPaths). Only tests and the evaluation pass one.
-   */
-  checkPaths?: CheckPathsOverride;
   /**
    * Whether a call's notes start once its words are final, while its speakers are told apart
    * (#2773), instead of after them; unset, they do. Only tests and the evaluation pass one.
@@ -1705,6 +1655,20 @@ export interface CoreAdapters {
    */
   ownAi?: OwnAiRunner;
   requestTraces?: import("./agents/requestTrace").RequestTraceStore;
+  /** Eval-only: allow request traces beyond Claude Code, Codex and OpenCode (`eval/ownAiLive`). */
+  traceAllOwnAiPrograms?: boolean;
+  /** Eval-only: override the workbook typed-cell page cap (`eval/ownAiLive`, #4232). */
+  workbookCellPageCap?: number;
+  /** Eval-only: override the first-draw sentence cap on shared Checks (`eval/ownAiLive`, #4036). */
+  checkFirstDraw?: number;
+  /**
+   * Eval-only: give the small first draw only to the first arriving session on a shared Check so
+   * parallel sibling sessions and recovery workers take full pages (`eval/ownAiLive`, #4036).
+   * Defaults to false (each session's first draw uses `checkFirstDraw`).
+   */
+  checkFirstDrawFirstSessionOnly?: boolean;
+  /** Host filesystem adapter for per-conversation mirrored Library files (#4392). */
+  conversationFilesStore?: ConversationFilesAdapter;
   /**
    * Downloads and runs Anthropic's official Claude Code installer on explicit User press (#3638).
    * Absent on hosts that cannot install local programs; nothing is downloaded without a press.
@@ -1769,8 +1733,11 @@ export type OwnAiStatus =
   | { kind: "ready" }
   | { kind: "missing" }
   | { kind: "signed-out" }
+  | { kind: "restricted-mode" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unknown" }
+  | { kind: "settings-invalid" }
+  | { kind: "settings-unreadable" }
   | { kind: "unsupported" };
 
 /** Why a run of the User's own AI ended before it finished. */
@@ -1804,17 +1771,28 @@ export type OwnAiFailure =
    * Check, so this program runs Note conversations only here (#4049, ADR-0037).
    */
   | "managed-settings"
+  | "settings-unreadable"
+  | "settings-invalid"
   /**
    * A workspace settings folder or file inside the conversation folder is a symlink or could not
    * be replaced safely, so the turn did not start (#4049).
    */
   | "unsafe-settings"
+  /**
+   * The program's own settings still list a standing IncarnaMind server that this program won't
+   * let IncarnaMind suppress per run, so the turn did not start (#4049).
+   */
+  | "standing-server"
+  /** Restricted mode (`GEMINI_RESTRICTED_MODE=true`) in the login shell stops our server from starting (#4049). */
+  | "restricted-mode"
   /** The agent's stream showed something other than its words, its reasoning and the allowed Tools. */
   | "outside"
   /** A line of the agent's stream couldn't be read. */
   | "unreadable"
   /** The agent's service ended the request with an error it gave no category for. */
   | "service"
+  /** The agent said it couldn't connect to its service: no answer came back at all. */
+  | "offline"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update
@@ -1882,7 +1860,7 @@ export type OwnAiEnd =
       endedBy?: OwnAiFailure;
       endedLimit?: OwnAiLimit;
     }
-  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit };
+  | { kind: "failed"; reason: OwnAiFailure; limit?: OwnAiLimit; handOnQueued?: true };
 
 /**
  * What a run with its own abilities asks before it does something with a tool of its own (#3653):
@@ -1898,6 +1876,8 @@ export interface OwnAiAsk {
    * this session", #3653): the card's "request" answer, applied whole.
    */
   forRequest?: NoteSuggested[];
+  /** Offered ACP options in the program's order, when the program supplies its own choices (#4049). */
+  options?: NoteAskOption[];
 }
 
 /** A model the User's command-line AI offers, as it lists them itself. */
@@ -1919,14 +1899,27 @@ export type OwnAiPrompt = string | (() => string);
 export const resolveOwnAiPrompt = (prompt: OwnAiPrompt): string =>
   typeof prompt === "function" ? prompt() : prompt;
 
+/**
+ * Builds a run's request right as the program sends it (#4059); `plain`: the request without the
+ * Transcript or check prepared for it, to send when it can't be built (#4253).
+ */
+export type OwnAiDeliverPrompt = (() => string) & { readonly plain: string };
+
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Whether this computer has a network connection now, as its system says: a run that fails
+   * while it hasn't is told as a lost connection. Absent: taken as connected.
+   */
+  online?(): boolean;
   /**
    * Whether a Note's input chooses the agent's permission mode for its conversation (#3765), as a
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.
    */
   choosesModes(client: OwnAiClient): boolean;
+  /** Modes offered in the conversation's mode picker when `choosesModes` is true (defaults to `NOTE_MODES`). */
+  offeredModes?(client: OwnAiClient): readonly ("default" | "auto")[];
   status(
     client: OwnAiClient,
     warm?: {
@@ -1967,73 +1960,7 @@ export interface OwnAiRunner {
    * agent's own id for it, started or continued. Aborting `signal` stops it, and every process it
    * started. `reply`: the agent's last words.
    */
-  run(request: {
-    client: OwnAiClient;
-    server: AgentLaunch;
-    trace?: import("./agents/requestTrace").RequestTraceChannel;
-    /** Identifies a warm turn-gated MCP lease when reusing a warm conversation process or server pool. */
-    leaseKey?: string;
-    /**
-     * Resolves once IncarnaMind's grant server finishes answering `tools/list` after this call
-     * subscribes, so agents whose MCP servers connect asynchronously can wait before sending a
-     * prompt (#3966).
-     */
-    waitForToolsListed?(signal: AbortSignal): Promise<void>;
-    tools: readonly string[] | "all";
-    /**
-     * The agent works with its own tools too, on the User's own settings for it (#3653): beside
-     * IncarnaMind's server it keeps what it can do by itself, IncarnaMind's instructions are added
-     * to its own, and each question it asks goes to `ask`, answered as the User answers it.
-     * `signal` aborts when the agent withdraws the question or the run ends. Absent: none of its
-     * own tools, and nothing it may ask is allowed (ADR-0032).
-     */
-    own?: {
-      ask(asked: OwnAiAsk, signal: AbortSignal): Promise<NoteAnswer>;
-      /**
-       * Hands the run, once, how to send the agent the requests the User sends while it goes
-       * (#3765), each with an id its "taken" step names. The agent takes them in order, at its next
-       * step or once its reply ends, and the run goes on until each one has its answer.
-       */
-      meanwhile?(send: (id: string, prompt: OwnAiPrompt) => void): void;
-    };
-    instructions: string;
-    prompt: string;
-    /** Optional lazy prompt builder evaluated right when the adapter delivers the initial turn (#4059). */
-    deliverPrompt?: () => string;
-    /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
-    buildPrompt?(): string;
-    /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
-    onProgramVersion?(version: string | null): void;
-    /** Reports whether the active tool-call delivery path is verified to carry a larger part without cutting it (#3948). */
-    onPartDelivery?(verified: boolean): void;
-    /** Called once all open Codex tool calls and yielded cells settle cleanly without truncation (#3948). */
-    onDeliverySettled?(): void;
-    /** Called if the program truncates one of IncarnaMind's own Tool results despite raised limits (#4043, #3948). */
-    onOutputTruncated?(keptFraction?: number): void;
-    conversation?: { key: string; sessionId: string; resume: boolean };
-    /** One of the values a run's "models" step gave; absent: the agent's own default. */
-    model?: string;
-    /**
-     * The agent's permission mode chosen by the input for the conversation (#3765): the run starts
-     * in `start`, and each mode `hear`'s listener is given while it runs is asked of the agent at
-     * once, which takes it from its next step; one it refuses is heard as a "modeRefused" step.
-     * No `start`: the User's own settings for the agent. Nothing is written to those settings.
-     */
-    modes?: { start?: string; hear(listener: (mode: string) => void): () => void };
-    /**
-     * Asks the agent, in this run's own process and before the prompt goes, which models it
-     * offers: a question it answers itself, with no model call. Heard as a "models" step.
-     */
-    listModels?: boolean;
-    /** Hears what the run is doing as it goes: its words as they come, each call as it starts. */
-    progress?(step: OwnAiProgress): void;
-    /**
-     * Called once, as the request is about to reach the agent's model; a run that ends before it
-     * sent nothing. One that ends "unsupported" always ends before it.
-     */
-    started?(): void;
-    signal: AbortSignal;
-  }): Promise<OwnAiEnd>;
+  run(request: OwnAiRunRequest): Promise<OwnAiEnd>;
   /**
    * Removes IncarnaMind's local record and working folder for a kept conversation, and deletes the
    * agent's own transcript where the agent supports it (Claude Code `claude purge`, Codex
@@ -2047,6 +1974,13 @@ export interface OwnAiRunner {
    * `client` (leaving it to Note conversations only), without starting the program (#4049).
    */
   sealedCheckBlocked?(client: OwnAiClient): Promise<"managed-settings" | null>;
+  /** Updates the active command for the User's custom ACP v1 program ("Another program…"; #4049). */
+  setCustomAcpCommand?(command: string | null): void;
+  /** Probes `command` via ACP `initialize` to verify ACP v1 & per-session server support. */
+  probeCustomAcp?(
+    command: string,
+    signal?: AbortSignal,
+  ): Promise<import("./api").CustomAcpProbeResult>;
   /**
    * The real path a kept conversation's working folder has, by its key; null, or absent, where
    * the runner keeps none.

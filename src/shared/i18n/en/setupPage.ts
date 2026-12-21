@@ -17,16 +17,16 @@ export const messages = {
   "setupPage.ai.consent.one.write":
     "{agent} can read all your Documents and notes, write notes and propose changes, sending what it reads to {agent}’s AI model.",
   "setupPage.ai.details.metadata":
-    "Listing sends each Folder’s name, internal id and place in the tree; each Document’s name, kind and internal id; each note’s name, internal id and last-change time (plus meeting start time); each Canvas’s title, internal id, version, last-change time, HTML and file sizes; and Tag names and internal ids when organizing.",
+    "Listing sends each Folder’s name, internal id and place in the tree; each Document’s name, kind and internal id; each note’s name, internal id and last-change time (plus meeting start time); each Canvas’s title, internal id, version, last-change time, HTML and file sizes.",
   "setupPage.ai.details.reads.many":
     "{agents} can read every Folder you have—including Folders and notes you add later—along with meetings, Transcripts and Canvases inside them. Folders set to stay separate aren’t included, and examples are only read after you ask or run Check in one.",
   "setupPage.ai.details.reads.one":
     "{agent} can read every Folder you have—including Folders and notes you add later—along with meetings, Transcripts and Canvases inside them. Folders set to stay separate aren’t included, and examples are only read after you ask or run Check in one.",
   "setupPage.ai.details.technical": "Technical details",
   "setupPage.ai.details.where.many":
-    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything each app reads goes to its AI service under that service’s terms; some plans may train on it. When you ask one to organize Documents, it reads their opening text and existing Tags; suggestions always wait for you.",
+    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything each app reads goes to its AI service under that service’s terms; some plans may train on it.",
   "setupPage.ai.details.where.one":
-    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything {agent} reads goes to {agent}’s AI service under its terms; some plans may train on it. When you ask {agent} to organize Documents, it reads their opening text and existing Tags; suggestions always wait for you.",
+    "IncarnaMind can run local calculations over spreadsheets, CSVs and counts on this computer and send only the results. Everything {agent} reads goes to {agent}’s AI service under its terms; some plans may train on it.",
   "setupPage.ai.install": "Install",
   "setupPage.ai.install.downloading": "Downloading from Anthropic…",
   "setupPage.ai.install.installing": "Installing into your user folder…",
@@ -43,6 +43,7 @@ export const messages = {
   "setupPage.ai.lead.none": "IncarnaMind uses your own AI app.",
   "setupPage.ai.left.many": "A few more steps.",
   "setupPage.ai.left.one": "One more step in {agent}.",
+  "setupPage.ai.loading": "Looking for AI apps on this computer…",
   "setupPage.ai.moreFound": "{count} more found",
   "setupPage.ai.notInstalled": "{agent} isn’t installed on this computer. Install it from {site}.",
   "setupPage.ai.ready.many": "Ready to continue. The steps below are optional.",

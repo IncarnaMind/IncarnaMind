@@ -8,7 +8,7 @@
 import { writeFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
 import { EditorState } from "@tiptap/pm/state";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { fitsSheetResultBound } from "../../src/core/agents/sheetParts";
@@ -17,6 +17,7 @@ import {
   createWorkbookSnapshotPool,
   WORKBOOK_SNAPSHOTS_KEPT,
 } from "../../src/core/answers/checks/judgedOutside";
+import * as checkSentences from "../../src/core/answers/checks/sentences";
 import {
   everySentence,
   markedSentences,
@@ -180,7 +181,7 @@ async function marks(
       folderId,
       scope: null,
     }).state,
-    by: checkedWith(span.check)?.models.map((model) => model.modelId) ?? [],
+    by: checkedWith(span.check)?.models.map((model) => model.modelId ?? model.agent ?? null) ?? [],
     quote: span.check.parts?.[0]?.evidence[0]?.quote ?? null,
   }));
 }
@@ -3062,7 +3063,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       expect(afterEditTask.sheets?.join("\n")).toContain("Budget!2: Revenue | 250 | 150");
     });
 
-    it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells well under 1 s (#3920)", async () => {
+    it("P1-1, P1-2, and O(N) perf: preserves fresh col-A marks across calls, keeps Call-1 marks standing with Accept live when Call 2 skips numeric year sibling, and lands 300 cells linearly (#3920)", async () => {
       const { core, sources, agent, askCheck, checkNote, citeQuote, shownClaimsOf } =
         await workbookEnv(
           [
@@ -3200,75 +3201,113 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         why: "none",
       });
 
-      // PERF: 50 rows × 6 columns = 300 cells must finish check_mind_yourself + report_check well under 1 s.
-      const big = new WorkbookBuilder();
-      const bigSheet = big.sheet("Large");
-      bigSheet
-        .text("A1", "Item")
-        .text("B1", "Q1")
-        .text("C1", "Q2")
-        .text("D1", "Q3")
-        .text("E1", "Q4")
-        .text("F1", "FY");
-      for (let r = 2; r <= 51; r++) {
-        bigSheet
-          .text(`A${r}`, `Metric ${r}`)
-          .number(`B${r}`, 42)
-          .number(`C${r}`, 42)
-          .number(`D${r}`, 42)
-          .number(`E${r}`, 42)
-          .number(`F${r}`, 42);
-      }
-      const bigPath = await writeSourceFile(sources, "Large300.xlsx", big.xlsx());
-      const bigVer = await checkNote(bigPath);
-      if (!bigVer.ok) throw new Error(`Not verified: ${bigVer.reason}`);
-      await askCheck(bigVer.mind.id);
+      // PERF: paging and landing a 4× larger workbook scales linearly rather than quadratically (#3920, #1741).
       const metricCite = await citeQuote(
         "metric value 42",
         "Every metric value in the schedule is 42.",
       );
-
-      // Bounded check_mind_yourself (#3941) pages a 301-sentence workbook across small results.
-      let totalSentences = 0;
-      let totalMarked = 0;
-      let taskMs = 0;
-      let landMs = 0;
-      let batches = 0;
-      let lastReport: Reported | null = null;
-      while (batches < 20) {
-        const tTaskStart = performance.now();
-        const bigTask = await task(agent, bigVer.mind.id);
-        taskMs += performance.now() - tTaskStart;
-        expect(fitsSheetResultBound(bigTask)).toBe(true);
-        if (bigTask.sentences.length === 0) break;
-        batches += 1;
-        totalSentences += bigTask.sentences.length;
-
-        const tLandStart = performance.now();
-        const bigReport = structured<Reported>(
-          await report(
-            agent,
-            bigVer.mind.id,
-            bigTask.task,
-            bigTask.sentences.map((each) =>
-              each.row
-                ? { n: each.n, verdict: "supported", cites: [metricCite] }
-                : { n: each.n, verdict: "nothing to check" },
-            ),
-          ),
+      const runSizedWorkbook = async (rowCount: number, name: string) => {
+        const book = new WorkbookBuilder();
+        const sheet = book.sheet("Large");
+        sheet
+          .text("A1", "Item")
+          .text("B1", "Q1")
+          .text("C1", "Q2")
+          .text("D1", "Q3")
+          .text("E1", "Q4")
+          .text("F1", "FY");
+        for (let r = 2; r <= rowCount + 1; r++) {
+          sheet
+            .text(`A${r}`, `Metric ${r}`)
+            .number(`B${r}`, 42)
+            .number(`C${r}`, 42)
+            .number(`D${r}`, 42)
+            .number(`E${r}`, 42)
+            .number(`F${r}`, 42);
+        }
+        const path = await writeSourceFile(sources, name, book.xlsx());
+        const ver = await checkNote(path);
+        if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
+        await askCheck(ver.mind.id);
+        const workbook = (await core.listDocuments()).find(
+          (doc) => doc.name === name.replace(/\.xlsx$/, ""),
         );
-        landMs += performance.now() - tLandStart;
-        expect(bigReport.unreported).toEqual([]);
-        totalMarked += bigReport.marked;
-        lastReport = bigReport;
-        if (!bigTask.more) break;
+        if (!workbook) throw new Error("Workbook missing.");
+
+        // Bounded check_mind_yourself (#3941) pages a workbook across small results.
+        let totalSentences = 0;
+        let totalMarked = 0;
+        let firstTaskReads: { sentences: number; marks: number } | undefined;
+        let firstReportReads: { sentences: number; marks: number } | undefined;
+        let batches = 0;
+        let lastReport: Reported | null = null;
+        const counted = async <T>(call: () => Promise<T>) => {
+          const sentences = vi.spyOn(checkSentences, "everySentence");
+          const marks = vi.spyOn(checkSentences, "markedSentences");
+          try {
+            const result = await call();
+            const fromWorkbook = (blocks: Y.XmlFragment) =>
+              blocks.doc !== null && verificationOf(blocks.doc)?.documentId === workbook.id;
+            return {
+              result,
+              reads: {
+                sentences: sentences.mock.calls.filter(([blocks]) => fromWorkbook(blocks)).length,
+                marks: marks.mock.calls.filter(([blocks]) => fromWorkbook(blocks)).length,
+              },
+            };
+          } finally {
+            sentences.mockRestore();
+            marks.mockRestore();
+          }
+        };
+        while (batches < 20) {
+          const taskRead = await counted(() => task(agent, ver.mind.id));
+          const curTask = taskRead.result;
+          firstTaskReads ??= taskRead.reads;
+          expect(fitsSheetResultBound(curTask)).toBe(true);
+          if (curTask.sentences.length === 0) break;
+          batches += 1;
+          totalSentences += curTask.sentences.length;
+
+          const reportRead = await counted(async () =>
+            structured<Reported>(
+              await report(
+                agent,
+                ver.mind.id,
+                curTask.task,
+                curTask.sentences.map((each) =>
+                  each.row
+                    ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                    : { n: each.n, verdict: "nothing to check" },
+                ),
+              ),
+            ),
+          );
+          const curReport = reportRead.result;
+          firstReportReads ??= reportRead.reads;
+          expect(curReport.unreported).toEqual([]);
+          totalMarked += curReport.marked;
+          lastReport = curReport;
+          if (!curTask.more) break;
+        }
+        expect(totalSentences).toBe(rowCount * 6 + 1);
+        expect(totalMarked).toBe(rowCount * 5);
+        expect(lastReport).toMatchObject({
+          unreported: [],
+          next: batches > 1 ? COUNTED_PAGES : COUNTED,
+        });
+        return { firstTaskReads, firstReportReads };
+      };
+
+      const small = await runSizedWorkbook(18, "Small108.xlsx");
+      const large = await runSizedWorkbook(72, "Large432.xlsx");
+      for (const size of [small, large]) {
+        expect(size.firstTaskReads?.sentences).toBeGreaterThan(0);
+        expect(size.firstTaskReads?.sentences).toBeLessThanOrEqual(2);
+        expect(size.firstTaskReads?.marks).toBeLessThanOrEqual(3);
+        expect(size.firstReportReads?.sentences).toBeLessThanOrEqual(4);
+        expect(size.firstReportReads?.marks).toBeLessThanOrEqual(10);
       }
-      expect(totalSentences).toBe(301);
-      expect(totalMarked).toBe(250);
-      expect(lastReport).toMatchObject({ unreported: [], next: COUNTED_PAGES });
-      // Target < 1000 ms total across bounded batches (down from 49,500 ms O(N²) regression).
-      expect(taskMs).toBeLessThan(1_000);
-      expect(landMs).toBeLessThan(1_000);
     });
 
     it("Blocker 1: edit-during-check across unit cell, one-cell unit line, two-cell unit row, row label, and column header refuses report_check with NO mark and NO Accept (#3920)", async () => {
@@ -4506,10 +4545,11 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           skipped: new Set(),
           workbook: verification?.workbook ?? null,
           verification: verification ?? null,
+          headings: true,
           citationCheck: (attributes) => citationState(attributes, docs, []).check,
         });
-        // 4 short symbols (✓, —, ✗, —) unchecked; their labels only label their rows (#3506).
-        expect(health.toCheck).toHaveLength(4);
+        // 1 sheet heading ("Check", #4374) + 4 short symbols (✓, —, ✗, —) unchecked; their labels only label their rows (#3506).
+        expect(health.toCheck).toHaveLength(5);
         const record = readRecord({
           fragment: client.doc.getXmlFragment("blocks"),
           language: "en",
@@ -4522,7 +4562,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           readQuote: (attrs) => attrs.quote ?? null,
           personId: null,
         });
-        expect(record.notChecked).toBe(4);
+        expect(record.notChecked).toBe(5);
       }
 
       // P2-1: Year 1 | Year 2 | Year 3 projection columns stay independent when Year 1 is accepted!

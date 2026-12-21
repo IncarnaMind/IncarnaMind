@@ -1,21 +1,16 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { ClaudeAccountStatus, CoreBridge } from "../src/core/api";
-import {
-  ANSWER,
-  createFakeAnthropic,
-  type FakeAnthropic,
-  type MessagesReply,
-} from "../tests/helpers/fakeAnthropic";
+import { createFakeAnthropic, type FakeAnthropic } from "../tests/helpers/fakeAnthropic";
 import {
   acceptPlainTextKeys,
-  assistantAnswers,
+  addDocuments,
   closeSettings,
   createDataFolder,
   interceptOpenExternal,
   launchApp,
-  newMind,
   openProviderRow,
-  pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
@@ -33,14 +28,17 @@ import {
 const USAGE = "Answers count toward your Claude Pro, Max or Team limits.";
 
 let dataDir: string;
+let sources: string;
 let fake: FakeAnthropic;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  sources = await createDataFolder();
   fake = await createFakeAnthropic();
 });
 test.afterEach(async () => {
   await fake.close();
   await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
 });
 
 const account = (window: Page): Promise<ClaudeAccountStatus> =>
@@ -159,11 +157,16 @@ test("Settings: Cancel keeps nothing; signed in, the row names the account and S
 
     fake.refuseRefresh = "invalid_grant";
     await closeSettings(window);
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("What is in my Documents?");
-    await window.keyboard.press("Enter");
+    // A check with a Document to check against is a request on the plan: it fails on the refresh.
+    const ferry = join(sources, "Ferry.txt");
+    await writeFile(ferry, "The ferry runs hourly from the north pier.\n");
+    await addDocuments(window, [ferry]);
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core
+        .checkClaim({ claim: "The ferry runs twice a day from the north pier." })
+        .catch(() => undefined);
+    });
     await expect.poll(async () => (await account(window)).account.state).toBe("expired");
 
     const expired = await openSavedPlan(window, providerId);
@@ -198,7 +201,10 @@ test("Settings: Cancel keeps nothing; signed in, the row names the account and S
 });
 
 test("a sign-in not finished in time says so in the row, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin, claudeSignInMs: 1500 });
+  const { app, window } = await launchApp(dataDir, {
+    claude: fake.origin,
+    claudeSignInMs: 1500,
+  });
   try {
     await interceptOpenExternal(app);
     await acceptPlainTextKeys(window);
@@ -245,111 +251,6 @@ test("in Chinese: the saved plan's row says the usage limits first, then what go
     await row.getByTestId("claude-plan-sign-in").click();
     await expect(row.getByLabel("Claude 页面上的代码")).toBeFocused();
     await expect(row.getByTestId("claude-paste-continue")).toHaveText("完成登录");
-  } finally {
-    await app.close();
-  }
-});
-
-async function signInThroughTheBridge(app: ElectronApplication, window: Page): Promise<void> {
-  await acceptPlainTextKeys(window);
-  await window.evaluate(() => {
-    void (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.signInToClaude();
-  });
-  const code = await codeAfterApproving(app, 1);
-  await window.evaluate(
-    (pasted) =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.pasteClaudeSignInAddress(
-        pasted,
-      ),
-    code,
-  );
-  await expect.poll(async () => (await account(window)).account.state).toBe("signed-in");
-  await window.evaluate(async () => {
-    await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
-      kind: "claude-account",
-      modelId: "claude-sonnet-5-5",
-    });
-  });
-}
-
-async function askAndFail(window: Page, question: string): Promise<Locator> {
-  const index = await assistantAnswers(window).count();
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type(question);
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).nth(index);
-  await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-  return answer.getByTestId("answer-error");
-}
-
-const refusal = (status: number, headers?: Record<string, string>): MessagesReply => ({
-  kind: "error",
-  status,
-  ...(headers && { headers }),
-  body: JSON.stringify({ type: "error", error: { type: "error", message: "" } }),
-});
-
-test("an Answer the Claude plan stopped says why in Claude's words, in English and Chinese, and Sign in again signs in where the code goes", async () => {
-  // Every request refreshes first, so a refused refresh can end the sign-in when the test says.
-  fake.expiresIn = 60;
-  const { app, window } = await launchApp(dataDir, { claude: fake.origin });
-  try {
-    await setWindowSize(app, window, 1100, 800);
-    await interceptOpenExternal(app);
-    await signInThroughTheBridge(app, window);
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-
-    const limit = refusal(429, {
-      "anthropic-ratelimit-unified-status": "rejected",
-      "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3600),
-    });
-    fake.replies = [limit, limit, limit];
-    const limited = await askAndFail(window, "What does the lease say about rent?");
-    await expect(limited).toHaveText(
-      "Your Claude plan’s usage limit is reached · Use another model",
-    );
-
-    fake.replies = [refusal(403), refusal(403), refusal(403)];
-    const refused = await askAndFail(window, "When does the lease end?");
-    await expect(refused).toHaveText("Claude refused this sign-in · Sign in again");
-
-    fake.replies = [];
-    fake.refuseRefresh = "invalid_grant";
-    const expired = await askAndFail(window, "Who signed the lease?");
-    await expect(expired).toHaveText("Your Claude sign-in has expired · Sign in again");
-    for (const line of [limited, refused, expired]) await expect(line).not.toContainText("ChatGPT");
-
-    await setLanguage(window, "zh-CN");
-    await expect(limited).toHaveText("Claude 订阅的用量已达上限 · 换一个模型");
-    await expect(refused).toHaveText("Claude 拒绝了这次登录 · 重新登录");
-    await expect(expired).toHaveText("Claude 登录已过期 · 重新登录");
-
-    fake.refuseRefresh = null;
-    fake.expiresIn = 3600;
-    const settings = window.getByTestId("settings");
-    const answered = assistantAnswers(window).filter({ hasText: ANSWER });
-    // Refused, the account still reads signed in: Sign in again opens Anthropic's page all the
-    // same, and each line's Answer is asked again once signed in.
-    for (const [line, opened] of [
-      [refused, 2],
-      [expired, 3],
-    ] as const) {
-      await pointAndClick(window, line.getByTestId("answer-error-action"));
-      await expect.poll(() => urlsOpened(app)).toHaveLength(opened);
-      await expect(settings).toHaveAttribute("data-page", "ai");
-      const row = settings.getByTestId("plans-claude-account");
-      await expect(row.getByTestId("claude-plan-waiting")).toBeInViewport();
-      const field = row.getByLabel("Claude 页面上的代码");
-      await expect(field).toBeFocused();
-      await field.fill(await codeAfterApproving(app, opened));
-      await row.getByTestId("claude-paste-continue").click();
-      await expect(row.getByTestId("claude-plan-sign-out")).toBeVisible();
-      await pointAndClick(window, settings.getByRole("button", { name: "关闭设置" }));
-      await expect(settings).toBeHidden();
-      await expect(answered).toHaveCount(opened - 1, { timeout: 15_000 });
-    }
   } finally {
     await app.close();
   }

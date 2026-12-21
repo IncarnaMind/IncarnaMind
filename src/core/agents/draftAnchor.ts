@@ -1,0 +1,153 @@
+import type { NoteDraftAnchor } from "../api";
+import {
+  type AskedChange,
+  createChangePlacer,
+  isFirstWriteAddOnly,
+  PARAGRAPH_NAME,
+  type Say,
+} from "./noteWritePlace";
+import { InvalidNoteWrite } from "./noteWriteRefusal";
+import { resolveVersionedChanges, type ValidNoteVersion } from "./noteWriteVersion";
+import type { NamedChange } from "./proposals";
+import { AgentRefusedError } from "./refusals";
+import type { DraftTargetResolver } from "./streamedDraftTypes";
+
+const NOOP_SAY: Say = () => "";
+
+/** Parses one streamed draft change's paragraph and `remove` flag with `parseChanges`'s rules. */
+export function parseDraftAskedChange(paragraph: string, remove: boolean): AskedChange | null {
+  const name = paragraph.trim();
+  const read = PARAGRAPH_NAME.exec(name);
+  if (!read) return null;
+  const n = read[1] === undefined ? null : Number(read[1]);
+  const isEnd = read[3] === "end";
+  const plus = read[2] === "+";
+  if (remove) {
+    if (n === null || plus || isEnd) return null;
+    return { kind: "remove", name, n };
+  }
+  if (isEnd) return { kind: "add", name, n: null, end: true, text: "x" };
+  if (n === null || plus) return { kind: "add", name, n, text: "x" };
+  return { kind: "rewrite", name, n, text: "x" };
+}
+
+/** Whether a change may draw immediately on an empty Note before `version` arrives (#4107). */
+export function canDrawWithoutVersion(
+  paragraph: string,
+  remove: boolean,
+  emptyNote: boolean,
+  hasHeld: boolean,
+): boolean {
+  if (remove || hasHeld || !emptyNote) return false;
+  const parsed = parseDraftAskedChange(paragraph, false);
+  return parsed !== null && isFirstWriteAddOnly([parsed]);
+}
+
+/** Replays already-drawn parts onto a newly versioned resolver, returning its final anchor or null if invalid. */
+export function replayDrawnParts(
+  parts: Iterable<{ index: number; paragraph: string; remove: boolean }>,
+  resolveAnchor: (
+    paragraph: string,
+    previous: NoteDraftAnchor | null,
+    remove?: boolean,
+  ) => NoteDraftAnchor | null,
+): { ok: true; lastAnchor: NoteDraftAnchor | null } | { ok: false } {
+  let cursor: NoteDraftAnchor | null = null;
+  for (const existing of [...parts].sort((a, b) => a.index - b.index)) {
+    cursor = resolveAnchor(existing.paragraph, cursor, existing.remove);
+    if (!cursor) return { ok: false };
+  }
+  return { ok: true, lastAnchor: cursor };
+}
+
+const sameAnchor = (a: NoteDraftAnchor, b: NoteDraftAnchor): boolean =>
+  a.kind === b.kind && ("blockId" in a ? "blockId" in b && a.blockId === b.blockId : true);
+
+/**
+ * A streamed draft checked again on `next` after its Note changed: the resolver and last anchor to
+ * keep, or null when it could no longer land where its parts are drawn (#4392). A draft drawn
+ * without a version was drawn only because the Note was empty.
+ */
+export function redrawnOn(
+  draft: {
+    version?: string;
+    versionlessInsert?: boolean;
+    parts: ReadonlyMap<
+      number,
+      { index: number; paragraph: string; remove: boolean; anchor: NoteDraftAnchor }
+    >;
+    lastAnchor: NoteDraftAnchor | null;
+  },
+  next: DraftTargetResolver | null,
+): { resolver: DraftTargetResolver; lastAnchor: NoteDraftAnchor | null } | null {
+  if (!next) return null;
+  if (draft.parts.size === 0) return { resolver: next, lastAnchor: draft.lastAnchor };
+  if (draft.version === undefined && !draft.versionlessInsert && !next.emptyNote) return null;
+  let cursor: NoteDraftAnchor | null = null;
+  for (const part of [...draft.parts.values()].sort((a, b) => a.index - b.index)) {
+    cursor = next.resolveAnchor(part.paragraph, cursor, part.remove);
+    if (!cursor || !sameAnchor(cursor, part.anchor)) return null;
+  }
+  return { resolver: next, lastAnchor: cursor };
+}
+
+/**
+ * Resolves streamed draft anchors through the same version and placement rules as landed writes.
+ * `emptyNote`: the Note holds no text yet, as a first write sees it.
+ */
+export function createDraftAnchorResolver(
+  inspected: ValidNoteVersion,
+  emptyNote = false,
+  versionlessInsert = false,
+): (
+  paragraph: string,
+  previous: NoteDraftAnchor | null,
+  remove?: boolean,
+) => NoteDraftAnchor | null {
+  const { note } = inspected;
+  const place = createChangePlacer(note, NOOP_SAY);
+  let isOpening = true;
+  return (paragraph, previous, remove = false) => {
+    const next = parseDraftAskedChange(paragraph, remove);
+    if (!next) return null;
+    let resolvedChange: AskedChange | undefined;
+    let placed: NamedChange;
+    try {
+      resolvedChange = resolveVersionedChanges(
+        inspected,
+        [next],
+        NOOP_SAY,
+        isOpening,
+        versionlessInsert,
+      ).changes[0];
+      if (!resolvedChange) return null;
+      placed = place(resolvedChange);
+    } catch (error) {
+      if (error instanceof AgentRefusedError || error instanceof InvalidNoteWrite) return null;
+      throw error;
+    }
+    isOpening = false;
+    if (placed.kind !== "add") {
+      const block = note.paragraphs[placed.at];
+      return block ? { kind: "replace", blockId: block.blockId } : null;
+    }
+    // On an empty titled Note an end add lands after the title, above the empty line, which
+    // has no name; drawn at the end it would sit under that line and jump as it lands (#4392).
+    const atEnd = (): NoteDraftAnchor => {
+      const block = placed.after === null ? undefined : note.paragraphs[placed.after];
+      return emptyNote && block ? { kind: "after", blockId: block.blockId } : { kind: "end" };
+    };
+    if (resolvedChange.kind === "add" && resolvedChange.end) return atEnd();
+    if (resolvedChange.kind === "add" && resolvedChange.n === null) {
+      if (previous) {
+        return previous.kind === "replace"
+          ? { kind: "after", blockId: previous.blockId }
+          : previous;
+      }
+      return atEnd();
+    }
+    if (placed.after === null) return { kind: "top" };
+    const block = note.paragraphs[placed.after];
+    return block ? { kind: "after", blockId: block.blockId } : null;
+  };
+}

@@ -3,13 +3,7 @@ import { join } from "node:path";
 import { APICallError, generateText, streamText } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type {
-  ChatProvider,
-  Core,
-  MonthlyCap,
-  SaveChatProviderInput,
-  TaskKind,
-} from "../../src/core";
+import type { ChatProvider, Core, MonthlyCap, SaveChatProviderInput } from "../../src/core";
 import { createAiSdkChatModel, InvalidInputError } from "../../src/core";
 import { DATABASE_FILE } from "../../src/core/core";
 import { costOf, inCurrency, promptTokensOf, rateAt } from "../../src/core/cost/price";
@@ -17,16 +11,14 @@ import { catalogFacts } from "../../src/core/providers/catalog";
 import { ollamaCloudPrice } from "../../src/core/providers/catalog/billing";
 import type { Price } from "../../src/core/providers/catalog/types";
 import { classifyProviderError } from "../../src/core/providers/providerErrors";
-import { searchWeb } from "../../src/core/providers/webSearch";
 import { currentTask } from "../../src/core/runs/current";
 import { runItems } from "../../src/core/runs/stop";
 import { openDatabase } from "../../src/core/storage";
 import { createFakeBrowser, startFakeOpenAI } from "../helpers/chatgpt";
-import { answerEnded } from "../helpers/citations";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { answerIn, note, question, writeMind } from "../helpers/minds";
+import { note, writeMind } from "../helpers/minds";
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
 type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
@@ -103,14 +95,12 @@ async function cloudCore(
     modelId: HAIKU,
   },
   dataDir?: string,
-  taskKinds?: TaskKind[],
 ) {
   const folder = dataDir ?? (await createTempDataFolder());
   const clock = manualClock("2026-10-12T09:00:00.000Z");
   const core = startCore(folder, {
     createChatModel: () => model,
     now: clock.now,
-    ...(taskKinds && { taskKinds }),
   });
   // An Ollama cloud model's service is known only once it is asked with: allow it then.
   core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
@@ -159,53 +149,6 @@ const spentUsd = async (core: Core) =>
   (await core.getCostSummary()).spent.find((each) => each.currency === "USD")?.amount ?? 0;
 
 describe("Recording", () => {
-  // protects=server-only search is charged once even without results, and the cap blocks before sending; fails_when=fees depend on a client Tool-call part; no_claim=provider billing accuracy.
-  test.each([false, true])(
-    "OpenRouter search fee without a Tool-call part (sources: %s)",
-    async (hasSource) => {
-      const remote = new MockLanguageModelV4({
-        doStream: async () => ({
-          stream: new ReadableStream<StreamPart>({
-            start(controller) {
-              controller.enqueue({ type: "stream-start", warnings: [] });
-              if (hasSource)
-                controller.enqueue({
-                  type: "source",
-                  sourceType: "url",
-                  id: "s1",
-                  url: "https://example.com",
-                  title: "Example",
-                });
-              controller.enqueue({
-                type: "finish",
-                finishReason: { unified: "stop", raw: undefined },
-                usage: usageOf({ input: 0, output: 0 }),
-              });
-              controller.close();
-            },
-          }),
-        }),
-      });
-      const { core } = await cloudCore(remote, {
-        kind: "openrouter",
-        modelId: "anthropic/claude-haiku-5.5",
-      });
-      const { model } = await core.prepareChatModel();
-      for (let count = 1; count <= 2; count++) {
-        expect(
-          await searchWeb(model, "openrouter", "river", new AbortController().signal),
-        ).toHaveLength(hasSource ? 1 : 0);
-        expect(await spentUsd(core)).toBeCloseTo(count * 0.007, 9);
-      }
-      const calls = remote.doStreamCalls.length;
-      await setCap(core, { currency: "USD", amount: 0.015 });
-      await expect(
-        searchWeb(model, "openrouter", "river", new AbortController().signal),
-      ).rejects.toThrow();
-      expect(remote.doStreamCalls).toHaveLength(calls);
-    },
-  );
-
   test("the cap is off by default, and the month-to-date figure is what the recorded requests cost", async () => {
     const counts = [
       { input: 12_000, cached: 4_800, output: 750 },
@@ -246,31 +189,6 @@ describe("Recording", () => {
     ]);
     expect(rows(dataDir).map((row) => [row.status, row.input_tokens, row.output_tokens])).toEqual(
       counts.map((each) => ["settled", each.input, each.output]),
-    );
-  });
-
-  test("an Answer's calls are all recorded, and its cost is what its reported tokens cost", async () => {
-    const counts = [{ input: 3_000, output: 200 }];
-    const { core, dataDir } = await cloudCore(reportingModel(counts));
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question("What is attention?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const finished = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) =>
-      core.on("answer.finished", ({ usage }) => resolve(usage)),
-    );
-
-    await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    const usage = await finished;
-
-    const price = haikuPrice();
-    expect(await spentUsd(core)).toBeCloseTo(
-      (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000,
-      10,
-    );
-    expect(rows(dataDir).every((row) => row.flow === "chat" && row.status === "settled")).toBe(
-      true,
     );
   });
 
@@ -454,31 +372,6 @@ describe("The monthly cap", () => {
     expect(summary.spentTowardCap?.amount).toBeCloseTo(inCurrency(spent, "USD", "CNY"), 10);
   });
 
-  test("an Answer stopped by the cap says so, and nothing is sent", async () => {
-    const model = reportingModel([{ input: 3_000, output: 200 }]);
-    const { core } = await cloudCore(model);
-    await setCap(core, { amount: 0, currency: "USD" });
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question("What is attention?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const failed = new Promise((resolve) =>
-      core.on("answer.failed", ({ error }) => resolve(error)),
-    );
-
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-
-    expect(await failed).toMatchObject({ kind: "cost-cap" });
-    if (!result.asked) throw new Error("The Question wasn't asked.");
-    await client.settled();
-    expect(answerIn(client, result.answerId).attrs).toMatchObject({
-      status: "failed",
-      errorKind: "cost-cap",
-    });
-    expect(model.doStreamCalls).toHaveLength(0);
-  });
-
   /** A reply that never ends, after `heard`: the app quits while it is open, as a crash would leave it. */
   const hangingAfter = (heard: StreamPart[]) =>
     new MockLanguageModelV4({
@@ -647,71 +540,6 @@ describe("Spending shows what was spent, and what is set aside apart (#891)", ()
     expect(summary.setAside).toEqual([
       { currency: "USD", amount: expect.closeTo(rows(dataDir)[0]?.reserved ?? 0, 12) },
     ]);
-  });
-
-  test("a Task's cost so far leaves out what an open request reserves", async () => {
-    let gate: Promise<void> | undefined;
-    let release = () => {};
-    let core: Core | undefined;
-    const kind: TaskKind = {
-      kind: "test-model",
-      async run() {
-        if (!core) throw new Error("The core isn't started.");
-        await request(core);
-        gate = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        await request(core, 100_000);
-        return { status: "done" };
-      },
-    };
-    const started = await cloudCore(
-      reportingModel(counts, () => gate),
-      undefined,
-      undefined,
-      [kind],
-    );
-    core = started.core;
-    try {
-      const task = core.startTask("test-model", null, {});
-      await expect
-        .poll(() => rows(started.dataDir).map((row) => row.status))
-        .toEqual(["settled", "reserved"]);
-      const [first] = rows(started.dataDir);
-
-      const running = (await core.listTasks()).find((each) => each.id === task.id);
-
-      expect(running?.cost?.amount).toBeCloseTo(first?.cost ?? 0, 12);
-      expect(running?.cost?.amount).toBeLessThan((rows(started.dataDir)[1]?.reserved ?? 0) / 10);
-    } finally {
-      release();
-    }
-  });
-});
-
-describe("A Question beside a long Mind (#564)", () => {
-  // protects=the reservation made before a request, which the monthly cap is checked against, counts the Mind read with the Question, so a long Mind can't slip past the cap; fails_when=a 40k-token Mind reserves no more than one line does; no_claim=what the provider bills, the hand test's.
-  test("reserves for the Mind's tokens before anything is sent", async () => {
-    const { core, dataDir } = await cloudCore(reportingModel([{ input: 1_000, output: 100 }]));
-    const reservedBeside = async (text: string) => {
-      const mind = await core.createMind({ title: "Tides" });
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [note(text)]);
-      await client.settled();
-      const before = rows(dataDir).length;
-      const asked = await core.askInConversation({ text: "Summarise my notes", mindId: mind.id });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      return rows(dataDir)[before]?.reserved ?? 0;
-    };
-
-    const short = await reservedBeside("Spring tides come at new and full moon.");
-    // About 40k tokens.
-    const long = await reservedBeside("Spring tides come at new and full moon. ".repeat(4_000));
-
-    const price = catalogFacts("anthropic", HAIKU)?.price;
-    if (!price) throw new Error("No price for Haiku.");
-    expect(long - short).toBeGreaterThanOrEqual((39_000 * price.input) / 1_000_000);
   });
 });
 
@@ -1405,27 +1233,6 @@ describe("A model priced by prompt length is metered at its tier (#2285)", () =>
     // (180,000 at $0.50, 1,000 at $2.50); the average call, 100,000 tokens, would cost $0.0105.
     expect(run.calls).toBe(6);
     expect(run.cost?.amount).toBeCloseTo(0.285, 12);
-  });
-
-  // protects=a search's pages count toward the prompt a request is reserved for, so it is reserved at the tier it may reach; fails_when=the tier comes from the prompt before the search; no_claim=how much a real search reads.
-  test("a request whose search may take its prompt over 100,000 tokens is reserved at the higher prices", async () => {
-    const { core, dataDir, model, text } = await sizedCore();
-    const { model: prepared } = await core.prepareChatModel();
-
-    // The scripted reply calls no search, which the request requires; it was reserved before that.
-    await expect(
-      searchWeb(prepared, "anthropic", text(75_000), new AbortController().signal),
-    ).rejects.toThrow("web_search");
-
-    const call = model.doStreamCalls[1];
-    const prompt = promptTokensOf(call?.prompt ?? [], call?.tools);
-    expect(prompt).toBeGreaterThan(75_000);
-    expect(prompt).toBeLessThan(80_000);
-    // The prompt and 30,000 tokens of pages at $0.625, its output limit at $2.50, and the search's $0.01.
-    expect(rows(dataDir)[1]?.reserved).toBeCloseTo(
-      ((prompt + 30_000) * 0.625 + (call?.maxOutputTokens ?? Number.NaN) * 2.5) / 1_000_000 + 0.01,
-      12,
-    );
   });
 
   // protects=Qwen 3.7 Flash is billed by prompt length on every route the catalog has it on, in its route's currency; fails_when=a route prices it flat, or a prompt of exactly 32,000 tokens pays the higher prices; no_claim=Alibaba Cloud's cache prices.

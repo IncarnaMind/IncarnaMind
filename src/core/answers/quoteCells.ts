@@ -7,8 +7,10 @@
  * named only by a Markdown heading line its rule proves.
  * A cell no heading names keeps no name: no name is ever one the table doesn't give.
  */
+
 import { readFigures } from "../../shared/figures";
 import { memoized } from "../../shared/memo";
+import { isRecord } from "../../shared/record";
 import type { UnitText } from "../../shared/units";
 import { documentTables } from "../analysis/documentTables";
 import { sheetsOf, shownSheetRows } from "../analysis/ranges";
@@ -228,7 +230,9 @@ function sheetGrids(units: readonly UnitText[]): Grid[] {
         })),
       ]),
     );
-    const header = headerRow(cells);
+    let firstRow: number | null = null;
+    for (const row of shown.keys()) if (firstRow === null || row < firstRow) firstRow = row;
+    const header = sheet === null ? firstRow : headerRow(cells);
     const below = [...shown.keys()].filter((row) => header === null || row > header);
     return {
       headings: header === null ? [] : lineOf(header),
@@ -283,9 +287,6 @@ function inText(quote: string, said: readonly Word[], unit: UnitText): QuoteCell
     ];
   });
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * A stored Citation's cells, read tolerantly: a list of two or more cells within the caps, each

@@ -9,6 +9,8 @@ import { type CheckedItemVersion, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
 import type { Database } from "../../storage/database";
+import { createYjsUpdateStore } from "../../storage/yjsUpdates";
+import { createFileCheckDocs, EMPTY_CHECK_DOC, KEPT_CHECK_DOCS } from "./fileCheckDocs";
 
 export const FILE_CHECK_PREFIX = "file:";
 
@@ -59,9 +61,6 @@ export const checkedVersionOf = (check: FileCheck): CheckedItemVersion =>
     ? { kind: "canvas", canvasId: check.itemId, version: Number(check.version) }
     : { kind: "file", documentId: check.itemId, contentHash: check.version };
 
-/** How many check documents stay decoded in memory between reads. */
-const KEPT_DOCS = 16;
-
 export interface FileChecksOptions {
   db: Database;
   now(): string;
@@ -74,14 +73,32 @@ export type FileChecks = ReturnType<typeof createFileChecks>;
 
 export function createFileChecks(options: FileChecksOptions) {
   const { db } = options;
-  const docs = new Map<string, Y.Doc>();
+  const updateStore = createYjsUpdateStore({
+    db,
+    table: { table: "file_check_updates", ownerColumn: "check_id" },
+    newId: options.newId,
+  });
+  const meta = new Map<string, FileCheck>();
+
+  const keepMeta = (check: FileCheck): FileCheck => {
+    meta.delete(check.id);
+    meta.set(check.id, check);
+    while (meta.size > KEPT_CHECK_DOCS * 4) {
+      const oldest = meta.keys().next().value;
+      if (oldest === undefined) break;
+      meta.delete(oldest);
+    }
+    return check;
+  };
 
   const byId = (id: string): FileCheck | null => {
+    const kept = meta.get(id);
+    if (kept) return kept;
     const row = db.get<Row>(
       `SELECT ${COLUMNS} FROM file_checks WHERE id = ? AND deleted_at IS NULL`,
       [id],
     );
-    return row ? fileCheckOf(row) : null;
+    return row ? keepMeta(fileCheckOf(row)) : null;
   };
 
   const required = (targetId: string): FileCheck => {
@@ -91,60 +108,29 @@ export function createFileChecks(options: FileChecksOptions) {
     return found;
   };
 
-  const loaded = (check: FileCheck): Y.Doc => {
-    const kept = docs.get(check.id);
-    if (kept) {
-      docs.delete(check.id);
-      docs.set(check.id, kept);
-      return kept;
-    }
-    const row = db.get<{ doc: Uint8Array }>("SELECT doc FROM file_checks WHERE id = ?", [check.id]);
-    const doc = new Y.Doc();
-    if (row && row.doc.byteLength > 0) Y.applyUpdate(doc, row.doc);
-    docs.set(check.id, doc);
-    for (const [id, old] of docs) {
-      if (docs.size <= KEPT_DOCS) break;
-      old.destroy();
-      docs.delete(id);
-    }
-    return doc;
-  };
+  const docs = createFileCheckDocs<FileCheck>({
+    db,
+    updateStore,
+    now: options.now,
+    required,
+    idOf: fileCheckIdOf,
+    onSaved(check, at) {
+      const updated = keepMeta({ ...check, updatedAt: at });
+      options.changed?.(updated);
+    },
+    onGone(checkId) {
+      meta.delete(checkId);
+    },
+  });
 
-  const save = (check: FileCheck, doc: Y.Doc) => {
-    const at = options.now();
-    db.run("UPDATE file_checks SET doc = ?, updated_at = ? WHERE id = ?", [
-      Y.encodeStateAsUpdate(doc),
-      at,
-      check.id,
-    ]);
-    options.changed?.({ ...check, updatedAt: at });
-  };
-
-  /** Runs `change` on the check's document and keeps what it changed. */
-  const edit = <T>(targetId: string, change: (doc: Y.Doc) => T): T => {
-    const check = required(targetId);
-    const doc = loaded(check);
-    let changed = false;
-    const mark = () => {
-      changed = true;
-    };
-    doc.on("update", mark);
-    try {
-      const result = doc.transact(() => change(doc));
-      if (changed) save(check, doc);
-      return result;
-    } finally {
-      doc.off("update", mark);
-    }
-  };
-
-  const content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> = {
-    read: (targetId, look) => look(loaded(required(targetId)).getXmlFragment(MIND_CONTENT_FIELD)),
+  const content: CheckContent = {
+    read: (targetId, look) => look(docs.docOf(targetId).getXmlFragment(MIND_CONTENT_FIELD)),
     edit: (targetId, change) =>
-      edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
-    readSettings: (targetId, look) => look(loaded(required(targetId)).getMap(MIND_SETTINGS_FIELD)),
+      docs.edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+    readSettings: (targetId, look) => look(docs.docOf(targetId).getMap(MIND_SETTINGS_FIELD)),
     editSettings: (targetId, change) =>
-      edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+      docs.edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+    batch: docs.batch,
   };
 
   return {
@@ -184,6 +170,12 @@ export function createFileChecks(options: FileChecksOptions) {
       const at = options.now();
       const id = options.newId();
       db.transaction(() => {
+        const replaced = db.all<{ id: string }>(
+          `SELECT id FROM file_checks
+           WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+          [kind, itemId, version],
+        );
+        for (const old of replaced) updateStore.softDelete(old.id, at);
         db.run(
           `UPDATE file_checks SET deleted_at = ?, updated_at = ?
            WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
@@ -192,22 +184,30 @@ export function createFileChecks(options: FileChecksOptions) {
         db.run(
           `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [id, kind, itemId, version, Y.encodeStateAsUpdate(new Y.Doc()), at, at],
+          [id, kind, itemId, version, EMPTY_CHECK_DOC, at, at],
         );
       });
-      return fileCheckOf({
-        id,
-        item_kind: kind,
-        item_id: itemId,
-        version,
-        created_at: at,
-        updated_at: at,
-      });
+      for (const [keptId, kept] of meta) {
+        if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
+          meta.delete(keptId);
+          docs.drop(keptId);
+        }
+      }
+      return keepMeta(
+        fileCheckOf({
+          id,
+          item_kind: kind,
+          item_id: itemId,
+          version,
+          created_at: at,
+          updated_at: at,
+        }),
+      );
     },
 
     /** The whole document of a check, encoded as one update. */
     state(targetId: string): Uint8Array {
-      return Y.encodeStateAsUpdate(loaded(required(targetId)));
+      return Y.encodeStateAsUpdate(docs.docOf(targetId));
     },
 
     /** Takes back a check that never got its lines, so none stays half made. */
@@ -215,35 +215,50 @@ export function createFileChecks(options: FileChecksOptions) {
       const check = this.ofTarget(targetId);
       if (!check) return;
       const at = options.now();
-      db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
-        at,
-        at,
-        check.id,
-      ]);
-      docs.get(check.id)?.destroy();
-      docs.delete(check.id);
+      db.transaction(() => {
+        updateStore.softDelete(check.id, at);
+        db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
+          at,
+          at,
+          check.id,
+        ]);
+      });
+      meta.delete(check.id);
+      docs.drop(check.id);
     },
 
     close(): void {
-      for (const doc of docs.values()) doc.destroy();
-      docs.clear();
+      meta.clear();
+      docs.close();
     },
   };
 }
 
-type CheckContent = Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
+export type CheckContent = Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings"> & {
+  batch?: <T>(targetId: string, run: () => T) => T;
+};
+
+/** Routes check-content calls across targets (`reply:`, `file:`, or Note) while keeping `batch`. */
+export function routeCheckContent(targetOf: (targetId: string) => CheckContent): CheckContent {
+  return {
+    read: (targetId, look) => targetOf(targetId).read(targetId, look),
+    edit: (targetId, change) => targetOf(targetId).edit(targetId, change),
+    readSettings: (targetId, look) => targetOf(targetId).readSettings(targetId, look),
+    editSettings: (targetId, change) => targetOf(targetId).editSettings(targetId, change),
+    batch: (targetId, run) => {
+      const target = targetOf(targetId);
+      return target.batch ? target.batch(targetId, run) : run();
+    },
+  };
+}
 
 /** The Notes' content with files' checks (`file:<id>`) read and written where they are kept. */
 export function withFileChecks(
   notes: CheckContent & Partial<Pick<MindContent, "cachedStateHolds">>,
   files: CheckContent,
 ): CheckContent & Partial<Pick<MindContent, "cachedStateHolds">> {
-  const of = (targetId: string) => (fileCheckIdOf(targetId) !== null ? files : notes);
   return {
-    read: (targetId, look) => of(targetId).read(targetId, look),
-    edit: (targetId, change) => of(targetId).edit(targetId, change),
-    readSettings: (targetId, look) => of(targetId).readSettings(targetId, look),
-    editSettings: (targetId, change) => of(targetId).editSettings(targetId, change),
+    ...routeCheckContent((targetId) => (fileCheckIdOf(targetId) !== null ? files : notes)),
     ...(notes.cachedStateHolds && {
       cachedStateHolds: (targetId, state) =>
         fileCheckIdOf(targetId) !== null

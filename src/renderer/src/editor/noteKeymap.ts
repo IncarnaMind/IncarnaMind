@@ -4,23 +4,49 @@ import { BLOCK_ID_ATTRIBUTE, PICTURE_NODE } from "../../../core/api";
 import { runShortcut } from "../commands/keymap";
 import type { ObjectRef } from "../objects";
 import { openPictureFromEditor } from "../pictureViewer";
+import { isDetachedTabEditor } from "../tabEditors";
 import { findBlock } from "./blockCommands";
 import { handlePictureResizeKey, isResizablePicture } from "./pictureResize";
 
 const openNotes = new Set<Editor>();
 
-export function noteHolding(blockId: string): Editor | null {
+export function noteHolding(blockId: string, mindId?: string): Editor | null {
   for (const editor of openNotes) {
-    if (!editor.isDestroyed && findBlock(editor.state.doc, blockId)) return editor;
+    if (editor.isDestroyed || isDetachedTabEditor(editor)) continue;
+    if (
+      mindId !== undefined &&
+      editor.view.dom.closest("[data-mind-id]")?.getAttribute("data-mind-id") !== mindId
+    )
+      continue;
+    if (findBlock(editor.state.doc, blockId)) return editor;
   }
   return null;
+}
+
+/** Resolves with the open note that holds the Block, once its Mind shows; null if it doesn't. */
+export function noteShowing(
+  blockId: string,
+  mindId?: string,
+  timeoutMs = 5_000,
+): Promise<Editor | null> {
+  const until = performance.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const look = () => {
+      const editor = noteHolding(blockId, mindId);
+      if (editor || performance.now() > until) resolve(editor);
+      else requestAnimationFrame(look);
+    };
+    look();
+  });
 }
 
 /** The note the element is in, whose own undo ⌘Z reaches there. */
 export function noteAround(element: Element | null): Editor | null {
   if (!element) return null;
   for (const editor of openNotes) {
-    if (!editor.isDestroyed && editor.view.dom.contains(element)) return editor;
+    if (!editor.isDestroyed && !isDetachedTabEditor(editor) && editor.view.dom.contains(element)) {
+      return editor;
+    }
   }
   return null;
 }

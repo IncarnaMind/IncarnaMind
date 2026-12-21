@@ -1,13 +1,20 @@
+import { useMemo, useRef } from "react";
 import type { TranscriptSpeakers } from "../../../core/api";
-import type { Cue } from "../../../core/documents/formats/vtt";
+import {
+  type Cue,
+  listedGaps,
+  type Transcript,
+  type TranscriptGap,
+} from "../../../core/documents/formats/vtt";
 import {
   type FileLine,
   type LinePart,
+  partsOf,
   speakerOf,
   type TranscriptLine,
 } from "../../../shared/speakers";
 import { turnsOf } from "../../../shared/transcriptTurns";
-import type { WordPiece } from "./transcriptWords";
+import { piecesBetween, type WordPiece, wordPieces } from "./transcriptWords";
 
 /** A line as the Transcript shows it: a file's line, or a part of one the User split (#138). */
 export interface PartRow {
@@ -85,3 +92,125 @@ export const turnLinesOf = (turn: TurnRow): TranscriptLine[] =>
     .flatMap((row) =>
       row.cue.speaker === null ? [] : [{ startMs: row.part.startMs, label: row.part.label }],
     );
+
+export const turnHasLine = (turn: TurnRow, id: string | null | undefined): boolean =>
+  id != null && turn.paragraphs.some((paragraph) => paragraph.some((row) => row.id === id));
+
+function samePart(a: PartRow, b: PartRow): boolean {
+  return (
+    a.id === b.id &&
+    a.part.text === b.part.text &&
+    a.part.label === b.part.label &&
+    a.part.startMs === b.part.startMs &&
+    a.part.endMs === b.part.endMs &&
+    a.pieces.length === b.pieces.length &&
+    (a.cue.words?.length ?? 0) === (b.cue.words?.length ?? 0)
+  );
+}
+
+function sameTurn(a: TurnRow, b: TurnRow): boolean {
+  if (
+    a.id !== b.id ||
+    a.startMs !== b.startMs ||
+    a.speaker !== b.speaker ||
+    a.paragraphs.length !== b.paragraphs.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < a.paragraphs.length; i++) {
+    const left = a.paragraphs[i] as PartRow[];
+    const right = b.paragraphs[i] as PartRow[];
+    if (left.length !== right.length) return false;
+    for (let j = 0; j < left.length; j++) {
+      if (!samePart(left[j] as PartRow, right[j] as PartRow)) return false;
+    }
+  }
+  return true;
+}
+
+/** Keeps prior TurnRow identities across live refreshes so memoized turns skip re-rendering. */
+export function reuseUnchangedTurns(previous: readonly TurnRow[], next: TurnRow[]): TurnRow[] {
+  if (previous.length === 0) return next;
+  const byId = new Map(previous.map((turn) => [turn.id, turn]));
+  return next.map((turn) => {
+    const prior = byId.get(turn.id);
+    return prior && sameTurn(prior, turn) ? prior : turn;
+  });
+}
+
+export type TranscriptRow =
+  | { kind: "turn"; turn: TurnRow }
+  | { kind: "gap"; gap: TranscriptGap }
+  | { kind: "microphone"; fromMs: number };
+
+/** Builds memoized line parts, turns (preserving unchanged identities), and ordered rows. */
+export function useTranscriptRows(
+  transcript: Transcript,
+  speakers: TranscriptSpeakers | null,
+  language: string,
+  microphonePausedAtMs: number | null,
+  askingLineId: string | null,
+) {
+  const pieces = useMemo(
+    () => new Map(transcript.cues.map((cue) => [cue, wordPieces(cue.text, language)])),
+    [transcript, language],
+  );
+  const parts = useMemo<PartRow[]>(
+    () =>
+      transcript.cues.flatMap((cue) =>
+        partsOf(speakers, fileLineOf(cue)).map((part, index, all) => ({
+          id: lineId(part.startMs, part.endMs, cue.speaker),
+          part,
+          cue,
+          pieces: piecesBetween(
+            pieces.get(cue) ?? [],
+            part.at,
+            all[index + 1]?.at ?? cue.text.length,
+          ),
+        })),
+      ),
+    [transcript, speakers, pieces],
+  );
+  const breaks = useMemo(
+    () => [
+      ...listedGaps(transcript.gaps).map((gap) => gap.fromMs),
+      ...(microphonePausedAtMs === null ? [] : [microphonePausedAtMs]),
+    ],
+    [transcript, microphonePausedAtMs],
+  );
+  const prevTurns = useRef<TurnRow[]>([]);
+  const turns = useMemo(() => {
+    const next = reuseUnchangedTurns(
+      prevTurns.current,
+      turnRowsOf(parts, speakers, breaks, askingLineId),
+    );
+    prevTurns.current = next;
+    return next;
+  }, [parts, speakers, breaks, askingLineId]);
+  const rows = useMemo<TranscriptRow[]>(
+    () =>
+      [
+        ...turns.map((turn): TranscriptRow & { at: number } => ({
+          kind: "turn",
+          turn,
+          at: turn.startMs,
+        })),
+        ...listedGaps(transcript.gaps).map((gap): TranscriptRow & { at: number } => ({
+          kind: "gap",
+          gap,
+          at: gap.fromMs,
+        })),
+        ...(microphonePausedAtMs === null
+          ? []
+          : [
+              {
+                kind: "microphone" as const,
+                fromMs: microphonePausedAtMs,
+                at: microphonePausedAtMs,
+              },
+            ]),
+      ].sort((a, b) => a.at - b.at),
+    [turns, transcript, microphonePausedAtMs],
+  );
+  return { parts, turns, rows };
+}

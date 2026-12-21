@@ -2,6 +2,7 @@ import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { DetailsLine } from "./DetailsLine";
 import { SwitchSetting } from "./SwitchSetting";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 /**
  * Settings → Search → Checks: the switch that leaves the files IncarnaMind
@@ -11,7 +12,7 @@ import { SwitchSetting } from "./SwitchSetting";
 export function EvidenceSettings() {
   const t = useT();
   const on = useAppStore((state) => state.settings?.user.leaveOutOwnFiles);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   if (on === undefined) return null;
   return (
     <SwitchSetting
@@ -25,7 +26,9 @@ export function EvidenceSettings() {
       }
       switchTestId="evidence-switch"
       on={on}
-      onChange={(next) => void updateSettings({ user: { leaveOutOwnFiles: next } })}
-    />
+      onChange={(next) => void save({ user: { leaveOutOwnFiles: next } })}
+    >
+      <SettingSaveProblem failed={failed} setting={t("evidence.settings.switch")} />
+    </SwitchSetting>
   );
 }

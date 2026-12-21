@@ -27,7 +27,6 @@ describe("what was being done", () => {
     ["addDocumentTag", "adding Tags", "添加标签"],
     ["exportMind", "exporting notes", "导出笔记"],
     ["testChatConnection", "testing AI models", "测试 AI 模型"],
-    ["moveComparisonColumn", "moving comparison tables", "移动对比表"],
     ["setMindCitationStyle", "changing the citation style", "更改引用格式"],
   ])("%s is %s, in Chinese %s", (call, english, chinese) => {
     expect(errorDoing(wordsIn("en"), "en", call)).toBe(english);
@@ -35,8 +34,8 @@ describe("what was being done", () => {
   });
 
   test("an object known and a verb not is worked with", () => {
-    expect(errorDoing(wordsIn("en"), "en", "signInToConnector")).toBe("working with Connectors");
-    expect(errorDoing(wordsIn("zh-CN"), "zh-CN", "signInToConnector")).toBe("处理连接器");
+    expect(errorDoing(wordsIn("en"), "en", "disconnectAgent")).toBe("working with outside agents");
+    expect(errorDoing(wordsIn("zh-CN"), "zh-CN", "disconnectAgent")).toBe("处理智能体");
   });
 
   test("a call that names nothing a person uses says no more", () => {

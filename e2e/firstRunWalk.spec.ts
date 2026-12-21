@@ -14,12 +14,14 @@ import {
   interceptOpenExternal,
   interceptOpenPath,
   launchApp,
+  motionSettled,
   newMind,
   removeDataFolder,
   setWindowSize,
-  useLocalChatModel,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { chooseMeetings } from "./firstRunSetup";
+import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
@@ -84,6 +86,7 @@ async function setLanguage(window: Page, language: Language): Promise<void> {
 async function shot(window: Page, name: string): Promise<void> {
   if (!SCREENSHOTS) return;
   await mkdir(SCREENSHOTS, { recursive: true });
+  await motionSettled(window);
   await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
 }
 
@@ -116,10 +119,41 @@ async function start(
   await interceptOpenExternal(app);
   await setWindowSize(app, launched.window, windowSize.width, windowSize.height);
   await setLanguage(launched.window, options.language);
+  await assertNoBuiltInChatModel(launched.window);
   return launched.window;
 }
 
 for (const language of LANGUAGES) {
+  // protects=the example reveals the discrepancy at minimum height even with the AI input in view; fails_when=the action opens the wrong card, moves focus behind the input, or hides Add your own files
+  test(`the example reveals the mismatch at 900 × 560 (${language})`, async () => {
+    await installAgent("claude-code", { applications: apps, commands: apps, home }, "command");
+    await writeFile(join(home, ".claude.json"), "{}\n");
+    const window = await start({ width: 900, height: 560 }, { language, ownAi: true });
+    await window.locator('[data-testid="setup-work"][data-value="finance"]').click();
+    await window.getByTestId("setup-next").click();
+    await window.getByTestId("setup-connect").click();
+    await expect(window.getByTestId("note-ask-input")).toBeVisible();
+    const show = window.getByTestId("example-show-mismatch");
+    await expect(show).toHaveAccessibleName(
+      language === "en" ? "Show the figure that doesn’t match" : "查看和来源对不上的数字",
+    );
+    await expect(show).toBeInViewport({ ratio: 1 });
+    await expect(window.getByTestId("example-add-own")).toBeInViewport({ ratio: 1 });
+    await shot(window, `example-${language}-900x560`);
+    if (language === "en") await show.press("Enter");
+    else await show.click();
+    const card = window.getByTestId("claim-card");
+    await expect(card.getByTestId("claim-badge")).toHaveAttribute("data-check", "contradicted");
+    await expect(card.getByTestId("claim-says")).toContainText("38.6%");
+    await expect(card.getByTestId("claim-says")).toBeInViewport();
+    if (language === "en") await expect(card.locator(":focus")).toHaveCount(1);
+    await expect(window.getByTestId("claim-mark")).toBeInViewport();
+    await shot(window, `mismatch-${language}-900x560`);
+    await window.keyboard.press("Escape");
+    await expect(card).toBeHidden();
+    await expect(window.getByTestId("example-add-own")).toBeVisible();
+  });
+
   test(`no AI app: opening sentence, Install progress & sign-in handoff, and ⌘J leads to Connect with no assistant (${language}) (#3767)`, async () => {
     test.setTimeout(120_000);
     installer = await startInstallerStandIn({ install: "hold" });
@@ -172,8 +206,6 @@ for (const language of LANGUAGES) {
 
     // Finish setup without connecting an AI app, landing on the example Note.
     await panel.getByTestId("setup-skip").click();
-    await expect(panel).toHaveAttribute("data-step", "meetings");
-    await panel.getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
     await expect(window.getByTestId("example-line")).toBeVisible();
 
@@ -190,12 +222,6 @@ for (const language of LANGUAGES) {
     await window.keyboard.press("ControlOrMeta+j");
     await expect(window.getByTestId("home-ask-connect")).toBeFocused();
     await expect(window.getByTestId("assistant")).toBeHidden();
-
-    // Box 2 exception: a profile that already has a model set up is unchanged.
-    await useLocalChatModel(window);
-    await window.getByTestId("home-greeting").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect(window.getByTestId("composer-input")).toBeFocused();
   });
 
   test(`AI apps found: consent names apps & write permission, Details puts technical info last folded, awaiting Install never shows Connected, and Set up later looks identical (${language})`, async () => {
@@ -255,7 +281,7 @@ for (const language of LANGUAGES) {
       dataDir = secondData;
       window = await start(size, { language });
       dataDir = prevData;
-      await window.getByTestId("setup-skip").click();
+      await chooseMeetings(window);
       panel = window.getByTestId("setup-panel");
       await expect(panel).toHaveAttribute("data-step", "ai");
 
@@ -317,8 +343,7 @@ for (const language of LANGUAGES) {
 
     // Box 8: pick Legal + Meetings, advance to Your AI, then close the window.
     await panel.locator('[data-testid="setup-work"][data-value="legal"]').click();
-    await panel.locator('[data-testid="setup-work"][data-value="meetings"]').click();
-    await panel.getByTestId("setup-next").click();
+    await chooseMeetings(window);
     await expect(panel).toHaveAttribute("data-step", "ai");
     await closeApp();
 
@@ -347,14 +372,12 @@ for (const language of LANGUAGES) {
     const size = language === "en" ? { width: 1440, height: 900 } : { width: 900, height: 760 };
     let window = await start(size, { language, ownAi: true });
 
-    // Pick Legal -> connect Claude Code -> skip Meetings -> lands on the Legal example Note.
+    // Pick Legal -> connect Claude Code -> lands on the Legal example Note.
     const panel = window.getByTestId("setup-panel");
     await panel.locator('[data-testid="setup-work"][data-value="legal"]').click();
     await panel.getByTestId("setup-next").click();
     await expect(panel).toHaveAttribute("data-step", "ai");
     await panel.getByTestId("setup-connect").click();
-    await expect(panel).toHaveAttribute("data-step", "meetings");
-    await panel.getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-page")).toHaveCount(0);
 
     // Box 10: Legal example opens with 1 contradicted check mark and the "one figure" foot line.
@@ -394,14 +417,14 @@ for (const language of LANGUAGES) {
       expect(gap?.trailing ?? 0).toBeGreaterThanOrEqual(3);
     }
 
-    // Box 12: first request in the example does NOT add Library/Documents or shrink Examples.
-    const sidebar = window.getByTestId("sidebar");
-    await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText(
-      say(language, "sidebar.examples"),
-    );
-    await expect(sidebar.getByTestId("library-nav")).toHaveCount(0);
-    await expect(sidebar.getByTestId("examples-section")).toHaveCount(0);
-    const docsBefore = await sidebar.getByTestId("document-list-item").count();
+    // Box 12: first request in the example does NOT add Documents.
+    const documents = () =>
+      window.evaluate(
+        async () =>
+          (await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments())
+            .length,
+      );
+    const docsBefore = await documents();
     expect(docsBefore).toBeGreaterThan(0);
     const input = window.getByTestId("note-ask-input");
     await expect(input).toBeVisible();
@@ -410,12 +433,7 @@ for (const language of LANGUAGES) {
     await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 25_000,
     });
-    await expect(sidebar.getByTestId("not-in-a-folder-title")).toHaveText(
-      say(language, "sidebar.examples"),
-    );
-    await expect(sidebar.getByTestId("library-nav")).toHaveCount(0);
-    await expect(sidebar.getByTestId("examples-section")).toHaveCount(0);
-    await expect(sidebar.getByTestId("document-list-item")).toHaveCount(docsBefore);
+    expect(await documents()).toBe(docsBefore);
     await shot(window, `walk-after-first-ask-${language}`);
 
     // Box 13: quit and reopen keeps the Note the User was in in front (not Home).
@@ -465,8 +483,10 @@ test("every Your work answer opens an example with one contradicted mark, foot l
       await panel.getByTestId("setup-next").click();
       await expect(panel).toHaveAttribute("data-step", "ai");
       await panel.getByTestId("setup-connect").click();
-      await expect(panel).toHaveAttribute("data-step", "meetings");
-      await panel.getByTestId("setup-next").click();
+      if (work === "meetings") {
+        await expect(panel).toHaveAttribute("data-step", "meetings");
+        await panel.getByTestId("setup-next").click();
+      }
       await expect(window.getByTestId("setup-page")).toHaveCount(0);
       await expect(frontMindName(window)).toHaveText(EXAMPLE_SETS[group]["zh-CN"].title);
       await expect(window.getByTestId("example-line")).toContainText(

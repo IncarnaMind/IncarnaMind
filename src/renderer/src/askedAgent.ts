@@ -7,8 +7,6 @@
  * what was asked for lands: the check's report, or the change to words the User selected (#3612);
  * a check's ends too once a model is set up. Words to explain land nothing in the Note: that ends
  * at the connection's first call about it, which has the words, as its answer comes in its own app.
- * An Organize's Suggestions land instead (#3610): the Library's top says what came until the User
- * opens the Review.
  *
  * A check IncarnaMind runs on the User's own command-line AI in the background (#3606) is working
  * from the press, never quiet, and ends as the core says the run ended: its marks landed, the User
@@ -21,27 +19,32 @@ import {
   ASKED_CHECK_MS,
   type AskedCheckEnd,
   type ChatReadiness,
-  type OrganizeTarget,
   type OwnAiCheckEnd,
   type OwnAiCheckProblem,
   type OwnAiCheckProgress,
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
+  type SearchScope,
 } from "../../core/api";
+import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
+import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
+import * as inConversation from "./askedInConversation";
 import { hasListName, ownCheckProblemKey } from "./components/agents/agentWords";
 import { core } from "./core";
+import { hydrateEarlyCheck } from "./earlyChecks";
+import { afterCheckDocRefresh, notifyOwnCheckSettled } from "./fileCheckStore";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
+import { useEmptyScopeLine } from "./scopeDocuments";
 import { useAppStore } from "./store";
 
 export type AskedFor =
   | { kind: "check"; mindId: string }
-  | { kind: "organize"; target: OrganizeTarget }
   | { kind: "change" | "explain"; mindId: string };
 
-export type AskedState = "asked" | "working" | "quiet" | "landed" | "failed";
+export type AskedState = "asked" | "working" | "quiet" | "failed";
 
-export interface AgentAsked {
+export interface AgentAsked extends inConversation.AskedInConversation {
   agent: AgentPairing;
   for: AskedFor;
   /** The request was copied for the User to paste, not typed in the agent's app. */
@@ -51,8 +54,6 @@ export interface AgentAsked {
   at: string;
   /** Whether a call about it came: from then on, any call of that connection says it is still at work. */
   seen: boolean;
-  /** An Organize's Documents the agent has read in list_sorting, and those it has answered for. */
-  sorting?: { read: readonly string[]; answered: readonly string[] };
   /** IncarnaMind runs it on the agent in the background, and says when it ends (#3606). */
   background?: true;
   /** How many of the sentences that background check judges have a result so far (#3946). */
@@ -66,6 +67,8 @@ export interface AgentAsked {
     versions?: { found: string; lowest: string };
     count?: number;
     marked?: true;
+    /** The Note's own Search scope, which held nothing to check against (#4292). */
+    chosen?: { scope: SearchScope; onlyLeftOut: boolean };
   };
 }
 
@@ -75,15 +78,8 @@ export interface AgentAsked {
  */
 export const QUIET_AFTER_MS = 3 * 60_000;
 
-/** One Organize at a time, said at the Library's top wherever it was asked from. */
-const ORGANIZE = "organize";
-
 const keyOf = (asked: AskedFor) =>
-  asked.kind === "check"
-    ? `mind:${asked.mindId}`
-    : asked.kind === "organize"
-      ? ORGANIZE
-      : `selection:${asked.mindId}`;
+  asked.kind === "check" ? `mind:${asked.mindId}` : `selection:${asked.mindId}`;
 
 export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>> }>()(() => ({
   byKey: {},
@@ -91,16 +87,15 @@ export const useAgentAsked = create<{ byKey: Readonly<Record<string, AgentAsked>
 
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const limitTimers = new Map<string, { at: string; timer: ReturnType<typeof setTimeout> }>();
+const lastEndedSeqByMind = new Map<string, number>();
+let ownCheckEventSeq = 0;
 let listening = false;
 
 function put(key: string, asked: AgentAsked | null): void {
   clearTimeout(timers.get(key));
   timers.delete(key);
   const activeLimit =
-    asked !== null &&
-    asked.for.kind === "check" &&
-    !asked.background &&
-    !["landed", "failed"].includes(asked.state);
+    asked !== null && asked.for.kind === "check" && !asked.background && asked.state !== "failed";
   const existingLimit = limitTimers.get(key);
   if (!activeLimit || (existingLimit && existingLimit.at !== asked.at)) {
     clearTimeout(existingLimit?.timer);
@@ -123,14 +118,14 @@ function put(key: string, asked: AgentAsked | null): void {
       timer: setTimeout(() => {
         limitTimers.delete(key);
         const now = useAgentAsked.getState().byKey[key];
-        if (now && !now.background && now.at === at && !["landed", "failed"].includes(now.state)) {
+        if (now && !now.background && now.at === at && now.state !== "failed") {
           put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
         }
       }, delay),
     });
   }
   // A run in the background says itself when it ends: it never reads as quiet.
-  if (!asked || asked.background || ["quiet", "landed", "failed"].includes(asked.state)) return;
+  if (!asked || asked.background || ["quiet", "failed"].includes(asked.state)) return;
   timers.set(
     key,
     setTimeout(() => {
@@ -142,80 +137,32 @@ function put(key: string, asked: AgentAsked | null): void {
 
 const about = (activity: AgentActivity, asked: AgentAsked): boolean => {
   const what = asked.for;
-  if (what.kind === "organize") {
-    return activity.tool === "list_sorting" || activity.tool === "propose_sorting";
-  }
   return activity.effects.some(
     ({ scope }) => scope.kind === "mind" && scope.mindId === what.mindId,
   );
 };
 
-/**
- * For an Organize, its Suggestions came, or the list it read had nothing waiting in it.
- * A link check ends through `agents.askedCheckEnded` once its last batch lands (#3961).
- */
+/** A link check ends through `agents.askedCheckEnded` once its last batch lands (#3961). */
 const landed = (activity: AgentActivity, asked: AgentAsked): boolean => {
   if (activity.outcome !== "done") return false;
   if (asked.for.kind === "check") return false;
   if (asked.for.kind === "change")
     return activity.tool === "propose_changes" && about(activity, asked);
-  if (asked.for.kind === "explain") return about(activity, asked);
-  return (
-    activity.tool === "propose_sorting" ||
-    (activity.tool === "list_sorting" && activity.documentIds.length === 0)
-  );
+  return about(activity, asked);
 };
-
-/** What an Organize's agent has read and answered for, with this call. */
-function sortedWith(asked: AgentAsked, activity: AgentActivity): AgentAsked {
-  if (asked.for.kind !== "organize" || activity.outcome !== "done") return asked;
-  const { read = [], answered = [] } = asked.sorting ?? {};
-  const add = (ids: readonly string[]) => [...new Set([...ids, ...activity.documentIds])];
-  if (activity.tool === "list_sorting") return { ...asked, sorting: { read: add(read), answered } };
-  if (activity.tool === "propose_sorting")
-    return { ...asked, sorting: { read, answered: add(answered) } };
-  return asked;
-}
-
-/**
- * An Organize the agent has finished: it answered for every Document it read, a Suggestion or
- * nothing, or what it read held none. The Library can't know when an agent's turn ends, and an
- * agent proposes a page at a time.
- */
-export const organizeEnded = (asked: AgentAsked): boolean => {
-  if (asked.for.kind !== "organize" || asked.state !== "landed") return false;
-  const { read = [], answered = [] } = asked.sorting ?? {};
-  return read.every((id) => answered.includes(id));
-};
-
-const endListeners = new Set<(asked: AgentAsked) => void>();
-
-/** Hears each Organize of the User's own AI as it ends (`organizeEnded`). */
-export function onOrganizeEnded(listener: (asked: AgentAsked) => void): () => void {
-  endListeners.add(listener);
-  return () => endListeners.delete(listener);
-}
 
 function heard(activity: AgentActivity): void {
-  for (const [key, before] of Object.entries(useAgentAsked.getState().byKey)) {
+  for (const [key, asked] of Object.entries(useAgentAsked.getState().byKey)) {
     if (
-      before.background ||
-      before.state === "failed" ||
-      activity.pairingId !== before.agent.id ||
-      activity.at < before.at
+      asked.background ||
+      asked.state === "failed" ||
+      activity.pairingId !== asked.agent.id ||
+      activity.at < asked.at
     ) {
       continue;
     }
-    const asked = sortedWith(before, activity);
     if (landed(activity, asked)) {
-      if (asked.for.kind !== "organize") {
-        put(key, null);
-        continue;
-      }
-      const now: AgentAsked = { ...asked, seen: true, state: "landed" };
-      put(key, now);
-      if (!organizeEnded(before) && organizeEnded(now))
-        for (const listener of endListeners) listener(now);
+      put(key, null);
     } else if (
       asked.for.kind === "check" &&
       activity.tool === "report_check" &&
@@ -229,9 +176,8 @@ function heard(activity: AgentActivity): void {
         state: "failed",
         problem: { problem: activity.problem === "outside-scope" ? "beyond-reach" : "failed" },
       });
-    } else if (asked.state !== "landed" && (asked.seen || about(activity, asked)))
+    } else if (asked.seen || about(activity, asked))
       put(key, { ...asked, seen: true, state: "working" });
-    else if (asked !== before) put(key, asked);
   }
 }
 
@@ -251,30 +197,44 @@ function forgetChecks({ chatReadiness }: { chatReadiness: ChatReadiness | null }
 
 /** A check run in the background ended: landed or stopped, the line goes; unkept or failed, it says why. */
 function ended(end: OwnAiCheckEnd): void {
+  ownCheckEventSeq += 1;
+  lastEndedSeqByMind.set(end.mindId, ownCheckEventSeq);
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
-  if (!now?.background || now.agent.id !== end.pairingId) return;
-  if (end.outcome === "failed") {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: {
-        problem: end.problem ?? "failed",
-        ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
-        ...(end.marked && { marked: true }),
-      },
-    });
+  if (!now?.background || now.agent.id !== end.pairingId) {
+    afterCheckDocRefresh(end.mindId, () => {});
     return;
   }
-  if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: "evidence-unkept", count: end.unkept },
-    });
-    return;
-  }
-  put(key, null);
+  const currentRun = () => {
+    const current = useAgentAsked.getState().byKey[key];
+    return current &&
+      current.background === true &&
+      current.agent.id === end.pairingId &&
+      current.at === now.at
+      ? current
+      : null;
+  };
+  afterCheckDocRefresh(
+    end.mindId,
+    () => {
+      const current = currentRun();
+      if (!current) return;
+      const problem = ownCheckEndProblem(end);
+      put(
+        key,
+        problem
+          ? {
+              ...current,
+              ...(end.outcome === "failed" && inConversation.toldThereOf(current)),
+              state: "failed",
+              problem,
+            }
+          : null,
+      );
+      notifyOwnCheckSettled(end);
+    },
+    () => currentRun() !== null,
+  );
 }
 
 /** A check asked of the User's AI in its own chat ended: stop showing working (#3961). */
@@ -282,35 +242,25 @@ function heardAskedCheckEnded(end: AskedCheckEnd): void {
   const key = keyOf({ kind: "check", mindId: end.mindId });
   const now = useAgentAsked.getState().byKey[key];
   if (!now || now.background || now.agent.id !== end.pairingId) return;
-  if (end.reason === "timeout") {
-    put(key, { ...now, state: "failed", problem: { problem: "timeout" } });
-    return;
-  }
-  if (end.reason === "refused" && end.cause && end.cause !== "failed") {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: end.cause },
-    });
-    return;
-  }
-  if (end.unkept !== undefined && end.unkept > 0) {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: "evidence-unkept", count: end.unkept },
-    });
-    return;
-  }
-  if (end.reason === "refused") {
-    put(key, {
-      ...now,
-      state: "failed",
-      problem: { problem: end.cause ?? "refused" },
-    });
-    return;
-  }
-  put(key, null);
+  const currentRun = () => {
+    const current = useAgentAsked.getState().byKey[key];
+    return current &&
+      !current.background &&
+      current.agent.id === end.pairingId &&
+      current.at === now.at
+      ? current
+      : null;
+  };
+  afterCheckDocRefresh(
+    end.mindId,
+    () => {
+      const current = currentRun();
+      if (!current) return;
+      const problem = askedCheckEndProblem(end);
+      put(key, problem ? { ...current, state: "failed", problem } : null);
+    },
+    () => currentRun() !== null,
+  );
 }
 
 function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): void {
@@ -323,20 +273,24 @@ function progressed({ mindId, pairingId, done, total }: OwnAiCheckProgress): voi
 /** A background own-AI check started in any window: show it as working with Stop in all windows (#3937). */
 export function heardOwnCheckStarted(started: OwnAiCheckStarted): void {
   listen();
-  put(keyOf({ kind: "check", mindId: started.mindId }), {
-    agent: started.pairing,
-    for: { kind: "check", mindId: started.mindId },
-    copied: false,
-    state: "working",
-    at: started.at,
-    seen: true,
-    background: true,
-  });
+  const key = keyOf({ kind: "check", mindId: started.mindId });
+  put(key, backgroundStartedEntry(started, useAgentAsked.getState().byKey[key]));
 }
 
-/** Seeds background own-AI checks already running when a window opens (#3937). */
-export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[]): void {
-  for (const each of list) heardOwnCheckStarted(each);
+/** Captures the event sequence before `listRunningChecks()` so hydration skips runs that end in flight (#4036). */
+export function ownAiHydrationWatermark(): number {
+  listen();
+  return ownCheckEventSeq;
+}
+
+/** Seeds background own-AI checks already running when a window opens (#3937, #4036). */
+export function hydrateOwnAiChecks(list: readonly OwnAiCheckStarted[], since?: number): void {
+  listen();
+  for (const each of list) {
+    if (since !== undefined && (lastEndedSeqByMind.get(each.mindId) ?? 0) > since) continue;
+    heardOwnCheckStarted(each);
+    if (each.early && each.early.sentences.length > 0) hydrateEarlyCheck(each.early);
+  }
 }
 
 function listen(): void {
@@ -365,22 +319,10 @@ export function heardOwnAiStart(targetId: string, started: OwnAiCheckStart): boo
   if (started.kind === "link") return false;
   if (started.kind === "stopped") return true;
   listen();
-  const asked: AgentAsked = {
-    agent: started.pairing,
-    for: { kind: "check", mindId: targetId },
-    copied: false,
-    state: started.kind === "started" ? "working" : "failed",
-    at: new Date().toISOString(),
-    seen: true,
-    background: true,
-    ...(started.kind === "problem" && {
-      problem: {
-        problem: started.problem,
-        ...(started.versions && { versions: started.versions }),
-      },
-    }),
-  };
-  put(keyOf(asked.for), asked);
+  // One asked in the Note's conversation shows only as the core tells every window of it (#4343).
+  if (started.kind === "started" && started.conversationId !== undefined) return true;
+  const key = keyOf({ kind: "check", mindId: targetId });
+  put(key, backgroundStartResultEntry(targetId, started, useAgentAsked.getState().byKey[key]));
   return true;
 }
 
@@ -404,15 +346,6 @@ export function forgetAsked(asked: AskedFor): void {
   if (useAgentAsked.getState().byKey[keyOf(asked)]) put(keyOf(asked), null);
 }
 
-/** The Organize asked of the User's own AI, while the Library's top says it. */
-export const useOrganizeAsked = (): AgentAsked | undefined =>
-  useAgentAsked((state) => state.byKey[ORGANIZE]);
-
-/** The User looked at what an Organize brought: from now on the Library's top counts it as any other. */
-export function organizeSeen(): void {
-  if (useAgentAsked.getState().byKey[ORGANIZE]?.state === "landed") put(ORGANIZE, null);
-}
-
 /**
  * What a line calls the agent asked: its connection's name, but Codex for a check run in the
  * background on a connection still named "ChatGPT app and Codex", which ran the command line (#3639).
@@ -422,37 +355,35 @@ export const runnerName = (asked: Pick<AgentAsked, "agent" | "background">): str
     ? "Codex"
     : asked.agent.name;
 
-const WORKING = {
-  check: "agents.asked.checking",
-  organize: "agents.asked.organizing",
-  change: "agents.asked.changing",
-  explain: "agents.asked.changing",
-} as const;
-
 export { ownCheckProblemKey };
 
 /**
  * What was asked of the User's own AI about this Note or Document, and what it says now: `words`
- * for a line, `short` for the check badge, which shares its row with the Ask pill; null for nothing,
- * and for an Organize whose Suggestions landed, which the Library's top says from them.
+ * for a line, `short` for the check badge, which shares its row with the Ask pill; null for nothing.
  */
 export function useAskedAgent(
   asked: AskedFor | null,
+  { item = false }: { item?: boolean } = {},
 ): { asked: AgentAsked; words: string; short: string } | null {
   const t = useT();
   const key = asked ? keyOf(asked) : null;
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
-  if (!now || now.state === "landed") return null;
+  const emptyScope = useEmptyScopeLine(now?.problem?.chosen ?? null);
+  if (!now) return null;
   const agent = runnerName(now);
+  // A file's or a Canvas's check is kept under `file:` (#4170).
+  const onFile = now.for.kind === "check" && now.for.mindId.startsWith("file:");
   const problem = now.problem?.problem ?? "failed";
   const count = now.problem?.count;
   const problemKey = ownCheckProblemKey(problem, now.agent.client, {
     background: Boolean(now.background),
+    item,
     ...(count !== undefined && { count }),
   });
   const why =
     now.state === "failed"
-      ? t(problemKey, {
+      ? (problem === "no-documents" && emptyScope) ||
+        t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",
@@ -467,7 +398,7 @@ export function useAskedAgent(
       : now.state === "asked"
         ? t(now.copied ? "agents.asked.copied" : "agents.asked.opened", { agent })
         : now.state === "working"
-          ? t(WORKING[now.for.kind], { agent })
+          ? t(inConversation.workingKey(now.for.kind, onFile, now.queued === true, item), { agent })
           : t("agents.asked.quiet", { agent });
   const short =
     now.state === "failed" && (problem === "evidence-unkept" || problem === "partly-checked")

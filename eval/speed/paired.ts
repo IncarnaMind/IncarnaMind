@@ -6,46 +6,26 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { vi } from "vitest";
 import type { ChatModelChoice, CoreEventName } from "../../src/core";
-import { COMPARISON_CELL_NODE, DATABASE_FILE } from "../../src/core";
 import { toolTextIn } from "../../src/core/answers/toolText";
-import { openDatabase } from "../../src/core/storage";
+import type { createAiSdkChatModel } from "../../src/core/providers/models";
 import type { TimingOutcome } from "../../src/core/timing/timings";
-import { comparisonCellOf } from "../../src/shared/comparisons";
 import { queryDatabase } from "../../tests/helpers/core";
-import { connectToMind } from "../../tests/helpers/mindClient";
-import { readMind } from "../../tests/helpers/minds";
-import { type CaseResult, fetchPapers, fetchReserves, reports, runCase } from "../everyday/asking";
-import { CASES, type LibraryName } from "../everyday/cases";
-import { writeDatedDocuments } from "../everyday/dated";
 import { judgeClaims } from "../everyday/judge";
-import { asEvalQuestion } from "../hard/lib/citations";
-import { fetchLibrary } from "../hard/lib/fetch";
-import { loadManifest } from "../hard/lib/manifest";
-import { loadHardQuestions, textProblems } from "../hard/lib/questions";
-import { storedTextReader } from "../hard/lib/stored";
-import { type AnswerRecord, askOne } from "../lib/citations";
-import { type EvalQuestion, type ExpectedPassage, loadEvaluationSet } from "../lib/evaluationSet";
-import { neededPassages } from "../lib/handed";
+import type { AnswerRecord } from "../lib/citations";
 import { type Library, type LibraryOptions, openLibrary } from "../lib/library";
-import { firstKeptText, isWrittenTwice, type TimingRecorder } from "../lib/timing";
+import { firstKeptText, type TimingRecorder } from "../lib/timing";
 import { SETS as CHECK_SETS, documentsOf, writeDocuments } from "../repeats/cases";
 import { repeatChecks } from "../repeats/repeat";
 import { verdictOf } from "../repeats/score";
 import { SIGNS } from "./flows";
 import type { Expectation, Grade } from "./judge";
 import type { SavedPress } from "./quoteLinesReplay";
-import { citedText, type UnstatedSentence, unstatedSentences } from "./unstated";
+import { type UnstatedSentence, unstatedSentences } from "./unstated";
 
 export const SET_IDS = [
-  "gating",
-  "hard",
-  "everyday",
   "checks",
-  "cells",
-  "written",
   "call-help",
   "call-help-held-out",
   "call-help-fresh",
@@ -185,7 +165,7 @@ export interface ItemContext {
   /** The arm, for the names of what an item makes. */
   arm: string;
   grade(expected: Expectation, answer: string): Promise<Grade>;
-  claimsJudge: Parameters<typeof runCase>[2];
+  claimsJudge: ReturnType<typeof createAiSdkChatModel>;
   /** For an item with no Answer whose end the core announces: its end, before what it reads afterwards (a grade). */
   ended?(): void;
   /** The recording Meeting its group heard, for an item asked during a call. */
@@ -252,9 +232,6 @@ export async function openForArms(
   }
 }
 
-const languageOf = (language: "en" | "zh" | "zh-CN"): Language =>
-  language === "en" ? "en" : "zh-CN";
-
 export const NOTHING: Measured = {
   status: "done",
   error: null,
@@ -268,34 +245,6 @@ export const NOTHING: Measured = {
   failures: [],
   text: "",
 };
-
-function questionItem(
-  set: SetId,
-  question: EvalQuestion,
-  kind: string,
-  extra: Partial<Expectation>,
-  timeoutMs: number,
-): PairedItem {
-  return {
-    set,
-    id: question.id,
-    kind,
-    language: languageOf(question.language),
-    words: "answer",
-    async run({ library, grade, claimsJudge }) {
-      return measuredAnswer(
-        await askOne(library, question, 1, timeoutMs),
-        {
-          question: question.question,
-          quotes: neededPassages(question).map((each) => each.quote),
-          ...extra,
-        },
-        grade,
-        claimsJudge,
-      );
-    },
-  };
-}
 
 /** Each sentence the false-Supported judge listed, with the quotes it read, for reading by hand. */
 const flaggedLines = (unstated: readonly UnstatedSentence[] | null) =>
@@ -363,298 +312,6 @@ export async function measuredAnswer(
         ),
     ].join("\n"),
   };
-}
-
-/**
- * What a comparison table's filled cell is read for, over the Document `documentName`: cited when a
- * found Citation in it covers each needed Passage's pages, its grade, false Supported and duplicates.
- */
-export async function measuredCell(
-  filled: ProseMirrorNode,
-  documentName: string,
-  question: string,
-  needed: readonly ExpectedPassage[],
-  grade: ItemContext["grade"],
-  judge: ItemContext["claimsJudge"],
-): Promise<Measured> {
-  const { status, problem } = comparisonCellOf(filled.attrs);
-  const shown = citedText(filled);
-  const found = shown.citations.filter((each) => each.check === "found");
-  const text = filled.textBetween(0, filled.content.size, " ", " ").trim();
-  const answered = status === "done" || problem === "not-found";
-  // Each Citation on the line of the cell it sits in, as the judge reads it.
-  const lines = shown.text.split("\n");
-  const unstated = answered
-    ? await unstatedSentences(
-        judge,
-        shown.citations.map((citation, index) => {
-          const at = lines.findIndex((line) => line.includes(`[${index + 1}]`));
-          return {
-            at: at === -1 ? -(index + 1) : at,
-            sentence: (lines[at] ?? "").replace(/\[\d+\]/g, "").trim(),
-            quote: citation.quote ?? "",
-            found: citation.check === "found",
-          };
-        }),
-      )
-    : [];
-  return {
-    ...NOTHING,
-    status: answered ? "done" : "failed",
-    error: answered ? null : `${status}: ${problem ?? ""}`,
-    citations: shown.citations.length,
-    found: found.length,
-    cited: needed.every((expected) =>
-      found.some(
-        (each) =>
-          each.documentName === documentName &&
-          each.pageFrom != null &&
-          each.pageTo != null &&
-          each.pageFrom <= expected.pages[1] &&
-          expected.pages[0] <= each.pageTo,
-      ),
-    ),
-    grade: answered
-      ? await grade({ question, quotes: needed.map((each) => each.quote) }, text)
-      : null,
-    falseSupported: unstated?.length ?? 0,
-    duplicate: isWrittenTwice(text),
-    failures: [
-      ...(toolTextIn(text).length > 0 ? ["tool-text"] : []),
-      ...(unstated === null ? ["false-supported-unread"] : []),
-    ],
-    text: [text, ...flaggedLines(unstated)].join("\n"),
-  };
-}
-
-const groupOfQuestion = (question: EvalQuestion) =>
-  question.crossLingual ? "cross-lingual" : question.paraphrase ? "paraphrase" : question.language;
-
-export function gatingSet(root: string, timeoutMs: number): PairedGroup[] {
-  const set = loadEvaluationSet(root);
-  return [
-    {
-      name: "gating",
-      items: set.questions.map((question) =>
-        questionItem("gating", question, groupOfQuestion(question), {}, timeoutMs),
-      ),
-      async open(base) {
-        const library = await openLibrary({
-          ...base,
-          name: "paired-gating",
-          documents: set.documents,
-        });
-        return { library, close: () => library.close() };
-      },
-    },
-  ];
-}
-
-export function hardSet(root: string, cacheDir: string, timeoutMs: number): PairedGroup[] {
-  const manifest = loadManifest(root);
-  const { questions } = loadHardQuestions(root, manifest);
-  return [
-    {
-      name: "hard",
-      items: questions.map((question) =>
-        questionItem(
-          "hard",
-          asEvalQuestion(question),
-          question.difficulty,
-          {
-            ...(question.answer && { answer: question.answer }),
-            ...(question.premise && { premise: question.premise }),
-          },
-          timeoutMs,
-        ),
-      ),
-      async open(base) {
-        const fetched = await fetchLibrary(manifest, { root, cacheDir, log: base.log });
-        const library = await openLibrary({
-          ...base,
-          name: "paired-hard",
-          documents: fetched.documents.flatMap((document) =>
-            document.status === "ready" && document.path
-              ? [{ key: document.key, path: document.path }]
-              : [],
-          ),
-          allowUnprocessed: true,
-        });
-        const ready = new Set(
-          [...library.documents]
-            .filter(([, document]) => document.status === "ready")
-            .map(([key]) => key),
-        );
-        const ids = new Map([...library.documents].map(([key, document]) => [key, document.id]));
-        const db = openDatabase(join(library.dataDir, DATABASE_FILE));
-        const stored = storedTextReader(db, ids, ready);
-        // As eval:hard leaves them out.
-        const leftOut = new Set(
-          questions
-            .filter((question) => textProblems(question, stored, manifest).length > 0)
-            .map((question) => question.id),
-        );
-        db.close();
-        return { library, leftOut, close: () => library.close() };
-      },
-    },
-  ];
-}
-
-/**
- * The gating set's Questions whose Passages are all in one Document, each asked as a comparison
- * table's one cell over that Document (#1631), as a Task asks it: cited when a found Citation in
- * the cell covers each Passage's pages in that Document.
- */
-export function cellsSet(root: string, timeoutMs: number): PairedGroup[] {
-  const set = loadEvaluationSet(root);
-  const items = set.questions.flatMap((question): PairedItem[] => {
-    const needed = neededPassages(question);
-    const [key, ...others] = [...new Set(needed.map((each) => each.document))];
-    if (key === undefined || others.length > 0) return [];
-    return [
-      {
-        set: "cells",
-        id: question.id,
-        kind: groupOfQuestion(question),
-        language: languageOf(question.language),
-        words: "events",
-        async run({ library, grade, arm, ended, claimsJudge }) {
-          const document = library.documents.get(key);
-          if (!document) throw new Error(`No Document ${key} in the library.`);
-          const { core } = library;
-          const mind = await core.createMind({ title: `${question.id} (${arm})` });
-          const client = await connectToMind(core, mind.id);
-          // A cell is an Answer no window hears of: its table's fill ending is its end.
-          const fillEnded = new Promise<void>((resolve) => {
-            const stop = core.on("comparison.filling", (event) => {
-              if (event.mindId !== mind.id || event.filling) return;
-              stop();
-              resolve();
-            });
-          });
-          library.timings?.begin();
-          const started = await core.compareDocuments({
-            mindId: mind.id,
-            documentIds: [document.id],
-            questions: [question.question],
-          });
-          if (!started.started)
-            throw new Error(`The table wasn't made: ${JSON.stringify(started)}`);
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<"late">((resolve) => {
-            timer = setTimeout(() => resolve("late"), timeoutMs);
-          });
-          const end = await Promise.race([fillEnded, late]).finally(() => clearTimeout(timer));
-          if (end === "late") {
-            // Stopped, so its calls don't run on into the other arm's.
-            await core.stopComparisonTable({ mindId: mind.id, tableId: started.tableId });
-            throw new Error("The cell took too long.");
-          }
-          ended?.();
-          await client.settled();
-          let cell: ProseMirrorNode | null = null;
-          readMind(client).descendants((node) => {
-            if (node.type.name === COMPARISON_CELL_NODE) cell ??= node;
-            return cell === null;
-          });
-          if (cell === null) throw new Error("The table has no cell.");
-          const filled: ProseMirrorNode = cell;
-          return measuredCell(filled, document.name, question.question, needed, grade, claimsJudge);
-        },
-      },
-    ];
-  });
-  return [
-    {
-      name: "cells",
-      items,
-      async open(base) {
-        const library = await openLibrary({
-          ...base,
-          name: "paired-cells",
-          documents: set.documents,
-        });
-        return { library, close: () => library.close() };
-      },
-    },
-  ];
-}
-
-const everydayKind = (each: (typeof CASES)[number]) =>
-  each.research ? "research" : each.expected.write ? "write" : "question";
-
-export function everydaySet(root: string, cacheDir: string): PairedGroup[] {
-  const libraries: LibraryName[] = ["papers", "reports", "dated", "reserves"];
-  return libraries.map((name) => ({
-    name: `everyday-${name}`,
-    items: CASES.filter((each) => each.library === name).map(
-      (each): PairedItem => ({
-        set: "everyday",
-        id: each.id,
-        kind: everydayKind(each),
-        language: each.language,
-        words: "events",
-        async run({ library, claimsJudge, model }) {
-          const scoped = [...library.documents.values()].map((document) => ({
-            id: document.id,
-            name: document.name,
-          }));
-          let result: CaseResult;
-          try {
-            result = await runCase(library, scoped, claimsJudge, model, each, {
-              asking: () => library.timings?.begin(),
-            });
-          } finally {
-            if (each.afterExample) {
-              await library.core.updateSettings({ user: { language: "system" } });
-            }
-          }
-          return {
-            ...NOTHING,
-            status: result.error ? "failed" : "done",
-            error: result.error,
-            duplicate: isWrittenTwice(result.reply),
-            failures: result.failures.map((failure) => failure.kind),
-            // What the claims judge read and flagged, to tell an unmade claim from the judge's error.
-            text: [
-              result.reply,
-              ...result.calls.map((call) => `[call] ${call}`),
-              ...result.failures.flatMap((failure) =>
-                failure.kind === "unbacked"
-                  ? failure.sentences.map((each) => `[unbacked] ${each}`)
-                  : [],
-              ),
-            ].join("\n"),
-          };
-        },
-      }),
-    ),
-    async open(base) {
-      const dated = await mkdtemp(join(tmpdir(), "incarnamind-paired-dated-"));
-      const documents =
-        name === "papers"
-          ? await fetchPapers(cacheDir, base.log)
-          : name === "reports"
-            ? await reports()
-            : name === "dated"
-              ? await writeDatedDocuments(dated)
-              : await fetchReserves(cacheDir, base.log);
-      const library = await openLibrary({
-        ...base,
-        name: `paired-${name}`,
-        documents,
-        examples: join(root, "resources", "examples"),
-      });
-      return {
-        library,
-        async close() {
-          await library.close();
-          await rm(dated, { recursive: true, force: true });
-        },
-      };
-    },
-  }));
 }
 
 /** What a Document states, all of it or for its own term, or what may read either way: Supported is right for these. */

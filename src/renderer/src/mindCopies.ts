@@ -10,9 +10,10 @@
  */
 import * as Y from "yjs";
 import type { EditCause, MindAccess } from "../../core/api";
-import { clientId } from "./clientId";
+import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
 import { core } from "./core";
 import { describeError } from "./errors";
+import { applyKeepingTyping } from "./keptTyping";
 
 /** Marks changes that came from the core, so they aren't sent back to it. */
 export const FROM_CORE = Symbol("from the core");
@@ -28,15 +29,52 @@ interface Taker {
 /** Each copy that asked to take an edit's updates, by the edit's request. */
 const takers = new Map<string, Set<Taker>>();
 
-/** How many copies of each Mind this window has open: the note's worth one watch, not each. */
-const copiesOpen = new Map<string, number>();
-
 interface SentUpdate {
   promise: Promise<boolean>;
 }
 
 /** The changes this window sent for each Mind that the core does not have yet. */
 const sent = new Map<string, Set<SentUpdate>>();
+
+/** What sends a change of each copy the User can edit to the core. */
+const senders = new WeakMap<Y.Doc, (update: Uint8Array) => void>();
+
+const grouped = new WeakMap<Y.Doc, Uint8Array[]>();
+
+// Undo needs separate transactions to set a Proposal aside and write the accepted text.
+// A quit between two saves must never leave the Note with only the removal (#4230).
+export function asOneMindUpdate<T>(doc: Y.Doc, origins: readonly object[], edit: () => T): T {
+  const send = senders.get(doc);
+  if (!send || grouped.has(doc)) return edit();
+  const updates: Uint8Array[] = [];
+  const rollback = new Y.UndoManager(doc, {
+    trackedOrigins: new Set(origins),
+    captureTimeout: Number.MAX_SAFE_INTEGER,
+  });
+  grouped.set(doc, updates);
+  try {
+    return edit();
+  } catch (error) {
+    // Keep the rollback in the same update. Later typing can depend on both transactions.
+    while (rollback.undoStack.length > 0) rollback.undo();
+    throw error;
+  } finally {
+    rollback.destroy();
+    grouped.delete(doc);
+    if (updates.length > 0) send(Y.mergeUpdates(updates));
+  }
+}
+
+/** Applies a program's write on its own Note to `doc`, keeping the User's typing it removed (#4632). */
+export function applyOwnWrite(doc: Y.Doc, update: Uint8Array, origin: symbol): void {
+  const send = senders.get(doc);
+  if (!send) {
+    Y.applyUpdate(doc, update, origin);
+    return;
+  }
+  const kept = applyKeepingTyping(doc, update, origin);
+  if (kept) send(kept);
+}
 
 /**
  * Prevents incoming core updates from mutating a Mind's Yjs document while an open editor for it
@@ -111,7 +149,6 @@ export function openMindCopy(
   const local = new Y.Doc();
   let active = true;
   let closed = false;
-  let watching = false;
   let editable = false;
   const deferred: { update: Uint8Array; cause?: EditCause }[] = [];
   let stopWaitingComposition: (() => void) | null = null;
@@ -120,6 +157,8 @@ export function openMindCopy(
     const taker =
       cause && [...(takers.get(cause.requestId) ?? [])].find((each) => each.doc === local);
     if (cause && taker) taker.take(update, cause);
+    else if (cause?.requestId === agentOwnChangeRequestId(mindId))
+      applyOwnWrite(local, update, FROM_CORE);
     else Y.applyUpdate(local, update, FROM_CORE);
   };
   const flushBeforeApply = () => {
@@ -200,7 +239,10 @@ export function openMindCopy(
     return entry.promise;
   };
   const send = (update: Uint8Array, origin: unknown) => {
-    if (origin !== FROM_CORE && origin !== EDIT_FROM_CORE && editable) void store(update, true);
+    if (origin === FROM_CORE || origin === EDIT_FROM_CORE || !editable) return;
+    const updates = grouped.get(local);
+    if (updates) updates.push(update);
+    else void store(update, true);
   };
   let sending = false;
   core.openMind(mindId).then(
@@ -216,15 +258,8 @@ export function openMindCopy(
       Y.applyUpdate(local, state, FROM_CORE);
       if (editable) {
         local.on("update", send);
+        senders.set(local, (update) => void store(update, true));
         sending = true;
-      }
-      watching = true;
-      const copies = copiesOpen.get(mindId) ?? 0;
-      copiesOpen.set(mindId, copies + 1);
-      if (copies === 0) {
-        core.watchComparisonMind({ mindId, clientId }).catch((error: unknown) => {
-          console.warn("This window couldn't watch the Mind's comparison tables.", error);
-        });
       }
       opened({ access, doc: local });
     },
@@ -241,15 +276,7 @@ export function openMindCopy(
     deferred.length = 0;
     stopListening();
     if (sending) local.off("update", send);
-    if (watching) {
-      const copies = (copiesOpen.get(mindId) ?? 1) - 1;
-      if (copies <= 0) {
-        copiesOpen.delete(mindId);
-        core.unwatchComparisonMind({ mindId, clientId }).catch((error: unknown) => {
-          console.warn("This window couldn't stop watching the Mind's comparison tables.", error);
-        });
-      } else copiesOpen.set(mindId, copies);
-    }
+    senders.delete(local);
     core.closeMind(mindId).catch((error: unknown) => {
       console.warn("The Mind's copy couldn't be closed.", error);
     });

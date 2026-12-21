@@ -151,7 +151,7 @@ export function citedTextKept(
 
 /** What a Citation needs of a live Document: whether it is there, its name, and a web page's address. */
 export type LiveDocument = Pick<Document, "id" | "contentHash"> &
-  Partial<Pick<Document, "name" | "title" | "speakers" | "web">>;
+  Partial<Pick<Document, "name" | "title" | "speakers" | "web" | "notCited">>;
 
 /** A list of Documents by ID, and by content: one of each content's copies, the same each time. */
 interface DocumentIndex {
@@ -187,16 +187,14 @@ function indexOf(documents: readonly LiveDocument[]): DocumentIndex {
 }
 
 /** The live Document a Citation opens: its own, or one with the same content added again after it was deleted. */
-export function liveDocumentOf(
+export function liveDocumentOf<T extends LiveDocument>(
   attributes: Partial<Pick<CitationAttributes, "documentId" | "contentHash">>,
-  documents: readonly LiveDocument[],
-): LiveDocument | undefined {
+  documents: readonly T[],
+): T | undefined {
   const { byId, byContent } = indexOf(documents);
   const own = attributes.documentId || null;
-  return (
-    (own === null ? undefined : byId.get(own)) ??
-    (attributes.contentHash ? byContent.get(attributes.contentHash) : undefined)
-  );
+  return ((own === null ? undefined : byId.get(own)) ??
+    (attributes.contentHash ? byContent.get(attributes.contentHash) : undefined)) as T | undefined;
 }
 
 /**
@@ -241,6 +239,14 @@ export function withShownName<T extends Named>(
 }
 
 /**
+ * Whether the User said a scan's quote matches the page (#535): it is found on their word, though a
+ * word of it may have been misread. It stands only for the check it was given for: a later check
+ * that isn't that one isn't found by it.
+ */
+export const pageConfirmed = (cited: Partial<CitationAttributes>): boolean =>
+  cited.pageChecked === true && cited.check === "cant-check" && cited.checkReason === "unsure-word";
+
+/**
  * The badge state of a Citation, given the User's live Documents (null while
  * they are loading) and the text kept of Documents unlinked with their Linked
  * folder. The check result stored when the Answer finished stands, unless the
@@ -255,13 +261,7 @@ export function citationState(
   keptInside: string | null = null,
   screens: readonly string[] = [],
 ): CitationState {
-  // Matches the page makes it found on the User's word, though a word of it may have been misread
-  // (#535). It stands only for the check it was given for: a later check that isn't that one isn't
-  // found by it.
-  const confirmed =
-    attributes.pageChecked === true &&
-    attributes.check === "cant-check" &&
-    attributes.checkReason === "unsure-word";
+  const confirmed = pageConfirmed(attributes);
   const check = confirmed ? "found" : (attributes.check ?? "checking");
   const reason = confirmed ? null : (attributes.checkReason ?? null);
   const location = citationLocation(attributes);

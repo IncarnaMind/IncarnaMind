@@ -14,7 +14,7 @@ import {
   type Meeting,
   type MeetingHelpKind,
 } from "../../src/core";
-import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
+import { asQuoteChecked, pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { markersOf, momentFound, quoteLines, quoteState } from "../../src/shared/helpQuotes";
 import { readHelpReply } from "../../src/shared/helpReplyRead";
@@ -1056,4 +1056,107 @@ describe("a reply is kept, checked and read again as the panel shows it (#2925)"
       expect(marks(after)[0]?.passed).toBe(true);
     },
   );
+
+  test("asQuoteChecked and withAnswerChecks carry supported, unsupported (with covered/uncovered/missing), calculated, and table-cell judgements (#4689)", () => {
+    const baseCitation = (marker: number, extra: Record<string, unknown> = {}) => ({
+      marker,
+      documentId: "doc-1",
+      documentName: "Price sheet",
+      contentHash: "h1",
+      passageId: "p-1",
+      pageFrom: 1,
+      pageTo: 1,
+      location: { kind: "page" as const, from: 1, to: 1 },
+      quote: "Enterprise is $45 a seat.",
+      check: "found" as const,
+      checkReason: null,
+      ...extra,
+    });
+
+    // asQuoteChecked turns a waiting citation on a done Answer into check: "found"
+    const checkingBlocks = [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Price is $45 " },
+          { type: "citation", attrs: { ...baseCitation(1), check: "checking" } },
+          { type: "text", text: "." },
+        ],
+      },
+    ];
+    const quoteChecked = asQuoteChecked(checkingBlocks, "done");
+    expect(quoteChecked[0]?.content?.[1]?.attrs?.check).toBe("found");
+
+    // withAnswerChecks handles trailing text, unsupported judgements with covered/uncovered/missing,
+    // calculated sentences (skipped), and table cells (`carriedChecks`, `judgementOf`)
+    const answer = {
+      kind: "answer" as const,
+      id: "ans-checks",
+      conversationId: "conv-1",
+      questionId: "q-1",
+      text: [
+        "Intro note. All regions grew fast [^1]. Trailing remark.",
+        "",
+        "| Plan | Note |",
+        "| --- | --- |",
+        "| Enterprise | Includes SSO [^2] |",
+        "| Pro [^3] | Adds SAML [^4] |",
+      ].join("\n"),
+      citations: [
+        baseCitation(1, {
+          check: "unsupported",
+          verdict: "Only Europe grew fast.",
+          unstated: {
+            covered: 1,
+            uncovered: 2,
+            missing: ["Asia", "Americas"],
+          },
+          judgedAt: "2026-03-01T10:00:00.000Z",
+        }),
+        baseCitation(2, {
+          check: "found",
+          quote: "Enterprise includes single sign-on.",
+          judgedAt: "2026-03-01T10:00:00.000Z",
+        }),
+        baseCitation(3, {
+          check: "unsupported",
+          quote: "Pro tier is available.",
+          verdict: "Pro does not include SAML.",
+          judgedAt: "2026-03-01T10:00:00.000Z",
+        }),
+        baseCitation(4, {
+          check: "found",
+          quote: "SAML is Enterprise-only.",
+          judgedAt: "2026-03-01T10:00:00.000Z",
+        }),
+      ],
+      figures: [],
+      analyses: [],
+      model: { providerId: "prov-1", modelId: "local-model" },
+      status: "done" as const,
+      errorKind: null,
+      errorMessage: null,
+      errorSignInRoute: null,
+      errorTooLong: null,
+      citationSupport: "tools" as const,
+      toolCalls: [],
+      textOrigin: null,
+      read: null,
+      steps: null,
+      createdAt: "2026-03-01T10:00:00.000Z",
+      updatedAt: "2026-03-01T10:00:00.000Z",
+    };
+
+    const carried = withAnswerChecks(pageBlocks(answer), answer, null);
+    const json = JSON.stringify(carried);
+    expect(json).toContain('"state":"unsupported"');
+    expect(json).toContain('"reason":"Only Europe grew fast."');
+    expect(json).toContain('"covered":1');
+    expect(json).toContain('"uncovered":2');
+    expect(json).toContain("Intro note.");
+    expect(json).toContain("Trailing remark.");
+    expect(json).toContain('"state":"supported"');
+    // A multi-cited table row that isn't supported cannot say which cell failed, so neither cell carries a claimCheck mark.
+    expect(json).not.toContain('"says":"Pro does not include SAML."');
+  });
 });

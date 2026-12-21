@@ -14,19 +14,21 @@ import type {
   FileCheckResult,
 } from "../../core/api";
 import type { MessageKey } from "../../shared/i18n";
-import { heardOwnAiStart } from "./askedAgent";
+import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
+import { type CheckedItem, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
+import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
 import { heardReplyStart } from "./replyCheck";
 import { useAppStore } from "./store";
 
 export type { CheckItem };
 
 /** A file's check that ended with something to say: why it gave nothing, or what it checked. */
-export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }>;
+export type FileCheckOutcome = Exclude<FileCheckResult, { kind: "cancelled" }> | OwnAiRefusal;
 
 /** How the window names an item's check while its target may not exist yet. */
 export const itemKey = (item: CheckItem): string => {
@@ -41,7 +43,9 @@ export const useItemChecks = create<{
   running: Readonly<Record<string, true>>;
   /** How a file's last check ended, when it says something, by `itemKey`. */
   outcomes: Readonly<Record<string, FileCheckOutcome>>;
-}>(() => ({ running: {}, outcomes: {} }));
+  /** The file's contentHash when its outcome was recorded, by `itemKey`. */
+  outcomeHashes: Readonly<Record<string, string>>;
+}>(() => ({ running: {}, outcomes: {}, outcomeHashes: {} }));
 
 const setRunning = (key: string, on: boolean) =>
   useItemChecks.setState((state) => {
@@ -51,12 +55,26 @@ const setRunning = (key: string, on: boolean) =>
     return { running };
   });
 
-const setOutcome = (key: string, outcome: FileCheckOutcome | null) =>
+const currentHashOf = (item: CheckItem): string | undefined => {
+  if (item.kind !== "file") return undefined;
+  if (item.contentHash) return item.contentHash;
+  const { documents } = useAppStore.getState();
+  return documents.find((doc) => doc.id === item.documentId)?.contentHash;
+};
+
+const setOutcome = (key: string, outcome: FileCheckOutcome | null, hash?: string) =>
   useItemChecks.setState((state) => {
     const outcomes = { ...state.outcomes };
-    if (outcome) outcomes[key] = outcome;
-    else delete outcomes[key];
-    return { outcomes };
+    const outcomeHashes = { ...state.outcomeHashes };
+    if (outcome) {
+      outcomes[key] = outcome;
+      if (hash) outcomeHashes[key] = hash;
+      else delete outcomeHashes[key];
+    } else {
+      delete outcomes[key];
+      delete outcomeHashes[key];
+    }
+    return { outcomes, outcomeHashes };
   });
 
 /** Forgets how an item's last check ended, once its problem is dealt with. */
@@ -138,6 +156,7 @@ async function follow(
   item: CheckItem,
   start: CheckItemStart,
   retry?: (allDocuments?: boolean) => void,
+  startHash?: string | null,
 ): Promise<boolean> {
   switch (start.kind) {
     case "refused":
@@ -153,28 +172,45 @@ async function follow(
         return true;
       }
       if (start.result && start.result.kind !== "cancelled")
-        setOutcome(itemKey(item), start.result);
+        setOutcome(itemKey(item), start.result, startHash ?? currentHashOf(item));
       return true;
     case "own-ai":
-      return item.kind === "reply"
-        ? heardReplyStart(item.turnId, start.start)
-        : heardOwnAiStart(start.targetId, start.start);
+      if (item.kind === "reply") return heardReplyStart(item.turnId, start.start);
+      if (item.kind !== "note") {
+        const refused = ownAiRefusalOf(start.start);
+        if (refused) {
+          forgetAsked({ kind: "check", mindId: start.targetId });
+          setOutcome(itemKey(item), refused, startHash ?? currentHashOf(item));
+          return true;
+        }
+      }
+      return heardOwnAiStart(start.targetId, start.start);
     case "ask": {
       if (item.kind === "reply") return heardReplyStart(item.turnId, null);
       const asked = await askFirstAgent(start.targetId, { kind: "check" });
       if (asked === "none") {
         // The card says why nothing checked it: for a Note, as its own run would, such as an AI
-        // of the User's that can't read it; for a file or a Canvas, no model and no AI to ask.
+        // of the User's that can't read it; for a file or a Canvas, no model and no AI to ask, or
+        // only one that checks in a Note's conversation (#4343).
         if (item.kind === "note") {
           await startCheckAsking(item.mindId);
           return true;
         }
-        setOutcome(itemKey(item), { kind: "not-asked", reason: "not-ready" });
+        setOutcome(
+          itemKey(item),
+          start.conversationOnly
+            ? { kind: "not-asked", reason: "conversation-only", ...start.conversationOnly }
+            : { kind: "not-asked", reason: "not-ready" },
+          startHash ?? currentHashOf(item),
+        );
       }
       return asked === "asked";
     }
   }
 }
+
+const versionedOf = (item: CheckedItem, hash?: string): CheckedItem =>
+  item.kind === "file" && !item.contentHash && hash ? { ...item, contentHash: hash } : item;
 
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
@@ -187,6 +223,7 @@ export async function pressCheck(
   allDocuments = false,
 ): Promise<boolean> {
   const key = itemKey(item);
+  const startHash = currentHashOf(item);
   setOutcome(key, null);
   if (item.kind === "note") dismissCheckProblem(item.mindId);
   const runs = item.kind === "file" || item.kind === "canvas";
@@ -198,8 +235,19 @@ export async function pressCheck(
       ...(page && { page }),
       ...(allDocuments && { allDocuments: true }),
     });
-    if (runs) setRunning(key, false);
-    return await follow(item, start, (all) => void pressCheck(item, pairingId, page, all === true));
+    if (runs && start.kind !== "refused") {
+      const versioned = versionedOf(item, startHash);
+      noteItemTarget(versioned, start.targetId);
+      if (start.kind === "app" || (start.kind === "own-ai" && start.start.kind === "stopped")) {
+        await readCheckDocNow(versioned, start.targetId);
+      }
+    }
+    return await follow(
+      item,
+      start,
+      (all) => void pressCheck(item, pairingId, page, all === true),
+      startHash,
+    );
   } catch (error) {
     useAppStore.getState().reportError(error);
     return false;
@@ -213,12 +261,18 @@ export async function pressCheck(
  * when that AI can't run it now and the line says why; false when it can only be asked by its link.
  */
 export async function checkInBackground(item: CheckItem, pairingId: string): Promise<boolean> {
+  const startHash = currentHashOf(item);
   const start = await core.checkItem({ item, pairingId });
   if (start.kind === "refused") {
     useAppStore.getState().reportError(new Error(refusalWords(start.made)));
     return true;
   }
-  return start.kind === "own-ai" && (await follow(item, start));
+  if (start.kind === "own-ai" && (item.kind === "file" || item.kind === "canvas")) {
+    const versioned = versionedOf(item, startHash);
+    noteItemTarget(versioned, start.targetId);
+    if (start.start.kind === "stopped") await readCheckDocNow(versioned, start.targetId);
+  }
+  return start.kind === "own-ai" && (await follow(item, start, undefined, startHash));
 }
 
 /** Stops the item's check, whoever runs it: what is done stays. */

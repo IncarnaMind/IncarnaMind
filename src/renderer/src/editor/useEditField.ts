@@ -1,7 +1,9 @@
 import type { VirtualElement } from "@floating-ui/dom";
 import { type Editor, posToDOMRect } from "@tiptap/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { noteBusy, setMenuShows, useEdits } from "../editWithAi";
+import { noteAskShownNow } from "../ownAiInNote";
 import { selectionForEdit } from "./editSelection";
 import { holdSelection } from "./heldSelection";
 import { blockAt } from "./writingPlace";
@@ -48,6 +50,9 @@ export function useEditField(editor: Editor, edit: EditWithAiField | undefined, 
   const send = () => {
     const instruction = text.trim();
     if (!edit || instruction === "" || working.current) return;
+    if (noteAskShownNow(edit.mindId) && instruction.length > MAX_NOTE_ASK_CHARS) {
+      return;
+    }
     if (useEdits.getState().pending[edit.mindId]) {
       noteBusy(edit.mindId, { blockId: null, at: Date.now() });
       setPhase("settled");
