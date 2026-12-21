@@ -21,7 +21,9 @@ export type ChangedCause =
 export function wroteSince(kept: ToldVersionsState | undefined, then: ToldVersionEntry): boolean {
   if (!kept || then.settled === kept.wrote) return false;
   const since = kept.told.slice(kept.told.indexOf(then) + 1);
-  return since.some((each) => each.act !== "read" || each.settled === kept.wrote);
+  return since.some(
+    (each) => (each.act !== "read" && each.act !== "given") || each.settled === kept.wrote,
+  );
 }
 
 /** Who changed a Note since the version a write names: its own last write, another AI or the User. */

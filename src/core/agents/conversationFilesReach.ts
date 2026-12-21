@@ -58,10 +58,21 @@ export function computeConversationReach(
       : documentsReadBy(deps, admitted, reached);
     const noteTranscriptList = deps.noteTranscripts();
     const transcripts = new Set(noteTranscriptList.map((each) => each.documentId));
+    const exampleDocs = new Set(
+      deps.exampleNotes().flatMap((id) => deps.exampleDocuments(id) ?? []),
+    );
+    const folderIds = deps.folders().map((folder) => folder.id);
+    const inUserFolders = new Set(folderIds.length === 0 ? [] : deps.documentsIn(folderIds));
     const liveDocs = deps.liveDocuments();
     let notSharedCount = 0;
     for (const doc of liveDocs) {
-      if (deps.citedOutside(doc.id) || transcripts.has(doc.id)) continue;
+      if (
+        deps.citedOutside(doc.id) ||
+        transcripts.has(doc.id) ||
+        (exampleDocs.has(doc.id) && !inUserFolders.has(doc.id))
+      ) {
+        continue;
+      }
       if (!readableAll.has(doc.id)) notSharedCount += 1;
     }
     if (nothingShared) {
@@ -291,6 +302,7 @@ export function createConversationFilesAgentHelpers<
           setAccess: (access: AgentAccess) => {
             sharedAccess = access;
           },
+          mindId: front.mindId,
           prepareCheck: (access: AgentAccess, again?: boolean) =>
             deps.prepareCheckFor(access, pairingId, front.mindId, again),
           log: deps.log,

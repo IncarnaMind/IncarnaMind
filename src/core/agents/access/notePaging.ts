@@ -243,6 +243,8 @@ export function createNotePaging(
   };
   const keptLine = (mindId: string): { kept?: string } =>
     deps.typedInRemoved?.(mindId) ? { kept: t("agents.propose.keptTyping") } : {};
+  const peekKeptLine = (mindId: string): { kept?: string } =>
+    deps.peekTypedInRemoved?.(mindId) ? { kept: t("agents.propose.keptTyping") } : {};
   const namedPagingHost = {
     pageChars: MIND_PAGE_CHARS,
     pipeTableAt,
@@ -286,6 +288,7 @@ export function createNotePaging(
     page,
     fittedPage,
     keptLine,
+    peekKeptLine,
     namedPagingHost,
     namingOf,
     versionKey,

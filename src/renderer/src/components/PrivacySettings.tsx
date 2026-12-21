@@ -181,7 +181,9 @@ export function PrivacySettings() {
         )}
         <SettingsHelp className="flex flex-col gap-1">
           <p>{t("privacy.traffic.intro")}</p>
-          <p>{t(choices?.usageData.available ? "privacy.intro.usageData" : "privacy.intro")}</p>
+          {choices !== null && (
+            <p>{t(choices.usageData.available ? "privacy.intro.usageData" : "privacy.intro")}</p>
+          )}
         </SettingsHelp>
         <div className="px-4">
           <ModelRuntimeFolderLine />
@@ -219,7 +221,7 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
-      <AiUseSettings usageDataAvailable={choices?.usageData.available === true} />
+      <AiUseSettings usageDataAvailable={choices ? choices.usageData.available : null} />
 
       {/* Only a copy built with a crash-report address can send reports, so only it offers them. */}
       {choices?.crashReports.available && (
