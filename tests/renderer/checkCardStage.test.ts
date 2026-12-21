@@ -372,6 +372,47 @@ describe("where the card says the Note's check stands", () => {
     expect(stage).toEqual({ kind: "partly-checked", at: later, edited: 1, sentences: 1 });
   });
 
+  // protects=#4884: once a check has finished (done or clean), cardStageOf reports the newest check's time across checkedAt and lastCheckedAt; fails_when=finished stages keep the older checkedAt instead of newestCheckAt
+  test("finished done and clean stages show the newest check's time (#4884)", () => {
+    const earlier = "2026-11-02T10:00:00.000Z";
+    const later = "2026-11-02T11:30:00.000Z";
+
+    const cleanNewerLast = health({
+      ...CLEAN,
+      checkedAt: earlier,
+      lastCheckedAt: later,
+    });
+    expect(stageOf(cleanNewerLast, run())).toEqual({
+      kind: "clean",
+      at: later,
+      sentences: 3,
+    });
+
+    const cleanNewerStanding = health({
+      ...CLEAN,
+      checkedAt: later,
+      lastCheckedAt: earlier,
+    });
+    expect(stageOf(cleanNewerStanding, run())).toEqual({
+      kind: "clean",
+      at: later,
+      sentences: 3,
+    });
+
+    const doneNewerLast = health({
+      checkable: 3,
+      supported: 2,
+      supportedAt: [1, 5],
+      toCheck: [9],
+      checkedAt: earlier,
+      lastCheckedAt: later,
+    });
+    expect(stageOf(doneNewerLast, run())).toEqual({
+      kind: "done",
+      at: later,
+    });
+  });
+
   // protects=#4863: a changed sentence whose Citation isn't found is counted in look only (never twice as waiting) and never hides the row for a never-checked sentence; fails_when=edited includes lookClaims positions and hides toCheck row
   test("a changed sentence whose Citation isn't found is not counted twice and does not hide a never-checked sentence (#4863)", () => {
     const mixed = health({
