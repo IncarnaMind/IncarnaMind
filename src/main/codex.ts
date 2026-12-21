@@ -14,8 +14,8 @@
  * ends and swept at the next start if the app didn't live to remove it.
  */
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
@@ -130,11 +130,6 @@ const toml = (value: string | readonly string[]) =>
     /[&|<>^%!()\u007f]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
-
-const userCodexHomeOf = (environment: Readonly<Record<string, string | undefined>>): string =>
-  environment.CODEX_HOME && environment.CODEX_HOME !== ""
-    ? resolve(environment.CODEX_HOME)
-    : join(environment.HOME || environment.USERPROFILE || homedir(), ".codex");
 
 export type { CodexUserProvider };
 
@@ -254,7 +249,7 @@ async function prepareProviderLaunch(
     console.info("Codex custom provider API key is missing; the check did not start.");
     return "settings-invalid";
   }
-  const tomlConfig = serializeCodexProviderConfig(userProvider, userCodexHomeOf(environment));
+  const tomlConfig = serializeCodexProviderConfig(userProvider);
   if (tomlConfig === null) {
     console.info("Codex custom provider configuration could not be serialized safely.");
     return "settings-invalid";

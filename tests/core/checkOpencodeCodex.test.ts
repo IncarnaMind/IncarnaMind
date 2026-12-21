@@ -246,6 +246,24 @@ describe("public-interface Check on OpenCode and Codex", () => {
       { model_provider: "custom", model_providers: { custom: { env_key: "MISSING_TEST_KEY" } } },
       "settings-invalid",
     ],
+    [
+      "signed-out",
+      {
+        model_provider: "custom",
+        model_providers: { custom: { env_key: "", auth: { command: "/bin/tok" } } },
+      },
+      "settings-invalid",
+    ],
+    [
+      "signed-out",
+      {
+        model_provider: "custom",
+        model_providers: {
+          custom: { auth: { command: "/bin/tok", cwd: "scripts/auth" } },
+        },
+      },
+      "settings-invalid",
+    ],
   ])(
     "reports the Codex settings problem: %s",
     async (mode, config, problem) => {
