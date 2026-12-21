@@ -954,7 +954,7 @@ function MindEditorView({
     const end = Selection.atEnd(tr.doc);
     if (!tr.selection.eq(end)) tr.setSelection(end);
     if (typed) tr.insertText(typed);
-    editor.view.dispatch(tr.scrollIntoView());
+    if (tr.docChanged || tr.selectionSet) editor.view.dispatch(tr.scrollIntoView());
     focusNow(editor);
     useAppStore.getState().bodyFocused();
   }, [bodyHere, editor]);
