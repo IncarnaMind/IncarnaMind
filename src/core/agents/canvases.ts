@@ -16,7 +16,6 @@ import {
   type CanvasFileRecord,
   type StoredCanvas,
 } from "../canvases";
-import { withCanvasUserName } from "../canvases/markers";
 import { shownWithUserName, type UserNameOptions } from "../meetings/userName";
 import type { AdmittedPairing } from "./access";
 import { type CanvasRefusal, canvasRefusals } from "./canvasRefusals";
@@ -223,15 +222,17 @@ export function createCanvasTools(context: CanvasToolContext) {
     };
   };
 
+  const nameTitle = (raw: string, who = context.userName?.()) =>
+    shownWithUserName(raw, who?.name ?? null, false, { ...who?.options, format: "plain" });
+
+  const nameHtml = async (raw: string, who = context.userName?.()) =>
+    who?.name != null && (raw.includes("{") || raw.includes("｛"))
+      ? (await import("../canvases/markers")).withCanvasUserName(raw, who.name, who.options)
+      : raw;
+
   return {
     publishCanvas(input: CanvasesInput): Promise<AgentCanvasPublished> {
-      const who = context.userName?.();
-      const named = shownWithUserName(
-        typeof input?.title === "string" ? input.title.trim() : "",
-        who?.name ?? null,
-        false,
-        { ...who?.options, format: "plain" },
-      );
+      const named = nameTitle(typeof input?.title === "string" ? input.title.trim() : "");
       return call("publish_canvas", named, [WRITES_LIBRARY], async (pairing) => {
         mayWrite(pairing);
         const rawTitle = text(input?.title, "title", MAX_TITLE_CHARS);
@@ -240,11 +241,8 @@ export function createCanvasTools(context: CanvasToolContext) {
         const folder = context.placeToWriteIn(pairing, input?.folderId);
         withinHourlyLimit(pairing);
         const nowWho = context.userName?.();
-        const title = shownWithUserName(rawTitle, nowWho?.name ?? null, false, {
-          ...nowWho?.options,
-          format: "plain",
-        });
-        const html = withCanvasUserName(rawHtml, nowWho?.name ?? null, nowWho?.options);
+        const title = nameTitle(rawTitle, nowWho);
+        const html = await nameHtml(rawHtml, nowWho);
         const citations = await citationsOf(pairing, html);
         const { canvas, files, refused } = await deps.canvases
           .publish({
@@ -355,17 +353,8 @@ export function createCanvasTools(context: CanvasToolContext) {
         }
         withinHourlyLimit(pairing);
         const nowWho = context.userName?.();
-        const title =
-          rawTitle === undefined
-            ? undefined
-            : shownWithUserName(rawTitle, nowWho?.name ?? null, false, {
-                ...nowWho?.options,
-                format: "plain",
-              });
-        const html =
-          rawHtml === undefined
-            ? undefined
-            : withCanvasUserName(rawHtml, nowWho?.name ?? null, nowWho?.options);
+        const title = rawTitle === undefined ? undefined : nameTitle(rawTitle, nowWho);
+        const html = rawHtml === undefined ? undefined : await nameHtml(rawHtml, nowWho);
         const citations = html === undefined ? null : await citationsOf(pairing, html);
         const updated = await deps.canvases
           .update(canvas.id, basedOn, {
