@@ -4,6 +4,7 @@
  */
 import { type ColourContext, DEFAULT_COLOUR_MAP, readTheme } from "./drawingml";
 import type { Sheet, Workbook } from "./grid";
+import { isoDateToSerial } from "./numbers";
 import {
   type ChartReadResult,
   type ChartSourceRange,
@@ -215,6 +216,8 @@ export function createWorkbookChartResolver(
       if (!coords) return null;
       let pastLimit = false;
       const labels: string[] = [];
+      const serials: (number | null)[] = [];
+      let firstFormat: string | null = null;
       for (const { sheet, row, col } of coords) {
         const outcome = classifyWorkbookCell(workbook, index, worked, date1904, sheet, row, col);
         if (outcome.kind === "unknown") {
@@ -222,10 +225,22 @@ export function createWorkbookChartResolver(
           pastLimit = true;
           continue;
         }
-        labels.push(displayAt(sheet, row, col));
+        const shown = displayAt(sheet, row, col);
+        labels.push(shown);
+        serials.push(outcome.kind === "number" ? outcome.value : isoDateToSerial(shown, date1904));
+        if (firstFormat === null) {
+          const fmt = formatCodeAt(sheet, workbook, row, col);
+          if (fmt && !/^general$/i.test(fmt.trim())) firstFormat = fmt;
+        }
       }
       if (pastLimit) return { status: "past-limit", expectedCount: coords.length, range };
-      return { status: "ok", labels, range };
+      return {
+        status: "ok",
+        labels,
+        ...(serials.some((s) => s !== null) && { serials }),
+        ...(firstFormat !== null && { format: firstFormat }),
+        range,
+      };
     },
     resolveValues(formula, plotVisOnly) {
       const parsed = parseFormulaAreas(formula, workbook, sheetMap, nameIndex);

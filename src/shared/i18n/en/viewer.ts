@@ -188,6 +188,7 @@ export const messages = {
   "viewer.sheet.chart.kind.area": "Area chart",
   "viewer.sheet.chart.kind.pie": "Pie chart",
   "viewer.sheet.chart.kind.doughnut": "Doughnut chart",
+  "viewer.sheet.chart.kind.combo": "Combo chart",
   "viewer.sheet.csv": "CSV",
   "viewer.sheet.empty": "This sheet is empty.",
   "viewer.sheet.grid": "Sheet {name}",

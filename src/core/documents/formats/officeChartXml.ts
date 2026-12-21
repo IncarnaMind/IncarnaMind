@@ -20,7 +20,7 @@ import {
   MAX_FORMULA_LENGTH,
   MAX_SLIDE_POINTS,
 } from "./officeChartTypes";
-import { child, elements, local, parseXml, textOf, type XmlElement } from "./xml";
+import { child, elements, local, textOf, type XmlElement } from "./xml";
 
 export const isGeneralFormat = (code: string | null | undefined): boolean =>
   code !== null && code !== undefined && /^general$/i.test(code.trim());
@@ -253,9 +253,10 @@ export function formatCachedCategories(
   cat: XmlElement,
   values: string[],
   date1904: boolean,
+  forceDate = false,
 ): string[] {
   const fmt = cachedFormat(cat);
-  if (!fmt || !isDateFormat(fmt)) return values;
+  if (!forceDate && (!fmt || !isDateFormat(fmt))) return values;
   return values.map((raw) => {
     const n = Number(raw);
     return raw !== "" && Number.isFinite(n) ? serialToIso(n, date1904) : raw;
@@ -275,27 +276,4 @@ export function chartKindName(group: XmlElement | undefined): string | null {
         .replace(/3D/, "")
         .replace(/Chart$/, "")
     : null;
-}
-
-/** A chart's text for its labelled box: title, then each direct shown series with its values. */
-export function chartLines(xml: string): string[] {
-  const root = parseXml(xml);
-  const chart = child(root, "chart");
-  if (!chart) return [];
-  const lines: string[] = [];
-  const title = chartTitleOf(chart);
-  if (title) lines.push(title);
-  const plot = child(chart, "plotArea");
-  if (!plot) return lines;
-  for (const group of directChartGroups(plot)) {
-    for (const series of directSeries(group)) {
-      const tx = child(series, "tx");
-      const name = tx ? (cached(tx)[0] ?? textOf(child(tx, "v") ?? "")).trim() : "";
-      const labels = cached(child(series, "cat"));
-      const numbers = cached(child(series, "val") ?? child(series, "yVal"));
-      const pairs = numbers.map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number));
-      lines.push([name, pairs.join(", ")].filter(Boolean).join(" — "));
-    }
-  }
-  return lines.filter(Boolean);
 }

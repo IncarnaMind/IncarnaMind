@@ -9,6 +9,9 @@ export const MAX_SLIDE_POINTS = 10_000;
 /** Excel's maximum formula length. */
 export const MAX_FORMULA_LENGTH = 8_192;
 
+export type ChartSeriesKind = "column" | "line" | "area";
+export type ChartTimeUnit = "days" | "months" | "years";
+
 export interface ChartSeries {
   name: string;
   values: (number | null)[];
@@ -21,6 +24,16 @@ export interface ChartSeries {
   labelFormat?: string | null;
   /** Per-point number formats when points in one series carry different formats. */
   pointFormats?: (string | null)[];
+  /** Plot kind for this series in a combination chart (#4908). */
+  kind?: ChartSeriesKind;
+  /** Stacking/clustering grouping of this series' chart group in a combination chart (#4908). */
+  grouping?: ChartData["grouping"];
+  /** Value axis this series plots against; defaults to `"primary"` (left). */
+  axis?: "primary" | "secondary";
+  /** Per-series data-label override when groups in a combo chart differ (#4908). */
+  dataLabels?: boolean;
+  /** Per-series Excel serial dates when a secondary group carries its own dates on a `c:dateAx` (#4908). */
+  dates?: (number | null)[];
 }
 
 export interface ChartAxisScale {
@@ -30,8 +43,31 @@ export interface ChartAxisScale {
   logBase?: number;
 }
 
+export interface ChartSecondaryAxis {
+  scale?: ChartAxisScale;
+  axisFormat: string | null;
+  percentStacked?: boolean;
+  gridlines?: boolean;
+  textColour?: string | null;
+  textSize?: number | null;
+  axisColour?: string | null;
+}
+
+export interface ChartDateAxis {
+  /** Excel serial date per category index (null when unparseable). */
+  dates: (number | null)[];
+  /** Explicit axis bounds in Excel serial days. */
+  min?: number;
+  max?: number;
+  /** Number format code for date-axis tick labels. */
+  format: string | null;
+  baseUnit?: ChartTimeUnit;
+  majorUnit?: number;
+  majorTimeUnit?: ChartTimeUnit;
+}
+
 export interface ChartData {
-  kind: "bar" | "column" | "line" | "area" | "pie" | "doughnut";
+  kind: "bar" | "column" | "line" | "area" | "pie" | "doughnut" | "combo";
   grouping: "clustered" | "stacked" | "percentStacked" | "standard";
   title: string | null;
   categories: string[];
@@ -68,6 +104,10 @@ export interface ChartData {
   date1904?: boolean;
   /** Workbook pies/doughnuts use absolute values for slice sizes and percentages, keeping sign on value labels. */
   absRoundSlices?: true;
+  /** Right-hand value axis when a chart plots series against a second value axis (#4908). */
+  secondaryAxis?: ChartSecondaryAxis;
+  /** Time-axis metadata when the horizontal axis is `<c:dateAx>` (#4908). */
+  dateAxis?: ChartDateAxis;
 }
 
 /** A local workbook range a chart draws from, for the unsupported-chart box's "select range" action. */
@@ -82,7 +122,13 @@ export interface ChartSourceRange {
 }
 
 export type ResolvedCategories =
-  | { status: "ok"; labels: string[]; range: ChartSourceRange | null }
+  | {
+      status: "ok";
+      labels: string[];
+      serials?: (number | null)[];
+      format?: string | null;
+      range: ChartSourceRange | null;
+    }
   | { status: "unreadable" | "too-many-points"; range: ChartSourceRange | null }
   | { status: "past-limit"; expectedCount: number | null; range: ChartSourceRange | null };
 

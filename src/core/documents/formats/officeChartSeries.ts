@@ -9,9 +9,12 @@ import {
   numberAttr,
   readFill,
 } from "./drawingml";
+import { seriesShowsDataLabels } from "./officeChartAxes";
+import { resolveCategoryData } from "./officeChartText";
 import {
   type ChartData,
   type ChartSeries,
+  type ChartSeriesKind,
   type ChartSourceRange,
   type ChartUnsupportedReason,
   type ChartValueResolver,
@@ -25,9 +28,7 @@ import {
   cachedEntries,
   cachedFormat,
   completeCachedNumbers,
-  completeCachedStrings,
   directSeries,
-  formatCachedCategories,
   formulaIn,
   ownFormat,
   pickLabelFormat,
@@ -39,6 +40,8 @@ export type ReadSeriesOutcome =
       kind: "ok";
       series: ChartSeries[];
       categories: string[];
+      dateSerials: (number | null)[];
+      categoryFormat: string | null;
       totalPoints: number;
       sourceRange: ChartSourceRange | null;
       axisFormat: string | null;
@@ -71,7 +74,7 @@ function pointLabelFormatsOf(ser: XmlElement): Map<number, string> {
 /** Reads every direct `<c:ser>` of `group`, resolving live workbook cells or falling back to caches. */
 export function readChartSeries(input: {
   group: XmlElement;
-  kind: ChartData["kind"];
+  kind: Exclude<ChartData["kind"], "combo">;
   grouping: ChartData["grouping"];
   round: boolean;
   plotVisOnly: boolean;
@@ -81,9 +84,14 @@ export function readChartSeries(input: {
   initialSource: ChartSourceRange | null;
   axisOwnFormat: string | null;
   axisSourceLinked: boolean;
+  isDateAxis?: boolean;
+  seriesIndexOffset?: number;
+  priorPoints?: number;
+  comboMeta?: { kind: ChartSeriesKind; axis: "primary" | "secondary" };
 }): ReadSeriesOutcome {
   const { group, kind, grouping, round, plotVisOnly, date1904, context, resolver } = input;
   const isWorkbook = resolver !== undefined;
+  const isDateAxis = input.isDateAxis === true;
   const allSeries = directSeries(group);
   const groupNoMarkers = kind === "line" && child(group, "marker")?.attrs.val === "0";
   const maxPoints = isWorkbook ? MAX_CHART_POINTS : MAX_SLIDE_POINTS;
@@ -93,10 +101,12 @@ export function readChartSeries(input: {
     : varyAttribute === "1" && allSeries.length === 1;
 
   let categories: string[] = [];
+  let dateSerials: (number | null)[] = [];
+  let categoryFormat: string | null = null;
   let sourceRange: ChartSourceRange | null = input.initialSource;
   let firstAxisFormat: string | null = null;
   let hasFirstAxisFormat = false;
-  let totalPoints = 0;
+  let totalPoints = input.priorPoints ?? 0;
 
   interface PendingSeries {
     ser: XmlElement;
@@ -177,39 +187,23 @@ export function readChartSeries(input: {
     }
     const cat = child(ser, "cat");
     if (categories.length === 0 && cat) {
-      const catFormula = formulaIn(cat);
-      if (isWorkbook && catFormula && catFormula.length > MAX_FORMULA_LENGTH) {
-        return { kind: "error", reason: "no-data", sourceRange: null };
+      const catRes = resolveCategoryData({
+        cat,
+        plotVisOnly,
+        date1904,
+        isDateAxis,
+        maxPoints,
+        valOrientation,
+        resolver,
+        sourceRange,
+      });
+      if (!catRes.ok) {
+        return { kind: "error", reason: catRes.reason, sourceRange: catRes.sourceRange };
       }
-      const resolvedCat =
-        catFormula && resolver
-          ? resolver.resolveCategories(catFormula, plotVisOnly, valOrientation)
-          : null;
-      if (resolvedCat) {
-        sourceRange ??= resolvedCat.range;
-        if (resolvedCat.status === "ok") {
-          categories = resolvedCat.labels;
-        } else if (resolvedCat.status === "past-limit") {
-          const catCache = cachedEntries(cat, maxPoints);
-          const saved = completeCachedStrings(catCache, resolvedCat.expectedCount);
-          if (!saved) {
-            return {
-              kind: "error",
-              reason: "no-data",
-              sourceRange: resolvedCat.range ?? sourceRange,
-            };
-          }
-          categories = formatCachedCategories(cat, saved, date1904);
-        } else {
-          return {
-            kind: "error",
-            reason: resolvedCat.status === "unreadable" ? "no-data" : "too-many-points",
-            sourceRange: resolvedCat.range ?? sourceRange,
-          };
-        }
-      } else {
-        categories = formatCachedCategories(cat, cached(cat, maxPoints), date1904);
-      }
+      categories = catRes.categories;
+      dateSerials = catRes.dateSerials;
+      categoryFormat = catRes.categoryFormat;
+      sourceRange = catRes.sourceRange;
     }
 
     if (!hasFirstAxisFormat) {
@@ -256,7 +250,7 @@ export function readChartSeries(input: {
         axis: labelAxisFallback,
       });
 
-    const order = numberAttr(child(ser, "idx"), "val", index);
+    const order = numberAttr(child(ser, "idx"), "val", (input.seriesIndexOffset ?? 0) + index);
     const fill = readFill(fillElement(child(ser, "spPr")), context);
     const line = child(child(ser, "spPr") ?? ser, "ln");
     const lineCol = line ? containerColour(fillElement(line), context) : null;
@@ -290,8 +284,23 @@ export function readChartSeries(input: {
       labelFormat: seriesLabelFormat,
       ...(!uniformFormat && { pointFormats }),
       ...(hideMarkers && { markers: false }),
+      ...(input.comboMeta && {
+        kind: input.comboMeta.kind,
+        grouping,
+        axis: input.comboMeta.axis,
+        dataLabels: seriesShowsDataLabels(ser, group),
+      }),
     };
   });
 
-  return { kind: "ok", series, categories, totalPoints, sourceRange, axisFormat };
+  return {
+    kind: "ok",
+    series,
+    categories,
+    dateSerials,
+    categoryFormat,
+    totalPoints,
+    sourceRange,
+    axisFormat,
+  };
 }
