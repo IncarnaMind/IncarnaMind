@@ -906,7 +906,9 @@ export function createAgentServer(
         only: z
           .array(z.string())
           .optional()
-          .describe("Sentence texts when asked about specific ones."),
+          .describe(
+            "Texts of the sentences, when the User asks to check only some. Just answer a question about a fact: it needs no check.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
