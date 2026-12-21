@@ -35,7 +35,12 @@ export function processedOf(
           reason: unread.forms ? "forms-unread" : "pages-unread",
           message: unreadMessage(unread),
         }
-      : { outcome: "no-text", pageCount, parts };
+      : {
+          outcome: "no-text",
+          pageCount,
+          parts,
+          ...(extracted.aliases && { aliases: extracted.aliases }),
+        };
     return { processed, firstPages, unreadable };
   }
   return {
@@ -47,6 +52,7 @@ export function processedOf(
       unread,
       parts,
       ...(extracted.textEncoding !== undefined && { textEncoding: extracted.textEncoding }),
+      ...(extracted.aliases && { aliases: extracted.aliases }),
       ...(extracted.fileAnnotations && { fileAnnotations: extracted.fileAnnotations }),
       shingles: shinglesOf(pages),
     },

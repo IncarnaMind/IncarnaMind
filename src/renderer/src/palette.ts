@@ -42,7 +42,18 @@ import { conversationLabel, openConversation } from "./conversations";
 import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
-import { type FindableKind, type FoundObject, findable } from "./finding";
+import {
+  bestNameOrAliasScore,
+  type FindableKind,
+  type Findings,
+  type FoundObject,
+  findable,
+  findings,
+  matchNameOrAlias,
+} from "./finding";
+
+export { type Findings, findings };
+
 import { currentTabOf } from "./layoutSlice";
 import { matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
@@ -212,22 +223,6 @@ export interface PaletteGroup {
   items: PaletteItem[];
 }
 
-/** The objects of each registered kind, read once for each change. */
-export interface Findings {
-  kinds: readonly { kind: FindableKind; objects: readonly FoundObject[] }[];
-  /** An object's name, by `refKey`. */
-  names: ReadonlyMap<string, string>;
-}
-
-export function findings(t: Translate): Findings {
-  const kinds = findable.all().map((kind) => ({ kind, objects: kind.objects(t) }));
-  const names = new Map<string, string>();
-  for (const { objects } of kinds) {
-    for (const object of objects) names.set(refKey(object.ref), object.name);
-  }
-  return { kinds, names };
-}
-
 /** How many of each group show; the rest is a word or two more away. */
 const SHOWN = { names: 5, actions: 6, recent: 5, words: 5 } as const;
 
@@ -267,10 +262,11 @@ export function nameGroups(words: readonly string[], found: Findings): PaletteGr
     };
     groups.set(kind.group.id, group);
     for (const object of objects) {
-      const match = matchName(words, object.name);
-      if (!match) continue;
+      const hit = matchNameOrAlias(words, object.name, object.aliases);
+      if (!hit) continue;
       const key = refKey(object.ref);
-      group.matched.push({ item: { ...object, kind: "object", key, ranges: match.ranges }, match });
+      const ranges = hit.byName ? hit.match.ranges : [];
+      group.matched.push({ item: { ...object, kind: "object", key, ranges }, match: hit.match });
     }
   }
   return [...groups.values()].flatMap(({ id, title, matched }) => {
@@ -291,7 +287,9 @@ export function rankedNamesAndActions(
   words: readonly string[],
 ): PaletteGroup[] {
   const score = (item: PaletteItem | undefined) =>
-    item === undefined ? -Infinity : (matchName(words, item.name)?.score ?? -Infinity);
+    item === undefined
+      ? -Infinity
+      : bestNameOrAliasScore(words, item.name, item.kind === "object" ? item.aliases : undefined);
   const closestName = Math.max(-Infinity, ...names.map((group) => score(group.items[0])));
   const closestAction = Math.max(
     -Infinity,

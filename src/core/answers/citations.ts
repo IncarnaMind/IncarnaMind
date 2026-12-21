@@ -55,7 +55,7 @@ import { readableQuote, readableQuoteText } from "../../shared/readableQuote";
 import { type LinePart, markWords, partsOf, speakerMark, speakerOf } from "../../shared/speakers";
 import { foldRadicals, normaliseText } from "../../shared/text";
 import { TURN_PAUSE_MS } from "../../shared/transcriptTurns";
-import { parseCueTarget, sameRun, transcriptCueLines } from "../../shared/units";
+import { parseCueTarget, sameRun } from "../../shared/units";
 import {
   type ChangedQuote,
   type Citation,
@@ -113,7 +113,14 @@ import {
   titleRowsOf,
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
-import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
+import {
+  isRowsSpan,
+  notOnPages,
+  onlyGrew,
+  priorUnitsOf,
+  type RecheckDocuments,
+  withPriorFallback,
+} from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 
@@ -704,8 +711,12 @@ const located = (result: CheckResult) =>
   result.check === "found" ||
   (result.check === "cant-check" && result.checkReason === "unsure-word");
 
-function versionOf(documents: RecheckDocuments, documentId: string, contentHash: string) {
-  const units = documents.pageTexts(documentId, contentHash, null, null);
+function versionOf(
+  documents: RecheckDocuments,
+  documentId: string,
+  contentHash: string,
+  units: PageText[] = documents.pageTexts(documentId, contentHash, null, null),
+) {
   const matching = matchingOf(units);
   const passageFor = (range: PageRange, quote: string): string | null => {
     const covering = documents.passagesCovering(documentId, range.pageFrom, range.pageTo);
@@ -908,98 +919,56 @@ export function recheckCitation(
   };
 }
 
-/**
- * Whether version `after` of a Transcript holds every line of version `before` as it was, in its
- * order, with only lines added after them, as a meeting's Transcript grows while it records. A line
- * edited, split, dropped, moved or given another speaker is a change; so is any other Document, and
- * a version whose text is no longer kept.
- */
-function onlyGrew(
-  documents: RecheckDocuments,
-  documentId: string,
-  before: string,
-  after: string,
-): boolean {
-  const linesOf = (version: string) => {
-    const units = documents.pageTexts(documentId, version, null, null);
-    return units.every((unit) => unit.kind === "cues") ? transcriptCueLines(units) : [];
-  };
-  const was = linesOf(before);
-  const now = linesOf(after);
-  return (
-    was.length > 0 &&
-    now.length >= was.length &&
-    was.every((line, index) => {
-      const kept = now[index];
-      return (
-        kept !== undefined &&
-        kept.startMs === line.startMs &&
-        kept.endMs === line.endMs &&
-        kept.text === line.text &&
-        kept.label === line.label
-      );
-    })
-  );
-}
-
-/** Whether `units` are a multi-Unit row span on the one sheet a Citation names (#3961). */
-function isRowsSpan(
-  units: readonly PageText[],
-  location: CitationLocation | null | undefined,
-): boolean {
-  return (
-    location?.kind === "rows" &&
-    units.length > MAX_CITED_PAGES &&
-    units.every((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet)
-  );
-}
-
 function checkInVersion(
   documents: RecheckDocuments,
   input: Rechecked,
   contentHash: string,
 ): CheckResult | null {
-  const version = versionOf(documents, input.documentId, contentHash);
-  // That version's text is no longer kept: the check made when it was cited stands.
-  if (version.units.length === 0) return null;
-  const range = { pageFrom: input.pageFrom, pageTo: input.pageTo };
-  const quote = cleanQuote(input.quote);
-  const pages = version.inRange(range);
-  if (isRowsSpan(pages, input.location)) {
-    if (pages.every((page) => page.text.trim() === "")) {
-      return { check: "cant-check", checkReason: "no-text" };
+  return withPriorFallback(documents, input.documentId, contentHash, (overrideUnits) => {
+    const version = versionOf(documents, input.documentId, contentHash, overrideUnits);
+    // That version's text is no longer kept: the check made when it was cited stands.
+    if (version.units.length === 0) return null;
+    const range = { pageFrom: input.pageFrom, pageTo: input.pageTo };
+    const quote = cleanQuote(input.quote);
+    const pages = version.inRange(range);
+    if (isRowsSpan(pages, input.location, MAX_CITED_PAGES)) {
+      if (pages.every((page) => page.text.trim() === "")) {
+        return { check: "cant-check", checkReason: "no-text" };
+      }
+      const found = quoteForRecheck(
+        pages,
+        quote,
+        version.matching,
+        input.location,
+        true,
+        documents.speakersOf?.(input.documentId) ?? null,
+      );
+      if (!found) return NOT_ON_PAGES;
+      const unsure = unsureWordsCovered(pages, found);
+      return unsure.length > 0
+        ? { check: "cant-check", checkReason: "unsure-word", unsure }
+        : FOUND;
     }
-    const found = quoteForRecheck(
-      pages,
+    const result = checkCitation({
       quote,
-      version.matching,
-      input.location,
-      true,
-      documents.speakersOf?.(input.documentId) ?? null,
-    );
-    if (!found) return NOT_ON_PAGES;
-    const unsure = unsureWordsCovered(pages, found);
-    return unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND;
-  }
-  const result = checkCitation({
-    quote,
-    range,
-    passage: range,
-    documentDeleted: false,
-    pages,
-    lostLigatures: version.matching.lostLigatures ?? false,
+      range,
+      passage: range,
+      documentDeleted: false,
+      pages,
+      lostLigatures: version.matching.lostLigatures ?? false,
+    });
+    return result.check === "found" &&
+      !quoteForRecheck(
+        pages,
+        quote,
+        version.matching,
+        input.location,
+        true,
+        documents.speakersOf?.(input.documentId) ?? null,
+      )
+      ? NOT_ON_PAGES
+      : result;
   });
-  return result.check === "found" &&
-    !quoteForRecheck(
-      pages,
-      quote,
-      version.matching,
-      input.location,
-      true,
-      documents.speakersOf?.(input.documentId) ?? null,
-    )
-    ? NOT_ON_PAGES
-    : result;
 }
 
 const holdsWord = (token: string) => /[\p{L}\p{N}]/u.test(token);
@@ -1169,7 +1138,7 @@ function recheckInCurrent(
   const range = inRange(cited);
   const [first, second] = range;
   const whole = cited.pageFrom === null || cited.pageTo === null;
-  const rowsSpan = isRowsSpan(range, input.location);
+  const rowsSpan = isRowsSpan(range, input.location, MAX_CITED_PAGES);
   if (
     range.length > 0 &&
     (whole ||
@@ -1209,6 +1178,26 @@ function recheckInCurrent(
         checked.location.from === inputLocation.from;
       return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
     }
+  }
+  const prior =
+    quote !== "" && (!input.contentHash || input.contentHash === contentHash)
+      ? priorUnitsOf(documents, input.documentId, contentHash)
+      : null;
+  if (prior) {
+    const pv = versionOf(documents, input.documentId, contentHash, prior);
+    const pr = pv.inRange(cited);
+    const pf =
+      pr.length > 0
+        ? quoteForRecheck(
+            pr,
+            quote,
+            pv.matching,
+            input.location,
+            true,
+            documents.speakersOf?.(input.documentId) ?? null,
+          )
+        : null;
+    if (pf) return pv.result(FOUND, cited, quote, pf, location);
   }
   return notOnPages(documents, input, (check) => result(check, cited));
 }

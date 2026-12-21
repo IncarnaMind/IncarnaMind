@@ -1,4 +1,6 @@
+import { transcriptCueLines } from "../../shared/units";
 import type { CitationLocation, CitationRecheck, Document, TranscriptSpeakers } from "../api";
+import type { PageText } from "../documents/passages";
 import type { AnswerDocuments } from "./citations";
 
 /** What re-checking a Citation against the current version needs from Documents. */
@@ -11,6 +13,8 @@ export interface RecheckDocuments {
    */
   yourNoteAt?(documentId: string, contentHash: string | null): string | null;
   pageTexts: AnswerDocuments["pageTexts"];
+  /** Pre-re-read Units kept for cited versions whose reading changed on the same bytes (#576). */
+  priorPageTexts?: AnswerDocuments["pageTexts"];
   /** A live Document's name as the app shows it, which words in quotation marks may give (#2504). */
   documentName(documentId: string): string | null;
   /** Who's who in a Transcript (#138): who speaks each line now; null for none. */
@@ -23,6 +27,63 @@ export interface RecheckDocuments {
     from: number | null,
     to: number | null,
   ): { id: string; text: string }[];
+}
+
+/** Returns kept prior-reading Units for `(documentId, contentHash)` when present (#576). */
+export function priorUnitsOf(
+  documents: RecheckDocuments,
+  documentId: string,
+  contentHash: string,
+): PageText[] | null {
+  const units = documents.priorPageTexts?.(documentId, contentHash, null, null);
+  return units && units.length > 0 ? units : null;
+}
+
+/**
+ * Whether version `after` of a Transcript holds every line of version `before` as it was, in its
+ * order, with only lines added after them, as a meeting's Transcript grows while it records. A line
+ * edited, split, dropped, moved or given another speaker is a change; so is any other Document, and
+ * a version whose text is no longer kept.
+ */
+export function onlyGrew(
+  documents: RecheckDocuments,
+  documentId: string,
+  before: string,
+  after: string,
+): boolean {
+  const linesOf = (version: string) => {
+    const units = documents.pageTexts(documentId, version, null, null);
+    return units.every((unit) => unit.kind === "cues") ? transcriptCueLines(units) : [];
+  };
+  const was = linesOf(before);
+  const now = linesOf(after);
+  return (
+    was.length > 0 &&
+    now.length >= was.length &&
+    was.every((line, index) => {
+      const kept = now[index];
+      return (
+        kept !== undefined &&
+        kept.startMs === line.startMs &&
+        kept.endMs === line.endMs &&
+        kept.text === line.text &&
+        kept.label === line.label
+      );
+    })
+  );
+}
+
+/** Whether `units` are a multi-Unit row span on the one sheet a Citation names (#3961). */
+export function isRowsSpan(
+  units: readonly PageText[],
+  location: CitationLocation | null | undefined,
+  maxPages: number,
+): boolean {
+  return (
+    location?.kind === "rows" &&
+    units.length > maxPages &&
+    units.every((unit) => unit.kind === "rows" && (unit.label?.sheet ?? null) === location.sheet)
+  );
 }
 
 type NotOnPages =
@@ -47,4 +108,18 @@ export function notOnPages(
   }
   const unread = result({ check: "cant-check", checkReason: "hidden-sheet" });
   return { ...unread, location: input.location ?? null };
+}
+
+/** Retries a version check against prior reading Units when the current clean text didn't match (#576). */
+export function withPriorFallback<T extends { check: string }>(
+  documents: RecheckDocuments,
+  documentId: string,
+  contentHash: string,
+  run: (units?: PageText[]) => T | null,
+): T | null {
+  const checked = run();
+  if (checked?.check === "found") return checked;
+  const prior = priorUnitsOf(documents, documentId, contentHash);
+  const retry = prior ? run(prior) : null;
+  return retry?.check === "found" ? retry : checked;
 }

@@ -43,7 +43,7 @@ export function readStoredPages<T>(
   if (row.processing_version === 0) return [];
   return db.all<T>(
     `SELECT page, text, kind, label, anchors FROM document_pages
-     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
+     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0 ORDER BY page`,
     [row.id, row.content_hash],
   );
 }

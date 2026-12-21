@@ -11,13 +11,8 @@
  * Every piece of text points back into the source (`start`/`end`), so a quote
  * found in the source can be highlighted where it is rendered.
  */
-import {
-  type CellRange,
-  delimiterRow,
-  hasTablePipe,
-  type TableAlign,
-  tableCellRanges,
-} from "./markdownTables";
+import type { CellRange, TableAlign } from "./markdownTables";
+import { delimiterRow, hasTablePipe, tableCellRanges } from "./markdownTables";
 
 /** The heading marker a converted file's reader writes: a tab after the #s, which a file's own
  * text rarely has (#762). Its other lines are the file's words, never Markdown structure. */
@@ -26,9 +21,13 @@ export const LITERAL_HEADING = /^(#{1,6})\t/;
 export type Inline =
   | { kind: "text"; start: number; end: number }
   | { kind: "code"; start: number; end: number }
-  | { kind: "strong" | "em" | "strike"; children: Inline[] }
+  | { kind: "strong" | "em" | "strike" | "highlight"; children: Inline[] }
   /** `href` is null for links the viewer won't follow (only http, https and mailto are). */
   | { kind: "link"; href: string | null; children: Inline[] }
+  /** An Obsidian vault wikilink (`[[Note|words]]`), pointing at its span index (#576). */
+  | { kind: "wikilink"; spanIndex: number; children: Inline[] }
+  /** An Obsidian vault embed (`![[image.png]]`, `![[paper.pdf#page=3]]`), pointing at its span index (#576). */
+  | { kind: "embed"; spanIndex: number; start: number; end: number }
   /** `src` as written: a path beside the file, a web address, or a `data:` URL. */
   | { kind: "image"; src: string; alt: string }
   /** A hard line break: two spaces or a backslash at the end of a line. */
@@ -49,7 +48,7 @@ export type Block =
   /** `section`: a "#" heading that starts a section, as the file's Units count them (core/documents/formats/text). */
   | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; inlines: Inline[]; section: boolean }
   | { kind: "paragraph"; inlines: Inline[] }
-  | { kind: "quote"; blocks: Block[] }
+  | { kind: "quote"; blocks: Block[]; callout?: { type: string } }
   | { kind: "list"; ordered: boolean; start: number; items: ListItem[] }
   /** Shown verbatim in a monospaced font: code, with its language if it names one. */
   | { kind: "verbatim"; start: number; end: number; language?: string }
@@ -753,15 +752,15 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
         }
         if (href !== undefined) {
           flush(at);
-          if (image) {
-            inlines.push({ kind: "image", src: href, alt: source.slice(open + 1, closeBracket) });
-          } else {
-            inlines.push({
-              kind: "link",
-              href: SAFE_LINK.test(href) ? href : null,
-              children: parseInlines(context, open + 1, closeBracket),
-            });
-          }
+          inlines.push(
+            image
+              ? { kind: "image", src: href, alt: source.slice(open + 1, closeBracket) }
+              : {
+                  kind: "link",
+                  href: SAFE_LINK.test(href) ? href : null,
+                  children: parseInlines(context, open + 1, closeBracket),
+                },
+          );
           at = after;
           textStart = at;
           continue;

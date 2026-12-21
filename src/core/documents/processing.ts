@@ -304,6 +304,8 @@ export interface ProcessingJob {
   scan?: ScanJob | null;
   /** A workbook's hidden and very hidden sheets are read too, as the User asked (#740). */
   readHiddenSheets?: true;
+  /** A Markdown note inside an Obsidian vault: read with Obsidian syntax cleaned (#576). */
+  obsidianVault?: true;
   /** Runs ahead of queued Documents and while the queue is held: a live call's Transcript (#462). */
   priority?: true;
 }
@@ -414,12 +416,14 @@ export type Processed =
       parts: UnreadParts | null;
       /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used (#4032). */
       textEncoding?: string | null;
+      /** Obsidian vault notes: YAML front matter aliases (#576). */
+      aliases?: string[];
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
       /** Precomputed text-copy shingles built in the processing worker (#231). */
       shingles?: Uint32Array;
     }
-  | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null }
+  | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null; aliases?: string[] }
   | {
       outcome: "failed";
       reason: DocumentFailureReason;
@@ -719,14 +723,7 @@ export async function processFile(
     processed,
     firstPages,
     unreadable: unreadableParts,
-  } = await processBytes(
-    job.kind,
-    bytes,
-    reading,
-    password,
-    readPicture,
-    job.readHiddenSheets === true,
-  );
+  } = await processBytes(job, bytes, reading, password, readPicture);
   if (unreadableParts.length > 0)
     channel?.log("documents.partsNotRead", { parts: unreadableParts.join(", ") });
   if (reading?.signal.aborted) return { outcome: "stopped" };
@@ -883,23 +880,23 @@ async function readMetadataOf(
 
 /** The file's text, processed, and its first pages as extracted (see `readMetadataOf`). */
 async function processBytes(
-  kind: DocumentKind,
+  job: Pick<ProcessingJob, "kind" | "readHiddenSheets" | "obsidianVault">,
   bytes: Uint8Array,
   reading: PageReading | null,
   password: string | undefined,
   readPicture: ((src: string) => Promise<Uint8Array>) | null,
-  readHiddenSheets: boolean,
 ): Promise<{ processed: Processed; firstPages: string[]; unreadable: readonly string[] }> {
   try {
     const extracted = await extractText(
-      kind,
+      job.kind,
       bytes,
       reading,
       password,
       readPicture,
-      readHiddenSheets,
+      job.readHiddenSheets === true,
+      job.obsidianVault === true,
     );
-    return processedOf(kind, extracted);
+    return processedOf(job.kind, extracted);
   } catch (error) {
     const processed: Processed =
       error instanceof ExtractionError

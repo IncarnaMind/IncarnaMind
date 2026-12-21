@@ -99,7 +99,7 @@ const STRAY_CLOSE_MARK = /(?<=\S)(\*\*|__|~~|[*_])$/;
 function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
   let out = "";
   for (const inline of inlines) {
-    if (inline.kind === "text" || inline.kind === "code") {
+    if (inline.kind === "text" || inline.kind === "code" || inline.kind === "embed") {
       out += source.slice(inline.start, inline.end);
     } else if (inline.kind === "image") {
       out += inline.alt;

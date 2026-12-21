@@ -35,6 +35,7 @@ export function apiDocuments(
   | "documentPasswordFor"
   | "listDocumentPasswords"
   | "readDocumentText"
+  | "resolveVaultLinks"
   | "readVersionText"
   | "readCitedPage"
   | "readScannedText"
@@ -211,6 +212,7 @@ export function apiDocuments(
       return documents.getMany(kept).map((each) => each.id);
     },
     readDocumentText: async (id) => documents.readText(id),
+    resolveVaultLinks: (id, requests) => documents.resolveVaultLinks(id, requests),
     readVersionText: async (input) => documents.readVersionText(input),
     readCitedPage: async (input) => {
       const id = isRecord(input) ? input.documentId : undefined;

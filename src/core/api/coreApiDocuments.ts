@@ -65,6 +65,8 @@ import type {
   RecheckCitationInput,
   ReferenceFilesResult,
   ReferenceLookupResult,
+  ResolvedVaultLink,
+  VaultLinkRequest,
 } from "./references";
 import type {
   AddFoundSourceInput,
@@ -151,6 +153,11 @@ export interface DocumentsCoreApi {
    * NotFoundError for an unknown or deleted Document.
    */
   readDocumentText(documentId: string): Promise<DocumentText>;
+  /** Resolves wikilinks and embeds in an Obsidian vault Markdown Document (#576). */
+  resolveVaultLinks(
+    documentId: string,
+    requests: readonly VaultLinkRequest[],
+  ): Promise<ResolvedVaultLink[]>;
   /**
    * The text kept of one version of a live Document, its Units `pageFrom` to
    * `pageTo`: the version a Citation was made from, which the viewer shows
@@ -618,6 +625,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   documentPasswordFor: true,
   listDocumentPasswords: true,
   readDocumentText: true,
+  resolveVaultLinks: true,
   readVersionText: true,
   readCitedPage: true,
   readScannedText: true,

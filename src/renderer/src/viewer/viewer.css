@@ -495,6 +495,41 @@
     @apply font-mono text-ui leading-5;
   }
 
+  /* Obsidian Properties folded row and two-column reading view (#576). */
+  .obsidian-properties {
+    @apply mb-6 border-b border-rule pb-3 font-sans text-ui;
+  }
+  .obsidian-properties-broken {
+    @apply mb-6 overflow-x-auto border-b border-rule pb-4 font-mono text-small leading-5 whitespace-pre-wrap text-ink-meta;
+  }
+  .obsidian-properties-toggle {
+    @apply -ml-1 inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-small font-medium text-ink-secondary hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-accent;
+  }
+  .obsidian-properties-grid {
+    @apply m-0 mt-2 flex flex-col gap-1.5;
+  }
+  .obsidian-properties-row {
+    @apply grid grid-cols-[minmax(88px,160px)_minmax(0,1fr)] items-baseline gap-x-4 py-0.5;
+  }
+  .obsidian-properties-key {
+    @apply truncate text-small text-ink-meta;
+  }
+  .obsidian-properties-value {
+    @apply m-0 min-w-0 break-words text-ui text-ink;
+  }
+  .obsidian-property-list {
+    @apply inline-flex flex-wrap items-center gap-1;
+  }
+  .obsidian-property-chip {
+    @apply inline-flex items-center rounded-sm bg-chip px-1.5 py-0.5 text-small leading-4 text-ink-secondary;
+  }
+  .obsidian-property-checkbox {
+    @apply size-3.5 translate-y-[2px] accent-ink;
+  }
+  .obsidian-property-empty {
+    @apply text-ink-meta;
+  }
+
   .document-markdown {
     @apply font-serif text-body break-words text-ink;
 
@@ -593,6 +628,35 @@
     pre.document-front-matter {
       @apply bg-transparent px-0 py-0 text-ink-meta;
       box-shadow: none;
+    }
+
+    /* Obsidian vault notes (#576): wikilinks, embeds, highlights, callouts. */
+    .obsidian-wikilink {
+      @apply inline cursor-pointer border-0 bg-transparent p-0 text-left text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-accent;
+      font: inherit;
+    }
+    .obsidian-highlight {
+      @apply rounded-[2px] text-inherit;
+      background: var(--color-warning-wash);
+      padding: 1px 2px;
+      margin-inline: -2px;
+      box-decoration-break: clone;
+    }
+    .obsidian-callout {
+      @apply rounded-md border-l-2 border-rule-strong bg-frame/60 px-4 py-3 text-ink;
+    }
+    .obsidian-callout-title {
+      @apply font-sans text-ui font-semibold text-ink;
+    }
+    .obsidian-embed-image-button {
+      @apply my-1 inline-block max-w-full cursor-zoom-in border-0 bg-transparent p-0 align-middle;
+    }
+    .obsidian-embed-image {
+      @apply block h-auto max-w-full rounded-sm object-contain;
+      max-height: calc(100vh - 96px);
+    }
+    .obsidian-image-unreadable {
+      @apply inline-block max-w-full font-sans text-small leading-5 text-ink-meta;
     }
 
     hr {

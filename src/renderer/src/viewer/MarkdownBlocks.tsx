@@ -1,15 +1,14 @@
-import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
+import { type ReactNode, useContext } from "react";
 import type { TextRange } from "../../../shared/quoteMatch";
 import { lowlight } from "../editor/codeLanguages";
-import { useT } from "../i18n";
 import type { AnnotationRange } from "./annotationMarks";
-import { loadDocumentPicture } from "./documentPicture";
+import { MarkdownDocumentContext, MarkdownImage } from "./MarkdownImage";
 import { type Block, type Inline, type ListItem, sectionHeadings } from "./markdown";
 import { NoteMark } from "./NoteMark";
+import { ObsidianEmbed, ObsidianWikilink } from "./ObsidianEmbed";
 import { type QuoteRange, QuoteStepContext, quoteClass, quoteIndexProps } from "./quoteSteps";
 
-/** The Markdown Document shown, whose pictures beside it its images load. */
-export const MarkdownDocumentContext = createContext<string | null>(null);
+export { MarkdownDocumentContext };
 
 /** What every part of a rendered Markdown file needs: its source, the quote's ranges, its headings. */
 interface Rendering {
@@ -134,6 +133,35 @@ function renderInline(inline: Inline, key: number, rendering: Rendering): ReactN
       return <em key={key}>{renderInlines(inline.children, rendering)}</em>;
     case "strike":
       return <del key={key}>{renderInlines(inline.children, rendering)}</del>;
+    case "highlight":
+      return (
+        <mark key={key} className="obsidian-highlight" data-testid="obsidian-highlight">
+          {renderInlines(inline.children, rendering)}
+        </mark>
+      );
+    case "wikilink":
+      return (
+        <ObsidianWikilink key={key} spanIndex={inline.spanIndex}>
+          {renderInlines(inline.children, rendering)}
+        </ObsidianWikilink>
+      );
+    case "embed":
+      return (
+        <ObsidianEmbed
+          key={key}
+          spanIndex={inline.spanIndex}
+          label={source.slice(inline.start, inline.end)}
+          fallback={
+            <Slice
+              source={source}
+              start={inline.start}
+              end={inline.end}
+              highlight={highlight}
+              annotations={rendering.annotations}
+            />
+          }
+        />
+      );
     case "break":
       return <br key={key} />;
     case "image":
@@ -248,6 +276,26 @@ function MarkdownBlock({ block, rendering }: { block: Block; rendering: Renderin
     case "paragraph":
       return <p>{renderInlines(block.inlines, rendering)}</p>;
     case "quote":
+      if (block.callout) {
+        const [title, ...rest] = block.blocks;
+        return (
+          <blockquote
+            className="obsidian-callout"
+            data-callout={block.callout.type}
+            data-testid="obsidian-callout"
+          >
+            {title && (
+              <div className="obsidian-callout-title">
+                <MarkdownBlock block={title} rendering={rendering} />
+              </div>
+            )}
+            {rest.map((child, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the blocks never reorder
+              <MarkdownBlock key={index} block={child} rendering={rendering} />
+            ))}
+          </blockquote>
+        );
+      }
       return (
         <blockquote>
           {block.blocks.map((child, index) => (
@@ -347,89 +395,5 @@ export function MarkdownBlocks({
         <MarkdownBlock key={index} block={block} rendering={rendering} />
       ))}
     </div>
-  );
-}
-
-type ImageState =
-  | { kind: "loading" }
-  | { kind: "ready"; url: string }
-  | { kind: "web" }
-  | { kind: "missing" };
-
-const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i;
-
-/** A picture's path as written in Markdown, as a path in the file's folder: decoded, without "#…". */
-function pictureBeside(src: string): string | null {
-  if (/^[a-z][a-z\d+.-]*:/i.test(src) || src.startsWith("//") || src.startsWith("/")) return null;
-  const path = src.replace(/[?#].*$/, "");
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
-}
-
-/**
- * An image in a Markdown file: a picture beside the file is shown; one from
- * the web isn't loaded (the app loads nothing from the network to show a
- * Document), so a labelled placeholder stands for it, as for a missing one.
- */
-function MarkdownImage({ src, alt }: { src: string; alt: string }) {
-  const t = useT();
-  const documentId = useContext(MarkdownDocumentContext);
-  const [state, setState] = useState<ImageState>(() =>
-    DATA_IMAGE.test(src)
-      ? { kind: "ready", url: src }
-      : pictureBeside(src) === null || !documentId
-        ? { kind: "web" }
-        : { kind: "loading" },
-  );
-  useEffect(() => {
-    const path = pictureBeside(src);
-    if (DATA_IMAGE.test(src) || path === null || !documentId) return;
-    const controller = new AbortController();
-    loadDocumentPicture(documentId, path, controller.signal).then(
-      (url) => {
-        if (!controller.signal.aborted) setState({ kind: "ready", url });
-      },
-      () => {
-        if (!controller.signal.aborted) setState({ kind: "missing" });
-      },
-    );
-    return () => controller.abort();
-  }, [src, documentId]);
-
-  if (state.kind === "ready") {
-    return (
-      <button
-        type="button"
-        data-picture-button=""
-        aria-label={alt || undefined}
-        className="my-1 inline-block max-w-full cursor-zoom-in border-0 bg-transparent p-0 align-middle"
-      >
-        <img
-          src={state.url}
-          alt={alt}
-          className="document-image"
-          data-testid="viewer-markdown-image"
-          data-picture-viewer=""
-          draggable={false}
-        />
-      </button>
-    );
-  }
-  if (state.kind === "loading") return <span className="document-image-loading" />;
-  return (
-    <span
-      className="document-image-placeholder"
-      data-testid="viewer-markdown-image-placeholder"
-      data-reason={state.kind}
-      title={src}
-    >
-      <span className="document-image-placeholder-label">{alt || t("viewer.markdown.image")}</span>
-      <span className="document-image-placeholder-note">
-        {state.kind === "web" ? t("viewer.markdown.imageWeb") : t("viewer.markdown.imageMissing")}
-      </span>
-    </span>
   );
 }

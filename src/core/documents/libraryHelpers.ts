@@ -71,19 +71,84 @@ export const fileMetadataChanged = (
     file_device: string | null;
     file_number: string | null;
     file_created_ns: string | null;
+    vault_root?: string | null;
   },
   size: number,
   mtimeMs: number,
   placeChanged: boolean,
   identity: FileIdentity | null,
+  vaultChanged = false,
 ): boolean =>
   placeChanged ||
+  vaultChanged ||
   row.size !== size ||
   row.file_mtime_ms !== mtimeMs ||
   row.file_status !== "available" ||
   row.file_device !== (identity?.device ?? null) ||
   row.file_number !== (identity?.number ?? null) ||
   row.file_created_ns !== (identity?.createdNs ?? null);
+
+export function updateKnownDocumentRow(
+  db: Database,
+  placeColumns: string,
+  args: {
+    id: string;
+    size: number;
+    mtimeMs: number;
+    place: readonly (string | null)[];
+    identity: FileIdentity | null;
+    vaultRoot: string | null;
+    at: string;
+  },
+): void {
+  db.run(
+    `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+       ${placeColumns}, ${IDENTITY_COLUMNS}, vault_root = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      args.size,
+      args.mtimeMs,
+      ...args.place,
+      ...identityValues(args.identity),
+      args.vaultRoot,
+      args.at,
+      args.id,
+    ],
+  );
+}
+
+export function updateRelocatedDocumentRow(
+  db: Database,
+  placeColumns: string,
+  args: {
+    id: string;
+    path: string;
+    name: string;
+    size: number;
+    mtimeMs: number;
+    place: readonly (string | null)[];
+    identity: FileIdentity | null;
+    vaultRoot: string | null;
+    at: string;
+  },
+): void {
+  db.run(
+    `UPDATE documents SET path = ?, ${placeColumns}, file_status = 'available',
+       size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, vault_root = ?, updated_at = ?
+     WHERE id = ? AND deleted_at IS NULL`,
+    [
+      args.path,
+      ...args.place,
+      args.size,
+      args.mtimeMs,
+      args.name,
+      ...identityValues(args.identity),
+      args.vaultRoot,
+      args.at,
+      args.id,
+    ],
+  );
+}
 
 /**
  * Whether a file's modified time moved from the one the app knew: a Citation's card says the day

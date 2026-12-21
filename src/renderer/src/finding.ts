@@ -1,11 +1,15 @@
 import type { ReactNode } from "react";
 import type { MessageKey } from "../../shared/i18n";
+import { matchName, type NameMatch } from "./matcher";
 import type { ObjectKind, ObjectRef, Translate } from "./objects";
+import { refKey } from "./selectionModel";
 
 /** An object as ⌘K finds it by name. */
 export interface FoundObject {
   ref: ObjectRef;
   name: string;
+  /** Alternate names matched by ⌘K without changing the row text (#576). */
+  aliases?: readonly string[];
   /** What it is, and where: "Mind · Acme acquisition". */
   meta: string;
   icon(className: string): ReactNode;
@@ -98,6 +102,70 @@ export function keepsPreviousFound(previousQuery: string, nextQuery: string): bo
     nextWords.every((word) => prevWords.some((each) => matchesEdge(each, word))) ||
     prevWords.every((word) => nextWords.some((each) => matchesEdge(each, word)))
   );
+}
+
+/** Matches `words` against `name`, or against any alias without highlighting the shown name (#576). */
+export function matchNameOrAlias(
+  words: readonly string[],
+  name: string,
+  aliases?: readonly string[],
+  allowTypo = true,
+): { match: NameMatch; byName: boolean } | null {
+  const byName = matchName(words, name);
+  if (byName && (allowTypo || !byName.typo)) return { match: byName, byName: true };
+  if (!aliases || aliases.length === 0) return null;
+  let best: NameMatch | null = null;
+  for (const alias of aliases) {
+    const found = matchName(words, alias);
+    if (!found || (!allowTypo && found.typo)) continue;
+    if (!best || found.score > best.score) best = found;
+  }
+  return best ? { match: best, byName: false } : null;
+}
+
+/** Highest match score for `words` against `name` or any alias (#576). */
+export function bestNameOrAliasScore(
+  words: readonly string[],
+  name: string,
+  aliases?: readonly string[],
+): number {
+  let best = matchName(words, name)?.score ?? -Infinity;
+  for (const alias of aliases ?? []) {
+    const score = matchName(words, alias)?.score ?? -Infinity;
+    if (score > best) best = score;
+  }
+  return best;
+}
+
+/** Filters and ranks named items by word-start then original order, matching aliases too (#576). */
+export function rankByNameOrAlias<T extends { name: string; aliases?: readonly string[] }>(
+  items: readonly T[],
+  words: readonly string[],
+): T[] {
+  if (words.length === 0) return [...items];
+  return items
+    .flatMap((item, index) => {
+      const hit = matchNameOrAlias(words, item.name, item.aliases, false);
+      return hit ? [{ item, index, match: hit.match }] : [];
+    })
+    .sort((a, b) => Number(b.match.atWordStart) - Number(a.match.atWordStart) || a.index - b.index)
+    .map(({ item }) => item);
+}
+
+/** The objects of each registered kind, read once for each change. */
+export interface Findings {
+  kinds: readonly { kind: FindableKind; objects: readonly FoundObject[] }[];
+  /** An object's name, by `refKey`. */
+  names: ReadonlyMap<string, string>;
+}
+
+export function findings(t: Translate): Findings {
+  const listed = findable.all().map((kind) => ({ kind, objects: kind.objects(t) }));
+  const names = new Map<string, string>();
+  for (const { objects } of listed) {
+    for (const object of objects) names.set(refKey(object.ref), object.name);
+  }
+  return { kinds: listed, names };
 }
 
 const ASYNC_KINDS = ["note", "passage", "annotation", "said"] as const;

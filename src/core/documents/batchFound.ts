@@ -123,6 +123,7 @@ export interface FreshDocumentRow {
   place: readonly [string | null, string | null, string, string | null];
   mtimeMs: number;
   identity: readonly [string | null, string | null, string | null];
+  vaultRoot: string | null;
   at: string;
 }
 
@@ -131,8 +132,8 @@ export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
   db.run(
     `INSERT INTO documents (id, content_hash, name, kind, size, status, path, linked_folder_id,
        folder_id, source_kind, relative_path, file_status, file_mtime_ms, file_device,
-       file_number, file_created_ns, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?)`,
+       file_number, file_created_ns, vault_root, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?)`,
     [
       row.id,
       row.contentHash,
@@ -143,6 +144,7 @@ export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
       ...row.place,
       row.mtimeMs,
       ...row.identity,
+      row.vaultRoot,
       row.at,
       row.at,
     ],

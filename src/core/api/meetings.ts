@@ -67,6 +67,8 @@ export interface DocumentPlace {
    * part ("w:p#12", "w:tbl#3"), as a Mind imported from it records (`WordSource.n`, #736).
    */
   wordPlace?: string;
+  /** In a Markdown Document: the heading to scroll to when opened from a vault link (#576). */
+  heading?: string;
   /** The original Transcript cue, or an exact displayed speaker part within it. */
   transcriptCue?: {
     startMs: number;

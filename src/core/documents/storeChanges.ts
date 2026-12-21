@@ -122,7 +122,7 @@ function storeChangedUnits(
     db
       .all<StoredUnit>(
         `SELECT id, page, kind, label, anchors, scale_marker, text FROM document_pages
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0`,
         [documentId, contentHash],
       )
       .map((row) => [row.page, row]),

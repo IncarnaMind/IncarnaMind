@@ -120,6 +120,8 @@ export const messages = {
   "viewer.markdown.imageMissing": "Image not found",
   "viewer.markdown.imageWeb": "Images from the web aren’t loaded",
   "viewer.markdown.source": "Source",
+  "viewer.obsidian.imageUnreadable": "This picture couldn’t be read.",
+  "viewer.obsidian.properties": "Properties",
   "viewer.notOpened": "IncarnaMind couldn’t open this Document.",
   "viewer.notOpened.pdf": "IncarnaMind couldn’t open this PDF.",
   "viewer.notText": "This file doesn’t hold readable text.",

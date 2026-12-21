@@ -124,6 +124,7 @@
     "cross-spawn": "7.1.2",
     "electron-updater": "6.8.10",
     "ipaddr.js": "2.5.0",
+    "js-yaml": "4.3.2",
     "katex": "0.18.10",
     "linkedom": "0.18.13",
     "ollama-ai-provider-v2": "4.0.1",

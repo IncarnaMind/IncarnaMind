@@ -18,8 +18,9 @@ import {
   type ScopeKind,
   scopeIds,
 } from "../../shared/searchScope";
+import { rankByNameOrAlias } from "./finding";
 import { buildFolderTree, flattenFolderTree, folderPath, folderWallOf } from "./folders";
-import { matchName, queryWords } from "./matcher";
+import { queryWords } from "./matcher";
 import {
   isListedDocument,
   noteOf,
@@ -102,6 +103,8 @@ export interface ScopeChoice {
   walled?: string | null;
   /** A Document's kind, for its icon. */
   documentKind: DocumentKind | null;
+  /** Obsidian vault note aliases: matched by search, never shown on the row (#576). */
+  aliases?: readonly string[];
   /** A meeting's Transcript, drawn as its Note is (#2528). */
   meeting?: boolean;
 }
@@ -264,6 +267,7 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
               kind: "document",
               id: document.id,
               name,
+              ...(document.aliases && document.aliases.length > 0 && { aliases: document.aliases }),
               path: [],
               documentKind: document.kind,
               ...(!isListedDocument(document) && { meeting: true }),
@@ -290,23 +294,12 @@ export function scopeChoices(
     SCOPE_KINDS.flatMap((kind) => scopeIds(scope, kind).map((id) => `${kind}:${id}`)),
   );
   const all = everything(library).filter((choice) => !chosen.has(`${choice.kind}:${choice.id}`));
-  return CHOICE_KINDS.flatMap((kind) => {
-    const ofKind = all.filter((choice) => choice.kind === kind);
-    const matching =
-      words.length === 0
-        ? ofKind
-        : ofKind
-            .flatMap((choice, index) => {
-              const match = matchName(words, choice.name);
-              return match && !match.typo ? [{ choice, index, match }] : [];
-            })
-            .sort(
-              (a, b) =>
-                Number(b.match.atWordStart) - Number(a.match.atWordStart) || a.index - b.index,
-            )
-            .map(({ choice }) => choice);
-    return matching.slice(0, MAX_CHOICES_PER_KIND);
-  });
+  return CHOICE_KINDS.flatMap((kind) =>
+    rankByNameOrAlias(
+      all.filter((choice) => choice.kind === kind),
+      words,
+    ).slice(0, MAX_CHOICES_PER_KIND),
+  );
 }
 
 /**

@@ -91,9 +91,12 @@ import {
   placeValues,
   queryDocumentsUnder,
   suggestLayout,
+  updateKnownDocumentRow,
+  updateRelocatedDocumentRow,
 } from "./libraryHelpers";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
+import { markdownVaultRoot, vaultTransition } from "./obsidianVault";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { WatchFolder } from "./watcher";
 
@@ -117,13 +120,14 @@ export interface FileRow {
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
+  vault_root: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, created_at, updated_at`;
+  file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
@@ -621,6 +625,7 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner);
     const placeChanged = placeDiffers(row, place);
+    const vault = vaultTransition(row, file);
     const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
     const mustHash = !unchanged || (explicitPath && isRacilyClean(file.mtimeMs, hashedAt));
@@ -631,17 +636,17 @@ export function createLibrary(options: LibraryOptions) {
         setFileStatus(row, "unavailable", changes);
         return true;
       }
-      if (placeChanged || row.file_status !== "available") {
+      if (placeChanged || vault.changed || row.file_status !== "available") {
         db.run(
-          `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
-           WHERE id = ?`,
-          [...placeValues(place), now(), row.id],
+          `UPDATE documents SET ${PLACE_COLUMNS}, vault_root = ?, file_status = 'available', updated_at = ? WHERE id = ?`,
+          [...placeValues(place), vault.next, now(), row.id],
         );
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
       if (row.file_device === null) await noteIdentity(row);
-      if (row.status === "queued") hooks.stillQueued(row.id);
+      if (vault.changed && !file.onlineOnly) hooks.process(row.id, true);
+      else if (row.status === "queued") hooks.stillQueued(row.id);
       return true;
     }
     const hashStartMs = Date.now();
@@ -661,21 +666,17 @@ export function createLibrary(options: LibraryOptions) {
     const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
     if (
       newVersion ||
-      fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity)
+      fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity, vault.changed)
     ) {
-      db.run(
-        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-           ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
-         WHERE id = ?`,
-        [
-          hashed.size,
-          file.mtimeMs,
-          ...placeValues(place),
-          ...identityValues(identity),
-          now(),
-          row.id,
-        ],
-      );
+      updateKnownDocumentRow(db, PLACE_COLUMNS, {
+        id: row.id,
+        size: hashed.size,
+        mtimeMs: file.mtimeMs,
+        place: placeValues(place),
+        identity,
+        vaultRoot: vault.next,
+        at: now(),
+      });
     }
     if (recovered) {
       db.run(
@@ -685,12 +686,12 @@ export function createLibrary(options: LibraryOptions) {
       );
     }
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
-    const shown = placeChanged || recovered || current.file_status !== "available";
+    const shown = placeChanged || vault.changed || recovered || current.file_status !== "available";
     if (shown) changes.announced.add(row.id);
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
-    // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id, true, hashed.contentHash);
+    // A new version (or vault transition) is processed; its text replaces the old one's in search once indexed.
+    if (newVersion || vault.changed) hooks.process(row.id, true, hashed.contentHash);
     else if (current.status === "queued" || current.status === "extracting") {
       hooks.stillQueued(row.id, hashed.contentHash);
     }
@@ -902,27 +903,23 @@ export function createLibrary(options: LibraryOptions) {
     const there = documentAt(file.path);
     if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
     const place = placeOf(file.path, file.owner);
-    // A name that was the file's name follows the file; one the User chose stays.
+    const vault = vaultTransition(row, file);
     const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
-    db.run(
-      `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
-         size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [
-        file.path,
-        ...placeValues(place),
-        seen.size,
-        file.mtimeMs,
-        name,
-        ...identityValues(seen.identity),
-        now(),
-        row.id,
-      ],
-    );
+    updateRelocatedDocumentRow(db, PLACE_COLUMNS, {
+      id: row.id,
+      path: file.path,
+      name,
+      size: seen.size,
+      mtimeMs: file.mtimeMs,
+      place: placeValues(place),
+      identity: seen.identity,
+      vaultRoot: vault.next,
+      at: now(),
+    });
     changes.announced.add(row.id);
     noteMoved(row, place, changes);
     if (name !== row.name) hooks.renamed(row.id);
-    if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+    if (seen.newVersion || vault.changed || current.status === "queued") hooks.process(row.id);
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {
@@ -990,6 +987,7 @@ export function createLibrary(options: LibraryOptions) {
         place: placeValues(place),
         mtimeMs: file.mtimeMs,
         identity: identityValues(identity),
+        vaultRoot: markdownVaultRoot(file.kind, file.owner !== null, file.vaultRoot),
         at,
       }),
     );
@@ -1329,6 +1327,7 @@ export function createLibrary(options: LibraryOptions) {
             place: placeValues(place),
             mtimeMs: file.mtimeMs,
             identity: identityValues(identity),
+            vaultRoot: markdownVaultRoot(file.kind, file.owner !== null, file.vaultRoot),
             at: now(),
           });
           hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());

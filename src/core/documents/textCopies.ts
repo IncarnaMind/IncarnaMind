@@ -174,7 +174,7 @@ export function createTextCopies(db: Database, now: () => string) {
   const unitsOf = (version: TextVersion) =>
     db.all<{ text: string }>(
       `SELECT p.text FROM document_pages p JOIN documents d ON d.id = p.document_id
-       WHERE p.document_id = ? AND p.content_hash = ? AND p.deleted_at IS NULL AND d.processing_version != 0
+       WHERE p.document_id = ? AND p.content_hash = ? AND p.deleted_at IS NULL AND p.prior_reading = 0 AND d.processing_version != 0
        ORDER BY p.page`,
       [version.documentId, version.contentHash],
     );
@@ -247,7 +247,7 @@ export function createTextCopies(db: Database, now: () => string) {
          AND d.id NOT IN (SELECT value FROM json_each(?))
          AND EXISTS (SELECT 1 FROM document_pages p
                      WHERE p.document_id = d.id AND p.content_hash = d.content_hash
-                       AND p.deleted_at IS NULL)
+                       AND p.deleted_at IS NULL AND p.prior_reading = 0)
          AND NOT EXISTS (SELECT 1 FROM text_fingerprints f
                          WHERE f.document_id = d.id AND f.content_hash = d.content_hash
                            AND f.deleted_at IS NULL)

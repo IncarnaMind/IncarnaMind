@@ -214,6 +214,7 @@ findable.register({
       return {
         ref: { kind: "document", id: document.id },
         name: nameWithPlace(displayName(document), places.get(document.id) ?? null),
+        ...(document.aliases && document.aliases.length > 0 && { aliases: document.aliases }),
         meta: withFolder(t(KIND_LABELS[document.kind]), groupId ? folders.get(groupId) : undefined),
         icon: (className) => <DocumentLineIcon kind={document.kind} className={className} />,
       };

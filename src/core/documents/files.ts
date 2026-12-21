@@ -6,10 +6,11 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { type BigIntStats, createReadStream, type Stats } from "node:fs";
-import { lstat, opendir, readdir, realpath, stat } from "node:fs/promises";
-import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
+import { lstat, opendir, readdir, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DocumentKind } from "../api";
+import { dirVaultRoot, vaultRootAbove } from "./obsidianVault";
 
 /**
  * The file extensions of each kind of Document, lower case, without the dot.
@@ -195,6 +196,11 @@ export interface FoundFile {
   mtimeMs: number;
   /** A cloud placeholder, not downloaded: never read unless the User asks. */
   onlineOnly: boolean;
+  /**
+   * For a Markdown file inside an Obsidian vault: relative POSIX path inside `options.root` of the
+   * nearest ancestor folder holding `.obsidian` ("" for `options.root`); null outside a vault.
+   */
+  vaultRoot?: string | null;
 }
 
 export interface WalkOptions {
@@ -227,7 +233,13 @@ export interface WalkResult {
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
   const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
-  const consider = async (path: string, stats?: Stats): Promise<void> => {
+  const initialVaultRoot =
+    start === options.root ? null : await vaultRootAbove(options.root, dirname(start));
+  const consider = async (
+    path: string,
+    stats?: Stats,
+    activeVaultRoot = initialVaultRoot,
+  ): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
     const stubTarget = iCloudStubTarget(name);
@@ -238,7 +250,14 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (!kind || options.ignore(relativePath(options.root, target))) return;
       const info = stats ?? (await lstat(path));
       if (!info.isFile()) return;
-      result.files.push({ path: target, kind, size: 0, mtimeMs: info.mtimeMs, onlineOnly: true });
+      result.files.push({
+        path: target,
+        kind,
+        size: 0,
+        mtimeMs: info.mtimeMs,
+        onlineOnly: true,
+        ...(kind === "markdown" && { vaultRoot: activeVaultRoot }),
+      });
       return;
     }
     if (options.ignore(relativePath(options.root, path))) return;
@@ -253,9 +272,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
+      const nextVault = await dirVaultRoot(path, entries, options.root, activeVaultRoot);
       for (const entry of entries) {
         try {
-          await consider(join(path, entry));
+          await consider(join(path, entry), undefined, nextVault);
         } catch {
           // gone meanwhile, or can't be read: left out
         }
@@ -274,9 +294,10 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       size: info.size,
       mtimeMs: info.mtimeMs,
       onlineOnly: options.detectDataless && isDataless(info),
+      ...(kind === "markdown" && { vaultRoot: activeVaultRoot }),
     });
   };
-  await consider(start, await lstat(start));
+  await consider(start, await lstat(start), initialVaultRoot);
   return result;
 }
 
@@ -385,43 +406,4 @@ export async function openFile(
   return { stream: Readable.toWeb(stream) as ReadableStream<Uint8Array>, size };
 }
 
-/** The pictures a Markdown file may show from beside it, by extension, with their media types. */
-const IMAGE_TYPES: Readonly<Record<string, string>> = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  avif: "image/avif",
-  bmp: "image/bmp",
-  svg: "image/svg+xml",
-};
-
-/** The largest picture shown beside a Markdown file, in bytes. */
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
-
-/**
- * Opens a picture a Markdown file shows (`![…](figures/map.png)`): `path`, as
- * written in the file, from the file's own folder or below it, links
- * followed and still inside it. Only images; nothing above the folder.
- * Rejects if it isn't one.
- */
-export async function openImageBeside(
-  documentPath: string,
-  path: string,
-): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
-  const parts = path.split(/[\\/]/);
-  if (path === "" || isAbsolute(path) || parts.includes("..")) {
-    throw new Error("Only a picture in the file's folder, or below it, is shown.");
-  }
-  const type = IMAGE_TYPES[extname(path).slice(1).toLowerCase()];
-  if (!type) throw new Error("Not a picture.");
-  const folder = await realpath(dirname(documentPath));
-  const target = await realpath(join(folder, ...parts));
-  if (target === folder || !isInside(folder, target)) {
-    throw new Error("Only a picture in the file's folder, or below it, is shown.");
-  }
-  const info = await stat(target);
-  if (!info.isFile() || info.size > MAX_IMAGE_BYTES) throw new Error("Not a picture to show.");
-  return { ...(await openFile(target)), type };
-}
+export { IMAGE_TYPES, MAX_IMAGE_BYTES, openImageBeside } from "./obsidianVaultImages";

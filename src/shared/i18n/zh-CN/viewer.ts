@@ -117,6 +117,8 @@ export const messages = {
   "viewer.markdown.imageMissing": "找不到图片",
   "viewer.markdown.imageWeb": "不加载网络图片",
   "viewer.markdown.source": "源码",
+  "viewer.obsidian.imageUnreadable": "无法读取这张图片。",
+  "viewer.obsidian.properties": "属性",
   "viewer.notOpened": "IncarnaMind 无法打开这个文档。",
   "viewer.notOpened.pdf": "IncarnaMind 无法打开这个 PDF。",
   "viewer.notText": "这个文件中没有可读的文字。",

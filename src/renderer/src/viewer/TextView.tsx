@@ -1,18 +1,12 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document } from "../../../core/api";
 import { decodeDocumentText } from "../../../core/documents/decode";
 import { ExtractionError } from "../../../core/documents/formats/errors";
 import { htmlMarkdown } from "../../../core/documents/formats/html";
 import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
+import { type ObsidianNote, parseObsidianNote } from "../../../shared/obsidian";
+import { applyObsidianMarkup } from "../../../shared/obsidianMarkdown";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
 import { useViewerHandle } from "../commands/handles";
@@ -23,12 +17,20 @@ import { useT } from "../i18n";
 import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import type { ViewerTarget } from "../store";
 import { AnnotationNoteLayer } from "./AnnotationNoteLayer";
-import { type AnnotationRange, annotationRangesIn } from "./annotationMarks";
+import { annotationRangesIn } from "./annotationMarks";
 import { type CitedArea, useCitedArea, useCitedAreaFailure } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
-import { MarkdownBlocks, MarkdownDocumentContext, Slice } from "./MarkdownBlocks";
+import { MarkdownBlocks, MarkdownDocumentContext } from "./MarkdownBlocks";
 import { parseMarkdown } from "./markdown";
+import { ObsidianLinkContext } from "./ObsidianEmbed";
+import { ObsidianProperties } from "./ObsidianProperties";
+import {
+  fallbackObsidianHighlight,
+  findHeadingIndex,
+  useObsidianLinkContext,
+} from "./obsidianViewer";
+import { PlainText } from "./PlainTextBody";
 import { looksLikeCode } from "./plainText";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -144,6 +146,15 @@ export function TextView({ document, target }: { document: Document; target: Vie
   const markdown = document.kind !== "text";
   const literal = document.kind !== "markdown";
   const written = document.kind === "markdown";
+  const obsidian = useMemo(
+    () =>
+      written && document.obsidianVault && loaded.kind === "ready"
+        ? parseObsidianNote(loaded.text)
+        : null,
+    [written, document.obsidianVault, loaded],
+  );
+  const viewText =
+    loaded.kind === "ready" ? (obsidian && !source ? obsidian.body : loaded.text) : "";
   const markdownHandle = useMemo(
     () =>
       written && loaded.kind === "ready"
@@ -157,12 +168,21 @@ export function TextView({ document, target }: { document: Document; target: Vie
       loaded.kind !== "ready"
         ? []
         : markdown
-          ? markdownUnits(loaded.text, { literal })
-          : lineUnits(loaded.text),
-    [loaded, markdown, literal],
+          ? markdownUnits(viewText, { literal })
+          : lineUnits(viewText),
+    [loaded.kind, markdown, literal, viewText],
   );
   const outline = useMemo(() => (markdown ? headingsOf(units) : []), [markdown, units]);
   const reload = () => setAttempt((count) => count + 1);
+  const hasPropertiesOnly = obsidian !== null && obsidian.properties.kind !== "none";
+  const placeGone =
+    loaded.kind === "ready" &&
+    target.heading === undefined &&
+    citedPlaceGone(target, units.length) &&
+    !(
+      obsidian &&
+      fallbackObsidianHighlight(obsidian.body, units, quotesOf(target), target).length > 0
+    );
 
   return (
     <>
@@ -173,8 +193,12 @@ export function TextView({ document, target }: { document: Document; target: Vie
             <OutlineButton open={outlineOpen} onToggle={() => setOutlineOpen((open) => !open)} />
           )
         }
-        placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-        find={loaded.kind === "ready" && loaded.text.trim() !== "" ? find : undefined}
+        placeGone={placeGone}
+        find={
+          loaded.kind === "ready" && (loaded.text.trim() !== "" || hasPropertiesOnly)
+            ? find
+            : undefined
+        }
       />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
@@ -198,13 +222,14 @@ export function TextView({ document, target }: { document: Document; target: Vie
             </ViewerMessage>
           }
         />
-      ) : loaded.text.trim() === "" ? (
+      ) : loaded.text.trim() === "" && !hasPropertiesOnly ? (
         <ViewerMessage>{t("viewer.textEmpty")}</ViewerMessage>
       ) : (
         <MarkdownDocumentContext.Provider value={document.id}>
           <TextContent
             documentId={document.id}
-            text={loaded.text}
+            text={viewText}
+            obsidian={obsidian}
             markdown={markdown}
             literal={literal}
             source={source}
@@ -222,6 +247,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
 function TextContent({
   documentId,
   text,
+  obsidian,
   markdown,
   literal,
   source,
@@ -232,6 +258,7 @@ function TextContent({
 }: {
   documentId: string;
   text: string;
+  obsidian: ObsidianNote | null;
   markdown: boolean;
   /** The text is the words it holds: no emphasis, code or links to read (#762). */
   literal: boolean;
@@ -274,6 +301,7 @@ function TextContent({
     () => quotesOf({ quote: target.quote, quotes: target.quotes }),
     [target.quote, target.quotes],
   );
+  const obsidianLinkCtx = useObsidianLinkContext(documentId, obsidian && !source ? obsidian : null);
   const highlight = useMemo((): readonly QuoteRange[] => {
     const several = quotes.length > 1;
     const ranges = quotes.flatMap((quote, index) => {
@@ -288,11 +316,23 @@ function TextContent({
       const inside = findQuote(text.slice(cited.start, cited.end), quote) ?? [];
       return inside.map((range) => at(range, cited.start));
     });
-    return ranges.length > 0 ? ranges.sort((a, b) => a.start - b.start) : NO_HIGHLIGHT;
-  }, [text, quotes, target.pageFrom, cited]);
-  const blocks = useMemo(
-    () => (markdown ? parseMarkdown(text, { literal }) : null),
-    [text, markdown, literal],
+    if (ranges.length > 0) return ranges.sort((a, b) => a.start - b.start);
+    if (obsidian && !source && quotes.length > 0) {
+      const fallback = fallbackObsidianHighlight(text, units, quotes, target);
+      if (fallback.length > 0) return fallback;
+    }
+    return NO_HIGHLIGHT;
+  }, [text, quotes, target, cited, obsidian, source, units]);
+  const blocks = useMemo(() => {
+    if (!markdown) return null;
+    const parsed = parseMarkdown(text, { literal });
+    return obsidian && !source
+      ? applyObsidianMarkup(parsed, text, obsidian.spans, obsidian.callouts)
+      : parsed;
+  }, [text, markdown, literal, obsidian, source]);
+  const linkedHeading = useMemo(
+    () => findHeadingIndex(units, target.heading),
+    [units, target.heading],
   );
   const code = useMemo(() => !markdown && looksLikeCode(text), [text, markdown]);
   const citedHeading = useMemo(() => {
@@ -375,6 +415,8 @@ function TextContent({
     appliedRequest.current = target.request;
     appliedMode.current = source;
     const quoted = container.querySelector<HTMLElement>(CURRENT_QUOTE);
+    const headingTarget =
+      linkedHeading !== null ? container.querySelector(`[data-heading="${linkedHeading}"]`) : null;
     const unit =
       citedHeading !== null && citedHeading >= 0
         ? container.querySelector(`[data-heading="${citedHeading}"]`)
@@ -382,11 +424,23 @@ function TextContent({
           ? container.querySelector(`[data-unit="${cited.first.page}"]`)
           : null;
     if (quoted) scrollToElement(container, quoted, container.clientHeight / 3);
+    else if (headingTarget) scrollToElement(container, headingTarget, 24);
+    else if (target.heading !== undefined) container.scrollTop = 0;
     else if (unit) scrollToElement(container, unit, 24);
     else if (target.quote || target.pageFrom !== undefined || first || switched) {
       container.scrollTop = 0;
     }
-  }, [scroller, target.request, target.quote, target.pageFrom, cited, citedHeading, source]);
+  }, [
+    scroller,
+    target.request,
+    target.quote,
+    target.pageFrom,
+    target.heading,
+    linkedHeading,
+    cited,
+    citedHeading,
+    source,
+  ]);
 
   const onScroll = () => {
     const container = scroller.current;
@@ -428,12 +482,15 @@ function TextContent({
             <article className="viewer-page viewer-text-page" data-area-unit="">
               <div ref={column} className="relative" {...pictureClick}>
                 {blocks && !source ? (
-                  <MarkdownBlocks
-                    blocks={blocks}
-                    source={text}
-                    highlight={highlight}
-                    annotations={annotations}
-                  />
+                  <ObsidianLinkContext.Provider value={obsidianLinkCtx}>
+                    {obsidian && <ObsidianProperties properties={obsidian.properties} />}
+                    <MarkdownBlocks
+                      blocks={blocks}
+                      source={text}
+                      highlight={highlight}
+                      annotations={annotations}
+                    />
+                  </ObsidianLinkContext.Provider>
                 ) : (
                   <pre className={`document-plain ${blocks || code ? "document-plain--code" : ""}`}>
                     <PlainText
@@ -464,67 +521,4 @@ function TextContent({
       </div>
     </QuoteStepContext.Provider>
   );
-}
-
-/**
- * A file's text as written, each Unit in a span the viewer can scroll to; a
- * Markdown file's sections also carry their heading's index, for the outline.
- */
-function PlainText({
-  source,
-  units,
-  highlight,
-  annotations,
-  headings,
-}: {
-  source: string;
-  units: readonly SourceUnit[];
-  highlight: readonly TextRange[];
-  annotations: readonly AnnotationRange[];
-  headings: ReadonlyMap<number, number> | null;
-}) {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const unit of units) {
-    if (unit.start > at) {
-      parts.push(
-        <Slice
-          key={`gap${at}`}
-          source={source}
-          start={at}
-          end={unit.start}
-          highlight={highlight}
-          annotations={annotations}
-        />,
-      );
-    }
-    parts.push(
-      <span
-        key={unit.page}
-        data-unit={unit.page}
-        data-area-unit={unit.page}
-        data-heading={headings?.get(unit.page)}
-      >
-        <Slice
-          source={source}
-          start={unit.start}
-          end={unit.end}
-          highlight={highlight}
-          annotations={annotations}
-        />
-      </span>,
-    );
-    at = unit.end;
-  }
-  parts.push(
-    <Slice
-      key={`gap${at}`}
-      source={source}
-      start={at}
-      end={source.length}
-      highlight={highlight}
-      annotations={annotations}
-    />,
-  );
-  return <>{parts}</>;
 }

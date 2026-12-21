@@ -15,6 +15,7 @@ function show(source: string, blocks: readonly Block[]): unknown[] {
       switch (inline.kind) {
         case "text":
         case "code":
+        case "embed":
           return { [inline.kind]: source.slice(inline.start, inline.end) };
         case "link":
           return { link: inline.href, children: inlines(inline.children) };

@@ -95,7 +95,7 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
     const rows = db.all<StoredDocVersionRow>(
       `SELECT dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS version_at
        FROM document_pages dp JOIN documents d ON d.id = dp.document_id
-       WHERE dp.document_id = ? AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL AND d.processing_version != 0
+       WHERE dp.document_id = ? AND dp.deleted_at IS NULL AND dp.prior_reading = 0 AND dp.content_hash IS NOT NULL AND d.processing_version != 0
        GROUP BY dp.content_hash
        ORDER BY version_at DESC`,
       [doc.id],

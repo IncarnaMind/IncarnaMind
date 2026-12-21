@@ -37,6 +37,8 @@ export interface AllItem {
   key: string;
   ref: AllRef;
   name: string;
+  /** Obsidian vault note aliases: matched by search, never shown on the row (#576). */
+  aliases?: readonly string[];
   kind: AllKind;
   folderId: string | null;
   /** A Document's Linked folder, which the filter can show when it is filed as no Folder. */
@@ -130,6 +132,7 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       key: `document:${document.id}`,
       ref: { kind: "document", id: document.id },
       name: displayName(document),
+      ...(document.aliases && document.aliases.length > 0 && { aliases: document.aliases }),
       kind: document.kind,
       folderId: sources.documentFolders.get(document.id) ?? null,
       linkedFolderId: document.linkedFolderId,
@@ -240,7 +243,9 @@ export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[
         (item.linkedFolderId !== null && query.folderIds.has(item.linkedFolderId)) ||
         (item.placeId !== null && query.folderIds.has(item.placeId))) &&
       (query.kinds.size === 0 || query.kinds.has(item.kind)) &&
-      (words.length === 0 || matchName(words, item.name) !== null),
+      (words.length === 0 ||
+        matchName(words, item.name) !== null ||
+        item.aliases?.some((alias) => matchName(words, alias) !== null) === true),
   );
 }
 

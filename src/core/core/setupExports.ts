@@ -74,7 +74,10 @@ export function setupExports(ctx: Stage12) {
       if (!documentId || !contentHash) return [];
       const from = typeof pageFrom === "number" ? pageFrom : null;
       const to = from === null ? null : Math.max(from, typeof pageTo === "number" ? pageTo : from);
-      return documents.pageTexts(documentId, contentHash, from, to);
+      const current = documents.pageTexts(documentId, contentHash, from, to);
+      return current.length > 0
+        ? current
+        : documents.priorPageTexts(documentId, contentHash, from, to);
     },
     recheckCitation: (citation, mindId) => {
       try {

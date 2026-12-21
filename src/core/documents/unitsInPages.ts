@@ -36,16 +36,16 @@ export type UnitsInPages =
   | { kind: "stopped" };
 
 const SIZES = `SELECT id, octet_length(text) AS bytes FROM document_pages
-  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
+  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0 ORDER BY page`;
 const IDS = `SELECT id FROM document_pages
-  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
+  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0 ORDER BY page`;
 /**
  * A version's Units as `readUnits` reads them, each with its size; a Unit longer than the most
  * one read takes comes without its text, so it is never held whole.
  */
 const ALL = `SELECT page, CASE WHEN octet_length(text) <= ? THEN text END, kind, label, anchors,
   octet_length(text) FROM document_pages
-  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
+  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0 ORDER BY page`;
 
 /**
  * A Document's current Units as `readUnits` gives them, read a part at a time with a yield

@@ -2,6 +2,7 @@ interface IndexedText {
   content_hash: string | null;
   read_hidden_sheets: number;
   text_encoding: string | null;
+  vault_root?: string | null;
 }
 
 const settings = [
@@ -12,6 +13,10 @@ const settings = [
   {
     value: (row: IndexedText) => row.text_encoding ?? "",
     sql: (alias: string) => `coalesce(${alias}.text_encoding, '')`,
+  },
+  {
+    value: (row: IndexedText) => (row.vault_root != null ? 1 : 0),
+    sql: (alias: string) => `(${alias}.vault_root IS NOT NULL)`,
   },
 ];
 

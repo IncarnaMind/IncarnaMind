@@ -297,11 +297,29 @@ export interface Document {
    * before.
    */
   textEncoding: string | null;
+  /** True for a Markdown Document inside an Obsidian vault (#576). */
+  obsidianVault?: true;
+  /** YAML front matter aliases (`alias` / `aliases`) of an Obsidian vault note (#576). */
+  aliases?: readonly string[];
   /** When the Document was added to IncarnaMind. ISO 8601, UTC. */
   createdAt: string;
   /** ISO 8601, UTC. */
   updatedAt: string;
 }
+
+/** One wikilink or embed in an Obsidian vault note to resolve (#576). */
+export interface VaultLinkRequest {
+  target: string;
+  subpath?: string;
+  embed: boolean;
+}
+
+/** What a wikilink or embed in an Obsidian vault note resolves to (#576). */
+export type ResolvedVaultLink =
+  | { kind: "document"; documentId: string; heading?: string; page?: number }
+  | { kind: "image"; vaultPath: string }
+  | { kind: "image-missing" }
+  | { kind: "unresolved" };
 
 /** What taking a new snapshot of a Mind changed, and what Undo puts back (#335). */
 export interface MindSourceUpdate {

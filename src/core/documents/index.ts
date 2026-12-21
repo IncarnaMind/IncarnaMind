@@ -125,6 +125,9 @@ import {
   stillReadingLineOfPages,
   withNoText,
 } from "./notRead";
+import { resolveVaultLinksForDocument } from "./obsidianLinks";
+import * as obsidianVault from "./obsidianVault";
+import { openVaultImage } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -315,7 +318,7 @@ const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   embedding_model, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
-  file_created_ns, file_properties, speakers, text_encoding, created_at,
+  file_created_ns, file_properties, speakers, text_encoding, vault_root, aliases, created_at,
   updated_at`;
 
 /** What IncarnaMind wrote the file as (#80), from its stored kind; a kind a newer version wrote counts as an export. */
@@ -981,6 +984,7 @@ export function createDocuments(options: DocumentsOptions) {
       priority: true as const,
     }),
     ...(row.read_hidden_sheets === 1 && { readHiddenSheets: true as const }),
+    ...(row.kind === "markdown" && row.vault_root !== null && { obsidianVault: true as const }),
     scan:
       textRecognition && row.kind === "pdf"
         ? {
@@ -1027,23 +1031,8 @@ export function createDocuments(options: DocumentsOptions) {
    * index, whose document frequency counts Documents (#2042). Run in a
    * transaction.
    */
-  function indexName(id: string, name: string): void {
-    db.run("INSERT OR IGNORE INTO document_name_rows (document_id) VALUES (?)", [id]);
-    const row = db.get<{ row: number }>(
-      "SELECT row FROM document_name_rows WHERE document_id = ?",
-      [id],
-    )?.row;
-    if (row === undefined) throw new Error(`The name index has no row for Document ${id}.`);
-    db.run("DELETE FROM document_names_fts WHERE rowid = ?", [row]);
-    const keywords = keywordText(name);
-    if (keywords !== "") {
-      db.run("INSERT INTO document_names_fts (rowid, document_id, text) VALUES (?, ?, ?)", [
-        row,
-        id,
-        keywords,
-      ]);
-    }
-  }
+  const indexName = (id: string, name: string, aliasesRaw?: string | null): void =>
+    obsidianVault.indexDocumentName(db, id, name, aliasesRaw);
 
   /**
    * Stores the text of a version's Units (pages, slides, sections, rows,
@@ -1098,7 +1087,7 @@ export function createDocuments(options: DocumentsOptions) {
   ): "same" | "wraps" | "changed" {
     const stored = db.all<{ page: number | null; text: string }>(
       `SELECT page, text FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
+       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0 ORDER BY page`,
       [documentId, contentHash],
     );
     if (stored.length !== pages.length) return "changed";
@@ -1250,7 +1239,11 @@ export function createDocuments(options: DocumentsOptions) {
         job.readHiddenSheets === true,
       );
       taken = result;
-      indexName(row.id, row.name);
+      const storedAliases =
+        result.outcome === "ready" || result.outcome === "no-text"
+          ? obsidianVault.serializeAliases(result.aliases)
+          : row.aliases;
+      indexName(row.id, row.name, storedAliases);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
       // sure reading replaces it. The kept Passages hold the earlier lossy reading, so mark
@@ -1422,11 +1415,12 @@ export function createDocuments(options: DocumentsOptions) {
         return { status: "failed", replaced: true };
       }
       if (!staged) {
-        db.run(
-          `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-          [at, at, job.documentId, result.contentHash],
-        );
+        obsidianVault.retireActivePages(db, job.documentId, result.contentHash, at, {
+          sameHash: result.contentHash === row.content_hash,
+          kind: row.kind,
+          nextPages: result.outcome === "ready" ? result.pages : [],
+          citedUnits: options.citedUnits,
+        });
       }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       textCopies.forget(version);
@@ -1469,7 +1463,7 @@ export function createDocuments(options: DocumentsOptions) {
            unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
            embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
-           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
+           title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, aliases = ?, updated_at = ?
          WHERE id = ?`,
         [
           status,
@@ -1491,6 +1485,7 @@ export function createDocuments(options: DocumentsOptions) {
           storedFileProperties(result.properties),
           BigInt(METADATA_VERSION),
           textEncoding,
+          storedAliases,
           at,
           job.documentId,
         ],
@@ -1726,7 +1721,7 @@ export function createDocuments(options: DocumentsOptions) {
     db.transaction(() => {
       const found = find(job.documentId);
       if (!found) return;
-      indexName(found.id, found.name);
+      indexName(found.id, found.name, found.aliases);
       for (const { seq, keywords, ownKeywords } of result.passages) {
         if (!live.has(seq)) continue;
         db.run("DELETE FROM passages_fts WHERE rowid = ?", [BigInt(seq)]);
@@ -2011,7 +2006,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (!row) return;
     const firstUnit = db.get<{ text: string }>(
       `SELECT text FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL
+       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0
        ORDER BY page LIMIT 1`,
       [row.id, row.content_hash],
     );
@@ -2098,6 +2093,7 @@ export function createDocuments(options: DocumentsOptions) {
     contentHash: string,
     from: number | null,
     to: number | null,
+    priorReading = 0,
   ): PageText[] {
     const range = from === null || to === null ? "" : "AND dp.page BETWEEN ? AND ?";
     const params = from === null || to === null ? [] : [BigInt(from), BigInt(to)];
@@ -2107,9 +2103,9 @@ export function createDocuments(options: DocumentsOptions) {
          FROM document_pages dp
          JOIN documents d ON d.id = dp.document_id
          WHERE dp.document_id = ? AND dp.content_hash = ? AND dp.deleted_at IS NULL
-           AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
+           AND dp.prior_reading = ? AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
          ORDER BY dp.page`,
-        [documentId, contentHash, ...params],
+        [documentId, contentHash, priorReading, ...params],
       )
       .map(toUnitText);
   }
@@ -2334,7 +2330,7 @@ export function createDocuments(options: DocumentsOptions) {
       },
       renamed: (id) => {
         const row = find(id);
-        if (row) db.transaction(() => indexName(id, row.name));
+        if (row) db.transaction(() => indexName(id, row.name, row.aliases));
       },
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
@@ -3215,6 +3211,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
 
     pageTexts,
+    priorPageTexts: (id: string, hash: string, from: number | null, to: number | null) =>
+      pageTexts(id, hash, from, to, 1),
 
     keptCitationTexts,
 
@@ -3937,10 +3935,11 @@ export function createDocuments(options: DocumentsOptions) {
     rename(idInput: unknown, nameInput: unknown): Document {
       const id = parseId(idInput);
       const name = parseName(nameInput);
-      if (!find(id)) throw new NotFoundError({ key: "error.document.notFound" });
+      const existing = find(id);
+      if (!existing) throw new NotFoundError({ key: "error.document.notFound" });
       db.transaction(() => {
         db.run("UPDATE documents SET name = ?, updated_at = ? WHERE id = ?", [name, now(), id]);
-        indexName(id, name);
+        indexName(id, name, existing.aliases);
       });
       const row = find(id);
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
@@ -4388,11 +4387,19 @@ export function createDocuments(options: DocumentsOptions) {
         throw new NotFoundError("Only a Markdown Document shows pictures from beside it.");
       }
       try {
-        return await openImageBeside(row.path, path);
+        return row.kind === "markdown" && path.startsWith("vault:")
+          ? await openVaultImage(db, row, path.slice(6))
+          : await openImageBeside(row.path, path);
       } catch (error) {
         throw new NotFoundError("There is no such picture beside the Document.", { cause: error });
       }
     },
+    resolveVaultLinks: (idInput: unknown, requestsInput: unknown) =>
+      resolveVaultLinksForDocument(
+        db,
+        parseId(idInput),
+        Array.isArray(requestsInput) ? requestsInput : [],
+      ),
 
     async search(query: unknown, searchOptions: unknown): Promise<PassageSearchResult[]> {
       if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");
@@ -4474,6 +4481,7 @@ export function createDocuments(options: DocumentsOptions) {
           );
           collected++;
         }
+        collected += obsidianVault.collectUnusedPriorPages(db, isCited);
       });
       return collected;
     },
@@ -4544,7 +4552,7 @@ export function createDocuments(options: DocumentsOptions) {
            WHERE d.deleted_at IS NULL AND p.deleted_at IS NOT NULL
              AND p.content_hash IS NOT d.content_hash
            LIMIT 1`,
-        ) !== undefined
+        ) !== undefined || obsidianVault.hasPriorReadingPages(db)
       );
     },
 

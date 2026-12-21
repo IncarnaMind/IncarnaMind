@@ -15,7 +15,7 @@ import type { DocumentKind, UnreadParts } from "../api";
 import { isRecord } from "../errors";
 import { continuedTables } from "./continuedTables";
 import { strictTextEncoding } from "./decode";
-import { ExtractionError, readUnits } from "./formats";
+import { ExtractionError, partsWith, readUnits, textReadingIssue } from "./formats";
 import { extractCsv } from "./formats/csv";
 import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
@@ -111,6 +111,8 @@ export interface ExtractedText {
   unreadable?: readonly string[];
   /** Text, Markdown, CSV, HTML and Transcript files: the encoding label used to decode them (#4032). */
   textEncoding?: string | null;
+  /** Obsidian vault notes: YAML front matter aliases (`alias` / `aliases`, #576). */
+  aliases?: string[];
 }
 
 /**
@@ -160,16 +162,6 @@ function isTextKind(kind: DocumentKind): boolean {
   return kind === "text" || kind === "markdown" || kind === "csv" || kind === "html";
 }
 
-function textReadingIssue(
-  unsure: boolean,
-  damaged: boolean,
-  encoding: string | null,
-): Pick<UnreadParts, "characters" | "encoding"> {
-  if (!unsure) return {};
-  if (damaged) return { characters: true };
-  return encoding ? { encoding } : { characters: true };
-}
-
 /**
  * `password`: what opens a locked PDF, from ./pdfPasswords (#763).
  * `readPicture`: a saved web page's picture, by its path in the snapshot,
@@ -184,6 +176,7 @@ export async function extractText(
   password?: string,
   readPicture: ((src: string) => Promise<Uint8Array>) | null = null,
   readHiddenSheets = false,
+  obsidianVault = false,
 ): Promise<ExtractedText> {
   const strict = isTextKind(kind) ? strictTextEncoding(bytes) : null;
   const skipSniff =
@@ -226,32 +219,16 @@ export async function extractText(
     const { units, unreadable } = await extractPptx(bytes);
     return { pageCount: null, units, unread: null, parts: null, unreadable };
   }
-  const { units, unsure, damaged, encoding } = await readUnits(kind, bytes);
+  const { units, unsure, damaged, encoding, aliases } = await readUnits(kind, bytes, {
+    obsidianVault,
+  });
   return {
     pageCount: null,
     units,
     unread: null,
     parts: partsWith(null, textReadingIssue(unsure, damaged, encoding)),
     textEncoding: encoding,
-  };
-}
-
-/**
- * `parts` and what else of the file wasn't read (#4032), or null when all of it was. A file's
- * text has no sheets, so its parts name none.
- */
-function partsWith(
-  parts: UnreadParts | null,
-  more: Pick<UnreadParts, "characters" | "encoding" | "attachments" | "embedded">,
-): UnreadParts | null {
-  const { characters, encoding, attachments = [], embedded = [] } = more;
-  if (!characters && !encoding && attachments.length === 0 && embedded.length === 0) return parts;
-  return {
-    ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
-    ...(characters && { characters }),
-    ...(encoding && { encoding }),
-    ...(attachments.length > 0 && { attachments }),
-    ...(embedded.length > 0 && { embedded }),
+    ...(aliases && { aliases }),
   };
 }
 

@@ -6,8 +6,9 @@
  * indexed. PDFs are read with pdf.js (../extract).
  */
 
+import { parseObsidianNote } from "../../../shared/obsidian";
 import type { TextUnit } from "../../../shared/units";
-import type { DocumentKind } from "../../api";
+import type { DocumentKind, UnreadParts } from "../../api";
 import { readText } from "../decode";
 import { extractCsv } from "./csv";
 import { extractDocx } from "./docx";
@@ -21,6 +22,31 @@ import { webUnits } from "./web";
 import { extractXlsx } from "./xlsx";
 
 export { ExtractionError } from "./errors";
+
+export function textReadingIssue(
+  unsure: boolean,
+  damaged: boolean,
+  encoding: string | null,
+): Pick<UnreadParts, "characters" | "encoding"> {
+  if (!unsure) return {};
+  if (damaged) return { characters: true };
+  return encoding ? { encoding } : { characters: true };
+}
+
+export function partsWith(
+  parts: UnreadParts | null,
+  more: Pick<UnreadParts, "characters" | "encoding" | "attachments" | "embedded">,
+): UnreadParts | null {
+  const { characters, encoding, attachments = [], embedded = [] } = more;
+  if (!characters && !encoding && attachments.length === 0 && embedded.length === 0) return parts;
+  return {
+    ...(parts ?? { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] }),
+    ...(characters && { characters }),
+    ...(encoding && { encoding }),
+    ...(attachments.length > 0 && { attachments }),
+    ...(embedded.length > 0 && { embedded }),
+  };
+}
 
 /** The Units of a file of any kind but PDF (whose pages need pdf.js) and a picture (whose text is read from it). */
 export async function extractUnits(
@@ -37,7 +63,14 @@ export async function extractUnits(
 export async function readUnits(
   kind: Exclude<DocumentKind, "pdf" | "image">,
   bytes: Uint8Array,
-): Promise<{ units: TextUnit[]; unsure: boolean; damaged: boolean; encoding: string | null }> {
+  options: { obsidianVault?: boolean } = {},
+): Promise<{
+  units: TextUnit[];
+  unsure: boolean;
+  damaged: boolean;
+  encoding: string | null;
+  aliases?: string[];
+}> {
   switch (kind) {
     case "text":
     case "markdown":
@@ -49,10 +82,17 @@ export async function readUnits(
       }
       // The Units' offsets in the file are for the viewer; what is stored is the Unit itself.
       // A converted RTF or HTML file's own lines are words, not Markdown structure (#762).
+      let aliases: string[] | undefined;
+      let text = read.text;
+      if (kind === "markdown" && options.obsidianVault === true) {
+        const parsed = parseObsidianNote(read.text);
+        text = parsed.body;
+        if (parsed.aliases.length > 0) aliases = parsed.aliases;
+      }
       const units =
         kind === "text"
-          ? lineUnits(read.text)
-          : markdownUnits(read.text, { literal: kind === "rtf" || kind === "html" });
+          ? lineUnits(text)
+          : markdownUnits(text, { literal: kind === "rtf" || kind === "html" });
       const damaged =
         "damaged" in read ? read.damaged : read.unsure && read.text.includes("\ufffd");
       return {
@@ -60,6 +100,7 @@ export async function readUnits(
         unsure: read.unsure,
         damaged,
         encoding: read.encoding,
+        ...(aliases && { aliases }),
       };
     }
     case "docx":
