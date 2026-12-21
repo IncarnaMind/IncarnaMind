@@ -17,7 +17,6 @@ import {
   type OwnAiPrompt,
   resolveOwnAiPrompt,
 } from "../core/adapters";
-import { deliverPromptText } from "../core/agents/requestPreloads";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
@@ -30,7 +29,6 @@ import {
   NOOP_ACP_BACKGROUND,
 } from "./acpConfig";
 import { acpAnswerOutcome, isSteeringAcpAction } from "./acpOfferedOptions";
-import { canonicalFolder } from "./conversationsFolder";
 import {
   type AcpModeSelector,
   type AcpPermissionModeConfig,
@@ -55,6 +53,7 @@ import {
   UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
+import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit } from "./ownAiLimit";
 import {
@@ -963,12 +962,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
     const rawPromptText = () =>
       run.deliverPrompt
-        ? deliverPromptText(run.deliverPrompt, run.prompt, (error) => {
-            console.warn(`Could not deliver ${agent}'s prompt:`, error);
-          })
-        : run.buildPrompt
-          ? run.buildPrompt()
-          : run.prompt;
+        ? resolveOwnAiPrompt(run.deliverPrompt, run.prompt, agent)
+        : (run.buildPrompt?.() ?? run.prompt);
 
     const finishSetupAndPrompt = (
       openedId: string,

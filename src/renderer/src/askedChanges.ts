@@ -13,18 +13,14 @@ import type { Editor } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { useCallback, useSyncExternalStore } from "react";
-import type * as Y from "yjs";
 import { create } from "zustand";
-import {
-  type AskedChangeApplication,
-  type AskedChangeTransition,
-  type ConversationAnswer,
-  type ConversationMessage,
-  MIND_CONTENT_FIELD,
-  type TabItem,
+import type {
+  AskedChangeApplication,
+  AskedChangeTransition,
+  ConversationAnswer,
+  ConversationMessage,
+  TabItem,
 } from "../../core/api";
-import { requestedRequests } from "../../shared/askedChanges";
-import { outOfDateProposals, pendingProposals } from "../../shared/proposals";
 import {
   type AppliedAsked,
   applyArrived,
@@ -43,8 +39,9 @@ import { core } from "./core";
 import type { FollowedSteps } from "./editor/editorUndo";
 import { historyEditor } from "./editor/keptHistories";
 import { mindEditor, onMindEditorOpen, whenMindEditor } from "./editor/openEditors";
-import { applyingIn, editorDoc, proposalsIn, setApplying } from "./editor/proposalReview";
+import { applyingIn, editorDoc, setApplying } from "./editor/proposalReview";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
+import { askedOf, liveInEditor, liveInHistory } from "./liveAskedRequests";
 import { useAppStore } from "./store";
 import { keptTabCopy, tabCopyNow } from "./tabCopies";
 import { answerUndoPlace, type Undoable, UndoRefused, undoSettled, useUndo } from "./undo";
@@ -404,25 +401,6 @@ export async function applyWhatWasAsked(
     return { outcomes, facts: others(state.facts), onTop };
   });
 }
-
-const askedOf = (doc: Y.Doc, row: ChangedMind): Set<string> =>
-  requestedRequests(doc, new Set(row.requests));
-
-const liveInHistory = (doc: Y.Doc, row: ChangedMind): Set<string> => {
-  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-  const stale = outOfDateProposals(blocks);
-  const present = new Set(
-    pendingProposals(blocks)
-      .filter((each) => !stale.has(each.id))
-      .map((each) => each.request),
-  );
-  return new Set([...askedOf(doc, row)].filter((request) => present.has(request)));
-};
-
-const liveInEditor = (editor: Editor, doc: Y.Doc, row: ChangedMind): Set<string> => {
-  const present = new Set(proposalsIn(editor.state.doc).map((each) => each.request));
-  return new Set([...askedOf(doc, row)].filter((request) => present.has(request)));
-};
 
 const OPEN_WAIT_MS = 10_000;
 

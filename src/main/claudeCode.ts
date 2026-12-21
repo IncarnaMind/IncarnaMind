@@ -10,8 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { type OwnAiDeliverPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
-import { deliverPromptText } from "../core/agents/requestPreloads";
+import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork } from "./claudeBackgroundWork";
@@ -30,7 +29,7 @@ export interface ClaudeCodeTurn {
   systemPrompt: string;
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
-  deliverPrompt?: OwnAiDeliverPrompt | (() => string);
+  deliverPrompt?: () => string;
   signal: AbortSignal;
   /** What IncarnaMind keeps of the turn (`keptOfClaudeCode`, and the pieces counted where kept); past its most, it is stopped. */
   kept: KeptBytes;
@@ -518,14 +517,7 @@ function readOwnTurn(
             });
           }
           prompted = true;
-          write(
-            stdin,
-            claudeUserMessage(
-              deliverPromptText(turn.deliverPrompt, turn.prompt, (error) => {
-                console.warn("Could not deliver Claude Code turn prompt:", error);
-              }),
-            ),
-          );
+          write(stdin, claudeUserMessage(deliverTurnPrompt(turn, "Claude Code")));
           for (const each of held.splice(0)) send(each.id, each.prompt);
           if (own.modes) {
             stopHearing = own.modes.hear((mode) => {

@@ -287,6 +287,20 @@ function asEditStep<T>(edit: KeptApplying, editor: Editor, change: () => T): T {
   }
 }
 
+function foldSteps(edit: KeptApplying, editor: Editor): void {
+  const stack = undoStackOf(editor);
+  const last = edit.steps.at(-1);
+  const earlier = edit.steps.slice(0, -1);
+  if (!stack || !last || earlier.length === 0) return;
+  last.insertions = Y.mergeDeleteSets([...earlier.map((step) => step.insertions), last.insertions]);
+  last.deletions = Y.mergeDeleteSets([...earlier.map((step) => step.deletions), last.deletions]);
+  for (const step of earlier) {
+    const index = stack.undoStack.indexOf(step);
+    if (index >= 0) stack.undoStack.splice(index, 1);
+  }
+  edit.steps = [last];
+}
+
 /** The core took back what a failed edit wrote: its steps would undo nothing. */
 function dropSteps(edit: Applying): void {
   const stack = undoStackOf(edit.editor);

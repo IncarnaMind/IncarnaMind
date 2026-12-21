@@ -18,7 +18,6 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
-import { deliverPromptText } from "../core/agents/requestPreloads";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
@@ -30,7 +29,6 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
-import { canonicalFolder } from "./conversationsFolder";
 import {
   APP_SERVER_ARGS,
   appServerWriter,
@@ -49,6 +47,7 @@ import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
 import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
+import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
@@ -371,9 +370,7 @@ export async function runCodexConversation(
   };
 
   const deliveredPrompt = (): string =>
-    deliverPromptText(run.deliverPrompt, run.prompt, (error) => {
-      console.warn("Could not deliver Codex turn prompt:", error);
-    });
+    resolveOwnAiPrompt(run.deliverPrompt ?? run.prompt, run.prompt, "Codex");
 
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);

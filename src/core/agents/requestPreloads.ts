@@ -74,23 +74,3 @@ export function deliveryOf(
     { plain },
   );
 }
-
-/**
- * Calls `deliverPrompt` when present, falling back to its plain request (or `fallback`) if
- * delivery throws so a refusal at delivery never rejects on any program's path (#4253).
- */
-export function deliverPromptText(
-  deliverPrompt: OwnAiDeliverPrompt | (() => string) | undefined,
-  fallback: string,
-  onError?: (error: unknown) => void,
-): string {
-  if (!deliverPrompt) return fallback;
-  try {
-    return deliverPrompt();
-  } catch (error) {
-    onError?.(error);
-    return "plain" in deliverPrompt && typeof deliverPrompt.plain === "string"
-      ? deliverPrompt.plain
-      : fallback;
-  }
-}
