@@ -31,12 +31,14 @@ function regionCode(regionOrLocale: string): string {
     // Read an explicit 2-letter BCP-47 region subtag before falling back to Intl.Locale.maximize(),
     // which loads ICU likely-subtags data synchronously on first call (#1741).
     const parts = trimmed.split(/[-_]/);
-    for (let i = 1; i < parts.length; i++) {
-      const part = parts[i] ?? "";
-      if (part.length === 1) break;
-      if (/^[A-Za-z]{2}$/.test(part)) {
-        region = part.toUpperCase();
-        break;
+    if ((parts[0]?.length ?? 0) >= 2) {
+      for (let i = 1; i < parts.length; i++) {
+        const part = parts[i] ?? "";
+        if (part.length === 1) break;
+        if (/^[A-Za-z]{2}$/.test(part)) {
+          region = part.toUpperCase();
+          break;
+        }
       }
     }
     if (!region) {

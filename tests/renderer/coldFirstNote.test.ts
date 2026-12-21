@@ -186,6 +186,7 @@ describe("cold first-Note fast paths (#1741)", () => {
     // Script-only tags without an explicit region still fall back to Intl.Locale.maximize().
     expect(lengthUnitFor("en-Latn")).toBe("in");
     expect(lengthUnitFor("zh-Hans")).toBe("cm");
+    expect(localeSpy).toHaveBeenCalledTimes(2);
   });
 
   test("Numbering skips creating a 2D canvas and font-remeasure rAF until an ordered list appears", () => {

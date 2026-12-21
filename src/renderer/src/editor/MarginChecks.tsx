@@ -60,7 +60,11 @@ import {
 import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
-import { mayMoveMarks, nonLayoutRootClassChange } from "./marginCheckObservers";
+import {
+  isTouchedDescendant,
+  mayMoveMarks,
+  nonLayoutRootClassChange,
+} from "./marginCheckObservers";
 import type { LiveBoxRead } from "./marginHeightShift";
 import {
   endOfSentence,
@@ -498,6 +502,7 @@ export function MarginChecks({
     let measuredFolded: boolean | null = null;
     /** The checks' marks as last measured, by key: where each stood. */
     let last = new Map<string, Measured>();
+    let drawnCount = 0;
     /** Last known size of `editor.view.dom`, populated lazily so mount never forces layout (#3943). */
     let domRect: DOMRect | null = null;
     /** Size of `editor.view.dom` when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
@@ -1000,6 +1005,7 @@ export function MarginChecks({
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
+      drawnCount = next.length;
       lastMeasuredDomRect = nextDomRect;
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
       stopMotion?.();
@@ -1031,6 +1037,7 @@ export function MarginChecks({
       schedule();
     };
     const hasAnyMarksNow = () =>
+      drawnCount > 0 ||
       last.size > 0 ||
       shownClaims(editor.state).length > 0 ||
       (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
@@ -1089,16 +1096,6 @@ export function MarginChecks({
         const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
         return dom.contains(node) ? target : null;
       };
-      const isTouchedDescendant = (node: Node): boolean => {
-        if (touched.size === 0) return false;
-        const root = editor.view.dom;
-        let cur: HTMLElement | null = node instanceof HTMLElement ? node : node.parentElement;
-        while (cur && cur !== root) {
-          if (touched.has(cur)) return true;
-          cur = cur.parentElement;
-        }
-        return false;
-      };
       mutations = new MutationObserver((records) => {
         if (!hasAnyMarksNow()) return;
         const seenTargets = new Set<Node>();
@@ -1110,7 +1107,7 @@ export function MarginChecks({
           }
           if (seenTargets.has(record.target)) continue;
           seenTargets.add(record.target);
-          if (isTouchedDescendant(record.target)) continue;
+          if (isTouchedDescendant(editor.view.dom, touched, record.target)) continue;
           const target = targetOf(record.target);
           if (!target) {
             if (!all && !foldedNow.current && last.size > 0) {
