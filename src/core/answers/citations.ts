@@ -92,6 +92,10 @@ import {
   writtenIds,
 } from "./contextCitations";
 import { withCueMarks } from "./cueMarks";
+import { createVersionCache, lazyPdfSections, windowsOf } from "./documentVersionCache";
+
+export { windowsOf };
+
 import type {
   AnswerSearchOptions,
   AnswerTools,
@@ -707,6 +711,7 @@ const located = (result: CheckResult) =>
 function versionOf(documents: RecheckDocuments, documentId: string, contentHash: string) {
   const units = documents.pageTexts(documentId, contentHash, null, null);
   const matching = matchingOf(units);
+  const pdfSections = lazyPdfSections(units);
   const passageFor = (range: PageRange, quote: string): string | null => {
     const covering = documents.passagesCovering(documentId, range.pageFrom, range.pageTo);
     return (
@@ -744,10 +749,15 @@ function versionOf(documents: RecheckDocuments, documentId: string, contentHash:
           ? location
           : (range.pageFrom === null || range.pageTo === null) && location?.kind !== "time"
             ? null
-            : locationOf(covered, held ? (found ?? quoteInUnits(covered, quote, matching)) : null),
+            : locationOf(
+                covered,
+                held ? (found ?? quoteInUnits(covered, quote, matching)) : null,
+                null,
+                pdfSections(),
+              ),
     };
   };
-  return { units, matching, inRange, result };
+  return { units, matching, inRange, pdfSections, result };
 }
 
 type Rechecked = Pick<
@@ -1213,32 +1223,7 @@ function recheckInCurrent(
   return notOnPages(documents, input, (check) => result(check, cited));
 }
 
-/** About this many characters of a version are matched between yields: some 15 ms of the matcher. */
-const LOOK_WINDOW = 30_000;
-
 const nextTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
-/**
- * Windows over a version's text (its Units joined, see `joinUnits`), each about `LOOK_WINDOW` long
- * and cut after a line break where one is near, each starting at least `overlap` characters before
- * the one before ends: any stretch of the text shorter than `overlap` is whole in one of them, over
- * Units of any length. A cut inside a line is only for a line longer than a window.
- */
-export function* windowsOf(text: string, overlap: number): Generator<TextRange> {
-  const size = Math.max(LOOK_WINDOW, overlap * 2);
-  let start = 0;
-  while (start < text.length) {
-    let end = Math.min(text.length, start + size);
-    if (end < text.length) {
-      const cut = text.lastIndexOf("\n", end - 1) + 1;
-      if (cut > start + overlap) end = cut;
-    }
-    yield { start, end };
-    if (end === text.length) return;
-    const next = text.lastIndexOf("\n", end - overlap - 1) + 1;
-    start = next > start ? next : end - overlap;
-  }
-}
 
 /**
  * Where the whole quote stands in a version, matched by the check's own `findQuote` a window at a
@@ -1254,7 +1239,11 @@ export async function quoteElsewhere(
   input: Rechecked,
   contentHash: string,
 ): Promise<CitationRecheck["elsewhere"]> {
-  const { units, matching, inRange } = versionOf(documents, input.documentId, contentHash);
+  const { units, matching, inRange, pdfSections } = versionOf(
+    documents,
+    input.documentId,
+    contentHash,
+  );
   const quote = cleanQuote(input.quote);
   if (quote === "") return null;
   const { text, starts } = joinUnits(units);
@@ -1308,7 +1297,7 @@ export async function quoteElsewhere(
     return { location: null };
   }
   const cited = inRange({ pageFrom: first.page, pageTo: second?.page ?? first.page });
-  return { location: locationOf(cited, quoteInUnits(cited, quote, matching)) };
+  return { location: locationOf(cited, quoteInUnits(cited, quote, matching), null, pdfSections()) };
 }
 
 /**
@@ -1543,7 +1532,7 @@ function citeSelectionAt(
   const contentHash = documents.currentVersion(input.documentId);
   if (contentHash === null) return { ...removedFrom(selected), quote: all };
   const version = versionOf(documents, input.documentId, contentHash);
-  const { units, matching, inRange } = version;
+  const { units, matching, inRange, pdfSections } = version;
   const refused = (check: CheckResult, range: PageRange, quote = all): CitedSelection => ({
     ...version.result(check, range, quote),
     ...(range.pageFrom === null && { location: null }),
@@ -1570,7 +1559,11 @@ function citeSelectionAt(
         start: range.start - offset,
         end: range.end - offset,
       }));
-      return { covered, found, location: JSON.stringify(locationOf(covered, found)) };
+      return {
+        covered,
+        found,
+        location: JSON.stringify(locationOf(covered, found, null, pdfSections())),
+      };
     });
     const [one] = cited;
     const unread = foldRadicals(readableQuoteText(text));
@@ -2107,17 +2100,7 @@ export function createCitationSession(
     return null;
   };
 
-  /** How quotes are matched in each Document version's text (see `matchingOf`), worked out once. */
-  const matchings = new Map<string, Matching>();
-  const matchingFor = (source: Pick<CitationSource, "documentId" | "contentHash">): Matching => {
-    const key = `${source.documentId}\n${source.contentHash}`;
-    let matching = matchings.get(key);
-    if (!matching) {
-      matching = matchingOf(documents.pageTexts(source.documentId, source.contentHash, null, null));
-      matchings.set(key, matching);
-    }
-    return matching;
-  };
+  const { matchingFor, sectionsFor } = createVersionCache(documents, matchingOf);
 
   /** Who's who in the Transcript a Passage is from, as it was last shown to the model, else as it is. */
   const lastShown = (
@@ -2364,6 +2347,7 @@ export function createCitationSession(
           : quoteInUnits(usable, record.quote, matchingFor(record.source))
         : null,
       record.requested,
+      record.source.documentKind === "pdf" ? sectionsFor(record.source) : undefined,
     );
   };
 

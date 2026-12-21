@@ -20,9 +20,11 @@ import { MOST_QUOTES_AT_ONCE } from "../../../shared/documentViewer";
 import { FootnoteNumbering } from "../../../shared/footnoteNumbers";
 import { citationLocation } from "../../../shared/locations";
 import { readProposalAttribute } from "../../../shared/proposals";
+import { leadSpacesPlugin } from "./citationLeadSpaces";
 import { asOneStep } from "./editorUndo";
 import { stepPastGroups } from "./groupKeys";
 import { hiddenChip } from "./hiddenChipKeys";
+import { NoteStyleNumbers, type StyledNoteInfo, sameStyledNotes } from "./styledNoteReuse";
 
 /**
  * A Citation in the Mind, with its number: its place among the Mind's
@@ -123,12 +125,16 @@ export function numberFootnotes(
   doc: ProseMirrorNode,
   form: CitationForm = "numbered",
   live: CitationLive = { documents: null },
+  styledNotes: ReadonlyMap<string, StyledNoteInfo> = new Map(),
 ): NumberedFootnotes {
-  const citations: NumberedCitation[] = [];
-  const footnotes: NumberedFootnote[] = [];
-  const figures: NumberedFigure[] = [];
-  const tables: NumberedTable[] = [];
+  const [citations, footnotes, figures, tables] = [[], [], [], []] as [
+    NumberedCitation[],
+    NumberedFootnote[],
+    NumberedFigure[],
+    NumberedTable[],
+  ];
   const numbering = new FootnoteNumbering();
+  const noteStyles = new NoteStyleNumbers();
   let endnotes = 0;
   let cited = 0;
   /**
@@ -187,28 +193,23 @@ export function numberFootnotes(
       const previous = citations.at(-1);
       const beside = previous !== undefined && sideBySide(doc, previous.pos, at);
       const joined = form === "note" && beside;
-      let number: number;
-      let footnote: boolean;
-      if (form === "numbered") {
-        if (blockInChange || readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) !== null) {
-          number = numbering.footnote();
-          footnote = true;
-        } else {
-          const numbered = numbering.citation(citationSubject(attributes, live));
-          number = numbered.number;
-          footnote = numbered.first;
-        }
-      } else if (form === "in-text") {
-        cited += 1;
-        number = cited;
-        footnote = false;
-      } else if (joined) {
-        number = previous?.number ?? numbering.footnote();
-        footnote = false;
-      } else {
-        number = numbering.footnote();
-        footnote = true;
-      }
+      const citationKey = `${blockKey}:${inBlock + 1}`;
+      const pending =
+        blockInChange || readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) !== null;
+      const numbered =
+        form === "numbered"
+          ? pending
+            ? { number: numbering.footnote(), footnote: true }
+            : (() => {
+                const n = numbering.citation(citationSubject(attributes, live));
+                return { number: n.number, footnote: n.first };
+              })()
+          : form === "in-text"
+            ? { number: ++cited, footnote: false }
+            : joined
+              ? { number: previous?.number ?? numbering.footnote(), footnote: false }
+              : noteStyles.numberFor(numbering, citationKey, attributes, pending, styledNotes);
+      const { number, footnote } = numbered;
       inBlock += 1;
       if (!beside) shown = new Map();
       // One number is one source and place in Numbered, but one note of several in a note style:
@@ -360,6 +361,7 @@ interface Numbers extends Readonly<NumberedFootnotes> {
   live: CitationLive;
   /** Each Citation's group by its key, as its decoration holds it. */
   groups: ReadonlyMap<string, CitationGroup>;
+  styledNotes: ReadonlyMap<string, StyledNoteInfo>;
 }
 
 const numbersKey = new PluginKey<Numbers>("citationNumbers");
@@ -369,6 +371,7 @@ const REDRAW = "redrawFootnotes";
 
 /** A transaction with this meta numbers again for another citation style (`setCitationForm`). */
 const FORM = "citationForm";
+const STYLED_NOTES = "styledNoteTexts";
 
 /**
  * The Citations, footnotes and figures numbered afresh. With `before`, a Citation whose number
@@ -382,8 +385,9 @@ function numbersOf(
   form: CitationForm,
   live: CitationLive,
   before?: Numbers,
+  styledNotes: ReadonlyMap<string, StyledNoteInfo> = before?.styledNotes ?? new Map(),
 ): Numbers {
-  const { citations, footnotes, figures, tables } = numberFootnotes(doc, form, live);
+  const { citations, footnotes, figures, tables } = numberFootnotes(doc, form, live, styledNotes);
   const node = (pos: number, attrs: Record<string, string>, spec: Record<string, number>) =>
     Decoration.node(pos, pos + (doc.nodeAt(pos)?.nodeSize ?? 1), attrs, spec);
   const keysByLead = new Map<number, string[]>();
@@ -435,7 +439,18 @@ function numbersOf(
       node(pos, { [TABLE_NUMBER_ATTRIBUTE]: String(number) }, { tableNumber: number, generation }),
     ),
   ]);
-  return { citations, footnotes, figures, tables, decorations, generation, form, live, groups };
+  return {
+    citations,
+    footnotes,
+    figures,
+    tables,
+    decorations,
+    generation,
+    form,
+    live,
+    groups,
+    styledNotes,
+  };
 }
 
 /**
@@ -476,6 +491,16 @@ export function redrawFootnotes(view: EditorView): void {
 export function setCitationForm(view: EditorView, form: CitationForm): void {
   if (numbersKey.getState(view.state)?.form === form) return;
   view.dispatch(view.state.tr.setMeta(FORM, form));
+}
+
+/** Updates formatted note-style texts so verbatim repeats reuse one footnote number (#1381). */
+export function setStyledNoteTexts(
+  view: EditorView,
+  notes: ReadonlyMap<string, StyledNoteInfo>,
+): void {
+  const current = numbersKey.getState(view.state)?.styledNotes;
+  if (current && sameStyledNotes(current, notes)) return;
+  view.dispatch(view.state.tr.setMeta(STYLED_NOTES, notes));
 }
 
 /** How many Citations a text block holds. */
@@ -536,11 +561,22 @@ export function citationNumbersPlugin(
       init: (_config, state) => numbersOf(state.doc, 0, form(), live()),
       apply: (tr, numbers) => {
         const changedForm: unknown = tr.getMeta(FORM);
-        if (isCitationForm(changedForm)) {
-          return numbersOf(tr.doc, numbers.generation + 1, changedForm, live());
-        }
+        if (isCitationForm(changedForm))
+          return numbersOf(
+            tr.doc,
+            numbers.generation + 1,
+            changedForm,
+            live(),
+            undefined,
+            new Map(),
+          );
+        const nextStyled = tr.getMeta(STYLED_NOTES) as
+          | ReadonlyMap<string, StyledNoteInfo>
+          | undefined;
+        if (nextStyled !== undefined)
+          return numbersOf(tr.doc, numbers.generation, numbers.form, live(), numbers, nextStyled);
         if (tr.getMeta(REDRAW))
-          return numbersOf(tr.doc, numbers.generation + 1, numbers.form, live());
+          return numbersOf(tr.doc, numbers.generation + 1, numbers.form, live(), numbers);
         if (!tr.docChanged) return numbers;
         const typedIn = textBlockEdited(tr);
         const keepNumbers =
@@ -561,6 +597,7 @@ export function citationNumbersPlugin(
           form: numbers.form,
           live: numbers.live,
           groups: numbers.groups,
+          styledNotes: numbers.styledNotes,
         };
       },
     },
@@ -577,54 +614,6 @@ export function groupKeyStep(
   chipHidden: (pos: number) => boolean = () => false,
 ): Transaction | null {
   return stepPastGroups(state, numberedCitations(state), key, chipHidden);
-}
-
-/**
- * A space written before a Citation, as an outside agent writes "claim [cite:…]", kept on the
- * line with the chip: a chip never starts a line (DESIGN.md, Citation marker). The text keeps it.
- */
-function leadSpace(doc: ProseMirrorNode, pos: number): Decoration[] {
-  if (pos < 1 || doc.resolve(pos).parentOffset < 1) return [];
-  return doc.textBetween(pos - 1, pos) === " "
-    ? [Decoration.inline(pos - 1, pos, { class: "citation-lead-space" })]
-    : [];
-}
-
-const leadSpacesKey = new PluginKey<{ numbers: Numbers | undefined; set: DecorationSet }>(
-  "citationLeadSpaces",
-);
-
-/** The spaces before the Citations (`leadSpace`), drawn again as the numbers are worked out. */
-function leadSpacesPlugin(): Plugin {
-  const of = (state: EditorState) => {
-    const numbers = numbersKey.getState(state);
-    const citations = numbers?.citations ?? [];
-    const spaces: Decoration[] = [];
-    for (let place = 0; place < citations.length; place++) {
-      const each = citations[place];
-      if (!each) continue;
-      const previous = place > 0 ? citations[place - 1] : undefined;
-      if (previous !== undefined && sideBySide(state.doc, previous.pos, each.pos)) {
-        if (each.pos > previous.pos + 1) {
-          spaces.push(
-            Decoration.inline(previous.pos + 1, each.pos, { class: "citation-gap-space" }),
-          );
-        }
-        continue;
-      }
-      spaces.push(...leadSpace(state.doc, each.pos));
-    }
-    return { numbers, set: DecorationSet.create(state.doc, spaces) };
-  };
-  return new Plugin({
-    key: leadSpacesKey,
-    state: {
-      init: (_config, state) => of(state),
-      apply: (_tr, kept, _old, state) =>
-        numbersKey.getState(state) === kept.numbers ? kept : of(state),
-    },
-    props: { decorations: (state) => leadSpacesKey.getState(state)?.set },
-  });
 }
 
 /**
@@ -667,6 +656,9 @@ export const CitationNumbers = Extension.create<{
   },
 
   addProseMirrorPlugins() {
-    return [citationNumbersPlugin(this.options.form, this.options.live), leadSpacesPlugin()];
+    return [
+      citationNumbersPlugin(this.options.form, this.options.live),
+      leadSpacesPlugin((state) => numbersKey.getState(state)),
+    ];
   },
 });

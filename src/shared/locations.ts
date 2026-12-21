@@ -24,11 +24,21 @@ import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
+import { type PdfSectionIndex, pdfSectionAt } from "./pdfSections";
 import type { MatchOptions, TextRange } from "./quoteMatch";
 import { quoteInText } from "./quoteWindows";
 import { parseRowsLocation, rowsCited } from "./rowsCited";
+import {
+  formatPageLocation,
+  formatSectionHeading,
+  locationForDocument,
+  parsePageFields,
+  parseRequestedPage,
+} from "./sectionLabels";
 import { partStartOf, shownSpeaker } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
+
+export { formatSectionHeading, locationForDocument };
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
@@ -40,22 +50,6 @@ const isCount = (value: unknown): value is number =>
 /** A time in a Transcript, in ms from its start. */
 const isTime = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
-
-function parsePrinted(value: unknown): { from: string; to: string } | null {
-  if (typeof value !== "object" || value === null || !("from" in value) || !("to" in value)) {
-    return null;
-  }
-  const { from, to } = value;
-  return isPrintedName(from) && isPrintedName(to) ? { from, to } : null;
-}
-
-function parsePrintedLines(value: unknown): { from: number; to: number } | null {
-  if (typeof value !== "object" || value === null || !("from" in value) || !("to" in value)) {
-    return null;
-  }
-  const { from, to } = value;
-  return isCount(from) && isCount(to) ? { from, to } : null;
-}
 
 /** A fraction of a Unit's width or height, from 0 to 1. */
 const isFraction = (value: unknown): value is number =>
@@ -87,18 +81,9 @@ export function parseLocation(value: unknown): CitationLocation | null {
   const withArea = <T extends CitationLocation>(parsed: T): CitationLocation =>
     area ? { ...parsed, area } : parsed;
   switch (kind) {
-    case "page": {
+    case "page":
       if (!isCount(from) || !isCount(to) || to < from) return null;
-      const printed = parsePrinted(location.printed);
-      const lines = parsePrintedLines(location.lines);
-      return withArea({
-        kind,
-        from,
-        to,
-        ...(printed ? { printed } : {}),
-        ...(lines ? { lines } : {}),
-      });
-    }
+      return withArea(parsePageFields(location, from, to));
     case "slide":
     case "lines":
       return isCount(from) && isCount(to) && to >= from ? withArea({ kind, from, to }) : null;
@@ -235,21 +220,8 @@ export function formatLocation(
   { speaker = true, speakers = null, quote, language = "en" }: SpeakerWording = {},
 ): string {
   switch (location.kind) {
-    case "page": {
-      const { from, to } = location.printed ?? location;
-      if (location.lines && from !== to) {
-        return t("location.pageLines.across", {
-          fromPage: from,
-          fromLine: location.lines.from,
-          toPage: to,
-          toLine: location.lines.to,
-        });
-      }
-      const page = t("location.page", { range: span(from, to) });
-      return location.lines
-        ? `${page} · ${t(location.lines.to !== location.lines.from ? "location.lines.other" : "location.lines.one", { range: span(location.lines.from, location.lines.to) })}`
-        : page;
-    }
+    case "page":
+      return formatPageLocation(location, t);
     case "slide":
       return t(location.to !== location.from ? "location.slide.other" : "location.slide.one", {
         range: span(location.from, location.to),
@@ -287,7 +259,7 @@ export function formatLocation(
       const section = location.notes
         ? t("location.section.notes")
         : location.heading
-          ? t("location.section", { heading: location.heading })
+          ? formatSectionHeading(location.heading, t)
           : location.start
             ? t("location.section.start")
             : null;
@@ -356,6 +328,7 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
           to: location.to,
           ...(location.lines ? { lines: location.lines } : {}),
           ...(location.lines && location.printed ? { printed: location.printed } : {}),
+          ...(location.section ? { section: location.section } : {}),
         }
       : location,
     english,
@@ -585,6 +558,7 @@ export function locationOf(
   units: readonly UnitText[],
   ranges: readonly TextRange[] | null,
   requested: RowsOrLines | null = null,
+  pdfSections?: PdfSectionIndex,
 ): CitationLocation | null {
   const first = units[0];
   const last = units.at(-1);
@@ -606,7 +580,17 @@ export function locationOf(
     case "page": {
       if (first.page === null || last.page === null) return null;
       const printed = printedNames(first, last);
-      return { kind, from: first.page, to: last.page, ...(printed && { printed }) };
+      const section =
+        parts[0] && pdfSections
+          ? pdfSectionAt(pdfSections, units[parts[0].unit]?.page ?? first.page, parts[0].start)
+          : null;
+      return {
+        kind,
+        from: first.page,
+        to: last.page,
+        ...(printed && { printed }),
+        ...(section && { section }),
+      };
     }
     case "text":
       return null;
@@ -724,9 +708,9 @@ export function parseRequestedLocation(input: string): RequestedLocation | null 
       .trim();
   }
   if (!text) return null;
-  let match = new RegExp(String.raw`^(?:pp?\.?|pages?)\s*${RANGE}$`, "i").exec(text);
-  if (match) return { kind: "page", ...range(match[1], match[2]) };
-  match = new RegExp(
+  const requestedPage = parseRequestedPage(text);
+  if (requestedPage) return requestedPage;
+  let match = new RegExp(
     String.raw`^slides?\s*${RANGE}(?:\s*[(,]?\s*(?:speaker\s+)?notes\)?)?$`,
     "i",
   ).exec(text);

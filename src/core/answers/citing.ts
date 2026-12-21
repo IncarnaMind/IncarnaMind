@@ -29,6 +29,7 @@ import {
   matchingOf,
   type PageRange,
 } from "./citations";
+import { createVersionCache } from "./documentVersionCache";
 import { nearIn, nearPassage } from "./longUnitPlace";
 import { quoteAsIn } from "./quoteAsIn";
 
@@ -184,23 +185,9 @@ function spanInUnits(
 }
 
 export function createCiting(documents: CitingDocuments): Citing {
-  const matchings = new Map<string, ReturnType<typeof matchingOf>>();
-  /** How quotes are matched in a Document version's text: worked out once from all of it. */
-  const keep = (key: string, matching: Matching) => {
-    matchings.delete(key);
-    matchings.set(key, matching);
-    const oldest = matchings.keys().next().value;
-    if (matchings.size > MATCHINGS_KEPT && oldest !== undefined) matchings.delete(oldest);
-    return matching;
-  };
-  const matchingFor = (source: Pick<CitationSource, "documentId" | "contentHash">) => {
-    const key = `${source.documentId}\n${source.contentHash}`;
-    return keep(
-      key,
-      matchings.get(key) ??
-        matchingOf(documents.pageTexts(source.documentId, source.contentHash, null, null)),
-    );
-  };
+  const versions = createVersionCache(documents, matchingOf, MATCHINGS_KEPT);
+  const matchingFor = versions.matchingFor;
+  const sectionsFor = versions.sectionsFor;
 
   /** The stored text of these Units of the Passage's version: every Unit when the range is null. */
   const unitsOf = (source: CitationSource, range: PageRange) =>
@@ -228,7 +215,12 @@ export function createCiting(documents: CitingDocuments): Citing {
     const location: CitationLocation | null = !hasUnits
       ? null
       : pages.length > 0
-        ? locationOf(pages, held ? quotePlace(pages, quote, matching) : null)
+        ? locationOf(
+            pages,
+            held ? quotePlace(pages, quote, matching) : null,
+            null,
+            sectionsFor(source),
+          )
         : source.documentKind === "pdf" && range.pageFrom !== null && range.pageTo !== null
           ? { kind: "page", from: range.pageFrom, to: range.pageTo }
           : null;
@@ -300,13 +292,14 @@ export function createCiting(documents: CitingDocuments): Citing {
     const checked = holds
       ? result
       : { check: "not-found" as const, checkReason: "quote-not-on-pages" as const };
-    const location = checked.check === "found" ? locationOf(pages, [at]) : null;
+    const location =
+      checked.check === "found" ? locationOf(pages, [at], null, sectionsFor(source)) : null;
     return citationObject(source, { pageFrom: page, pageTo: page }, quote, checked, location);
   };
 
   return {
     keepMatching(documentId, contentHash, matching) {
-      keep(`${documentId}\n${contentHash}`, matching);
+      versions.keepMatching(documentId, contentHash, matching);
     },
 
     async findPassages(text, documentIds, signal, background = false) {

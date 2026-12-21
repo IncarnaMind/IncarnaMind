@@ -20,7 +20,7 @@ import type { ResolvedCitationStyle } from "../../../shared/citationStyles";
 import type { PrintedMarks } from "../../../shared/exportMarks";
 import { proposalRequestOf } from "../../../shared/proposals";
 import type { SourceContext } from "../../../shared/sources";
-import { readWordAtom, wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
+import { wordFileOf, wordFingerprint, wordSourceOf } from "../../../shared/wordFiles";
 import { wordLookOf } from "../../../shared/wordLook";
 import {
   CALCULATED_FIGURE_NODE,
@@ -94,9 +94,9 @@ import {
   changesWithin,
   counterpartsOf,
   importedChangesWithin,
-  isFurniture,
   mindJson,
 } from "./mind";
+import { repairOrphanedNoteRefs } from "./noteRefs";
 import { notesSplices } from "./notes";
 import { currentTokens, sourceOf as keptSourceOf, type Token } from "./paragraph";
 import {
@@ -109,6 +109,7 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { commentLosses, furnitureParts, keptFurniture, unknownParts } from "./report";
 
 export interface WordPatchInput {
   /** The package kept when the Mind was imported. */
@@ -150,43 +151,6 @@ export interface WordPatchResult {
 
 /** The text width a section leaves, in twips, for new tables and pictures: US Letter's with 1 inch margins if it doesn't say. */
 const DEFAULT_WIDTH = 9360;
-
-/**
- * The comments whose words the Mind no longer has (#328): the text they were
- * on was deleted, so the file can't keep their range. The User hears of each
- * before saving, as the file's own comment on a deleted paragraph.
- */
-function commentLosses(
-  blocks: readonly NodeJSON[],
-  comments: readonly MindComment[],
-): WordExportLoss[] {
-  const marked = new Set<string>();
-  const visit = (node: NodeJSON) => {
-    for (const mark of node.marks ?? []) {
-      const id = mark.type === "comment" ? mark.attrs?.id : undefined;
-      if (typeof id === "string") marked.add(id);
-    }
-    for (const each of node.content ?? []) visit(each);
-  };
-  for (const block of blocks) visit(block);
-  return comments
-    .filter((comment) => !marked.has(comment.id))
-    .map((comment) => ({
-      key: `comment:${comment.id}`,
-      kind: "comment" as const,
-      author: comment.author,
-      text: comment.text.slice(0, 120),
-    }));
-}
-
-/** Content types IncarnaMind knows a Word package to have: a part of any other is listed as unknown. */
-const KNOWN_TYPES = [
-  /^application\/vnd\.openxmlformats-/,
-  /^application\/vnd\.ms-(word|office|package|opentype|excel|powerpoint)/,
-  /^image\//,
-  /^application\/(xml|pdf|x-emf|x-msmetafile|x-font[\w.-]*)$/,
-  /^text\/xml$/,
-];
 
 export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchResult> {
   const pkg = await openWordPackage(input.bytes);
@@ -487,8 +451,12 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   });
   let text: string;
   let placedWatermark = false;
+  let keptFootnotes = new Set<string>();
   try {
     text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
+    ({ text, keptFootnotes } = repairOrphanedNoteRefs(base.text, text, () =>
+      target.ids.take("annotation"),
+    ));
     if (input.marks) {
       const marked = await writePageMarks(writer, pkg.part, text, input.marks);
       text = marked.text;
@@ -536,6 +504,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     ids: target.ids,
     review,
     reading,
+    keptFootnotes,
   });
   if (base.notes.footnote) footnotes.edit(base.notes.footnote.text, notes.footnote);
   if (endnotes && notes.endnote.length > 0) {
@@ -596,7 +565,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     report,
     commented: review.commentedSentences(),
     checkComments: review.checkComments(),
-    footnotes: docxWriter.footnoteCount,
+    footnotes: docxWriter.footnoteCount + keptFootnotes.size,
     aiTextMarked: review.hasAiTextMarks(),
   };
 }
@@ -739,47 +708,4 @@ function textWidthOf(root: XmlElement): number {
   const left = Number(margins?.attrs["w:left"]) || 0;
   const right = Number(margins?.attrs["w:right"]) || 0;
   return width > left + right ? width - left - right : DEFAULT_WIDTH;
-}
-
-/** The header and the footer whose Blocks the Mind no longer has: they stay in the file. */
-function keptFurniture(
-  base: readonly NodeJSON[],
-  current: readonly NodeJSON[],
-): ("header" | "footer")[] {
-  const kinds = (blocks: readonly NodeJSON[]) =>
-    new Set(blocks.filter(isFurniture).map((node) => node.attrs?.kind as string));
-  const now = kinds(current);
-  return [...kinds(base)].filter(
-    (kind): kind is "header" | "footer" =>
-      (kind === "header" || kind === "footer") && !now.has(kind),
-  );
-}
-
-/** The header and footer parts whose Blocks the Mind no longer has. */
-function furnitureParts(base: readonly NodeJSON[], current: readonly NodeJSON[]): string[] {
-  const sources = (blocks: readonly NodeJSON[]) =>
-    blocks.filter(isFurniture).flatMap((node) => readWordAtom(node.attrs ?? {}).source ?? []);
-  const now = new Set(sources(current));
-  return sources(base).filter((source) => !now.has(source));
-}
-
-/** Parts whose content type IncarnaMind doesn't know: copied as they are, and listed. */
-async function unknownParts(writer: PackageWriter): Promise<string[]> {
-  const types = await writer.part("[Content_Types].xml");
-  if (!types) return [];
-  const overrides = new Map<string, string>();
-  const defaults = new Map<string, string>();
-  for (const each of elements(types.root)) {
-    if (each.name.endsWith("Override") && each.attrs.PartName) {
-      overrides.set(each.attrs.PartName.slice(1), each.attrs.ContentType ?? "");
-    } else if (each.name.endsWith("Default") && each.attrs.Extension) {
-      defaults.set(each.attrs.Extension.toLowerCase(), each.attrs.ContentType ?? "");
-    }
-  }
-  return writer.zip.names().filter((name) => {
-    if (name.endsWith("/") || name === "[Content_Types].xml") return false;
-    const type =
-      overrides.get(name) ?? defaults.get(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
-    return type !== undefined && !KNOWN_TYPES.some((known) => known.test(type));
-  });
 }

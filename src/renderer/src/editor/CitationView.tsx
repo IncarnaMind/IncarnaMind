@@ -27,6 +27,7 @@ import {
   citationCheckRan,
   citationSource,
   citationState,
+  citedLocationFor,
   citedName,
   citedSpeakers,
   needsRecheck,
@@ -38,7 +39,6 @@ import {
   withShownName,
 } from "../../../shared/citations";
 import {
-  citationLocation,
   formatLocation,
   formatLocationWithPdf,
   isTranscriptLocation,
@@ -238,7 +238,7 @@ export function CitationView({
   // Kept inside a wall, nothing of the new version was read: the card says Kept inside and its last result.
   const recheck = looked !== null && looked !== "failed" && "keptInside" in looked ? null : looked;
   const shown = withShownName(attributes, documents);
-  const location = citationLocation(attributes);
+  const location = citedLocationFor(shown, documents);
   const onScreen = location?.kind === "screen" ? location : null;
   const speakers = citedSpeakers(attributes, documents);
   const where = location
@@ -1190,8 +1190,8 @@ function CitationCard({
   const outside = (live?.citedBy ?? null) !== null;
   const web = live?.web ?? null;
   const place = useDocumentPlace(state.documentId ?? null);
-  const location = citationLocation(attributes);
   const lives = live ? [live] : null;
+  const location = citedLocationFor(attributes, lives);
   const where = location
     ? formatLocation(location, t, {
         speakers: citedSpeakers(attributes, lives),

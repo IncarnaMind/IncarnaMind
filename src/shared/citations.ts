@@ -30,11 +30,15 @@ import {
   englishPrintedLocation,
   formatLocation,
   isTranscriptLocation,
+  locationForDocument,
   parseLocation,
   readsIn,
   type Translate,
 } from "./locations";
 import { findQuote } from "./quoteMatch";
+import { citationReference } from "./sectionLabels";
+
+export { citationReference };
 
 const CITATION_CHECKS: readonly CitationCheck[] = [
   "checking",
@@ -629,12 +633,22 @@ export const screenKept = (screen: string, screens: readonly string[]): boolean 
  * "Revenue, rows 12–14", "§ 2.1 Sensitivity", "lines 120–134"); null for a
  * whole TXT or Markdown file cited before Locations.
  */
+export function citedLocationFor(
+  attributes: Partial<CitationAttributes>,
+  documents: readonly LiveDocument[] | null = null,
+): CitationLocation | null {
+  return locationForDocument(
+    citationLocation(attributes),
+    shownDocumentName(attributes, documents),
+  );
+}
+
 export function citedLocation(
   attributes: Partial<CitationAttributes>,
   t: Translate,
   documents: readonly LiveDocument[] | null = null,
 ): string | null {
-  const location = citationLocation(attributes);
+  const location = citedLocationFor(attributes, documents);
   return location
     ? formatLocation(location, t, {
         speakers: citedSpeakers(attributes, documents),
@@ -695,13 +709,8 @@ export function citationSource(
     const where = formatLocation(location, t, { language });
     return { name: where, where, text: where };
   }
-  const sameName = (sheet: string) =>
-    sheet.toLowerCase() === name.toLowerCase().replace(/\.[^.]+$/, "") ||
-    sheet.toLowerCase() === name.toLowerCase();
-  const shown =
-    location.kind === "rows" && location.sheet !== null && sameName(location.sheet)
-      ? { ...location, sheet: null }
-      : location;
+  const shown = locationForDocument(location, name);
+  if (!shown) return { name, where: null, text: name };
   const where = formatLocation(shown, t, {
     speakers: citedSpeakers(attributes, documents),
     ...(typeof attributes.quote === "string" && { quote: attributes.quote }),
@@ -766,15 +775,6 @@ export function citationSubject(
     unverified: state.check !== "found",
     link: citedAddress(state.documentId, documents),
   };
-}
-
-/** A Citation as plain text, e.g. "[Attention Is All You Need, p. 3]", for copying as text. */
-export function citationReference(attributes: Partial<CitationAttributes>): string {
-  const location = citationLocation(attributes);
-  if (location?.kind === "screen") return `[${englishPrintedLocation(location)}]`;
-  const name = attributes.documentName;
-  if (!name) return "";
-  return location ? `[${name}, ${englishPrintedLocation(location)}]` : `[${name}]`;
 }
 
 /** How a Citation's place reads in a sentence, and the parameters its message takes. */

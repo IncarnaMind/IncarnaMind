@@ -1,0 +1,704 @@
+{
+  "description": "Hand-verified ground-truth clauses for 20 sentences spread across each of 7 real PDFs (140 total, #1381). null means page-only (preamble, unnumbered section, references, signature block, or table/statement with no numbered clause).",
+  "documents": [
+    {
+      "file": "resources/examples/contracts/en/Distributor Agreement (Snotarator and SMSA Ballinger).pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "THIS AGREEMENT is made this 1st day of August, 2013",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "Distributor shall not assign the rights granted in this Section 1.01",
+          "expected": "1.01. Distribution Right"
+        },
+        {
+          "page": 1,
+          "quote": "All prices stated are in United States dollars and FOB the Company's offices in Frisco, Texas.",
+          "expected": "1.02 Prices"
+        },
+        { "page": 1, "quote": "Terms are net cash upon delivery.", "expected": "1.03. Terms" },
+        {
+          "page": 1,
+          "quote": "Distributor agrees not to represent or sell other products which are deemed to be competitive",
+          "expected": "1.04. Competitive Products"
+        },
+        {
+          "page": 1,
+          "quote": "Distributor shall use commercially reasonable efforts to market, distribute and promote",
+          "expected": "2.01. Sales"
+        },
+        {
+          "page": 1,
+          "quote": "Distributor shall order Products by written notice to Company.",
+          "expected": "3.01. Purchase Orders"
+        },
+        {
+          "page": 1,
+          "quote": "Shipping dates are approximate and are based, to a great extent, on prompt receipt",
+          "expected": "3.02. Shipment"
+        },
+        {
+          "page": 2,
+          "quote": "Distributor may, at any time prior to the scheduled date of shipment, cancel any or all Products",
+          "expected": "3.03. Cancellation"
+        },
+        {
+          "page": 2,
+          "quote": "Company agrees, at its own expense, to indemnify, defend and hold harmless each Distributor",
+          "expected": "4.01 Patent Infringement"
+        },
+        {
+          "page": 2,
+          "quote": "The Company has registered the mark Snotarator",
+          "expected": "4.02 Trademark Infringement"
+        },
+        {
+          "page": 2,
+          "quote": "THIS CONSTITUTES THE SOLE WARRANTY MADE BY COMPANY EITHER EXPRESSED OR IMPLIED.",
+          "expected": "5.01. Products Warranty"
+        },
+        {
+          "page": 3,
+          "quote": "The term of this Agreement shall terminate on May 31, 2015, unless sooner terminated.",
+          "expected": "6.01. Term"
+        },
+        {
+          "page": 3,
+          "quote": "This Agreement may be terminated only:",
+          "expected": "6.02. Termination"
+        },
+        {
+          "page": 3,
+          "quote": "Purchase orders and other administrative notices may be sent by facsimile transmission",
+          "expected": "7.01. Notice or Communication"
+        },
+        {
+          "page": 3,
+          "quote": "Any such notice or communication so mailed shall be deemed delivered and effective",
+          "expected": "7.02. Date of Effectiveness"
+        },
+        {
+          "page": 4,
+          "quote": "Each party agrees to maintain in confidence and not to use except for the purpose of this Agreement",
+          "expected": "8.01. Confidentiality"
+        },
+        {
+          "page": 5,
+          "quote": "This Agreement shall be governed by the laws of the State of Texas.",
+          "expected": "9.05. Applicable Law"
+        },
+        {
+          "page": 5,
+          "quote": "IN WITNESS WHEREOF, the parties have caused this Agreement to be executed",
+          "expected": null
+        },
+        {
+          "page": 7,
+          "quote": "includes all countries and all of their territories and possessions within the continent",
+          "expected": "EXHIBIT B"
+        }
+      ]
+    },
+    {
+      "file": "resources/examples/contracts/en/Exclusive Distributor Agreement (Erchonia and InnerScope).pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "Erchonia is engaged in, among other things, the business of developing and promoting",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "The parties agree that these recitals shall be considered a term of this Agreement.",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "Erchonia retains the right, in its sole discretion, to add, delete, upgrade, or modify",
+          "expected": "1. Grant of License"
+        },
+        {
+          "page": 1,
+          "quote": "Distributor agrees that during the term of this agreement it meet the minimum performance",
+          "expected": "2. Obligations of Distributor"
+        },
+        {
+          "page": 1,
+          "quote": "Distributor shall pay for all products purchased in a timely manner.",
+          "expected": "2. Obligations of Distributor"
+        },
+        {
+          "page": 2,
+          "quote": "Distributor shall at all times comply with all applicable laws and regulations.",
+          "expected": "2. Obligations of Distributor"
+        },
+        {
+          "page": 2,
+          "quote": "During the term of this agreement, Distributor shall not",
+          "expected": "3. Restriction on Promotion of Competing Products"
+        },
+        {
+          "page": 2,
+          "quote": "Distributor is responsible for all shipping costs and applicable sales taxes.",
+          "expected": "4. Orders, Payment, and Shipment"
+        },
+        {
+          "page": 2,
+          "quote": "Distributor is responsible for any out-of-pocket expenses incurred",
+          "expected": "5. Expenses and Taxes"
+        },
+        {
+          "page": 3,
+          "quote": "Unless terminated earlier as provided in this agreement, this Agreement shall have",
+          "expected": "6. Term and Termination"
+        },
+        {
+          "page": 3,
+          "quote": "Erchonia under an obligation of confidence except where required by law.",
+          "expected": "7. Confidentiality"
+        },
+        {
+          "page": 3,
+          "quote": "Products are and shall at all times remain vested in Erchonia, its licensors",
+          "expected": "8. Protection of Intellectual Property"
+        },
+        {
+          "page": 4,
+          "quote": "All goodwill associated with such trademark use by Distributor inures to the benefit",
+          "expected": "9. Use of Erchonia Trademarks"
+        },
+        {
+          "page": 4,
+          "quote": "Distributor represents that it has requisite knowledge and experience",
+          "expected": "10. Warranty; Limitation of Liability"
+        },
+        {
+          "page": 4,
+          "quote": "Products and Distributor shall promptly furnished Erchonia with a copy",
+          "expected": "11. Indemnification"
+        },
+        {
+          "page": 5,
+          "quote": "The parties intend to negotiate in good faith and resolve any dispute arising under",
+          "expected": "12. General Provisions"
+        },
+        { "page": 5, "quote": "Exhibit A – Products and Pricing", "expected": null },
+        {
+          "page": 7,
+          "quote": "Prices will remain in effect for the period of the initial 5 year term.",
+          "expected": "SCHEDULE A"
+        },
+        {
+          "page": 8,
+          "quote": "The products will be sold only for the use in the treatment of hearing disorders.",
+          "expected": "EXHIBIT B"
+        },
+        {
+          "page": 9,
+          "quote": "Performance goals to begin 120 days after receipt of FDA market clearance.",
+          "expected": "Exhibit C"
+        }
+      ]
+    },
+    {
+      "file": "resources/examples/contracts/en/Web Site Hosting Agreement (i-on interactive and Centrack).pdf",
+      "cases": [
+        { "page": 1, "quote": "This WEB SITE HOSTING AGREEMENT", "expected": null },
+        {
+          "page": 1,
+          "quote": "A Web site may exist on a single computer system with other Web sites.",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "The term \"Hosted Site\" shall mean the Web site of the Customer that is hosted by i-on",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "The term \"Hosting Computer\" shall mean the computer system and related equipment",
+          "expected": null
+        },
+        { "page": 1, "quote": "connectivity to the Internet via a T1", "expected": null },
+        {
+          "page": 1,
+          "quote": "physical space for the Hosting Computer at a facility that maintains",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "Eastern Standard Time on weekdays, or during weekends.",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "Additional Web site administration services will be billed at $200 per hour.",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "The Customer is responsible for paying i-on the recurring monthly fee in the amount of $450.",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "The Customer is responsible for paying the recurring monthly fees by the 5th day of each month",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "The Customer is solely responsible for the ongoing maintenance of such content.",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "The Customer is solely responsible for all customer support required by users of Hosted Site.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "The Customer expressly agrees to use all of i-on's services only for lawful purposes.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "shall continue for a period of six (6) months, unless earlier terminated",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "not less than fifteen (15) days before the end of the respective initial or renewal term.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "Either party may terminate this Agreement without cause at any time effective upon thirty (30) days' written notice.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "obligation to pay all amounts due to i-on and to make such payments on a timely basis.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "The provisions of this Agreement relating to indemnification shall survive termination",
+          "expected": null
+        },
+        {
+          "page": 4,
+          "quote": "IN WITNESS WHEREOF, the parties have executed this Agreement as of the date first set forth above.",
+          "expected": null
+        },
+        { "page": 4, "quote": "Name: John J. Lofquist", "expected": null }
+      ]
+    },
+    {
+      "file": "eval/data/MPMA Code of Practice for the Pharmaceutical Industry 2021.pdf",
+      "cases": [
+        {
+          "page": 3,
+          "quote": "Rules on paper change nothing until a company puts them into practice.",
+          "expected": null
+        },
+        {
+          "page": 4,
+          "quote": "Clauses 1 to 10 set out the principles that apply to all promotional material",
+          "expected": "Clauses 1 to 3: Principles"
+        },
+        {
+          "page": 6,
+          "quote": "A company must keep a record of the material it certifies, of the date of certification",
+          "expected": "Clause 6: Certification"
+        },
+        {
+          "page": 8,
+          "quote": "The Code's requirements on hospitality apply to meals, drinks, travel and accommodation",
+          "expected": "Clause 8: Comparisons"
+        },
+        {
+          "page": 10,
+          "quote": "The Authority publishes guidance on the Code, and a company may ask it for advice",
+          "expected": "Clause 10: Promotional aids"
+        },
+        {
+          "page": 11,
+          "quote": "A breach of the Code may be considered by the Authority and, where the breach is serious",
+          "expected": null
+        },
+        {
+          "page": 12,
+          "quote": "it must take reasonable steps to make sure that a third party knows what the Code requires.",
+          "expected": "Clause 12: Third parties"
+        },
+        {
+          "page": 15,
+          "quote": "A company must keep a record of the material it certifies",
+          "expected": "Clauses 15 to 17: Joint working"
+        },
+        {
+          "page": 18,
+          "quote": "A company must certify its promotional material before it is used.",
+          "expected": "Clause 6: Certifying material"
+        },
+        {
+          "page": 20,
+          "quote": "A representative who fails the examination may take it again",
+          "expected": "Clause 23: Training of representatives"
+        },
+        {
+          "page": 24,
+          "quote": "Where a company provides a service through a health professional, the written contract must",
+          "expected": "Clauses 24 to 25: Samples"
+        },
+        {
+          "page": 28,
+          "quote": "A company must not suggest that a medicine is safer or more effective",
+          "expected": "Clause 26: Websites"
+        },
+        {
+          "page": 32,
+          "quote": "The fee for a service must be fair and reasonable in the light of the work done",
+          "expected": "Clause 30: Guidance"
+        },
+        {
+          "page": 36,
+          "quote": "sets out the conditions under which a company may make such an agreement",
+          "expected": "Clause 19.1: Shared-Risk Supply Agreements"
+        },
+        {
+          "page": 40,
+          "quote": "The fee for a service must be fair and reasonable in the light of the work done",
+          "expected": "Clause 24: Small businesses"
+        },
+        {
+          "page": 46,
+          "quote": "A company must not offer a prize or a reward to a health professional",
+          "expected": "Clause 27.3: Exhibition stands"
+        },
+        {
+          "page": 51,
+          "quote": "The website must name the company, give a way to contact it, and state the date",
+          "expected": "Clause 29.1: Websites for the public"
+        },
+        {
+          "page": 56,
+          "quote": "A company must not use a health professional's name or likeness in promotional material",
+          "expected": "Clause 34: Proportionate procedures"
+        },
+        {
+          "page": 57,
+          "quote": "It is set and marked by the Authority, and a company must not set its own examination",
+          "expected": "Schedule 1: The examination"
+        },
+        {
+          "page": 68,
+          "quote": "A company must not pay for a health professional's time spent at an event",
+          "expected": "Schedule 3.10: Checklist for compliance"
+        }
+      ]
+    },
+    {
+      "file": "eval/citations/documents/Treasury Financial Statements of the United States Government FY2023.pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "The consolidated financial statements of the U.S. government were prepared using GAAP",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "Miscellaneous earned revenues consist of earned revenues received from the public",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "Some presentations of the budget deficit make the distinction between on-budget",
+          "expected": null
+        },
+        {
+          "page": 4,
+          "quote": "The Balance Sheets show the government's assets, liabilities, and net position",
+          "expected": null
+        },
+        {
+          "page": 5,
+          "quote": "Liabilities are obligations of the government resulting from prior actions",
+          "expected": null
+        },
+        {
+          "page": 5,
+          "quote": "An explanation of the trust funds for social insurance is included in",
+          "expected": null
+        },
+        {
+          "page": 6,
+          "quote": "The sustainability financial statements are intended to help the readers understand",
+          "expected": null
+        },
+        {
+          "page": 6,
+          "quote": "As discussed further in Note 24, a sustainable policy is one where the debt-to-GDP ratio",
+          "expected": null
+        },
+        {
+          "page": 8,
+          "quote": "Interest on Treasury Securities held by the public",
+          "expected": null
+        },
+        { "page": 9, "quote": "Department of Housing and Urban Development", "expected": null },
+        { "page": 11, "quote": "Individual income tax and tax withholdings", "expected": null },
+        {
+          "page": 12,
+          "quote": "Property, plant, and equipment disposals and revaluations",
+          "expected": null
+        },
+        {
+          "page": 12,
+          "quote": "The accompanying notes are an integral part of these financial statements.",
+          "expected": null
+        },
+        {
+          "page": 13,
+          "quote": "Effect of uninvested principal from the TSP's G Fund",
+          "expected": null
+        },
+        { "page": 14, "quote": "Cash and other monetary assets (Note 2)", "expected": null },
+        {
+          "page": 14,
+          "quote": "Total liabilities and net position equals Total liabilities",
+          "expected": null
+        },
+        {
+          "page": 16,
+          "quote": "Participants who have attained eligibility age (age 62 and over)",
+          "expected": null
+        },
+        {
+          "page": 17,
+          "quote": "Participants who have not attained eligibility age",
+          "expected": null
+        },
+        {
+          "page": 18,
+          "quote": "The projection period for Social Security and Medicare",
+          "expected": null
+        },
+        { "page": 19, "quote": "Changes in methodology and programmatic data", "expected": null }
+      ]
+    },
+    {
+      "file": "eval/data/Vantrell Financial Group 2022 ESG Report.pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "This is a sample document prepared for software testing.",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "The frm exists to serve its clients, its employees and the communities around it",
+          "expected": null
+        },
+        {
+          "page": 5,
+          "quote": "Our scale gives us the opportunity to make a diference on the issues this report covers",
+          "expected": null
+        },
+        {
+          "page": 8,
+          "quote": "The target is a commitment about the scale of our fnancing, not a claim about the impact",
+          "expected": null
+        },
+        {
+          "page": 12,
+          "quote": "Good governance is the foundation of everything else we report.",
+          "expected": null
+        },
+        {
+          "page": 15,
+          "quote": "We believe that a frm's licence to operate depends on how it treats its customers",
+          "expected": null
+        },
+        {
+          "page": 18,
+          "quote": "We publish a methodology note alongside this report that describes how each metric is",
+          "expected": null
+        },
+        {
+          "page": 25,
+          "quote": "We publish the results of our employee survey each year, and we act on what it tells us",
+          "expected": null
+        },
+        {
+          "page": 32,
+          "quote": "Our approach to human rights is set out in our human rights statement",
+          "expected": null
+        },
+        {
+          "page": 39,
+          "quote": "Our diversity, equity and inclusion eforts are led by our business leaders",
+          "expected": null
+        },
+        {
+          "page": 45,
+          "quote": "The table gives the data behind this section, with the units and the boundary of each metric",
+          "expected": null
+        },
+        {
+          "page": 52,
+          "quote": "The table gives the data behind this section, with the units and the boundary of each metric",
+          "expected": null
+        },
+        {
+          "page": 58,
+          "quote": "We support the communities where we operate through philanthropy",
+          "expected": null
+        },
+        {
+          "page": 61,
+          "quote": "This appendix describes how the fgures in the data section are calculated",
+          "expected": "Appendix 1: Methodology note"
+        },
+        {
+          "page": 63,
+          "quote": "This appendix describes how the fgures in the data section are calculated",
+          "expected": "Appendix 3: Methodology note"
+        },
+        {
+          "page": 65,
+          "quote": "This appendix describes how the fgures in the data section are calculated",
+          "expected": "Appendix 5: Methodology note"
+        },
+        {
+          "page": 67,
+          "quote": "This appendix describes how the fgures in the data section are calculated",
+          "expected": "Appendix 7: Methodology note"
+        },
+        {
+          "page": 69,
+          "quote": "This appendix describes how the fgures in the data section are calculated",
+          "expected": "Appendix 9: Methodology note"
+        },
+        {
+          "page": 71,
+          "quote": "The governance of our environmental and social commitments sits with a committee",
+          "expected": "Appendix 11: Methodology note"
+        },
+        {
+          "page": 74,
+          "quote": "We have engaged with shareholders, clients and community organisations on the content",
+          "expected": "Appendix 14: Methodology note"
+        }
+      ]
+    },
+    {
+      "file": "eval/data/real/Mamba Linear-Time Sequence Modeling with Selective State Spaces.pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "We identify that a key weakness of such models is their inability to perform content-based reasoning",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "Mamba is the first linear-time sequence model that truly achieves Transformer-quality",
+          "expected": "1 Introduction"
+        },
+        {
+          "page": 4,
+          "quote": "SSMs are standalone sequence transformations that can be incorporated into end-to-end",
+          "expected": "2 State Space Models"
+        },
+        {
+          "page": 5,
+          "quote": "It requires context-aware reasoning to know when to produce the correct output",
+          "expected": "3.1 Motivation: Selection as a Means of Compression"
+        },
+        {
+          "page": 6,
+          "quote": "The standard version of the Copying task involves constant spacing between input and output elements",
+          "expected": "3.2 Improving SSMs with Selection"
+        },
+        {
+          "page": 7,
+          "quote": "The full Selective SSM layer and algorithm is illustrated in Figure 1.",
+          "expected": "3.3.2 Overview of Selective Scan: Hardware-Aware State Expansion"
+        },
+        {
+          "page": 8,
+          "quote": "SSMs is the principled foundation of heuristic gating mechanisms.",
+          "expected": "3.5.1 Connection to Gating Mechanisms"
+        },
+        {
+          "page": 9,
+          "quote": "Selective SSMs can also reset their state at boundaries",
+          "expected": "3.5.2 Interpretation of Selection Mechanisms"
+        },
+        {
+          "page": 10,
+          "quote": "Following established work on induction heads, we use 2 layer models",
+          "expected": "4.1.2 Induction Heads"
+        },
+        {
+          "page": 12,
+          "quote": "For the dataset, we largely follow the setup of HyenaDNA",
+          "expected": "4.3 DNA Modeling"
+        },
+        {
+          "page": 14,
+          "quote": "A small Mamba model outperforms the state-of-the-art",
+          "expected": "4.4.2 Autoregressive Speech Generation"
+        },
+        {
+          "page": 17,
+          "quote": "It remains to assess whether Mamba still compares favorably at these larger sizes.",
+          "expected": "5 Discussion"
+        },
+        {
+          "page": 17,
+          "quote": "Mamba is a strong candidate to be a general sequence model backbone.",
+          "expected": "6 Conclusion"
+        },
+        {
+          "page": 20,
+          "quote": "Gradient Flow in Recurrent Nets: The Difficulty of Learning Long-term Dependencies",
+          "expected": null
+        },
+        {
+          "page": 24,
+          "quote": "However, the concept of gating has since been relaxed in popular usage",
+          "expected": "A Discussion: Selection Mechanism"
+        },
+        {
+          "page": 25,
+          "quote": "It is motivated by the gated attention unit (GAU)",
+          "expected": "B.2 SSM Architectures"
+        },
+        {
+          "page": 27,
+          "quote": "However, these are often from a computational standpoint and have not been extensively",
+          "expected": "B.5 Long Context Models"
+        },
+        {
+          "page": 29,
+          "quote": "Each selective SSM stores around 16 bytes of activations per token.",
+          "expected": "D Hardware-aware Algorithm For Selective SSMs"
+        },
+        {
+          "page": 32,
+          "quote": "We describe the dataset and training procedure of the HG38 pretraining task",
+          "expected": "E.3.1 Pretraining Details"
+        },
+        {
+          "page": 36,
+          "quote": "Each batch consists of sequences of length 2048.",
+          "expected": "E.5 Efficiency Benchmark"
+        }
+      ]
+    }
+  ]
+}

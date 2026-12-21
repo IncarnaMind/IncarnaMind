@@ -44,6 +44,7 @@ import {
   sourceHtml,
   unverifiedHtml,
 } from "./printSources";
+import { citationSubjectOf, StyledNoteNumbers } from "./styledNoteNumbers";
 
 export { checkedHtml, sourceHtml, webLink } from "./printSources";
 export { escapeHtml };
@@ -159,6 +160,7 @@ class PrintWriter {
    */
   private readonly changeNotes: string[] = [];
   private readonly endnotes: { label: string; note: string }[] = [];
+  private readonly styledNotes = new StyledNoteNumbers();
 
   constructor(
     private readonly labels: PrintLabels,
@@ -234,14 +236,7 @@ class PrintWriter {
    * Citation a change still waiting adds or removes stands for itself, as its own note (#107).
    */
   private citationMarker(item: Extract<Inline, { kind: "citation" }>, adjacent: boolean): string {
-    const subject = {
-      documentId: item.work.documentId,
-      documentName: item.work.documentName ?? null,
-      contentHash: item.work.contentHash ?? null,
-      location: item.work.location,
-      unverified: item.footnote.unverified,
-      link: item.footnote.link ?? null,
-    };
+    const subject = citationSubjectOf(item);
     const shared = item.inserted === undefined && item.deleted === undefined;
     const key = shared ? footnoteSubjectKey(subject) : null;
     const numbered =
@@ -249,8 +244,6 @@ class PrintWriter {
         ? { number: this.numbering.footnote(), first: true }
         : this.numbering.citation(subject);
     if (numbered.first) {
-      // A note stands for every Citation of its source and place, so it says a person's check
-      // only where all of them carry it (`noteChecks`).
       const lines = key === null ? (item.footnote.checked ?? []) : (this.checks.get(key) ?? []);
       this.notes.push(sourceHtml(item.footnote, this.labels, this.isLink) + checkedHtml(lines));
     }
@@ -475,14 +468,18 @@ class PrintWriter {
           break;
         }
         case "cite": {
-          const marker = item.unverified ? unverifiedHtml(this.labels) : "";
+          const text =
+            runsHtml(item.runs, this.isLink) + (item.unverified ? unverifiedHtml(this.labels) : "");
           if (item.note && !inNote) {
-            html += this.marker(
-              runsHtml(item.runs, this.isLink) + marker + checkedHtml(item.checked),
-              state.lastWasNote,
+            const number = this.styledNotes.append(
+              this.numbering,
+              this.notes,
+              item,
+              text + checkedHtml(item.checked),
             );
+            html += this.markerAt(number, state.lastWasNote);
             lastWasNote = true;
-          } else html += runsHtml(item.runs, this.isLink) + marker;
+          } else html += text;
           break;
         }
       }

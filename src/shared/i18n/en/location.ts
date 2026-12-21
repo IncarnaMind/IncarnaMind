@@ -17,6 +17,7 @@ export const messages = {
 
   "location.screen": "Shared screen {time}",
   "location.section": "§ {heading}",
+  "location.sectionPage": "{section}, {page}",
   "location.section.comment": "{section}, comment by {author}",
   "location.section.comment.anonymous": "{section}, comment",
   "location.section.figure": "{section}, figure\u00a0{number}",

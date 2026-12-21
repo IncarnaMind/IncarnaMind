@@ -150,7 +150,7 @@ describe("exporting a Mind to PDF", () => {
 
     const markdown = (await core.exportMind(mind.id, { format: "markdown" })).data;
     expect(createHash("sha256").update(markdown).digest("hex")).toBe(
-      "742f3922386f489bb3bf316db04081492724af4a4755ece4b4b40a7740189cf5",
+      "bcdb4acc9476d71c315ea3c97150718ce3fd17f0b2b99bb3a7367635a4633c50",
     );
     const docx = (await core.exportMind(mind.id, { format: "docx" })).data;
     expect(zipFingerprint(docx)).toBe(

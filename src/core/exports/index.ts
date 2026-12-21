@@ -105,7 +105,8 @@ import { type CitationCard, citationCard } from "./citationCards";
 import { addSources, listCitations, styleCitations, withFigureNotes } from "./citations";
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
-import { picturesBeside, renderMarkdown } from "./markdown";
+import { picturesBeside } from "./markdown";
+import { encodeMarkdownExport } from "./markdownFootnotes";
 import { piecesOf } from "./pieces";
 import { printedPdf } from "./printedPdf";
 import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
@@ -936,9 +937,7 @@ export function createExports(deps: ExportsDependencies) {
       /** Comments a new .docx has no words for, told before saving like a Word file's losses (#328). */
       let lostComments: MindComment[] = [];
       if (format === "markdown") {
-        const written = renderMarkdown("", blocks, labels);
-        data = new TextEncoder().encode(written.text);
-        files = written.pictures.map(({ name, data: bytes }) => ({ name, data: bytes }));
+        ({ data, files, footnotes } = encodeMarkdownExport(blocks, labels));
       } else if (format === "docx") {
         const [{ renderDocx }, drawn] = await Promise.all([
           import("./docx"),

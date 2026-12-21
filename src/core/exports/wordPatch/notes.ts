@@ -66,6 +66,8 @@ export interface NotesPatchInput {
   ids: WordIds;
   review: Review;
   reading: ReviewReading | undefined;
+  /** Footnote IDs promoted back into the document from surviving NOTEREF fields (#1381). */
+  keptFootnotes?: ReadonlySet<string>;
 }
 
 /** A note's mark in the document, by its source: which part its note is in, and its id. */
@@ -110,6 +112,7 @@ export function notesSplices(input: NotesPatchInput): Record<NoteKind, Splice[]>
   }
   for (const [key, { kind, element }] of gone) {
     if (kept.has(key)) continue;
+    if (kind === "footnote" && input.keptFootnotes?.has(element.attrs["w:id"] ?? "")) continue;
     done.add(key);
     splices[kind].push({ from: startOf(element), to: endOf(element), text: "" });
   }

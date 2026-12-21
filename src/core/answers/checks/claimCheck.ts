@@ -19,6 +19,7 @@
 import { partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { translate } from "../../../shared/i18n";
 import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
+import { indexPdfSections } from "../../../shared/pdfSections";
 import { workingAddsUp } from "../../../shared/plainFigures";
 import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
@@ -169,6 +170,8 @@ export function lineLocation(
   return locationOf(
     units.slice(first, last + 1),
     ranges.map((range) => ({ start: range.start - offset, end: range.end - offset })),
+    null,
+    indexPdfSections(units),
   );
 }
 

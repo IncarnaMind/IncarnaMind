@@ -1,0 +1,103 @@
+/**
+ * Repairs orphaned `NOTEREF` cross-references when a Word round-trip deletes the sentence holding
+ * a bookmarked footnote mark while later `NOTEREF` fields still refer to it (#1381): promotes the
+ * first surviving `NOTEREF` into the footnote mark (re-bookmarked if more `NOTEREF` fields remain)
+ * and keeps the footnote entry alive in `word/footnotes.xml`.
+ */
+import { bookmarked } from "../wordml";
+
+interface BookmarkedNote {
+  name: string;
+  noteId: string;
+  refXml: string;
+}
+
+const BOOKMARKED_REF =
+  /<w:bookmarkStart\b[^>]*\bw:id="(\d+)"[^>]*\bw:name="([^"]+)"[^>]*\/>(<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:footnoteReference\b[^>]*\bw:id="(\d+)"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>)<w:bookmarkEnd\b[^>]*\bw:id="\1"[^>]*\/>/g;
+
+/** Matches a complex field from its begin run through its end run. */
+const COMPLEX_FIELD =
+  /<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:fldChar\b[^>]*\bw:fldCharType="begin"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>(?:(?!<w:fldChar\b[^>]*\bw:fldCharType="begin")[\s\S])*?<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:fldChar\b[^>]*\bw:fldCharType="end"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>/g;
+
+const NOTEREF_TARGET = /<w:instrText\b[^>]*>[^<]*\bNOTEREF\s+(\S+)/;
+
+function bookmarkedNotesIn(xml: string): Map<string, BookmarkedNote> {
+  const found = new Map<string, BookmarkedNote>();
+  for (const match of xml.matchAll(BOOKMARKED_REF)) {
+    const name = match[2];
+    const refXml = match[3];
+    const noteId = match[4];
+    if (name && refXml && noteId && !found.has(name)) {
+      found.set(name, { name, noteId, refXml });
+    }
+  }
+  return found;
+}
+
+/**
+ * Promotes the first surviving `NOTEREF` for each deleted bookmarked footnote mark back into a real
+ * `<w:footnoteReference>`, returning the updated document XML and the footnote IDs that must stay.
+ */
+export function repairOrphanedNoteRefs(
+  baseXml: string,
+  nextXml: string,
+  takeAnnotationId: () => number,
+): { text: string; keptFootnotes: Set<string> } {
+  const keptFootnotes = new Set<string>();
+  const baseBookmarks = bookmarkedNotesIn(baseXml);
+  if (baseBookmarks.size === 0) return { text: nextXml, keptFootnotes };
+
+  const liveBookmarks = new Set<string>();
+  for (const match of nextXml.matchAll(/<w:bookmarkStart\b[^>]*\bw:name="([^"]+)"/g)) {
+    if (match[1]) liveBookmarks.add(match[1]);
+  }
+
+  // Group surviving NOTEREF fields whose target bookmark was deleted.
+  const orphaned = new Map<string, { start: number; end: number; xml: string }[]>();
+  for (const match of nextXml.matchAll(COMPLEX_FIELD)) {
+    const target = NOTEREF_TARGET.exec(match[0])?.[1];
+    if (!target || liveBookmarks.has(target) || !baseBookmarks.has(target)) continue;
+    const list = orphaned.get(target) ?? [];
+    list.push({ start: match.index, end: match.index + match[0].length, xml: match[0] });
+    orphaned.set(target, list);
+  }
+  if (orphaned.size === 0) return { text: nextXml, keptFootnotes };
+
+  // Promote the first surviving NOTEREF of each orphaned bookmark.
+  const replacements: { start: number; end: number; text: string }[] = [];
+  for (const [name, fields] of orphaned) {
+    const info = baseBookmarks.get(name);
+    const first = fields[0];
+    if (!info || !first) continue;
+    keptFootnotes.add(info.noteId);
+    const replacement =
+      fields.length > 1 ? bookmarked(takeAnnotationId(), name, info.refXml) : info.refXml;
+    replacements.push({ start: first.start, end: first.end, text: replacement });
+  }
+  replacements.sort((a, b) => b.start - a.start);
+  let out = nextXml;
+  for (const r of replacements) out = out.slice(0, r.start) + r.text + out.slice(r.end);
+
+  // Recompute sequential 1-based numbers for every bookmarked footnote and refresh NOTEREF displays.
+  const order = new Map<string, number>();
+  for (const match of out.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)) {
+    const id = match[1];
+    if (id && !order.has(id)) order.set(id, order.size + 1);
+  }
+  const bookmarkNumber = new Map<string, number>();
+  for (const [name, info] of bookmarkedNotesIn(out)) {
+    const n = order.get(info.noteId);
+    if (n !== undefined) bookmarkNumber.set(name, n);
+  }
+  out = out.replace(COMPLEX_FIELD, (field) => {
+    const target = NOTEREF_TARGET.exec(field)?.[1];
+    const num = target ? bookmarkNumber.get(target) : undefined;
+    if (num === undefined) return field;
+    const sep = field.indexOf('fldCharType="separate"');
+    if (sep < 0) return field;
+    return (
+      field.slice(0, sep) + field.slice(sep).replace(/(<w:t\b[^>]*>)\d+(<\/w:t>)/, `$1${num}$2`)
+    );
+  });
+  return { text: out, keptFootnotes };
+}

@@ -19,10 +19,16 @@ export function createCallFormat(base: AccessStage1) {
     documentId?: string | null,
     quote?: string,
   ) => {
+    const needsDoc =
+      documentId &&
+      (location?.kind === "time" ||
+        location?.kind === "section" ||
+        location?.kind === "rows" ||
+        (location?.kind === "page" && Boolean(location.section)));
     const where = citedLocation(
       { location, pageFrom, pageTo, documentId, ...(quote && { quote }) },
       t,
-      location?.kind === "time" && documentId ? deps.liveDocuments() : null,
+      needsDoc ? deps.liveDocuments() : null,
     );
     // A heading is a Location's words, and one line with no breaks can be a whole Document (#3941).
     return where === null ? null : clip(where, LOCATION_CHARS);

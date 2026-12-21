@@ -762,8 +762,8 @@ describe("where a phrase search says a sentence is (#3989)", () => {
       folderIds: [folder.id],
     });
     const plain = searched.passages.find((each) => each.document === "Gauge log");
-    expect(plain?.location).toBe("§ Section 12");
-    expect(sentence?.location).toBe("§ Section 12");
+    expect(plain?.location).toBe("Section 12");
+    expect(sentence?.location).toBe("Section 12");
     await agent.close();
   });
 
