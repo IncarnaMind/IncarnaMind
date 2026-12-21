@@ -196,6 +196,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   checksWritten?(): boolean;
   checkThisNote?(mindId: string): OwnAiNoteCheck;
   checkInProgress?(mindId: string): OwnAiNoteCheck | undefined;
+  /** Sentences in `mindId` still needing judgement (changed or never judged; #4138). */
+  toJudge?(mindId: string): number;
   /** Acquires the Note's active shared check so the Check control and conversations never overlap (#4057). */
   acquireShare?(mindId: string, numbering?: CheckNumbering): NoteCheckShareLease;
   /** Read-only peek of any active CheckShare on `mindId`, without acquiring a lease (#4213). */

@@ -146,6 +146,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,
+    toJudge: checks.toJudgeOutside,
     acquireShare: noteCheckShares.acquire,
     peekShare: noteCheckShares.peek,
     checkProgress: checks.progressOutside,

@@ -290,5 +290,6 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     readDeckBytes: (documentId) => readDeck(documentId),
     proposeDeckChanges: (input) => deckProposals.propose(input),
     checksWritten: () => settings.get().user.checkAssistantWrites,
+    ...(adapters.agentCheckWaitMs !== undefined && { checkWaitMs: adapters.agentCheckWaitMs }),
   };
 }

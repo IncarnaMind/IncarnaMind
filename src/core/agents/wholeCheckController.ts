@@ -1,0 +1,150 @@
+import type { AgentPairing, NoteStep, NoteTurnEvent } from "../api";
+import type { Database } from "../storage";
+import { isNewerVersionCheckEnd } from "./newerVersionCheck";
+import type { Taken } from "./ownAiTurnState";
+import type { OwnAiNoteCheck } from "./ownRunPrompts";
+import { USER_STOP } from "./runStop";
+import {
+  applyCheckStep,
+  canReuseCheckAtSend,
+  checkingStepOf,
+  checkStepFromOutcome,
+  updatePersistedTurnSteps,
+} from "./wholeCheckStep";
+
+type CallStep = Extract<NoteStep, { kind: "call" }>;
+
+export interface WholeCheckControllerDeps {
+  db: Database;
+  conversationId: string;
+  mindId: string;
+  pairing: Pick<AgentPairing, "id" | "name">;
+  signal: AbortSignal;
+  lifetime: AbortSignal;
+  now(): string;
+  toJudge?(mindId: string): number;
+  isCurrent(of: Taken): boolean;
+  heard(): void;
+  tellWorking(delay?: number): void;
+  shownSteps(steps: readonly NoteStep[], growing: boolean): NoteStep[];
+  endTiming(step: NoteStep): void;
+  discardCall(steps: NoteStep[], step: CallStep): void;
+  lastEnded: Map<string, NoteTurnEvent>;
+  turned(event: NoteTurnEvent): void;
+  changed?(conversationId: string): void;
+}
+
+/** Coordinates `check_this_note` step lifecycle, polling deduplication, and post-turn settlement (#4138). */
+export function createWholeCheckController(deps: WholeCheckControllerDeps) {
+  const publishPostTurnCheckStep = (of: Taken) => {
+    if (!of.endedEvent || deps.lifetime.aborted) return;
+    updatePersistedTurnSteps(deps.db, of.turnId, of.steps, of.endedStopped === true, deps.now());
+    const updated: NoteTurnEvent = { ...of.endedEvent, steps: deps.shownSteps(of.steps, false) };
+    of.endedEvent = updated;
+    if (deps.lastEnded.get(deps.conversationId)?.turnId === of.turnId) {
+      deps.lastEnded.set(deps.conversationId, updated);
+    }
+    deps.turned(updated);
+    deps.changed?.(deps.conversationId);
+  };
+
+  const reuseStep = (of: Taken): CallStep | undefined => {
+    if (!of.wholeCheck) return undefined;
+    for (const extra of [...of.steps]) {
+      if (
+        extra.kind === "call" &&
+        extra.tool === "check_this_note" &&
+        extra !== of.wholeCheck.step &&
+        extra.going
+      ) {
+        deps.discardCall(of.steps, extra);
+      }
+    }
+    return of.wholeCheck.step;
+  };
+
+  const checkThisNote = (
+    of: Taken,
+    start: (mindId: string) => OwnAiNoteCheck,
+    step: CallStep,
+  ): OwnAiNoteCheck => {
+    if (of.wholeCheck) return of.wholeCheck.check;
+    const reuse =
+      of.checkAtSend && canReuseCheckAtSend(of.checkAtSend, deps.mindId, deps.toJudge)
+        ? of.checkAtSend
+        : undefined;
+    const check = reuse ?? start(deps.mindId);
+    const settledNow = check.settled();
+    const watched = { check, pending: settledNow === undefined, step };
+    of.wholeCheck = watched;
+    if (settledNow !== undefined) {
+      applyCheckStep(step, checkStepFromOutcome(settledNow, deps.pairing, check.pairing()));
+      if (isNewerVersionCheckEnd(settledNow)) of.newerVersion = true;
+      if (settledNow.kind === "complete" && settledNow.end.outcome === "landed") {
+        of.landedOnNote = "checked";
+      }
+      return check;
+    }
+    applyCheckStep(step, checkingStepOf(check.pairing(), deps.pairing));
+    const unwatch = check.watch(() => {
+      if (deps.isCurrent(of) && of.wholeCheck === watched) {
+        deps.heard();
+        deps.tellWorking();
+      }
+    });
+    const unwatchPairing = check.watchPairing((checker) => {
+      if (!watched.pending || of.wholeCheck !== watched) return;
+      applyCheckStep(step, checkingStepOf(checker, deps.pairing));
+      if (deps.isCurrent(of)) deps.tellWorking();
+      else publishPostTurnCheckStep(of);
+    });
+    const onAbort = () => {
+      unwatch();
+      if (!check.userJoined || deps.signal.reason === USER_STOP) check.stop();
+    };
+    deps.signal.addEventListener("abort", onAbort, { once: true });
+    void check.result.then((outcome) => {
+      watched.pending = false;
+      unwatch();
+      unwatchPairing();
+      deps.signal.removeEventListener("abort", onAbort);
+      applyCheckStep(step, checkStepFromOutcome(outcome, deps.pairing, check.pairing()));
+      deps.endTiming(step);
+      if (deps.isCurrent(of) && of.wholeCheck === watched) {
+        if (isNewerVersionCheckEnd(outcome)) of.newerVersion = true;
+        if (outcome.kind === "complete" && outcome.end.outcome === "landed") {
+          of.landedOnNote = "checked";
+          if (of.activeCalls.length === 0) {
+            of.doing = { kind: "landed", what: "checked" };
+            deps.tellWorking(0);
+          } else {
+            deps.tellWorking();
+          }
+        } else {
+          deps.tellWorking();
+        }
+      } else {
+        publishPostTurnCheckStep(of);
+      }
+    });
+    return check;
+  };
+
+  const handleHeard = (of: Taken, summary: string, started?: CallStep): boolean => {
+    if (!of.wholeCheck) return false;
+    if (started && started !== of.wholeCheck.step) {
+      deps.discardCall(of.steps, started);
+      return true;
+    }
+    if (of.wholeCheck.step.summary === "" && summary !== "") {
+      of.wholeCheck.step.summary = summary;
+    }
+    if (!of.wholeCheck.pending) {
+      deps.endTiming(of.wholeCheck.step);
+      deps.tellWorking();
+    }
+    return true;
+  };
+
+  return { checkThisNote, reuseStep, handleHeard };
+}

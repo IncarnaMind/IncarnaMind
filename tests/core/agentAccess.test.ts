@@ -141,8 +141,11 @@ describe("check_this_note (#4036)", () => {
       userJoined: false,
       joinByUser: () => undefined,
       result: run.promise,
+      settled: () => undefined,
+      pairing: () => undefined,
       progress: () => ({ done: 120, total: 500 }),
       watch: () => () => undefined,
+      watchPairing: () => () => undefined,
       stop: () => undefined,
     };
     const access = accessChecking(
@@ -196,8 +199,11 @@ describe("check_this_note (#4036)", () => {
       userJoined: false,
       joinByUser: () => undefined,
       result: Promise.resolve(landed),
+      settled: () => landed,
+      pairing: () => landed.pairing,
       progress: () => undefined,
       watch: () => () => undefined,
+      watchPairing: () => () => undefined,
       stop: () => undefined,
     });
     const access = accessChecking(
