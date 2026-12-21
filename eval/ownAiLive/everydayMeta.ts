@@ -21,7 +21,6 @@ export interface EverydayFolderDocSpec {
   readonly filename: string;
   readonly kind: "markdown" | "docx" | "pdf" | "xlsx";
   readonly pages: number;
-  readonly topicIndex: number;
   readonly fact: EverydayPlantedFact;
 }
 
@@ -205,8 +204,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "01-Freight-Overview.md",
       kind: "markdown",
-      pages: 3,
-      topicIndex: 0,
+      pages: 2,
       fact: {
         id: "folder-1",
         figure: "62.45",
@@ -218,12 +216,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "02-Cold-Chain-Audit.pdf",
       kind: "pdf",
-      pages: 8,
-      topicIndex: 1,
+      pages: 3,
       fact: {
         id: "folder-2",
         figure: "98.42%",
-        page: 5,
+        page: 2,
         documentFilename: "02-Cold-Chain-Audit.pdf",
         sentence:
           "Independent sensor audits confirmed 98.42% thermal compliance across chilled pharmaceutical consignments.",
@@ -232,8 +229,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "03-Fleet-Electrification-Plan.docx",
       kind: "docx",
-      pages: 6,
-      topicIndex: 2,
+      pages: 2,
       fact: {
         id: "folder-3",
         figure: "347",
@@ -245,8 +241,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "04-Port-Tariff-Schedule.xlsx",
       kind: "xlsx",
-      pages: 3,
-      topicIndex: 3,
+      pages: 2,
       fact: {
         id: "folder-4",
         figure: "284.75",
@@ -258,12 +253,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "05-Warehouse-Safety-Review.pdf",
       kind: "pdf",
-      pages: 14,
-      topicIndex: 4,
+      pages: 3,
       fact: {
         id: "folder-5",
         figure: "1,264",
-        page: 9,
+        page: 2,
         documentFilename: "05-Warehouse-Safety-Review.pdf",
         sentence:
           "Site safety officers closed 1,264 pallet-rack structural inspections with zero unresolved critical findings.",
@@ -272,8 +266,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "06-Customs-Brokerage-Brief.md",
       kind: "markdown",
-      pages: 5,
-      topicIndex: 5,
+      pages: 2,
       fact: {
         id: "folder-6",
         figure: "4.35",
@@ -285,8 +278,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "07-Supplier-Contract-Summary.docx",
       kind: "docx",
-      pages: 11,
-      topicIndex: 6,
+      pages: 2,
       fact: {
         id: "folder-7",
         figure: "19.75%",
@@ -298,8 +290,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "08-Depot-Energy-Ledger.xlsx",
       kind: "xlsx",
-      pages: 6,
-      topicIndex: 7,
+      pages: 2,
       fact: {
         id: "folder-8",
         figure: "6,428",
@@ -310,12 +301,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "09-Rail-Intermodal-Study.pdf",
       kind: "pdf",
-      pages: 20,
-      topicIndex: 8,
+      pages: 3,
       fact: {
         id: "folder-9",
         figure: "73.8%",
-        page: 13,
+        page: 2,
         documentFilename: "09-Rail-Intermodal-Study.pdf",
         sentence:
           "Double-stack rail intermodal departures reached 73.8% average container slot utilization across the inland loop.",
@@ -324,8 +314,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "10-Staff-Training-Report.docx",
       kind: "docx",
-      pages: 4,
-      topicIndex: 9,
+      pages: 2,
       fact: {
         id: "folder-10",
         figure: "892",
@@ -337,8 +326,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "11-Claims-Loss-Register.md",
       kind: "markdown",
-      pages: 2,
-      topicIndex: 10,
+      pages: 1,
       fact: {
         id: "folder-11",
         figure: "0.37%",
@@ -350,8 +338,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "12-Winter-Contingency-Playbook.md",
       kind: "markdown",
-      pages: 7,
-      topicIndex: 11,
+      pages: 2,
       fact: {
         id: "folder-12",
         figure: "542",
@@ -365,8 +352,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "01-货运概况.md",
       kind: "markdown",
-      pages: 3,
-      topicIndex: 0,
+      pages: 2,
       fact: {
         id: "folder-1",
         figure: "62.45",
@@ -377,12 +363,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "02-冷链审计报告.pdf",
       kind: "pdf",
-      pages: 8,
-      topicIndex: 1,
+      pages: 3,
       fact: {
         id: "folder-2",
         figure: "98.42%",
-        page: 5,
+        page: 2,
         documentFilename: "02-冷链审计报告.pdf",
         sentence: "独立温控传感器审计确认冷藏医药货物的温区合规率达到 98.42%。",
       },
@@ -390,8 +375,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "03-车队电动化方案.docx",
       kind: "docx",
-      pages: 6,
-      topicIndex: 2,
+      pages: 2,
       fact: {
         id: "folder-3",
         figure: "347",
@@ -402,8 +386,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "04-港口费率表.xlsx",
       kind: "xlsx",
-      pages: 3,
-      topicIndex: 3,
+      pages: 2,
       fact: {
         id: "folder-4",
         figure: "284.75",
@@ -414,12 +397,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "05-仓储安全复核.pdf",
       kind: "pdf",
-      pages: 14,
-      topicIndex: 4,
+      pages: 3,
       fact: {
         id: "folder-5",
         figure: "1,264",
-        page: 9,
+        page: 2,
         documentFilename: "05-仓储安全复核.pdf",
         sentence: "现场安全专员累计完成 1,264 次货架结构安全巡检，未留存重大隐患。",
       },
@@ -427,8 +409,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "06-报关代理简报.md",
       kind: "markdown",
-      pages: 5,
-      topicIndex: 5,
+      pages: 2,
       fact: {
         id: "folder-6",
         figure: "4.35",
@@ -439,8 +420,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "07-供应商合同摘要.docx",
       kind: "docx",
-      pages: 11,
-      topicIndex: 6,
+      pages: 2,
       fact: {
         id: "folder-7",
         figure: "19.75%",
@@ -451,8 +431,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "08-场站能耗台账.xlsx",
       kind: "xlsx",
-      pages: 6,
-      topicIndex: 7,
+      pages: 2,
       fact: {
         id: "folder-8",
         figure: "6,428",
@@ -463,12 +442,11 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "09-铁水联运调研.pdf",
       kind: "pdf",
-      pages: 20,
-      topicIndex: 8,
+      pages: 3,
       fact: {
         id: "folder-9",
         figure: "73.8%",
-        page: 13,
+        page: 2,
         documentFilename: "09-铁水联运调研.pdf",
         sentence: "内陆环线双层集装箱铁水联运班列的平均舱位利用率达到 73.8%。",
       },
@@ -476,8 +454,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "10-员工培训报告.docx",
       kind: "docx",
-      pages: 4,
-      topicIndex: 9,
+      pages: 2,
       fact: {
         id: "folder-10",
         figure: "892",
@@ -488,8 +465,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "11-理赔与货损记录.md",
       kind: "markdown",
-      pages: 2,
-      topicIndex: 10,
+      pages: 1,
       fact: {
         id: "folder-11",
         figure: "0.37%",
@@ -500,8 +476,7 @@ export const EVERYDAY_FOLDER_DOC_SPECS: Record<PromptLang, readonly EverydayFold
     {
       filename: "12-冬季应急预案.md",
       kind: "markdown",
-      pages: 7,
-      topicIndex: 11,
+      pages: 2,
       fact: {
         id: "folder-12",
         figure: "542",

@@ -8,6 +8,12 @@ const DEFAULT_BACKUP_PHASES = [
 ] as const;
 const DEFAULT_MIN_EARLIER_SAMPLES = Math.round((SPEECH_PAD_MS * MEETING_SAMPLE_RATE) / 1000);
 const KEPT_SAMPLES = 30 * MEETING_SAMPLE_RATE;
+/**
+ * Worst-case samples a sherpa-onnx stretch can start before `activeStart`: its internal lookback
+ * (~1152 samples), up to one unfilled wrapper window (511), and one `feedSlice` step (512),
+ * rounded up to whole windows (#4843).
+ */
+const ACTIVE_START_LOOKBACK_WINDOWS = 5;
 
 interface Stretch {
   start: number;
@@ -234,6 +240,20 @@ export function withBackupPhases(
         }
       }
       return false;
+    },
+
+    speechStart() {
+      let best: number | null = null;
+      const backup = earliestBackup();
+      if (backup) best = Math.max(emittedEnd, backup.start);
+      for (let i = 1; i < detectors.length; i++) {
+        const since = activeStart[i];
+        if (detectors[i]?.speaking() && !absorbedActive[i] && typeof since === "number") {
+          const at = Math.max(emittedEnd, since - ACTIVE_START_LOOKBACK_WINDOWS * windowSize);
+          best = best === null ? at : Math.min(best, at);
+        }
+      }
+      return best;
     },
 
     next() {
