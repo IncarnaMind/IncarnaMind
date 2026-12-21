@@ -64,11 +64,6 @@ import type {
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import { formatClosestPlacesLines } from "./closestPlaces";
 import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
-import {
-  deliverClosestPlacesLines,
-  settleClosestPlaces,
-  startTurnClosestPlaces,
-} from "./closestPlacesWiring";
 import * as convFiles from "./conversationFilesTurn";
 import { waitOrAbort } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
@@ -99,7 +94,11 @@ import {
   recordNoteChange,
   recordProposeChangesCall,
 } from "./noteTurnChanges";
-import { enrichOurToolAction } from "./ourToolAskTarget";
+import {
+  enrichOurToolAction,
+  markRefusedOurToolStep,
+  mergeOurToolAction,
+} from "./ourToolAskTarget";
 import { createClientState } from "./ownAiConversations/clientState";
 import {
   BEGUN,
@@ -173,6 +172,7 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts } from "./streamedDrafts";
+import { createTurnClosestPlaces } from "./turnClosestPlaces";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 export type { OwnAiLiveMeeting } from "./noteRequestPrompt";
@@ -2645,7 +2645,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           return;
         }
-        runSteps.titled(ownStep(current, step.id, mirroredSteps.actionFor(step.action)).step, step);
+        runSteps.titled(
+          ownStep(current, step.id, enrichAction(mirroredSteps.actionFor(step.action))).step,
+          step,
+        );
         tellWorking();
         return;
       }
@@ -2850,12 +2853,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         if (step.state === "dropped") return;
-        const action = mirroredSteps.actionFor(step.action);
+        const action = enrichAction(mirroredSteps.actionFor(step.action));
         const entry = ownStep(now, step.id, action);
         const taken = entry.step;
         runSteps.classified(taken);
         if (taken.action.kind === "other" || action.kind !== "other") {
-          taken.action = action;
+          taken.action = mergeOurToolAction(taken.action, action);
         }
         if (step.output !== undefined) taken.output = step.output;
         if (step.state === "refused") {
@@ -3028,10 +3031,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : { kind: "thinking" })
       );
     };
+    const enrichAction = (action: NoteAction): NoteAction =>
+      enrichOurToolAction(action, {
+        currentMindId: mindId,
+        titleOf: options.titleOf,
+        documentNameOf: (docId) => {
+          const live = options.liveDocuments?.(pairing.id, mindId, [docId]);
+          return live?.readable.get(docId)?.name ?? live?.unreadable.get(docId)?.name ?? "";
+        },
+      });
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
       const known = id === null ? undefined : ownSteps.get(id);
-      if (known) return known;
+      if (known) {
+        known.step.action = mergeOurToolAction(known.step.action, action);
+        return known;
+      }
       const step: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
       runSteps.beginTiming(step);
       const entry = { step, of };
@@ -3062,22 +3077,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const id = options.newId();
         const of = current ?? latest;
-        const action = enrichOurToolAction(asked.action, {
-          currentMindId: mindId,
-          titleOf: options.titleOf,
-          documentNameOf: (docId) => {
-            const live = options.liveDocuments?.(pairing.id, mindId, [docId]);
-            return live?.readable.get(docId)?.name ?? live?.unreadable.get(docId)?.name ?? "";
-          },
-        });
+        const action = enrichAction(asked.action);
         const enrichedAsked = action === asked.action ? asked : { ...asked, action };
         const { step } = ownStep(of, enrichedAsked.step, action);
         try {
           const at = options.now();
           db.run(
-            `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [id, of.turnId, action.kind, action.value, action.server ?? null, at, at],
+            `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, our_tool, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              id,
+              of.turnId,
+              action.kind,
+              action.value,
+              action.server ?? null,
+              action.ourTool ? JSON.stringify(action.ourTool) : null,
+              at,
+              at,
+            ],
           );
         } catch (error) {
           options.log.warn("agents.ownAiConversation.questionNotKept", {
@@ -3447,6 +3464,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       runSteps.recordedCall(of.steps, step, started);
       const targetMindId = mind?.kind === "mind" ? mind.mindId : null;
+      if (call.outcome !== "done") {
+        markRefusedOurToolStep(of.steps, call.tool, targetMindId || undefined);
+      }
       if (applyCallLandedUpdate(of, call, targetMindId, mindId) && current === of) {
         if (pending !== null) {
           clearTimeout(pending);
@@ -3656,7 +3676,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let preloadedNote: PreloadedNotePrompt | undefined;
-    let closestTurn: ClosestPlacesTurnHandle | undefined;
+    const closest = createTurnClosestPlaces(filesHooks, conversation.id, pairing.id, mindId);
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
@@ -3690,7 +3710,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
-      const placesReady = Boolean(closestTurn?.peekIfReady());
+      const placesReady = closest.ready();
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
@@ -3726,7 +3746,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           preloads.note
             ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
             : undefined,
-          deliverClosestPlacesLines(closestTurn, preloads.places, record, promptOpts.libraryDir),
+          closest.lines(preloads.places, record, promptOpts.libraryDir),
         );
         return { meeting, prompt, placesUsed: Boolean(preloads.places) };
       };
@@ -3744,24 +3764,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         recordDelivery,
         only,
       );
-      if (recordDelivery) settleClosestPlaces(closestTurn, placesReady, sent.placesUsed);
+      if (recordDelivery) closest.settle(placesReady, sent.placesUsed);
       notePromptDisclosures(conversation.id, sent.meeting);
       return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
       if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
-      closestTurn?.cancel();
-      closestTurn = startTurnClosestPlaces(filesHooks, {
-        ...turn,
-        conversationId: conversation.id,
-        pairingId: pairing.id,
-        mindId,
-        allDocuments: convFiles.isAllDocumentsTurn(turn),
-        sealedCheck,
-        noteEmpty: options.noteEmpty?.(mindId) ?? false,
-      });
+      closest.start(turn, sealedCheck, options.noteEmpty?.(mindId) ?? false);
       const aborted = () => {
-        closestTurn?.cancel();
+        closest.cancel();
         return { kind: "failed" as const, reason: "other" as const };
       };
       if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
@@ -3781,10 +3792,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       await turnFiles.prepare(turn, latest);
       if (signal.aborted) return aborted();
-      if (turnFiles.opts().filesUnavailable) {
-        closestTurn?.cancel();
-        closestTurn = undefined;
-      } else closestTurn?.layoutReady();
+      closest.laidOut(!turnFiles.opts().filesUnavailable);
       if (
         !checkPreloadAttempted &&
         !sealedCheck &&
@@ -3859,7 +3867,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           })
         : null;
       if (initialPrompt && !initialPrompt.ok) {
-        closestTurn?.cancel();
+        closest.cancel();
         stopToolsWatch?.();
         return {
           kind: "failed" as const,
@@ -3889,7 +3897,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 preloadedCheckTask !== undefined ||
                 preloadedMeetingTranscript !== undefined ||
                 preloadedNote !== undefined ||
-                closestTurn !== undefined) && {
+                closest.started()) && {
                 deliverPrompt: deliveryOf((record, only) => promptForTurn(resume, record, only)),
               }),
               onProgramVersion: (reported) =>
@@ -3966,7 +3974,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
-              closestTurn?.cancel();
+              closest.cancel();
               staleModelController = null;
               stopToolsWatch?.();
               turnFiles.end();

@@ -1,19 +1,27 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALL_SHARED_ID, DATABASE_FILE, type NoteTurnEvent } from "../../src/core";
+import { ALL_SHARED_ID, DATABASE_FILE, type NoteStep, type NoteTurnEvent } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { HOSTED_CLIENTS } from "../../src/core/agents";
 import { AGENT_CLIENT_DEFINITIONS } from "../../src/core/agents/clientDefinitions";
-import { enrichOurToolAction } from "../../src/core/agents/ourToolAskTarget";
+import {
+  enrichOurToolAction,
+  markRefusedOurToolStep,
+} from "../../src/core/agents/ourToolAskTarget";
 import { createConsent } from "../../src/core/consent";
 import { createEventHub } from "../../src/core/events";
 import { openDatabase } from "../../src/core/storage";
-import { agentsAdapter, asOlderHostedConnection, buildAgentShim } from "../helpers/agents";
+import {
+  agentsAdapter,
+  asOlderHostedConnection,
+  buildAgentShim,
+  connectModernAgent,
+} from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
-function fakeRunner() {
+function fakeRunner(onRun?: OwnAiRunner["run"]) {
   const runs: { client: OwnAiClient; prompt: string }[] = [];
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code" || client === "antigravity",
@@ -22,6 +30,7 @@ function fakeRunner() {
     status: async () => ({ kind: "ready" }),
     run: async (request) => {
       runs.push({ client: request.client, prompt: request.prompt });
+      if (onRun) return onRun(request);
       return { kind: "finished", reply: `Answered by ${request.client}.` };
     },
     purge: async () => true,
@@ -29,14 +38,14 @@ function fakeRunner() {
   return { adapter, runs };
 }
 
-async function createEnv() {
+async function createEnv(onRun?: OwnAiRunner["run"]) {
   const dataDir = await createTempDataFolder();
   const home = await createTempDataFolder();
   const applications = await createTempDataFolder();
   const commands = await createTempDataFolder();
   const tempDir = await createTempDataFolder();
   const shim = await buildAgentShim();
-  const run = fakeRunner();
+  const run = fakeRunner(onRun);
 
   const adapter = await agentsAdapter(dataDir);
   const start = () =>
@@ -92,6 +101,7 @@ async function createEnv() {
     note,
     otherNote,
     run,
+    turns,
     consents,
     waitEnded,
   };
@@ -180,7 +190,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       expect(denied.kind).not.toBe("started");
       expect(env.run.runs).toHaveLength(0);
 
-      // Reconnecting the same AI is a new choice and re-accepts hosted-agents.
+      // Reconnecting the same externally-set-up AI is a new choice and re-accepts hosted-agents.
       const again = await env.core.setUpAgent({
         client: "antigravity",
         folderIds: [ALL_SHARED_ID],
@@ -742,6 +752,613 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       } finally {
         db.close();
       }
+    }
+  });
+
+  // protects=#4862 item 1: enrichOurToolAction resolves read_passages with multiple documentIds into target + more count when every entry resolves to a known id, and falls back to plain { tool } whenever any entry has no name (e.g. exact Document name or missing id) or folderId is given; fails_when=multi-Document asks name fewer Documents than requested or ignore folderId
+  it("resolves multi-Document read_passages inputs to the first name plus how many more, falling back to plain tool on unresolved entries or folderId (#4862)", () => {
+    const ctx = {
+      currentMindId: "m-1",
+      titleOf: () => "",
+      documentNameOf: (id: string) => ({ "d-1": "Alpha", "d-2": "Beta", "d-3": "Gamma" })[id] ?? "",
+    };
+    const readInput = (input: { name: string; value: string }[]) =>
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "read_passages",
+          server: "incarnamind_note",
+          input,
+          ourTool: { tool: "read_passages" },
+        },
+        ctx,
+      ).ourTool;
+
+    expect(
+      readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "d-2", "d-3"]) }]),
+    ).toEqual({ tool: "read_passages", target: "Alpha", more: 2 });
+
+    expect(
+      readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "d-1", "d-2"]) }]),
+    ).toEqual({ tool: "read_passages", target: "Alpha", more: 1 });
+
+    // Any unresolved entry (missing id or exact Document name) falls back to plain { tool }.
+    expect(
+      readInput([
+        { name: "documentIds", value: JSON.stringify(["d-1", "d-1", "d-2", "d-missing"]) },
+      ]),
+    ).toEqual({ tool: "read_passages" });
+    expect(readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "Beta"]) }])).toEqual({
+      tool: "read_passages",
+    });
+    expect(
+      readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "d-2", "Gamma"]) }]),
+    ).toEqual({ tool: "read_passages" });
+
+    // folderId alongside documentIds or documentId falls back to plain { tool }.
+    expect(
+      readInput([
+        { name: "folderId", value: "f-1" },
+        { name: "documentIds", value: JSON.stringify(["d-1"]) },
+      ]),
+    ).toEqual({ tool: "read_passages" });
+    expect(
+      readInput([
+        { name: "folderId", value: "f-1" },
+        { name: "documentId", value: "d-1" },
+      ]),
+    ).toEqual({ tool: "read_passages" });
+  });
+
+  // protects=#4862 item 3: setting up outside access for a program the person unticked for notes leaves it unticked while enabling outside access; fails_when=setUpAgent silently re-ticks hosted-agents
+  it("leaves a program unticked for notes when setting up outside access after unticking it (#4862)", async () => {
+    const env = await createEnv();
+    try {
+      await env.core.setAgentsEnabled(true);
+      await env.core.setOwnAiProgram("qwen-code", true);
+      await env.core.setOwnAiProgram("qwen-code", false);
+      const { pairing } = await env.core.setUpAgent({
+        client: "qwen-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const settings = await env.core.getAgents();
+      expect(settings.hostedEnabled).not.toContain("qwen-code");
+      const flows = await env.core.listDataFlows();
+      const serviceId = `agent:${pairing.id}`;
+      expect(
+        flows.find(({ flow }) => flow.id === "agents" && flow.service.id === serviceId)?.consent,
+      ).toBe("accepted");
+      expect(
+        flows.find(({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId),
+      ).toMatchObject({ consent: "not-asked", takenBack: true });
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4862 items 7, 10, 11: open question preserves ourTool across restart, pre-ask progress step keeps another note's name through ask and bare completion, and an app-refused ourTool call marks its own step failed even if the program reports done; fails_when=our_tool is lost on restart, ownStep drops enriched target, or Gemini-style done overwrites refusal
+  it("preserves ourTool across restart, keeps other-note names on shared preview+ask path, and lets app refusal override program done (#4862)", async () => {
+    const releases: (() => void)[] = [];
+    let mode: "restart" | "preview-and-refusal" = "restart";
+    let targetOtherId = "";
+
+    const env = await createEnv(async (request) => {
+      if (mode === "restart") {
+        // Leave an ask open when the core closes.
+        void request.own
+          ?.ask(
+            {
+              step: "ask-open-1",
+              action: {
+                kind: "tool",
+                value: "propose_changes",
+                server: "incarnamind_note",
+                input: [{ name: "mindId", value: targetOtherId }],
+                ourTool: { tool: "propose_changes" },
+              },
+              suggested: [],
+            },
+            request.signal,
+          )
+          .catch(() => undefined);
+        await new Promise<void>((resolve) => {
+          releases.push(resolve);
+          request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "finished", reply: "" };
+      }
+
+      // Shared ACP path: preview step arrives BEFORE ask, then bare completion arrives after MCP refusal.
+      request.progress?.({
+        kind: "own",
+        id: "call-other",
+        preview: true,
+        state: "going",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          ourTool: { tool: "propose_changes" },
+        },
+      });
+      const answer = await request.own?.ask(
+        {
+          step: "call-other",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            input: [{ name: "mindId", value: targetOtherId }],
+            ourTool: { tool: "propose_changes" },
+          },
+          suggested: [],
+        },
+        request.signal,
+      );
+      expect(answer).toBe("once");
+
+      // Simulate MCP server refusing propose_changes, followed by program (like Gemini CLI) reporting state: "done".
+      const mcp = await connectModernAgent(request.server);
+      try {
+        await mcp.callTool({
+          name: "propose_changes",
+          arguments: { mindId: targetOtherId, changes: [{ paragraph: "¶0+", text: "Hi" }] },
+        });
+      } finally {
+        await mcp.close();
+      }
+
+      // Program reports the refused MCP call as completed ("done") with bare action (no input).
+      request.progress?.({
+        kind: "own",
+        id: "call-other",
+        state: "done",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          ourTool: { tool: "propose_changes" },
+        },
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    try {
+      targetOtherId = env.otherNote.id;
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "gemini-cli",
+        folderIds: [ALL_SHARED_ID],
+        propose: false,
+      });
+
+      // Part A (#4862 item 7): leave ask open across restart -> closed question keeps ourTool.
+      const started1 = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Edit private memo",
+        pairingId: pairing.id,
+      });
+      expect(started1.kind).toBe("started");
+      if (started1.kind !== "started") throw new Error("expected started");
+      await expect
+        .poll(
+          () => env.turns.some((t) => t.turnId === started1.turnId && t.questions.length === 1),
+          { timeout: 5_000 },
+        )
+        .toBe(true);
+      // Close without answering the question (simulating app close) and reopen.
+      env.core.close();
+      for (const release of releases) release();
+
+      const reopened = env.start();
+      try {
+        const turns = await reopened.noteConversation(started1.conversationId);
+        expect(turns).toHaveLength(1);
+        expect(turns[0]?.closed).toHaveLength(1);
+        expect(turns[0]?.closed[0]?.ourTool).toEqual({
+          tool: "propose_changes",
+          mindId: env.otherNote.id,
+          target: "Private memo",
+        });
+
+        // Part B (#4862 items 10 & 11): preview before ask + app refusal overridden by Gemini-style done.
+        mode = "preview-and-refusal";
+        const reopenedTurns: NoteTurnEvent[] = [];
+        reopened.on("agents.noteTurn", (event) => reopenedTurns.push(event));
+        const started2 = await reopened.askInNote({
+          mindId: env.note.id,
+          words: "Edit private memo again",
+          pairingId: pairing.id,
+        });
+        expect(started2.kind).toBe("started");
+        if (started2.kind !== "started") throw new Error("expected started");
+        await expect
+          .poll(
+            () =>
+              reopenedTurns.find((t) => t.turnId === started2.turnId && t.questions.length === 1)
+                ?.questions[0]?.id,
+            { timeout: 5_000 },
+          )
+          .toBeTruthy();
+        const qId = reopenedTurns.find(
+          (t) => t.turnId === started2.turnId && t.questions.length === 1,
+        )?.questions[0]?.id;
+        if (!qId) throw new Error("missing question id");
+        await reopened.answerInNote(started2.conversationId, qId, "once");
+        await expect
+          .poll(
+            () => reopenedTurns.some((t) => t.turnId === started2.turnId && t.state !== "working"),
+            { timeout: 5_000 },
+          )
+          .toBe(true);
+        const ended = reopenedTurns.find(
+          (t) => t.turnId === started2.turnId && t.state !== "working",
+        );
+        const own = ended?.steps.find((s) => s.kind === "own");
+        expect(own?.kind).toBe("own");
+        if (own?.kind === "own") {
+          expect(own.action.ourTool).toEqual({
+            tool: "propose_changes",
+            mindId: env.otherNote.id,
+            target: "Private memo",
+          });
+          expect(own.failed).toBe(true);
+        }
+        // Also persists ourTool across reload!
+        const persisted = await reopened.noteConversation(started2.conversationId);
+        const persistedOwn = persisted
+          .find((t) => t.id === started2.turnId)
+          ?.steps?.find((s) => s.kind === "own");
+        expect(persistedOwn?.kind).toBe("own");
+        if (persistedOwn?.kind === "own") {
+          expect(persistedOwn.action.ourTool).toEqual({
+            tool: "propose_changes",
+            mindId: env.otherNote.id,
+            target: "Private memo",
+          });
+          expect(persistedOwn.failed).toBe(true);
+        }
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4862: markRefusedOurToolStep only marks an in-flight own step answered once or always (never a finished step, a waiting step, or a denied step), matching by mindId when several are open at once, across Goose and Gemini step orders; fails_when=a succeeded step is rewritten as failed by a later refused call of the same Tool or a waiting/denied step is marked failed
+  it("marks only the matching in-flight allowed own step on refusal across Goose and Gemini orders (#4862)", () => {
+    const ownStep = (
+      tool: "propose_changes" | "read_mind",
+      mindId: string,
+      target: string,
+      opts: { by?: "once" | "suggested" | "deny"; going?: boolean } = {},
+    ): Extract<NoteStep, { kind: "own" }> => ({
+      kind: "own",
+      action: {
+        kind: "tool",
+        value: tool,
+        server: "incarnamind_note",
+        ourTool: { tool, mindId, target },
+      },
+      ...(opts.by !== undefined && { by: opts.by }),
+      ...(opts.going ? { going: true } : {}),
+    });
+    const callStep = (
+      tool: "propose_changes" | "read_mind",
+      summary: string,
+      done: boolean,
+    ): Extract<NoteStep, { kind: "call" }> => ({
+      kind: "call",
+      tool,
+      summary,
+      done,
+    });
+
+    for (const tool of ["propose_changes", "read_mind"] as const) {
+      for (const allowBy of ["once", "suggested"] as const) {
+        // 1. Goose order (call row before own step): good finished, then bad refused with its own step after call.
+        const gooseGoodThenBad: NoteStep[] = [
+          callStep(tool, "Good note", true),
+          ownStep(tool, "m-good", "Good note", { by: allowBy }),
+          callStep(tool, "Bad note", false),
+          ownStep(tool, "m-bad", "Bad note", { by: allowBy, going: true }),
+        ];
+        markRefusedOurToolStep(gooseGoodThenBad, tool, "m-bad");
+        expect((gooseGoodThenBad[1] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+        expect((gooseGoodThenBad[3] as Extract<NoteStep, { kind: "own" }>).failed).toBe(true);
+
+        // 2. Goose order with Allow always: good finished, then bad refused with NO new own step.
+        const gooseNoNewOwn: NoteStep[] = [
+          callStep(tool, "Good note", true),
+          ownStep(tool, "m-good", "Good note", { by: allowBy }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(gooseNoNewOwn, tool, "m-bad");
+        expect((gooseNoNewOwn[1] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+
+        // 3. Gemini order (own step before call row): good finished, then bad refused.
+        const geminiGoodThenBad: NoteStep[] = [
+          ownStep(tool, "m-good", "Good note", { by: allowBy }),
+          callStep(tool, "Good note", true),
+          ownStep(tool, "m-bad", "Bad note", { by: allowBy, going: true }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(geminiGoodThenBad, tool, "m-bad");
+        expect((geminiGoodThenBad[0] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+        expect((geminiGoodThenBad[2] as Extract<NoteStep, { kind: "own" }>).failed).toBe(true);
+
+        // 4. Bad then good (both orders): bad marked failed while going, later good stays clean.
+        const badThenGood: NoteStep[] = [
+          ownStep(tool, "m-bad", "Bad note", { by: allowBy, going: true }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(badThenGood, tool, "m-bad");
+        delete (badThenGood[0] as Extract<NoteStep, { kind: "own" }>).going;
+        const goodAfter = ownStep(tool, "m-good", "Good note", { by: allowBy });
+        badThenGood.push(goodAfter, callStep(tool, "Good note", true));
+        expect((badThenGood[0] as Extract<NoteStep, { kind: "own" }>).failed).toBe(true);
+        expect(goodAfter.failed).toBeUndefined();
+
+        // 5. Both open at once (good answered first, both going): only bad is marked.
+        const bothOpen: NoteStep[] = [
+          ownStep(tool, "m-good", "Good note", { by: allowBy, going: true }),
+          ownStep(tool, "m-bad", "Bad note", { by: allowBy, going: true }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(bothOpen, tool, "m-bad");
+        expect((bothOpen[0] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+        expect((bothOpen[1] as Extract<NoteStep, { kind: "own" }>).failed).toBe(true);
+
+        // 6. Both open at once with no matching mindId: neither is marked.
+        const bothAmbiguous: NoteStep[] = [
+          ownStep(tool, "m-good", "Good note", { by: allowBy, going: true }),
+          ownStep(tool, "m-other", "Other note", { by: allowBy, going: true }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(bothAmbiguous, tool, "m-bad");
+        expect((bothAmbiguous[0] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+        expect((bothAmbiguous[1] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+
+        // 7. Single going step with a DIFFERENT mindId: not marked.
+        const wrongSingle: NoteStep[] = [
+          ownStep(tool, "m-good", "Good note", { by: allowBy, going: true }),
+          callStep(tool, "Bad note", false),
+        ];
+        markRefusedOurToolStep(wrongSingle, tool, "m-bad");
+        expect((wrongSingle[0] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+      }
+
+      // 8. Step still waiting for an answer (no `by`) or denied (`by: "deny"`) is never marked.
+      const waitingAndDenied: NoteStep[] = [
+        ownStep(tool, "m-denied", "Denied note", { by: "deny" }),
+        ownStep(tool, "m-waiting", "Waiting note", { going: true }),
+        callStep(tool, "Bad note", false),
+      ];
+      markRefusedOurToolStep(waitingAndDenied, tool, "m-waiting");
+      expect((waitingAndDenied[0] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+      expect((waitingAndDenied[1] as Extract<NoteStep, { kind: "own" }>).failed).toBeUndefined();
+    }
+  });
+
+  // protects=#4862: end-to-end Goose-style sequence where propose_changes on Good note succeeds and finishes, then a later propose_changes on Bad note is refused by IncarnaMind; Good note's own step stays succeeded and only Bad note's own step is marked failed; fails_when=heardCall passes the wrong target or markRefusedOurToolStep walks back onto Good note
+  it("keeps a succeeded Good note step clean when a later Bad note call is refused in the same turn (#4862)", async () => {
+    let goodId = "";
+    let badId = "";
+    const env = await createEnv(async (request) => {
+      const mcp = await connectModernAgent(request.server);
+      try {
+        // 1. Good note: asked, allowed once, lands on MCP server, finishes.
+        const ans1 = await request.own?.ask(
+          {
+            step: "good-1",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: "incarnamind_note",
+              input: [{ name: "mindId", value: goodId }],
+              ourTool: { tool: "propose_changes" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        );
+        expect(ans1).toBe("once");
+        await mcp.callTool({
+          name: "propose_changes",
+          arguments: { mindId: goodId, changes: [{ paragraph: "¶0+", text: "Good line" }] },
+        });
+        request.progress?.({
+          kind: "own",
+          id: "good-1",
+          state: "done",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            ourTool: { tool: "propose_changes" },
+          },
+        });
+
+        // 2. Bad note (missing / refused by IncarnaMind): asked, allowed once, refused, program reports done.
+        const ans2 = await request.own?.ask(
+          {
+            step: "bad-2",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: "incarnamind_note",
+              input: [{ name: "mindId", value: badId }],
+              ourTool: { tool: "propose_changes" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        );
+        expect(ans2).toBe("once");
+        await mcp.callTool({
+          name: "propose_changes",
+          arguments: { mindId: badId, changes: [{ paragraph: "¶0+", text: "Bad line" }] },
+        });
+        request.progress?.({
+          kind: "own",
+          id: "bad-2",
+          state: "done",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            ourTool: { tool: "propose_changes" },
+          },
+        });
+      } finally {
+        await mcp.close();
+      }
+      return { kind: "finished", reply: "Finished." };
+    });
+
+    try {
+      goodId = env.note.id;
+      badId = "missing-bad-note";
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "goose",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const started = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Update both notes",
+        pairingId: pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") throw new Error("expected started");
+
+      const answerNext = async (seen: Set<string>) => {
+        let qId: string | undefined;
+        await expect
+          .poll(
+            () => {
+              const latest = [...env.turns]
+                .reverse()
+                .find((t) => t.turnId === started.turnId && t.questions.length > 0);
+              qId = latest?.questions.find((q) => !seen.has(q.id))?.id;
+              return qId;
+            },
+            { timeout: 5_000 },
+          )
+          .toBeTruthy();
+        if (!qId) throw new Error("missing question");
+        seen.add(qId);
+        await env.core.answerInNote(started.conversationId, qId, "once");
+      };
+
+      const seen = new Set<string>();
+      await answerNext(seen);
+      await answerNext(seen);
+
+      await expect
+        .poll(() => env.turns.some((t) => t.turnId === started.turnId && t.state !== "working"), {
+          timeout: 5_000,
+        })
+        .toBe(true);
+      const ended = env.turns.find((t) => t.turnId === started.turnId && t.state !== "working");
+      const ownSteps = (ended?.steps ?? []).filter(
+        (s): s is Extract<NoteStep, { kind: "own" }> => s.kind === "own",
+      );
+      expect(ownSteps).toHaveLength(2);
+      expect(ownSteps[0]?.action.kind === "tool" && ownSteps[0].action.ourTool?.mindId).toBe(
+        goodId,
+      );
+      expect(ownSteps[0]?.failed).toBeUndefined();
+      expect(ownSteps[1]?.action.kind === "tool" && ownSteps[1].action.ourTool?.mindId).toBe(badId);
+      expect(ownSteps[1]?.failed).toBe(true);
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4862: deleting (forgetting) a conversation clears own_ai_questions.our_tool so the User's search words do not remain in SQLite; fails_when=our_tool still holds query text after deleteNoteConversation
+  it("empties own_ai_questions.our_tool when a conversation is deleted (#4862)", async () => {
+    const releases: (() => void)[] = [];
+    const env = await createEnv(async (request) => {
+      void request.own
+        ?.ask(
+          {
+            step: "ask-search-1",
+            action: {
+              kind: "tool",
+              value: "search",
+              server: "incarnamind_note",
+              input: [{ name: "query", value: "confidential payroll" }],
+              ourTool: { tool: "search" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        )
+        .catch(() => undefined);
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+        request.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { kind: "finished", reply: "" };
+    });
+
+    try {
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "gemini-cli",
+        folderIds: [ALL_SHARED_ID],
+        propose: false,
+      });
+      const started = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Find confidential payroll",
+        pairingId: pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") throw new Error("expected started");
+      await expect
+        .poll(
+          () => env.turns.some((t) => t.turnId === started.turnId && t.questions.length === 1),
+          { timeout: 5_000 },
+        )
+        .toBe(true);
+
+      const dbBefore = openDatabase(join(env.dataDir, DATABASE_FILE));
+      try {
+        const before = dbBefore.all<{ our_tool: string | null }>(
+          "SELECT our_tool FROM own_ai_questions WHERE deleted_at IS NULL",
+        );
+        expect(before).toHaveLength(1);
+        expect(before[0]?.our_tool).toContain("confidential payroll");
+      } finally {
+        dbBefore.close();
+      }
+
+      await env.core.deleteNoteConversation(started.conversationId);
+      for (const release of releases) release();
+
+      const dbAfter = openDatabase(join(env.dataDir, DATABASE_FILE));
+      try {
+        const after = dbAfter.all<{
+          value: string;
+          server: string | null;
+          our_tool: string | null;
+          deleted_at: string | null;
+        }>("SELECT value, server, our_tool, deleted_at FROM own_ai_questions");
+        expect(after).toHaveLength(1);
+        expect(after[0]?.value).toBe("");
+        expect(after[0]?.server).toBeNull();
+        expect(after[0]?.our_tool).toBeNull();
+        expect(after[0]?.deleted_at).not.toBeNull();
+      } finally {
+        dbAfter.close();
+      }
+    } finally {
+      env.core.close();
     }
   });
 });

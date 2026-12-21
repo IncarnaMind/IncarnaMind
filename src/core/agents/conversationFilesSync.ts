@@ -253,6 +253,21 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     readDocumentText: (id: string, notRead?: string): string => documentTextOf(deps, id, notRead),
 
+    documentText(conversationId: string, documentId: string, contentHash: string): string | null {
+      const saved = plans.get(conversationId);
+      if (!saved) return null;
+      const entry = saved.plan.entries.find(
+        (each) => each.kind === "document" && each.documentId === documentId,
+      );
+      if (entry?.kind !== "document" || entry.contentHash !== contentHash) return null;
+      const liveText = saved.liveTexts?.get(documentId);
+      if (liveText !== undefined) return liveText;
+      if (deps.currentDocumentHash && deps.currentDocumentHash(documentId) !== contentHash) {
+        return null;
+      }
+      return documentTextOf(deps, documentId, entry.notRead);
+    },
+
     inFlightIds(): ReadonlySet<string> {
       return new Set([...inFlight, ...layouts.keys()]);
     },

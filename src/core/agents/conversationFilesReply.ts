@@ -74,6 +74,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   documentsLaidOut?(conversationId: string): readonly { documentId: string; name: string }[];
   /** Starts local scoped closest-places search beside file layout and program start (#4854). */
   startClosestPlaces?(request: ClosestPlacesTurnRequest): ClosestPlacesTurnHandle;
+  /** Laid-out text of a Document version in the conversation's current plan, or null when unavailable (#4883). */
+  documentText?(conversationId: string, documentId: string, contentHash: string): string | null;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 
