@@ -572,7 +572,8 @@ function closingBackticks(source: string, from: number, length: number): number 
  * never crossing another unescaped `$`, and never reading a currency amount followed by prose
  * words (such as "$5 and x$") as a formula.
  */
-const CURRENCY_PROSE = /^\d[\d,.]*(?:[kmbKMB]|\/[A-Za-z]+)?\s+[A-Za-z]{2,}/;
+const CURRENCY_PROSE =
+  /^\d[\d,.]*(?:[kmbKMB]|\/[A-Za-z]+)?\s+(?:to|or|and|for|per|each|versus|vs)\b/i;
 
 export function closingDollar(source: string, from: number): number {
   for (let index = from; index < source.length; index++) {

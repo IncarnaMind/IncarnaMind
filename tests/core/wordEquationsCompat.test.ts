@@ -2,10 +2,17 @@
  * Compatibility, display-equation patching, connected-AI rewrite, and import-guard tests for
  * Word equations (#1037).
  */
+import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
-import { GENERATED_MARK, PROPOSAL_ATTRIBUTE, WORD_ATOM_NODE } from "../../src/core";
+import {
+  CITATION_NODE,
+  FOOTNOTE_NODE,
+  GENERATED_MARK,
+  PROPOSAL_ATTRIBUTE,
+  WORD_ATOM_NODE,
+} from "../../src/core";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { placeHash, readWordDocument } from "../../src/core/documents/formats/docxImport";
@@ -15,7 +22,10 @@ import { recordProposalRequest, resolveProposals, targetText } from "../../src/s
 import { setWordSource, wordFingerprint, wordSourceOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { part, unzip } from "../helpers/docx";
-import { editMind, readMind } from "../helpers/minds";
+import { wholeParagraph } from "../helpers/editing";
+import { connectToMind } from "../helpers/mindClient";
+import { editMind, readMind, writeMind } from "../helpers/minds";
+import { scriptedModel, scriptedModels } from "../helpers/models";
 import { NUMBERING, paragraph, run, STYLES, table, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
@@ -710,5 +720,646 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         .join("");
       expect(text0, phrase).toContain(phrase);
     }
+  });
+
+  // protects=rewriting a paragraph that holds plain "$" text never turns that text into a formula, and never swallows a Citation or footnote between two "$" signs, in both Edit with AI and propose_changes (blocker 1; main keeps all plain "$" text, Citations and footnotes); fails_when=any "$" text becomes inlineMath or any Citation/footnote is dropped.
+  test("rewrites with plain '$' text and Citations or footnotes between '$' signs stay plain text in Edit with AI and propose_changes", async () => {
+    const collectInline = (nodes: readonly JSONContent[]): string[] =>
+      nodes.flatMap((node) => [
+        ...(node.type === "inlineMath" && typeof node.attrs?.latex === "string"
+          ? [node.attrs.latex]
+          : []),
+        ...collectInline(node.content ?? []),
+      ]);
+    const plainTextOf = (node: JSONContent | undefined): string =>
+      (node?.content ?? [])
+        .filter((n: JSONContent) => n.type === "text")
+        .map((n: JSONContent) => n.text ?? "")
+        .join("");
+    const countNodeType = (nodes: readonly JSONContent[], type: string): number =>
+      nodes.reduce(
+        (sum, n) => sum + (n.type === type ? 1 : 0) + countNodeType(n.content ?? [], type),
+        0,
+      );
+
+    // Every example from the review (main changes only the edited word and produces zero formulas).
+    const plainCases: readonly [before: string, after: string][] = [
+      ["It costs 5$/h and 10$/h in very busy ports.", "It costs 5$/h and 10$/h in busy ports."],
+      ["I paid 5$, she paid 10$, very ok", "I paid 5$, she paid 10$, ok"],
+      ["Set $HOME/$USER very first", "Set $HOME/$USER first"],
+      ["=SUM($A$1:$B$2) is very slow", "=SUM($A$1:$B$2) is slow"],
+      ["花了5$和10$左右，非常贵", "花了5$和10$左右，很贵"],
+    ];
+
+    let nextReply = "";
+    const models = scriptedModels(
+      scriptedModel(() => ({ text: `${nextReply}\n<why>Trimmed filler</why>` })),
+    );
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, { createChatModel: models.createChatModel });
+    onTestFinished(() => core.close());
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+
+    // 1. Plain "$" text in BOTH propose_changes (proposeNamed) and Edit with AI (core.editWithAi).
+    for (const [before, after] of plainCases) {
+      // Path A: propose_changes (proposeNamed).
+      {
+        const mind = await core.createMind({ title: "Propose dollar" });
+        const client = await connectToMind(core, mind.id);
+        const id = randomUUID();
+        writeMind(client, [
+          { type: "paragraph", attrs: { id }, content: [{ type: "text", text: before }] },
+        ]);
+        await client.settled();
+
+        const named = namedNote(client.blocks, {
+          citation: () => null,
+          waiting: "waiting",
+          busy: "busy",
+        });
+        const outcome = proposeNamed(
+          client.blocks,
+          named,
+          [{ kind: "rewrite", at: 0, text: after }],
+          {
+            request: `req-prop-${id}`,
+            made: {
+              source: "outside-agent",
+              agent: "TestAgent",
+              pairingId: "pair-1",
+              createdAt: "2026-12-21T00:00:00.000Z",
+            },
+            cited: () => null,
+            notFound: "[not found]",
+            newId: () => randomUUID(),
+          },
+        );
+        expect(outcome.waiting, `propose_changes: ${before}`).toBeGreaterThan(0);
+        client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+        await client.settled();
+        const blocks = readMind(client).toJSON().content ?? [];
+        expect(collectInline(blocks), `propose_changes formulas: ${before}`).toEqual([]);
+        expect(plainTextOf(blocks[0]), `propose_changes text: ${before}`).toBe(after);
+      }
+
+      // Path B: Edit with AI (core.editWithAi).
+      {
+        const mind = await core.createMind({ title: "Edit dollar" });
+        const client = await connectToMind(core, mind.id);
+        const id = randomUUID();
+        writeMind(client, [
+          { type: "paragraph", attrs: { id }, content: [{ type: "text", text: before }] },
+        ]);
+        await client.settled();
+
+        nextReply = after;
+        const edited = await core.editWithAi({
+          requestId: randomUUID(),
+          mindId: mind.id,
+          from: { blockId: id, offset: 0 },
+          to: { blockId: id, offset: before.length },
+          text: before,
+          action: "shorten",
+        });
+        expect(edited.kind, `editWithAi: ${before}`).toBe("proposed");
+        client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+        await client.settled();
+        const blocks = readMind(client).toJSON().content ?? [];
+        expect(collectInline(blocks), `editWithAi formulas: ${before}`).toEqual([]);
+        expect(plainTextOf(blocks[0]), `editWithAi text: ${before}`).toBe(after);
+      }
+    }
+
+    // 2. Citation and footnote between two "$" signs, in BOTH paths (main keeps both, zero formulas).
+    // Also check when a paragraph has NO prior "$" and the rewrite puts "$...[1]...$" or "$...[^1]...$":
+    // a formula must never span a Citation or footnote marker.
+    const citationAttrs = {
+      id: "cite-1",
+      documentId: "doc-1",
+      documentName: "Port Report.pdf",
+      passageId: "p-1",
+      quote: "5$/h",
+      page: 1,
+      check: "found",
+      contentHash: "h1",
+    };
+    const footnoteAttrs = { id: "fn-1", text: "Peak season tariff." };
+
+    for (const markerKind of ["citation", "footnote"] as const) {
+      const markerNode: JSONContent =
+        markerKind === "citation"
+          ? { type: CITATION_NODE, attrs: citationAttrs }
+          : { type: FOOTNOTE_NODE, attrs: footnoteAttrs };
+      const markerText = markerKind === "citation" ? "[1]" : "[^1]";
+
+      for (const priorDollars of [true, false]) {
+        const beforeParts: JSONContent[] = priorDollars
+          ? [
+              { type: "text", text: "It costs 5$/h " },
+              markerNode,
+              { type: "text", text: " and 10$/h in very busy ports." },
+            ]
+          : [
+              { type: "text", text: "Rates " },
+              markerNode,
+              { type: "text", text: " in very busy ports." },
+            ];
+        const rewritten = `It costs 5$/h ${markerText} and 10$/h in busy ports.`;
+        const label = `${markerKind} (priorDollars=${priorDollars})`;
+
+        // Path A: propose_changes (proposeNamed + markersRead).
+        {
+          const mind = await core.createMind({ title: `Propose ${label}` });
+          const client = await connectToMind(core, mind.id);
+          const id = randomUUID();
+          writeMind(client, [{ type: "paragraph", attrs: { id }, content: beforeParts }]);
+          await client.settled();
+
+          const named = namedNote(client.blocks, {
+            citation: () => null,
+            waiting: "waiting",
+            busy: "busy",
+          });
+          // Use the exact handle namedNote gave the agent (e.g. [kept:1] or [footnote:1]).
+          const handleMatch = /\[(?:kept|note|footnote|cite):[^\]]+\]/.exec(named.text);
+          if (!handleMatch) throw new Error(`Expected marker handle in: ${named.text}`);
+          const agentRewrite = `It costs 5$/h ${handleMatch[0]} and 10$/h in busy ports.`;
+          const outcome = proposeNamed(
+            client.blocks,
+            named,
+            [{ kind: "rewrite", at: 0, text: agentRewrite }],
+            {
+              request: `req-${label}`,
+              made: {
+                source: "outside-agent",
+                agent: "TestAgent",
+                pairingId: "pair-1",
+                createdAt: "2026-12-21T00:00:00.000Z",
+              },
+              cited: () => null,
+              notFound: "[not found]",
+              newId: () => randomUUID(),
+            },
+          );
+          expect(outcome.waiting, `propose_changes ${label}`).toBeGreaterThan(0);
+          client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+          await client.settled();
+          const blocks = readMind(client).toJSON().content ?? [];
+          expect(collectInline(blocks), `propose_changes formulas ${label}`).toEqual([]);
+          expect(
+            countNodeType(blocks, markerKind === "citation" ? CITATION_NODE : FOOTNOTE_NODE),
+            `propose_changes keeps ${label}`,
+          ).toBe(1);
+        }
+
+        // Path B: Edit with AI (core.editWithAi).
+        {
+          const mind = await core.createMind({ title: `Edit ${label}` });
+          const client = await connectToMind(core, mind.id);
+          const id = randomUUID();
+          writeMind(client, [{ type: "paragraph", attrs: { id }, content: beforeParts }]);
+          await client.settled();
+
+          nextReply = rewritten;
+          const edited = await core.editWithAi(wholeParagraph(client, mind.id, id, "shorten"));
+          expect(edited.kind, `editWithAi ${label}`).toBe("proposed");
+          client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+          await client.settled();
+          const blocks = readMind(client).toJSON().content ?? [];
+          expect(collectInline(blocks), `editWithAi formulas ${label}`).toEqual([]);
+          expect(
+            countNodeType(blocks, markerKind === "citation" ? CITATION_NODE : FOOTNOTE_NODE),
+            `editWithAi keeps ${label}`,
+          ).toBe(1);
+        }
+      }
+    }
+  });
+
+  // protects=formulas that start with a digit parse as inlineMath (matching main) while currency prose stays plain text (blocker 2); fails_when=any digit formula becomes plain text or any currency phrase becomes a formula.
+  test("formulas beginning with a digit stay formulas while currency prose stays plain text", () => {
+    const collectInline = (nodes: readonly JSONContent[]): string[] =>
+      nodes.flatMap((node) => [
+        ...(node.type === "inlineMath" && typeof node.attrs?.latex === "string"
+          ? [node.attrs.latex]
+          : []),
+        ...collectInline(node.content ?? []),
+      ]);
+
+    // Formulas on main (each must parse as inlineMath).
+    const digitFormulas: readonly [source: string, expected: string[]][] = [
+      ["$10 km$", ["10 km"]],
+      ["$2 ab$", ["2 ab"]],
+      ["$2 xy$", ["2 xy"]],
+      ["$4 ac$", ["4 ac"]],
+      ["$3 dx$", ["3 dx"]],
+      ["$5 mol$", ["5 mol"]],
+      ["$20 kg$", ["20 kg"]],
+      ["$1.5 mm$", ["1.5 mm"]],
+      ["$60 Hz$", ["60 Hz"]],
+      ["$2 sin x$", ["2 sin x"]],
+      ["$2 pi r$", ["2 pi r"]],
+      ["$10 km/h$", ["10 km/h"]],
+      ["$3 mod 5$", ["3 mod 5"]],
+      ["长度为$10 km$的路", ["10 km"]],
+      ["设$x$为$2 ab$，则$y$成立", ["x", "2 ab", "y"]],
+    ];
+    for (const [source, expected] of digitFormulas) {
+      expect(collectInline(markdownToBlocks(source)), source).toEqual(expected);
+    }
+
+    // Money prose (must stay plain text, while real formulas beside it still parse).
+    const proseCases: readonly [source: string, expected: string[]][] = [
+      ["costs $5 and $10", []],
+      ["$5 to 10$ each", []],
+      ["US$5m to US$7m", []],
+      ["$5 for $x$ units", ["x"]],
+      ["a $x$ costs $5 and $y$ costs $10", ["x", "y"]],
+    ];
+    for (const [source, expected] of proseCases) {
+      expect(collectInline(markdownToBlocks(source)), source).toEqual(expected);
+    }
+  });
+
+  // protects=moving, merging, copying or duplicating an m:oMathPara that sits beside text (including two-equation m:oMathPara or one in a list item) preserves the whole m:oMathPara element (blocker 3; main keeps both equations and display form); fails_when=the second equation or the m:oMathPara wrapper is lost.
+  test("moving, merging, copying or duplicating an m:oMathPara beside text keeps the whole element", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const twoEqPara = `<m:oMathPara><m:oMath>${r("E=m")}</m:oMath><m:oMath>${r("D=n")}</m:oMath></m:oMathPara>`;
+    const singleDisplayBesideText = `<m:oMathPara><m:oMath>${r("x=1")}</m:oMath></m:oMathPara>`;
+
+    // 1. Move two-equation m:oMathPara to the next paragraph (main writes both E=m and D=n).
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${run("Text ")}${twoEqPara}`), paragraph("Next paragraph.")].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "TwoEqMove.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const eq = next[0]?.content?.find(
+          (n) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
+        );
+        if (!eq) throw new Error("Missing equation node");
+        next[0].content = (next[0]?.content ?? []).filter((n) => n !== eq);
+        next[1].content = [...(next[1]?.content ?? []), eq];
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(xml).toContain("<m:oMathPara>");
+      expect(xml).toContain("E=m");
+      expect(xml).toContain("D=n");
+    }
+
+    // 2. Merge paragraph holding two-equation m:oMathPara up into the previous paragraph.
+    {
+      const bytes = wordFile({
+        body: [paragraph("First."), paragraph(`${run("Text ")}${twoEqPara}`)].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "TwoEqMerge.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const merged = [...(next[0]?.content ?? []), ...(next[1]?.content ?? [])];
+        return [{ ...next[0], content: merged }];
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(xml).toContain("<m:oMathPara>");
+      expect(xml).toContain("E=m");
+      expect(xml).toContain("D=n");
+    }
+
+    // 3. Copy two-equation m:oMathPara into the next paragraph.
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${run("Text ")}${twoEqPara}`), paragraph("Second.")].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "TwoEqCopy.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const eq = next[0]?.content?.find(
+          (n) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
+        );
+        if (!eq) throw new Error("Missing equation node");
+        next[1].content = [...(next[1]?.content ?? []), structuredClone(eq)];
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect((xml.match(/<m:oMathPara>/g) ?? []).length).toBe(2);
+      expect((xml.match(/E=m/g) ?? []).length).toBe(2);
+      expect((xml.match(/D=n/g) ?? []).length).toBe(2);
+    }
+
+    // 4. Duplicate the paragraph holding two-equation m:oMathPara.
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${run("Text ")}${twoEqPara}`)].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "TwoEqDup.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const copy = structuredClone(next[0] as JSONContent);
+        if (copy.attrs) copy.attrs.id = randomUUID();
+        return [next[0] as JSONContent, copy];
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect((xml.match(/<m:oMathPara>/g) ?? []).length).toBe(2);
+      expect((xml.match(/E=m/g) ?? []).length).toBe(2);
+      expect((xml.match(/D=n/g) ?? []).length).toBe(2);
+    }
+
+    // 5. Single m:oMathPara beside text or in a list item keeps its <m:oMathPara> wrapper when moved/copied.
+    {
+      const bytes = wordFile({
+        styles: STYLES,
+        numbering: NUMBERING,
+        body: [
+          paragraph(`${run("Item ")}${singleDisplayBesideText}`, { numId: 2, ilvl: 0 }),
+          paragraph("Target."),
+        ].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SingleDisplayListMove.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const itemPara = next[0]?.content?.[0]?.content?.[0];
+        const eq = itemPara?.content?.find((n: JSONContent) => n.type === "inlineMath");
+        if (!eq || !itemPara?.content) throw new Error("Missing inlineMath from list item");
+        itemPara.content = itemPara.content.filter((n: JSONContent) => n !== eq);
+        next[1].content = [...(next[1]?.content ?? []), eq];
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(xml).toContain("<m:oMathPara>");
+      expect(xml).toContain("x=1");
+    }
+  });
+
+  // protects=when a file holds equations with the same LaTeX in different sizes/fonts, only the first form converts and later differing forms stay kept atoms so moving, copying, duplicating or swapping preserves each equation's exact formatting (blocker 4; main preserves each size), while invisible rsid/lang/noProof differences still convert; fails_when=18/24/26 pt E=mc² swap sizes or lose their own formatting.
+  test("same-LaTeX equations with different sizes keep their own formatting when moved, copied, duplicated or swapped", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const sizedEq = (halfPt: number, extraRPr = "", rsid = "") => {
+      const wr = `<w:rPr><w:sz w:val="${halfPt}"/>${extraRPr}</w:rPr>`;
+      const sr = (text: string) => `<m:r>${wr}<m:t>${text}</m:t></m:r>`;
+      return `<m:oMath${rsid ? ` w:rsidR="${rsid}"` : ""}>${sr("E=")}${sr("m")}<m:sSup><m:e>${sr("c")}</m:e><m:sup>${sr("2")}</m:sup></m:sSup></m:oMath>`;
+    };
+    const eq18 = sizedEq(36);
+    const eq24 = sizedEq(48);
+    const eq26 = sizedEq(52);
+    const sizesIn = (xml: string) =>
+      [...xml.matchAll(/<m:oMath\b[\s\S]*?<\/m:oMath>/g)].map(
+        (m) => /w:sz w:val="(\d+)"/.exec(m[0])?.[1] ?? null,
+      );
+
+    // 1. Move 18 pt to another paragraph -> target gets 18 pt (36), source keeps 24 (48) & 26 (52) (matches main).
+    {
+      const bytes = wordFile({
+        body: [
+          paragraph(`${eq18}${run(" ")}${eq24}${run(" ")}${eq26}`),
+          paragraph("Target: "),
+        ].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SizedMove.docx",
+        origin: "own",
+      });
+      const imported = readMind(client).toJSON().content ?? [];
+      const eqNodes = (imported[0]?.content ?? []).filter(
+        (n: JSONContent) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
+      );
+      expect(eqNodes.map((n: JSONContent) => n.type)).toEqual([
+        "inlineMath",
+        WORD_ATOM_NODE,
+        WORD_ATOM_NODE,
+      ]);
+
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const first = next[0]?.content?.[0] as JSONContent;
+        next[0].content = (next[0]?.content ?? []).slice(1);
+        next[1].content = [...(next[1]?.content ?? []), first];
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(sizesIn(xml)).toEqual(["48", "52", "36"]);
+    }
+
+    // 2. Copy the second (24 pt) into another paragraph -> target gets 24 pt (48), not 18 pt (matches main).
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${eq18}${run(" ")}${eq24}${run(" ")}${eq26}`), paragraph("Copy: ")].join(
+          "",
+        ),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SizedCopy.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const eqNodes = (next[0]?.content ?? []).filter(
+          (n: JSONContent) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
+        );
+        next[1].content = [...(next[1]?.content ?? []), structuredClone(eqNodes[1] as JSONContent)];
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(sizesIn(xml)).toEqual(["36", "48", "52", "48"]);
+    }
+
+    // 3. Duplicate the paragraph -> both paragraphs keep 18, 24, 26 pt (matches main).
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${eq18}${run(" ")}${eq24}${run(" ")}${eq26}`)].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SizedDup.docx",
+        origin: "own",
+      });
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const copy = structuredClone(next[0] as JSONContent);
+        if (copy.attrs) copy.attrs.id = randomUUID();
+        return [next[0] as JSONContent, copy];
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(sizesIn(xml)).toEqual(["36", "48", "52", "36", "48", "52"]);
+    }
+
+    // 4. Swap 18 pt and 24 pt in a Note imported by an earlier version -> exported file swaps them (matches main).
+    {
+      const bytes = wordFile({
+        body: [paragraph(`${eq18}${run(" ")}${eq24}${run(" ")}${eq26}`)].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SizedOldNoteSwap.docx",
+        origin: "own",
+      });
+      await downgradeStoredNoteToOldAtoms(
+        bytes,
+        client.doc,
+        client.blocks,
+        (fn) => editMind(client, fn),
+        () => client.settled(),
+      );
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const content = next[0]?.content ?? [];
+        // Swap index 0 (18 pt atom) and index 2 (24 pt atom).
+        const first = content[0] as JSONContent;
+        content[0] = content[2] as JSONContent;
+        content[2] = first;
+        return next;
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(sizesIn(xml)).toEqual(["48", "36", "52"]);
+    }
+
+    // 5. Two display equations with the same LaTeX and different sizes: second stays a kept display atom,
+    // and duplicating it keeps its own size (52), never taking the first one's (36) (matches main).
+    {
+      const bytes = wordFile({
+        body: [
+          `<w:p><m:oMathPara>${eq18}</m:oMathPara></w:p>`,
+          `<w:p><m:oMathPara>${eq26}</m:oMathPara></w:p>`,
+        ].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "SizedDisplayDup.docx",
+        origin: "own",
+      });
+      const imported = readMind(client).toJSON().content ?? [];
+      expect(imported[0]?.type).toBe("blockMath");
+      expect(imported[1]?.type).toBe("paragraph");
+      expect(imported[1]?.content?.[0]).toMatchObject({
+        type: WORD_ATOM_NODE,
+        attrs: { kind: "equation", info: { display: true } },
+      });
+
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const dup = structuredClone(next[1] as JSONContent);
+        if (dup.attrs) dup.attrs.id = randomUUID();
+        return [next[0] as JSONContent, next[1] as JSONContent, dup];
+      });
+      await client.settled();
+      const xml = part(
+        unzip((await core.exportMind(mindId, { format: "docx" })).data),
+        "word/document.xml",
+      );
+      expect(sizesIn(xml)).toEqual(["36", "52", "52"]);
+    }
+
+    // 6. Two equations differing only in invisible rsid, w:lang and w:noProof BOTH convert to inlineMath.
+    {
+      const a = sizedEq(36, '<w:lang w:val="en-US"/><w:noProof/>', "00A12345");
+      const b = sizedEq(36, '<w:lang w:val="zh-CN"/>', "00B67890");
+      const bytes = wordFile({
+        body: [paragraph(`${a}${run(" and ")}${b}`)].join(""),
+      });
+      const { client } = await importWordBytes(core, dataDir, bytes, {
+        name: "InvisibleDiffBothConvert.docx",
+        origin: "own",
+      });
+      const imported = readMind(client).toJSON().content ?? [];
+      const mathNodes = (imported[0]?.content ?? []).filter(
+        (n: JSONContent) => n.type === "inlineMath",
+      );
+      expect(mathNodes).toHaveLength(2);
+    }
+  });
+
+  // protects=emptying an imported display equation exports an empty paragraph with its own <w:pPr>, never literal "$$$$", both with Track changes off and on; fails_when="$$$$" is written or <w:pPr> is dropped.
+  test("emptying a display equation exports an empty paragraph with its properties, never $$$$", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const bytes = wordFile({
+      body: [`<w:p><w:pPr><w:jc w:val="center"/><w:keepNext/></w:pPr>${DISPLAY_EQ_1}</w:p>`].join(
+        "",
+      ),
+    });
+    const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+      name: "EmptyDisplay.docx",
+      origin: "own",
+    });
+    editMind(client, (blocks) => {
+      const next = structuredClone(blocks);
+      if (next[0]?.attrs) next[0].attrs.latex = "";
+      return next;
+    });
+    await client.settled();
+
+    const plainXml = part(
+      unzip((await core.exportMind(mindId, { format: "docx" })).data),
+      "word/document.xml",
+    );
+    expect(plainXml).not.toContain("$$$$");
+    expect(plainXml).not.toContain("<m:oMath");
+    expect(plainXml).toContain('<w:jc w:val="center"/>');
+    expect(plainXml).toContain("<w:keepNext/>");
+
+    const trackedXml = part(
+      unzip((await core.exportMind(mindId, { format: "docx", trackChanges: true })).data),
+      "word/document.xml",
+    );
+    expect(trackedXml).not.toContain("$$$$");
+    expect(trackedXml).not.toContain("<w:ins");
+    expect(trackedXml).toContain("<w:del");
+    expect(trackedXml).toContain('<w:jc w:val="center"/>');
   });
 });

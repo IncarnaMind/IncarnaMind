@@ -330,7 +330,11 @@ function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): s
         const next = plain[at];
         if (next !== undefined && !/\s/.test(next)) {
           const mathClose = closingDollar(plain, at);
-          if (mathClose >= 0 && (nl === -1 || mathClose < nl)) {
+          if (
+            mathClose >= 0 &&
+            (nl === -1 || mathClose < nl) &&
+            !/\[(?:\^|=)?\d+\]/.test(plain.slice(at, mathClose))
+          ) {
             regex.lastIndex = mathClose + 1;
           }
         }

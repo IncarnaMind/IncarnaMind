@@ -64,16 +64,15 @@ export class MathCatalog {
           const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
           const place = base.places.placeOf(run);
           if (place) this.keyBySource.set(place, `\u0001math:${latex}`);
-          const inlineEl = run.name === "m:oMathPara" ? (child(run, "m:oMath") ?? run) : run;
           const all = this.inlineByLatex.get(latex) ?? [];
-          all.push(inlineEl);
+          all.push(run);
           this.inlineByLatex.set(latex, all);
           const left = remaining.get(latex) ?? 0;
           if (left > 0) {
             remaining.set(latex, left - 1);
           } else {
             const unmatched = this.unmatchedByLatex.get(latex) ?? [];
-            unmatched.push(inlineEl);
+            unmatched.push(run);
             this.unmatchedByLatex.set(latex, unmatched);
           }
         }
@@ -191,17 +190,20 @@ export function writeBlockMath(options: {
   const paraPrXml = oMathParaPr ? sliceOf(text, oMathParaPr) : "";
   const latex =
     typeof counterpart.node.attrs?.latex === "string" ? counterpart.node.attrs.latex : "";
+  const empty = latex.trim() === "";
   const mathScope = scopeOf(origPara ?? element, parents);
-  const oMath = latexToOmml(latex, true);
+  const oMath = empty ? null : latexToOmml(latex, true);
   const newContent = oMath
     ? `${oMathParaOpen}${paraPrXml}${newXml(oMath, mathScope)}</m:oMathPara>`
-    : `<w:r><w:t xml:space="preserve">$$${escapeXml(latex)}$$</w:t></w:r>`;
+    : empty
+      ? ""
+      : `<w:r><w:t xml:space="preserve">$$${escapeXml(latex)}$$</w:t></w:r>`;
   const track = inPlace && !counterpart.pending.inserted;
   const userDelete = track ? review.user("delete") : null;
   const userInsert = track ? review.user("insert") : null;
   const body =
     userDelete && userInsert && origPara
-      ? `${trackInline(sliceOf(text, origPara), userDelete, ids)}${trackInline(newContent, userInsert, ids)}`
+      ? `${trackInline(sliceOf(text, origPara), userDelete, ids)}${newContent ? trackInline(newContent, userInsert, ids) : ""}`
       : newContent;
   const xml = `${open}${pPr}${body}</w:p>`;
   return inPlace ? xml : rescoped(xml, scopeOf(parents.get(element) ?? element, parents), scope);

@@ -11,7 +11,8 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { readManifest, WORD_DIR } from "../../eval/word/corpus";
 import { FOOTNOTE_NODE, WORD_ATOM_NODE } from "../../src/core";
-import { openWordPackage } from "../../src/core/documents/formats/docxPackage";
+import { readWordDocument } from "../../src/core/documents/formats/docxImport";
+import { openWordPackage, reviewOf } from "../../src/core/documents/formats/docxPackage";
 import { ommlToLatex } from "../../src/core/documents/formats/omml";
 import { ommlEquivalent } from "../../src/core/documents/formats/ommlCompare";
 import { descendants, parseXml } from "../../src/core/documents/formats/xml";
@@ -288,6 +289,13 @@ describe("Word equations import and export (#1037)", () => {
     const manifest = readManifest();
     let total = 0;
     let converted = 0;
+    let importedConverted = 0;
+    let importedKept = 0;
+    const countImported = (node: JSONContent) => {
+      if (node.type === "inlineMath" || node.type === "blockMath") importedConverted++;
+      else if (node.type === WORD_ATOM_NODE && node.attrs?.kind === "equation") importedKept++;
+      for (const child of node.content ?? []) countImported(child);
+    };
     for (const entry of manifest) {
       let pkg: Awaited<ReturnType<typeof openWordPackage>>;
       try {
@@ -300,6 +308,10 @@ describe("Word equations import and export (#1037)", () => {
       const paras = descendants(root, "m:oMathPara");
       const insidePara = new Set(paras.flatMap((p) => descendants(p, "m:oMath")));
       const inline = descendants(root, "m:oMath").filter((m) => !insidePara.has(m));
+      if (paras.length + inline.length > 0) {
+        const doc = await readWordDocument(pkg, reviewOf(pkg));
+        for (const block of doc.structure.blocks) countImported(block);
+      }
       for (const el of [...paras, ...inline]) {
         total++;
         const display = el.name === "m:oMathPara";
@@ -313,6 +325,10 @@ describe("Word equations import and export (#1037)", () => {
     }
     expect(total).toBe(145);
     expect(converted).toBe(126);
+    expect({ importedConverted, importedKept }).toEqual({
+      importedConverted: 126,
+      importedKept: 19,
+    });
 
     // Negative check: turning a sum into a product must fail structural comparison.
     const sumEl = parseXml(

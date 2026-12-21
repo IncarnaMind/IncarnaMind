@@ -95,6 +95,7 @@ import {
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
+import { equationFormSignature } from "./ommlNormalise";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -1263,6 +1264,20 @@ class Reader {
   }
 
   private inNote = false;
+  private keepMathAsAtom = false;
+  private readonly equationForms = new Map<string, string>();
+
+  /** First form of a LaTeX (per kind) converts; a later one with different XML stays a kept atom (#1037). */
+  private acceptEquationForm(kind: "inline" | "display", latex: string, el: XmlElement): boolean {
+    const key = `${kind}:${latex}`;
+    const form = equationFormSignature(el);
+    const first = this.equationForms.get(key);
+    if (first === undefined) {
+      this.equationForms.set(key, form);
+      return true;
+    }
+    return first === form;
+  }
 
   private paragraph(p: XmlElement, inCell: boolean): Item {
     const startDepth = this.carry;
@@ -1288,7 +1303,7 @@ class Reader {
       level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
         ? standaloneOmml(p, pPr)
         : null;
-    if (displayLatex !== null) {
+    if (displayLatex !== null && this.acceptEquationForm("display", displayLatex, p)) {
       const id = newId();
       this.sources.set(id, this.sourceOf(p));
       this.report.paragraphs++;
@@ -1306,7 +1321,13 @@ class Reader {
     this.pending = [];
     this.fieldDepth = 0;
     this.field = null;
-    this.inline(p, [], node.content);
+    const prevKeep = this.keepMathAsAtom;
+    if (displayLatex !== null) this.keepMathAsAtom = true;
+    try {
+      this.inline(p, [], node.content);
+    } finally {
+      this.keepMathAsAtom = prevKeep;
+    }
     this.commentPlaces.paragraph(node.content);
     const unfinished = this.takeField();
     if (unfinished) {
@@ -1570,8 +1591,8 @@ class Reader {
           break;
         case "m:oMath":
         case "m:oMathPara": {
-          const latex = this.inNote ? null : ommlToLatex(element, false);
-          if (latex !== null) {
+          const latex = this.inNote || this.keepMathAsAtom ? null : ommlToLatex(element, false);
+          if (latex !== null && this.acceptEquationForm("inline", latex, element)) {
             const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
             this.origins.set(mathNode, element);
             out.push(mathNode);

@@ -96,6 +96,44 @@ export const isOn = (el: XmlElement | undefined): boolean => {
 export const normaliseText = (raw: string): string =>
   [...raw].map((ch) => CHAR_EQUIV[ch] ?? ch).join("");
 
+const INVISIBLE_FORM_ELEMENTS = new Set(["w:lang", "w:noProof"]);
+const INVISIBLE_PARA_ATTRS = new Set(["w14:paraId", "w14:textId"]);
+const RSID_ATTR = /^(?:w:)?rsid/i;
+
+/**
+ * Serialises an imported equation element (`m:oMath`, `m:oMathPara`, or a display `<w:p>`) to tell
+ * whether two equations with the same LaTeX share the same original XML (#1037). Leaves out only
+ * invisible editing metadata (`rsid*` attributes, `w14:paraId`/`w14:textId` on `<w:p>`, `<w:lang>`
+ * and `<w:noProof>`); size, font and everything else count.
+ */
+export function equationFormSignature(el: XmlElement): string {
+  const attrs = Object.entries(el.attrs)
+    .filter(
+      ([name]) => !RSID_ATTR.test(name) && !(el.name === "w:p" && INVISIBLE_PARA_ATTRS.has(name)),
+    )
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([k, v]) => `${k}=${JSON.stringify(v)}`)
+    .join(" ");
+  const kids: string[] = [];
+  for (const child of el.children) {
+    if (typeof child === "string") {
+      kids.push(child);
+      continue;
+    }
+    if (INVISIBLE_FORM_ELEMENTS.has(child.name)) continue;
+    const sig = equationFormSignature(child);
+    if (
+      (child.name === "w:rPr" && sig === "<w:rPr></w:rPr>") ||
+      (child.name === "w:pPr" && sig === "<w:pPr></w:pPr>") ||
+      (child.name === "m:ctrlPr" && sig === "<m:ctrlPr></m:ctrlPr>")
+    ) {
+      continue;
+    }
+    kids.push(sig);
+  }
+  return `<${el.name}${attrs ? ` ${attrs}` : ""}>${kids.join("")}</${el.name}>`;
+}
+
 export function rawSignature(el: XmlElement): string {
   const attrs = Object.entries(el.attrs)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
