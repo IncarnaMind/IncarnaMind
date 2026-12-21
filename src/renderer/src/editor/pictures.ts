@@ -5,6 +5,7 @@ import { Mapping } from "@tiptap/pm/transform";
 import { ANSWER_BLOCK, COMPARISON_TABLE_NODE, PICTURE_NODE } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { files } from "../core";
+import { pickFiles } from "../filePicker";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
@@ -147,31 +148,18 @@ export async function insertPictures(
 
 /** Asks the User for pictures on the computer and puts them in the Note, where "/" and ⌘K's Picture do. */
 export function choosePictures(editor: Editor, options: PictureInsertOptions = {}): void {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.accept = "image/*,.heic,.heif";
-  input.multiple = true;
-  input.addEventListener(
-    "change",
-    () => {
-      const files = Array.from(input.files ?? []);
-      input.remove();
-      if (files.length > 0) void insertPictures(editor, files, options);
+  pickFiles({
+    accept: "image/*,.heic,.heif",
+    multiple: true,
+    onPick: (files) => {
+      void insertPictures(editor, files, options);
     },
-    { once: true },
-  );
-  input.addEventListener(
-    "cancel",
-    () => {
-      input.remove();
+    onCancel: () => {
       if (!document.activeElement || document.activeElement === document.body) {
         focusNow(editor);
       }
     },
-    { once: true },
-  );
-  document.body.append(input);
-  input.click();
+  });
 }
 
 declare module "@tiptap/core" {

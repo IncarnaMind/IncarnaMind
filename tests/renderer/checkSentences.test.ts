@@ -3,7 +3,7 @@ import { Schema } from "@tiptap/pm/model";
 import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import type { CheckSentencesInput } from "../../src/core/api";
+import type { ChatProvider, ChatReadiness, CheckSentencesInput } from "../../src/core/api";
 import type * as Checks from "../../src/renderer/src/checks";
 import type { ShownClaim } from "../../src/renderer/src/editor/claimChecks";
 
@@ -24,7 +24,7 @@ vi.mock("../../src/renderer/src/editor/editSelection", () => ({
 const asked: { input: CheckSentencesInput; running: unknown }[] = [];
 let checks: typeof Checks;
 let failNext = false;
-let noModelNext = false;
+let notReadyNext: Extract<ChatReadiness, { ready: false }> | null = null;
 
 beforeAll(async () => {
   const bridge = new Proxy(
@@ -38,9 +38,10 @@ beforeAll(async () => {
                 failNext = false;
                 throw new Error("temporary failure");
               }
-              if (noModelNext) {
-                noModelNext = false;
-                return { kind: "not-ready", readiness: { ready: false, reason: "no-provider" } };
+              if (notReadyNext) {
+                const readiness = notReadyNext;
+                notReadyNext = null;
+                return { kind: "not-ready", readiness };
               }
               return { kind: "checked", sentences: 1, checked: 1, smallModel: false };
             }
@@ -179,13 +180,73 @@ test.each([true, false])(
 // protects=#3533: the selection toolbar's and ⌘K's Check against Documents, with no AI model set up, leaves the Note's one line that says so, where the User's own AI is offered, and throws nothing; fails_when=it ends with no line, or the rejection is left unhandled
 test("Check against Documents with no AI model set up leaves the line that says so", async () => {
   asked.length = 0;
-  noModelNext = true;
+  notReadyNext = { ready: false, reason: "no-provider" };
   await checks.checkSentences(editor, "mind-1", new Y.Doc(), "check-against-documents");
   expect(checks.useChecks.getState().problems["mind-1"]).toEqual({
     kind: "not-ready",
     readiness: { ready: false, reason: "no-provider" },
   });
   expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
+});
+
+const SAMPLE_PROVIDER: ChatProvider = {
+  id: "p-1",
+  kind: "openai",
+  catalogId: "openai",
+  endpoint: "global",
+  baseUrl: null,
+  hasApiKey: false,
+  service: { id: "https://api.openai.com", name: "OpenAI" },
+};
+
+const NOT_READY_CASES: readonly Extract<ChatReadiness, { ready: false }>[] = [
+  { ready: false, reason: "no-provider" },
+  { ready: false, reason: "missing-api-key", provider: SAMPLE_PROVIDER, modelId: "gpt-5" },
+  { ready: false, reason: "api-key-unreadable", provider: SAMPLE_PROVIDER, modelId: "gpt-5" },
+  { ready: false, reason: "consent-declined", provider: SAMPLE_PROVIDER, modelId: "gpt-5" },
+  { ready: false, reason: "sign-in-required", provider: SAMPLE_PROVIDER, modelId: "gpt-5" },
+  { ready: false, reason: "local-mode", provider: SAMPLE_PROVIDER, modelId: "gpt-5" },
+];
+
+// protects=#4853: quietIfNotReady stays quiet only for no-provider; missing/unreadable keys, declined consent, sign-in required and local-mode still show, and with quietIfNotReady false every reason shows; fails_when=quietIfNotReady hides non-no-provider reasons or shows no-provider
+describe("quietIfNotReady across every not-ready reason", () => {
+  const claim = {
+    from: 1,
+    to: 2,
+    check: { action: "check-against-documents", scope: { widened: false } },
+  } as unknown as ShownClaim;
+
+  test.each(NOT_READY_CASES)("quietIfNotReady: true with $reason", async (readiness) => {
+    asked.length = 0;
+    checks.dismissCheckProblem("mind-1");
+    notReadyNext = readiness;
+    await checks.checkAgain(editor, "mind-1", new Y.Doc(), claim, undefined, undefined, {
+      quietIfNotReady: true,
+    });
+    if (readiness.reason === "no-provider") {
+      expect(checks.useChecks.getState().problems["mind-1"]).toBeUndefined();
+    } else {
+      expect(checks.useChecks.getState().problems["mind-1"]).toEqual({
+        kind: "not-ready",
+        readiness,
+      });
+    }
+    expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
+  });
+
+  test.each(NOT_READY_CASES)("quietIfNotReady: false with $reason", async (readiness) => {
+    asked.length = 0;
+    checks.dismissCheckProblem("mind-1");
+    notReadyNext = readiness;
+    await checks.checkAgain(editor, "mind-1", new Y.Doc(), claim, undefined, undefined, {
+      quietIfNotReady: false,
+    });
+    expect(checks.useChecks.getState().problems["mind-1"]).toEqual({
+      kind: "not-ready",
+      readiness,
+    });
+    expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
+  });
 });
 
 test("checks exposes no acceptAndCheck path: waiting changes are decided in the Note first", () => {

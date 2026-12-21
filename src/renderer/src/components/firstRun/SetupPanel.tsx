@@ -84,16 +84,22 @@ export function SetupPanel({
     window.addEventListener("keydown", clear, true);
     return () => window.removeEventListener("keydown", clear, true);
   }, [quietFocus]);
-  // A step taller than the window keeps its foot in view, over a rule, so Continue is always in
-  // reach (#3362): it sits 1px past the edge it sticks to, so stuck is seen as not wholly in view.
-  const footing = useCallback((foot: HTMLDivElement | null) => {
-    if (!foot) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => setStuck((entry?.intersectionRatio ?? 1) < 1),
-      { threshold: [1] },
-    );
-    observer.observe(foot);
-    return () => observer.disconnect();
+  // When the step's body scrolls above the fixed foot, draw a top rule while more sits below (#3362, #4853).
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const sync = () => setStuck(el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+    sync();
+    el.addEventListener("scroll", sync, { passive: true });
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    resized?.observe(el);
+    const mutated = typeof MutationObserver === "undefined" ? null : new MutationObserver(sync);
+    mutated?.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      el.removeEventListener("scroll", sync);
+      resized?.disconnect();
+      mutated?.disconnect();
+    };
   }, []);
   const focusFirstChoice = useCallback(() => {
     const within = body.current;
@@ -114,6 +120,7 @@ export function SetupPanel({
   useEffect(() => {
     setFreshStep(true);
     setQuietFocus(!trackModality());
+    if (body.current) body.current.scrollTop = 0;
     if (ready) focusFirstChoice();
   }, [view]);
   // When a view's choices arrive after the panel mounted, focus the first choice unless the User
@@ -136,9 +143,9 @@ export function SetupPanel({
         if (quietFocus) setQuietFocus(false);
       }}
       aria-labelledby="setup-title"
-      className="relative flex w-full max-w-[640px] flex-col rounded-[12px] bg-sheet shadow-[0_0_0_1px_var(--color-rule)]"
+      className="relative flex min-h-0 max-h-full w-full max-w-[640px] flex-col overflow-hidden rounded-[12px] bg-sheet shadow-[0_0_0_1px_var(--color-rule)]"
     >
-      <div className="flex px-6 pt-5">
+      <div className="flex shrink-0 px-6 pt-5 [@media(max-height:620px)]:pt-4">
         <ol
           aria-label={t("setupPage.progress", { step: place.at + 1, count: place.steps.length })}
           className="grid flex-1 gap-1.5"
@@ -176,7 +183,11 @@ export function SetupPanel({
           })}
         </ol>
       </div>
-      <div ref={body} className="flex flex-1 flex-col gap-4 px-6 pt-5 pb-1">
+      <div
+        ref={body}
+        data-testid="setup-body"
+        className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 pt-5 pb-4 [@media(max-height:620px)]:gap-2.5 [@media(max-height:620px)]:pt-3.5 [@media(max-height:620px)]:pb-2.5"
+      >
         {crumb && (
           <button
             type="button"
@@ -202,14 +213,13 @@ export function SetupPanel({
       </div>
       {foot && (
         <div
-          ref={footing}
           data-testid="setup-foot"
           data-stuck={stuck || undefined}
           data-fresh-step={freshStep || undefined}
           onPointerMove={() => {
             if (freshStep) setFreshStep(false);
           }}
-          className={`sticky -bottom-px z-10 flex flex-wrap items-center gap-2 rounded-b-[12px] bg-sheet px-6 pt-3.5 pb-5 ${
+          className={`z-10 flex shrink-0 flex-wrap items-center gap-2 rounded-b-[12px] bg-sheet px-6 pt-3.5 pb-5 [@media(max-height:620px)]:pt-2.5 [@media(max-height:620px)]:pb-3.5 ${
             stuck ? "shadow-[0_-1px_0_var(--color-rule)]" : ""
           }`}
         >
@@ -250,7 +260,7 @@ export function SetupChoice({
       className={`flex min-w-0 cursor-pointer rounded-lg shadow-[inset_0_0_0_1px_var(--color-rule-strong)] hover:bg-hover has-[input:checked]:shadow-[inset_0_0_0_2px_var(--color-ink)] ${
         icon
           ? "items-center gap-3 px-3.5 py-4 has-checked:bg-frame [@media(max-height:620px)]:py-3"
-          : "items-start gap-2.5 px-3 py-[11px]"
+          : "items-start gap-2.5 px-3 py-[11px] [@media(max-height:620px)]:py-2"
       }`}
     >
       <input

@@ -247,9 +247,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await goHome(window);
     await expect(rowState(window, "Tides")).toHaveText(words.notChecked);
     await recentRow(window, "Tides").getByTestId("home-recent-open").click();
-    // The edited sentence counts in the Checks card, and the Export menu counts the same.
+    // The edited sentence counts in the Checks card, which stays Checked (never Not checked yet) and names what changed since (#4853).
     const card = await checkCard(window);
-    await expect(card.getByTestId("check-card-head")).toHaveAttribute("data-stage", "not-checked");
+    await expect(card.getByTestId("check-card-head")).toHaveAttribute(
+      "data-stage",
+      "partly-checked",
+    );
     await expect(card.getByTestId("health-toCheck")).toContainText("1");
     await window.keyboard.press("Escape");
     await pointAndClick(window, window.getByTestId("export-mind"));

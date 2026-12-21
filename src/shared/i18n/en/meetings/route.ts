@@ -14,6 +14,7 @@ export const messages = {
   "meetings.route.gladia": "Gladia",
   "meetings.route.here": "Transcribe on this computer",
   "meetings.route.hereLine": "Private and free",
+  "meetings.route.localLine": "On this computer · Private and free",
   "meetings.route.languages":
     "{provider} doesn’t transcribe {languages}: what’s said in it may be missing or wrong.",
   "meetings.route.local": "On this computer",

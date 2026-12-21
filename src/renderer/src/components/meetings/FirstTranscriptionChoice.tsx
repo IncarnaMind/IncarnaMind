@@ -137,7 +137,10 @@ export function FirstTranscriptionChoiceFields({
         />
       </fieldset>
       {shown === "cloud" && (
-        <div data-testid="setup-cloud-slot" className="flex min-h-[172px] flex-col gap-3">
+        <div
+          data-testid="setup-cloud-slot"
+          className="flex min-h-[172px] flex-col gap-3 [@media(max-height:620px)]:min-h-0 [@media(max-height:620px)]:gap-2"
+        >
           {read.state === "failed" && (
             <ReadProblem
               words={t("setup.services.failed")}
@@ -146,7 +149,10 @@ export function FirstTranscriptionChoiceFields({
             />
           )}
           {service && (
-            <div data-testid="setup-cloud" className="flex flex-col gap-3">
+            <div
+              data-testid="setup-cloud"
+              className="flex flex-col gap-3 [@media(max-height:620px)]:gap-2"
+            >
               {!withKey && (
                 <label
                   className={`${fieldLabelClass} flex flex-col gap-1`}

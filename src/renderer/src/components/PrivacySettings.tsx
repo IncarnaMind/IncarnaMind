@@ -219,7 +219,7 @@ export function PrivacySettings() {
         </SettingsSection>
       </div>
 
-      <AiUseSettings />
+      <AiUseSettings usageDataAvailable={choices?.usageData.available === true} />
 
       {/* Only a copy built with a crash-report address can send reports, so only it offers them. */}
       {choices?.crashReports.available && (
