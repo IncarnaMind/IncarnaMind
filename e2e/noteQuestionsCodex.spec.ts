@@ -208,7 +208,8 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
     await setWindowSize(app, window, 900, 900);
     for (const [language, narrow, laid, separator] of [
       ["en", null, "split", ": "],
-      ["en", 200, "split", ": "],
+      ["en", 240, "split", ": "],
+      ["en", 200, "stacked", ": "],
       ["en", 132, "stacked", ": "],
       ["zh-CN", null, "row", "："],
       ["zh-CN", 200, "split", "："],

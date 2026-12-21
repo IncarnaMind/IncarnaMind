@@ -228,8 +228,11 @@ test("Check against Documents on two sentences with no Citation: one is supporte
   await window.keyboard.type("Gulls");
   await expect(marks(window)).toHaveAttribute("data-check", "needs-recheck");
   // Its Citation's check stands for the supported sentence, which has no mark now; the edited one is to check too.
-  await expect((await checkCard(window)).getByTestId("check-card-line")).toContainText(
-    "2 sentences",
+  await expect((await checkCard(window)).getByTestId("check-card-changed")).toHaveText(
+    "1 sentence changed since its check",
+  );
+  await expect((await checkCard(window)).getByTestId("health-toCheck")).toContainText(
+    "2 not checked yet",
   );
   await screenshot(window, "check-recheck-en");
   // The check card opens down from the badge at the Note's top right, over the Note's first lines (#3677): it closes first.

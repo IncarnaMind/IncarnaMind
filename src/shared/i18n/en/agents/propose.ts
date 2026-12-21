@@ -8,6 +8,8 @@ export const messages = {
     "This also took out {count} paragraphs you didn’t name: {names}.",
   "agents.propose.bareAddAcceptedUnknown":
     "IncarnaMind can’t tell where your accepted change ended: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
+  "agents.propose.bareAddChanged":
+    "The note changed after your last change, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddDeclined":
     "Your last change on this note was declined, so ¶+ can’t continue after it: name the place (¶N+), use ¶0+ at the top, or use ¶end+ at the end.",
   "agents.propose.bareAddNoRecord":

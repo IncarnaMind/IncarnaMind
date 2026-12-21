@@ -1,16 +1,11 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import {
-  movedAnchorFor,
-  resolveChangeEnd,
-  TOP_ENDED_AT,
-  type ToldVersionEntry,
-  type ToldVersionsState,
-} from "./namedNotePlaces";
+import { movedAnchorFor, type ToldVersionEntry, type ToldVersionsState } from "./namedNotePlaces";
 import { type Beside, besideOf, changedCause, writtenOver, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
   isFirstWriteAddOnly,
+  resolveBareAdd,
   type Say,
   throwIfOutOfRange,
 } from "./noteWritePlace";
@@ -44,6 +39,7 @@ export type InspectedNoteVersion =
       settled: Settled;
       now: ReadonlyMap<string, number>;
       waitingStillPending: boolean;
+      waitingRejected: boolean;
       waitingAccepted: boolean;
       /** Set when the Note changed since `then`: each Block a write names is checked on its own. */
       beside: Beside | null;
@@ -71,9 +67,20 @@ export function inspectNoteVersion(input: {
   key: string;
   pairingId: string;
   mindId?: string;
+  conversationId?: string;
   reaches: (attributes: Record<string, unknown>) => boolean;
 }): InspectedNoteVersion {
-  const { blocks, note, version, versions, key, pairingId, mindId = "", reaches } = input;
+  const {
+    blocks,
+    note,
+    version,
+    versions,
+    key,
+    pairingId,
+    mindId = "",
+    conversationId,
+    reaches,
+  } = input;
   if (version.length > 100) return { ok: false, reason: "too-long" };
   if (version === "") {
     return { ok: true, kind: "empty", note, emptyNote: isEmptyNoteForFirstWrite(blocks) };
@@ -100,19 +107,25 @@ export function inspectNoteVersion(input: {
   const beside = moved
     ? besideOf({ blocks, version, versions, kept, then, settled, pairingId, mindId, now })
     : null;
-  const latest = kept?.told.at(-1);
-  const effective = latest && latest.settled === settled.version ? latest : then;
+  const convLast =
+    conversationId !== undefined ? kept?.lastCallByConversation?.get(conversationId) : undefined;
+  const effective =
+    conversationId !== undefined ? (convLast ?? { ...then, act: "given" as const }) : then;
   const waitingStillPending =
     effective.act === "waiting" &&
     effective.waitingRequest !== undefined &&
     pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
+  const waitingRejected =
+    effective.act === "waiting" &&
+    !waitingStillPending &&
+    effective.waitingRequest !== undefined &&
+    blocks.doc != null &&
+    decisionsOn(blocks.doc, effective.waitingRequest).rejected > 0;
   const waitingAccepted =
     effective.act === "waiting" &&
     !waitingStillPending &&
-    effective.settled === settled.version &&
-    (effective.waitingRequest === undefined ||
-      !blocks.doc ||
-      decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
+    !waitingRejected &&
+    effective.settled === settled.version;
   return {
     ok: true,
     kind: "told",
@@ -122,6 +135,7 @@ export function inspectNoteVersion(input: {
     settled,
     now,
     waitingStillPending,
+    waitingRejected,
     waitingAccepted,
     beside,
   };
@@ -178,44 +192,13 @@ export function resolveVersionedChanges(
     }
     return emptyBuilt([...resolvedAsked]);
   }
-  const { note, then, effective, settled, now, waitingStillPending, waitingAccepted, beside } =
-    inspected;
+  const { note, then, effective, settled, now, beside } = inspected;
   const changedHere = () =>
     new AgentRefusedError("changed", t(`agents.problem.${beside?.cause() ?? "changedByUser"}`));
-  const noteTitled = note.paragraphs[0]?.name === "¶0";
-  let goesOn: number | undefined;
-  let placedAtEndFromRead = false;
-  let placedAfterAccepted: string | null = null;
-  if (opensWithBareAdd) {
-    if (effective.act === "waiting") {
-      if (waitingStillPending) {
-        throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
-      }
-      if (!waitingAccepted) {
-        throw invalidNoteWrite(t, "declined", "agents.propose.bareAddDeclined");
-      }
-      const ended = effective.waitingEnd ? resolveChangeEnd(effective.waitingEnd, note) : null;
-      const resolvedEnd = ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);
-      if (resolvedEnd === undefined) {
-        throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddAcceptedUnknown");
-      }
-      goesOn = resolvedEnd;
-      placedAfterAccepted = resolvedEnd === 0 ? (noteTitled ? "¶0" : "top") : `¶${resolvedEnd}`;
-    } else if (effective.act === "read") {
-      placedAtEndFromRead = true;
-    } else {
-      const resolvedEnd =
-        effective.endedAt === undefined
-          ? undefined
-          : effective.endedAt === TOP_ENDED_AT
-            ? 0
-            : now.get(effective.endedAt);
-      if (resolvedEnd === undefined) {
-        throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddUnknown");
-      }
-      goesOn = resolvedEnd;
-    }
-  }
+  const bare = opensWithBareAdd
+    ? resolveBareAdd({ ...inspected, effective, t })
+    : { goesOn: undefined, placedAtEndFromRead: false, placedAfterAccepted: null };
+  const { goesOn, placedAtEndFromRead, placedAfterAccepted } = bare;
   throwIfOutOfRange(resolvedAsked, then.blocks, t);
   if (then.known !== null) {
     const unknownSet = new Set<number>();
@@ -293,6 +276,7 @@ export function resolveBuiltOnTold(input: {
   key: string;
   pairingId: string;
   mindId: string;
+  conversationId?: string;
   reaches: (attributes: Record<string, unknown>) => boolean;
   t: Say;
   versionlessInsert?: boolean;
