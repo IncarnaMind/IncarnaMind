@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import {
   isPlainObject,
   isValidString,
@@ -98,6 +98,7 @@ export function parseProviderAuth(
   for (const [key, val] of Object.entries(raw)) {
     if (val === undefined || val === null) continue;
     if (!isValidString(key)) return { ok: false };
+    if (key === "cwd" && (typeof val !== "string" || !isAbsolute(val))) return { ok: false };
     const parsed = parseTomlValue(val, 1, seen);
     if (!parsed.ok) return { ok: false };
     out[key] = parsed.value;
@@ -140,7 +141,11 @@ export function parseProviderSpec(raw: unknown): CodexProviderSpec | null {
   const auth = parseProviderAuth(raw.auth);
   if (!auth.ok) return null;
   if (auth.auth !== undefined) spec.auth = auth.auth;
-  if (hasConflictingProviderAuth(spec)) return null;
+  const hasRawConflictField =
+    typeof raw.env_key === "string" || typeof raw.experimental_bearer_token === "string";
+  if (spec.auth !== undefined && (hasRawConflictField || hasConflictingProviderAuth(spec))) {
+    return null;
+  }
   return Object.keys(spec).length > 0 ? spec : null;
 }
 
@@ -181,10 +186,7 @@ export function isCustomProviderReady(
  * and keeping every secret-bearing field (`query_params`, `http_headers`,
  * `experimental_bearer_token`, `auth`) out of command-line arguments.
  */
-export function serializeCodexProviderConfig(
-  userProvider: CodexUserProvider,
-  userCodexHome?: string,
-): string | null {
+export function serializeCodexProviderConfig(userProvider: CodexUserProvider): string | null {
   if (userProvider.providerInvalid) return null;
   const lines: string[] = [];
   if (userProvider.model) {
@@ -237,15 +239,8 @@ export function serializeCodexProviderConfig(
       for (const [key, val] of entries) {
         const formattedKey = tomlKey(key);
         if (formattedKey === null) return null;
-        const resolved =
-          key === "cwd" &&
-          typeof val === "string" &&
-          val !== "" &&
-          !isAbsolute(val) &&
-          userCodexHome
-            ? resolve(userCodexHome, val)
-            : val;
-        const serialized = serializeTomlValue(resolved, 1, seen);
+        if (key === "cwd" && (typeof val !== "string" || !isAbsolute(val))) return null;
+        const serialized = serializeTomlValue(val, 1, seen);
         if (serialized === null) return null;
         lines.push(`${formattedKey} = ${serialized}`);
       }

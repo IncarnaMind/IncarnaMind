@@ -692,6 +692,27 @@ describe("whether Codex can run a check", () => {
     expect(toml).toContain('nested = { "k.1" = "v" }');
   });
 
+  // protects=DEL (U+007F) in a model name on the command-line path (no custom provider) is escaped by codex.ts toml() rather than passed bare in argv (#4826); fails_when=a raw DEL byte reaches preflight or exec argv
+  it("escapes DEL (U+007F) in a command-line model override when no custom provider is set (#4826)", async () => {
+    const modelWithDel = "gpt-del\u007f-test";
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({ model: modelWithDel, model_provider: null, model_providers: {} }),
+    );
+    await mode("check");
+    starts = [];
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const preflight = starts.find((start) => start.args[1] === "prompt-input");
+    const exec = execOf();
+    if (!preflight || !exec) throw new Error("expected preflight and exec");
+    for (const start of [preflight, exec]) {
+      const modelArg = value(start.args, "model") ?? "";
+      expect(modelArg).toBe('"gpt-del\\u007f-test"');
+      expect(modelArg).not.toContain("\u007f");
+      expect(JSON.parse(modelArg)).toBe(modelWithDel);
+    }
+  });
+
   // protects=DEL (U+007F), quotes, backslashes and control characters in any provider string or key are escaped into valid TOML while lone surrogates fail closed (#4819); fails_when=a raw DEL byte or unescaped control character reaches config.toml or a lone surrogate in a provider field is serialized
   it("escapes DEL, quotes, backslashes and control characters in provider and auth TOML and refuses lone surrogates (#4819)", () => {
     const tricky = 'a"b\\c\n\r\t\u0000\u001f\u007fd';
@@ -820,85 +841,86 @@ describe("whether Codex can run a check", () => {
     ).toBeNull();
   });
 
-  // protects=Codex rejects model_providers.<id>.auth combined with env_key, experimental_bearer_token, or requires_openai_auth (openai/codex codex-rs/model-provider-info/src/lib.rs:432-459); IncarnaMind fails closed as settings-invalid instead of reporting ready (#4819); fails_when=auth beside env_key is treated as ready or starts a check
-  it("refuses provider auth combined with env_key or experimental_bearer_token (#4819)", async () => {
-    expect(
-      parseProviderSpec({
-        base_url: "https://corp.test/v1",
-        env_key: "CORP_KEY",
-        auth: { command: "/bin/tok" },
-      }),
-    ).toBeNull();
-    expect(
-      parseProviderSpec({
-        base_url: "https://corp.test/v1",
-        experimental_bearer_token: "tok",
-        auth: { command: "/bin/tok" },
-      }),
-    ).toBeNull();
-    const conflicting = {
-      model: "m",
-      modelProvider: "corp",
-      provider: {
-        base_url: "https://corp.test/v1",
-        env_key: "CORP_KEY",
-        auth: { command: "/bin/tok" },
-      },
-    };
-    expect(isCustomProviderReady(conflicting, {})).toBe(false);
-    expect(isCustomProviderReady(conflicting, { CORP_KEY: "set" })).toBe(false);
-    expect(serializeCodexProviderConfig(conflicting)).toBeNull();
-
-    await writeFile(
-      join(bin, "user-config.json"),
-      JSON.stringify({
-        model: "corp-fast",
-        model_provider: "corp",
-        model_providers: {
-          corp: {
-            name: "Corp",
-            base_url: "https://corp.test/v1",
-            env_key: "CORP_KEY",
-            auth: { command: "/bin/tok" },
-          },
+  // protects=Codex rejects model_providers.<id>.auth combined with env_key (including empty env_key = ""), experimental_bearer_token, or requires_openai_auth (openai/codex codex-rs/model-provider-info/src/lib.rs:432-459); with a real Codex that config already fails Codex's own load (settings-unreadable), and IncarnaMind's defensive check also fails closed as settings-invalid if a conflicting provider spec reaches it (#4819, #4826); fails_when=auth beside env_key (even "") is treated as ready or starts a check
+  it("refuses provider auth combined with env_key (including empty) or experimental_bearer_token (#4819, #4826)", async () => {
+    for (const conflict of [
+      { env_key: "CORP_KEY" },
+      { env_key: "" },
+      { experimental_bearer_token: "tok" },
+      { experimental_bearer_token: "" },
+    ]) {
+      expect(
+        parseProviderSpec({
+          base_url: "https://corp.test/v1",
+          ...conflict,
+          auth: { command: "/bin/tok" },
+        }),
+      ).toBeNull();
+    }
+    for (const envKey of ["CORP_KEY", ""]) {
+      const conflicting = {
+        model: "m",
+        modelProvider: "corp",
+        provider: {
+          base_url: "https://corp.test/v1",
+          env_key: envKey,
+          auth: { command: "/bin/tok" },
         },
-      }),
-    );
-    await mode("signed-out");
-    delete shell.CORP_KEY;
-    const own = createOwnAi({ command: null, codexCommand: "codex" });
-    await expect(own.status("codex")).resolves.toEqual({ kind: "settings-invalid" });
-    starts = [];
-    await expect(run()).resolves.toEqual({ kind: "failed", reason: "settings-invalid" });
-    expect(
-      starts.some(
-        (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
-      ),
-    ).toBe(false);
+      };
+      expect(isCustomProviderReady(conflicting, {})).toBe(false);
+      expect(isCustomProviderReady(conflicting, { CORP_KEY: "set" })).toBe(false);
+      expect(serializeCodexProviderConfig(conflicting)).toBeNull();
+    }
+
+    for (const envKey of ["CORP_KEY", ""]) {
+      await writeFile(
+        join(bin, "user-config.json"),
+        JSON.stringify({
+          model: "corp-fast",
+          model_provider: "corp",
+          model_providers: {
+            corp: {
+              name: "Corp",
+              base_url: "https://corp.test/v1",
+              env_key: envKey,
+              auth: { command: "/bin/tok" },
+            },
+          },
+        }),
+      );
+      await mode("signed-out");
+      delete shell.CORP_KEY;
+      const own = createOwnAi({ command: null, codexCommand: "codex" });
+      await expect(own.status("codex")).resolves.toEqual({ kind: "settings-invalid" });
+      starts = [];
+      await expect(run()).resolves.toEqual({ kind: "failed", reason: "settings-invalid" });
+      expect(
+        starts.some(
+          (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+        ),
+      ).toBe(false);
+    }
   });
 
-  // protects=relative auth.cwd is resolved against the User's Codex folder rather than the Check's temp CODEX_HOME, while an already-absolute auth.cwd stays unchanged (#4819); fails_when=a relative auth.cwd is written relative into the temp CODEX_HOME/config.toml
-  it("resolves a relative auth.cwd against the User's Codex folder and preserves an absolute one (#4819)", async () => {
-    const userCodexHome = join(bin, "user-codex");
-    const relToml = serializeCodexProviderConfig(
-      {
-        model: "m",
-        modelProvider: "corp",
-        provider: { auth: { command: "./tok", cwd: "scripts/auth" } },
-      },
-      userCodexHome,
-    );
-    expect(relToml).toContain(`cwd = ${JSON.stringify(resolve(userCodexHome, "scripts/auth"))}`);
+  // protects=a relative auth.cwd is refused with settings-invalid rather than guessed against CODEX_HOME, while an already-absolute auth.cwd (as real Codex returns) passes unchanged (#4826); fails_when=a relative auth.cwd is accepted or resolved into config.toml
+  it("refuses a relative auth.cwd with settings-invalid and preserves an absolute one (#4826)", async () => {
+    for (const badCwd of ["scripts/auth", "~/scripts/auth", ""]) {
+      expect(parseProviderAuth({ command: "./tok", cwd: badCwd })).toEqual({ ok: false });
+      expect(
+        serializeCodexProviderConfig({
+          model: "m",
+          modelProvider: "corp",
+          provider: { auth: { command: "./tok", cwd: badCwd } },
+        }),
+      ).toBeNull();
+    }
 
     const absDir = resolve(bin, "already-abs");
-    const absToml = serializeCodexProviderConfig(
-      {
-        model: "m",
-        modelProvider: "corp",
-        provider: { auth: { command: "./tok", cwd: absDir } },
-      },
-      userCodexHome,
-    );
+    const absToml = serializeCodexProviderConfig({
+      model: "m",
+      modelProvider: "corp",
+      provider: { auth: { command: "./tok", cwd: absDir } },
+    });
     expect(absToml).toContain(`cwd = ${JSON.stringify(absDir)}`);
 
     await writeFile(
@@ -915,14 +937,36 @@ describe("whether Codex can run a check", () => {
         },
       }),
     );
-    shell.CODEX_HOME = userCodexHome;
     await mode("signed-out");
+    const own = createOwnAi({ command: null, codexCommand: "codex" });
+    await expect(own.status("codex")).resolves.toEqual({ kind: "settings-invalid" });
+    starts = [];
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "settings-invalid" });
+    expect(
+      starts.some(
+        (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+      ),
+    ).toBe(false);
+
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({
+        model: "corp-fast",
+        model_provider: "corp",
+        model_providers: {
+          corp: {
+            name: "Corp",
+            base_url: "https://corp.test/v1",
+            auth: { command: "./tok", cwd: absDir },
+          },
+        },
+      }),
+    );
+    own.invalidatePreflight?.("codex");
+    await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
     starts = [];
     await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
-    const exec = execOf();
-    expect(exec?.configToml).toContain(
-      `cwd = ${JSON.stringify(resolve(userCodexHome, "scripts/auth"))}`,
-    );
+    expect(execOf()?.configToml).toContain(`cwd = ${JSON.stringify(absDir)}`);
   });
 
   // protects=the codex inside the ChatGPT app's bundle is never started, even when the login shell's PATH reaches it through a link; one installed on its own is; fails_when=IncarnaMind starts the copy an app ships for itself
