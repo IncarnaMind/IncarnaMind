@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { labelled } from "../../src/core/meetings/speakerPass";
 import {
   joinedVoices,
+  mapVoiceSegments,
   refineTurnsWithSpans,
   segmentsByWindow,
   soloIntervalsOf,
@@ -138,6 +140,45 @@ describe("Voices joined by voiceprint after the engine's clustering (#138)", () 
     expect(joined.get(4)).toBe(joined.get(0));
     expect(joined.get(5)).toBeUndefined();
     expect(new Set(joined.values()).size).toBe(3);
+  });
+
+  // protects=unmapped stray voices from joinedVoices are omitted from meeting turns while mapped voices keep their stretches, so CI catches regressions without real speaker models (#3708, #4825); fails_when=unmapped stray segments stay in the turns as an invented speaker or mapped stray segments disappear.
+  test("drops unmapped stray voice segments from meeting turns while keeping mapped stretches", () => {
+    const joined = joinedVoices(
+      new Map([
+        [0, { print: print(1, 0, 0, 0), seconds: 14, soloSeconds: 13 }],
+        [1, { print: print(0, 1, 0, 0), seconds: 7, soloSeconds: 7 }],
+        // Supported stray (>= 0.3 to voice 0): attaches to voice 0 and keeps its turn.
+        [2, { print: print(0.4, 0, 0.916, 0), seconds: 0.6, soloSeconds: 0.6 }],
+        // Unsupported stray (< 0.3 to all kept voices, < 1.0 s solo): unmapped and omitted from turns.
+        [3, { print: print(0.15, 0.05, 0, 0.987), seconds: 0.6, soloSeconds: 0.6 }],
+      ]),
+    );
+    const segments = [
+      { start: 0, end: 14, speaker: 0 },
+      { start: 15, end: 22, speaker: 1 },
+      { start: 22.5, end: 23.1, speaker: 2 },
+      { start: 23.5, end: 24.1, speaker: 3 },
+    ];
+    const spans = [{ at: 0, length: 25 * SECOND_SAMPLES, offsetMs: 0 }];
+    const turns = toMeetingTime(mapVoiceSegments(segments, joined), spans);
+    expect(turns).toEqual([
+      { startMs: 0, endMs: 14_000, voice: 0 },
+      { startMs: 15_000, endMs: 22_000, voice: 1 },
+      { startMs: 22_500, endMs: 23_100, voice: 0 },
+    ]);
+    const cues = [
+      { startMs: 0, endMs: 14_000, text: "First turn.", speaker: "Speaker ?" },
+      { startMs: 15_000, endMs: 22_000, text: "Second turn.", speaker: "Speaker ?" },
+      { startMs: 22_500, endMs: 23_100, text: "Supported short.", speaker: "Speaker ?" },
+      { startMs: 23_500, endMs: 24_100, text: "Weak short.", speaker: "Speaker ?" },
+    ];
+    expect(labelled(cues, turns, false)?.map((cue) => cue.speaker)).toEqual([
+      "Speaker 1",
+      "Speaker 2",
+      "Speaker 1",
+      "Speaker ?",
+    ]);
   });
 });
 
