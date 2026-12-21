@@ -394,7 +394,7 @@ export class Review {
   /** The comments whose range was opened and not yet closed as the text is written. */
   private readonly openComments = new Set<string>();
   /** The Word id and `w14:paraId` of each comment and reply this writer writes, by record id. */
-  private readonly commentWordIds = new Map<string, number>();
+  readonly commentWordIds = new Map<string, number>();
   private readonly commentParaIds = new Map<string, string>();
   /** The comments the Mind holds (#328), in the order their threads were written. */
   private readonly mindComments: readonly MindComment[];
