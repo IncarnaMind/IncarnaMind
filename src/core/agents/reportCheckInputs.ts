@@ -7,6 +7,16 @@ import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
 
+/** Reads an `opening` flag permissively so a bad value never refuses the whole report (#4873). */
+export const parseOpeningFlag = (value: unknown): boolean | undefined => {
+  if (value === true || value === 1) return true;
+  if (typeof value === "string") {
+    const trimmed = value.trim().toLowerCase();
+    if (trimmed === "true" || trimmed === "yes") return true;
+  }
+  return undefined;
+};
+
 const buildReportCheckInputSchema = (
   withFileQuotes: boolean,
   libraryDir = CONVERSATION_LIBRARY_DIR,
@@ -67,8 +77,7 @@ const buildReportCheckInputSchema = (
           .optional()
           .describe("One sentence in the note's language (omit on supported unless replaced)."),
         opening: z
-          .boolean()
-          .optional()
+          .preprocess(parseOpeningFlag, z.boolean().optional())
           .describe("True if its frame's opening lines set its unit, scale, period or scope."),
       }),
     ),

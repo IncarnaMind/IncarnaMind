@@ -1983,26 +1983,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           // only when it was open before this report.
           const openIds = new Set(sentences.filter(isOpen).map(lineId));
           // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
-          const framingChanged = new Set<number>();
-          const reportedOpeningNs = new Set(
-            judged.filter((each) => each.opening === true).map((each) => each.n),
-          );
-          if (kept?.mindId === mindId) {
-            for (const { sentence, n, contextKey } of matches) {
-              if (
-                openingTies.framingChanged(
-                  contextKey,
-                  contextKeyOf(contextOf(sentence.element)),
-                  verification !== null,
-                  reportedOpeningNs.has(n),
-                  tieState,
-                  () => framing(sentence.element).scopes,
-                )
-              ) {
-                framingChanged.add(n);
-              }
-            }
-          }
+          const framingChanged = openingTies.changedOnReport({
+            state: tieState,
+            matches,
+            judged,
+            isFileCheck: verification !== null,
+            hasKept: kept?.mindId === mindId,
+            liveContextKey: (sentence) => contextKeyOf(contextOf(sentence.element)),
+            framing,
+            owned: (sentence) => !share || share.held.get(lineId(sentence)) === task,
+          });
           let handoutEval: ResolvedWorkbookBasis | undefined;
           if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
             const batchNewSkips = new Set<string>();
@@ -2449,7 +2439,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             !options.keepEvidence || allVersions.length === 0
               ? true
               : options.keepEvidence(mindId, allVersions).ok;
-          if (!verification) openingTies.applyPlanned(blocks, tieState, planned, framing);
+          if (!verification)
+            openingTies.applyPlanned(
+              blocks,
+              tieState,
+              planned,
+              framing,
+              kept?.mindId === mindId ? matches : undefined,
+            );
 
           for (const item of planned) {
             if (item.kind === "unmark") {

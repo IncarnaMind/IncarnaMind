@@ -337,6 +337,7 @@ import { directLookups, referencesBeside } from "./referencesBeside";
 import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./refusals";
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
+  parseOpeningFlag,
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
@@ -6551,7 +6552,7 @@ export function createAgentAccess(
                 ...(replaced.length > 0 && { replaced }),
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
-                ...(each.opening === true && { opening: true }),
+                ...(parseOpeningFlag(each.opening) === true && { opening: true }),
                 ...(rowsApply && { rowsApply }),
               },
             ];

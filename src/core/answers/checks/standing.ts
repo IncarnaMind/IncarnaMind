@@ -399,6 +399,10 @@ export const framingPartsReader = (
 ): ((element: Y.XmlElement) => SentenceFramingParts) =>
   createFramingPartsReader("", framingTitle(title), fingerprintOf);
 
+/** Digest of an opening-lines string matching `SentenceFramingParts.opening` (#4873). */
+export const openingDigest = (opening: string): string =>
+  fingerprintOf({ claim: "opening:v1", context: opening.normalize("NFC") });
+
 /** Legacy combined framing reader (`framing:v1`), kept for frozen in-app checks (#3986, #4873). */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
   const parts = framingPartsReader(title);

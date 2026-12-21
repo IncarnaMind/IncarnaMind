@@ -4,12 +4,18 @@
  * tying opening lines (on any sentence of a check) ties every result of that check below those
  * lines—including earlier pages—across conversation, background Check button, and connected AI.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentCheckFrame } from "../../src/core/agents/access";
-import { type AgentLaunch, CLAIM_CHECK_MARK, type ClaimCheckAttributes } from "../../src/core/api";
+import {
+  type AgentLaunch,
+  CLAIM_CHECK_MARK,
+  type ClaimCheckAttributes,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core/api";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
+import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
@@ -947,6 +953,725 @@ describe("Opening-line framing ties (#4873)", () => {
       expect(afterUnitChange.recheckContext).toHaveLength(tiedSentences.length - 2);
     } finally {
       await env.cleanup();
+    }
+  });
+
+  // protects=opening edited while a page is held and reported unflagged, then a later page flags opening: true, asks every result of the held page again (and the same inside one report) (#4873); fails_when=applyPlanned ties with live opening digest instead of the handed-out contextKey digest or drops flagged sentences from the same report
+  it("asks held-page results again when the opening changes before an unflagged report and a later page (or the same report) flags opening", async () => {
+    const openingBefore = "All figures are in thousands of tonnes.";
+    const openingAfter = "All figures are in millions of tonnes.";
+    const bullets = Array.from(
+      { length: 24 },
+      (_, i) => `Berth ${i + 1} handled ${410 + i} units in 2025.`,
+    );
+    const markdown = [openingBefore, "## North Terminal", ...bullets].join("\n\n");
+
+    // 1. Across pages (conversation check holds page 1 while opening changes, reports page 1 unflagged, then page 2 flags opening: true).
+    const heldPageTexts: string[] = [];
+    let editedAfterFirstDraw = false;
+    let flaggedLaterPage = false;
+    let envRef: Awaited<ReturnType<typeof setupEnv>> | null = null;
+
+    const envMulti = await setupEnv(markdown, async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+      const dir = filesFolderOf(request);
+      const cite = dir ? await fileCitation(dir, QUOTE_EN) : envRef?.citeEn;
+      let page = structured<DrawnPage>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      let pageIndex = 0;
+      while (page.task && page.sentences && page.sentences.length > 0) {
+        pageIndex += 1;
+        const batch = page.sentences;
+        if (pageIndex === 1) {
+          for (const s of batch) {
+            if (bullets.includes(s.text)) heldPageTexts.push(s.text);
+          }
+          if (envRef) {
+            retypeParagraph(envRef.client, openingBefore, openingAfter);
+            await envRef.client.settled();
+            editedAfterFirstDraw = true;
+          }
+          page = structured<ReportOut>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId,
+                task: page.task,
+                results: batch.map((s) => ({
+                  n: s.n,
+                  verdict: "supported",
+                  cites: [cite],
+                })),
+              },
+            }),
+          );
+          continue;
+        }
+        // Page 2+: flag opening: true on the last sentence so earlier page 1 results are tied retroactively.
+        const flagLast = !flaggedLaterPage;
+        if (flagLast) flaggedLaterPage = true;
+        const lastN = batch[batch.length - 1]?.n;
+        page = structured<ReportOut>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: page.task,
+              results: batch.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [cite],
+                ...(flagLast && s.n === lastN && { opening: true }),
+              })),
+            },
+          }),
+        );
+        // Stop right after the retroactive tie page so we can inspect the held page's marks before re-check.
+        break;
+      }
+      return { kind: "finished", reply: "Checked." };
+    });
+    envRef = envMulti;
+    try {
+      await envMulti.core.askInNote({
+        mindId: envMulti.mindId,
+        pairingId: envMulti.pairingId,
+        words: "Check this note.",
+      });
+      await expect.poll(() => envMulti.endedTurns.length, { timeout: 30_000 }).toBe(1);
+      expect(envMulti.runner?.failure()).toBeNull();
+      expect(editedAfterFirstDraw).toBe(true);
+      expect(flaggedLaterPage).toBe(true);
+      expect(heldPageTexts.length).toBeGreaterThan(0);
+
+      const state = await needsRecheckSentences(
+        envMulti.core,
+        envMulti.folderId,
+        envMulti.mindId,
+        envMulti.client,
+      );
+      for (const text of heldPageTexts) {
+        expect(state.recheckContext).toContain(text);
+        expect(state.supported).not.toContain(text);
+      }
+    } finally {
+      await envMulti.cleanup();
+    }
+
+    // 2. Inside one report: page drawn under "thousands", opening edited to "millions", earlier sentences reported unflagged and last sentence reported with opening: true.
+    const singleMarkdown = [openingBefore, "## North Terminal", ...bullets.slice(0, 4)].join(
+      "\n\n",
+    );
+    const envSingle = await setupEnv(singleMarkdown);
+    try {
+      const prep = structured<DrawnPage>(
+        await envSingle.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envSingle.mindId },
+        }),
+      );
+      const introItem = (prep.sentences ?? []).find((s) => s.text === openingBefore);
+      if (introItem) {
+        await envSingle.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envSingle.mindId,
+            task: prep.task ?? "",
+            results: [{ n: introItem.n, verdict: "supported", cites: [envSingle.citeEn] }],
+          },
+        });
+      }
+      const held = structured<DrawnPage>(
+        await envSingle.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envSingle.mindId },
+        }),
+      );
+      const heldSentences = held.sentences ?? [];
+      expect(heldSentences.map((s) => s.text)).toEqual(bullets.slice(0, 4));
+      retypeParagraph(envSingle.client, openingBefore, openingAfter);
+      await envSingle.client.settled();
+
+      const lastN = heldSentences[heldSentences.length - 1]?.n;
+      const reported = structured<ReportOut & { changed?: number[] }>(
+        await envSingle.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envSingle.mindId,
+            task: held.task ?? "",
+            results: heldSentences.map((s) => ({
+              n: s.n,
+              verdict: "supported",
+              cites: [envSingle.citeEn],
+              ...(s.n === lastN && { opening: true }),
+            })),
+          },
+        }),
+      );
+      expect(reported.marked).toBe(0);
+      expect(reported.changed).toEqual(heldSentences.map((s) => s.n));
+
+      const after = await needsRecheckSentences(
+        envSingle.core,
+        envSingle.folderId,
+        envSingle.mindId,
+        envSingle.client,
+      );
+      for (const text of bullets.slice(0, 4)) {
+        expect(after.supported).not.toContain(text);
+      }
+      const nextDraw = structured<DrawnPage>(
+        await envSingle.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envSingle.mindId },
+        }),
+      );
+      for (const text of bullets.slice(0, 4)) {
+        expect((nextDraw.sentences ?? []).map((s) => s.text)).toContain(text);
+      }
+    } finally {
+      await envSingle.cleanup();
+    }
+  });
+
+  // protects=a flag on a "nothing to check" sentence still ties the other results below the same opening lines (#4873); fails_when=applyPlanned only reads opening flags from item.kind === "mark"
+  it("ties other sentences when opening: true is set on a nothing-to-check sentence", async () => {
+    const openingBefore = "All figures are in thousands of tonnes.";
+    const openingAfter = "All figures are in millions of tonnes.";
+    const s1 = "Berth 1 handled 450 units in 2025.";
+    const s2 = "Berth 2 handled 620 units in 2025.";
+    const nonClaim = "Please review these berth numbers carefully.";
+    const markdown = [openingBefore, "## North Terminal", s1, s2, nonClaim].join("\n\n");
+
+    const env = await setupEnv(markdown);
+    try {
+      const drawn = structured<DrawnPage>(
+        await env.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: env.mindId },
+        }),
+      );
+      const sentences = drawn.sentences ?? [];
+      const nonClaimReport = structured<ReportOut>(
+        await env.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: env.mindId,
+            task: drawn.task ?? "",
+            results: sentences.map((s) =>
+              s.text === nonClaim
+                ? { n: s.n, verdict: "nothing to check", opening: true }
+                : { n: s.n, verdict: "supported", cites: [env.citeEn] },
+            ),
+          },
+        }),
+      );
+      expect(nonClaimReport.marked).toBe(sentences.length - 1);
+
+      retypeParagraph(env.client, openingBefore, openingAfter);
+      const after = await needsRecheckSentences(env.core, env.folderId, env.mindId, env.client);
+      expect(after.recheckContext).toContain(s1);
+      expect(after.recheckContext).toContain(s2);
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  // protects=non-boolean values in `opening` never refuse the whole report, and only true, "true", "yes" (any case, trimmed) and 1 tie opening lines while false/"false"/""/0/null/{} act as omitted (#4873); fails_when=schema rejects malformed opening values or treats {} as truthy
+  it("accepts non-boolean opening values on one sentence of four and ties only true/yes/1", async () => {
+    const openingBefore = "All figures are in thousands of tonnes.";
+    const openingAfter = "All figures are in millions of tonnes.";
+    const claims = [
+      "Berth 1 handled 450 units in 2025.",
+      "Berth 2 handled 620 units in 2025.",
+      "Berth 3 handled 710 units in 2025.",
+      "Berth 4 handled 840 units in 2025.",
+    ];
+    const cases: readonly { readonly value: unknown; readonly ties: boolean }[] = [
+      { value: true, ties: true },
+      { value: "true", ties: true },
+      { value: " TRUE ", ties: true },
+      { value: "yes", ties: true },
+      { value: " Yes ", ties: true },
+      { value: 1, ties: true },
+      { value: "false", ties: false },
+      { value: "", ties: false },
+      { value: 0, ties: false },
+      { value: null, ties: false },
+      { value: {}, ties: false },
+    ];
+
+    const markdown = [openingBefore, "## North Terminal", ...claims].join("\n\n");
+    const env = await setupEnv(markdown);
+    try {
+      for (const { value, ties } of cases) {
+        // Restore original opening before each case and re-draw all sentences.
+        const currentOpening = wordsOf(env.client.blocks.get(0) as Y.XmlElement);
+        if (currentOpening !== openingBefore) {
+          retypeParagraph(env.client, currentOpening, openingBefore);
+          await env.client.settled();
+        }
+        const drawn = structured<DrawnPage>(
+          await env.agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: env.mindId, again: true },
+          }),
+        );
+        const sentences = drawn.sentences ?? [];
+        const target = sentences.find((s) => s.text === claims[3]);
+        expect(target).toBeDefined();
+        const report = structured<ReportOut>(
+          await env.agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: env.mindId,
+              task: drawn.task ?? "",
+              results: sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [env.citeEn],
+                ...(s.n === target?.n && { opening: value }),
+              })),
+            },
+          }),
+        );
+        expect(report.marked, `value=${JSON.stringify(value)}`).toBe(sentences.length);
+
+        retypeParagraph(env.client, openingBefore, openingAfter);
+        const after = await needsRecheckSentences(env.core, env.folderId, env.mindId, env.client);
+        if (ties) {
+          expect(after.recheckContext, `expected tie for ${JSON.stringify(value)}`).toEqual(
+            [...claims].sort(),
+          );
+        } else {
+          expect(after.recheckContext, `expected no tie for ${JSON.stringify(value)}`).toEqual([]);
+        }
+      }
+    } finally {
+      await env.cleanup();
+    }
+  });
+
+  // protects=retroactively tying 1,500 earlier untied results reads the Note's marks once rather than once per mark (#4873); fails_when=retroactivelyTie calls updateCheck per mark (1,500+ mark reads)
+  it("reads the Note's marks once when retroactively tying 1,500 earlier results", async () => {
+    const openingBefore = "All figures are in thousands of tonnes.";
+    const openingAfter = "All figures are in millions of tonnes.";
+    // 150 paragraphs of 10 sentences each = 1,500 sentences, plus 2 final sentences so the last
+    // report can compare a 1-sentence unflagged report against a 1-sentence retroactive tie.
+    const paragraphs = Array.from({ length: 150 }, (_, p) =>
+      Array.from(
+        { length: 10 },
+        (__, s) => `Berth ${p * 10 + s + 1} handled ${400 + ((p * 10 + s) % 500)} units.`,
+      ).join(" "),
+    );
+    const baselineSentence = "Berth 1501 handled 450 units.";
+    const tieSentence = "Berth 1502 handled 460 units.";
+    const tailSentence = "Berth 1503 handled 470 units.";
+    const markdown = [
+      openingBefore,
+      "## North Terminal",
+      ...paragraphs,
+      baselineSentence,
+      tieSentence,
+      tailSentence,
+    ].join("\n\n");
+
+    const env = await setupEnv(markdown);
+    try {
+      const countRootReads = async (fn: () => Promise<void>): Promise<number> => {
+        let reads = 0;
+        const orig = Y.XmlFragment.prototype.toArray;
+        const spy = vi.spyOn(Y.XmlFragment.prototype, "toArray").mockImplementation(function (
+          this: Y.XmlFragment,
+        ) {
+          if (!(this instanceof Y.XmlElement)) reads += 1;
+          return orig.call(this);
+        });
+        try {
+          await fn();
+          return reads;
+        } finally {
+          spy.mockRestore();
+        }
+      };
+
+      let page = structured<DrawnPage>(
+        await env.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: env.mindId },
+        }),
+      );
+      let reportedUnflagged = 0;
+      let unflaggedLastReads = 0;
+      let tiedLastReads = 0;
+
+      while (page.task && page.sentences && page.sentences.length > 0) {
+        const batch = page.sentences;
+        const baselineItem = batch.find((s) => s.text === baselineSentence);
+        const tieItem = batch.find((s) => s.text === tieSentence);
+        const tailItem = batch.find((s) => s.text === tailSentence);
+        if (!baselineItem && !tieItem && !tailItem) {
+          page = structured<ReportOut>(
+            await env.agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: env.mindId,
+                task: page.task,
+                results: batch.map((s) => ({
+                  n: s.n,
+                  verdict: "supported",
+                  cites: [env.citeEn],
+                })),
+              },
+            }),
+          );
+          reportedUnflagged += batch.length;
+          continue;
+        }
+
+        const earlierOnPage = batch.filter(
+          (s) => s.text !== baselineSentence && s.text !== tieSentence && s.text !== tailSentence,
+        );
+        if (earlierOnPage.length > 0) {
+          await env.agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: env.mindId,
+              task: page.task,
+              results: earlierOnPage.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [env.citeEn],
+              })),
+            },
+          });
+          reportedUnflagged += earlierOnPage.length;
+        }
+
+        if (baselineItem) {
+          unflaggedLastReads = await countRootReads(async () => {
+            const res = structured<ReportOut>(
+              await env.agent.callTool({
+                name: "report_check",
+                arguments: {
+                  mindId: env.mindId,
+                  task: page.task ?? "",
+                  results: [
+                    {
+                      n: baselineItem.n,
+                      verdict: "supported",
+                      cites: [env.citeEn],
+                    },
+                  ],
+                },
+              }),
+            );
+            expect(res.marked).toBe(1);
+            if (!tieItem) page = res;
+          });
+          reportedUnflagged += 1;
+          if (!tieItem) continue;
+        }
+
+        expect(reportedUnflagged).toBeGreaterThanOrEqual(1501);
+        expect(tieItem).toBeDefined();
+
+        // Report `tieSentence` with `opening: true` while `tailSentence` stays open, retroactively tying 1,501 earlier results.
+        tiedLastReads = await countRootReads(async () => {
+          const tieReport = structured<ReportOut>(
+            await env.agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: env.mindId,
+                task: page.task ?? "",
+                results: [
+                  {
+                    n: tieItem?.n ?? 1,
+                    verdict: "supported",
+                    cites: [env.citeEn],
+                    opening: true,
+                  },
+                ],
+              },
+            }),
+          );
+          expect(tieReport.marked).toBe(1);
+        });
+        break;
+      }
+
+      // Retroactively tying 1,501 marks adds exactly 1 read of the Note's marks (never 1,501).
+      expect(unflaggedLastReads).toBeGreaterThan(0);
+      expect(tiedLastReads - unflaggedLastReads).toBe(1);
+
+      retypeParagraph(env.client, openingBefore, openingAfter);
+      const after = await needsRecheckSentences(env.core, env.folderId, env.mindId, env.client);
+      expect(after.recheckContext.length).toBe(1502);
+    } finally {
+      await env.cleanup();
+    }
+  }, 60_000);
+
+  // protects=four framing guards in openingTie: untied sections stay untied, already-tied live lines refuse unflagged results, deleted opening lines refuse unflagged results when tied, and a file's changed opening is always refused (#4873); fails_when=any of the four guards is removed
+  it("guards untied sections, already-tied live lines, deleted opening lines, and file checks", async () => {
+    // 1. Tying results of # North never ties results of # South (which nobody flagged).
+    const northOpening = "North figures are in thousands of tonnes.";
+    const southOpening = "South figures are in thousands of tonnes.";
+    const northClaim = "North berth 1 handled 450 units in 2025.";
+    const southClaim = "South berth 1 handled 310 units in 2025.";
+    const twoSectionMd = [
+      "# North",
+      northOpening,
+      "## North Berths",
+      northClaim,
+      "# South",
+      southOpening,
+      "## South Berths",
+      southClaim,
+    ].join("\n\n");
+    const envSections = await setupEnv(twoSectionMd);
+    try {
+      const drawn = structured<DrawnPage>(
+        await envSections.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envSections.mindId },
+        }),
+      );
+      const sentences = drawn.sentences ?? [];
+      // Report South first (untied), then North with opening: true (triggering retroactive tie check).
+      const southItems = sentences.filter((s) => s.text !== northClaim);
+      const northItem = sentences.find((s) => s.text === northClaim);
+      expect(northItem).toBeDefined();
+      await envSections.agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: envSections.mindId,
+          task: drawn.task ?? "",
+          results: southItems.map((s) => ({
+            n: s.n,
+            verdict: "supported",
+            cites: [envSections.citeEn],
+          })),
+        },
+      });
+      await envSections.agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: envSections.mindId,
+          task: drawn.task ?? "",
+          results: [
+            {
+              n: northItem?.n ?? 1,
+              verdict: "supported",
+              cites: [envSections.citeEn],
+              opening: true,
+            },
+          ],
+        },
+      });
+
+      retypeParagraph(envSections.client, southOpening, "South figures are in millions of tonnes.");
+      const afterSouthEdit = await needsRecheckSentences(
+        envSections.core,
+        envSections.folderId,
+        envSections.mindId,
+        envSections.client,
+      );
+      expect(afterSouthEdit.recheckContext).toEqual([]);
+      expect(afterSouthEdit.supported).toContain(southClaim);
+
+      retypeParagraph(envSections.client, northOpening, "North figures are in millions of tonnes.");
+      const afterNorthEdit = await needsRecheckSentences(
+        envSections.core,
+        envSections.folderId,
+        envSections.mindId,
+        envSections.client,
+      );
+      expect(afterNorthEdit.recheckContext).toEqual([northClaim]);
+    } finally {
+      await envSections.cleanup();
+    }
+
+    // 2. Accepting an unflagged result when its live opening lines are already tied is refused.
+    const opening = "All figures are in thousands of tonnes.";
+    const s1 = "Berth 1 handled 450 units in 2025.";
+    const s2 = "Berth 2 handled 620 units in 2025.";
+    const markIntroOnly = async (env: Awaited<ReturnType<typeof setupEnv>>) => {
+      const prep = structured<DrawnPage>(
+        await env.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: env.mindId },
+        }),
+      );
+      const introItem = (prep.sentences ?? []).find((s) => s.text === opening);
+      if (introItem) {
+        await env.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: env.mindId,
+            task: prep.task ?? "",
+            results: [{ n: introItem.n, verdict: "supported", cites: [env.citeEn] }],
+          },
+        });
+      }
+    };
+
+    const envTied = await setupEnv([opening, "## Berths", s1, s2].join("\n\n"));
+    try {
+      await markIntroOnly(envTied);
+      const drawn = structured<DrawnPage>(
+        await envTied.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envTied.mindId },
+        }),
+      );
+      const sentences = drawn.sentences ?? [];
+      expect(sentences.map((s) => s.text)).toEqual([s1, s2]);
+      const item1 = sentences.find((s) => s.text === s1);
+      const item2 = sentences.find((s) => s.text === s2);
+      expect(item1).toBeDefined();
+      expect(item2).toBeDefined();
+      // Report s1 with opening: true so the live opening scope is now tied.
+      const r1 = structured<ReportOut>(
+        await envTied.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envTied.mindId,
+            task: drawn.task ?? "",
+            results: [
+              {
+                n: item1?.n ?? 1,
+                verdict: "supported",
+                cites: [envTied.citeEn],
+                opening: true,
+              },
+            ],
+          },
+        }),
+      );
+      expect(r1.marked).toBe(1);
+
+      // Edit the tied opening while s2 is still held in the same task, then report s2 UNFLAGGED.
+      retypeParagraph(envTied.client, opening, "All figures are in millions of tonnes.");
+      await envTied.client.settled();
+      const r2 = structured<ReportOut & { changed?: number[] }>(
+        await envTied.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envTied.mindId,
+            task: drawn.task ?? "",
+            results: [{ n: item2?.n ?? 2, verdict: "supported", cites: [envTied.citeEn] }],
+          },
+        }),
+      );
+      expect(r2.marked).toBe(0);
+      expect(r2.changed).toEqual([item2?.n]);
+    } finally {
+      await envTied.cleanup();
+    }
+
+    // 3. Accepting an unflagged result when the tied opening lines were deleted is refused.
+    const envDeleted = await setupEnv([opening, "## Berths", s1, s2].join("\n\n"));
+    try {
+      await markIntroOnly(envDeleted);
+      const drawn = structured<DrawnPage>(
+        await envDeleted.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envDeleted.mindId },
+        }),
+      );
+      const sentences = drawn.sentences ?? [];
+      expect(sentences.map((s) => s.text)).toEqual([s1, s2]);
+      const item1 = sentences.find((s) => s.text === s1);
+      const item2 = sentences.find((s) => s.text === s2);
+      expect(item1).toBeDefined();
+      expect(item2).toBeDefined();
+      await envDeleted.agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: envDeleted.mindId,
+          task: drawn.task ?? "",
+          results: [
+            {
+              n: item1?.n ?? 1,
+              verdict: "supported",
+              cites: [envDeleted.citeEn],
+              opening: true,
+            },
+          ],
+        },
+      });
+
+      // Delete the opening paragraph completely while s2 is still held, then report s2 UNFLAGGED.
+      envDeleted.client.doc.transact(() => {
+        envDeleted.client.blocks.delete(0, 1);
+      });
+      await envDeleted.client.settled();
+      const r2 = structured<ReportOut & { changed?: number[] }>(
+        await envDeleted.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envDeleted.mindId,
+            task: drawn.task ?? "",
+            results: [{ n: item2?.n ?? 2, verdict: "supported", cites: [envDeleted.citeEn] }],
+          },
+        }),
+      );
+      expect(r2.marked).toBe(0);
+      expect(r2.changed).toEqual([item2?.n]);
+    } finally {
+      await envDeleted.cleanup();
+    }
+
+    // 4. Accepting a file check's changed opening line (even unflagged) is always refused.
+    const envFile = await setupEnv([opening, "## Berths", s1].join("\n\n"));
+    try {
+      const pages: Record<string, number> = {};
+      for (const child of envFile.client.blocks.toArray()) {
+        if (child instanceof Y.XmlElement) {
+          const blockId = child.getAttribute("id");
+          if (typeof blockId === "string" && blockId !== "") pages[blockId] = 1;
+        }
+      }
+      envFile.client.doc.transact(() => {
+        writeVerification(envFile.client.doc.getMap(MIND_SETTINGS_FIELD), {
+          documentId: "verified-file-opening-test",
+          documentName: "Harbour.docx",
+          pages,
+          claims: null,
+          comments: false,
+        });
+      });
+      await envFile.client.settled();
+
+      await markIntroOnly(envFile);
+      const drawn = structured<DrawnPage>(
+        await envFile.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: envFile.mindId },
+        }),
+      );
+      const sentences = drawn.sentences ?? [];
+      const claimItem = sentences.find((s) => s.text === s1);
+      expect(claimItem).toBeDefined();
+
+      retypeParagraph(envFile.client, opening, "All figures are in millions of tonnes.");
+      await envFile.client.settled();
+      const report = structured<ReportOut & { changed?: number[] }>(
+        await envFile.agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: envFile.mindId,
+            task: drawn.task ?? "",
+            results: [{ n: claimItem?.n ?? 1, verdict: "supported", cites: [envFile.citeEn] }],
+          },
+        }),
+      );
+      expect(report.marked).toBe(0);
+      expect(report.changed).toEqual([claimItem?.n]);
+    } finally {
+      await envFile.cleanup();
     }
   });
 });
