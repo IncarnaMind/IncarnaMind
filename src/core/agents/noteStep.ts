@@ -1,3 +1,4 @@
+import type { NoteReadBatch } from "../../shared/noteRead";
 import type {
   AgentHandedFileInfo,
   AgentSavedFile,
@@ -60,10 +61,16 @@ export type NoteStep =
       going?: true;
       stopped?: true;
       summary: string;
+      /** Bounded names and total count for persisted multi-Document or Folder read steps (#3977, #4818). */
+      readBatch?: NoteReadBatch;
       /** The Document it read, for a single-Document read. */
       documentId?: string;
       /** Unique Document ids read (#3977). */
       documentIds?: readonly string[];
+      /** Persisted percentage read on an older `read_passages` step (#4818). */
+      part?: number;
+      /** Persisted continuation cursor on an older `read_passages` step (#3948, #4818). */
+      next?: string;
       /** The Note it wrote or changed, other than the one in front. */
       mindId?: string;
       /** How many changes it left waiting there. */

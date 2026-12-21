@@ -7,6 +7,7 @@
 interface Fence {
   readonly char: "`" | "~";
   readonly len: number;
+  readonly containerIndent: number;
   readonly maxCloseIndent: number;
 }
 
@@ -21,10 +22,13 @@ type LinePhase =
 
 const isDigit = (ch: string): boolean => ch >= "0" && ch <= "9";
 const isBullet = (ch: string): boolean => ch === "-" || ch === "*" || ch === "+";
+const isThematicChar = (ch: string): ch is "-" | "*" | "_" =>
+  ch === "-" || ch === "*" || ch === "_";
 const tabWidth = (col: number): number => 4 - (col % 4);
 
 export interface ReplyFenceTracker {
   readonly inFence: boolean;
+  readonly containerIndent: number;
   feed(text: string): void;
   finishLine(): void;
   resetLine(): void;
@@ -34,6 +38,7 @@ export interface ReplyFenceTracker {
 export function createReplyFenceTracker(): ReplyFenceTracker {
   let fence: Fence | null = null;
   let listIndents: number[] = [];
+  let inParagraph = false;
   let phase: LinePhase = "indent";
   let col = 0;
   let markerIndent = 0;
@@ -45,6 +50,9 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
   let runChar: "`" | "~" = "`";
   let runLen = 0;
   let infoHasBacktick = false;
+  let tbChar: "-" | "*" | "_" | null = null;
+  let tbCount = 0;
+  let tbIndent = 0;
 
   const currentListIndent = (): number => listIndents.at(-1) ?? 0;
 
@@ -65,11 +73,20 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     spaceAfterMarker = 0;
     runLen = 0;
     infoHasBacktick = false;
+    tbChar = null;
+    tbCount = 0;
+    tbIndent = 0;
   };
 
   const startContentAfterList = (ch: string, contentCol: number, inFenceRange: boolean): void => {
     popListIndents(markerIndent);
     listIndents.push(contentCol);
+    inParagraph = false;
+    if (inFenceRange && tbChar === null && isThematicChar(ch)) {
+      tbChar = ch;
+      tbCount = 1;
+      tbIndent = contentCol;
+    }
     if (inFenceRange && (ch === "`" || ch === "~")) {
       runChar = ch;
       runLen = 1;
@@ -89,6 +106,13 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
 
   const feedChar = (ch: string): void => {
     if (ch === "\r") return;
+    if (tbChar !== null) {
+      if (ch === tbChar) {
+        tbCount += 1;
+      } else if (ch !== " " && ch !== "\t") {
+        tbChar = null;
+      }
+    }
     if (phase === "text" || phase === "invalid") return;
     if (phase === "fence-after") {
       if (fence !== null) {
@@ -121,16 +145,28 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
         return;
       }
       if (fence !== null) {
-        if (col <= fence.maxCloseIndent && ch === fence.char) {
-          runChar = ch;
-          runLen = 1;
-          phase = "fence-run";
+        if (col < fence.containerIndent) {
+          // CommonMark: a non-blank line indented less than the enclosing list item ends the
+          // list item and its fenced code block, then is parsed outside that fence.
+          fence = null;
+          popListIndents(col);
         } else {
-          phase = "invalid";
+          if (col <= fence.maxCloseIndent && ch === fence.char) {
+            runChar = ch;
+            runLen = 1;
+            phase = "fence-run";
+          } else {
+            phase = "invalid";
+          }
+          return;
         }
-        return;
       }
       const maxIndent = currentListIndent() + 3;
+      if (col <= maxIndent && isThematicChar(ch)) {
+        tbChar = ch;
+        tbCount = 1;
+        tbIndent = col;
+      }
       if (col <= maxIndent && (isBullet(ch) || isDigit(ch))) {
         markerIndent = col;
         markerKind = isDigit(ch) ? "ordered" : "bullet";
@@ -191,6 +227,9 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     get inFence() {
       return fence !== null;
     },
+    get containerIndent() {
+      return fence?.containerIndent ?? 0;
+    },
     feed(text: string) {
       for (let i = 0; i < text.length; i += 1) {
         feedChar(text[i] ?? "");
@@ -198,26 +237,50 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     },
     finishLine() {
       if (fence === null) {
-        if (
+        if (phase === "indent") {
+          inParagraph = false;
+        } else if (tbChar !== null && tbCount >= 3) {
+          popListIndents(tbIndent);
+          inParagraph = false;
+        } else if (
           (phase === "list-marker" &&
             (markerKind === "bullet" || markerKind === "ordered-delim")) ||
           phase === "list-space"
         ) {
-          popListIndents(markerIndent);
-          listIndents.push(markerIndent + markerWidth + 1);
+          // CommonMark §5.2: an empty list item cannot interrupt a paragraph; a lone "-" or "- "
+          // after a paragraph line is a Setext heading underline (ends the paragraph, opens no list).
+          if (!inParagraph) {
+            popListIndents(markerIndent);
+            listIndents.push(markerIndent + markerWidth + 1);
+            inParagraph = false;
+          } else if (markerKind === "bullet" && tbChar === "-") {
+            inParagraph = false;
+          }
         } else if (
           (phase === "fence-run" || phase === "fence-after") &&
           runLen >= 3 &&
           !(runChar === "`" && infoHasBacktick)
         ) {
-          fence = { char: runChar, len: runLen, maxCloseIndent: currentListIndent() + 3 };
+          const containerIndent = currentListIndent();
+          fence = {
+            char: runChar,
+            len: runLen,
+            containerIndent,
+            maxCloseIndent: containerIndent + 3,
+          };
+          inParagraph = false;
+        } else if (inParagraph || col < currentListIndent() + 4) {
+          inParagraph = true;
         }
-      } else if (
-        (phase === "fence-run" || phase === "fence-after") &&
-        runChar === fence.char &&
-        runLen >= fence.len
-      ) {
-        fence = null;
+      } else {
+        inParagraph = false;
+        if (
+          (phase === "fence-run" || phase === "fence-after") &&
+          runChar === fence.char &&
+          runLen >= fence.len
+        ) {
+          fence = null;
+        }
       }
       resetLine();
     },
@@ -225,6 +288,7 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     resetAll() {
       fence = null;
       listIndents = [];
+      inParagraph = false;
       resetLine();
     },
   };

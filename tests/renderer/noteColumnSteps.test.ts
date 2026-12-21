@@ -2803,4 +2803,41 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       { icon: "search", text: "在你的文档中搜索了“berth”" },
     ]);
   });
+
+  // protects=persisted pre-#4811 read_passages steps render their readBatch folder/multi-Document label via ReadLabel (#4818); fails_when=old read_passages steps fall back to plain summary without ReadLabel parts
+  test("renders persisted pre-#4811 read_passages readBatch detail via ReadLabel", async () => {
+    const turn = makeTurn("turn-old-read-batch", {
+      outcome: "landed",
+      reply: "Summarised.",
+      steps: [
+        {
+          kind: "call",
+          tool: "read_passages",
+          summary: "raw summary",
+          documentIds: ["d1", "d2", "d3"],
+          readBatch: {
+            names: ["Harbour.md", "Ferry.md"],
+            total: 3,
+            folderId: "f-harbour",
+            folder: "Harbour",
+          },
+          part: 50,
+          next: "p-next",
+        },
+      ],
+    });
+    await renderTurns([turn]);
+    await act(async () => {
+      (
+        container.querySelector(
+          '[data-testid="note-column-steps-toggle"]',
+        ) as HTMLButtonElement | null
+      )?.click();
+    });
+    const list = container.querySelector('[data-testid="note-column-steps-list"]');
+    expect(list?.querySelector(".note-read-parts")).not.toBeNull();
+    expect(list?.textContent).toContain("Harbour");
+    expect(list?.textContent).toContain("3");
+    expect(list?.textContent).not.toContain("raw summary");
+  });
 });

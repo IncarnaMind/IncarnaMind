@@ -694,17 +694,23 @@ async function runFullJourney(
       await expect(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="unsupported"]'),
       ).toHaveCount(1);
-      // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes.
-      // Note Citation numbers default to hidden (#4155), so assert attachment rather than chip visibility.
+      // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes,
+      // then turn Citation numbers on briefly to verify the first Citation is actually visible (#4818).
       const addAllCard = await checkCard(window, focusedGroup);
       const addAll = addAllCard.getByTestId("found-passages-add");
       await expect(addAll).toBeVisible({ timeout: 30_000 });
       await pointAndClick(window, addAll);
       press();
       await expect(addAll).toHaveCount(0, { timeout: 30_000 });
-      await expect(frontMind(window).getByTestId("citation").first()).toBeAttached({
-        timeout: 30_000,
-      });
+      await window.keyboard.press("Escape");
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          user: { citationNumbers: true },
+        }),
+      );
+      const firstCitation = frontMind(window).getByTestId("citation").first();
+      await expect(firstCitation).toBeVisible({ timeout: 30_000 });
+      await expect(firstCitation.getByTestId("citation-chip")).toHaveText(/\d/);
       await captureStill(
         app,
         window,
@@ -714,7 +720,11 @@ async function runFullJourney(
         height,
         captureBothWidths,
       );
-      await window.keyboard.press("Escape");
+      await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+          user: { citationNumbers: false },
+        }),
+      );
     },
   );
 

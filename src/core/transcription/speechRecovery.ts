@@ -54,6 +54,22 @@ export function timedWords(tokens: readonly string[], timestamps: readonly numbe
   return words;
 }
 
+/**
+ * Drains ready stretches from a detector, skipping any held earlier stretch that ended at or
+ * before `cutAt` when a later stretch follows so it never steals the active stretch's id or live
+ * words (#4520).
+ */
+export function readyStretches(
+  detector: { next(): { start: number; samples: Float32Array } | null },
+  cutAt: number,
+): { start: number; samples: Float32Array }[] {
+  const ended: { start: number; samples: Float32Array }[] = [];
+  for (let found = detector.next(); found; found = detector.next()) ended.push(found);
+  return ended.filter(
+    (found, index) => found.start + found.samples.length > cutAt || index === ended.length - 1,
+  );
+}
+
 /** Shifts stream-relative live word timestamps into coordinates relative to `startMs`. */
 export function relativeHeardWords(
   words: readonly HeardWord[] | undefined,
