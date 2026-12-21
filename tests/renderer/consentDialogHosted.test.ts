@@ -178,6 +178,43 @@ describe("short hosted-agents ConsentDialog (#4850)", () => {
     expect(el.querySelector('[data-testid="consent-codex-note"]')).not.toBeNull();
   });
 
+  it("shows OpenCode's opencode.ai line at once outside closed Details and reflects Folder scope in the sentence", async () => {
+    mockPairings = [
+      {
+        id: "p-oc",
+        name: "OpenCode",
+        client: "opencode",
+        folderIds: ["folder-1"],
+        propose: false,
+        lastUsedAt: null,
+        createdAt: "2026-12-21T00:00:00.000Z",
+      },
+    ];
+    const request: ConsentRequest = {
+      requestId: "req-oc",
+      flow: {
+        id: "hosted-agents",
+        service: { id: "agent:p-oc", name: "OpenCode", agentClient: "opencode" },
+        sends: ["scoped-passages", "scoped-minds", "note-requests", "selection", "own-ai-context"],
+      },
+      newKinds: ["scoped-passages", "scoped-minds", "note-requests", "selection", "own-ai-context"],
+    };
+
+    const el = await renderConsent(request, "en");
+    const line = el.querySelector('[data-testid="consent-hosted-line"]');
+    expect(line?.textContent).toBe(
+      "It can read the Folders you share. What you ask and what it reads go to the AI model OpenCode uses.",
+    );
+    const details = el.querySelector(
+      '[data-testid="consent-details"]',
+    ) as HTMLDetailsElement | null;
+    expect(details?.hasAttribute("open")).toBe(false);
+    const openCodeNote = el.querySelector('[data-testid="consent-opencode-note"]');
+    expect(openCodeNote).not.toBeNull();
+    expect(openCodeNote?.textContent).toContain("opencode.ai");
+    expect(details?.contains(openCodeNote)).toBe(false);
+  });
+
   it("leaves non-hosted-agents ConsentDialog flows unchanged without collapsing into Details", async () => {
     const request: ConsentRequest = {
       requestId: "req-chat",

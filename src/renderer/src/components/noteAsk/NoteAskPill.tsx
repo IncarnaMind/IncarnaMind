@@ -183,7 +183,7 @@ export function NoteAskPill({
   const working = ask.state === "working";
   const seconds = useSeconds(ask.startedAt, working);
   const [question] = ask.questions;
-  const announce = useAnnounce(question, ask.agent);
+  const announce = useAnnounce(question, ask.agent, mindId);
   // Undone, the change the line reports is no longer in the Note: the line goes, and the
   // conversation keeps the reply. Redo brings both back (`useLineBackOnRedo`).
   const undone = useAskedState(ask.turnId ?? "", ask.mindId) === "undone";

@@ -26,9 +26,11 @@ import type { AgentToolName } from "./noteTurns";
  */
 export interface NoteActionOurTool {
   tool: AgentToolName;
-  /** True when the target Note is the Note this conversation is in ("this note"). */
+  /** Resolved target Note id when this Tool targets a specific Note (#4850). */
+  mindId?: string;
+  /** True when the target Note is the Note the request belongs to (checked against the Note in front). */
   thisNote?: true;
-  /** Target Note title, Document name, file name, or search query when not "this note". */
+  /** Target Note title, Document name, file name, or search query. */
   target?: string;
 }
 

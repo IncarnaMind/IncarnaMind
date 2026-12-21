@@ -5,10 +5,11 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { NoteQuestion } from "../../src/core/api";
+import { AGENT_TOOLS, type NoteAnswered, type NoteQuestion } from "../../src/core/api";
 import { actionOfAcpTool } from "../../src/main/acpAsks";
 import { actionOfOpenCodeTool } from "../../src/main/opencodeAsks";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { translate } from "../../src/shared/i18n";
 
 const SERVER = "incarnamind_note";
 const places: Places = { folders: ["/tmp/conv"], home: "/Users/test" };
@@ -74,7 +75,12 @@ afterEach(async () => {
   useAppStore.setState({ settings: { language: "en" } } as never);
 });
 
-async function renderCard(question: NoteQuestion, agent: string, language: "en" | "zh-CN" = "en") {
+async function renderCard(
+  question: NoteQuestion,
+  agent: string,
+  language: "en" | "zh-CN" = "en",
+  mindId = "m-1",
+) {
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language } } as never);
   const { QuestionCard } = await import("../../src/renderer/src/components/noteAsk/OwnAsk");
@@ -90,7 +96,7 @@ async function renderCard(question: NoteQuestion, agent: string, language: "en" 
           mindId: string;
           conversationId: string;
         }>,
-        { question, agent, mindId: "m-1", conversationId: "c-1" },
+        { question, agent, mindId, conversationId: "c-1" },
       ),
     );
   });
@@ -247,7 +253,7 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
           { name: "mindId", value: "m-1" },
           { name: "named", value: "true" },
         ],
-        ourTool: { tool: "read_mind", thisNote: true },
+        ourTool: { tool: "read_mind", mindId: "m-1", thisNote: true, target: "Current draft" },
       }),
       "Antigravity",
       "en",
@@ -310,7 +316,7 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
         value: "read_mind",
         server: SERVER,
         input: [{ name: "mindId", value: "m-1" }],
-        ourTool: { tool: "read_mind", thisNote: true },
+        ourTool: { tool: "read_mind", mindId: "m-1", thisNote: true, target: "Current draft" },
       }),
       "Antigravity",
       "zh-CN",
@@ -350,7 +356,12 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
         value: "check_mind_yourself",
         server: SERVER,
         input: [{ name: "mindId", value: "m-1" }],
-        ourTool: { tool: "check_mind_yourself", thisNote: true },
+        ourTool: {
+          tool: "check_mind_yourself",
+          mindId: "m-1",
+          thisNote: true,
+          target: "Current draft",
+        },
       }),
       "Antigravity",
       "en",
@@ -400,5 +411,249 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
     expect(unknownTool.querySelector('[data-testid="own-ask-facts"]')?.textContent).toBe(
       `“unknown_tool” on “${SERVER}”, set up in Antigravity`,
     );
+  });
+
+  it("says 'this note' only when the target id matches the note in front (review inputs A & B, plus check_this_note)", async () => {
+    // Input A: request on "Composer sync note" ("m-a"), user switches to "Beta letter" ("m-b").
+    const actionA: NoteQuestion["action"] = {
+      kind: "tool",
+      value: "propose_changes",
+      server: SERVER,
+      input: [{ name: "mindId", value: "m-a" }],
+      ourTool: {
+        tool: "propose_changes",
+        mindId: "m-a",
+        thisNote: true,
+        target: "Composer sync note",
+      },
+    };
+    const overBeta = await renderCard(makeQuestion(actionA), "Qwen Code", "en", "m-b");
+    expect(overBeta.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change “Composer sync note”",
+    );
+    expect(overBeta.querySelector(".own-ask-headline")?.textContent).not.toContain("this note");
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    const overSelf = await renderCard(makeQuestion(actionA), "Qwen Code", "en", "m-a");
+    expect(overSelf.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change this note",
+    );
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    // Input B: propose_changes with unknown target (no input or wrong key mind_id) -> "a note" / "一篇笔记".
+    const unknownTarget: NoteQuestion["action"] = {
+      kind: "tool",
+      value: "propose_changes",
+      server: SERVER,
+      input: [{ name: "mind_id", value: "m-a" }],
+      ourTool: { tool: "propose_changes" },
+    };
+    const unknownEn = await renderCard(makeQuestion(unknownTarget), "Qwen Code", "en", "m-a");
+    expect(unknownEn.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change a note",
+    );
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    const unknownZh = await renderCard(makeQuestion(unknownTarget), "Qwen Code", "zh-CN", "m-a");
+    expect(unknownZh.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code 想修改一篇笔记",
+    );
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    // check_this_note has no mindId input by design: uses the request's note by the same front-note rule.
+    const checkThis: NoteQuestion["action"] = {
+      kind: "tool",
+      value: "check_this_note",
+      server: SERVER,
+      ourTool: {
+        tool: "check_this_note",
+        mindId: "m-a",
+        thisNote: true,
+        target: "Composer sync note",
+      },
+    };
+    const checkOnFront = await renderCard(makeQuestion(checkThis), "Antigravity", "en", "m-a");
+    expect(checkOnFront.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Antigravity wants to check this note",
+    );
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    const checkAway = await renderCard(makeQuestion(checkThis), "Antigravity", "en", "m-b");
+    expect(checkAway.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Antigravity wants to check “Composer sync note”",
+    );
+  });
+
+  it("renders update_canvas as change a page / 修改页面 and emits no double full stop in useAnnounce", async () => {
+    const updateEn = await renderCard(
+      makeQuestion({
+        kind: "tool",
+        value: "update_canvas",
+        server: SERVER,
+        ourTool: { tool: "update_canvas" },
+      }),
+      "Antigravity",
+      "en",
+    );
+    expect(updateEn.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Antigravity wants to change a page",
+    );
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    const updateZh = await renderCard(
+      makeQuestion({
+        kind: "tool",
+        value: "update_canvas",
+        server: SERVER,
+        ourTool: { tool: "update_canvas" },
+      }),
+      "Antigravity",
+      "zh-CN",
+    );
+    expect(updateZh.querySelector(".own-ask-headline")?.textContent).toBe("Antigravity 想修改页面");
+
+    await act(() => root?.unmount());
+    root = null;
+    container?.remove();
+
+    const { useAnnounce } = await import("../../src/renderer/src/components/noteAsk/OwnAsk");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    let announced = "";
+    function Probe({ q }: { q: NoteQuestion }) {
+      announced = useAnnounce(q, "Antigravity", "m-1");
+      return null;
+    }
+    const q = makeQuestion({
+      kind: "tool",
+      value: "propose_changes",
+      server: SERVER,
+      ourTool: { tool: "propose_changes", mindId: "m-1", thisNote: true, target: "Draft" },
+    });
+    for (const language of ["en", "zh-CN"] as const) {
+      useAppStore.setState({ settings: { language } } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(createElement(Probe, { q }));
+      });
+      expect(announced, language).not.toContain("..");
+      expect(announced, language).not.toContain("。。");
+      await act(() => root?.unmount());
+      root = null;
+      container?.remove();
+    }
+  });
+
+  it("renders every IncarnaMind Tool in the negative for deny, stopped, refused and closed in EN and zh-CN with no past-tense words", async () => {
+    const { OwnStepText } = await import("../../src/renderer/src/components/noteAsk/OwnStepText");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const endings: readonly NoteAnswered[] = ["deny", "stopped", "refused", "closed"];
+    const enPastTense =
+      /\b(Changed|Read|Searched|Added|Made|Checked|Saved|Looked|Organized|Worked|Showed|Updated)\b/;
+    const zhPastTense = /了/;
+
+    for (const language of ["en", "zh-CN"] as const) {
+      useAppStore.setState({ settings: { language } } as never);
+      for (const tool of AGENT_TOOLS) {
+        const ourTool =
+          tool === "propose_changes" ||
+          tool === "read_mind" ||
+          tool === "check_mind" ||
+          tool === "check_this_note" ||
+          tool === "check_mind_yourself"
+            ? { tool, mindId: "m-1", thisNote: true as const, target: "Harbour review" }
+            : tool === "search"
+              ? { tool, target: "salary" }
+              : { tool };
+        for (const by of endings) {
+          container = document.createElement("div");
+          document.body.append(container);
+          root = createRoot(container);
+          await act(async () => {
+            root?.render(
+              createElement(OwnStepText, {
+                action: { kind: "tool", value: tool, server: SERVER, ourTool },
+                by,
+                frontMindId: "m-1",
+                className: "step",
+              }),
+            );
+          });
+          const text = container.querySelector(".own-step-fixed")?.textContent ?? "";
+          if (language === "en") {
+            expect(text, `${language} ${tool} ${by}`).toMatch(/^Didn’t /);
+            expect(text, `${language} ${tool} ${by}`).not.toMatch(enPastTense);
+          } else {
+            expect(text, `${language} ${tool} ${by}`).toMatch(/^未/);
+            expect(text, `${language} ${tool} ${by}`).not.toMatch(zhPastTense);
+          }
+          await act(() => root?.unmount());
+          root = null;
+          container?.remove();
+        }
+      }
+    }
+
+    // Check concrete examples from the spec, including away-from-front note naming and search query.
+    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+    const { ourToolStepText } = await import(
+      "../../src/renderer/src/components/noteAsk/ownToolCardWords"
+    );
+    expect(
+      ourToolStepText(
+        tEn,
+        { tool: "propose_changes", mindId: "m-1", thisNote: true, target: "Composer sync note" },
+        "didnt",
+        "m-1",
+      ),
+    ).toBe("Didn’t change this note");
+    expect(
+      ourToolStepText(
+        tEn,
+        { tool: "propose_changes", mindId: "m-1", thisNote: true, target: "Composer sync note" },
+        "didnt",
+        "m-2",
+      ),
+    ).toBe("Didn’t change “Composer sync note”");
+    expect(ourToolStepText(tEn, { tool: "search", target: "salary" }, "didnt", "m-1")).toBe(
+      "Didn’t search your Documents for “salary”",
+    );
+    expect(
+      ourToolStepText(
+        tZh,
+        { tool: "propose_changes", mindId: "m-1", thisNote: true, target: "Harbour review" },
+        "didnt",
+        "m-1",
+      ),
+    ).toBe("未修改这篇笔记");
+    expect(ourToolStepText(tZh, { tool: "search", target: "salary" }, "didnt", "m-1")).toBe(
+      "未在你的文档中搜索“salary”",
+    );
+    expect(ourToolStepText(tEn, { tool: "update_canvas" }, "didnt", "m-1")).toBe(
+      "Didn’t change a page",
+    );
+    expect(ourToolStepText(tZh, { tool: "update_canvas" }, "didnt", "m-1")).toBe("未修改页面");
   });
 });

@@ -11,82 +11,92 @@ const codeOf = (mark: string) => `⟨U+${mark.charCodeAt(0).toString(16).toUpper
 const cleanTarget = (target: string | undefined): string =>
   target ? visible(target).replace(QUOTES, codeOf).trim() : "";
 
-/** Plain-words ask card heading for one of IncarnaMind's own Tools (#4850). */
-export function ourToolFirstLine(t: Translate, ourTool: NoteActionOurTool, agent: string): string {
-  const { tool, thisNote } = ourTool;
+const isFrontThisNote = (ourTool: NoteActionOurTool, frontMindId?: string): boolean =>
+  ourTool.thisNote === true &&
+  ourTool.mindId !== undefined &&
+  frontMindId !== undefined &&
+  ourTool.mindId === frontMindId;
+
+/** Base verb phrase for one of IncarnaMind's own Tools, shared by ask headings and not-run steps (#4850). */
+export function ourToolPhrase(
+  t: Translate,
+  ourTool: NoteActionOurTool,
+  frontMindId?: string,
+): string {
+  const { tool } = ourTool;
+  const thisNote = isFrontThisNote(ourTool, frontMindId);
   const target = cleanTarget(ourTool.target);
   switch (tool) {
     case "read_mind":
-      if (thisNote) return t("ownAsk.wants.our.read_mind.this", { agent });
-      return target
-        ? t("ownAsk.wants.our.read_mind.named", { agent, target })
-        : t("ownAsk.wants.our.read_mind", { agent });
+      if (thisNote) return t("ownAsk.our.read_mind.this");
+      return target ? t("ownAsk.our.read_mind.named", { target }) : t("ownAsk.our.read_mind");
     case "propose_changes":
-      if (thisNote) return t("ownAsk.wants.our.propose_changes.this", { agent });
+      if (thisNote) return t("ownAsk.our.propose_changes.this");
       return target
-        ? t("ownAsk.wants.our.propose_changes.named", { agent, target })
-        : t("ownAsk.wants.our.propose_changes", { agent });
+        ? t("ownAsk.our.propose_changes.named", { target })
+        : t("ownAsk.our.propose_changes");
     case "create_mind":
-      return target
-        ? t("ownAsk.wants.our.create_mind.named", { agent, target })
-        : t("ownAsk.wants.our.create_mind", { agent });
+      return target ? t("ownAsk.our.create_mind.named", { target }) : t("ownAsk.our.create_mind");
     case "check_mind":
     case "check_this_note":
     case "check_mind_yourself":
-      if (thisNote) return t("ownAsk.wants.our.check_mind.this", { agent });
-      return target
-        ? t("ownAsk.wants.our.check_mind.named", { agent, target })
-        : t("ownAsk.wants.our.check_mind", { agent });
+      if (thisNote) return t("ownAsk.our.check_mind.this");
+      return target ? t("ownAsk.our.check_mind.named", { target }) : t("ownAsk.our.check_mind");
     case "read_passages":
       return target
-        ? t("ownAsk.wants.our.read_passages.named", { agent, target })
-        : t("ownAsk.wants.our.read_passages", { agent });
+        ? t("ownAsk.our.read_passages.named", { target })
+        : t("ownAsk.our.read_passages");
     case "search":
-      return target
-        ? t("ownAsk.wants.our.search.named", { agent, target })
-        : t("ownAsk.wants.our.search", { agent });
+      return target ? t("ownAsk.our.search.named", { target }) : t("ownAsk.our.search");
     case "ask":
-      return t("ownAsk.wants.our.search", { agent });
+      return t("ownAsk.our.search");
     case "cite":
     case "check_citations":
-      return t("ownAsk.wants.our.cite", { agent });
+      return t("ownAsk.our.cite");
     case "show_citation":
-      return t("ownAsk.wants.our.show_citation", { agent });
+      return t("ownAsk.our.show_citation");
     case "list_sorting":
-      return t("ownAsk.wants.our.list_sorting", { agent });
+      return t("ownAsk.our.list_sorting");
     case "propose_sorting":
-      return t("ownAsk.wants.our.propose_sorting", { agent });
+      return t("ownAsk.our.propose_sorting");
     case "list_minds":
-      return t("ownAsk.wants.our.list_minds", { agent });
+      return t("ownAsk.our.list_minds");
     case "report_check":
-      return t("ownAsk.wants.our.report_check", { agent });
+      return t("ownAsk.our.report_check");
     case "calculate":
     case "run_analysis":
-      return t("ownAsk.wants.our.run_analysis", { agent });
+      return t("ownAsk.our.run_analysis");
     case "publish_canvas":
+      return t("ownAsk.our.publish_canvas");
     case "update_canvas":
-      return t("ownAsk.wants.our.publish_canvas", { agent });
+      return t("ownAsk.our.update_canvas");
     case "read_canvas":
-      return t("ownAsk.wants.our.read_canvas", { agent });
+      return t("ownAsk.our.read_canvas");
     case "read_request":
-      return t("ownAsk.wants.our.read_request", { agent });
+      return t("ownAsk.our.read_request");
     case "hand_over_file":
       return target
-        ? t("ownAsk.wants.our.hand_over_file.named", { agent, target })
-        : t("ownAsk.wants.our.hand_over_file", { agent });
+        ? t("ownAsk.our.hand_over_file.named", { target })
+        : t("ownAsk.our.hand_over_file");
     case "save_as_word":
-      return target
-        ? t("ownAsk.wants.our.save_as_word.named", { agent, target })
-        : t("ownAsk.wants.our.save_as_word", { agent });
+      return target ? t("ownAsk.our.save_as_word.named", { target }) : t("ownAsk.our.save_as_word");
     case "read_deck":
-      return target
-        ? t("ownAsk.wants.our.read_deck.named", { agent, target })
-        : t("ownAsk.wants.our.read_deck", { agent });
+      return target ? t("ownAsk.our.read_deck.named", { target }) : t("ownAsk.our.read_deck");
     case "propose_deck_changes":
       return target
-        ? t("ownAsk.wants.our.propose_deck_changes.named", { agent, target })
-        : t("ownAsk.wants.our.propose_deck_changes", { agent });
+        ? t("ownAsk.our.propose_deck_changes.named", { target })
+        : t("ownAsk.our.propose_deck_changes");
   }
+}
+
+/** Plain-words ask card heading for one of IncarnaMind's own Tools (#4850). */
+export function ourToolFirstLine(
+  t: Translate,
+  ourTool: NoteActionOurTool,
+  agent: string,
+  frontMindId?: string,
+): string {
+  return t("ownAsk.wants.our", { agent, what: ourToolPhrase(t, ourTool, frontMindId) });
 }
 
 /** Short title for screen-reader announcements and step rows of our own Tools. */
@@ -94,7 +104,11 @@ export function ourToolStepText(
   t: Translate,
   ourTool: NoteActionOurTool,
   tense: "doing" | "did" | "didnt" = "doing",
+  frontMindId?: string,
 ): string {
+  if (tense === "didnt") {
+    return t("ownAsk.didnt.our", { what: ourToolPhrase(t, ourTool, frontMindId) });
+  }
   const { tool } = ourTool;
   const target = cleanTarget(ourTool.target);
   if (tense === "doing") {
@@ -113,11 +127,11 @@ export function ourToolShown(action: NoteAction): string {
   return [visible(action.value), ...fields].join("\n");
 }
 
-export function titleText(t: Translate, action: NoteAction): string {
+export function titleText(t: Translate, action: NoteAction, frontMindId?: string): string {
   if (action.question) return t("ownAsk.title.question");
   if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
   if (action.kind === "tool") {
-    if (action.ourTool) return ourToolStepText(t, action.ourTool, "doing");
+    if (action.ourTool) return ourToolStepText(t, action.ourTool, "doing", frontMindId);
     return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
   }
   if (action.kind === "skill") return t("ownAsk.title.skill", { skill: visible(action.value) });
@@ -125,9 +139,15 @@ export function titleText(t: Translate, action: NoteAction): string {
 }
 
 /** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
-export function firstLine(t: Translate, action: NoteAction, agent: string): string {
+export function firstLine(
+  t: Translate,
+  action: NoteAction,
+  agent: string,
+  frontMindId?: string,
+): string {
   if (action.question) return t("ownAsk.wants.question", { agent });
-  if (action.kind === "tool" && action.ourTool) return ourToolFirstLine(t, action.ourTool, agent);
+  if (action.kind === "tool" && action.ourTool)
+    return ourToolFirstLine(t, action.ourTool, agent, frontMindId);
   if (action.kind === "skill")
     return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
   return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {

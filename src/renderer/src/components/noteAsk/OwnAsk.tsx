@@ -1661,7 +1661,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         <div className="approval-head">
           <p id={titleId} className="approval-title">
             <span className="approval-title-text own-ask-headline">
-              {firstLine(t, action, agent)}
+              {firstLine(t, action, agent, mindId)}
             </span>
           </p>
           {facts && (
@@ -2091,7 +2091,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ...(action.background ? [t("ownAsk.runs.background")] : []),
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
   ];
-  const line = firstLine(t, action, agent);
+  const line = firstLine(t, action, agent, mindId);
   const facts = factsWords(t, language, action, agent);
   const showable = shown !== null || content !== "";
   // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
@@ -2535,18 +2535,22 @@ const lastingSaid = ({ label, grants }: { label: string; grants: string | null }
   grants ? `${label} (${grants})` : label;
 
 /** What a screen reader hears as a question arrives, said by the live line it joins. */
-export function useAnnounce(question: NoteQuestion | undefined, agent: string): string {
+export function useAnnounce(
+  question: NoteQuestion | undefined,
+  agent: string,
+  mindId?: string,
+): string {
   const t = useT();
   const language = useLanguage();
   if (!question) return "";
   const { action } = question;
   return t("ownAsk.announce", {
     agent,
-    title: titleText(t, action),
+    title: titleText(t, action, mindId),
     value:
       action.kind === "tool"
         ? action.ourTool
-          ? t("ownAsk.facts.ourStep")
+          ? t("ownAsk.facts.ourStep").replace(/[.。]+$/, "")
           : visible(action.server ?? "")
         : visibleExactly(action.value),
     answers: (question.options && question.options.length > 0

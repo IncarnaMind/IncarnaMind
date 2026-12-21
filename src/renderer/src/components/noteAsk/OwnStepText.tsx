@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import type { NoteAction, NoteAnswered } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
@@ -8,19 +9,26 @@ import { ourToolStepText } from "./ownToolCardWords";
 
 const NOT_RUN: ReadonlySet<NoteAnswered> = new Set(["deny", "refused", "stopped", "closed"]);
 
+/** The Note currently in front, so step rows say "this note" only when it matches (#4850). */
+export const FrontMindContext = createContext<string | undefined>(undefined);
+
 /** A step of the AI's own, as one line: what it did, or didn't, and how its question was answered. */
 export function OwnStepText({
   action,
   by,
   going,
+  frontMindId,
   className,
 }: {
   action: NoteAction;
   by?: NoteAnswered | undefined;
   going?: boolean | undefined;
+  frontMindId?: string | undefined;
   className: string;
 }) {
   const t = useT();
+  const front = useContext(FrontMindContext);
+  const resolvedFront = frontMindId ?? front;
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
   if (action.library) {
@@ -38,7 +46,7 @@ export function OwnStepText({
     );
   }
   if (action.kind === "tool" && action.ourTool) {
-    const text = ourToolStepText(t, action.ourTool, tense);
+    const text = ourToolStepText(t, action.ourTool, tense, resolvedFront);
     return (
       <span
         data-testid="own-step"

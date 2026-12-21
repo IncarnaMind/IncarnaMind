@@ -1065,24 +1065,30 @@ describe("Undo of a second press on Claude Code puts its check's consent back as
     expect(run.runs).toEqual([]);
   });
 
-  it("never asked before the press: taken back after its Undo, so the check keeps the link without asking, until a new press allows it", async () => {
+  it("never asked before the press: still not asked after its Undo, so the next check asks once", async () => {
     const run = runner();
     const started = await written(run.adapter);
     madeBefore(started.dataDir);
     expect(await hosted(started)).toMatchObject({ consent: "not-asked", decidedAt: null });
 
     await pressedAndUndone(started);
-    expect((await hosted(started))?.consent).not.toBe("accepted");
+    const afterUndo = await hosted(started);
+    expect(afterUndo).toMatchObject({ consent: "not-asked", decidedAt: null });
+    expect(afterUndo?.takenBack).toBeUndefined();
     const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+    const off = started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, false);
+    });
     expect(await started.core.checkWithOwnAi(started.mindId)).toEqual({ kind: "link" });
-    expect(asked).toEqual([]);
+    off();
+    expect(asked).toEqual(["hosted-agents"]);
     expect(run.runs).toEqual([]);
 
     await started.core.setUpAgent({ client: "claude-code", folderIds: [started.coast.id] });
     expect((await hosted(started))?.consent).toBe("accepted");
     expect((await started.core.checkWithOwnAi(started.mindId)).kind).toBe("started");
-    expect(asked).toEqual([]);
+    expect(asked).toEqual(["hosted-agents"]);
   });
 
   it("accepted for fewer kinds before the press, as before the check sent more: the same kinds after its Undo", async () => {

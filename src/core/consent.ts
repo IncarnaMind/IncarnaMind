@@ -436,20 +436,19 @@ export function createConsent(
 
     /**
      * Sets each flow's decision for its service back to what `choose` replaced, the User having
-     * taken that choice back: the row as it stood, with its kinds, date and how it was given; where
-     * there was none, the decision made since is taken back as `revoke` takes one back, so the flow
-     * reads as taken back (`takenBack`) until the User allows it again. A decision forgotten since
-     * stays forgotten.
+     * taken that choice back or a setup having failed part-way: the row as it stood, with its
+     * kinds, date and how it was given; where there was no live row before, deletes only the live
+     * row `choose` wrote, leaving any earlier revoked row untouched so "not asked yet" stays "not
+     * asked yet" and "taken back" stays "taken back". A decision forgotten since stays forgotten.
      */
     putBack(replaced: readonly ReplacedDecision[]): void {
-      const at = now();
       db.transaction(() => {
         for (const { flowId, serviceId, row } of replaced) {
           if (row === null) {
             db.run(
-              `UPDATE data_flow_consents SET deleted_at = ?
+              `DELETE FROM data_flow_consents
                WHERE flow = ? AND service_id = ? AND deleted_at IS NULL`,
-              [at, flowId, serviceId],
+              [flowId, serviceId],
             );
             continue;
           }

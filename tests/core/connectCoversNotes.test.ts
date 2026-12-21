@@ -1,9 +1,12 @@
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core";
+import { ALL_SHARED_ID, DATABASE_FILE, type NoteTurnEvent } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { HOSTED_CLIENTS } from "../../src/core/agents";
+import { AGENT_CLIENT_DEFINITIONS } from "../../src/core/agents/clientDefinitions";
 import { enrichOurToolAction } from "../../src/core/agents/ourToolAskTarget";
+import { openDatabase } from "../../src/core/storage";
 import { agentsAdapter, asOlderHostedConnection, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -76,7 +79,20 @@ async function createEnv() {
       .toBeGreaterThanOrEqual(count);
   };
 
-  return { core, start, dataDir, doc, shared, unshared, note, otherNote, run, consents, waitEnded };
+  return {
+    core,
+    start,
+    dataDir,
+    home,
+    doc,
+    shared,
+    unshared,
+    note,
+    otherNote,
+    run,
+    consents,
+    waitEnded,
+  };
 }
 
 describe("connecting any note-conversation AI covers its use in Notes (#4850)", () => {
@@ -293,7 +309,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
     }
   });
 
-  it("leaves no agreement behind when Undo reverses a first-time connect", async () => {
+  it("leaves no agreement behind when Undo reverses a first-time connect, and never gives hosted-agents to non-conversation clients", async () => {
     const env = await createEnv();
     try {
       await env.core.setAgentsEnabled(true);
@@ -314,19 +330,199 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       const flowsAfterUndo = await env.core.listDataFlows();
       expect(flowsAfterUndo.filter(({ flow }) => flow.service.id === serviceId)).toEqual([]);
       expect((await env.core.getAgents()).pairings).toEqual([]);
+      // Direct DB check catches an Undo fault that removes the pairing while leaving hosted-agents accepted.
+      const db = openDatabase(join(env.dataDir, DATABASE_FILE));
+      try {
+        const liveHosted = db.all(
+          "SELECT 1 FROM data_flow_consents WHERE flow = 'hosted-agents' AND service_id = ? AND deleted_at IS NULL",
+          [serviceId],
+        );
+        expect(liveHosted).toEqual([]);
+      } finally {
+        db.close();
+      }
+
+      // Every non-conversation client gets only `agents`, never `hosted-agents`.
+      const hostedSet = new Set<string>(HOSTED_CLIENTS);
+      const nonConversation = AGENT_CLIENT_DEFINITIONS.filter((def) => !hostedSet.has(def.id));
+      expect(nonConversation.length).toBeGreaterThan(0);
+      for (const def of nonConversation) {
+        const { pairing: other } = await env.core.connectAgent({
+          name: def.name || def.id,
+          client: def.id,
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const otherService = `agent:${other.id}`;
+        const flows = await env.core.listDataFlows();
+        expect(
+          flows.find(({ flow }) => flow.id === "agents" && flow.service.id === otherService)
+            ?.consent,
+          `${def.id} agents`,
+        ).toBe("accepted");
+        expect(
+          flows.find(({ flow }) => flow.id === "hosted-agents" && flow.service.id === otherService),
+          `${def.id} must not receive hosted-agents`,
+        ).toBeUndefined();
+      }
     } finally {
       env.core.close();
     }
   });
 
-  it("resolves ourTool targets for current note, another note, new note, document, and ignores lookalikes", () => {
+  it("putBack on Undo or failed config write leaves a pre-change connection not-asked (not takenBack) so the next request asks once", async () => {
+    // 1. Undo after reconnecting two pre-change programs (OpenCode and Kimi Code).
+    for (const client of ["opencode", "kimi-code"] as const) {
+      const env = await createEnv();
+      try {
+        await env.core.setAgentsEnabled(true);
+        const { pairing } = await env.core.connectAgent({
+          name: client,
+          client,
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        asOlderHostedConnection(env.dataDir, pairing.id, "none");
+        const serviceId = `agent:${pairing.id}`;
+
+        // Reconnect and then Undo.
+        const again = await env.core.setUpAgent({
+          client,
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        expect(again.pairing.id).toBe(pairing.id);
+        await env.core.undoAgentSetup(pairing.id);
+
+        const hostedFlow = (await env.core.listDataFlows()).find(
+          ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
+        );
+        expect(hostedFlow, `${client} after Undo`).toMatchObject({
+          consent: "not-asked",
+          decidedAt: null,
+        });
+        expect(hostedFlow?.takenBack, `${client} must not be takenBack after Undo`).toBeUndefined();
+
+        // Next Note request asks once (not skipped as taken back).
+        const asked: string[] = [];
+        const off = env.core.on("consent.requested", (req) => {
+          asked.push(`${req.flow.id}:${req.flow.service.id}`);
+          void env.core.respondToConsent(req.requestId, true);
+        });
+        const started = await env.core.askInNote({
+          mindId: env.note.id,
+          words: `Ask ${client} after Undo`,
+          pairingId: pairing.id,
+        });
+        off();
+        expect(asked, `${client} asks once`).toEqual([`hosted-agents:${serviceId}`]);
+        expect(started.kind, `${client} starts once allowed`).toBe("started");
+        await env.waitEnded(1);
+      } finally {
+        env.core.close();
+      }
+    }
+
+    // 2. Failed config write part-way through reconnecting two pre-change file-setup programs (Kimi Code and Antigravity).
+    const brokenFiles: readonly { client: "kimi-code" | "antigravity"; segments: string[] }[] = [
+      { client: "kimi-code", segments: [".kimi-code", "mcp.json"] },
+      { client: "antigravity", segments: [".gemini", "config", "mcp_config.json"] },
+    ];
+    for (const { client, segments } of brokenFiles) {
+      const env = await createEnv();
+      try {
+        await env.core.setAgentsEnabled(true);
+        const { pairing } = await env.core.connectAgent({
+          name: client,
+          client,
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        asOlderHostedConnection(env.dataDir, pairing.id, "none");
+        const serviceId = `agent:${pairing.id}`;
+
+        // Place a directory at the config file path so writing the config fails part-way (EISDIR).
+        await mkdir(join(env.home, ...segments), { recursive: true });
+
+        await expect(
+          env.core.setUpAgent({ client, folderIds: [ALL_SHARED_ID], propose: true }),
+        ).rejects.toThrow();
+
+        const hostedFlow = (await env.core.listDataFlows()).find(
+          ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
+        );
+        expect(hostedFlow, `${client} after failed config write`).toMatchObject({
+          consent: "not-asked",
+          decidedAt: null,
+        });
+        expect(hostedFlow?.takenBack, `${client} not takenBack`).toBeUndefined();
+
+        const asked: string[] = [];
+        const off = env.core.on("consent.requested", (req) => {
+          asked.push(`${req.flow.id}:${req.flow.service.id}`);
+          void env.core.respondToConsent(req.requestId, true);
+        });
+        const started = await env.core.askInNote({
+          mindId: env.note.id,
+          words: `Ask ${client} after failed write`,
+          pairingId: pairing.id,
+        });
+        off();
+        expect(asked, `${client} asks once after failed write`).toEqual([
+          `hosted-agents:${serviceId}`,
+        ]);
+        expect(started.kind).toBe("started");
+        await env.waitEnded(1);
+      } finally {
+        env.core.close();
+      }
+    }
+
+    // 3. A connection genuinely taken back in Settings > Privacy stays taken back after reconnect + Undo.
+    const env = await createEnv();
+    try {
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.connectAgent({
+        name: "Kimi Code",
+        client: "kimi-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const serviceId = `agent:${pairing.id}`;
+      await env.core.revokeConsent("hosted-agents", serviceId);
+
+      await env.core.setUpAgent({
+        client: "kimi-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      await env.core.undoAgentSetup(pairing.id);
+
+      const hostedFlow = (await env.core.listDataFlows()).find(
+        ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
+      );
+      expect(hostedFlow).toMatchObject({ consent: "not-asked", takenBack: true });
+      const res = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Should not ask or start",
+        pairingId: pairing.id,
+      });
+      expect(res.kind).not.toBe("started");
+      expect(env.consents).toEqual([]);
+    } finally {
+      env.core.close();
+    }
+  });
+
+  it("resolves ourTool targets for current note, another note, unknown input (review inputs A & B), check_this_note, document, and ignores lookalikes", () => {
     const ctx = {
       currentMindId: "note-front",
       titleOf: (id: string) =>
-        id === "note-front" ? "Current draft" : id === "note-other" ? "Harbour review" : "",
+        id === "note-front" ? "Composer sync note" : id === "note-other" ? "Harbour review" : "",
       documentNameOf: (id: string) => (id === "doc-1" ? "Q3 Report.pdf" : ""),
     };
 
+    // Input A: known mindId matching the request's note keeps mindId, thisNote, AND title so away-from-front views name it.
     expect(
       enrichOurToolAction(
         {
@@ -338,7 +534,56 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
         },
         ctx,
       ).ourTool,
-    ).toEqual({ tool: "read_mind", thisNote: true });
+    ).toEqual({
+      tool: "read_mind",
+      mindId: "note-front",
+      thisNote: true,
+      target: "Composer sync note",
+    });
+
+    // Input B: missing input or wrong key (mind_id) is unknown -> never sets thisNote or target.
+    expect(
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          ourTool: { tool: "propose_changes" },
+        },
+        ctx,
+      ).ourTool,
+    ).toEqual({ tool: "propose_changes" });
+
+    expect(
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          input: [{ name: "mind_id", value: "note-front" }],
+          ourTool: { tool: "propose_changes" },
+        },
+        ctx,
+      ).ourTool,
+    ).toEqual({ tool: "propose_changes" });
+
+    // check_this_note has no mindId input by design: carries currentMindId, thisNote, and its title.
+    expect(
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "check_this_note",
+          server: "incarnamind_note",
+          ourTool: { tool: "check_this_note" },
+        },
+        ctx,
+      ).ourTool,
+    ).toEqual({
+      tool: "check_this_note",
+      mindId: "note-front",
+      thisNote: true,
+      target: "Composer sync note",
+    });
 
     expect(
       enrichOurToolAction(
@@ -351,7 +596,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
         },
         ctx,
       ).ourTool,
-    ).toEqual({ tool: "propose_changes", target: "Harbour review" });
+    ).toEqual({ tool: "propose_changes", mindId: "note-other", target: "Harbour review" });
 
     expect(
       enrichOurToolAction(

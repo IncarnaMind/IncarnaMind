@@ -26,19 +26,33 @@ function resolveOurTool(
   input: NoteAction["input"],
   ctx: OurToolTargetContext,
 ): NoteActionOurTool {
+  if (tool === "check_this_note") {
+    const title = ctx.titleOf(ctx.currentMindId).trim();
+    return {
+      tool,
+      mindId: ctx.currentMindId,
+      thisNote: true,
+      ...(title !== "" && { target: title }),
+    };
+  }
   if (
     tool === "read_mind" ||
     tool === "propose_changes" ||
     tool === "check_mind" ||
-    tool === "check_this_note" ||
     tool === "check_mind_yourself"
   ) {
     const targetMindId = fieldOf(input, "mindId");
-    if (targetMindId === "" || targetMindId === ctx.currentMindId) {
-      return { tool, thisNote: true };
-    }
+    if (targetMindId === "") return { tool };
     const title = ctx.titleOf(targetMindId).trim();
-    return title !== "" ? { tool, target: title } : { tool };
+    if (targetMindId === ctx.currentMindId) {
+      return {
+        tool,
+        mindId: targetMindId,
+        thisNote: true,
+        ...(title !== "" && { target: title }),
+      };
+    }
+    return title !== "" ? { tool, mindId: targetMindId, target: title } : { tool };
   }
   if (tool === "create_mind") {
     const title = fieldOf(input, "title");

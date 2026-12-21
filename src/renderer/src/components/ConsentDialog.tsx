@@ -105,6 +105,11 @@ export function ConsentDialog() {
               <p data-testid="consent-hosted-line" className={`${dialogTextClass} shrink-0`}>
                 {t(hostedLineKey, { agent: service })}
               </p>
+              {openCodeRun && (
+                <p data-testid="consent-opencode-note" className={`${dialogTextClass} shrink-0`}>
+                  {t("agents.connect.opencodeServers")}
+                </p>
+              )}
               <details
                 key={request.requestId}
                 data-testid="consent-details"
@@ -123,11 +128,6 @@ export function ConsentDialog() {
                       service,
                     })}
                   </p>
-                  {openCodeRun && (
-                    <p data-testid="consent-opencode-note" className={dialogTextClass}>
-                      {t("agents.connect.opencodeServers")}
-                    </p>
-                  )}
                   <ul className={ruledListClass}>
                     {request.newKinds.map((kind) => (
                       <li key={kind} className="py-2 text-ui text-ink">
