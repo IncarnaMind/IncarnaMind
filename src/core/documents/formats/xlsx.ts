@@ -168,8 +168,9 @@ export async function readWorkbook(
   }
   const struck = struckStyles(styles);
   let looks: WorkbookStyles | undefined;
+  let themeXml: string | undefined;
   if (layout) {
-    const themeXml = themePart && zip.has(themePart) ? await zip.readText(themePart) : undefined;
+    themeXml = themePart && zip.has(themePart) ? await zip.readText(themePart) : undefined;
     looks = readStyles(styles, themeXml ? parseXml(themeXml) : undefined);
   }
 
@@ -401,10 +402,8 @@ export async function readWorkbook(
     if (sheet.layout)
       await readSheetExtras(pkg, parts[index] as string, drawingIds[index], sheet.layout, budget);
   }
-  return {
-    ...read,
-    layout: { styles: looks.cells, defaultFont: looks.defaultFont, activeSheet },
-  };
+  const sheetLayout = { styles: looks.cells, defaultFont: looks.defaultFont, activeSheet };
+  return { ...read, layout: themeXml ? { ...sheetLayout, themeXml } : sheetLayout };
 }
 
 /** A `<col>` element: widths for the indexed sheet, and hidden columns and styles for the look. */

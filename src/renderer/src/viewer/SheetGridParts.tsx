@@ -1,7 +1,12 @@
 import type { CSSProperties } from "react";
+import type {
+  ChartReadResult,
+  ChartSourceRange,
+} from "../../../core/documents/formats/officeChart";
 import type { SheetDrawing } from "../../../core/documents/formats/sheetLayout";
 import { columnName } from "../../../shared/units";
 import type { useT } from "../i18n";
+import { SheetChartDrawing } from "./SheetChartDrawing";
 import {
   CAPTURE_GAP_WIDTH,
   SHEET_HEADER_HEIGHT,
@@ -135,35 +140,102 @@ export function CaptureRowGap({ columns }: { columns: number }) {
   );
 }
 
-/** A picture over the cells, or a placeholder for a chart or a picture that can't be shown. */
-export function Drawing({
-  drawing,
+const DRAWING_OVERSCAN = 240;
+
+/** Renders only drawings intersecting the scrolled viewport (plus frozen-pane drawings), for 60 fps scrolling (#2079). */
+export function SheetDrawingsLayer({
+  drawings,
+  charts,
   rows,
   columns,
+  frozen,
+  view,
   label,
-  raised,
+  onSelectSource,
 }: {
-  drawing: SheetDrawing;
+  drawings: readonly SheetDrawing[] | undefined;
+  charts: ReadonlyMap<string, ChartReadResult>;
   rows: Axis;
   columns: Axis;
+  frozen: { rows: number; columns: number };
+  view: { left: number; top: number; width: number; height: number };
+  label: ReturnType<typeof useT>;
+  onSelectSource: (source: ChartSourceRange) => void;
+}) {
+  if (!drawings || drawings.length === 0) return null;
+  const minX = view.left - DRAWING_OVERSCAN;
+  const maxX = view.left + view.width + DRAWING_OVERSCAN;
+  const minY = view.top - DRAWING_OVERSCAN;
+  const maxY = view.top + view.height + DRAWING_OVERSCAN;
+  return (
+    <>
+      {drawings.map((drawing, index) => {
+        const left = ROW_HEADER_WIDTH + columns.start(drawing.from.column) + drawing.from.x;
+        const top = HEADER_HEIGHT + rows.start(drawing.from.row) + drawing.from.y;
+        const right = drawing.to
+          ? ROW_HEADER_WIDTH + columns.start(drawing.to.column) + drawing.to.x
+          : left + (drawing.size?.width ?? 0);
+        const bottom = drawing.to
+          ? HEADER_HEIGHT + rows.start(drawing.to.row) + drawing.to.y
+          : top + (drawing.size?.height ?? 0);
+        const raised = drawing.from.row <= frozen.rows || drawing.from.column < frozen.columns;
+        if (!raised && (right < minX || left > maxX || bottom < minY || top > maxY)) return null;
+        return (
+          <Drawing
+            // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder
+            key={index}
+            drawing={drawing}
+            chartResult={drawing.chartPart ? charts.get(drawing.chartPart) : undefined}
+            left={left}
+            top={top}
+            width={Math.max(1, right - left)}
+            height={Math.max(1, bottom - top)}
+            label={label}
+            raised={raised}
+            onSelectSource={onSelectSource}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+/** A picture, chart or shape over the cells, or a placeholder when a drawing can't be shown. */
+export function Drawing({
+  drawing,
+  chartResult,
+  left,
+  top,
+  width,
+  height,
+  label,
+  raised,
+  onSelectSource,
+}: {
+  drawing: SheetDrawing;
+  chartResult?: ChartReadResult;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
   label: ReturnType<typeof useT>;
   raised: boolean;
+  onSelectSource?: (source: ChartSourceRange) => void;
 }) {
-  const left = ROW_HEADER_WIDTH + columns.start(drawing.from.column) + drawing.from.x;
-  const top = HEADER_HEIGHT + rows.start(drawing.from.row) + drawing.from.y;
-  const right = drawing.to
-    ? ROW_HEADER_WIDTH + columns.start(drawing.to.column) + drawing.to.x
-    : left + (drawing.size?.width ?? 0);
-  const bottom = drawing.to
-    ? HEADER_HEIGHT + rows.start(drawing.to.row) + drawing.to.y
-    : top + (drawing.size?.height ?? 0);
-  const box: CSSProperties = {
-    left,
-    top,
-    width: Math.max(1, right - left),
-    height: Math.max(1, bottom - top),
-    ...(raised ? { zIndex: 5 } : {}),
-  };
+  const box: CSSProperties = { left, top, width, height, ...(raised ? { zIndex: 5 } : {}) };
+  if (drawing.kind === "chart") {
+    return (
+      <SheetChartDrawing
+        drawing={drawing}
+        result={chartResult}
+        box={box}
+        width={width}
+        height={height}
+        t={label}
+        onSelectSource={onSelectSource}
+      />
+    );
+  }
   if (drawing.kind === "picture" && drawing.src) {
     return (
       <img
@@ -186,8 +258,6 @@ export function Drawing({
       </div>
     );
   }
-  const kind =
-    drawing.kind === "chart" ? label("viewer.sheet.chart") : label("viewer.sheet.picture");
   return (
     <div
       data-testid="viewer-sheet-placeholder"
@@ -195,7 +265,7 @@ export function Drawing({
       className="viewer-sheet-drawing viewer-sheet-placeholder"
       style={box}
     >
-      <span className="viewer-sheet-placeholder-kind">{kind}</span>
+      <span className="viewer-sheet-placeholder-kind">{label("viewer.sheet.picture")}</span>
       {drawing.text && <span className="viewer-sheet-placeholder-title">{drawing.text}</span>}
     </div>
   );

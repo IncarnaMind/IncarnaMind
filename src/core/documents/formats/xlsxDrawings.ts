@@ -1,9 +1,9 @@
 /**
  * The pictures, charts and shapes over a sheet's cells, for the sheet preview
- * (ADR-0011): where each is anchored, a picture as a `data:` URL (the app's
- * Content-Security-Policy allows those, not `blob:` ones), a chart's type and
- * title for its placeholder, a shape's text and fill. Charts aren't drawn: a
- * chart shows a picture only when the file keeps one as its fallback. Pure.
+ * (ADR-0011, #2079): where each is anchored, a picture as a `data:` URL (the
+ * app's Content-Security-Policy allows those, not `blob:` ones), a chart's
+ * package part so it is read lazily when its sheet is laid out, and a shape's
+ * text and fill. Pure.
  */
 import { dataUrlOf, imageTypeOf } from "./images";
 import type { OfficePackage, Relationships } from "./officePackage";
@@ -55,37 +55,6 @@ function pointOf(marker: XmlElement | undefined): SheetPoint | undefined {
 const relationOf = (element: XmlElement | undefined) =>
   element ? (element.attrs["r:embed"] ?? element.attrs["r:id"]) : undefined;
 
-/** A chart's type and title, from its part. */
-async function readChart(
-  zip: ZipArchive,
-  part: string | undefined,
-): Promise<{ chart?: string; text?: string }> {
-  if (!part || !zip.has(part)) return {};
-  let chart: XmlElement;
-  try {
-    chart = parseXml((await zip.readText(part)) ?? "");
-  } catch {
-    return {};
-  }
-  const title = descendants(chart, "title")[0];
-  const text = title
-    ? descendants(title, "a:p")
-        .map((paragraph) => descendants(paragraph, "a:t").map(textOf).join(""))
-        .join(" ")
-        .trim()
-    : "";
-  const plot = descendants(chart, "plotArea")[0];
-  const kind = plot ? elements(plot).find((each) => /Chart$/.test(local(each.name))) : undefined;
-  let type = kind
-    ? local(kind.name)
-        .replace(/3D/, "")
-        .replace(/Chart$/, "")
-    : undefined;
-  if (type === "bar" && kind && child(kind, "barDir")?.attrs.val === "col") type = "column";
-  if (type === "ofPie") type = "pie";
-  return { ...(type ? { chart: type } : {}), ...(text ? { text } : {}) };
-}
-
 /** The text of a shape's text body, a line per paragraph. */
 const shapeText = (shape: XmlElement) => {
   const body = child(shape, "txBody");
@@ -102,7 +71,7 @@ async function readContent(
   zip: ZipArchive,
   rels: Relationships,
   budget: ImageBudget,
-): Promise<Omit<SheetDrawing, "from" | "to" | "size"> | null> {
+): Promise<Omit<SheetDrawing, "from" | "to" | "size" | "relAnchor"> | null> {
   if (is(content, "AlternateContent")) {
     // A newer kind of chart (chartex) keeps a fallback for older readers: a picture, or a shape.
     const choice = child(content, "Choice");
@@ -113,6 +82,7 @@ async function readContent(
     const other = fallback ? elements(fallback)[0] : undefined;
     const backup = other ? await readContent(other, zip, rels, budget) : null;
     if (backup?.kind === "picture" && backup.src) return backup;
+    if (backup?.kind === "chart") return backup;
     const name = chosen ? (descendants(chosen, "cNvPr")[0]?.attrs.name ?? "") : "";
     return { kind: "chart", ...(name ? { text: name } : {}) };
   }
@@ -129,11 +99,15 @@ async function readContent(
   }
   if (is(content, "graphicFrame")) {
     const chart = descendants(content, "chart")[0];
-    if (chart)
+    if (chart) {
+      const part = rels.get(relationOf(chart) ?? "")?.target;
+      const name = properties?.attrs.name ?? "";
       return {
         kind: "chart",
-        ...(await readChart(zip, rels.get(relationOf(chart) ?? "")?.target)),
+        ...(part ? { chartPart: part } : {}),
+        ...(name ? { text: name } : {}),
       };
+    }
     const name = properties?.attrs.name ?? "";
     return { kind: "shape", ...(name ? { text: name } : {}) };
   }
@@ -166,13 +140,39 @@ export async function readDrawings(
   const drawings: SheetDrawing[] = [];
   for (const anchor of elements(root)) {
     const kind = local(anchor.name);
-    if (!["twoCellAnchor", "oneCellAnchor", "absoluteAnchor"].includes(kind)) continue;
+    if (
+      ![
+        "twoCellAnchor",
+        "oneCellAnchor",
+        "absoluteAnchor",
+        "relSizeAnchor",
+        "absSizeAnchor",
+      ].includes(kind)
+    ) {
+      continue;
+    }
     const content = elements(anchor).find((each) =>
       ["pic", "graphicFrame", "sp", "AlternateContent"].includes(local(each.name)),
     );
     if (!content) continue;
     const read = await readContent(content, zip, rels, budget);
     if (!read) continue;
+    if (kind === "relSizeAnchor" || kind === "absSizeAnchor") {
+      const fromEl = child(anchor, "from");
+      const toEl = child(anchor, "to");
+      const x0 = kind === "relSizeAnchor" ? Math.max(0, Math.min(1, number(fromEl, "x"))) : 0;
+      const y0 = kind === "relSizeAnchor" ? Math.max(0, Math.min(1, number(fromEl, "y"))) : 0;
+      const x1 =
+        kind === "relSizeAnchor" ? Math.max(x0, Math.min(1, toEl ? number(toEl, "x") : 1)) : 1;
+      const y1 =
+        kind === "relSizeAnchor" ? Math.max(y0, Math.min(1, toEl ? number(toEl, "y") : 1)) : 1;
+      drawings.push({
+        ...read,
+        from: { row: 1, column: 0, x: 0, y: 0 },
+        relAnchor: { x0, y0, x1: x1 > x0 ? x1 : 1, y1: y1 > y0 ? y1 : 1 },
+      });
+      continue;
+    }
     const extent = child(anchor, "ext");
     const size = extent
       ? {
