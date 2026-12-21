@@ -1,16 +1,14 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import { formatDateTime } from "../../../../shared/dates";
 import { mindName } from "../../../../shared/naming";
-import { askFirstAgent } from "../../askYourAi";
 import { homeNextHandle, useHandle } from "../../commands/handles";
 import { files } from "../../core";
 import { exportMind, useExports } from "../../exports";
 import type { HomeNextStep as Step } from "../../homeNextStep";
 import { useLanguage, useT } from "../../i18n";
 import { pressCheckFrom } from "../../itemCard";
-import { saidInLine } from "../../lineNames";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { useAppStore } from "../../store";
+import { buttonStyle } from "../ui";
 
 /** Opens the Mind where Home is, once its tab is in the layout: its card and result line need it there. */
 const openInPlace = async (mindId: string): Promise<void> => {
@@ -30,45 +28,62 @@ const openFileInPlace = async (documentId: string): Promise<void> => {
   });
 };
 
+const NAME_MARK = "\u0000";
+
+function nextStepParts(
+  step: Step,
+  t: ReturnType<typeof useT>,
+  language: ReturnType<typeof useLanguage>,
+): { before: string; name: string | null; after: string } {
+  const split = (template: string, name: string) => {
+    const [before = "", after = ""] = template.split(NAME_MARK);
+    return { before, name, after };
+  };
+  if ("file" in step) {
+    return step.kind === "check"
+      ? split(t("home.next.check", { mind: NAME_MARK }), step.file.name)
+      : split(
+          t(step.count === 1 ? "home.next.look.one" : "home.next.look", {
+            mind: NAME_MARK,
+            count: new Intl.NumberFormat(language).format(step.count),
+          }),
+          step.file.name,
+        );
+  }
+  if (step.kind === "exported") return { before: t("home.next.exported"), name: null, after: "" };
+  const mind = mindName(step.note.mind) || t("mind.untitled");
+  const state = step.note.state;
+  // Amber for an unread file in the check's own scope, with no claim to look at: the badge's words.
+  if (step.kind === "look" && state && state.look === 0 && state.unread > 0) {
+    return split(
+      t("home.next.unread", {
+        mind: NAME_MARK,
+        files: t(state.unread === 1 ? "unread.count.one" : "unread.count", {
+          count: new Intl.NumberFormat(language).format(state.unread),
+        }),
+      }),
+      mind,
+    );
+  }
+  if (step.kind === "look") {
+    return split(
+      t(step.count === 1 ? "home.next.look.one" : "home.next.look", {
+        mind: NAME_MARK,
+        count: new Intl.NumberFormat(language).format(step.count),
+      }),
+      mind,
+    );
+  }
+  return split(t(`home.next.${step.kind}`, { mind: NAME_MARK }), mind);
+}
+
 export function HomeNextStep({ step }: { step: Step }) {
   const t = useT();
   const language = useLanguage();
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
-  const said = saidInLine(t, (t) => {
-    if ("file" in step) {
-      return step.kind === "check"
-        ? t("home.next.checkFile", { mind: step.file.name })
-        : t("home.next.look", {
-            mind: step.file.name,
-            count: new Intl.NumberFormat(language).format(step.count),
-          });
-    }
-    const note = "note" in step ? step.note : null;
-    const state = note?.state;
-    // Amber for an unread file in the check's own scope, with no claim to look at: the badge's words.
-    if (step.kind === "look" && state && state.look === 0 && state.unread > 0) {
-      return t("home.next.unread", {
-        mind: mindName(note.mind) || t("mind.untitled"),
-        files: t(state.unread === 1 ? "unread.count.one" : "unread.count", {
-          count: new Intl.NumberFormat(language).format(state.unread),
-        }),
-      });
-    }
-    return t(`home.next.${step.kind}`, {
-      mind: note ? mindName(note.mind) || t("mind.untitled") : "",
-      count:
-        "count" in step
-          ? step.kind === "check"
-            ? t(step.count === 1 ? "health.toCheck.one" : "health.toCheck", {
-                count: new Intl.NumberFormat(language).format(step.count),
-              })
-            : new Intl.NumberFormat(language).format(step.count)
-          : "",
-      time: step.kind === "exported" ? formatDateTime(step.saved.at, language) : "",
-    });
-  });
-  const label = said.fullMessage ?? said.message;
+  const parts = nextStepParts(step, t, language);
+  const label = parts.name === null ? parts.before : `${parts.before}${parts.name}${parts.after}`;
   const run = useCallback(async () => {
     if (pending.current) return;
     pending.current = true;
@@ -76,17 +91,6 @@ export function HomeNextStep({ step }: { step: Step }) {
     const store = useAppStore.getState();
     try {
       switch (step.kind) {
-        case "add":
-          await store.pickDocuments();
-          break;
-        case "ask":
-          // Their own AI is asked about the Documents, and the question typed there (#3612).
-          await askFirstAgent(
-            null,
-            { kind: "question", text: "" },
-            { onScreen: [], reportNone: true },
-          );
-          break;
         case "check":
           if ("file" in step) {
             await openFileInPlace(step.file.documentId);
@@ -127,9 +131,19 @@ export function HomeNextStep({ step }: { step: Step }) {
       aria-label={label}
       title={label}
       onClick={() => void run()}
-      className="max-w-full min-w-0 rounded-sm text-left break-words text-ink underline-offset-2 hover:underline hover:decoration-rule-strong disabled:opacity-50"
+      className={`${buttonStyle("secondary")} max-w-full`}
     >
-      {said.message}
+      {parts.name === null ? (
+        <span className="min-w-0 truncate">{parts.before}</span>
+      ) : (
+        <span className="flex min-w-0 items-center">
+          {parts.before && <span className="shrink-0 whitespace-pre">{parts.before}</span>}
+          <span data-testid="home-next-step-name" className="min-w-0 truncate">
+            {parts.name}
+          </span>
+          {parts.after && <span className="shrink-0 whitespace-pre">{parts.after}</span>}
+        </span>
+      )}
     </button>
   );
 }
