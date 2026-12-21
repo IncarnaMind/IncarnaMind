@@ -41,6 +41,10 @@ export interface SheetDrawing {
   text?: string;
   /** A chart's type: "bar", "line", "pie", … */
   chart?: string;
+  /** The workbook package part holding this chart's XML (read lazily when its sheet is laid out, #2079). */
+  chartPart?: string;
+  /** Relative coordinates (0..1) on a chart sheet (`relSizeAnchor`), when not anchored to cells. */
+  relAnchor?: { x0: number; y0: number; x1: number; y1: number };
   /** A shape's fill, #RRGGBB. */
   fill?: string;
 }
@@ -98,6 +102,8 @@ export interface WorkbookLayout {
   defaultFont: FontStyle;
   /** The sheet Excel opens at, by its index among the sheets read (hidden ones when they are read too). */
   activeSheet: number;
+  /** Raw theme XML (`xl/theme/theme1.xml`), reused when laying out sheet charts lazily (#2079). */
+  themeXml?: string;
 }
 
 /** What the sheet preview asks `readWorkbook` for. */

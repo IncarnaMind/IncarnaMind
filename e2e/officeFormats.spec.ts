@@ -719,9 +719,10 @@ test("previews look like the files: a workbook's own styles and panes, a Word fi
   expect(await styleOf(variance, "color")).toBe("rgb(255, 0, 0)");
   await expect(grid.locator('td[data-ref="C5"]')).toHaveAttribute("title", /Hydro Instruments/);
   await expect(viewer.getByTestId("viewer-sheet-picture")).toHaveCount(1);
-  const chart = viewer.getByTestId("viewer-sheet-placeholder");
-  await expect(chart).toHaveAttribute("data-kind", "chart");
-  await expect(chart).toContainText("Cost by item");
+  const chart = viewer.getByTestId("viewer-sheet-chart");
+  await expect(chart).toHaveAttribute("data-chart-kind", "column");
+  await expect(chart.locator("svg")).toContainText("Cost by item");
+  await expect(chart.locator("svg")).toContainText("$30,000.00");
   await screenshot(window, "xlsx-styled");
   // The second sheet: no gridlines, rich text.
   await viewer.getByRole("tab", { name: "Notes" }).click();

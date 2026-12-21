@@ -9,6 +9,7 @@ import { contentKindOf } from "../documents/formats/sniff";
 import { InvalidInputError, NotFoundError } from "../errors";
 import { writeupPlan } from "../meetings/writeupTemplates";
 import { keepLastPickInNotes } from "../providers/lastPick";
+import { createNoteModelPicks } from "../providers/noteModelPicks";
 import { addedCounts } from "../usageTracking";
 import type { Stage35 } from "./setupOwnAiConversations";
 
@@ -19,6 +20,7 @@ export function setupFinalWiring(ctx: Stage35) {
     allowFixQuote,
     batches,
     bind,
+    candidateReviews,
     chat,
     checkTargets,
     citedIn,
@@ -29,6 +31,8 @@ export function setupFinalWiring(ctx: Stage35) {
     handedMarks,
     leftEmptyNotes,
     library,
+    lifetime,
+    liveSummaries,
     meetingWriteupTemplate,
     meetings,
     mindIndex,
@@ -219,6 +223,18 @@ export function setupFinalWiring(ctx: Stage35) {
     saved: (providerId) => chat.exists(providerId),
     log: adapters.log ?? silentLogger,
   });
+  const noteModelPicks = createNoteModelPicks({
+    db,
+    settings,
+    chat,
+    content,
+    signal: lifetime.signal,
+    onChanged: () => {
+      liveSummaries.changed(meetings.list(), true);
+      candidateReviews.changed();
+    },
+    log: adapters.log ?? silentLogger,
+  });
   mindIndex.start();
   citedIn.start();
   leftEmptyNotes.purge();
@@ -229,6 +245,7 @@ export function setupFinalWiring(ctx: Stage35) {
     convertedCopy,
     discardWordCopy,
     filePathOf,
+    noteModelPicks,
     olderOfficeTarget,
     skippedForShowing,
     wordConversions,

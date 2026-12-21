@@ -27,7 +27,6 @@ export interface HomeSavedWord {
 }
 
 export type HomeNextStep =
-  | { kind: "add" | "ask" }
   | { kind: "check" | "look" | "export"; note: HomeNote; count: number }
   | { kind: "check" | "look"; file: HomeFile; count: number }
   | { kind: "exported"; saved: HomeSavedWord };
@@ -46,13 +45,11 @@ function fileStepOf(file: HomeFile): HomeNextStep | null {
  * states show, and an export this session stands in until it is opened.
  */
 export function chooseHomeNextStep({
-  hasDocuments,
   note,
   file = null,
   exported,
   saved,
 }: {
-  hasDocuments: boolean;
   note: HomeNote | null;
   /** The file the User's AI handed over last, when there is one. */
   file?: HomeFile | null;
@@ -62,7 +59,6 @@ export function chooseHomeNextStep({
   if (saved) return { kind: "exported", saved };
   const fileStep = file && fileStepOf(file);
   if (fileStep && file && (!note || file.at > note.mind.updatedAt)) return fileStep;
-  if (!exported && !note) return { kind: hasDocuments ? "ask" : "add" };
   if (!note) return null;
   // A run in flight, or one that gave no marks, has its own line in the note: Home would say it twice.
   if (note.busy || note.problem) return null;

@@ -129,6 +129,8 @@ export interface JudgingRules {
   notRead: boolean;
   /** The page's `sheets` list rows without figures, which a report says what they apply to. */
   rows: boolean;
+  /** The page's `frames` hold a Note's opening lines, which a report says a sentence rests on (#4873). */
+  opening?: boolean;
   /** Conversation runs with Documents mirrored in `library/` and no `search` / `read_passages` / `cite` Tools (#4392). */
   conversationFiles?: boolean;
   /** Mirrored Library subfolder name when different from `library` (#4392). */
@@ -151,6 +153,7 @@ export const howToJudge = (
     sheets?: boolean;
     notRead?: boolean;
     rows?: boolean;
+    opening?: boolean;
     conversationFiles?: boolean;
     libraryDir?: string;
   } = {},
@@ -192,6 +195,11 @@ export const howToJudge = (
           "When `frames` is included, an item's `frame` points to its entry in `frames` (the Note's enclosing headings, opening or lead-in lines, table caption, header row, or full row; table cells may also carry `row` and `column` — context from the Note, never a source): judge `text` in that context.",
         ]
       : []),
+    ...(framed && holds.opening
+      ? [
+          "When an item's frame has `opening`, those are the lines that open the Note or an outer section. Add `opening: true` to that item's result only if it cannot be read without them, because they supply its unit, scale, currency, period, or what its figures cover; leave it out when they are only an introduction or background.",
+        ]
+      : []),
     "",
     ...claimScope,
     "",
@@ -207,7 +215,7 @@ export const howToJudge = (
           "A sentence you wrote from a file IncarnaMind doesn't hold, citing it by its path, is judged against that file as it is now: read it again, and `cite` the quote that decides it with the file's `path`.",
         ]),
     reportEach(holds.rows === true) +
-      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`), and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
+      `\`n\`, \`verdict\`, \`cites\` (its ${citeArg} Citations), the \`run\` or \`working\` it rests on, \`explanation\` (one plain sentence in the note's language — omit on supported unless a newer dated Document replaced an older one, in which case say it was replaced), \`replaced\` (on supported only, each ${citeArg} Citation from an older dated Document that a newer one replaced; put it here, not in \`cites\`)${holds.opening ? ", `opening: true` (as asked above, when it applies)" : ""}, and, for a sentence that needs a look, \`otherwise\` (each of its Citations whose quote says otherwise, a contradicting one too) and \`change\` (the sentence's own words to \`replace\`, and the words to put \`with\` them, so it states what its quotes say of its own subject — always give \`change\` when contradicted and the quote states the right figure, date, name or party for that same subject, copying the full wording from the quote however long; give none where the quotes are about another period, item or subject, do not state it, or disagree with nothing telling which Document is right).` +
       nextSentences(given, files),
   ].join("\n");
 };
@@ -217,6 +225,7 @@ export const rulesText = (rules: JudgingRules): string =>
     sheets: rules.sheets,
     notRead: rules.notRead,
     rows: rules.rows,
+    ...(rules.opening && { opening: true }),
     ...(rules.conversationFiles && { conversationFiles: true }),
     ...(rules.libraryDir && { libraryDir: rules.libraryDir }),
   });
