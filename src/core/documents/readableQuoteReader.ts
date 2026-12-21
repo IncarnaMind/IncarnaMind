@@ -9,6 +9,7 @@ interface ReadableQuoteDocument {
   id: string;
   content_hash: string;
   kind: string;
+  vault_root?: string | null;
 }
 
 interface CachedJoined {
@@ -84,7 +85,10 @@ export function createReadableQuoteReader(deps: {
     const lines = asShown && deps.ownLines.has(row.kind) ? "keep" : "join";
     const result =
       ranges && ranges.length > 0
-        ? readableQuote(page.text, ranges, lines, { markdown: row.kind === "markdown" })
+        ? readableQuote(page.text, ranges, lines, {
+            markdown: row.kind === "markdown",
+            vault: row.kind === "markdown" && row.vault_root != null,
+          })
         : null;
     quotes.set(quoteKey, result);
     return result;

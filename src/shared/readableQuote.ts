@@ -99,10 +99,12 @@ const STRAY_CLOSE_MARK = /(?<=\S)(\*\*|__|~~|[*_])$/;
 function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
   let out = "";
   for (const inline of inlines) {
-    if (inline.kind === "text" || inline.kind === "code") {
+    if (inline.kind === "text" || inline.kind === "code" || inline.kind === "vaultComment") {
       out += source.slice(inline.start, inline.end);
     } else if (inline.kind === "image") {
       out += inline.alt;
+    } else if (inline.kind === "vaultEmbed") {
+      out += source.slice(inline.labelStart, inline.labelEnd);
     } else if (inline.kind === "break") {
       out += "\n";
     } else {
@@ -118,8 +120,11 @@ function inlinesToPlain(source: string, inlines: readonly Inline[]): string {
  * `> 40%`) stay intact, with one edge rule for an unmatched emphasis mark at the start or end.
  * Shown only; matching and opening still use the raw text.
  */
-export function plainMarkdownQuote(source: string): string {
-  const extracted = inlinesToPlain(source, parseInlineMarkdown(source));
+export function plainMarkdownQuote(source: string, options?: { vault?: boolean }): string {
+  const extracted = inlinesToPlain(
+    source,
+    parseInlineMarkdown(source, { vault: options?.vault === true }),
+  );
   if (extracted === "") return source;
   let plain = extracted;
   const trimmed = source.trim();
@@ -146,17 +151,20 @@ export function readableQuote(
   text: string,
   ranges: readonly TextRange[],
   lines: QuoteLines = "join",
-  options?: { markdown?: boolean },
+  options?: { markdown?: boolean; vault?: boolean },
 ): string {
   return ranges
     .map((range) => {
       const slice = text.slice(range.start, wholeWord(text, range));
-      const shown = options?.markdown ? plainMarkdownQuote(slice) : slice;
+      const shown = options?.markdown ? plainMarkdownQuote(slice, { vault: options.vault }) : slice;
       return read(shown, text, lines);
     })
     .join(" … ");
 }
 
 /** A quote read with nothing else to go by: a break in it is joined unless the hyphens are real by the rule. */
-export const readableQuoteText = (quote: string, options?: { markdown?: boolean }): string =>
-  read(options?.markdown ? plainMarkdownQuote(quote) : quote, "");
+export const readableQuoteText = (
+  quote: string,
+  options?: { markdown?: boolean; vault?: boolean },
+): string =>
+  read(options?.markdown ? plainMarkdownQuote(quote, { vault: options.vault }) : quote, "");

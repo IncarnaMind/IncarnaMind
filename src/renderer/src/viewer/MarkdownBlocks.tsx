@@ -3,9 +3,10 @@ import type { TextRange } from "../../../shared/quoteMatch";
 import { useCodeHighlighter } from "../editor/codeLanguages";
 import { useT } from "../i18n";
 import type { AnnotationRange } from "./annotationMarks";
-import { loadDocumentPicture } from "./documentPicture";
+import { DATA_IMAGE, loadDocumentPicture, pictureBeside } from "./documentPicture";
 import { type Block, type Inline, type ListItem, sectionHeadings } from "./markdown";
 import { NoteMark } from "./NoteMark";
+import { VaultCommentBlock, VaultFrontMatter, VaultInlineView } from "./ObsidianBlocks";
 import { type QuoteRange, QuoteStepContext, quoteClass, quoteIndexProps } from "./quoteSteps";
 
 /** The Markdown Document shown, whose pictures beside it its images load. */
@@ -147,6 +148,10 @@ function renderInline(inline: Inline, key: number, rendering: Rendering): ReactN
       ) : (
         <span key={key}>{renderInlines(inline.children, rendering)}</span>
       );
+    default:
+      return (
+        <VaultInlineView key={key} inline={inline} rendering={rendering} render={renderInlines} />
+      );
   }
 }
 
@@ -235,7 +240,6 @@ function Item({ item, rendering }: { item: ListItem; rendering: Rendering }) {
 }
 
 function MarkdownBlock({ block, rendering }: { block: Block; rendering: Rendering }) {
-  const { source, highlight } = rendering;
   switch (block.kind) {
     case "heading": {
       const Heading = `h${block.level}` as const;
@@ -249,7 +253,12 @@ function MarkdownBlock({ block, rendering }: { block: Block; rendering: Renderin
       return <p>{renderInlines(block.inlines, rendering)}</p>;
     case "quote":
       return (
-        <blockquote>
+        <blockquote className={block.callout ? "obsidian-callout" : undefined}>
+          {block.callout?.title && (
+            <p className="obsidian-callout-title">
+              {renderInlines(block.callout.title, rendering)}
+            </p>
+          )}
           {block.blocks.map((child, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: the blocks never reorder
             <MarkdownBlock key={index} block={child} rendering={rendering} />
@@ -281,12 +290,10 @@ function MarkdownBlock({ block, rendering }: { block: Block; rendering: Renderin
           </code>
         </pre>
       );
+    case "vaultCommentBlock":
+      return <VaultCommentBlock block={block} rendering={rendering} />;
     case "frontMatter":
-      return (
-        <pre className="document-front-matter">
-          <Slice source={source} start={block.start} end={block.end} highlight={highlight} />
-        </pre>
-      );
+      return <VaultFrontMatter block={block} rendering={rendering} />;
     case "table":
       return (
         <div className="document-table">
@@ -356,25 +363,18 @@ type ImageState =
   | { kind: "web" }
   | { kind: "missing" };
 
-const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i;
-
-/** A picture's path as written in Markdown, as a path in the file's folder: decoded, without "#…". */
-function pictureBeside(src: string): string | null {
-  if (/^[a-z][a-z\d+.-]*:/i.test(src) || src.startsWith("//") || src.startsWith("/")) return null;
-  const path = src.replace(/[?#].*$/, "");
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
-}
-
 /**
  * An image in a Markdown file: a picture beside the file is shown; one from
  * the web isn't loaded (the app loads nothing from the network to show a
  * Document), so a labelled placeholder stands for it, as for a missing one.
  */
-function MarkdownImage({ src, alt }: { src: string; alt: string }) {
+export function MarkdownImage(props: {
+  src: string;
+  alt: string;
+  width?: number;
+  height?: number;
+}) {
+  const { src, alt, width, height } = props;
   const t = useT();
   const documentId = useContext(MarkdownDocumentContext);
   const [state, setState] = useState<ImageState>(() =>
@@ -410,10 +410,12 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
         <img
           src={state.url}
           alt={alt}
+          style={width !== undefined || height !== undefined ? { width, height } : undefined}
           className="document-image"
           data-testid="viewer-markdown-image"
           data-picture-viewer=""
           draggable={false}
+          onError={() => setState({ kind: "missing" })}
         />
       </button>
     );

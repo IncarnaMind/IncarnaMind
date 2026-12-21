@@ -55,10 +55,11 @@ export function useReadableQuote(
   > | null,
 ): string {
   const { documentId, contentHash, pageFrom, pageTo, quote } = attributes ?? {};
-  const markdown = useAppStore(
-    (state) => state.documents.find((each) => each.id === documentId)?.kind === "markdown",
-  );
-  const alone = readableQuoteText(quote ?? "", { markdown });
+  const doc = useAppStore((state) => state.documents.find((each) => each.id === documentId));
+  const alone = readableQuoteText(quote ?? "", {
+    markdown: doc?.kind === "markdown",
+    vault: doc?.obsidianVault === true,
+  });
   const [read, setRead] = useState<{ quote: string; text: string } | null>(null);
   useEffect(() => {
     if (!documentId || !quote) return;

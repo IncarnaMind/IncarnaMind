@@ -317,3 +317,16 @@ export interface DocumentVersionText {
   /** Its Units, `page` from 1, as `DocumentText.pages`. */
   pages: DocumentText["pages"];
 }
+
+/** One Obsidian wikilink or embed (`[[target#subpath]]` / `![[target]]`) to resolve in a vault (#576). */
+export interface VaultLinkRequest {
+  target: string;
+  subpath?: string;
+  embed?: boolean;
+}
+
+/** How one Obsidian wikilink or embed resolved inside the Document's vault (#576). */
+export type ResolvedVaultLink =
+  | { kind: "document"; documentId: string; heading?: string; page?: number }
+  | { kind: "image"; vaultPath: string }
+  | { kind: "unresolved" };

@@ -29,6 +29,7 @@ import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
 import { MarkdownBlocks, MarkdownDocumentContext, Slice } from "./MarkdownBlocks";
 import { parseMarkdown } from "./markdown";
+import { scrollToTextTarget, useVaultLinks, VaultViewContext } from "./ObsidianBlocks";
 import { looksLikeCode } from "./plainText";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -203,7 +204,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ) : (
         <MarkdownDocumentContext.Provider value={document.id}>
           <TextContent
-            documentId={document.id}
+            document={document}
             text={loaded.text}
             markdown={markdown}
             literal={literal}
@@ -220,7 +221,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
 }
 
 function TextContent({
-  documentId,
+  document,
   text,
   markdown,
   literal,
@@ -230,7 +231,7 @@ function TextContent({
   target,
   find,
 }: {
-  documentId: string;
+  document: Document;
   text: string;
   markdown: boolean;
   /** The text is the words it holds: no emphasis, code or links to read (#762). */
@@ -242,6 +243,7 @@ function TextContent({
   target: ViewerTarget;
   find: DomFind;
 }) {
+  const { id: documentId, obsidianVault } = document;
   const { scroller, root: column } = find;
   const stored = useDocumentAnnotations(documentId);
   const loadAnnotations = useAnnotations((state) => state.load);
@@ -291,9 +293,10 @@ function TextContent({
     return ranges.length > 0 ? ranges.sort((a, b) => a.start - b.start) : NO_HIGHLIGHT;
   }, [text, quotes, target.pageFrom, cited]);
   const blocks = useMemo(
-    () => (markdown ? parseMarkdown(text, { literal }) : null),
-    [text, markdown, literal],
+    () => (markdown ? parseMarkdown(text, { literal, vault: obsidianVault === true }) : null),
+    [text, markdown, literal, obsidianVault],
   );
+  const vaultView = useVaultLinks(documentId, obsidianVault === true, blocks);
   const code = useMemo(() => !markdown && looksLikeCode(text), [text, markdown]);
   const citedHeading = useMemo(() => {
     if (!cited) return null;
@@ -381,12 +384,8 @@ function TextContent({
         : cited
           ? container.querySelector(`[data-unit="${cited.first.page}"]`)
           : null;
-    if (quoted) scrollToElement(container, quoted, container.clientHeight / 3);
-    else if (unit) scrollToElement(container, unit, 24);
-    else if (target.quote || target.pageFrom !== undefined || first || switched) {
-      container.scrollTop = 0;
-    }
-  }, [scroller, target.request, target.quote, target.pageFrom, cited, citedHeading, source]);
+    scrollToTextTarget(container, quoted, unit, target, first || switched);
+  }, [scroller, target, cited, citedHeading, source]);
 
   const onScroll = () => {
     const container = scroller.current;
@@ -428,12 +427,14 @@ function TextContent({
             <article className="viewer-page viewer-text-page" data-area-unit="">
               <div ref={column} className="relative" {...pictureClick}>
                 {blocks && !source ? (
-                  <MarkdownBlocks
-                    blocks={blocks}
-                    source={text}
-                    highlight={highlight}
-                    annotations={annotations}
-                  />
+                  <VaultViewContext.Provider value={vaultView}>
+                    <MarkdownBlocks
+                      blocks={blocks}
+                      source={text}
+                      highlight={highlight}
+                      annotations={annotations}
+                    />
+                  </VaultViewContext.Provider>
                 ) : (
                   <pre className={`document-plain ${blocks || code ? "document-plain--code" : ""}`}>
                     <PlainText

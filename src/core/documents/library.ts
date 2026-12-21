@@ -96,6 +96,7 @@ import {
 } from "./libraryHelpers";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
+import * as vault from "./obsidianVault";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { WatchFolder } from "./watcher";
 
@@ -119,13 +120,14 @@ export interface FileRow {
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
+  vault_root: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, created_at, updated_at`;
+  file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
@@ -184,6 +186,7 @@ export interface LibraryHooks {
   paused(linkedFolderId: string, paused: boolean): void;
   foldersChanged(): void;
   linkedFoldersChanged(list: LinkedFolder[]): void;
+  onFolderChanged?: (linkedFolderId: string) => void;
   /** Asks iCloud Drive to download the file an ".icloud" stub stands for. Optional. */
   downloadStub?: (path: string) => Promise<void>;
   reportError(error: unknown): void;
@@ -493,6 +496,7 @@ export function createLibrary(options: LibraryOptions) {
     inAppsFolder,
     onUnreadable: unreadableLog.log,
     onReadable: unreadableLog.clear,
+    onFolderChanged: hooks.onFolderChanged,
     request,
   });
   const startWatcher = folderWatchers.start;
@@ -600,6 +604,7 @@ export function createLibrary(options: LibraryOptions) {
   ): Promise<boolean> {
     const place = placeOf(row.path, file.owner);
     const placeChanged = placeDiffers(row, place);
+    const nextVault = vault.markdownVaultRoot(row.kind, file.owner !== null, file.vaultRoot);
     const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
     const mustHash = !unchanged || (explicitPath && isRacilyClean(file.mtimeMs, hashedAt));
@@ -612,12 +617,8 @@ export function createLibrary(options: LibraryOptions) {
         return true;
       }
       if (closed) return true;
-      if (placeChanged || row.file_status !== "available") {
-        db.run(
-          `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
-           WHERE id = ?`,
-          [...placeValues(place), now(), row.id],
-        );
+      const flags = { placeChanged, onlineOnly: file.onlineOnly, at: now() };
+      if (vault.updateUnchangedKnownRow(db, row, place, nextVault, flags)) {
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
@@ -642,23 +643,23 @@ export function createLibrary(options: LibraryOptions) {
     const current = documentById(row.id);
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
+    const vaultChanged = current.kind === "markdown" && (current.vault_root ?? null) !== nextVault;
     const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
     if (
       newVersion ||
+      vaultChanged ||
       fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity)
     ) {
-      db.run(
-        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-           ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
-         WHERE id = ?`,
-        [
-          hashed.size,
-          file.mtimeMs,
-          ...placeValues(place),
-          ...identityValues(identity),
-          now(),
-          row.id,
-        ],
+      vault.updateRecheckedKnownRow(
+        db,
+        current,
+        place,
+        identity,
+        hashed.size,
+        file.mtimeMs,
+        nextVault,
+        !newVersion && vaultChanged,
+        now(),
       );
     }
     if (recovered) {
@@ -669,7 +670,7 @@ export function createLibrary(options: LibraryOptions) {
       );
     }
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
-    const shown = placeChanged || recovered || current.file_status !== "available";
+    const shown = placeChanged || vaultChanged || recovered || current.file_status !== "available";
     if (shown) changes.announced.add(row.id);
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
@@ -886,22 +887,18 @@ export function createLibrary(options: LibraryOptions) {
     const there = documentAt(file.path);
     if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
     const place = placeOf(file.path, file.owner);
+    const nextVault = vault.markdownVaultRoot(row.kind, file.owner !== null, file.vaultRoot);
     // A name that was the file's name follows the file; one the User chose stays.
     const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
-    db.run(
-      `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
-         size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [
-        file.path,
-        ...placeValues(place),
-        seen.size,
-        file.mtimeMs,
-        name,
-        ...identityValues(seen.identity),
-        now(),
-        row.id,
-      ],
+    vault.relocateKnownRow(
+      db,
+      { ...row, content_hash: current.content_hash },
+      file,
+      name,
+      place,
+      seen,
+      nextVault,
+      now(),
     );
     changes.announced.add(row.id);
     noteMoved(row, place, changes);
@@ -974,6 +971,7 @@ export function createLibrary(options: LibraryOptions) {
         place: placeValues(place),
         mtimeMs: file.mtimeMs,
         identity: identityValues(identity),
+        vaultRoot: vault.markdownVaultRoot(file.kind, file.owner !== null, file.vaultRoot),
         at,
       }),
     );
@@ -1081,6 +1079,7 @@ export function createLibrary(options: LibraryOptions) {
   function finish(changes: Changes, scanned: Set<string>): void {
     let foldersChanged = false;
     for (const id of changes.folders) if (syncFolders(id)) foldersChanged = true;
+    for (const id of new Set([...changes.folders, ...scanned])) hooks.onFolderChanged?.(id);
     for (const id of scanned) {
       const row = folderRow(id);
       if (!row) continue;
@@ -1315,6 +1314,7 @@ export function createLibrary(options: LibraryOptions) {
             place: placeValues(place),
             mtimeMs: file.mtimeMs,
             identity: identityValues(identity),
+            vaultRoot: vault.markdownVaultRoot(file.kind, file.owner !== null, file.vaultRoot),
             at: now(),
           });
           hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());
@@ -1887,6 +1887,7 @@ export function createLibrary(options: LibraryOptions) {
             mtimeMs: info.mtimeMs,
             onlineOnly: false,
             owner,
+            vaultRoot: await vault.vaultRootForFile(kind, owner?.path ?? null, real),
           };
           const existing = documentAt(real);
           if (existing) {

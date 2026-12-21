@@ -113,9 +113,13 @@ export async function scanTreeSnapshot(
     }
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
+      const abs = join(current.abs, entry.name);
+      if (entry.name === ".obsidian") {
+        if (entry.isDirectory()) files.set(abs, "obsidian-dir");
+        continue;
+      }
       const rel = current.rel ? `${current.rel}/${entry.name}` : entry.name;
       if (options.shouldSkip?.(rel)) continue;
-      const abs = join(current.abs, entry.name);
       if (entry.isDirectory()) {
         if (options.recursive) {
           queue.push({ abs, rel });
@@ -256,9 +260,16 @@ export async function scanChangedDirs(
 
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue;
+      const abs = join(current.path, entry.name);
+      if (entry.name === ".obsidian") {
+        if (entry.isDirectory()) {
+          seenFiles.add(abs);
+          next.files.set(abs, "obsidian-dir");
+        }
+        continue;
+      }
       const rel = baseRel ? `${baseRel}/${entry.name}` : entry.name;
       if (options.shouldSkip?.(rel)) continue;
-      const abs = join(current.path, entry.name);
       if (entry.isDirectory()) {
         if (!options.recursive) continue;
         seenSubDirs.add(abs);

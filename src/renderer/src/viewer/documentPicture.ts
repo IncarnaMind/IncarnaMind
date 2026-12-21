@@ -1,6 +1,20 @@
 import { documentImageUrl } from "../../../shared/documentViewer";
 import type { MessageKey } from "../../../shared/i18n";
 
+export const DATA_IMAGE = /^data:image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)[;,]/i;
+
+/** A picture's path as written in Markdown, or a `vault:` path for an Obsidian embed (#576). */
+export function pictureBeside(src: string): string | null {
+  if (src.startsWith("vault:")) return src;
+  if (/^[a-z][a-z\d+.-]*:/i.test(src) || src.startsWith("//") || src.startsWith("/")) return null;
+  const path = src.replace(/[?#].*$/, "");
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
 /**
  * Reads a picture a Document shows (a Markdown file's from beside it, a
  * saved web page's own) as a `data:` URL, which the app's policy allows.
