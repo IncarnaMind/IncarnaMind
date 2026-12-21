@@ -7,7 +7,8 @@ import { evalCache } from "../../eval/lib/cache";
 import { monoSamples } from "../../eval/lib/wav";
 import { MEETING_SAMPLE_RATE } from "../../src/core/adapters";
 import { withBackupPhases } from "../../src/core/transcription/multiPhaseDetector";
-import { createStretchDetectors } from "../../src/core/transcription/sherpa";
+import { SHERPA } from "../../src/core/transcription/sherpa";
+import { stretchSileroDetector } from "../../src/core/transcription/sileroVad";
 import {
   createSpeechHost,
   SPEECH_PAD_MS,
@@ -107,7 +108,7 @@ function phaseSensitiveDetector(threshold: number, silenceWindows = 16): VoiceDe
 }
 
 function scriptedDetector(
-  stretches: readonly { start: number; end: number; releaseAt: number }[],
+  stretches: readonly { start: number; end: number; releaseAt: number; speakingFrom?: number }[],
 ): VoiceDetector {
   let received = 0;
   let emitted = 0;
@@ -148,7 +149,9 @@ function scriptedDetector(
     speaking: () =>
       stretches.some(
         (stretch, index) =>
-          index >= emitted && received >= stretch.start && received < stretch.releaseAt,
+          index >= emitted &&
+          received >= (stretch.speakingFrom ?? stretch.start) &&
+          received < stretch.releaseAt,
       ),
     next: () => ready.shift() ?? null,
     flush() {
@@ -333,6 +336,173 @@ describe("Backup-phase speech detection (#4520)", () => {
       { startMs: 24_750, endMs: 35_000 },
     ]);
   });
+
+  test("holds a standalone backup stretch while the primary detector is speaking so sherpa-onnx lookback does not duplicate speech", () => {
+    // Models the R8003 1139 s overlap: primary's stretch starts 1152 + 511 samples before its
+    // first speaking() window, inside a backup stretch that just closed.
+    const scripts = [
+      [{ start: 13_755, end: 25_000, releaseAt: 30_000, speakingFrom: 13_755 + 1152 + 511 }],
+      [{ start: 10_000 - 171, end: 14_200 - 171, releaseAt: 22_200 - 171 }],
+      [],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    const audio = new Float32Array(32_000);
+    const emitted: { start: number; end: number }[] = [];
+    for (let at = 0; at < audio.length; at += FRAME) {
+      detector.accept(audio.subarray(at, at + FRAME));
+      for (let found = detector.next(); found; found = detector.next()) {
+        emitted.push({ start: found.start, end: found.start + found.samples.length });
+      }
+    }
+    detector.flush();
+    for (let found = detector.next(); found; found = detector.next()) {
+      emitted.push({ start: found.start, end: found.start + found.samples.length });
+    }
+    expect(emitted).toEqual([{ start: 13_755, end: 25_000 }]);
+  });
+
+  test("releases backup-only stretches both live and on flush when no primary stretch exists", () => {
+    const scripts = [
+      [],
+      [
+        { start: 2000 - 171, end: 5000 - 171, releaseAt: 10_000 - 171 },
+        { start: 14_000 - 171, end: 17_000 - 171, releaseAt: 99_999 },
+      ],
+      [],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    detector.accept(new Float32Array(12_000));
+    const live = detector.next();
+    expect(live ? { start: live.start, end: live.start + live.samples.length } : null).toEqual({
+      start: 2000,
+      end: 5000,
+    });
+    detector.accept(new Float32Array(6000));
+    expect(detector.next()).toBeNull();
+    detector.flush();
+    const atStop = detector.next();
+    expect(
+      atStop ? { start: atStop.start, end: atStop.start + atStop.samples.length } : null,
+    ).toEqual({ start: 14_000, end: 17_000 });
+  });
+
+  test("releases a held backup stretch on flush even if another detector still reports speaking", () => {
+    let made = 0;
+    const alwaysSpeakingNoSegment: VoiceDetector = {
+      accept: () => {},
+      speaking: () => true,
+      next: () => null,
+      flush: () => {},
+    };
+    const backup = scriptedDetector([
+      { start: 2000 - 171, end: 5000 - 171, releaseAt: 9000 - 171 },
+    ]);
+    const detector = withBackupPhases(
+      () => {
+        const index = made++;
+        if (index === 0) return alwaysSpeakingNoSegment;
+        if (index === 1) return backup;
+        return scriptedDetector([]);
+      },
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    detector.accept(new Float32Array(12_000));
+    expect(detector.next()).toBeNull();
+    detector.flush();
+    const released = detector.next();
+    expect(
+      released ? { start: released.start, end: released.start + released.samples.length } : null,
+    ).toEqual({ start: 2000, end: 5000 });
+  });
+
+  test("clamps early backup prefix at emittedEnd so a new stretch cannot re-emit already emitted audio", () => {
+    const scripts = [
+      [
+        { start: 1000, end: 10_000, releaseAt: 10_200 },
+        { start: 15_000, end: 20_000, releaseAt: 20_500 },
+      ],
+      [
+        // Backup opens at 10_300 right after stretch 1 (emittedEnd=10_000); its estimated
+        // activeStart (received - 2*512 - 171) falls before 10_000 and must be clamped to 10_000.
+        { start: 10_300 - 171, end: 25_000 - 171, releaseAt: 30_000 - 171 },
+      ],
+      [],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    const audio = new Float32Array(22_000);
+    const emitted: { start: number; end: number }[] = [];
+    for (let at = 0; at < audio.length; at += WINDOW) {
+      detector.accept(audio.subarray(at, Math.min(audio.length, at + WINDOW)));
+      for (let found = detector.next(); found; found = detector.next()) {
+        emitted.push({ start: found.start, end: found.start + found.samples.length });
+      }
+    }
+    expect(emitted).toEqual([
+      { start: 1000, end: 10_000 },
+      { start: 10_000, end: 20_000 },
+    ]);
+  });
+
+  test("reports speaking when an unabsorbed backup runs past minEarlierSamples while primary is silent", () => {
+    const scripts = [[], [{ start: 1000 - 171, end: 20_000 - 171, releaseAt: 30_000 - 171 }], []];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    detector.accept(new Float32Array(2000));
+    expect(detector.speaking()).toBe(false);
+    detector.accept(new Float32Array(6000));
+    expect(detector.speaking()).toBe(true);
+  });
+
+  test("trims sample history past 30 s so memory stays bounded on long meetings", () => {
+    const scripts = [
+      [{ start: ms(33_000), end: ms(34_000), releaseAt: ms(34_500) }],
+      [{ start: ms(1000) - 171, end: ms(36_000) - 171, releaseAt: ms(40_000) - 171 }],
+      [],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    const chunk = new Float32Array(FRAME);
+    let emitted: { start: number; end: number } | null = null;
+    for (let at = 0; at < ms(35_000); at += FRAME) {
+      detector.accept(chunk);
+      const found = detector.next();
+      if (found) emitted = { start: found.start, end: found.start + found.samples.length };
+    }
+    expect(emitted).not.toBeNull();
+    // 30 s history bound keeps the start near 34.5 s - 30 s = 4.5 s, never back at 1 s.
+    expect(emitted?.start).toBeGreaterThanOrEqual(ms(4000));
+    expect(emitted?.end).toBe(ms(34_000));
+  });
 });
 
 const EVAL_VAD = join(evalCache(), "models", "silero-vad-v5", "silero_vad_v5.onnx");
@@ -344,7 +514,8 @@ describe.runIf(existsSync(EVAL_VAD))("Real Silero backup-phase detection (#4520)
   test("never misses the short first word on short-first-words-zh.wav across 64 offsets", {
     timeout: 180_000,
   }, async () => {
-    const detector = await createStretchDetectors(EVAL_VAD);
+    const sherpa = await SHERPA.load();
+    const detector = () => stretchSileroDetector(sherpa, EVAL_VAD);
     const speech = monoSamples(await readFile(CLEAN_FIXTURE), CLEAN_FIXTURE).subarray(0, ms(4000));
     const silenceMs = 7000;
     const wordEndMs = 1300;

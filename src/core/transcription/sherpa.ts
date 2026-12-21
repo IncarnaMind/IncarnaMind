@@ -113,12 +113,6 @@ export const SHERPA_ADDON = engineModule(
   ["getOfflineStreamResultAsJson", "getOnlineStreamResultAsJson", "offlineStreamSetOption"],
 );
 
-/** Silero VAD with backup phases, as the local speech engine runs it (#4520). */
-export async function createStretchDetectors(vadFile: string): Promise<() => VoiceDetector> {
-  const sherpa = await SHERPA.load();
-  return () => stretchSileroDetector(sherpa, vadFile);
-}
-
 /** Silero VAD alone, for a cloud service that needs our own turns (OpenAI's live model, #141). */
 export async function createSileroDetectors(vadFile: string): Promise<() => VoiceDetector> {
   const sherpa = await SHERPA.load();

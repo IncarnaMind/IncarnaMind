@@ -140,8 +140,8 @@ export function withBackupPhases(
     }
   };
 
-  const anyUnabsorbedActiveBefore = (limit: number, fromIndex: number) => {
-    for (let i = fromIndex; i < detectors.length; i++) {
+  const anyUnabsorbedBackupActiveBefore = (limit: number) => {
+    for (let i = 1; i < detectors.length; i++) {
       if (detectors[i]?.speaking() && !absorbedActive[i] && (activeStart[i] ?? 0) <= limit) {
         return true;
       }
@@ -202,11 +202,9 @@ export function withBackupPhases(
       const later = slice.subarray(Math.min(skip, slice.length));
       skips[i] = skip - (slice.length - later.length);
       if (later.length > 0) detector.accept(later);
+      if (i === 0) continue;
       if (detector.speaking()) {
-        activeStart[i] ??= Math.max(
-          i === 0 ? 0 : emittedEnd,
-          received - 2 * windowSize - (offsets[i] as number),
-        );
+        activeStart[i] ??= Math.max(0, received - 2 * windowSize - (offsets[i] as number));
       } else {
         activeStart[i] = null;
         absorbedActive[i] = false;
@@ -247,13 +245,21 @@ export function withBackupPhases(
       if (backup) {
         const clusterEnd = connectedBackupEnd(endOf(backup));
         if (!primary) {
-          if (!flushed && anyUnabsorbedActiveBefore(clusterEnd, 0)) return null;
+          // Hold a standalone backup stretch while the primary detector is speaking: sherpa-onnx
+          // starts stretches earlier than its first speaking() window, so releasing while primary
+          // is active can overlap the primary stretch that follows (#4520).
+          if (
+            !flushed &&
+            (detectors[0]?.speaking() || anyUnabsorbedBackupActiveBefore(clusterEnd))
+          ) {
+            return null;
+          }
           const merged = mergeStretches(takeBackupsUpTo(clusterEnd));
           emittedEnd = Math.max(emittedEnd, endOf(merged));
           absorbActiveUpTo(emittedEnd);
           return merged;
         }
-        if (clusterEnd < primary.start && !anyUnabsorbedActiveBefore(clusterEnd, 1)) {
+        if (clusterEnd < primary.start && !anyUnabsorbedBackupActiveBefore(clusterEnd)) {
           const merged = mergeStretches(takeBackupsUpTo(clusterEnd));
           emittedEnd = Math.max(emittedEnd, endOf(merged));
           absorbActiveUpTo(emittedEnd);
