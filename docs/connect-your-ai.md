@@ -39,7 +39,7 @@ Turning on `Keep everything on this computer` in `Settings` › `Privacy` pauses
 Right after connecting an app whose settings file IncarnaMind edited, click `Undo` to take that edit and Skill file back at once. Later, open `Settings` › `AI`:
 
 - Turn off a program's switch under `On this computer` to stop using it in Notes.
-- Click `Disconnect` beside an app connection (or `Disconnect all…`) to revoke its key, close open connections, and remove IncarnaMind's entry and unmodified Skill file.
+- Click `Disconnect` beside an app connection (or `Disconnect all…`) to revoke its key, close open connections, and remove any entry IncarnaMind wrote and its unmodified Skill file (remove registrations added in other apps inside those apps).
 
 Each app connection also offers `Activity`, which lists what it read and wrote, and `Repair` if its settings file needs to be written again.
 

@@ -8,7 +8,7 @@ IncarnaMind checks in two ways. Quotes are checked locally, word for word, again
 
 `Quote found on p. 68` means the words appear there; `Quote not found on p. 68` means they do not (words and place only, not truth). Other results: `Can’t check` (Document gone or unreadable), `Picture, not checked` (points at a picture), `Check the page` (OCR may have misread a word).
 
-Quoted spans (4+ words, or 6+ Chinese/Japanese characters) are checked too. A Document's name in quotes isn't a quote: `This is the Document’s name, not a quote from its pages`.
+Quoted spans in a cited sentence (4+ words, or 6+ Chinese/Japanese characters) are checked too. A Document's name in quotes isn't a quote: `This is the Document’s name, not a quote from its pages`.
 
 ## A sentence's claim
 
@@ -19,7 +19,7 @@ The model reads the sentence with its paragraph, headings and section so far (co
 - `Supported`: the Passages establish every figure, date, name, party, obligation and outcome stated (not that it is true).
 - `Supported · worked out`: follows for certain from the Documents' facts (sum, difference, comparison or logic), with quotes and one line of working.
 - `Writer’s own view`: the writer's advice, plan, evaluation, forecast or likely cause that the Documents can't settle (no warning colour). Fact-settled conclusions or a Document's own forecast check as facts.
-- `Needs a look · Overstated`: the Documents state less (dropped condition, certain for possible, whole for part, ceiling as figure, or cause for correlation). Saying less isn't overstated.
+- `Needs a look · Overstated`: Documents state less (dropped condition, certain for possible, whole for part, ceiling as figure, cause for correlation). Saying less isn't overstated.
 - `Needs a look · Partly supported`: multiple claims; at least one stated, another not.
 - `Needs a look · Unsupported`: no Passage states it either way; not a finding that it is wrong.
 - `Needs a look · Not found`: uncited, nothing matched after a second search (`I didn’t find this in “Leases”.`). Distinct from `Quote not found`.
@@ -31,7 +31,7 @@ Multi-part sentences show their worst factual Mark (one card row per part). Opin
 
 ### Figures, Library counts and Analysis tables
 
-- **Data file rows:** checks you start recalculate sheet/CSV figures locally over the whole file (up to 200,000 rows), with `Show how it was worked out`. Failures stay `Not checked`, never ✓. Background checks never run code over file rows.
+- **Data file rows:** checks you start recalculate sheet/CSV figures locally over the whole file (up to 200,000 rows), with `Show how it was worked out`; this confirms the code ran, not that its formula is right. Failures stay `Not checked`, never ✓. Background checks never run code over rows.
 - **Library facts:** checks you start, or on what your AI writes, count Library items, names, kinds, Folders or Notes locally; only numbers reach the model. Walled Folders count only for Notes inside them; later changes mark `Needs a look · Needs re-check`. Contradiction checks or runs without Python read `Needs a look · Not found`.
 - **Analysis tables and figures:** cells aren't checked against Documents; a column recalculates when one sum, average, min or max reproduces every cell, and edited cells read `Differs from the Analysis`. Analysis or Calculated figures check against their own record.
 
@@ -43,4 +43,4 @@ Multi-part sentences show their worst factual Mark (one card row per part). Opin
 - `Can miss a change of obligation, such as should for may`.
 - `Small model: its verdicts may be wrong. A larger one is more reliable.`
 - `IncarnaMind can’t check that this case exists or says this. Check it in your legal research service before you rely on it.` Court opinion quotes also note overruling wasn't checked.
-- Calculation checks test inputs and formula, not whether the right numbers were chosen.
+- Calculated figure checks test inputs and formula, not whether the right numbers were chosen.
