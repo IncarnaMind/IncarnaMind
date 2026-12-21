@@ -205,7 +205,7 @@ export function ConnectManyFields({
   const readsLine = !anyFolder
     ? namedClients.length === 1
       ? t(propose ? "agents.connect.reads.all.write" : "agents.connect.reads.all", {
-          agent: selectedNames[0] ?? "",
+          agent: namedClients[0] ? clientInSentence(namedClients[0], t) : "",
         })
       : t(propose ? "agents.connectAll.reads.all.write" : "agents.connectAll.reads.all", {
           agents: joinAppNames(selectedNames, language),

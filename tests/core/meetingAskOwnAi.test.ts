@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
-import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
+import { asOlderHostedConnection, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { answerEnded } from "../helpers/citations";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
@@ -226,7 +226,7 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
     }
   });
 
-  // protects=call help with no model set up and no AI chosen for it goes to the User's own Claude Code, whose consent to run in the background covers a typed question and the call's speech; Codex, whose doesn't, isn't used (#3762); fails_when=the panel asks for a model while the User's own AI is connected, or an AI answers whose consent doesn't cover it
+  // protects=call help with no model set up and no AI chosen for it goes to the User's own AI within its consent (#3762, #4850): a new Claude Code or Codex connection answers a typed question without asking, an older Check-only Codex connection still returns asked:false and runs nothing, and nothing in a meeting starts by itself because of connecting; fails_when=the panel asks for a model while the User's own AI is connected, an older connection sends without consent, or connecting starts a summary on its own
   test("call help with no model set up asks the User's own AI, within its consent", async () => {
     const run = vi.fn<Summarize>(async () =>
       JSON.stringify({ lines: [{ text: "Friday.", source: 2 }] }),
@@ -253,9 +253,42 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
       claude.core.close();
     }
 
+    // A new Codex connection answers a typed Call Help question and asks nothing, while nothing in
+    // the meeting starts by itself during the call or after Stop.
+    const codexNewRun = vi.fn<Summarize>(async () =>
+      JSON.stringify({ lines: [{ text: "Friday.", source: 2 }] }),
+    );
+    const codexNew = await startLiveAgentMeeting(codexNewRun, false, [monday, friday], "codex");
+    try {
+      const consents: string[] = [];
+      codexNew.core.on("consent.requested", (req) => consents.push(req.flow.id));
+      codexNew.push(4500);
+      await until(codexNew.core, codexNew.meeting.id, (state) => state.lines >= 2);
+      expect(codexNewRun).not.toHaveBeenCalled();
+      const asked = await codexNew.core.askMeetingQuestion({
+        meetingId: codexNew.meeting.id,
+        text: "What was decided?",
+      });
+      if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);
+      expect(consents).toEqual([]);
+      expect(codexNewRun).toHaveBeenCalledTimes(1);
+      expect(codexNewRun.mock.calls[0]?.[0]).toMatchObject({
+        client: "codex",
+        purpose: "call-help",
+      });
+      await codexNew.core.stopMeeting(codexNew.meeting.id);
+      await until(codexNew.core, codexNew.meeting.id, (state) => state.state === "saved");
+      expect(codexNewRun).toHaveBeenCalledTimes(1);
+      expect(await codexNew.summary()).toBeUndefined();
+    } finally {
+      codexNew.core.close();
+    }
+
+    // An older pre-#4850 Codex connection (Check-only consent) still returns asked:false and runs nothing.
     const codexRun = vi.fn<Summarize>(async () => "{}");
     const codex = await startLiveAgentMeeting(codexRun, false, [monday], "codex");
     try {
+      asOlderHostedConnection(codex.dir, codex.pairing.id, "check-only");
       codex.push(2500);
       await until(codex.core, codex.meeting.id, (state) => state.lines >= 1);
       expect(

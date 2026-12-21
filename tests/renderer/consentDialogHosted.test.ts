@@ -132,7 +132,9 @@ describe("short hosted-agents ConsentDialog (#4850)", () => {
 
     const el = await renderConsent(request, "en");
     const line = el.querySelector('[data-testid="consent-hosted-line"]');
-    expect(line?.textContent).toContain("What you ask and what it reads go to Antigravity");
+    expect(line?.textContent).toContain(
+      "What you ask and what it reads go to the AI model Antigravity uses.",
+    );
     const details = el.querySelector(
       '[data-testid="consent-details"]',
     ) as HTMLDetailsElement | null;

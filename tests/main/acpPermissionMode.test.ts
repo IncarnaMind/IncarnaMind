@@ -220,6 +220,7 @@ describe("ACP conversation-mode permission handler (#4049)", () => {
         server: entry.server,
         value: "read_passages",
         input: [{ name: "ids", value: '["p1"]' }],
+        ourTool: { tool: "read_passages" },
       });
       // Every single ask (including blank our-shaped id #504) was rejected, NEVER auto-allowed.
       const { readFile } = await import("node:fs/promises");

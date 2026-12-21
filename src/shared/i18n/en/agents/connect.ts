@@ -38,19 +38,19 @@ export const messages = {
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.pickOne": "Choose at least one Folder.",
-  "agents.connect.reads": "What you ask and what it reads go to {agent}’s AI model.",
+  "agents.connect.reads": "What you ask and what it reads go to the AI model {agent} uses.",
   // What it may read (#3544): all, said in words while there is no Folder to choose instead.
   "agents.connect.reads.all":
-    "{agent} can read all your Documents and notes. What you ask and what it reads go to {agent}’s AI model.",
+    "It can read all your Documents and notes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.all.write":
-    "{agent} can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to {agent}’s AI model.",
+    "It can read all your Documents and notes, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.later": "That includes the Documents and notes you add later.",
   "agents.connect.reads.scoped":
-    "{agent} can read your shared Folders. What you ask and what it reads go to {agent}’s AI model.",
+    "It can read the Folders you share. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.scoped.write":
-    "{agent} can read your shared Folders, write notes and propose changes. What you ask and what it reads go to {agent}’s AI model.",
+    "It can read the Folders you share, write notes and propose changes. What you ask and what it reads go to the AI model {agent} uses.",
   "agents.connect.reads.walled":
-    "What you ask and what it reads go to {agent}’s AI model. A Folder that keeps its work inside it is shared only on its own.",
+    "What you ask and what it reads go to the AI model {agent} uses. A Folder that keeps its work inside it is shared only on its own.",
   "agents.connect.showChange": "Show the lines",
   "agents.connect.skill": "It also adds a short Skill at {path}.",
   "agents.connect.title": "Let {agent} read your Documents?",

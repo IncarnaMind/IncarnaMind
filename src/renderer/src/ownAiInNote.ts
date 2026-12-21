@@ -448,6 +448,7 @@ export const useBackgroundAgent = (mindId: string): AgentPairing | null =>
     useNoteAgents(mindId),
     useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? ""),
     useNoteColumns((state) => state.activeByPairing),
+    useNoteColumns((state) => state.seeded),
   );
 
 export const backgroundAgentNow = (mindId: string): AgentPairing | null =>

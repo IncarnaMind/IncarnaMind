@@ -1,11 +1,10 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ALL_SHARED_ID, DATABASE_FILE, type NoteTurnEvent } from "../../src/core";
+import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
-import { HOSTED_CHECK_SENDS, HOSTED_CLIENTS } from "../../src/core/agents";
+import { HOSTED_CLIENTS } from "../../src/core/agents";
 import { enrichOurToolAction } from "../../src/core/agents/ourToolAskTarget";
-import { openDatabase } from "../../src/core/storage";
-import { agentsAdapter, buildAgentShim } from "../helpers/agents";
+import { agentsAdapter, asOlderHostedConnection, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
@@ -212,18 +211,8 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       env.core.close();
 
       // Simulate pre-#4850 database state: Antigravity without hosted-agents, Codex with Check-only.
-      const db = openDatabase(join(env.dataDir, DATABASE_FILE));
-      try {
-        db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents' AND service_id = ?", [
-          `agent:${agy.id}`,
-        ]);
-        db.run(
-          "UPDATE data_flow_consents SET data_kinds = ? WHERE flow = 'hosted-agents' AND service_id = ?",
-          [JSON.stringify(HOSTED_CHECK_SENDS), `agent:${codex.id}`],
-        );
-      } finally {
-        db.close();
-      }
+      asOlderHostedConnection(env.dataDir, agy.id, "none");
+      asOlderHostedConnection(env.dataDir, codex.id, "check-only");
 
       reopened = env.start();
       const flows = await reopened.listDataFlows();

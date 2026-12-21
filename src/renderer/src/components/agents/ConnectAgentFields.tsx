@@ -12,7 +12,7 @@ import { SLOT, Slotted } from "../Slotted";
 import { dialogTextClass, errorTextClass, fieldLabelClass, hintClass, inputClass } from "../ui";
 import type { JustSetUp } from "./AgentPairingRow";
 import { AgentShareChoice } from "./AgentShareChoice";
-import { clientName, setupProblem } from "./agentWords";
+import { setupProblem } from "./agentWords";
 import {
   AgentSecretNotice,
   connectAgent,
@@ -126,7 +126,6 @@ export function ConnectAgentFields({
     };
   }, [client.id, liveScope, reportError]);
 
-  const agent = name.trim() || clientName(client, t);
   const agentInSentence = name.trim() || clientInSentence(client, t);
   const { all, setAll, rows, leftOut, anyFolder, shared, chosen, toggle, allowed } = folders;
   const readsKey = !anyFolder
@@ -138,7 +137,7 @@ export function ConnectAgentFields({
   return (
     <>
       <p data-testid="connect-agent-reads" className={dialogTextClass}>
-        {t(readsKey, { agent })}
+        {t(readsKey, { agent: agentInSentence })}
       </p>
       {client.id === "opencode" && (
         <p data-testid="connect-agent-opencode-servers" className={dialogTextClass}>
