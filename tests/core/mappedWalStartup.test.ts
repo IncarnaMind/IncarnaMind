@@ -1,5 +1,8 @@
+import { realpathSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import { MAPPED_WAL_RETRY_MS } from "../../src/core/storage/node-sqlite";
 import { startupDialog } from "../../src/main/startupError";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
@@ -19,14 +22,18 @@ function restorePlatform() {
  * `failures` WAL opens fail as SQLite does then (#2067). Windows lasts only until the WAL opens, so
  * the rest of the core starts on this computer's platform.
  */
-function mapSharedMemory(failures: number) {
+function mapSharedMemory(failures: number, dataDir: string) {
+  const target = join(realpathSync(dataDir), DATABASE_FILE);
   Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
   let left = failures;
   vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
     this: DatabaseSync,
     sql: string,
   ) {
-    if (sql === WAL && left > 0) {
+    // Scope the simulated Windows -shm mapping to the test's own database so a first-run template
+    // migration in startCore() does not consume the mocked failures before the core opens it.
+    const isTarget = this.location() === target;
+    if (isTarget && sql === WAL && left > 0) {
       left -= 1;
       throw Object.assign(new Error("disk I/O error"), {
         code: "ERR_SQLITE_ERROR",
@@ -34,7 +41,7 @@ function mapSharedMemory(failures: number) {
         errstr: "disk I/O error",
       });
     }
-    if (sql === WAL) restorePlatform();
+    if (isTarget && sql === WAL) restorePlatform();
     nativeExec.call(this, sql);
   });
 }
@@ -68,7 +75,7 @@ afterEach(() => {
 
 test("a Windows start goes on once another process stops mapping the database's shared memory, and its log says how long it waited", async () => {
   const dataDir = await createTempDataFolder();
-  mapSharedMemory(3);
+  mapSharedMemory(3, dataDir);
   const { log, entries } = recordingLog();
 
   const core = startCore(dataDir, { log });
@@ -103,7 +110,7 @@ test("a Windows start the mapping never lets go of shows the plain startup probl
   const first = startCore(dataDir);
   const mind = await first.createMind({ title: "Saved before the crash" });
   first.close();
-  mapSharedMemory(Number.POSITIVE_INFINITY);
+  mapSharedMemory(Number.POSITIVE_INFINITY, dataDir);
   const { log, entries } = recordingLog();
 
   let failure: unknown;
