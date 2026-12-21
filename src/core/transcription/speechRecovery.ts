@@ -7,6 +7,19 @@ import { toldTokens } from "./context";
 import { repeatedTail } from "./speechText";
 import { spokenUnits } from "./spokenLanguage";
 
+/** Finds speech in one stream. Samples are in [-1, 1], at `MEETING_SAMPLE_RATE`. */
+export interface VoiceDetector {
+  accept(samples: Float32Array): void;
+  /** Speech has started and hasn't ended yet. */
+  speaking(): boolean;
+  /** Earliest sample of active or held speech, when earlier than `received - LEAD_IN_MS` (#4843). */
+  speechStart?(): number | null;
+  /** The next stretch of speech that has ended: where it starts in the stream, in samples, and its samples. */
+  next(): { start: number; samples: Float32Array } | null;
+  /** Ends the speech in progress, so `next` returns it. */
+  flush(): void;
+}
+
 /**
  * Qwen3-ASR's limits, sherpa-onnx's own defaults set here so the log can say when a reading
  * reaches one (#1031).
@@ -60,13 +73,25 @@ export function timedWords(tokens: readonly string[], timestamps: readonly numbe
  * words (#4520).
  */
 export function readyStretches(
-  detector: { next(): { start: number; samples: Float32Array } | null },
+  detector: VoiceDetector,
   cutAt: number,
 ): { start: number; samples: Float32Array }[] {
   const ended: { start: number; samples: Float32Array }[] = [];
   for (let found = detector.next(); found; found = detector.next()) ended.push(found);
   return ended.filter(
     (found, index) => found.start + found.samples.length > cutAt || index === ended.length - 1,
+  );
+}
+
+/** Where speech in progress starts when `detector` first reports `speaking()` (#4843). */
+export function speechStartOf(
+  stream: { detector: VoiceDetector; received: number; cutAt: number },
+  leadInSamples: number,
+): number {
+  const defaultStart = stream.received - leadInSamples;
+  return Math.max(
+    stream.cutAt,
+    Math.min(defaultStart, stream.detector.speechStart?.() ?? defaultStart),
   );
 }
 

@@ -1,6 +1,6 @@
 /**
  * Deterministic, varied, non-templated prose composer in English and Simplified Chinese for the
- * `everyday` 300-page PDF and 12-Document Folder (#4392).
+ * `everyday` 300-page PDF (#4392), plus line-wrapping shared with the Folder PDF builders.
  *
  * Every paragraph is assembled from chapter-specific engineering/operations vocabulary and 16
  * distinct rhetorical structures driven by a seeded PRNG, with a uniqueness guard ensuring zero

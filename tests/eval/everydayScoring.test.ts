@@ -34,6 +34,38 @@ async function extractBytes(kind: "pdf" | "docx" | "xlsx" | "markdown", content:
   return extractText(kind, bytes);
 }
 
+function splitDocumentSentences(text: string): string[] {
+  return text
+    .split(/[\n。！？!?]+|(?<=[.])\s+/)
+    .map((segment) => segment.trim().replace(/\s+/g, " ").toLowerCase())
+    .filter(Boolean);
+}
+
+function sentenceTokenCount(sentence: string): number {
+  return (sentence.match(/[a-z0-9]+|[\p{Script=Han}]/gu) ?? []).length;
+}
+
+function findSharedLongSentences(
+  documents: readonly { readonly filename: string; readonly text: string }[],
+  maxSharedWords = 8,
+): { sentence: string; first: string; second: string }[] {
+  const seen = new Map<string, string>();
+  const duplicates: { sentence: string; first: string; second: string }[] = [];
+  for (const doc of documents) {
+    const uniqueInDoc = new Set(splitDocumentSentences(doc.text));
+    for (const sentence of uniqueInDoc) {
+      if (sentenceTokenCount(sentence) <= maxSharedWords) continue;
+      const first = seen.get(sentence);
+      if (first && first !== doc.filename) {
+        duplicates.push({ sentence, first, second: doc.filename });
+      } else {
+        seen.set(sentence, doc.filename);
+      }
+    }
+  }
+  return duplicates;
+}
+
 describe("everyday request scoring functions (#4392)", () => {
   it("matches exact figures without accepting rounded or partial numbers", () => {
     expect(hasExactFigure("Approved peak output is 38.45 MW on page 187.", "38.45")).toBe(true);
@@ -315,7 +347,7 @@ describe("everyday generated fixtures (#4392)", () => {
       }
     }, 60_000);
 
-    it(`builds a 12-Document mixed-format Folder (2..20 pages each) with 12 unique planted facts (${lang})`, async () => {
+    it(`builds a 12-Document mixed-format Folder (1..3 pages, 45..60 KB) with unique facts and no shared sentences (${lang})`, async () => {
       const folder = buildEverydayFolderDocs(lang);
       expect(folder.documents).toHaveLength(12);
       expect(folder.facts).toHaveLength(12);
@@ -326,25 +358,52 @@ describe("everyday generated fixtures (#4392)", () => {
       const kinds = new Set(folder.documents.map((d) => d.kind));
       expect(kinds).toEqual(new Set(["markdown", "docx", "pdf", "xlsx"]));
       for (const doc of folder.documents) {
-        expect(doc.pages).toBeGreaterThanOrEqual(2);
-        expect(doc.pages).toBeLessThanOrEqual(20);
+        expect(doc.pages).toBeGreaterThanOrEqual(1);
+        expect(doc.pages).toBeLessThanOrEqual(3);
       }
 
       const extractedDocs = await Promise.all(
         folder.documents.map(async (doc) => {
           const parsed = await extractBytes(doc.kind, doc.content);
+          const text = parsed.units.map((u) => u.text).join("\n");
           return {
             doc,
             pageCount: parsed.pageCount,
-            text: parsed.units.map((u) => u.text).join("\n"),
+            units: parsed.units,
+            text,
+            utf8Bytes: Buffer.byteLength(text, "utf8"),
           };
         }),
       );
 
+      const totalUtf8Bytes = extractedDocs.reduce((sum, item) => sum + item.utf8Bytes, 0);
+      expect(totalUtf8Bytes, `${lang} total Folder extracted text size`).toBeGreaterThanOrEqual(
+        45 * 1024,
+      );
+      expect(totalUtf8Bytes, `${lang} total Folder extracted text size`).toBeLessThanOrEqual(
+        60 * 1024,
+      );
+
       for (const item of extractedDocs) {
+        expect(
+          item.utf8Bytes,
+          `${lang} ${item.doc.filename} extracted text size`,
+        ).toBeGreaterThanOrEqual(2 * 1024);
+        expect(
+          item.utf8Bytes,
+          `${lang} ${item.doc.filename} extracted text size`,
+        ).toBeLessThanOrEqual(7 * 1024);
         if (item.doc.kind === "pdf") {
           expect(item.pageCount).toBe(item.doc.pages);
+          if (item.doc.fact.page !== undefined) {
+            const targetUnit = item.units.find((u) => u.page === item.doc.fact.page);
+            expect(
+              hasExactFigure(targetUnit?.text ?? "", item.doc.fact.figure),
+              `${lang} ${item.doc.filename} page ${item.doc.fact.page} missing ${item.doc.fact.figure}`,
+            ).toBe(true);
+          }
         }
+        // Each scored fact appears in exactly its own Document and in none of the other 11.
         expect(
           hasExactFigure(item.text, item.doc.fact.figure),
           `${lang} ${item.doc.filename} missing its planted figure ${item.doc.fact.figure}`,
@@ -357,6 +416,13 @@ describe("everyday generated fixtures (#4392)", () => {
           ).toBe(false);
         }
       }
+
+      // No two Folder Documents share a sentence longer than 8 words.
+      const shared = findSharedLongSentences(
+        extractedDocs.map((item) => ({ filename: item.doc.filename, text: item.text })),
+        8,
+      );
+      expect(shared, `${lang} shared sentences across Folder Documents`).toEqual([]);
     }, 60_000);
 
     it(`builds a 6-paragraph Note with figures in every paragraph (${lang})`, () => {
@@ -372,6 +438,40 @@ describe("everyday generated fixtures (#4392)", () => {
       }
     });
   }
+
+  it("detects when two Folder Documents share a sentence of more than 8 words", () => {
+    const enDuplicates = findSharedLongSentences(
+      [
+        {
+          filename: "a.md",
+          text: "Short heading.\nRegional depots inspect loading ramps every Tuesday morning before dispatch.",
+        },
+        {
+          filename: "b.md",
+          text: "Short heading.\nRegional depots inspect loading ramps every Tuesday morning before dispatch.",
+        },
+      ],
+      8,
+    );
+    expect(enDuplicates).toHaveLength(1);
+    expect(enDuplicates[0]).toMatchObject({ first: "a.md", second: "b.md" });
+
+    const zhDuplicates = findSharedLongSentences(
+      [
+        {
+          filename: "甲.md",
+          text: "简短标题。\n区域场站每周二早晨发车前都会复核月台装卸坡道。",
+        },
+        {
+          filename: "乙.md",
+          text: "简短标题。\n区域场站每周二早晨发车前都会复核月台装卸坡道。",
+        },
+      ],
+      8,
+    );
+    expect(zhDuplicates).toHaveLength(1);
+    expect(zhDuplicates[0]).toMatchObject({ first: "甲.md", second: "乙.md" });
+  });
 });
 
 describe("everyday failed-row scoring and medians (#4392)", () => {

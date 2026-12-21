@@ -557,7 +557,189 @@ describe("Backup-phase speech detection (#4520)", () => {
     expect(decoded).toHaveLength(2);
     expect(decoded[0]?.endMs).toBe(decoded[1]?.startMs);
     expect(decoded[1]?.endMs).toBe(25_000);
-    expect(decoded[1]?.text).toMatch(/2250ms/);
+    const tailMs = Math.round(25_000 - (decoded[1]?.startMs ?? 0));
+    expect(tailMs).toBeGreaterThan(2000);
+    expect(decoded[1]?.text).toMatch(new RegExp(`${tailMs}ms`));
+  });
+
+  test("does not drop a second stretch starting at cutAt when an earlier stretch ended before the cut and decoding is behind at Stop (#4843)", async () => {
+    const stretches = [
+      // Speech starts at 1.0 s (stream.speech.start = 0.6 s), cutSpeech cuts at 15.55 s, then this
+      // stretch closes at 16.0 s having ended at 15.4 s (before cutAt) -> queues an empty final at 15.55 s.
+      { start: ms(1000), end: ms(15_400), releaseAt: ms(16_000) },
+      // Next stretch starts within SPEECH_PAD_MS of cutAt, so its padded start also clamps to 15.55 s.
+      { start: ms(15_650), end: ms(17_000), releaseAt: ms(99_000) },
+    ];
+    const gate = Promise.withResolvers<void>();
+    const decoded: { id: number; startMs: number; endMs: number; text: string }[] = [];
+    let calls = 0;
+    const host = createSpeechHost(
+      {
+        detector: () => scriptedDetector(stretches),
+        recognizer: {
+          decode: async (samples) => {
+            const call = ++calls;
+            if (call === 1) await gate.promise;
+            return `part-${call} (${Math.round((samples.length * 1000) / MEETING_SAMPLE_RATE)}ms)`;
+          },
+        },
+        longestMs: 15_000,
+        close: () => {},
+      },
+      {
+        segment: (segment) => {
+          if (segment.final) {
+            decoded.push({
+              id: segment.id,
+              startMs: segment.startMs,
+              endMs: segment.endMs,
+              text: segment.text,
+            });
+          }
+        },
+        progress: () => {},
+        failed: () => {},
+      },
+    );
+    const audio = new Float32Array(ms(17_000));
+    for (let at = 0; at < audio.length; at += FRAME) {
+      host.push("mic", audio.subarray(at, at + FRAME));
+    }
+    const finished = host.finish("mic");
+    gate.resolve();
+    await finished;
+    const spoken = decoded.filter((segment) => segment.endMs > segment.startMs);
+    expect(spoken).toHaveLength(2);
+    expect(spoken[0]?.endMs).toBe(15_550);
+    expect(spoken[1]?.startMs).toBe(15_550);
+    expect(spoken[1]?.endMs).toBe(17_000);
+    expect(spoken[1]?.text).toMatch(/1450ms/);
+  });
+
+  test("skips a held backup stretch ending exactly at cutAt so it does not steal the trailing stretch id or live words (#4843)", async () => {
+    const cutAt = ms(8000) - 7 * WINDOW - 171 + ms(14_950);
+    const cutAtMs = (cutAt * 1000) / MEETING_SAMPLE_RATE;
+    const scripts = [
+      // Primary starts at 22.8 s (after cutAt) and stays speaking until Stop at 25 s.
+      [{ start: ms(22_800), end: ms(25_000), releaseAt: ms(99_000) }],
+      // Backup speaks from 8.0 s and ends at exact cutAt, closing at 23.3 s while primary is
+      // speaking so it is held until flush alongside primary.
+      [{ start: ms(8000) - 171, end: cutAt - 171, releaseAt: ms(23_300) - 171 }],
+      [],
+    ];
+    let made = 0;
+    let liveCount = 0;
+    const finals: { id: number; startMs: number; endMs: number; text: string; words?: number }[] =
+      [];
+    const partials: { id: number; startMs: number; text: string }[] = [];
+    const host = createSpeechHost(
+      {
+        detector: () =>
+          withBackupPhases(
+            () => scriptedDetector(scripts[made++] ?? []),
+            BACKUP_PHASES,
+            PAD_SAMPLES,
+            WINDOW,
+          ),
+        live: () => {
+          const idx = ++liveCount;
+          return {
+            hear: () => `live-${idx}`,
+            end: () => `live-${idx}`,
+            timedWords: () => [{ text: `live-${idx}`, ms: 100 }],
+          };
+        },
+        recognizer: {
+          decode: async (samples) =>
+            `final (${Math.round((samples.length * 1000) / MEETING_SAMPLE_RATE)}ms)`,
+        },
+        longestMs: 15_000,
+        close: () => {},
+      },
+      {
+        segment: (segment) => {
+          if (segment.final) {
+            finals.push({
+              id: segment.id,
+              startMs: segment.startMs,
+              endMs: segment.endMs,
+              text: segment.text,
+              words: segment.words?.length,
+            });
+          } else {
+            partials.push({ id: segment.id, startMs: segment.startMs, text: segment.text });
+          }
+        },
+        progress: () => {},
+        failed: () => {},
+      },
+    );
+    const audio = new Float32Array(ms(25_000));
+    for (let at = 0; at < audio.length; at += FRAME) {
+      host.push("mic", audio.subarray(at, at + FRAME));
+    }
+    await host.finish("mic");
+    expect(finals).toHaveLength(2);
+    expect(finals[0]?.endMs).toBe(cutAtMs);
+    expect(finals[1]?.startMs).toBe(cutAtMs);
+    expect(finals[1]?.endMs).toBe(25_000);
+    expect(finals[1]?.id).toBe(2);
+    expect(finals[1]?.words).toBe(1);
+    expect(partials.some((partial) => partial.text.includes("live-2"))).toBe(true);
+  });
+
+  test("keeps the recovered prefix of a long line starting within half a second of the previous stretch without overlapping it (#4843)", async () => {
+    const scripts = [
+      [
+        { start: ms(1000), end: ms(5000), releaseAt: ms(5500), speakingFrom: ms(1100) },
+        { start: ms(5450), end: ms(23_450), releaseAt: ms(23_950), speakingFrom: ms(5550) },
+      ],
+      [
+        {
+          start: ms(5050) - 171,
+          end: ms(23_450) - 171,
+          releaseAt: ms(23_950) - 171,
+          speakingFrom: ms(5200) - 171,
+        },
+      ],
+      [],
+    ];
+    let made = 0;
+    const finals: { startMs: number; endMs: number }[] = [];
+    const host = createSpeechHost(
+      {
+        detector: () =>
+          withBackupPhases(
+            () => scriptedDetector(scripts[made++] ?? []),
+            BACKUP_PHASES,
+            PAD_SAMPLES,
+            WINDOW,
+          ),
+        recognizer: { decode: async () => "line" },
+        longestMs: 15_000,
+        close: () => {},
+      },
+      {
+        segment: (segment) => {
+          if (segment.final && segment.endMs > segment.startMs) {
+            finals.push({ startMs: segment.startMs, endMs: segment.endMs });
+          }
+        },
+        progress: () => {},
+        failed: () => {},
+      },
+    );
+    const audio = new Float32Array(ms(24_500));
+    for (let at = 0; at < audio.length; at += FRAME) {
+      host.push("mic", audio.subarray(at, at + FRAME));
+    }
+    await host.finish("mic");
+    expect(finals).toHaveLength(3);
+    expect(finals[0]?.endMs).toBe(5000);
+    expect(finals[1]?.startMs).toBeGreaterThanOrEqual(5000);
+    expect(finals[1]?.startMs).toBeLessThanOrEqual(5050);
+    expect(finals[2]?.startMs).toBe(finals[1]?.endMs);
+    expect(finals[2]?.endMs).toBe(23_450);
   });
 });
 

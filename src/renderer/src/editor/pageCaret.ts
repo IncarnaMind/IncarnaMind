@@ -1,5 +1,5 @@
 import { Extension, isMacOS } from "@tiptap/core";
-import { AllSelection, Plugin, TextSelection } from "@tiptap/pm/state";
+import { AllSelection, NodeSelection, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { flushDomObserver } from "./domObserver";
 
@@ -29,6 +29,53 @@ export function caretFromPage(view: EditorView, reveal = false): boolean {
   return true;
 }
 
+function documentEdge(
+  selection: EditorView["state"]["selection"],
+  event: KeyboardEvent,
+): "start" | "end" | null {
+  if (event.shiftKey || event.altKey) return null;
+  if (!selection.empty || selection instanceof NodeSelection) return null;
+  const mac = isMacOS();
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  if (event.key === (mac ? "ArrowUp" : "Home")) return "start";
+  if (event.key === (mac ? "ArrowDown" : "End")) return "end";
+  return null;
+}
+
+/**
+ * Picks the document-edge caret without selecting a non-text Block (`picture`, `chart`,
+ * `blockMath`, `horizontalRule`, `tableOfContents`, `wordBlock`): if the edge Block holds text
+ * (including a table cell, list, quote or code block) land inside it; otherwise place a gap cursor
+ * outside it when valid, or fall back to the nearest text and never return a `NodeSelection`
+ * (#4838).
+ */
+function documentEdgeTarget(view: EditorView, edge: "start" | "end"): Selection | null {
+  const { doc } = view.state;
+  const atEnd = edge === "end";
+  const dir = atEnd ? -1 : 1;
+  const $edge = doc.resolve(atEnd ? doc.content.size : 0);
+  const edgeIndex = atEnd ? doc.childCount - 1 : 0;
+  const text = Selection.findFrom($edge, dir, true);
+  if (text && text.$from.index(0) === edgeIndex) return text;
+  const gap = view.someProp("createSelectionBetween", (create) => create(view, $edge, $edge));
+  if (gap && !(gap instanceof NodeSelection)) return gap;
+  return text;
+}
+
+/**
+ * Moves directly through ProseMirror rather than `Selection.modify(documentboundary)` + `posAtDOM`,
+ * because Chromium lands on `.tableWrapper` after a trailing table where `posAtDOM` returns the
+ * table's start (#4838).
+ */
+function moveToDocumentEdge(view: EditorView, edge: "start" | "end"): boolean {
+  if (view.composing || !view.hasFocus()) return false;
+  const target = documentEdgeTarget(view, edge);
+  if (target && !target.eq(view.state.selection)) {
+    view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+  }
+  return true;
+}
+
 function movement(
   selection: EditorView["state"]["selection"],
   event: KeyboardEvent,
@@ -38,11 +85,6 @@ function movement(
     if (event.key === "ArrowLeft") return ["left", "character"];
     if (event.key === "ArrowRight") return ["right", "character"];
   }
-  if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const mac = isMacOS();
-  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
-  if (event.key === (mac ? "ArrowUp" : "Home")) return ["backward", "documentboundary"];
-  if (event.key === (mac ? "ArrowDown" : "End")) return ["forward", "documentboundary"];
   return null;
 }
 
@@ -107,6 +149,8 @@ export const PageCaret = Extension.create({
           handleKeyDown(view, event) {
             if (event.isComposing) return false;
             if (focusCheckDue) readPageAfterKey(view);
+            const edge = documentEdge(view.state.selection, event);
+            if (edge) return moveToDocumentEdge(view, edge);
             const moved = moveOnKey(view, event);
             return caretFromPage(view, moved) && moved;
           },
