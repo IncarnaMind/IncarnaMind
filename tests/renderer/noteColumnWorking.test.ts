@@ -66,6 +66,14 @@ vi.mock("@tiptap/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tiptap/react")>()),
   useEditorState: () => "0\u0001\u0001",
 }));
+vi.mock("../../src/renderer/src/components/noteAsk/Reply", () => ({
+  Reply: ({ text }: { text: string }) =>
+    createElement("div", { "data-testid": "mock-reply" }, text),
+}));
+vi.mock("../../src/renderer/src/components/noteAsk/ReplyCheckButton", () => ({
+  ReplyCheckButton: () =>
+    createElement("button", { type: "button", "data-testid": "reply-check" }, "Check"),
+}));
 vi.mock("../../src/renderer/src/components/noteAsk/NoteAskPill", () => ({
   EndAction: () => null,
   FailureLine: ({ turn }: { turn?: unknown }) => {
@@ -336,5 +344,55 @@ describe("NoteConversationBody working fallback without trail", () => {
     } finally {
       globalThis.ResizeObserver = OrigResizeObserver;
     }
+  });
+
+  // protects=#4872 a turn whose steps include an accepted report_check offers neither Check nor Put it in the note, whereas a refused or stopped report_check still offers both; fails_when=a check-report reply renders ReplyCheckButton or Put it in the note
+  test("hides Check and Put it in the note for turns with an accepted report_check (#4872)", async () => {
+    const renderTurn = async (steps: NoteTurn["steps"]) => {
+      const turn: NoteTurn = {
+        ...workingTurn,
+        id: "t-report",
+        request: "Check this note",
+        reply: "Check complete: 2 can be cited, 3 need a look.",
+        outcome: "landed",
+        problem: null,
+        steps,
+      };
+      await act(async () => {
+        root?.render(
+          createElement(NoteConversationBody, {
+            mindId: "m1",
+            pairingId: "p1",
+            conversationId: "c1",
+            editor: {},
+            agent: "Antigravity",
+            turns: [turn],
+            className: "note-ask-panel-body",
+          }),
+        );
+      });
+    };
+
+    // Accepted report_check -> neither Check nor Put it in the note.
+    await renderTurn([
+      { kind: "call", tool: "check_mind_yourself", summary: "Harbour review", done: true },
+      { kind: "call", tool: "report_check", summary: "Harbour review", done: true },
+    ]);
+    expect(container.querySelector('[data-testid="reply-check"]')).toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
+
+    // Refused report_check only -> both offered.
+    await renderTurn([
+      { kind: "call", tool: "report_check", summary: "Harbour review", done: false },
+    ]);
+    expect(container.querySelector('[data-testid="reply-check"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).not.toBeNull();
+
+    // Stopped report_check only -> both offered.
+    await renderTurn([
+      { kind: "call", tool: "report_check", summary: "Harbour review", stopped: true },
+    ]);
+    expect(container.querySelector('[data-testid="reply-check"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="note-column-put-in-note"]')).not.toBeNull();
   });
 });

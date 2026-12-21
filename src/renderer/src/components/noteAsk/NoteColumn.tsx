@@ -11,7 +11,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
-import { replyCheckable } from "../../../../shared/noteAsk";
+import { replyCheckable, turnReportedCheck } from "../../../../shared/noteAsk";
 import { decisionsOn } from "../../../../shared/proposals";
 import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
@@ -554,8 +554,9 @@ function Turn({
     (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
+  const reportedCheck = turnReportedCheck(steps);
   const canCheckReply =
-    replyCheckable({ outcome: state, problem, reply: displayReply }) && hasReplyActions;
+    replyCheckable({ outcome: state, problem, reply: displayReply, steps }) && hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -722,7 +723,7 @@ function Turn({
           {state === "working" && (
             <div
               aria-hidden="true"
-              data-has-actions={hasReplyActions ? "" : undefined}
+              data-has-actions={hasReplyActions && !reportedCheck ? "" : undefined}
               className="note-column-reply-foot"
             />
           )}

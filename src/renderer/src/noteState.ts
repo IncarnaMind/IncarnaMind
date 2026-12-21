@@ -24,6 +24,7 @@ import {
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import { liveVersions, tableShownIn } from "../../shared/analysisTables";
+import { appRecordLinesOf } from "../../shared/appRecordLines";
 import { citationState, type LiveDocument } from "../../shared/citations";
 import { checkSearchedNarrowerThanAll } from "../../shared/claimChecks";
 import { formatDateTime } from "../../shared/dates";
@@ -469,19 +470,17 @@ function parseNote(
   };
 }
 
+interface ReadingLookups {
+  documents: readonly LiveDocument[] | null;
+  keptCitationTexts: readonly KeptCitationText[];
+  keptInside?: ((documentId: string) => string | null) | null;
+}
+
 function readingFromClaims(
   parsed: ParsedNote,
   claims: ReturnType<typeof claimsOf>["claims"],
   kept: ReturnType<typeof claimsOf>["kept"],
-  {
-    documents,
-    keptCitationTexts,
-    keptInside = null,
-  }: {
-    documents: readonly LiveDocument[] | null;
-    keptCitationTexts: readonly KeptCitationText[];
-    keptInside?: ((documentId: string) => string | null) | null;
-  },
+  { documents, keptCitationTexts, keptInside = null }: ReadingLookups,
 ): NoteReading {
   const health = noteHealth(parsed.root, {
     claims,
@@ -489,6 +488,7 @@ function readingFromClaims(
     skipped: parsed.skipped,
     unchecked: parsed.unchecked,
     uncheckedBlocks: parsed.uncheckedBlocks,
+    appRecordLines: appRecordLinesOf(parsed.doc),
     omitted: parsed.omitted,
     citationCheck: (attributes) => citationState(attributes, documents, keptCitationTexts).check,
     tableShown: (table) =>
@@ -516,12 +516,7 @@ function evaluateParsedNote(
     keptCitationTexts,
     folderId,
     keptInside = null,
-  }: {
-    documents: readonly LiveDocument[] | null;
-    keptCitationTexts: readonly KeptCitationText[];
-    folderId: string | null;
-    keptInside?: ((documentId: string) => string | null) | null;
-  },
+  }: ReadingLookups & { folderId: string | null },
 ): NoteReading {
   const { claims, kept } = claimsOf(parsed.root, {
     footing: parsed.footing,

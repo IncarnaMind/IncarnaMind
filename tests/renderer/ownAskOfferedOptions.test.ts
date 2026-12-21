@@ -358,4 +358,88 @@ describe("OwnAsk offered ACP options (#4049)", () => {
       "own-ask-option-proceed_once",
     ]);
   });
+
+  // protects=#4872 in zh-CN, plain English answer names matching their option kind localize to ownAsk.option.*, while mismatched kinds, richer labels, English labels byte-for-byte, and option ids stay untouched; fails_when=Allow/Deny stay English in zh-CN, mismatched Allow on allow_always is rewritten, or English text changes
+  it("localizes plain English option names matching their kind in zh-CN while keeping English, mismatches and richer labels untouched (#4872)", async () => {
+    const { offeredOptionLabel } = await import(
+      "../../src/renderer/src/components/noteAsk/OfferedAskButtons"
+    );
+    const { translate } = await import("../../src/shared/i18n");
+    const tEn = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const tZh = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("zh-CN", key, params);
+
+    const matchingCases = [
+      ["Allow", "allow_once", "允许"],
+      ["  allow once  ", "allow_once", "允许"],
+      ["Always allow", "allow_always", "始终允许"],
+      ["ALLOW ALWAYS", "allow_always", "始终允许"],
+      ["Deny", "reject_once", "拒绝"],
+      ["Reject", "reject_once", "拒绝"],
+      ["Reject once", "reject_once", "拒绝"],
+      ["  deny ONCE ", "reject_once", "拒绝"],
+      ["Always deny", "reject_always", "始终拒绝"],
+      ["Reject always", "reject_always", "始终拒绝"],
+      ["Always reject", "reject_always", "始终拒绝"],
+    ] as const;
+
+    for (const [label, kind, zhExpected] of matchingCases) {
+      const option = { id: `opt-${kind}`, label, kind };
+      expect(offeredOptionLabel(tZh, option, "zh-CN"), `zh:${label}:${kind}`).toBe(zhExpected);
+      expect(offeredOptionLabel(tEn, option, "en"), `en:${label}:${kind}`).toBe(label);
+    }
+
+    const keptCases = [
+      ["Allow", "allow_always"],
+      ["Allow once", "allow_always"],
+      ["Always allow", "allow_once"],
+      ["Deny", "reject_always"],
+      ["Always deny", "reject_once"],
+      ["Allow for this session", "allow_always"],
+      ["Allow git status", "allow_once"],
+      ["Always allow in ~/Harbour", "allow_always"],
+      ["Proceed", "allow_once"],
+      ["Cancel", "reject_once"],
+    ] as const;
+
+    for (const [label, kind] of keptCases) {
+      const option = { id: `keep-${kind}`, label, kind };
+      expect(offeredOptionLabel(tZh, option, "zh-CN"), `keep-zh:${label}:${kind}`).toBe(label);
+      expect(offeredOptionLabel(tEn, option, "en"), `keep-en:${label}:${kind}`).toBe(label);
+    }
+
+    // Rendered card in zh-CN shows Chinese button text and still sends back the original option id.
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    useAppStore.setState({ settings: { language: "zh-CN" } } as never);
+    vi.useFakeTimers();
+    try {
+      const el = await renderCard(
+        {
+          id: "q-zh-agy",
+          action: { kind: "command", value: "ls -la" },
+          answers: ["option:allow_id", "option:session_id", "option:deny_id"],
+          options: [
+            { id: "allow_id", label: "Allow", kind: "allow_once" },
+            { id: "session_id", label: "Allow for this session", kind: "allow_always" },
+            { id: "deny_id", label: "Deny", kind: "reject_once" },
+          ],
+          suggested: [],
+          forRequest: [],
+        },
+        "Antigravity",
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(1_000);
+      });
+      const buttons = [...el.querySelectorAll('[data-testid="own-ask-answers"] button')];
+      expect(buttons.map((b) => b.textContent)).toEqual(["允许", "Allow for this session", "拒绝"]);
+      await act(async () => {
+        (buttons[0] as HTMLButtonElement).click();
+      });
+      expect(answered).toEqual(["option:allow_id"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

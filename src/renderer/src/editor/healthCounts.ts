@@ -25,6 +25,7 @@ import {
   PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
 import type { AnalysisTableShown } from "../../../shared/analysisTables";
+import { isAppRecordLine } from "../../../shared/appRecordLines";
 import { readCalculatedFigureEvidence } from "../../../shared/calculatedFigures";
 import {
   chartCheckText,
@@ -73,6 +74,7 @@ import {
   workbookRowLabel,
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
+import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { skippedOn } from "./referenceBlocks";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
@@ -118,6 +120,8 @@ export interface SentenceInput {
   unchecked?: ReadonlySet<string>;
   /** Blocks an outside AI wrote or changed since the last whole check (#3862), by Block id. */
   uncheckedBlocks?: ReadonlySet<string>;
+  /** Unchanged sentences the app wrote from its own record (AI use statement, #4872). */
+  appRecordLines?: ReadonlySet<string>;
   /** The marks the User keeps as their own view, at their places. */
   kept?: readonly KeptMark[];
   omitted?: readonly KeptMark[];
@@ -316,84 +320,6 @@ export function sentencesOf(
   const read = readParagraphSentences(paragraph, fallbackToWorkbookCells);
   cache.set(paragraph, read);
   return read;
-}
-
-/** Whether claims are sorted and non-overlapping, so lookups can halve instead of scanning every claim (#3943). */
-function claimsDisjoint(claims: readonly ShownClaim[]): boolean {
-  for (let i = 1; i < claims.length; i++) {
-    const prev = claims[i - 1];
-    const curr = claims[i];
-    if (prev && curr && prev.to > curr.from) return false;
-  }
-  return true;
-}
-
-function claimOverlapping(
-  claims: readonly ShownClaim[],
-  disjoint: boolean,
-  from: number,
-  to: number,
-): ShownClaim | null {
-  if (claims.length === 0) return null;
-  if (!disjoint) return claims.find((each) => each.from < to && each.to > from) ?? null;
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.to <= from) low = mid + 1;
-    else high = mid;
-  }
-  const hit = claims[low];
-  return hit && hit.from < to && hit.to > from ? hit : null;
-}
-
-function claimsWithin(
-  claims: readonly ShownClaim[],
-  disjoint: boolean,
-  from: number,
-  to: number,
-): ShownClaim[] {
-  if (claims.length === 0) return [];
-  if (!disjoint) return claims.filter((claim) => claim.from >= from && claim.to <= to);
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.from < from) low = mid + 1;
-    else high = mid;
-  }
-  const found: ShownClaim[] = [];
-  for (let i = low; i < claims.length; i++) {
-    const each = claims[i];
-    if (!each || each.from > to) break;
-    if (each.to <= to) found.push(each);
-  }
-  return found;
-}
-
-function chartClaimAt(
-  claims: readonly ShownClaim[],
-  disjoint: boolean,
-  from: number,
-): ShownClaim | null {
-  if (!disjoint)
-    return claims.find((claim) => claim.kind === "chart" && claim.from === from) ?? null;
-  let low = 0;
-  let high = claims.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    const each = claims[mid];
-    if (each && each.from < from) low = mid + 1;
-    else high = mid;
-  }
-  for (let i = low; i < claims.length; i++) {
-    const each = claims[i];
-    if (!each || each.from > from) break;
-    if (each.kind === "chart") return each;
-  }
-  return null;
 }
 
 function eachSentence(
@@ -598,6 +524,13 @@ function eachSentence(
         continue;
       }
       const lineBlock = typeof ownId === "string" ? ownId : "";
+      if (
+        claim === null &&
+        sentence.cited.length === 0 &&
+        isAppRecordLine(input.appRecordLines, lineBlock, sentence.key)
+      ) {
+        continue;
+      }
       const skippedByWorkbook = !workbook
         ? isSkippedLine(skipped, lineBlock, sentence.key) &&
           !(table && hasFigures && inValueCell(doc, pos))

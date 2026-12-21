@@ -13,6 +13,7 @@ import type {
   SheetDeliveryStore,
 } from "../../answers/checks/judgedOutside";
 import type { MindCheckUsage, OutsideCheck } from "../../answers/checks/mindCheck";
+import type { OnlyCheckApi } from "../../answers/checks/onlyScope";
 import type { ReferenceQuestionsApi } from "../../answers/checks/referenceQuestions";
 import type { AnswerDocuments } from "../../answers/citations";
 import type { Citing } from "../../answers/citing";
@@ -311,6 +312,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   trim(mindId: string, task: string, share: CheckShare, kept: number): void;
   /** Keeps only the listed sentence numbers on an own-check task (for bounded pages, #3941). */
   keepTaskOnly(mindId: string, task: string, ns: readonly number[]): void;
+  /** Matches `only` sentence excerpts and checks kept-task freshness (#4036). */
+  onlyCheck?: OnlyCheckApi;
   /** Marks sentences that exceed one bounded result as Not checked ("too-long") (#3941). */
   markTooLong(
     mindId: string,

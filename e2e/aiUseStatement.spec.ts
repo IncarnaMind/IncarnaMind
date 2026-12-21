@@ -364,6 +364,11 @@ for (const language of ["en", "zh-CN"] as const) {
     for (const row of rows) expect(days).toContain(row[3]);
     await expect(statement.getByText(text.noRecord)).toHaveCount(0);
     await expect(statement.getByText(text.checkedIntro, { exact: true })).toBeVisible();
+    // #4872: app-written statement lines are not counted as unchecked on the Check button,
+    // while Check stays enabled; adding a User sentence counts it as in any Note.
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "unavailable");
+    await expect(noteCheck(window)).toBeEnabled();
+    await expect(noteCheck(window)).not.toHaveAttribute("title");
     await screenshot(window, `ai-statement-checks-${language}`);
     await statement.locator(":scope > p").last().scrollIntoViewIfNeeded();
     await screenshot(window, `ai-statement-checks-${language}-end`);
@@ -372,6 +377,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await statement.getByText(text.checkedIntro, { exact: true }).scrollIntoViewIfNeeded();
       await screenshot(window, `ai-statement-checks-${language}-intro-${width}`);
     }
+    await statement.locator(":scope > p").last().click();
+    await focusSettled(window, statement);
+    await window.keyboard.press("End");
+    await window.keyboard.press("Enter");
+    await window.keyboard.type("The harbour board approved £3.1 million on 10 March 2026.");
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "check");
     await app.close();
   });
 }

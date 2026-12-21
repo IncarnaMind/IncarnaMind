@@ -1002,10 +1002,10 @@ describe("Antigravity host result bound (#4339)", () => {
       );
       expect(agyCheck.seenSentences).toHaveLength(30);
       expect(agyCheck.totalCalls).toBeGreaterThan(claudeCheck.totalCalls);
-      // Claude Code gets all 30 sentences on its very first check_mind_yourself call (never clipped
-      // to Antigravity's bound), and its Note prompt keeps the exact check_this_note guidance.
+      // Claude Code starts with 3 sentences and pages in tens (3, 10, 10, 7 -> 4 reports, never
+      // clipped to Antigravity's bound), and its Note prompt keeps the exact check_this_note guidance.
       expect(claudeCheck.checkCalls).toBe(2);
-      expect(claudeCheck.reportCalls).toBe(1);
+      expect(claudeCheck.reportCalls).toBe(4);
       if (files) {
         expect(claudeCheck.prompts[0]).not.toContain("check_this_note");
       } else {
@@ -1019,7 +1019,7 @@ describe("Antigravity host result bound (#4339)", () => {
       // Compare Claude Code's conversation prompt byte-for-byte against a second Claude Code run
       // with normalized UUIDs, and verify Claude Code's tool outputs match DEFAULT_RESULT_BOUND.
       const claudeFirstTask = JSON.parse(claudeCheck.rawToolResponses[0] ?? "{}") as AgentCheckTask;
-      expect(claudeFirstTask.sentences).toHaveLength(30);
+      expect(claudeFirstTask.sentences).toHaveLength(3);
       expect(Buffer.byteLength(claudeCheck.rawToolResponses[0] ?? "", "utf8")).toBeGreaterThan(
         ANTIGRAVITY_RESULT_BYTES,
       );
@@ -1609,7 +1609,7 @@ describe("Antigravity host result bound (#4339)", () => {
         expect(await waitTurn(startStop2.turnId)).toBe("landed");
       }
       expect(restartedParts.join("\n")).toBe(expectedStopRules);
-      expect(restartedSentenceCount).toBe(5);
+      expect(restartedSentenceCount).toBe(3);
     },
     60_000,
   );
