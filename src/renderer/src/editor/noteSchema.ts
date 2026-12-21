@@ -1,9 +1,7 @@
 import { Extension, type Extensions, type NodeViewRenderer } from "@tiptap/core";
 import Code from "@tiptap/extension-code";
-import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
 import Highlight from "@tiptap/extension-highlight";
 import { TaskList } from "@tiptap/extension-list";
-import { BlockMath, InlineMath } from "@tiptap/extension-mathematics";
 import UniqueID from "@tiptap/extension-unique-id";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -36,7 +34,6 @@ import { Chart } from "./chartSchema";
 import { checklistItem } from "./checklistItem";
 import { Citation } from "./citationSchema";
 import { ClaimCheck } from "./claimChecks";
-import { lowlight } from "./codeLanguages";
 import { Comment } from "./commentSchema";
 import { ComparisonCell, ComparisonRow, ComparisonTable } from "./comparisonSchema";
 import { CopiedBlocks } from "./copiedBlocks";
@@ -50,6 +47,8 @@ import {
   TextFont,
   TextSize,
 } from "./formatSchema";
+import { LazyCodeBlock } from "./lazyCodeBlock";
+import { BlockMath, InlineMath } from "./mathNodes";
 import { MissingNumber } from "./missingNumberSchema";
 import { NoteTab } from "./noteTabSchema";
 import { Numbering } from "./numbering";
@@ -216,7 +215,7 @@ export function noteExtensions({
   uniqueIds = true,
 }: NoteSchemaOptions = {}): Extensions {
   const onClick = onEditMath && ((_node: unknown, pos: number) => onEditMath(pos));
-  const CodeBlock = CodeBlockLowlight.extend({
+  const CodeBlock = LazyCodeBlock.extend({
     // No formatting in code, but code the AI wrote is AI text all the same.
     marks: GENERATED_MARK,
     ...(codeBlockView && { addNodeView: () => codeBlockView }),
@@ -242,7 +241,7 @@ export function noteExtensions({
     Numbering,
     // One colour: a `highlight` mark with no attributes. Mod-Shift-H, or `==text==` typed or pasted.
     Highlight,
-    CodeBlock.configure({ lowlight }),
+    CodeBlock,
     BlockMath.configure({ katexOptions: { displayMode: true, throwOnError: false }, onClick }),
     InlineMath.configure({ katexOptions: { throwOnError: false }, onClick }),
     // Columns size to their text: dragging their edges would need a way by keyboard too.
