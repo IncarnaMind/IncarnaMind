@@ -7,18 +7,18 @@
 import { tmpdir } from "node:os";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
-import {
-  type OwnAiAsk,
-  type OwnAiDeliverPrompt,
-  type OwnAiEnd,
-  type OwnAiFailure,
-  type OwnAiModel,
-  type OwnAiProgress,
-  type OwnAiPrompt,
-  resolveOwnAiPrompt,
+import type {
+  OwnAiAsk,
+  OwnAiDeliverPrompt,
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiModel,
+  OwnAiProgress,
+  OwnAiPrompt,
 } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   type AcpBackgroundSupport,

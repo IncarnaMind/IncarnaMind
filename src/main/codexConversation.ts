@@ -6,19 +6,19 @@
  * it started. Codex keeps the conversation as a thread of its own, by the id `kept` is told.
  */
 import type { Writable } from "node:stream";
-import {
-  type OwnAiAsk,
-  type OwnAiDeliverPrompt,
-  type OwnAiEnd,
-  type OwnAiFailure,
-  type OwnAiLimit,
-  type OwnAiModel,
-  type OwnAiProgress,
-  type OwnAiPrompt,
-  resolveOwnAiPrompt,
+import type {
+  OwnAiAsk,
+  OwnAiDeliverPrompt,
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiLimit,
+  OwnAiModel,
+  OwnAiProgress,
+  OwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
