@@ -7,6 +7,8 @@ import {
 } from "../../src/renderer/src/homeNextStep";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
+import { en } from "../../src/shared/i18n/en";
+import { zhCN } from "../../src/shared/i18n/zh-CN";
 
 const health = (parts: Partial<NoteHealth> = {}): NoteHealth => ({
   found: [],
@@ -63,16 +65,39 @@ const note = (
   };
 };
 
-const initial = { hasDocuments: false, note: null, exported: false, saved: null };
+const initial = { note: null, exported: false, saved: null };
 const choose = (over: Partial<Parameters<typeof chooseHomeNextStep>[0]>) =>
   chooseHomeNextStep({ ...initial, ...over });
 
 describe("Home's next step", () => {
-  test("starts with files, then a question, once the User has their own", () => {
-    expect(choose({})).toEqual({ kind: "add" });
-    expect(choose({ hasDocuments: true })).toEqual({ kind: "ask" });
+  test("offers no step before the User has a note, a handed-over file, or a saved export", () => {
+    expect(choose({})).toBeNull();
     expect(choose({ exported: true })).toBeNull();
-    expect(choose({ exported: true, hasDocuments: true })).toBeNull();
+    expect("home.next.add" in en).toBe(false);
+    expect("home.next.ask" in en).toBe(false);
+    expect("home.next.add" in zhCN).toBe(false);
+    expect("home.next.ask" in zhCN).toBe(false);
+  });
+
+  test("wording starts with the action and distinguishes one from several sentences in both languages (#2163)", () => {
+    expect(translate("en", "home.next.check", { mind: "Tides" })).toBe("Check “Tides”");
+    expect(translate("zh-CN", "home.next.check", { mind: "潮汐" })).toBe("核对“潮汐”");
+    expect(translate("en", "home.next.look.one", { mind: "Tides" })).toBe(
+      "Look at 1 sentence in “Tides”",
+    );
+    expect(translate("en", "home.next.look", { mind: "Tides", count: "3" })).toBe(
+      "Look at 3 sentences in “Tides”",
+    );
+    expect(translate("zh-CN", "home.next.look.one", { mind: "潮汐" })).toBe(
+      "查看“潮汐”中需要留意的 1 处",
+    );
+    expect(translate("zh-CN", "home.next.look", { mind: "潮汐", count: "3" })).toBe(
+      "查看“潮汐”中需要留意的 3 处",
+    );
+    expect(translate("en", "home.next.export", { mind: "Tides" })).toBe("Export “Tides” to Word");
+    expect(translate("zh-CN", "home.next.export", { mind: "潮汐" })).toBe("将“潮汐”导出为 Word");
+    expect(translate("en", "home.next.exported")).toBe("Open the Word file");
+    expect(translate("zh-CN", "home.next.exported")).toBe("打开导出的 Word 文件");
   });
 
   test("counts the claims the badge counts, table cells and duplicates included", () => {
@@ -237,7 +262,6 @@ describe("A file the User's AI handed over (#4170)", () => {
   });
   const choose = (file: HomeFile, mine: HomeNote | null = note({ toCheck: [] })) =>
     chooseHomeNextStep({
-      hasDocuments: true,
       note: mine,
       file,
       exported: false,
@@ -251,8 +275,8 @@ describe("A file the User's AI handed over (#4170)", () => {
       kind: "look",
       count: 1,
     });
-    expect(translate("en", "home.next.checkFile", { mind: "Budget" })).toBe("Check “Budget”");
-    expect(translate("zh-CN", "home.next.checkFile", { mind: "预算" })).toBe("核对“预算”");
+    expect(translate("en", "home.next.check", { mind: "Budget" })).toBe("Check “Budget”");
+    expect(translate("zh-CN", "home.next.check", { mind: "预算" })).toBe("核对“预算”");
   });
 
   const aboutFile = (step: ReturnType<typeof choose>) => step !== null && "file" in step;

@@ -105,7 +105,6 @@ const homeNote = (reading: ReturnType<typeof readingOf>): HomeNote => ({
 
 const choose = (reading: ReturnType<typeof readingOf>, exported: boolean) =>
   chooseHomeNextStep({
-    hasDocuments: true,
     note: homeNote(reading),
     exported,
     saved: null,
