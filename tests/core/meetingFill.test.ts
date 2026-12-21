@@ -38,7 +38,7 @@ import { citationAttributesOf } from "../../src/shared/citations";
 import { clockTime } from "../../src/shared/clock";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { formatLocation } from "../../src/shared/locations";
-import { setMindModel } from "../../src/shared/mindModel";
+import { mindModelOf, setMindModel } from "../../src/shared/mindModel";
 import { setMindScope } from "../../src/shared/mindScope";
 import { pendingProposals } from "../../src/shared/proposals";
 import { folderScope } from "../../src/shared/searchScope";
@@ -2582,8 +2582,58 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     core.close();
   });
 
-  // protects=a Meeting's Note whose own model on this computer was removed is not filled in on a cloud default the User never chose for it: nothing is sent and the Meeting says why, until a model is picked in the Note or the composer's line is closed, and Try again fills it in (#2853); fails_when=the Transcript goes to the cloud default at once, or the fill stays refused after the line is closed.
-  test("a Note whose model on this computer was removed isn't filled in on a cloud default until the User closes the line", async () => {
+  // protects=a Meeting's Note whose own model on this computer was removed is not filled in on a cloud default after Stop (nothing is sent, and the line names the model Try again uses); pressing Try again forgets the removed pick and fills in on the named model, following the same consent path as any other Note (#2853, #4891); fails_when=the Transcript goes to the cloud default after Stop, the line omits the model, or Try again stays refused.
+  test("a Note whose model on this computer was removed waits after Stop naming the Settings model, and Try again fills in on that model", async () => {
+    const calls: ModelCall[] = [];
+    let gone: ChatModelChoice | null = null;
+    let cloudId = "";
+    const { core, meeting, client } = await recorded(
+      fillingModel(
+        lineFact("L1", "pricing", "The enterprise price is 45 dollars a seat [^1]."),
+        { 1: MY_LINES[0] as string },
+        {},
+        { seen: (call) => calls.push(call) },
+      ),
+      NOTES,
+      async (core) => {
+        gone = (await core.getSettings()).user.chatModel;
+        const cloud = await core.saveChatProvider({
+          kind: "openai",
+          apiKey: "sk-test",
+          modelId: "gpt-test",
+        });
+        cloudId = cloud.id;
+        if (gone) await core.deleteChatProvider(gone.providerId);
+      },
+      (client) => setMindModel(client.doc, gone),
+    );
+
+    const stopped = await settledFill(core, meeting);
+    expect(stopped).toMatchObject({
+      state: "off",
+      problem: {
+        kind: "model-removed",
+        model: { providerId: cloudId, modelId: "gpt-test" },
+      },
+    });
+    expect(stopped?.problem?.message).toBe(
+      "this note’s model was removed. Try again uses gpt-test.",
+    );
+    expect(calls.filter(isFill)).toEqual([]);
+
+    // Try again forgets the Note's removed pick and fills in on the model in Settings.
+    await core.fillMeetingNotes(meeting.id);
+
+    await waitFor(async () =>
+      expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled" }),
+    );
+    expect(mindModelOf(client.doc)).toBeNull();
+    expect(calls.filter(isFill).length).toBeGreaterThan(0);
+    core.close();
+  });
+
+  // protects=Try again on a removed-model Note follows the same consent path as any other Note: when the cloud service in Settings isn't allowed yet, Try again forgets the removed pick and asks for consent instead of sending (#4891); fails_when=Try again sends to an unallowed cloud service.
+  test("Try again on a removed-model Note follows the consent path when the Settings cloud service isn't allowed yet", async () => {
     const calls: ModelCall[] = [];
     let gone: ChatModelChoice | null = null;
     const { core, meeting, client } = await recorded(
@@ -2596,8 +2646,14 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
       NOTES,
       async (core) => {
         gone = (await core.getSettings()).user.chatModel;
-        await core.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-test" });
+        const cloud = await core.saveChatProvider({
+          kind: "openai",
+          apiKey: "sk-test",
+          modelId: "gpt-test",
+        });
         if (gone) await core.deleteChatProvider(gone.providerId);
+        // Revoke chat consent so the cloud service is not allowed yet.
+        if (cloud.service) await core.revokeConsent("chat", cloud.service.id);
       },
       (client) => setMindModel(client.doc, gone),
     );
@@ -2608,14 +2664,16 @@ describe("After Stop, the notes are filled in from the Transcript (#142)", {
     });
     expect(calls.filter(isFill)).toEqual([]);
 
-    setMindModel(client.doc, null);
-    await client.settled();
     await core.fillMeetingNotes(meeting.id);
 
     await waitFor(async () =>
-      expect(await fillOf(core, meeting.id)).toMatchObject({ state: "filled" }),
+      expect(await fillOf(core, meeting.id)).toMatchObject({
+        state: "off",
+        problem: { kind: "not-allowed" },
+      }),
     );
-    expect(calls.filter(isFill).length).toBeGreaterThan(0);
+    expect(mindModelOf(client.doc)).toBeNull();
+    expect(calls.filter(isFill)).toEqual([]);
     core.close();
   });
 

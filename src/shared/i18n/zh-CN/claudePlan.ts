@@ -16,6 +16,6 @@ export const messages = {
   "claudePlan.signIn": "用 Claude 账号登录",
   "claudePlan.signOut": "退出登录",
   "claudePlan.signedIn": "已登录：{account}",
-  "claudePlan.usage": "回答会计入你 Claude Pro、Max 或 Team 订阅的限额。",
+  "claudePlan.usage": "用量会计入你 Claude Pro、Max 或 Team 订阅的限额。",
   "claudePlan.waiting": "登录 Claude，然后粘贴它显示的代码。",
 } satisfies Record<keyof typeof english, string>;

@@ -2,7 +2,6 @@ import type { ProviderErrorKind } from "../../core/api";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { signInAgain } from "./chatGptSignIn";
 import { useKeyRefusals } from "./keyRefusals";
-import { requestModelMenu } from "./modelMenu";
 import type { AnswerFix } from "./problems";
 import type { SettingsPage, SettingsTarget } from "./settingsPages";
 
@@ -13,8 +12,6 @@ export interface FailedRequest {
   modelId: string | null;
   /** When it failed (ISO 8601), said beside a refused key. */
   failedAt: string | null;
-  /** The composer's model menu is here: "Choose another model" opens it, not Settings. */
-  chooseHere?: boolean;
   onOpenSettings(page: SettingsPage, at?: SettingsTarget): void;
   onRetry?: (() => void) | undefined;
 }
@@ -40,10 +37,7 @@ export function fixAction(
     const chooseModel = fix.page === "ai" && fix.at === undefined;
     return {
       label: t(fix.label),
-      onClick: () =>
-        chooseModel && failed.chooseHere
-          ? requestModelMenu()
-          : onOpenSettings(fix.page, fix.at ?? (chooseModel ? "model" : undefined)),
+      onClick: () => onOpenSettings(fix.page, fix.at ?? (chooseModel ? "model" : undefined)),
     };
   }
   if (fix.kind === "sign-in") {

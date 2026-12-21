@@ -1671,8 +1671,6 @@ export const useAppStore = create<AppState>()((set, get) => {
             return t("tabs.notice.maxGroups");
           case "merged":
             return t("tabs.notice.merged");
-          case "assistantNarrow":
-            return t("assistant.narrow");
         }
       };
       useUndo.getState().tell({ says });

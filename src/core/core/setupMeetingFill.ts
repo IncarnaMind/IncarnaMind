@@ -1,3 +1,4 @@
+import { setMindModel } from "../../shared/mindModel";
 import { silentLogger } from "../activityLog";
 import { saidBetween } from "../answers/cueMarks";
 import { withoutOverlap } from "../answers/documentText";
@@ -52,10 +53,15 @@ export function setupMeetingFill(ctx: Stage25) {
       const language = settings.get().language;
       // Filling in never picks a cloud service for a Note whose own model, on this computer, is gone (#2853).
       if (chat.waitsForRemovedModel(ownModelIn(mindId))) {
+        const fallback = settings.get().user.chatModel;
+        const modelName = fallback ? (chat.describeModel(fallback)?.name ?? fallback.modelId) : "";
         return {
           problem: {
             kind: "model-removed",
-            message: reasonAlone(language, "meetings.fill.problem.modelRemoved"),
+            message: reasonAlone(language, "meetings.fill.problem.modelRemoved", {
+              model: modelName,
+            }),
+            ...(fallback && { model: fallback }),
           },
         };
       }
@@ -160,7 +166,19 @@ export function setupMeetingFill(ctx: Stage25) {
   bind({ syncMeetingTemplate: (mindId) => meetingFill.syncOwnAiTemplate(mindId) });
   meetingFill.resume();
   for (const meetingId of writtenAtStart.splice(0)) meetingFill.transcriptWritten(meetingId);
-  return { meetingFill };
+  const retryMeetingFill = (meetingId: string) => {
+    const meeting = meetings.get(meetingId);
+    if (
+      meetings.storedFill(meeting.id)?.problem?.kind === "model-removed" ||
+      chat.waitsForRemovedModel(ownModelIn(meeting.mindId))
+    ) {
+      content.editSettings(meeting.mindId, (mindSettings) => {
+        if (mindSettings.doc) setMindModel(mindSettings.doc, null);
+      });
+    }
+    return meetingFill.retry(meeting.id);
+  };
+  return { meetingFill, retryMeetingFill };
 }
 
 export type Stage26 = Stage25 & ReturnType<typeof setupMeetingFill>;

@@ -2,7 +2,6 @@ import { type ReactNode, useEffect } from "react";
 import type { ProviderErrorKind } from "../../../../core/api";
 import { useT } from "../../i18n";
 import { turnOffLocalMode } from "../../localMode";
-import { requestModelMenu } from "../../modelMenu";
 import { ollamaLineAction } from "../../ollamaProblem";
 import { useLocalModelSaved } from "../../savedProviders";
 import { useAppStore } from "../../store";
@@ -56,7 +55,10 @@ export function LocalModelRefusedLine({
           turnOffLocalMode().catch((error: unknown) => useAppStore.getState().reportError(error)),
       }}
       {...(localModel && {
-        also: { label: t("answer.error.chooseModel"), onClick: requestModelMenu },
+        also: {
+          label: t("answer.error.chooseModel"),
+          onClick: () => useAppStore.getState().openSettings("ai", "chat-model"),
+        },
       })}
     >
       {t("answer.error.local-mode", { model })}

@@ -2,7 +2,7 @@ export const messages = {
   "meetings.help.addCommand": "Add the latest suggestion to the note",
   "meetings.help.addToNotes": "Add to note",
   "meetings.help.added": "Added to note",
-  "meetings.help.agent.builtin": "Use the app’s answer model",
+  "meetings.help.agent.builtin": "Use the app’s AI model",
   "meetings.help.agent.disclosure":
     "Choosing Claude Code or Codex lets it receive your question, relevant confirmed speech from the last ten minutes of this transcript and the words still being transcribed when you ask. Share the meeting folder with it first.",
   "meetings.help.agent.insufficient":
@@ -41,10 +41,8 @@ export const messages = {
   "meetings.help.no": "Say no politely",
   "meetings.help.none": "Ask for help first",
   "meetings.help.notCovered": "Not covered yet",
-  "meetings.help.nothing": "the Answer had nothing to suggest",
+  "meetings.help.nothing": "the model had nothing to suggest",
   "meetings.help.objection": "Handle the objection",
-  "meetings.help.openCommand": "Open this call’s help in the assistant",
-  "meetings.help.openInAssistant": "Open in assistant",
   "meetings.help.pin": "Pin",
   "meetings.help.pinCommand": "Pin the latest suggestion",
   "meetings.help.readFrom": "Read from what they said",

@@ -49,7 +49,7 @@ test("a saved Groq key has its own page, with its key link and what goes to Groq
       "https://console.groq.com/keys",
     );
     await expect(page.getByTestId("provider-sends")).toContainText(
-      "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to Groq.",
+      "What you check, edit or ask in a call, with the notes and the parts of your Documents it needs, goes to Groq.",
     );
     if (process.env.INCARNAMIND_SCREENSHOTS) {
       await settings.screenshot({

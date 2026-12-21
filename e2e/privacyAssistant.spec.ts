@@ -39,11 +39,11 @@ test("the Privacy page lists a service's uses, revokes one use and takes it back
   await decision.getByTestId("data-service-decision-details").click();
   await expect(privacy.getByText(/Allowed when you chose/)).toHaveCount(1);
   const chat = service.locator('[data-testid="data-flow"][data-flow-id="chat"]');
-  await expect(chat).toContainText("Chat");
+  await expect(chat).toContainText("Meetings and call help");
   await expect(chat).toContainText(
-    "This note’s text, your text and earlier Questions and Answers, minus excluded text",
+    "This note’s text, your text and earlier call-help replies, minus excluded text",
   );
-  await expect(chat).toContainText("passages from your Documents");
+  await expect(chat).toContainText("Passages from your Documents");
   await expect(service.locator('[data-flow-id="checks"]')).toContainText("Checks");
 
   const undoLine = privacy.getByTestId("consent-settings").getByTestId("undo-line-here");
@@ -60,7 +60,7 @@ test("the Privacy page lists a service's uses, revokes one use and takes it back
 
   await setLanguage(window, "zh-CN");
   await expect(chat).toContainText(
-    "这篇笔记的正文、你写的内容和之前的问题和回答，不含已排除的内容",
+    "这篇笔记的正文、你写的内容和此前的通话助手回复，不含已排除的内容",
   );
   await app.close();
 });
@@ -89,7 +89,9 @@ test("each use of a service has a button named for it, a service with one use ha
 
   const llm = services.filter({ hasText: "llm.example.com" });
   await llm.getByTestId("data-service-decision-details").click();
-  await expect(llm.getByRole("button", { name: "Stop allowing Chat", exact: true })).toHaveCount(1);
+  await expect(
+    llm.getByRole("button", { name: "Stop allowing Meetings and call help", exact: true }),
+  ).toHaveCount(1);
   const count = await llm.getByTestId("data-flow").count();
   expect(count).toBeGreaterThan(1);
   const allowed = await llm.getByTestId("data-flow-revoke").count();

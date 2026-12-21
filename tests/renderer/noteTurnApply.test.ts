@@ -95,7 +95,7 @@ const { askInNote, useNoteAsks, writingAsAsked } = await import(
   "../../src/renderer/src/ownAiInNote"
 );
 const { noteExtensions } = await import("../../src/renderer/src/editor/noteSchema");
-const { appliedIn, pendingIn, ProposalReview } = await import(
+const { appliedIn, applyingIn, pendingIn, ProposalReview, resolveInEditor } = await import(
   "../../src/renderer/src/editor/proposalReview"
 );
 const { AppliedEditLine, appliedLineIn } = await import(
@@ -528,6 +528,101 @@ describe("Note turn writes apply once at turn end (#4253, #4272)", () => {
       expect(paragraphs(editor)[0]).toContain("TYPED");
     } finally {
       done();
+    }
+  });
+
+  // protects=#4894: when the User deletes a changed block while a turn still runs, turn end clears the "being written" mark for every request the turn asked for (not only those still in the note), so undoing the application and the deletion restores the block waiting for a decision with its Accept and Reject controls
+  test("restores Accept and Reject when Undo brings back a changed block deleted before turn end (#4894)", async () => {
+    const deleteBlock = (editor: Editor, text: string) => {
+      let from = -1;
+      let to = -1;
+      editor.state.doc.descendants((node, pos) => {
+        if (from >= 0 || !node.isTextblock || node.textContent !== text) return from < 0;
+        from = pos;
+        to = pos + node.nodeSize;
+        return false;
+      });
+      if (from < 0) throw new Error(`Block "${text}" not found`);
+      editor.view.dispatch(editor.state.tr.delete(from, to));
+    };
+
+    // Case 1: two writes in one turn; User deletes the first while running, turn ends applying the second, then User undoes application + deletion.
+    {
+      const { doc, editor, done } = openNote(2);
+      try {
+        const base = await beginTurn("undo-deleted-two");
+        writeProposals(doc, "r-del", { adds: ["Deleted while running."] });
+        writeProposals(doc, "r-keep", { adds: ["Kept until turn end."] });
+        const both = [row("r-del"), row("r-keep")];
+        tell(event({ ...base, applied: both, doing: { kind: "landed", what: "written" } }));
+        await settle();
+
+        expect(applyingIn(editor.state).has("r-del")).toBe(true);
+        expect(applyingIn(editor.state).has("r-keep")).toBe(true);
+
+        deleteBlock(editor, "Deleted while running.");
+        undoStackOf(editor)?.stopCapturing();
+        await settle();
+        expect(paragraphs(editor)).not.toContain("Deleted while running.");
+
+        tell(event({ ...base, state: "landed", applied: both, reply: "Done." }));
+        await settle();
+        expect(appliedLineIn(editor.state)).toMatchObject({
+          kind: "applied",
+          blocks: { paragraphs: 1, tables: 0 },
+        });
+        expect(paragraphs(editor)).toContain("Kept until turn end.");
+
+        // Undo 1: undoes applying r-keep.
+        undoStackOf(editor)?.undo();
+        await settle();
+        expect(paragraphs(editor)).not.toContain("Kept until turn end.");
+
+        // Undo 2: undoes deleting r-del; restored block must wait for a decision with Accept and Reject.
+        undoStackOf(editor)?.undo();
+        await settle();
+        expect(paragraphs(editor)).toContain("Deleted while running.");
+        expect(applyingIn(editor.state).has("r-del")).toBe(false);
+        expect(appliedIn(editor.state).some((p) => p.request === "r-del")).toBe(false);
+        const restored = pendingIn(editor.state).find((p) => p.request === "r-del");
+        expect(restored).toBeDefined();
+        if (restored) {
+          resolveInEditor(editor, new Set([restored.id]), "accept");
+          expect(pendingIn(editor.state).some((p) => p.request === "r-del")).toBe(false);
+          expect(paragraphs(editor)).toContain("Deleted while running.");
+        }
+      } finally {
+        done();
+      }
+    }
+
+    // Case 2: one write in a turn; User deletes it before turn end (requests.size === 0 at turn end), then undoes the deletion.
+    {
+      const { doc, editor, done } = openNote(2);
+      try {
+        const base = await beginTurn("undo-deleted-one");
+        writeProposals(doc, "r-only", { adds: ["Only block deleted while running."] });
+        const one = [row("r-only")];
+        tell(event({ ...base, applied: one, doing: { kind: "landed", what: "written" } }));
+        await settle();
+
+        expect(applyingIn(editor.state).has("r-only")).toBe(true);
+        deleteBlock(editor, "Only block deleted while running.");
+        undoStackOf(editor)?.stopCapturing();
+        await settle();
+
+        tell(event({ ...base, state: "landed", applied: one, reply: "Done." }));
+        await settle();
+
+        undoStackOf(editor)?.undo();
+        await settle();
+        expect(paragraphs(editor)).toContain("Only block deleted while running.");
+        expect(applyingIn(editor.state).has("r-only")).toBe(false);
+        expect(appliedIn(editor.state).some((p) => p.request === "r-only")).toBe(false);
+        expect(pendingIn(editor.state).some((p) => p.request === "r-only")).toBe(true);
+      } finally {
+        done();
+      }
     }
   });
 });

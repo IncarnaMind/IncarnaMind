@@ -20,9 +20,8 @@ const read = () =>
         console.error("Which model call help may answer on couldn't be read.", error),
     );
 
-/** What the offer follows: the model a new Note answers on, and a quick model the User set. */
-const followed = (settings: Settings) =>
-  JSON.stringify([settings.user.chatModel, settings.user.quickTasksModel]);
+/** What the offer follows: the main model a new Note uses. */
+const followed = (settings: Settings) => JSON.stringify(settings.user.chatModel);
 
 let following = false;
 /** Reads the offer now, and from the first call on, again whenever what it follows changes. */

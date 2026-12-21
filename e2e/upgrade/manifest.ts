@@ -68,7 +68,6 @@ export const SETTINGS_CHANGED: Required<SettingsPatch> = {
   user: {
     authorName: "Avery Lin",
     suggestWhileWriting: false,
-    webSearch: false,
     keepWebPageLook: false,
     meetingWords: ["Kestrel", "Harrow Point"],
   },

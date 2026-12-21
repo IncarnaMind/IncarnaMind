@@ -1,7 +1,7 @@
 import type { messages as english } from "../en/wordImport";
 
 export const messages = {
-  "wordImport.addOriginal": "同时把原文件加入资料库，回答可以引用它",
+  "wordImport.addOriginal": "同时把原文件加入资料库，便于核对和你的 AI 引用",
   "wordImport.addToLibrary": "加入资料库",
   "wordImport.asDocument": "改为添加为文档",
   "wordImport.cancel": "取消",
@@ -31,7 +31,7 @@ export const messages = {
   "wordImport.keptChange.paragraphMark": "段落标记（{count}）",
   "wordImport.keptChange.row": "表格行（{count}）",
   "wordImport.newerDraft": "这是“{name}”的新稿吗？两稿都作为版本保留",
-  "wordImport.notAdded": "未能把“{name}”加入资料库，回答无法引用它。",
+  "wordImport.notAdded": "未能把“{name}”加入资料库，核对和你的 AI 无法引用它。",
   "wordImport.openOriginal": "打开原文件",
   "wordImport.others": "其中有 {names} 的修订或批注。",
   "wordImport.othersMore": "另外 {count} 人",
@@ -53,7 +53,7 @@ export const messages = {
   "wordImport.report.kept": "保持原样：{list}。",
   "wordImport.report.keptChanges": "保持原样的修订，可在 Word 中接受或拒绝：{list}。",
   "wordImport.someoneElse": "别人的",
-  "wordImport.someoneElse.note": "之后助手写入或发送任何内容前都会先问你。",
+  "wordImport.someoneElse.note": "将这些文字标为别人的内容，而非你自己的写作。",
   "wordImport.title": "导入 Word 文件",
   "wordImport.whose": "这是谁的文档？",
 } satisfies Record<keyof typeof english, string>;

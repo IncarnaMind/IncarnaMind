@@ -1,10 +1,10 @@
 export const messages = {
   "comments.add": "Comment",
-  "comments.address": "Address with the assistant",
+  "comments.address": "Address with AI",
   "comments.assistant.instruction":
     "Revise the text this comment is on so that it answers the comment, using only what the text and its Citations say; never add a figure they don’t state. The comment: “{comment}”. The text: “{quote}”. Change only this text, and keep its Citations.",
   "comments.assistant.replied": "Answered in the text.",
-  "comments.assistant.working": "Asking the assistant…",
+  "comments.assistant.working": "Editing with AI…",
   "comments.cancel": "Cancel",
   "comments.card": "Comment",
   "comments.comment": "Comment",

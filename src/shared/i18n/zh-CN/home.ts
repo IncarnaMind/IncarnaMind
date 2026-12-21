@@ -23,7 +23,6 @@ export const messages = {
   "home.next.exported": "已导出 Word {time} · 打开",
   "home.next.look": "“{mind}”中有 {count} 条需要留意",
   "home.next.unread": "“{mind}” · {files}",
-  "home.next.write": "把回答写成笔记",
   "home.reading": "正在读取 {count} 个文档",
   "home.reading.one": "正在读取 1 个文档",
   "home.recent": "最近",
