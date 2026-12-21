@@ -34,7 +34,6 @@ import { WordImportDialog } from "./components/WordImportDialog";
 import { Workbench } from "./components/Workbench";
 import { files } from "./core";
 import { useDragState } from "./dragDrop";
-import { scheduleWarmMindEditor } from "./editor/warmMindEditor";
 import { useEscapeToDismiss } from "./escapeDismiss";
 import { useExamplesMenu, useExportMenu } from "./exportMenu";
 import { useT } from "./i18n";
@@ -139,7 +138,6 @@ export function Workspace() {
     void useCalendars.getState().load();
     void useComingUp.getState().load();
     loadCallHelpOffer();
-    scheduleWarmMindEditor();
   }, []);
 
   const fileDrop = useFileDrop(

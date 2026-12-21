@@ -4,11 +4,6 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import {
-  markMindEditorCreated,
-  resetWarmMindEditorForTests,
-  warmMindEditor,
-} from "../../src/renderer/src/editor/warmMindEditor";
 
 function mountedEditor(doc: Document): Editor {
   const element = doc.createElement("div");
@@ -20,18 +15,14 @@ function mountedEditor(doc: Document): Editor {
 }
 
 function installDom(): {
-  win: Window & typeof globalThis;
   doc: Document;
   rafQueue: FrameRequestCallback[];
-  idleQueue: IdleRequestCallback[];
   restore: () => void;
 } {
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevRaf = globalThis.requestAnimationFrame;
   const prevCancelRaf = globalThis.cancelAnimationFrame;
-  const prevRic = globalThis.requestIdleCallback;
-  const prevCic = globalThis.cancelIdleCallback;
   const prevCss = globalThis.CSS;
   const prevRO = globalThis.ResizeObserver;
   const prevMO = globalThis.MutationObserver;
@@ -71,7 +62,6 @@ function installDom(): {
     writable: true,
   });
   const rafQueue: FrameRequestCallback[] = [];
-  const idleQueue: IdleRequestCallback[] = [];
 
   Object.defineProperty(globalThis, "document", { value: doc, configurable: true, writable: true });
   Object.defineProperty(globalThis, "window", { value: win, configurable: true, writable: true });
@@ -86,13 +76,6 @@ function installDom(): {
     return rafQueue.length;
   }) as typeof globalThis.requestAnimationFrame;
   globalThis.cancelAnimationFrame = (() => undefined) as typeof globalThis.cancelAnimationFrame;
-  globalThis.requestIdleCallback = ((cb: IdleRequestCallback) => {
-    idleQueue.push(cb);
-    return idleQueue.length;
-  }) as typeof globalThis.requestIdleCallback;
-  globalThis.cancelIdleCallback = (() => {
-    idleQueue.length = 0;
-  }) as typeof globalThis.cancelIdleCallback;
   Object.defineProperty(globalThis, "getComputedStyle", {
     value: () =>
       ({
@@ -120,10 +103,8 @@ function installDom(): {
   });
 
   return {
-    win,
     doc: doc as unknown as Document,
     rafQueue,
-    idleQueue,
     restore: () => {
       Object.defineProperty(globalThis, "document", {
         value: prevDoc,
@@ -137,8 +118,6 @@ function installDom(): {
       });
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
-      globalThis.requestIdleCallback = prevRic;
-      globalThis.cancelIdleCallback = prevCic;
       Object.defineProperty(globalThis, "CSS", {
         value: prevCss,
         configurable: true,
@@ -173,7 +152,6 @@ let cleanup: (() => void) | null = null;
 afterEach(() => {
   cleanup?.();
   cleanup = null;
-  resetWarmMindEditorForTests();
   vi.restoreAllMocks();
 });
 
@@ -250,106 +228,6 @@ describe("cold first-Note fast paths (#1741)", () => {
       expect(highlightsReads).toBe(0);
     } finally {
       editor.destroy();
-    }
-  });
-
-  test("warmMindEditor spreads warm-up across idle turns and stops if a Note opens first", async () => {
-    const env = installDom();
-    cleanup = env.restore;
-
-    const warnSpy = vi.spyOn(console, "warn");
-    const promise = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 0 });
-    expect(env.idleQueue).toHaveLength(1);
-    const deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 50 };
-
-    // Turn 1: Y.Doc warm-up, then yields before 2D canvas warm-up.
-    env.idleQueue.shift()?.(deadline);
-    await Promise.resolve();
-    expect(env.idleQueue).toHaveLength(1);
-
-    // Turn 2: 2D canvas warm-up, then yields before schema warm-up.
-    env.idleQueue.shift()?.(deadline);
-    await Promise.resolve();
-    expect(env.idleQueue).toHaveLength(1);
-
-    // Turn 3: schema warm-up, then yields before detached Editor warm-up.
-    env.idleQueue.shift()?.(deadline);
-    await Promise.resolve();
-    expect(env.idleQueue).toHaveLength(1);
-
-    // Turn 4: detached Editor + linkify warm-up, leaving document.body untouched.
-    env.idleQueue.shift()?.(deadline);
-    await promise;
-    expect(warnSpy).not.toHaveBeenCalled();
-    expect(env.doc.body.childNodes.length).toBe(0);
-
-    // Early abort when a real Note opens mid-warm-up.
-    resetWarmMindEditorForTests();
-    const aborted = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 0 });
-    expect(env.idleQueue).toHaveLength(1);
-    markMindEditorCreated();
-    await aborted;
-    expect(env.idleQueue).toHaveLength(0);
-  });
-
-  test("warmMindEditor defers slices while input is pending or recent", async () => {
-    const env = installDom();
-    cleanup = env.restore;
-    const prevNav = globalThis.navigator;
-    let pendingInput = true;
-    Object.defineProperty(globalThis, "navigator", {
-      value: {
-        platform: prevNav?.platform ?? "MacIntel",
-        userAgent: prevNav?.userAgent ?? "",
-        maxTouchPoints: prevNav?.maxTouchPoints ?? 0,
-        scheduling: { isInputPending: () => pendingInput },
-      },
-      configurable: true,
-      writable: true,
-    });
-    const origCreate = env.doc.createElement.bind(env.doc);
-    let canvasCreated = 0;
-    env.doc.createElement = ((tag: string, options?: ElementCreationOptions) => {
-      if (tag.toLowerCase() === "canvas") canvasCreated++;
-      return origCreate(tag, options);
-    }) as typeof env.doc.createElement;
-
-    try {
-      const deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 50 };
-      const promise = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 40 });
-      expect(env.idleQueue).toHaveLength(1);
-
-      // While isInputPending() is true, idle turns re-queue without running slice 1 or slice 2.
-      env.idleQueue.shift()?.(deadline);
-      await Promise.resolve();
-      expect(env.idleQueue).toHaveLength(1);
-      expect(canvasCreated).toBe(0);
-
-      // Once input is no longer pending, slice 1 runs; a keydown then defers slice 2 until quiet.
-      pendingInput = false;
-      env.idleQueue.shift()?.(deadline);
-      await Promise.resolve();
-      expect(env.idleQueue).toHaveLength(1);
-
-      env.win.dispatchEvent(new env.win.Event("keydown"));
-      env.idleQueue.shift()?.(deadline);
-      await Promise.resolve();
-      expect(canvasCreated).toBe(0);
-
-      // After the quiet window elapses, the next idle turn runs the remaining slices.
-      await new Promise((done) => setTimeout(done, 50));
-      while (env.idleQueue.length > 0) {
-        env.idleQueue.shift()?.(deadline);
-        await Promise.resolve();
-      }
-      await promise;
-      expect(canvasCreated).toBe(1);
-    } finally {
-      Object.defineProperty(globalThis, "navigator", {
-        value: prevNav,
-        configurable: true,
-        writable: true,
-      });
     }
   });
 
