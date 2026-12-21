@@ -275,6 +275,130 @@ describe("#4818 stored reply Citations reach guards", () => {
     });
     expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
   });
+
+  // protects=a kept Citation in agent_citations honours usable(inScope, kept.documentId) in citationsNow when its Document moves out of reach or behind a wall (#4840); fails_when=citationsNow skips the reach check on kept Citations
+  it("hides a kept agent_citations Citation when the cited Document moves out of reach or behind a wall", async () => {
+    const conversationsDir = await createTempDataFolder();
+    const folderFor = async (key: string) => {
+      const dir = join(conversationsDir, key);
+      await mkdir(dir, { recursive: true });
+      return dir;
+    };
+    const adapter: OwnAiRunner = {
+      installed: async () => true,
+      status: async () => ({ kind: "ready" }),
+      choosesModes: () => true,
+      folder: folderFor,
+      purge: async () => true,
+      run: async () => ({ kind: "finished", reply: "Unused." }),
+    };
+    const store = createConversationFilesStore({
+      folderOf: folderFor,
+      conversationsRoot: () => conversationsDir,
+    });
+    const { core, dataDir } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi: adapter, conversationFilesStore: store },
+      { modelSetUp: false },
+    );
+    onTestFinished(async () => {
+      await core.close();
+    });
+
+    const shared = await core.createLibraryGroup({ name: "Harbour", description: "" });
+    const notes = await core.createLibraryGroup({ name: "Notes", description: "" });
+    const outside = await core.createLibraryGroup({ name: "Private", description: "" });
+    const walled = await core.createLibraryGroup({
+      name: "Walled",
+      description: "",
+      keepInside: true,
+    });
+    await core.setAgentsEnabled(true);
+    const { pairing } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [shared.id, notes.id],
+      propose: true,
+    });
+
+    const sources = await createSourceFolder();
+    const quote = "The 07:40 ferry crossing departs from Pier 2.";
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Harbour.md", `${quote}\n`),
+    ]);
+    if (!doc?.contentHash) throw new Error("Expected Harbour.md to process.");
+    await core.assignDocumentGroup(doc.id, shared.id);
+
+    const mind = await core.createMind({ title: "Kept Reach Note", folderId: notes.id });
+    const [passage] = await core.findPassages({ text: quote, scope: null, mindId: mind.id });
+    if (!passage) throw new Error("Expected a passage for Harbour.md.");
+
+    const token = "kept0001";
+    const convId = "conv-kept-reach";
+    const turnId = "turn-kept-reach";
+    const now = "2026-12-19T00:00:00.000Z";
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `INSERT INTO agent_citations (id, token, pairing_id, passage_id, document_id, document_name, content_hash, page_from, page_to, location, quote, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)`,
+        [
+          "ac-kept-1",
+          token,
+          pairing.id,
+          passage.passageId,
+          doc.id,
+          "Harbour.md",
+          doc.contentHash,
+          quote,
+          now,
+          now,
+        ],
+      );
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [convId, mind.id, pairing.id, "sess-kept-reach", "Kept reach chat", now, now],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns (id, conversation_id, mind_id, mind_title, request, reply, reply_citations, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, '[]', 'landed', ?, ?)`,
+        [
+          turnId,
+          convId,
+          mind.id,
+          "Kept Reach Note",
+          "Where does the 07:40 ferry leave from?",
+          `It departs from Pier 2. [cite:${token}]`,
+          now,
+          now,
+        ],
+      );
+    } finally {
+      db.close();
+    }
+
+    // Initially in reach: kept Citation resolves live.
+    const initial = await core.noteConversation(convId);
+    expect(initial[0]?.citations).toHaveLength(1);
+    expect(initial[0]?.citations[0]).toMatchObject({
+      token,
+      citation: { documentId: doc.id, check: "found" },
+    });
+
+    // Move Document out of reach: kept Citation is gone.
+    await core.assignDocumentGroup(doc.id, outside.id);
+    expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
+
+    // Move back into reach under all-shared reach: kept Citation returns.
+    await core.assignDocumentGroup(doc.id, shared.id);
+    await core.updateAgent(pairing.id, { folderIds: [ALL_SHARED_ID] });
+    expect((await core.noteConversation(convId))[0]?.citations).toHaveLength(1);
+
+    // Move behind a wall: kept Citation is gone.
+    await core.assignDocumentGroup(doc.id, walled.id);
+    expect((await core.noteConversation(convId))[0]?.citations).toEqual([]);
+  });
 });
 
 function parseChunks(chunks: readonly string[]): MarkerEvent[] {
@@ -339,18 +463,25 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
     expect(result.prose).toContain("Still inside the new top-level fence.");
   });
 
-  // protects=CommonMark thematic breaks (* * *, - - -, ___) do not push a list indent so a following 5-space ``` does not open a fence (#4818); fails_when=* * * is mistaken for a bullet list marker and causes a 5-space ``` to swallow a following Note marker
+  // protects=CommonMark thematic breaks (* * *, * **, - - -, ___) do not push a list indent so a following 5-space ``` does not open a fence and indented markers still open Note writing (#4818, #4840); fails_when=a thematic break is mistaken for a bullet list marker and causes a 5-space ``` to swallow a following indented Note marker
   it("does not treat thematic breaks (* * *, - - -) as list markers before a five-space ```", () => {
-    for (const rule of ["* * *", "- - -", "___", "  *  *  *"]) {
-      const input = [rule, "     ```", "<<note ¶0+>>", "Note body after rule."].join("\n");
+    for (const [rule, marker] of [
+      ["* * *", "  <<note ¶0+>>"],
+      ["* * *", "    <<note ¶0+>>"],
+      ["* **", "  <<note ¶0+>>"],
+      ["- - -", "    <<note ¶0+>>"],
+      ["___", "  <<note ¶0+>>"],
+      ["  *  *  *", "      <<note ¶0+>>"],
+    ]) {
+      const input = [rule, "     ```", marker, "Note body after rule."].join("\n");
       const result = summaryOf(parseChunks([input]));
-      expect(result.opens).toEqual(["¶0+"]);
-      expect(result.write).toBe("Note body after rule.");
+      expect(result.opens, rule).toEqual(["¶0+"]);
+      expect(result.write, rule).toBe("Note body after rule.");
     }
   });
 
-  // protects=flushPending handles a marker or incomplete marker at EOF after a list-item fence without losing buffered characters (#4818); fails_when=flushPending drops lineBuf when fence.inFence is true
-  it("flushes buffered text or a marker at EOF right after an unclosed list-item fence", () => {
+  // protects=flushPending handles a marker or incomplete marker at EOF in prose and while writing without losing held characters (#4818, #4840); fails_when=flushPending drops lineBuf at EOF
+  it("flushes buffered text or a marker at EOF right after an unclosed list-item fence and while writing", () => {
     const openAtEof = parseChunks(["- ```\n", "<<note ¶end+>>"]);
     expect(summaryOf(openAtEof).opens).toEqual(["¶end+"]);
 
@@ -358,6 +489,112 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
     const partialSummary = summaryOf(partialAtEof);
     expect(partialSummary.opens).toEqual([]);
     expect(partialSummary.prose).toBe("- ```\n <<no");
+
+    const partialCloseWhileWriting = "<<note ¶0+>>\nBody line.\n<</no";
+    const closeSummary = summaryOf(parseChunks([partialCloseWhileWriting]));
+    expect(closeSummary.opens).toEqual(["¶0+"]);
+    expect(closeSummary.closes).toBe(0);
+    expect(closeSummary.write).toBe("Body line.\n<</no");
+    expect(closeSummary.reconstructed).toBe(partialCloseWhileWriting);
+
+    const partialCloseAfterListFence = "<<note ¶0+>>\n- ```\n  code\n<</no";
+    const listCloseSummary = summaryOf(parseChunks([partialCloseAfterListFence]));
+    expect(listCloseSummary.opens).toEqual(["¶0+"]);
+    expect(listCloseSummary.closes).toBe(0);
+    expect(listCloseSummary.write).toBe("- ```\n  code\n<</no");
+    expect(listCloseSummary.reconstructed).toBe(partialCloseAfterListFence);
+  });
+
+  // protects=CommonMark 0.31.2 lazy continuation lines keep the enclosing list item open so a following indented fence stays inside that list item, while paragraph-interrupting blocks close it (#4840); fails_when=a lazy continuation line pops the list indent prematurely
+  it("preserves list indents across CommonMark lazy continuation lines", () => {
+    // Lazy continuation keeps indent=2 open, so 5-space ``` opens a list fence and 2-space marker stays inside it.
+    const lazyKeepsList = ["- item", "lazy line", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
+    expect(summaryOf(parseChunks([lazyKeepsList])).opens).toEqual([]);
+
+    // Because lazy continuation kept indent=2, a 2-space fence has containerIndent=2 and a col-0 marker exits it.
+    const lazyThenCol0Marker = [
+      "- item",
+      "lazy line",
+      "  ```",
+      "<<note ¶0+>>",
+      "Landed after list fence.",
+    ].join("\n");
+    const exitResult = summaryOf(parseChunks([lazyThenCol0Marker]));
+    expect(exitResult.opens).toEqual(["¶0+"]);
+    expect(exitResult.write).toBe("Landed after list fence.");
+
+    // A col-0 fence interrupts the paragraph and closes the list item, opening a top-level fence.
+    const col0FenceInterrupts = ["- item", "lazy line", "```", "<<note ¶0+>>", "```"].join("\n");
+    expect(summaryOf(parseChunks([col0FenceInterrupts])).opens).toEqual([]);
+
+    // An ATX heading at col 0 interrupts the paragraph and closes the list item, so 5-space ``` is not a fence.
+    const headingClosesList = [
+      "- item",
+      "# Heading",
+      "     ```",
+      "  <<note ¶0+>>",
+      "After heading.",
+    ].join("\n");
+    const headingResult = summaryOf(parseChunks([headingClosesList]));
+    expect(headingResult.opens).toEqual(["¶0+"]);
+    expect(headingResult.write).toBe("After heading.");
+  });
+
+  // protects=CommonMark 0.31.2 ordered list items not starting at 1 cannot interrupt a paragraph, while start=1 and sibling items in an existing list still open items (#4840); fails_when=2. or 14. after a paragraph pushes a list indent or opens an inline fence
+  it("refuses ordered list markers not starting at 1 when interrupting a paragraph", () => {
+    // CommonMark §5.2: 14. cannot interrupt a paragraph, so neither list nor inline fence opens.
+    const fourteenFence = [
+      "The number of windows in my house is",
+      "14. ```",
+      "    <<note ¶0+>>",
+      "    ```",
+    ].join("\n");
+    expect(summaryOf(parseChunks([fourteenFence])).opens).toEqual(["¶0+"]);
+
+    // 2. item after a paragraph pushes no list indent, so 5-space ``` does not open a fence.
+    const twoItem = ["A paragraph line.", "2. item", "     ```", "   <<note ¶0+>>", "Body."].join(
+      "\n",
+    );
+    const twoResult = summaryOf(parseChunks([twoItem]));
+    expect(twoResult.opens).toEqual(["¶0+"]);
+    expect(twoResult.write).toBe("Body.");
+
+    // Start number 1 CAN interrupt a paragraph.
+    const oneFence = ["A paragraph line.", "1. ```", "   <<note ¶0+>>", "   ```"].join("\n");
+    expect(summaryOf(parseChunks([oneFence])).opens).toEqual([]);
+
+    // Sibling item 2. at col 0 inside an existing list does not interrupt a paragraph and DOES open a fence.
+    const siblingTwo = ["1. first", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
+    expect(summaryOf(parseChunks([siblingTwo])).opens).toEqual([]);
+
+    // Indented 2. inside item 1's paragraph interrupts that paragraph, so it is refused.
+    const nestedTwo = ["1. first", "   2. ```", "      <<note ¶0+>>", "      ```"].join("\n");
+    expect(summaryOf(parseChunks([nestedTwo])).opens).toEqual(["¶0+"]);
+  });
+
+  // protects=CommonMark 0.31.2 §5.2 Example 279: an empty list item followed by a blank line ends the item, while one without a blank line keeps the item open (#4840); fails_when=an empty list item keeps its indent past a blank line
+  it("ends an empty list item when followed by a blank line", () => {
+    // Blank line ends "-", so 2-space ``` is top-level (containerIndent=0) and col-0 marker stays inside it.
+    const emptyThenBlankTopFence = ["-", "", "  ```", "<<note ¶0+>>", "  ```"].join("\n");
+    expect(summaryOf(parseChunks([emptyThenBlankTopFence])).opens).toEqual([]);
+
+    // Blank line ends "-", so 5-space ``` is an indented code block, not a fence.
+    const emptyThenBlankFiveSpace = ["-", "", "     ```", "  <<note ¶0+>>", "After blank."].join(
+      "\n",
+    );
+    const fiveResult = summaryOf(parseChunks([emptyThenBlankFiveSpace]));
+    expect(fiveResult.opens).toEqual(["¶0+"]);
+    expect(fiveResult.write).toBe("After blank.");
+
+    // Without a blank line (CommonMark Example 278), the item stays open: 2-space marker stays inside, col-0 exits.
+    const emptyNoBlankInside = ["-", "  ```", "  <<note ¶0+>>", "  ```"].join("\n");
+    expect(summaryOf(parseChunks([emptyNoBlankInside])).opens).toEqual([]);
+    const emptyNoBlankExit = ["-", "  ```", "<<note ¶0+>>", "Exited item."].join("\n");
+    expect(summaryOf(parseChunks([emptyNoBlankExit])).opens).toEqual(["¶0+"]);
+
+    // Nested empty item ended by blank line while outer item stays open (indent=2).
+    const nestedEmptyBlank = ["- -", "", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
+    expect(summaryOf(parseChunks([nestedEmptyBlank])).opens).toEqual([]);
   });
 
   // protects=a lone "-" or "- " line directly after a paragraph line does not push a list indent so a following code block keeps column-0 markers inside it (#4840); fails_when=an empty dash line interrupting a paragraph pushes a list indent and causes the code block to close early
@@ -393,11 +630,15 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
         "<<note ¶end+>>",
         "Landed.",
       ].join("\n"),
-      ["* * *", "     ```", "<<note ¶0+>>", "After rule."].join("\n"),
+      ["* * *", "     ```", "  <<note ¶0+>>", "After rule."].join("\n"),
       ["- * * *", "  <<note ¶0+>>", "  body", "<<note ¶end+>>", "Outside bullet."].join("\n"),
       ["<<note ¶0+>>", "- ```", "  <</note>>", "<</note>>", "Back to prose."].join("\n"),
       ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
       ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+      ["- item", "lazy line", "     ```", "  <<note ¶0+>>", "  ```"].join("\n"),
+      ["A paragraph line.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+      ["-", "", "  ```", "<<note ¶0+>>", "  ```"].join("\n"),
+      "<<note ¶0+>>\nBody line.\n<</no",
       "- ```\n <<note ¶end+>>",
       "- ```\n <<no",
     ];
