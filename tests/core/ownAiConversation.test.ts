@@ -7240,21 +7240,25 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
         if (!request.prompt.includes("check table and chart")) {
           return { kind: "finished", reply: "Leaving paragraph not checked for now." };
         }
-        const task = structured<{ task: string; sentences: { n: number }[] }>(
+        let drawn = structured<{ task?: string; sentences?: { n: number }[] }>(
           await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: createdId } }),
         );
-        await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId: createdId,
-            task: task.task,
-            results: task.sentences.map(({ n }) => ({
-              n,
-              verdict: "supported",
-              cites: [citedFerry],
-            })),
-          },
-        });
+        while (drawn.task && drawn.sentences && drawn.sentences.length > 0) {
+          drawn = structured<{ task?: string; sentences?: { n: number }[] }>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: createdId,
+                task: drawn.task,
+                results: drawn.sentences.map(({ n }) => ({
+                  n,
+                  verdict: "supported",
+                  cites: [citedFerry],
+                })),
+              },
+            }),
+          );
+        }
         return { kind: "finished", reply: "Checked table and chart." };
       });
 

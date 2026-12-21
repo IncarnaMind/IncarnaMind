@@ -1,4 +1,4 @@
-const RULE_PART = /Part \d+ of \d+ of the rules/;
+const RULE_PART = /Part \d+ of \d+ of the rules|规则（第 \d+\/\d+ 部分/;
 
 /**
  * Draws a check page the way a model follows `check_mind_yourself`: on a program whose result
