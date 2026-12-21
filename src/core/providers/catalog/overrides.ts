@@ -41,6 +41,9 @@ const DEEPSEEK_PEAK: OffPeak = {
 /** Kimi fixes its sampling (any other temperature is an error) and rejects a forced Tool choice. */
 const KIMI = { temperature: false, forcedToolChoice: false } as const;
 
+/** Kimi K3 always thinks; "low" is its least effort (https://platform.kimi.ai/docs/guide/kimi-k3-1-pro-quickstart.md). */
+const KIMI_LOW_EFFORT = { moonshotai: { reasoningEffort: "low" } } as const;
+
 /** GLM takes JSON mode but no JSON schema, and only automatic Tool choice. */
 const GLM = { structuredOutput: "json_object", forcedToolChoice: false } as const;
 
@@ -170,9 +173,14 @@ export const OVERRIDES: CatalogOverrides = {
     },
     kimi: {
       "kimi-k2.6": { price: yuan(6.5, 27, 1.1) },
-      "kimi-k3.1-pro": { price: yuan(13, 68, 1.3) },
-      "kimi-k3.1-pro-highspeed": { price: yuan(26, 136, 1.3) },
-      "kimi-k3": { price: yuan(20, 100, 2) },
+      "kimi-k3.1-pro": { price: yuan(13, 68, 1.3), thinkingOff: KIMI_LOW_EFFORT },
+      "kimi-k3.1-pro-highspeed": { price: yuan(26, 136, 1.3), thinkingOff: KIMI_LOW_EFFORT },
+      "kimi-k3": { price: yuan(20, 100, 2), thinkingOff: KIMI_LOW_EFFORT },
+    },
+    "kimi/intl": {
+      "kimi-k3.1-pro": { thinkingOff: KIMI_LOW_EFFORT },
+      "kimi-k3.1-pro-highspeed": { thinkingOff: KIMI_LOW_EFFORT },
+      "kimi-k3": { thinkingOff: KIMI_LOW_EFFORT },
     },
     glm: {
       "glm-5.3": { price: yuan(8, 28) },

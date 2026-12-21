@@ -149,11 +149,12 @@ describe("Regions", () => {
 });
 
 describe("Small calls skip thinking", () => {
-  const spec = (kind: ChatProviderKind, modelId: string, thinking?: "off") => ({
+  const spec = (kind: ChatProviderKind, modelId: string, thinking?: "off", endpoint?: string) => ({
     kind,
     baseUrl: null,
     apiKey: "key",
     modelId,
+    ...(endpoint && { endpoint }),
     ...(thinking && { thinking }),
   });
 
@@ -162,9 +163,11 @@ describe("Small calls skip thinking", () => {
     modelId: string,
     thinking?: "off",
     thinkingOff?: ChatModelSpec["thinkingOff"],
+    endpoint?: string,
   ) => {
     const { provider, url } = where({
       kind,
+      endpoint,
       protocol: "chat",
       chatPath: "",
       listPath: "",
@@ -180,7 +183,7 @@ describe("Small calls skip thinking", () => {
     const { generateText } = await import("ai");
     await generateText({
       model: createAiSdkChatModel({
-        ...spec(kind, modelId, thinking),
+        ...spec(kind, modelId, thinking, endpoint),
         ...(thinkingOff && { thinkingOff }),
       }),
       prompt: "Hi",
@@ -212,6 +215,27 @@ describe("Small calls skip thinking", () => {
   test("GLM-5.3 can't turn thinking off, so it is not asked to", async () => {
     expect((await bodyOf("glm", "glm-5.3-flash", "off")).thinking).toBeUndefined();
   });
+
+  // protects=Kimi K3 models always think, so a small call sends reasoning_effort "low" and no thinking field on both regions, while K2.6 still sends thinking disabled (#4903); fails_when=a K3 small call sends thinking: disabled or omits reasoning_effort: low.
+  test.each(["cn", "intl"] as const)(
+    "Kimi K3 small calls on %s send reasoning_effort low and no thinking, while K2.6 sends thinking disabled",
+    async (endpoint) => {
+      for (const modelId of ["kimi-k3.1-pro", "kimi-k3", "kimi-k3.1-pro-highspeed"]) {
+        const body = await bodyOf("kimi", modelId, "off", undefined, endpoint);
+        expect(body.reasoning_effort, `${endpoint}/${modelId}`).toBe("low");
+        expect(body.thinking, `${endpoint}/${modelId}`).toBeUndefined();
+        afterEachStub();
+      }
+      const answerBody = await bodyOf("kimi", "kimi-k3.1-pro", undefined, undefined, endpoint);
+      expect(answerBody.reasoning_effort).toBeUndefined();
+      expect(answerBody.thinking).toBeUndefined();
+      afterEachStub();
+
+      const k26 = await bodyOf("kimi", "kimi-k2.6", "off", undefined, endpoint);
+      expect(k26.thinking).toEqual({ type: "disabled" });
+      expect(k26.reasoning_effort).toBeUndefined();
+    },
+  );
 
   // protects=mandatory reasoning uses the catalog's lowest accepted effort; fails_when=Sonnet is sent none; no_claim=reasoning quality.
   test.each([
