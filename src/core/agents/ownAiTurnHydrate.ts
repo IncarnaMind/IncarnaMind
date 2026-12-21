@@ -128,6 +128,10 @@ export function hydrateTurnRows(
     group.rows.push(row);
   }
   for (const [key, group] of groups) {
+    if (!deps.citationsOf) {
+      foundByScope.set(key, new Map());
+      continue;
+    }
     const stored = new Map<string, NoteCitation>();
     for (const row of group.rows) {
       for (const each of deps.parseReplyCitations?.(row.reply_citations) ?? []) {
@@ -136,17 +140,14 @@ export function hydrateTurnRows(
     }
     const tokens = [...new Set(group.rows.flatMap((row) => extractCitationTokens(row.reply)))];
     const hydrated =
-      tokens.length > 0 && deps.citationsOf
+      tokens.length > 0
         ? deps.citationsOf(
             group.pairingId,
             tokens,
             stored.size > 0 ? stored : undefined,
             group.mindId || undefined,
           )
-        : tokens.flatMap((token) => {
-            const saved = stored.get(token);
-            return saved ? [saved] : [];
-          });
+        : [];
     foundByScope.set(key, new Map(hydrated.map((cited) => [cited.token, cited])));
   }
   const holding = new Set<string>();

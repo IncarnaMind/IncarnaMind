@@ -150,4 +150,56 @@ describe("the order copies taken away leave in (#4392)", () => {
       await world.close();
     }
   });
+
+  // protects=walling a Folder while idle conversations are mid-drain still removes copies of its Documents from every idle conversation (#4818); fails_when=pendingRest drops or skips idle conversations after a mid-drain wall change
+  it("removes copies of a Folder walled while idle conversations are still draining", async () => {
+    await buildAgentShim();
+    const world = await startWorld();
+    try {
+      const { core } = world;
+      const alpha = await core.createLibraryGroup({ name: "Alpha", description: "" });
+      const beta = await core.createLibraryGroup({ name: "Beta", description: "" });
+      const notes = await core.createLibraryGroup({ name: "Notes", description: "" });
+      const src = await createSourceFolder();
+      const [harbour, pier] = await addAndProcess(core, [
+        await writeSourceFile(src, "Harbour.md", "# Harbour\n\nThe fact qd0v1q holds.\n"),
+        await writeSourceFile(src, "Pier.md", "# Pier\n\nThe fact qd1v1q holds.\n"),
+      ]);
+      if (!harbour || !pier) throw new Error("Could not add the Documents");
+      await core.assignDocumentGroup(harbour.id, alpha.id);
+      await core.assignDocumentGroup(pier.id, beta.id);
+      const pairingId = await connectProgram(world, "claude-code", [alpha.id, beta.id, notes.id]);
+      const ended: string[] = [];
+      for (let at = 0; at < 6; at += 1) {
+        const mind = await core.createMind({ title: `Idle ${at}`, folderId: notes.id });
+        const start = await core.askInNote({ mindId: mind.id, pairingId, words: "Sum up." });
+        if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+        await turnEnd(world, start);
+        ended.push(start.conversationId);
+      }
+
+      const library = (id: string) => join(world.conversationsDir, id, "library");
+      const holds = (id: string) =>
+        [join("Alpha", "Harbour.txt"), join("Beta", "Pier.txt")].filter((rel) =>
+          existsSync(join(library(id), rel)),
+        );
+      for (const id of ended) {
+        expect(holds(id)).toEqual([join("Alpha", "Harbour.txt"), join("Beta", "Pier.txt")]);
+      }
+
+      // Start a long idle drain by deleting Harbour.md, wait until the drain has processed at least
+      // one idle conversation, then wall Beta while the rest are still draining.
+      world.faults.removeDelayMs = 150;
+      await core.deleteDocument(harbour.id);
+      await expect
+        .poll(() => world.removed.length, { timeout: 10_000, interval: 25 })
+        .toBeGreaterThanOrEqual(1);
+      expect(world.removed.length).toBeLessThan(ended.length);
+
+      await core.updateLibraryGroup(beta.id, { name: "Beta", description: "", keepInside: true });
+      await expect.poll(() => ended.flatMap(holds), { timeout: 20_000, interval: 100 }).toEqual([]);
+    } finally {
+      await world.close();
+    }
+  });
 });

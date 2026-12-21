@@ -517,11 +517,11 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
       "   <<note ¶end+>>",
       "   ~~~",
       "- ```",
-      "<<note ¶0+>>",
+      "  <<note ¶0+>>",
       "  ```",
       "  - Nested bullet:",
       "    ```",
-      "<<note ¶end+>>",
+      "    <<note ¶end+>>",
       "    ```",
     ].join("\n");
 

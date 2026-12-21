@@ -161,10 +161,16 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
         [turnId],
       );
       if (row === undefined || !replyCheckable(row)) return null;
-      const stored = new Map(
-        parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
-      );
       const tokens = tokensOfReply(row.reply);
+      const stored =
+        tokens.length > 0 && options.citationsOf
+          ? new Map(
+              parseReplyCitations(row.reply_citations, options.log).map((each) => [
+                each.token,
+                each,
+              ]),
+            )
+          : new Map<string, NoteCitation>();
       const live =
         tokens.length > 0 && options.citationsOf
           ? options.citationsOf(
@@ -173,10 +179,7 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
               stored.size > 0 ? stored : undefined,
               row.mind_id || undefined,
             )
-          : tokens.flatMap((token) => {
-              const saved = stored.get(token);
-              return saved ? [saved] : [];
-            });
+          : [];
       const byToken = new Map(live.map((each) => [each.token, each]));
       return {
         turnId: row.id,

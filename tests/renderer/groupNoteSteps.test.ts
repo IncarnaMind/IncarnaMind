@@ -309,4 +309,44 @@ describe("localized step counts and failure wording (#3940)", () => {
       }
     },
   );
+
+  // protects=persisted pre-#4811 read_passages steps with readBatch keep their folder grouping and merged readBatch (#4818); fails_when=groupNoteSteps drops readBatch
+  test("groups persisted pre-#4811 read_passages steps using readBatch", () => {
+    const first: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "raw summary",
+      documentIds: ["d1", "d2"],
+      readBatch: { names: ["Harbour.md", "Ferry.md"], total: 2, folderId: "f1", folder: "Harbour" },
+      part: 50,
+      next: "p-2",
+    };
+    const second: NoteStep = {
+      kind: "call",
+      tool: "read_passages",
+      summary: "raw summary",
+      documentIds: ["d3"],
+      readBatch: { names: ["Pier.md"], total: 1, folderId: "f1", folder: "Harbour" },
+    };
+
+    const grouped = groupNoteSteps([first, second]);
+    expect(grouped).toEqual([
+      {
+        kind: "reads",
+        documents: [
+          {
+            key: "folder:f1",
+            documentIds: ["d1", "d2", "d3"],
+            summary: "raw summary",
+            readBatch: {
+              names: ["Harbour.md", "Ferry.md"],
+              total: 3,
+              folderId: "f1",
+              folder: "Harbour",
+            },
+          },
+        ],
+      },
+    ]);
+  });
 });
