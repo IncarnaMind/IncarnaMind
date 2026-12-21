@@ -137,7 +137,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
     await allowProviders(
       window,
       ["OpenAlex", "arXiv", "PubMed"],
-      "What you or an Answer search for: the words and filters, such as years",
+      "What you search for: the words and filters, such as years",
     );
     await expect(panel.getByTestId("find-sources-count")).toHaveText("9 results");
     const openalex = services.requests.find((request) => request.path.startsWith("/openalex/"));

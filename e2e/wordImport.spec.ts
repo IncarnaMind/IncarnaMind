@@ -668,7 +668,7 @@ test("the original is also a Document: an Answer beside the Mind cites its claus
   const tick = dialog.getByTestId("word-import-add-original");
   await expect(tick).toBeChecked();
   await expect(tick.locator("xpath=..")).toHaveText(
-    "Also add the original to the Library, so Answers can cite it",
+    "Also add the original to the Library, so checks and your AI can cite it",
   );
   await expect(dialog.getByTestId("word-import-new-version")).toHaveCount(0);
   await screenshot(dialog, "word-import-original");
