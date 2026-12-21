@@ -1162,9 +1162,31 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       );
 
       const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
+      const inlineMaths: string[] = [];
+      const collect = (node: {
+        type?: string;
+        attrs?: Record<string, unknown>;
+        content?: unknown[];
+      }) => {
+        if (node.type === "inlineMath" && typeof node.attrs?.latex === "string") {
+          inlineMaths.push(node.attrs.latex);
+        }
+        for (const child of node.content ?? []) {
+          if (child && typeof child === "object") collect(child as typeof node);
+        }
+      };
+      collect(doc.toJSON());
+      expect(inlineMaths).toEqual(["x + {{me}} + 1"]);
+      expect(doc.textContent).toContain("Dana checked `{{me}}`, ");
       expect(doc.textContent).toContain(
-        "Dana checked `{{me}}`, $x + {{me}} + 1$, [Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.",
+        "[Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.",
       );
+      const copiedMarkdown = Buffer.from(
+        (await started.core.exportMind(started.meeting.mindId, { format: "markdown" })).data,
+      ).toString("utf8");
+      expect(copiedMarkdown).toContain("$x + {{me}} + 1$");
+      expect(copiedMarkdown).toContain("Dana checked");
+      expect(copiedMarkdown).toContain("https://example.com/{{me}}");
     } finally {
       started.core.close();
     }
