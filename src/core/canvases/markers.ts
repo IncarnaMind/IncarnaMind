@@ -8,6 +8,7 @@
  * written here, as the page is served, never by a script in the page.
  */
 import { parseHTML } from "linkedom";
+import { shownWithUserName, type UserNameOptions } from "../meetings/userName";
 
 const TOKEN = /\[cite:([a-z0-9]{1,32})\]/g;
 const ELEMENT_NODE = 1;
@@ -137,4 +138,39 @@ export function withMarkers(html: string, cited: ReadonlySet<string>, words: Mar
     node.replaceWith(...parts);
   }
   return document.toString();
+}
+
+const NOT_USER_NAME_TEXT = new Set([...NOT_TEXT, "CODE", "PRE"]);
+
+/**
+ * Replaces User placeholders in visible Canvas HTML text nodes (skipping scripts, styles,
+ * attributes, comments, `<code>` and `<pre>`). Pages with no placeholder stay byte for byte (#4893).
+ */
+export function withCanvasUserName(
+  html: string,
+  name: string | null,
+  options?: UserNameOptions,
+): string {
+  if (name === null || (!html.includes("{") && !html.includes("｛"))) return html;
+  const { document } = parseHTML(html);
+  let changed = false;
+  const plainOptions: UserNameOptions = { ...options, format: "plain" };
+  const walk = (node: Node) => {
+    if (node.nodeType === TEXT_NODE) {
+      const data = (node as Text).data;
+      if (!data.includes("{") && !data.includes("｛")) return;
+      const next = shownWithUserName(data, name, false, plainOptions);
+      if (next !== data) {
+        (node as Text).data = next;
+        changed = true;
+      }
+      return;
+    }
+    if (node.nodeType === ELEMENT_NODE && NOT_USER_NAME_TEXT.has(node.nodeName.toUpperCase())) {
+      return;
+    }
+    for (const child of Array.from(node.childNodes)) walk(child);
+  };
+  walk(document);
+  return changed ? document.toString() : html;
 }

@@ -23,6 +23,7 @@ import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { CheckDecisionRow } from "./CheckDecisionRow";
 import { CheckWritesRow } from "./CheckWritesRow";
 import { DocumentSearchRows } from "./DocumentSearchRows";
+import { OlderNoteModelsLine } from "./OlderNoteModelsLine";
 import { popUpWidth, RoleSelect } from "./RoleSelect";
 
 /**
@@ -86,6 +87,7 @@ export function JobsSection({
               providers={providers}
             >
               {health && <ModelHealthLine />}
+              <OlderNoteModelsLine providers={providers} hasSibling={Boolean(health)} />
             </ModelRow>
             {checkDecision && <CheckDecisionRow id={`${id}-checks`} status={checkDecision} />}
           </>

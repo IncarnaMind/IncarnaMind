@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { withCanvasUserName } from "../../src/core/canvases/markers";
 import { shownWithUserName, withUserName } from "../../src/core/meetings/userName";
 import type { NodeJSON } from "../../src/shared/blockJson";
 
@@ -128,4 +129,37 @@ test("Chinese and Latin spacing, exactOnly, preserve, and raw Markdown skips", (
       preserve: new Set(["{{user}}", "{{me}}"]),
     }),
   ).toBe("Dear {{user}}, welcome to {{me}}.");
+});
+
+// protects=#4893: cleared possessive becomes my/我的, Markdown names escape in replies/drafts, single-brace {me} replaces outside math/code, and Canvas HTML replaces text nodes only while leaving pages with no placeholder byte for byte
+test("possessive fallback, Markdown escaping, and Canvas HTML replacement (#4893)", () => {
+  expect(shownWithUserName("{{me}}'s draft and {{me}}’s notes; {{me}}的草稿", "", false)).toBe(
+    "my draft and my notes; 我的草稿",
+  );
+  expect(shownWithUserName("{me}, {{me}}, ｛｛me｝｝, $x_{me}$, `{me}`", "Dana", false)).toBe(
+    "Dana, Dana, Dana, $x_{me}$, `{me}`",
+  );
+  expect(shownWithUserName("{{me}} owns {{me}}'s draft.", "A_B*", false)).toBe(
+    "A\\_B\\* owns A\\_B\\*'s draft.",
+  );
+  expect(shownWithUserName("{{me}} leads.\n- {{me}} follows.", "1. Dana", false)).toBe(
+    "1\\. Dana leads.\n- 1\\. Dana follows.",
+  );
+  expect(shownWithUserName("{{me}}'s Summary", "1. A_B*", false, { format: "plain" })).toBe(
+    "1. A_B*'s Summary",
+  );
+
+  expect(
+    withCanvasUserName(
+      '<p data-x="{{me}}">{{me}}\'s plan &amp; {{me}}</p><code>{{me}}</code><pre>{{me}}</pre><!-- {{me}} --><script>const a="{{me}}";</script>',
+      "A <B> & C",
+    ),
+  ).toBe(
+    '<p data-x="{{me}}">A &lt;B&gt; &amp; C\'s plan &amp; A &lt;B&gt; &amp; C</p><code>{{me}}</code><pre>{{me}}</pre><!-- {{me}} --><script>const a="{{me}}";</script>',
+  );
+  expect(withCanvasUserName("<p>{{me}}'s draft and {{me}}’s notes</p>", "")).toBe(
+    "<p>my draft and my notes</p>",
+  );
+  const unchanged = "<!doctype html><html><body><p>Plain page.</p></body></html>";
+  expect(withCanvasUserName(unchanged, "Dana")).toBe(unchanged);
 });

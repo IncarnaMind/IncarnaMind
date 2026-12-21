@@ -1,7 +1,7 @@
 import { figureScheduleChange } from "../../shared/figureSchedule";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import { setCitationStyle } from "../../shared/mindCitationStyle";
-import { sameModel, setMindModel } from "../../shared/mindModel";
+import { mindModelOf, sameModel, setMindModel } from "../../shared/mindModel";
 import { mindScopeIn, setMindScope } from "../../shared/mindScope";
 import { DEFAULT_MIND_STYLE, sameStyle, writeMindStyle } from "../../shared/mindStyle";
 import { missingNumberWords } from "../../shared/missingNumbers";
@@ -54,7 +54,12 @@ export function setupEdits(ctx: Stage9) {
     requireMind: (mindId) => {
       writableMind(mindId);
     },
-    defaultModel: () => settings.get().user.chatModel,
+    defaultModel: (mindId) =>
+      chat.modelInUse(
+        content.readSettings(mindId, (mindSettings) =>
+          mindSettings.doc ? mindModelOf(mindSettings.doc) : null,
+        ),
+      ),
     chat,
     consent,
     localOnly: () => embedding.localOnly(),
