@@ -551,7 +551,8 @@ describe("Consent for cloud embeddings", { timeout: 30_000 }, () => {
       service: OPENAI,
     });
     await finished;
-    expect(keychain.secrets.get("embedding-provider:api-key")).toBe(OPENAI_KEY);
+    expect(keychain.secrets.get("embedding-provider:api-key-b")).toBe(OPENAI_KEY);
+    expect(keychain.secrets.has("embedding-provider:api-key")).toBe(false);
     expect(embeddings.calls[0]?.spec).toEqual({
       kind: "openai",
       baseUrl: null,
@@ -1036,7 +1037,7 @@ describe("Embedding keys", { timeout: 30_000 }, () => {
     });
     await finished;
 
-    expect(keychain.secrets.get("embedding-provider:api-key")).toBe(OPENAI_KEY);
+    expect(keychain.secrets.get("embedding-provider:api-key-b")).toBe(OPENAI_KEY);
     const databaseFiles = (await readdir(dataDir)).filter((name) => name.startsWith(DATABASE_FILE));
     expect(databaseFiles).toContain(DATABASE_FILE);
     for (const name of databaseFiles) {
@@ -1047,5 +1048,6 @@ describe("Embedding keys", { timeout: 30_000 }, () => {
     await core.saveEmbeddingProvider({ kind: "built-in" });
     await back;
     expect(keychain.secrets.has("embedding-provider:api-key")).toBe(false);
+    expect(keychain.secrets.has("embedding-provider:api-key-b")).toBe(false);
   });
 });

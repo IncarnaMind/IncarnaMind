@@ -28,6 +28,8 @@ export interface EmbeddingQueueOptions {
   onEmbedded?: (documentId: string, ms: number | null) => void;
   /** Called during a switch rebuild after a Document finishes its `buildSlot` Passages. */
   onRebuildProgress?: () => void;
+  /** Called during a switch rebuild when one Document fails on its own (not a model-wide outage). */
+  onSwitchDocumentFailed?: (documentId: string) => void;
   /** Called when the model recovers during a switch rebuild so unfinished Documents re-queue. */
   onResumeSwitch?: () => void;
   isPaused?: (documentId: string) => boolean;
@@ -193,6 +195,7 @@ export function createEmbeddingQueue(options: EmbeddingQueueOptions): EmbeddingQ
           fail(id, `Embedding failed: ${error instanceof Error ? error.message : String(error)}`);
         } else {
           reportError(error);
+          options.onSwitchDocumentFailed?.(id);
         }
         return "done";
       }
@@ -203,7 +206,10 @@ export function createEmbeddingQueue(options: EmbeddingQueueOptions): EmbeddingQ
       if (dimensions !== null && size !== dimensions) {
         const message = `The embedding model returned ${size} numbers per vector instead of ${dimensions}.`;
         if (!isSwitch) fail(id, message);
-        else reportError(new Error(message));
+        else {
+          reportError(new Error(message));
+          options.onSwitchDocumentFailed?.(id);
+        }
         return "done";
       }
       const stored = db.transaction(() => {

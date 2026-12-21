@@ -1010,6 +1010,7 @@ export function createDocuments(options: DocumentsOptions) {
   });
 
   let rebuildProgress = () => {};
+  let switchDocumentFailed = (_documentId: string) => {};
   let resumeSwitch = () => {};
   const embedding = createEmbeddingQueue({
     db,
@@ -1020,6 +1021,7 @@ export function createDocuments(options: DocumentsOptions) {
     onReady: options.onReady,
     onEmbedded: (id, ms) => reading.embedded(id, ms),
     onRebuildProgress: () => rebuildProgress(),
+    onSwitchDocumentFailed: (id) => switchDocumentFailed(id),
     onResumeSwitch: () => resumeSwitch(),
     isPaused: (id) => isPaused(id),
     reportError,
@@ -1032,12 +1034,14 @@ export function createDocuments(options: DocumentsOptions) {
     reembedding,
     setStatus,
     announce,
+    isPaused: (id) => isPaused(id),
     onReady: options.onReady,
     onRebuildProgress: options.onRebuildProgress,
     isClosed: () => closed,
     reportError,
   });
   rebuildProgress = coordinator.onRebuildProgress;
+  switchDocumentFailed = coordinator.onSwitchDocumentFailed;
   resumeSwitch = () => {
     coordinator.embedWithCurrentModel(true);
   };
@@ -2415,6 +2419,10 @@ export function createDocuments(options: DocumentsOptions) {
         }
         // Its Documents' metadata, if any is still to read, can be read again.
         if (!paused) readNextMetadata();
+        if (model.isSwitching?.()) {
+          if (paused) coordinator.onRebuildProgress();
+          else coordinator.embedWithCurrentModel(true);
+        }
       },
       foldersChanged: options.foldersChanged,
       linkedFoldersChanged: options.linkedFoldersChanged,

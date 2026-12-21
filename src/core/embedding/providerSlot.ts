@@ -151,6 +151,7 @@ export function createApiProvider(deps: ApiProviderDeps): ProviderModel {
         failure instanceof EmbeddingUnavailableError
           ? { kind: "auth" as const, message: failure.message }
           : classifyProviderError(failure);
+      if (classified.kind === "too-long") throw new Error(classified.message);
       if (deps.isPrimary()) deps.setError(classified);
       throw new EmbeddingUnavailableError(classified.message);
     }

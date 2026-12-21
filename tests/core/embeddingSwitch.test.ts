@@ -1,16 +1,20 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { monitorEventLoopDelay } from "node:perf_hooks";
+import { APICallError } from "ai";
+import { MockEmbeddingModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import {
   type Core,
   type CoreAdapters,
   DATABASE_FILE,
   type Document,
+  type EmbeddingModelFactory,
   type EmbeddingSettings,
 } from "../../src/core";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { createVectorIndex, encodeVector } from "../../src/core/documents/vectors";
+import { fakeVector } from "../../src/core/embedding/fake";
 import { openDatabase } from "../../src/core/storage";
 import {
   createMemoryKeychain,
@@ -733,5 +737,289 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     expect(slotCounts(dataDir)?.slot0).toBe(0);
     expect(slotCounts(dataDir)?.slot1).toBe(5001);
     restarted.close();
+  });
+
+  test("one Document failing during a switch (first or last in queue) does not stall the switch and fails cleanly after flip", async () => {
+    for (const position of ["first", "last"] as const) {
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const embedder = createControlledEmbedder();
+      const keychain = createMemoryKeychain();
+      const queries: string[] = [];
+
+      const createEmbeddingModel: EmbeddingModelFactory = (spec) =>
+        new MockEmbeddingModelV4({
+          provider: spec.kind,
+          modelId: spec.modelId,
+          maxEmbeddingsPerCall: 100,
+          doEmbed: async ({ values }) => {
+            if (!values.some((v) => v.includes("\n"))) queries.push(...values);
+            if (values.some((v) => v.startsWith("Broken\n"))) {
+              throw new APICallError({
+                message: "Input text exceeds maximum context length.",
+                url: "http://127.0.0.1:10/v1/embeddings",
+                requestBodyValues: {},
+                statusCode: 413,
+                isRetryable: false,
+              });
+            }
+            return {
+              embeddings: values.map((value) => Array.from(fakeVector(value, 64))),
+              warnings: [],
+            };
+          },
+        });
+
+      const core = startCore(dataDir, { embedder, keychain, createEmbeddingModel });
+      try {
+        await turnOnEmbeddings(core);
+        const brokenFile = await writeSourceFile(
+          sources,
+          "Broken.md",
+          "Unembeddable telemetry payload for testing per-document switch failure.",
+        );
+        const plantsFile = await writeSourceFile(sources, "Plants.md", PLANTS);
+        const marketsFile = await writeSourceFile(sources, "Markets.md", MARKETS);
+        const ordered =
+          position === "first"
+            ? [brokenFile, plantsFile, marketsFile]
+            : [plantsFile, marketsFile, brokenFile];
+        const docs = await addAndProcess(core, ordered);
+        const broken = docs.find((d) => d.name === "Broken");
+        if (!broken) throw new Error("Missing Broken document.");
+
+        const finished = rebuildFinished(core);
+        await core.saveEmbeddingProvider({
+          kind: "openai-compatible",
+          baseUrl: LOCAL_SERVER_A,
+          modelId: "model-a",
+        });
+        const settled = await finished;
+        expect(settled.rebuild).toBeNull();
+        expect(settled.provider.modelId).toBe("model-a");
+
+        await vi.waitFor(async () => {
+          const current = (await core.listDocuments()).find((d) => d.id === broken.id);
+          expect(current?.status).toBe("failed");
+          expect(current?.failure?.reason).toBe("processing-error");
+          expect(current?.failure?.message).toContain("context length");
+        });
+
+        const hits = await core.searchPassages("chlorophyll light", { mode: "vector", limit: 2 });
+        expect(hits[0]?.documentName).toBe("Plants");
+        const marketHits = await core.searchPassages("interest rates inflation", {
+          mode: "vector",
+          limit: 2,
+        });
+        expect(marketHits[0]?.documentName).toBe("Markets");
+        expect(queries.length).toBeGreaterThanOrEqual(2);
+      } finally {
+        core.close();
+      }
+    }
+  });
+
+  test("Documents in a paused Linked folder do not block a switch and embed when resumed", async () => {
+    const { core, sources, embeddings } = await setUp();
+    const linkedDir = await createTempDataFolder();
+    await writeFile(
+      join(linkedDir, "Orbit.md"),
+      "Orbital mechanics governs satellite trajectories around planets.",
+    );
+    const linked = await core.addLinkedFolder(linkedDir);
+    await vi.waitFor(async () => {
+      const orbit = (await core.listDocuments()).find((d) => d.name === "Orbit");
+      expect(orbit?.status).toBe("ready");
+    });
+
+    await core.setLinkedFolderPaused(linked.id, true);
+
+    const finished = rebuildFinished(core);
+    await core.saveEmbeddingProvider({
+      kind: "openai-compatible",
+      baseUrl: LOCAL_SERVER_A,
+      modelId: "model-a",
+    });
+    const settled = await finished;
+    expect(settled.rebuild).toBeNull();
+    expect(settled.provider.modelId).toBe("model-a");
+    expect(embeddings.passages().some((p) => p.startsWith("Orbit\n"))).toBe(false);
+
+    // Unpaused Documents are found through the new model immediately.
+    expect(
+      (await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 }))[0]
+        ?.documentName,
+    ).toBe("Plants");
+
+    // Resuming the paused Linked folder embeds its Document into the new active slot.
+    await core.setLinkedFolderPaused(linked.id, false);
+    await vi.waitFor(async () => {
+      const orbit = (await core.listDocuments()).find((d) => d.name === "Orbit");
+      expect(orbit?.status).toBe("ready");
+      expect(embeddings.passages().some((p) => p.startsWith("Orbit\n"))).toBe(true);
+    });
+    expect(
+      (await core.searchPassages("satellite trajectories", { mode: "vector", limit: 1 }))[0]
+        ?.documentName,
+    ).toBe("Orbit");
+
+    core.close();
+    void sources;
+  });
+
+  test("stopping right after flip or cancel before async key cleanup never sends a key to the other provider", async () => {
+    // Part 1: stop immediately after flip, before old slot's key is deleted.
+    {
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const embedder = createControlledEmbedder();
+      const embeddings = mockEmbeddingModels();
+      const backing = createMemoryKeychain();
+      let blockDeletes = false;
+      const keychain: CoreAdapters["keychain"] = {
+        protection: () => backing.protection(),
+        allowPlainText: () => backing.allowPlainText(),
+        get: (name) => backing.get(name),
+        set: (name, secret) => backing.set(name, secret),
+        delete: (name) => (blockDeletes ? new Promise<void>(() => {}) : backing.delete(name)),
+      };
+
+      const start = () =>
+        startCore(dataDir, {
+          embedder,
+          keychain,
+          createEmbeddingModel: embeddings.createEmbeddingModel,
+        });
+      const core = start();
+      await addAndProcess(core, [await writeSourceFile(sources, "Plants.md", PLANTS)]);
+
+      const firstDone = rebuildFinished(core);
+      await core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_A,
+        modelId: "model-a",
+        apiKey: "key-alpha",
+      });
+      await firstDone;
+      // Existing slot 0 keeps today's key name.
+      expect(await backing.get("embedding-provider:api-key")).toBe("key-alpha");
+
+      blockDeletes = true;
+      const flipped = new Promise<void>((resolve) => {
+        const stop = core.on("embedding.changed", (settings) => {
+          if (settings.rebuild !== null || settings.provider.baseUrl !== LOCAL_SERVER_B) return;
+          stop();
+          core.close();
+          resolve();
+        });
+      });
+      await core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_B,
+        modelId: "model-b",
+        apiKey: "key-beta",
+      });
+      await flipped;
+      // Old slot's key was still in keychain when the core stopped right after the flip.
+      expect(await backing.get("embedding-provider:api-key")).toBe("key-alpha");
+      expect(await backing.get("embedding-provider:api-key-b")).toBe("key-beta");
+
+      blockDeletes = false;
+      const beforeRestart = embeddings.calls.length;
+      const restarted = start();
+      try {
+        await vi.waitFor(async () => {
+          expect(await backing.get("embedding-provider:api-key")).toBeNull();
+        });
+        await restarted.searchPassages("chlorophyll light", { mode: "vector", limit: 1 });
+        const afterCalls = embeddings.calls.slice(beforeRestart);
+        expect(afterCalls.length).toBeGreaterThan(0);
+        expect(afterCalls.every((c) => c.spec.baseUrl === LOCAL_SERVER_B)).toBe(true);
+        expect(afterCalls.every((c) => c.spec.apiKey === "key-beta")).toBe(true);
+        expect(afterCalls.some((c) => c.spec.apiKey === "key-alpha")).toBe(false);
+      } finally {
+        restarted.close();
+      }
+    }
+
+    // Part 2: stop immediately after cancel, before abandoned building slot's key is deleted.
+    {
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const embedder = createControlledEmbedder();
+      const embeddings = mockEmbeddingModels();
+      const backing = createMemoryKeychain();
+      let blockDeletes = false;
+      const keychain: CoreAdapters["keychain"] = {
+        protection: () => backing.protection(),
+        allowPlainText: () => backing.allowPlainText(),
+        get: (name) => backing.get(name),
+        set: (name, secret) => backing.set(name, secret),
+        delete: (name) => (blockDeletes ? new Promise<void>(() => {}) : backing.delete(name)),
+      };
+
+      const start = () =>
+        startCore(dataDir, {
+          embedder,
+          keychain,
+          createEmbeddingModel: embeddings.createEmbeddingModel,
+        });
+      const core = start();
+      await addAndProcess(core, [await writeSourceFile(sources, "Plants.md", PLANTS)]);
+
+      const firstDone = rebuildFinished(core);
+      await core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_A,
+        modelId: "model-a",
+        apiKey: "key-alpha",
+      });
+      await firstDone;
+
+      embeddings.hold();
+      await core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_B,
+        modelId: "model-b",
+        apiKey: "key-beta",
+      });
+      await embeddings.passageRequests(1);
+
+      blockDeletes = true;
+      const cancelled = new Promise<void>((resolve) => {
+        const stop = core.on("embedding.changed", (settings) => {
+          if (settings.rebuild !== null || settings.provider.baseUrl !== LOCAL_SERVER_A) return;
+          stop();
+          core.close();
+          resolve();
+        });
+      });
+      void core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_A,
+        modelId: "model-a",
+      });
+      await cancelled;
+      expect(await backing.get("embedding-provider:api-key")).toBe("key-alpha");
+      expect(await backing.get("embedding-provider:api-key-b")).toBe("key-beta");
+
+      blockDeletes = false;
+      embeddings.release();
+      const beforeRestart = embeddings.calls.length;
+      const restarted = start();
+      try {
+        await vi.waitFor(async () => {
+          expect(await backing.get("embedding-provider:api-key-b")).toBeNull();
+        });
+        await restarted.searchPassages("chlorophyll light", { mode: "vector", limit: 1 });
+        const afterCalls = embeddings.calls.slice(beforeRestart);
+        expect(afterCalls.length).toBeGreaterThan(0);
+        expect(afterCalls.every((c) => c.spec.baseUrl === LOCAL_SERVER_A)).toBe(true);
+        expect(afterCalls.every((c) => c.spec.apiKey === "key-alpha")).toBe(true);
+        expect(afterCalls.some((c) => c.spec.apiKey === "key-beta")).toBe(false);
+      } finally {
+        restarted.close();
+      }
+    }
   });
 });

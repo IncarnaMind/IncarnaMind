@@ -18,6 +18,7 @@ export interface EmbeddingCoordinatorDeps {
   reembedding: Set<string>;
   setStatus(id: string, status: DocumentStatus): void;
   announce(id: string): void;
+  isPaused(documentId: string): boolean;
   onReady?: (id: string) => void;
   onRebuildProgress?: () => void;
   isClosed(): boolean;
@@ -25,15 +26,17 @@ export interface EmbeddingCoordinatorDeps {
 }
 
 export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
-  const { db, model, vectors, embedding, reembedding, setStatus, announce, reportError } = deps;
+  const { db, model, vectors, embedding, reembedding, setStatus, announce, isPaused, reportError } =
+    deps;
+  const switchFailed = new Set<string>();
 
   const embeddingProgress = (): { total: number; done: number } => {
     const slot = model.buildSlot ?? model.activeSlot ?? 0;
     const cols = SLOT_COLUMNS[slot];
     const targetId = model.buildId ?? model.id;
-    const counts = db.get<{ total: number; done: number | null }>(
-      `SELECT count(*) AS total,
-         sum(
+    const rows = db.all<{ id: string; done: number }>(
+      `SELECT id,
+         (
            status = 'ready'
            AND ${cols.model} IS ?
            AND NOT EXISTS (
@@ -45,7 +48,15 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
        WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model')`,
       [targetId],
     );
-    return { total: counts?.total ?? 0, done: counts?.done ?? 0 };
+    const switching = model.isSwitching?.() === true;
+    let total = 0;
+    let done = 0;
+    for (const row of rows) {
+      if (switching && (isPaused(row.id) || switchFailed.has(row.id))) continue;
+      total++;
+      if (row.done === 1) done++;
+    }
+    return { total, done };
   };
 
   const onRebuildProgress = () => {
@@ -58,6 +69,12 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
       }
     }
     deps.onRebuildProgress?.();
+  };
+
+  const onSwitchDocumentFailed = (documentId: string) => {
+    if (deps.isClosed() || !model.isSwitching?.()) return;
+    switchFailed.add(documentId);
+    onRebuildProgress();
   };
 
   const slotDrainer = createSlotDrainer({
@@ -93,19 +110,24 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
     const ids = only === undefined ? [] : [JSON.stringify(only)];
     if (!model.enabled()) return readyDocuments(filter, ids);
     if (model.isSwitching?.()) {
+      if (only !== undefined) {
+        for (const id of only) switchFailed.delete(id);
+      }
       const cols = SLOT_COLUMNS[model.buildSlot ?? model.activeSlot ?? 0];
       const targetId = model.buildId ?? model.id;
       const readied = readyDocuments(filter, ids);
-      const pending = db.all<{ id: string }>(
-        `SELECT d.id FROM documents d
-         WHERE d.deleted_at IS NULL AND d.status = 'ready'
-           AND (d.${cols.model} IS NOT ?
-                OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
-                           AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL))
-           ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
-         ORDER BY d.created_at, d.rowid`,
-        [targetId, ...ids],
-      );
+      const pending = db
+        .all<{ id: string }>(
+          `SELECT d.id FROM documents d
+           WHERE d.deleted_at IS NULL AND d.status = 'ready'
+             AND (d.${cols.model} IS NOT ?
+                  OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
+                             AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL))
+             ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
+           ORDER BY d.created_at, d.rowid`,
+          [targetId, ...ids],
+        )
+        .filter((row) => !isPaused(row.id) && !switchFailed.has(row.id));
       if (model.isReady()) {
         for (const { id } of pending) embedding.enqueue(id);
       } else if (pending.length > 0) {
@@ -153,6 +175,7 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
   }
 
   function handleSwitch(kind?: EmbeddingSwitchEvent): void {
+    switchFailed.clear();
     if (kind === "start-switch") {
       slotDrainer.cancel();
       embedding.restart();
@@ -179,6 +202,7 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
   return {
     embeddingProgress,
     onRebuildProgress,
+    onSwitchDocumentFailed,
     embedWithCurrentModel,
     start() {
       embedWithCurrentModel(model.isSwitching?.() === true);
