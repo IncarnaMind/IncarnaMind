@@ -102,6 +102,7 @@ export const messages = {
   "ownAsk.facts.query": "地址带有查询参数",
   "ownAsk.facts.tool": "{server}的{tool}（在 {agent} 中设置）",
   "ownAsk.facts.uses": "使用{paths}",
+  "ownAsk.failed.our": "请求{what}",
   "ownAsk.first": "你可以查看 {agent} 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
   "ownAsk.here.folder": "这个对话的文件夹",
   "ownAsk.hideChange": "隐藏改动",

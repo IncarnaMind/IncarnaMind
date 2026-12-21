@@ -6,6 +6,8 @@ import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { HOSTED_CLIENTS } from "../../src/core/agents";
 import { AGENT_CLIENT_DEFINITIONS } from "../../src/core/agents/clientDefinitions";
 import { enrichOurToolAction } from "../../src/core/agents/ourToolAskTarget";
+import { createConsent } from "../../src/core/consent";
+import { createEventHub } from "../../src/core/events";
 import { openDatabase } from "../../src/core/storage";
 import { agentsAdapter, asOlderHostedConnection, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -631,5 +633,115 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       input: [{ name: "mindId", value: "note-front" }],
     };
     expect(enrichOurToolAction(lookalike, ctx)).toBe(lookalike);
+  });
+
+  // protects=Undo after connect only deletes the consent row that connect wrote, never erasing a newer agreement granted later via the Notes switch or Settings > Privacy, for both never-asked and taken-back starting states, and including the waiting-request path; fails_when=putBack deletes any live row for (flow, service) instead of only writtenId
+  it("Undo preserves a newer agreement given after connect via the Notes switch or Privacy, while immediate Undo still restores not-asked or taken-back", async () => {
+    for (const startState of ["never-asked", "taken-back"] as const) {
+      for (const regrantVia of ["switch", "privacy", "none"] as const) {
+        const env = await createEnv();
+        try {
+          await env.core.setAgentsEnabled(true);
+          const { pairing } = await env.core.connectAgent({
+            name: "Kimi Code",
+            client: "kimi-code",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          });
+          const serviceId = `agent:${pairing.id}`;
+
+          if (startState === "never-asked") {
+            env.core.close();
+            asOlderHostedConnection(env.dataDir, pairing.id);
+            env.core = env.start();
+          } else {
+            await env.core.revokeConsent("hosted-agents", serviceId);
+          }
+
+          await env.core.setUpAgent({
+            client: "kimi-code",
+            folderIds: [ALL_SHARED_ID],
+            propose: true,
+          });
+
+          if (regrantVia === "switch") {
+            await env.core.setOwnAiProgram("kimi-code", false);
+            await env.core.setOwnAiProgram("kimi-code", true);
+          } else if (regrantVia === "privacy") {
+            await env.core.revokeConsent("hosted-agents", serviceId);
+            await env.core.allowDataFlow("hosted-agents", serviceId);
+          }
+
+          await env.core.undoAgentSetup(pairing.id);
+
+          const hostedFlow = (await env.core.listDataFlows()).find(
+            ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
+          );
+          const label = `${startState} -> ${regrantVia} -> undo`;
+          if (regrantVia === "none") {
+            expect(hostedFlow, label).toMatchObject({ consent: "not-asked", decidedAt: null });
+            if (startState === "taken-back") {
+              expect(hostedFlow?.takenBack, label).toBe(true);
+            } else {
+              expect(hostedFlow?.takenBack, label).toBeUndefined();
+            }
+          } else {
+            expect(hostedFlow, label).toMatchObject({ consent: "accepted" });
+            expect(hostedFlow?.takenBack, label).toBeUndefined();
+            const started = await env.core.askInNote({
+              mindId: env.note.id,
+              words: `Ask after ${label}`,
+              pairingId: pairing.id,
+            });
+            expect(started.kind, label).toBe("started");
+            expect(env.consents, label).toEqual([]);
+          }
+        } finally {
+          env.core.close();
+        }
+      }
+    }
+
+    // Waiting consent request path (`answer(waiting, true, true)`): returns writtenId so immediate
+    // putBack deletes that row, while a later revoke+allow survives putBack.
+    for (const laterRegrant of [false, true]) {
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir, { paths: { dataDir } });
+      core.close();
+      const db = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        let tick = 0;
+        const consent = createConsent(
+          db,
+          createEventHub(),
+          () => `2026-12-21T12:00:0${tick++}.000Z`,
+        );
+        const service = { id: "agent:wait-test", name: "Kimi Code" };
+        consent.registry.register({
+          id: "hosted-agents",
+          sends: ["document-text"],
+          services: async () => [service],
+        });
+
+        const pendingEnsure = consent.ensure("hosted-agents", service);
+        expect(consent.requests()).toHaveLength(1);
+        const replaced = consent.choose(["hosted-agents"], service);
+        await pendingEnsure;
+        expect(replaced).toHaveLength(1);
+        expect(replaced[0]?.writtenId).toBeTruthy();
+
+        if (laterRegrant) {
+          consent.revoke("hosted-agents", service.id);
+          await consent.allow("hosted-agents", service.id);
+        }
+
+        consent.putBack(replaced);
+        expect(consent.status("hosted-agents", service)).toBe(
+          laterRegrant ? "accepted" : "not-asked",
+        );
+      } finally {
+        db.close();
+      }
+    }
   });
 });

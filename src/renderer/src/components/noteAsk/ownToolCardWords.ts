@@ -103,11 +103,14 @@ export function ourToolFirstLine(
 export function ourToolStepText(
   t: Translate,
   ourTool: NoteActionOurTool,
-  tense: "doing" | "did" | "didnt" = "doing",
+  tense: "doing" | "did" | "didnt" | "failed" = "doing",
   frontMindId?: string,
 ): string {
   if (tense === "didnt") {
     return t("ownAsk.didnt.our", { what: ourToolPhrase(t, ourTool, frontMindId) });
+  }
+  if (tense === "failed") {
+    return t("ownAsk.failed.our", { what: ourToolPhrase(t, ourTool, frontMindId) });
   }
   const { tool } = ourTool;
   const target = cleanTarget(ourTool.target);

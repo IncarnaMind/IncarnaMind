@@ -102,6 +102,7 @@ export const messages = {
   "ownAsk.facts.tool": "{tool} on {server}, set up in {agent}",
   // The card's second line: only what the ask itself names (#3942).
   "ownAsk.facts.uses": "uses {paths}",
+  "ownAsk.failed.our": "Asked to {what}",
   "ownAsk.first":
     "You can see {agent}’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
   "ownAsk.here.folder": "this conversation’s folder",

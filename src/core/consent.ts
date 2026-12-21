@@ -69,12 +69,14 @@ interface ConsentRow {
 
 /**
  * A flow's decision for one service as `choose` found it, for `putBack`: its row as it stood, to
- * write back, or null where there was none, so the choice made since is taken back.
+ * write back, or null where there was none alongside the id of the row `choose` wrote, so only
+ * that row is deleted.
  */
 export interface ReplacedDecision {
   flowId: DataFlowId;
   serviceId: string;
   row: (ConsentRow & { id: string; service_name: string }) | null;
+  writtenId: string;
 }
 
 interface Pending {
@@ -177,36 +179,33 @@ export function createConsent(
     decision: Decision,
     kinds: readonly DataKind[],
     chosen = false,
-  ) => {
+  ): string => {
     const at = now();
     const json = JSON.stringify(kinds);
     const chosenValue = chosen ? 1 : 0;
-    db.transaction(() => {
-      if (find(flow.id, flow.service.id)) {
+    return db.transaction(() => {
+      const existing = db.get<{ id: string }>(
+        `SELECT id FROM data_flow_consents
+         WHERE flow = ? AND service_id = ? AND deleted_at IS NULL`,
+        [flow.id, flow.service.id],
+      );
+      if (existing) {
         db.run(
           `UPDATE data_flow_consents
            SET decision = ?, data_kinds = ?, chosen = ?, service_name = ?, updated_at = ?
-           WHERE flow = ? AND service_id = ? AND deleted_at IS NULL`,
-          [decision, json, chosenValue, flow.service.name, at, flow.id, flow.service.id],
+           WHERE id = ? AND deleted_at IS NULL`,
+          [decision, json, chosenValue, flow.service.name, at, existing.id],
         );
-      } else {
-        db.run(
-          `INSERT INTO data_flow_consents
-             (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            randomUUID(),
-            flow.id,
-            flow.service.id,
-            flow.service.name,
-            decision,
-            json,
-            chosenValue,
-            at,
-            at,
-          ],
-        );
+        return existing.id;
       }
+      const id = randomUUID();
+      db.run(
+        `INSERT INTO data_flow_consents
+           (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, flow.id, flow.service.id, flow.service.name, decision, json, chosenValue, at, at],
+      );
+      return id;
     });
   };
 
@@ -239,10 +238,10 @@ export function createConsent(
   };
 
   /** Accepts everything the flow sends, keeping the kinds accepted before. */
-  const recordAccepted = (flow: DataFlow, chosen = false) => {
+  const recordAccepted = (flow: DataFlow, chosen = false): string => {
     const row = find(flow.id, flow.service.id);
     const previous = row?.decision === "accepted" ? acceptedKinds(row) : [];
-    record(flow, "accepted", [...new Set([...previous, ...flow.sends])], chosen);
+    return record(flow, "accepted", [...new Set([...previous, ...flow.sends])], chosen);
   };
 
   const close = (entry: Pending, accepted: boolean) => {
@@ -253,11 +252,11 @@ export function createConsent(
   };
 
   /** Records the User's answer to a waiting request, and lets the requests waiting on it go on. */
-  const answer = (entry: Pending, accepted: boolean, chosen = false) => {
+  const answer = (entry: Pending, accepted: boolean, chosen = false): string => {
     const { flow } = entry.request;
-    if (accepted) recordAccepted(flow, chosen);
-    else record(flow, "declined", []);
+    const id = accepted ? recordAccepted(flow, chosen) : record(flow, "declined", []);
     close(entry, accepted);
+    return id;
   };
 
   /**
@@ -424,12 +423,14 @@ export function createConsent(
            WHERE flow = ? AND service_id = ? AND deleted_at IS NULL`,
           [flowId, service.id],
         );
-        replaced.push({ flowId, serviceId: service.id, row: row ?? null });
         const flow = flowFor(flowId, service);
         const named = { ...flow, sends: flow.sends.filter((kind) => !unnamed.includes(kind)) };
         const waiting = waitingFor(flow);
-        if (waiting && named.sends.length === flow.sends.length) answer(waiting, true, true);
-        else recordAccepted(named, true);
+        const writtenId =
+          waiting && named.sends.length === flow.sends.length
+            ? answer(waiting, true, true)
+            : recordAccepted(named, true);
+        replaced.push({ flowId, serviceId: service.id, row: row ?? null, writtenId });
       }
       return replaced;
     },
@@ -437,18 +438,19 @@ export function createConsent(
     /**
      * Sets each flow's decision for its service back to what `choose` replaced, the User having
      * taken that choice back or a setup having failed part-way: the row as it stood, with its
-     * kinds, date and how it was given; where there was no live row before, deletes only the live
-     * row `choose` wrote, leaving any earlier revoked row untouched so "not asked yet" stays "not
-     * asked yet" and "taken back" stays "taken back". A decision forgotten since stays forgotten.
+     * kinds, date and how it was given; where there was no live row before, deletes only the row
+     * `choose` wrote (`writtenId`) while it is still live, leaving any earlier revoked row and any
+     * newer decision untouched so "not asked yet" stays "not asked yet", "taken back" stays "taken
+     * back", and a later agreement stands. A decision forgotten since stays forgotten.
      */
     putBack(replaced: readonly ReplacedDecision[]): void {
       db.transaction(() => {
-        for (const { flowId, serviceId, row } of replaced) {
+        for (const { row, writtenId } of replaced) {
           if (row === null) {
             db.run(
               `DELETE FROM data_flow_consents
-               WHERE flow = ? AND service_id = ? AND deleted_at IS NULL`,
-              [flowId, serviceId],
+               WHERE id = ? AND deleted_at IS NULL`,
+              [writtenId],
             );
             continue;
           }

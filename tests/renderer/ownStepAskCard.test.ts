@@ -656,4 +656,169 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
     );
     expect(ourToolStepText(tZh, { tool: "update_canvas" }, "didnt", "m-1")).toBe("未修改页面");
   });
+
+  // protects=failed own-Tool steps (allowed then refused by us, or allowed then request fails before tool call) render neutral Asked to / 请求 wording instead of past tense, while a read that succeeded in a later-failed request keeps past tense and denied keeps Didn’t / 未, across known front, named, and untitled notes in EN and zh-CN; fails_when=StepLine fails to pass failure to OwnStepText or failed own-Tool steps claim a change was made
+  it("renders failed own-Tool steps neutrally, keeps completed reads past-tense, and keeps denied negative in EN and zh-CN", async () => {
+    const { StepLine } = await import("../../src/renderer/src/components/noteAsk/StepRows");
+    const { FrontMindContext } = await import(
+      "../../src/renderer/src/components/noteAsk/OwnStepText"
+    );
+    const { createNoteRunSteps } = await import("../../src/core/agents/noteRunSteps");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    type Step = Parameters<typeof StepLine>[0]["step"];
+
+    const renderStep = async (step: Step, language: "en" | "zh-CN", frontMindId = "m-front") => {
+      useAppStore.setState({ settings: { language } } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(
+            FrontMindContext.Provider,
+            { value: frontMindId },
+            createElement(StepLine, { step, going: false }),
+          ),
+        );
+      });
+      const text = container.querySelector('[data-testid="own-step"]')?.textContent ?? "";
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+      return text;
+    };
+
+    const noteShapes = [
+      {
+        label: "known front note",
+        ourTool: (tool: "propose_changes" | "read_mind") => ({
+          tool,
+          mindId: "m-front",
+          thisNote: true as const,
+          target: "Budget note",
+        }),
+        enFailed: "Asked to change this note · allowed once",
+        zhFailed: "请求修改这篇笔记 · 已允许一次",
+        enRead: "Read “Budget note” · allowed once",
+        zhRead: "读了“Budget note” · 已允许一次",
+        enDenied: "Didn’t change this note · denied",
+        zhDenied: "未修改这篇笔记 · 已拒绝",
+      },
+      {
+        label: "named other note",
+        ourTool: (tool: "propose_changes" | "read_mind") => ({
+          tool,
+          mindId: "m-other",
+          target: "Budget note",
+        }),
+        enFailed: "Asked to change “Budget note” · allowed once",
+        zhFailed: "请求修改“Budget note” · 已允许一次",
+        enRead: "Read “Budget note” · allowed once",
+        zhRead: "读了“Budget note” · 已允许一次",
+        enDenied: "Didn’t change “Budget note” · denied",
+        zhDenied: "未修改“Budget note” · 已拒绝",
+      },
+      {
+        label: "untitled note",
+        ourTool: (tool: "propose_changes" | "read_mind") => ({ tool }),
+        enFailed: "Asked to change a note · allowed once",
+        zhFailed: "请求修改一篇笔记 · 已允许一次",
+        enRead: "Read the note · allowed once",
+        zhRead: "读了笔记 · 已允许一次",
+        enDenied: "Didn’t change a note · denied",
+        zhDenied: "未修改一篇笔记 · 已拒绝",
+      },
+    ] as const;
+
+    for (const shape of noteShapes) {
+      // 1. Allowed once, then refused by IncarnaMind (step.failed === true).
+      const refusedStep: Step = {
+        kind: "own",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: SERVER,
+          ourTool: shape.ourTool("propose_changes"),
+        },
+        by: "once",
+        failed: true,
+      };
+      expect(await renderStep(refusedStep, "en"), `refused en ${shape.label}`).toBe(shape.enFailed);
+      expect(await renderStep(refusedStep, "zh-CN"), `refused zh ${shape.label}`).toBe(
+        shape.zhFailed,
+      );
+
+      // 2. Allowed once, then request fails before the Tool is called (settled as failed while going).
+      const runSteps = createNoteRunSteps();
+      const goingBeforeFail: Step[] = [
+        {
+          kind: "own",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: SERVER,
+            ourTool: shape.ourTool("propose_changes"),
+          },
+          by: "once",
+          going: true,
+        },
+      ];
+      runSteps.settle(goingBeforeFail, "failed");
+      expect(
+        await renderStep(goingBeforeFail[0] as Step, "en"),
+        `early-fail en ${shape.label}`,
+      ).toBe(shape.enFailed);
+      expect(
+        await renderStep(goingBeforeFail[0] as Step, "zh-CN"),
+        `early-fail zh ${shape.label}`,
+      ).toBe(shape.zhFailed);
+
+      // 3. A read that completed before the request failed later keeps past tense.
+      const readBeforeFail: Step[] = [
+        {
+          kind: "own",
+          action: {
+            kind: "tool",
+            value: "read_mind",
+            server: SERVER,
+            ourTool: shape.ourTool("read_mind"),
+          },
+          by: "once",
+        },
+      ];
+      runSteps.settle(readBeforeFail, "failed");
+      expect(await renderStep(readBeforeFail[0] as Step, "en"), `read en ${shape.label}`).toBe(
+        shape.enRead,
+      );
+      expect(await renderStep(readBeforeFail[0] as Step, "zh-CN"), `read zh ${shape.label}`).toBe(
+        shape.zhRead,
+      );
+
+      // 4. Denied keeps Didn't / 未 even if failed were set.
+      const deniedStep: Step = {
+        kind: "own",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: SERVER,
+          ourTool: shape.ourTool("propose_changes"),
+        },
+        by: "deny",
+      };
+      expect(await renderStep(deniedStep, "en"), `denied en ${shape.label}`).toBe(shape.enDenied);
+      expect(await renderStep(deniedStep, "zh-CN"), `denied zh ${shape.label}`).toBe(
+        shape.zhDenied,
+      );
+    }
+
+    // Non-ourTool steps keep main's wording when failed.
+    const failedFileWrite: Step = {
+      kind: "own",
+      action: { kind: "write", value: "notes.txt" },
+      by: "once",
+      failed: true,
+    };
+    expect(await renderStep(failedFileWrite, "en")).toBe("Wrote notes.txt · allowed once");
+  });
 });

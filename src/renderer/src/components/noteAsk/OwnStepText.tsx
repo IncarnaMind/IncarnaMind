@@ -17,12 +17,14 @@ export function OwnStepText({
   action,
   by,
   going,
+  failed,
   frontMindId,
   className,
 }: {
   action: NoteAction;
   by?: NoteAnswered | undefined;
   going?: boolean | undefined;
+  failed?: boolean | undefined;
   frontMindId?: string | undefined;
   className: string;
 }) {
@@ -46,7 +48,12 @@ export function OwnStepText({
     );
   }
   if (action.kind === "tool" && action.ourTool) {
-    const text = ourToolStepText(t, action.ourTool, tense, resolvedFront);
+    const text = ourToolStepText(
+      t,
+      action.ourTool,
+      tense === "did" && failed ? "failed" : tense,
+      resolvedFront,
+    );
     return (
       <span
         data-testid="own-step"
