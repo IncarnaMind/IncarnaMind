@@ -1055,7 +1055,7 @@ if (ownsDataFolder) {
   app.on("will-quit", (event) => {
     if (quitWait.hold(event, () => app.quit())) return;
     globalShortcut.unregisterAll();
-    core?.close();
+    if (quitWait.holdClose(event, () => app.quit(), closingForUpdate)) return;
     if (!closingForUpdate) holdQuitForWatchWorker(event, logger);
   });
 }

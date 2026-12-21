@@ -189,4 +189,40 @@ describe("the quit waits for what the core still writes (#1741)", () => {
 
     expect(order).toEqual(["own exit"]);
   });
+
+  // protects=will-quit waits for async core.close() before exiting, calls close once, and never holds an update-install quit; fails_when=will-quit exits before core.close() resolves or holds an update install
+  test("holdClose holds a normal quit until core.close() settles, and skips holding during an update install", async () => {
+    const closed = gate();
+    const close = vi.fn(() => closed.shut);
+    const { core } = fakeCore(null);
+    core.close = close;
+    const wait = createQuitWait(() => core, log);
+    const quit = vi.fn();
+
+    const first = willQuit();
+    expect(wait.holdClose(first, quit)).toBe(true);
+    expect(first.defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    const second = willQuit();
+    expect(wait.holdClose(second, quit)).toBe(true);
+    expect(second.defaultPrevented).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    closed.open();
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1));
+
+    const after = willQuit();
+    expect(wait.holdClose(after, quit)).toBe(false);
+    expect(after.defaultPrevented).toBe(false);
+
+    const updateClose = vi.fn(() => gate().shut);
+    const { core: updateCore } = fakeCore(null);
+    updateCore.close = updateClose;
+    const updateWait = createQuitWait(() => updateCore, log);
+    const updateEvent = willQuit();
+    expect(updateWait.holdClose(updateEvent, vi.fn(), true)).toBe(false);
+    expect(updateEvent.defaultPrevented).toBe(false);
+    expect(updateClose).toHaveBeenCalledTimes(1);
+  });
 });

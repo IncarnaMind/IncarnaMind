@@ -316,7 +316,6 @@ describe("Claude Code and OpenCode searches for a copy's path never record Docum
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
-    await rm(dataDir, { recursive: true, force: true });
   });
 
   async function startProgramCore(client: "claude-code" | "opencode") {

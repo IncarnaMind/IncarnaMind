@@ -53,8 +53,7 @@ const NOWHERE = "http://127.0.0.1:9";
 /** A fresh, empty data folder, deleted when the current test finishes. */
 export async function createTempDataFolder(): Promise<string> {
   const dataDir = await mkdtemp(join(tmpdir(), "incarnamind-test-"));
-  // A conversation's files can still be being written just after `close` (#1741).
-  onTestFinished(() => rm(dataDir, { recursive: true, force: true, maxRetries: 5 }));
+  onTestFinished(() => rm(dataDir, { recursive: true, force: true }));
   return dataDir;
 }
 
@@ -288,11 +287,7 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
       ...overrides.linkedFolders,
     },
   });
-  // As the app quits: what is still removing or writing conversation files finishes first (#1741).
-  onTestFinished(async () => {
-    await core.closingFiles();
-    core.close();
-  });
+  onTestFinished(() => core.close());
   return core;
 }
 

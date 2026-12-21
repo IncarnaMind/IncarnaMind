@@ -178,13 +178,16 @@ export function createPairingLifecycle(ctx: PairingLifecycleContext) {
       choiceHelpers.clearPairing(pairingId);
       notePairingModels.dropPairing(db, options.now(), pairingId);
       await ctx.closeWarmLeases({ pairingId });
+      if (options.lifetime.aborted) return;
       await ctx.forget(
         db.all<{ id: string }>(
           "SELECT id FROM own_ai_conversations WHERE pairing_id = ? AND deleted_at IS NULL",
           [pairingId],
         ),
       );
+      if (options.lifetime.aborted) return;
       await ctx.filesCleanup.clearOwnedByPairing(pairingId);
+      if (options.lifetime.aborted) return;
       activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);
       options.changed?.();
     },

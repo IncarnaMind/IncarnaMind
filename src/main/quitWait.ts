@@ -7,6 +7,7 @@ export interface QuitWaitCore {
   writingDecks(): Promise<void> | null;
   closingFiles(): Promise<void> | null;
   markFilesUnfinished(): Promise<void>;
+  close?(): Promise<void>;
 }
 
 const delay = (ms: number) =>
@@ -27,6 +28,8 @@ export function createQuitWait(
   let waiting: Promise<void> | null = null;
   let over = false;
   let quitting = false;
+  let coreClosed = false;
+  let coreClosing = false;
   /** Set once an update restart or a failed update's exit waits: it quits, not `will-quit`. */
   let exitOwned = false;
 
@@ -79,6 +82,30 @@ export function createQuitWait(
             if (!exitOwned) quit();
           }, 0),
         );
+      }
+      return true;
+    },
+    /**
+     * Holds `will-quit` while `core.close()` finishes waiting for short teardown work (#1741),
+     * unless `skipHold` is set (update install, whose quit macOS treats as cancelled if held).
+     */
+    holdClose(event: { preventDefault(): void }, quit: () => void, skipHold = false): boolean {
+      const open = core();
+      if (!open?.close || coreClosed) return false;
+      if (skipHold) {
+        coreClosed = true;
+        void open.close();
+        return false;
+      }
+      event.preventDefault();
+      if (!coreClosing) {
+        coreClosing = true;
+        void open.close().finally(() => {
+          coreClosed = true;
+          setTimeout(() => {
+            if (!exitOwned) quit();
+          }, 0);
+        });
       }
       return true;
     },

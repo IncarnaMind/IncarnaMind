@@ -364,13 +364,21 @@ export function createHandOver(deps: HandOverDeps) {
   const unreadTracker = createUnreadTracker(deps);
   // The turn starts with the start, called now: it reads the tables before the core can close, and
   // every hand-over and hand edit waits for it.
-  let queue: Promise<unknown> = start().catch((error: unknown) =>
-    deps.log.error("handedFile.startUp.failed", {
-      message: error instanceof Error ? error.message : String(error),
-    }),
-  );
+  let queueDepth = 1;
+  let queue: Promise<unknown> = start()
+    .catch((error: unknown) =>
+      deps.log.error("handedFile.startUp.failed", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    .finally(() => {
+      queueDepth -= 1;
+    });
   const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = queue.then(run);
+    queueDepth += 1;
+    const next = queue.then(run).finally(() => {
+      queueDepth -= 1;
+    });
     queue = next.catch(() => undefined);
     return next;
   };
@@ -468,7 +476,7 @@ export function createHandOver(deps: HandOverDeps) {
         const version = store.ofMind(mindId)?.version;
         if (version) {
           store.setChecked(version.id, deps.now());
-          deps.notesChanged();
+          if (!deps.signal.aborted) deps.notesChanged();
         }
       }
     });
@@ -731,7 +739,7 @@ export function createHandOver(deps: HandOverDeps) {
         deps.discard({ documentIds: [], mindIds: [], copies: made.copies }),
       );
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
   }
 
   /**
@@ -1186,7 +1194,7 @@ export function createHandOver(deps: HandOverDeps) {
       deps.nameMind(before.mindId, as);
       takes.checked.renamed = { mindId: before.mindId, title: named, as };
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
 
     // A line the version before had too, checked with the same context, keeps that result while it
     // still stands (#3412): only what changed, or what its Documents changed under, is checked again.
@@ -1371,6 +1379,17 @@ export function createHandOver(deps: HandOverDeps) {
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
       }
+      if (deps.signal.aborted || signal?.aborted) {
+        return {
+          status: "not-checked",
+          why: null,
+          cardWhy: null,
+          supported: 0,
+          needLook: 0,
+          claims: [],
+          formulas: null,
+        };
+      }
       const marks = deps.marks(mindId, reach);
       const formulas = marks.formulas;
       if ((run && run.outcome === null) || marks.checking > 0) {
@@ -1422,6 +1441,9 @@ export function createHandOver(deps: HandOverDeps) {
         formulas,
       };
     },
+
+    /** Settles once any in-flight start-up or hand-over turn has finished (#1741). */
+    closing: (): Promise<void> | null => (queueDepth === 0 ? null : queue.then(() => undefined)),
 
     /** The item a check's Note is of, its version, and every version, for the window. */
     ofMind: store.ofMind,

@@ -250,7 +250,7 @@ export function setupDocuments(ctx: Stage3) {
     reportError: (error) => console.error("A web page's picture or look couldn't be kept:", error),
     ...adapters.webPages,
   });
-  webPages.dropPurged().catch((error: unknown) => console.error(error));
+  ctx.closingWork.track(webPages.dropPurged().catch((error: unknown) => console.error(error)));
   // A Citation was made, in an Answer (in a Mind or a conversation) or with a suggestion the
   // User accepted: its page is saved in the background.
   events.on("answer.finished", (finished) => citedPages.citationsMade(finished.citations));
