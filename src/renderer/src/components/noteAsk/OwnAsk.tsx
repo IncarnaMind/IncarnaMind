@@ -1298,13 +1298,21 @@ function useFit(
     if (!element || !scroller) return;
     const wasHeld = keepHeld();
     if (!wasHeld) {
-      const edges = getComputedStyle(scroller);
-      const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop;
-      const top = viewTop + (Number.parseFloat(edges.paddingTop) || 0);
-      const end = viewTop + scroller.clientHeight - (Number.parseFloat(edges.paddingBottom) || 0);
-      const at = element.getBoundingClientRect();
-      const by = at.height > end - top ? at.top - top : Math.max(0, at.bottom - end);
-      if (Math.abs(by) > 1) scroller.scrollBy({ top: Math.round(by) });
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLElement &&
+        element.querySelector(".own-ask-actions")?.contains(active)
+      ) {
+        inPlace(active);
+      } else {
+        const edges = getComputedStyle(scroller);
+        const viewTop = scroller.getBoundingClientRect().top + scroller.clientTop;
+        const top = viewTop + (Number.parseFloat(edges.paddingTop) || 0);
+        const end = viewTop + scroller.clientHeight - (Number.parseFloat(edges.paddingBottom) || 0);
+        const at = element.getBoundingClientRect();
+        const by = at.height > end - top ? at.top - top : Math.max(0, at.bottom - end);
+        if (Math.abs(by) > 1) scroller.scrollBy({ top: Math.round(by) });
+      }
     }
     const inner = body.current;
     if (inner && !userScrolledBody.current) {
@@ -1844,7 +1852,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
       if (deny) {
         refocusing.current = true;
         try {
-          deny.focus({ preventScroll: true });
+          focusInPlace(deny);
         } finally {
           refocusing.current = false;
         }

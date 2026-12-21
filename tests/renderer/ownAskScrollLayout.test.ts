@@ -996,6 +996,7 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
     const origActive = Object.getOwnPropertyDescriptor(document, "activeElement");
     const origFocus = window.HTMLElement.prototype.focus;
     const origMatches = window.Element.prototype.matches;
+    const origScrollIntoView = window.Element.prototype.scrollIntoView;
     window.Element.prototype.matches = function (this: Element, selector: string) {
       if (selector === ":focus-visible") return false;
       return origMatches.call(this, selector);
@@ -1028,9 +1029,16 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
               ] as unknown as DOMRectList,
           }) as unknown as Range,
       );
+      let scrolledIntoView: Element[] = [];
+      let scrollByCalls = 0;
+      window.Element.prototype.scrollIntoView = function (this: Element) {
+        scrolledIntoView.push(this);
+      };
       container = document.createElement("div");
       container.className = "own-ask-scroller";
-      container.scrollBy = () => undefined;
+      container.scrollBy = () => {
+        scrollByCalls += 1;
+      };
       document.body.append(container);
       let roomTop = 40;
       const roomBottom = 600;
@@ -1138,11 +1146,23 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       });
       expect(document.activeElement).toBe(more);
 
-      // Shrink room so lasting controls (and Details) drop; focus hands off to Deny.
+      // Shrink room so lasting controls (and Details) drop; focus hands off to Deny and brings it into view.
+      scrolledIntoView = [];
+      scrollByCalls = 0;
       roomTop = 440;
       await triggerResize();
       expect(container.querySelector('[data-testid="own-ask-covers-more"]')).toBeNull();
       expect(document.activeElement).toBe(deny);
+      expect(deny ? scrolledIntoView.includes(deny) : false).toBe(true);
+
+      // A further fit/layout pass while Deny holds focus keeps Deny in view instead of scrolling the card back to its top.
+      scrolledIntoView = [];
+      scrollByCalls = 0;
+      roomTop = 430;
+      await triggerResize();
+      expect(document.activeElement).toBe(deny);
+      expect(scrollByCalls).toBe(0);
+      expect(deny ? scrolledIntoView.includes(deny) : false).toBe(true);
 
       // Restore room so Details remounts: focus must stay on Deny, not jump back to Details.
       roomTop = 40;
@@ -1150,6 +1170,7 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       expect(container.querySelector('[data-testid="own-ask-covers-more"]')).not.toBeNull();
       expect(document.activeElement).toBe(deny);
     } finally {
+      window.Element.prototype.scrollIntoView = origScrollIntoView;
       window.Element.prototype.matches = origMatches;
       window.HTMLElement.prototype.focus = origFocus;
       if (origActive) Object.defineProperty(document, "activeElement", origActive);
