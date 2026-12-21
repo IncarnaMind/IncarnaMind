@@ -957,4 +957,23 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       vi.stubGlobal("getComputedStyle", origStyle);
     }
   });
+
+  // protects=float32 DOMRect subtraction noise around the 55% sliver threshold (e.g. 10.999996 vs 11.000008 on a 20 px line at 1.5x zoom) never oscillates bodyMax between 100 px and 111 px across layout passes (#3942); fails_when=sliverAt treats 10.999996 < 11.0 as a sliver while 11.000008 is not
+  test("planBodyLayout does not oscillate at the 0.55 sliver boundary under float32 DOMRect noise", () => {
+    const body = document.createElement("div");
+    Object.defineProperty(body, "scrollHeight", { get: () => 1675, configurable: true });
+    const sentence = [
+      { top: 12, bottom: 32 },
+      { top: 34, bottom: 54 },
+    ];
+    // Simulate exact Linux 1.5x float32 DOMRect subtraction at bTop=55.6666679 vs bTop=66.6666641:
+    const topAtTall = Math.fround(155 + 2 / 3) - Math.fround(55 + 2 / 3); // 100.00000381469727
+    const topAtShort = Math.fround(166 + 2 / 3) - Math.fround(66 + 2 / 3); // 99.99999237060547
+    const linesAtTall = [...sentence, { top: topAtTall, bottom: topAtTall + 20 }];
+    const linesAtShort = [...sentence, { top: topAtShort, bottom: topAtShort + 20 }];
+    const tallPlan = planBodyLayout(body, 111, false, null, sentence, linesAtTall);
+    const shortPlan = planBodyLayout(body, 111, false, null, sentence, linesAtShort);
+    expect(tallPlan.bodyMax).toBe(111);
+    expect(shortPlan.bodyMax).toBe(111);
+  });
 });

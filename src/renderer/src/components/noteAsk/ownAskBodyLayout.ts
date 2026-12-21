@@ -262,19 +262,21 @@ export function planBodyLayout(
   const scrollH = body.scrollHeight;
   if (scrollH <= maxBody + 1) return { bodyMax: maxBody, landingScroll: 0 };
 
-  // Snap with a small margin above 50% so subpixel zoom rounding never leaves a <50% sliver.
+  // Snap with a small margin above 50% so subpixel zoom rounding never leaves a <50% sliver;
+  // allow 1e-3 px float noise so DOMRect subtraction at 1.5x zoom (e.g. 10.999996 vs 11.000008 on
+  // a 20 px line) never oscillates across FIT_PASSES between two heights (#3942).
   const sliverAt = (cut: number, edge: "top" | "bottom") =>
     lines.find((line) => {
       const h = line.bottom - line.top;
       if (h < 1 || line.top >= cut - 0.5 || line.bottom <= cut + 0.5) return false;
       const shown = edge === "top" ? line.bottom - cut : cut - line.top;
-      return shown < h * 0.55;
+      return shown < h * 0.55 - 1e-3;
     });
 
   if (!command) {
     let height = maxBody;
     const bot = sliverAt(height, "bottom");
-    if (bot) height = Math.floor(bot.top);
+    if (bot) height = floorPx(bot.top);
     const needed = sentenceLines[1] ?? sentenceLines[0];
     if (height <= 0 || !needed) return { bodyMax: null, landingScroll: 0 };
     const hasBottomFade = height < scrollH - 1;
@@ -330,7 +332,7 @@ export function planBodyLayout(
     let height = Math.min(maxBody, scrollH - scroll);
     if (scroll + height < scrollH - 1) {
       const bot = sliverAt(scroll + height, "bottom");
-      if (bot) height = Math.floor(bot.top - scroll);
+      if (bot) height = floorPx(bot.top - scroll);
     }
     if (height <= 0) continue;
     if (scroll + height < scrollH - 1 && sliverAt(scroll + height, "bottom")) continue;
