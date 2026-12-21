@@ -34,7 +34,14 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
-import { serializeCodexProviderConfig } from "./codexProvider";
+import {
+  type CodexUserProvider,
+  isCustomProviderConfigured,
+  isCustomProviderReady,
+  parseProviderSpec,
+  serializeCodexProviderConfig,
+  stringField,
+} from "./codexProvider";
 import { keptBytes, told } from "./keptBytes";
 import { traceProgram } from "./requestProgramTrace";
 import { bareNames, codexStrayItem } from "./sealedRunCalls";
@@ -123,101 +130,7 @@ const toml = (value: string | readonly string[]) =>
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
 
-interface CodexProviderSpec {
-  name?: string;
-  base_url?: string;
-  env_key?: string;
-  wire_api?: string;
-  query_params?: Record<string, string>;
-  http_headers?: Record<string, string>;
-  env_http_headers?: Record<string, string>;
-  experimental_bearer_token?: string;
-  requires_openai_auth?: boolean;
-  supports_websockets?: boolean;
-  request_max_retries?: number;
-  stream_max_retries?: number;
-  stream_idle_timeout_ms?: number;
-  websocket_connect_timeout_ms?: number;
-  project_id?: string;
-  location?: string;
-  credential_file?: string;
-}
-
-export interface CodexUserProvider {
-  model: string | null;
-  modelProvider: string | null;
-  provider: CodexProviderSpec | null;
-  providerInvalid?: boolean;
-}
-
-const stringField = (rec: Record<string, unknown>, key: string): string | undefined => {
-  const value = rec[key];
-  return typeof value === "string" && value !== "" ? value : undefined;
-};
-
-const boolField = (rec: Record<string, unknown>, key: string): boolean | undefined => {
-  const value = rec[key];
-  return typeof value === "boolean" ? value : undefined;
-};
-
-const intField = (rec: Record<string, unknown>, key: string): number | undefined => {
-  const value = rec[key];
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
-};
-
-const stringMapField = (
-  rec: Record<string, unknown>,
-  key: string,
-): Record<string, string> | undefined => {
-  const raw = rec[key];
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const out: Record<string, string> = {};
-  let count = 0;
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "string") {
-      out[k] = v;
-      count++;
-    }
-  }
-  return count > 0 ? out : undefined;
-};
-
-function parseProviderSpec(raw: unknown): CodexProviderSpec | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const rec = raw as Record<string, unknown>;
-  const spec: CodexProviderSpec = {};
-  for (const key of [
-    "name",
-    "base_url",
-    "env_key",
-    "wire_api",
-    "project_id",
-    "location",
-    "credential_file",
-    "experimental_bearer_token",
-  ] as const) {
-    const val = stringField(rec, key);
-    if (val !== undefined) spec[key] = val;
-  }
-  for (const key of ["requires_openai_auth", "supports_websockets"] as const) {
-    const val = boolField(rec, key);
-    if (val !== undefined) spec[key] = val;
-  }
-  for (const key of [
-    "request_max_retries",
-    "stream_max_retries",
-    "stream_idle_timeout_ms",
-    "websocket_connect_timeout_ms",
-  ] as const) {
-    const val = intField(rec, key);
-    if (val !== undefined) spec[key] = val;
-  }
-  for (const key of ["query_params", "http_headers", "env_http_headers"] as const) {
-    const val = stringMapField(rec, key);
-    if (val !== undefined) spec[key] = val;
-  }
-  return Object.keys(spec).length > 0 ? spec : null;
-}
+export type { CodexUserProvider };
 
 /**
  * Reads the User's active `model`, `model_provider` and matching `model_providers.<key>` table
@@ -290,29 +203,6 @@ export async function readCodexUserProvider(
   }
 }
 
-function isCustomProviderConfigured(
-  userProvider: CodexUserProvider | null,
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
-  if (userProvider?.modelProvider && userProvider.modelProvider !== "openai") return true;
-  if (userProvider?.provider?.base_url) return true;
-  return typeof env.OPENAI_BASE_URL === "string" && env.OPENAI_BASE_URL !== "";
-}
-
-function isCustomProviderReady(
-  userProvider: CodexUserProvider | null,
-  env: Readonly<Record<string, string | undefined>>,
-): boolean {
-  if (!userProvider || !isCustomProviderConfigured(userProvider, env)) return false;
-  const provider = userProvider.provider;
-  if (!provider || provider.requires_openai_auth === true) return false;
-  if (provider.env_key) return Boolean(env[provider.env_key]);
-  if (provider.experimental_bearer_token || provider.query_params || provider.http_headers) {
-    return true;
-  }
-  return provider.requires_openai_auth === false;
-}
-
 const needsProviderConfigFile = (userProvider: CodexUserProvider): boolean =>
   (userProvider.modelProvider !== null && userProvider.modelProvider !== "openai") ||
   userProvider.provider !== null ||
@@ -349,7 +239,8 @@ async function prepareProviderLaunch(
   if (
     userProvider.provider?.env_key &&
     !environment[userProvider.provider.env_key] &&
-    !userProvider.provider.experimental_bearer_token
+    !userProvider.provider.experimental_bearer_token &&
+    !userProvider.provider.auth
   ) {
     console.info("Codex custom provider API key is missing; the check did not start.");
     return "settings-invalid";
@@ -451,7 +342,8 @@ export async function codexStatus(
     if (
       provider?.env_key &&
       !environment[provider.env_key] &&
-      !provider.experimental_bearer_token
+      !provider.experimental_bearer_token &&
+      !provider.auth
     ) {
       console.info("Codex custom provider API key is missing; the check did not start.");
       return { kind: "settings-invalid" };
@@ -591,13 +483,16 @@ async function writeCatalog(
       });
     }
   }
-  const separateExecCatalog = customProvider || customSlug !== null;
-  const preflightModels = separateExecCatalog
-    ? baseModels.map((model) => ({ ...model, use_responses_lite: true }))
-    : baseModels;
-  const execModels = customProvider
-    ? baseModels.map((model) => ({ ...model, use_responses_lite: false }))
-    : baseModels;
+  // OpenAI runs (including unbundled model slugs) share one Responses Lite catalog between
+  // preflight and exec so the verified tool list matches the run. Custom third-party providers
+  // need Standard Responses (`use_responses_lite: false`) in exec, where Codex 0.177.4's
+  // `debug prompt-input` prints no tool list, so their exec tool list stays unverified (#4110).
+  const preflightModels =
+    customProvider || customSlug !== null
+      ? baseModels.map((model) => ({ ...model, use_responses_lite: true }))
+      : baseModels;
+  const separateExecCatalog = customProvider;
+  const execModels = baseModels.map((model) => ({ ...model, use_responses_lite: false }));
   try {
     await writeFile(join(folder.root, CATALOG), JSON.stringify({ models: preflightModels }), {
       mode: 0o600,
