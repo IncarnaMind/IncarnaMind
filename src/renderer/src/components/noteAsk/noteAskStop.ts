@@ -144,6 +144,6 @@ export function selectFootConversationIfNeeded(
     footConversationId &&
     (footConversationId !== selectedConversationId || footAsk.pairingId !== selectedPairingId)
   ) {
-    selectConversation(footAsk.pairingId, footConversationId);
+    selectConversation(footAsk.pairingId, footConversationId, footAsk.mindId);
   }
 }

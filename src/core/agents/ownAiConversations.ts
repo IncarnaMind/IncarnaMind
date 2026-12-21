@@ -3445,9 +3445,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(call.fileId && call.outcome === "done" && { fileId: call.fileId }),
         ...(call.fileVersion && call.outcome === "done" && { fileVersion: call.fileVersion }),
       };
-      const recorded = runSteps.recordedCall(of.steps, step, started);
-      if (call.outcome !== "done") markRefusedOurToolStep(of.steps, call.tool, recorded);
+      runSteps.recordedCall(of.steps, step, started);
       const targetMindId = mind?.kind === "mind" ? mind.mindId : null;
+      if (call.outcome !== "done") {
+        markRefusedOurToolStep(of.steps, call.tool, targetMindId || undefined);
+      }
       if (applyCallLandedUpdate(of, call, targetMindId, mindId) && current === of) {
         if (pending !== null) {
           clearTimeout(pending);

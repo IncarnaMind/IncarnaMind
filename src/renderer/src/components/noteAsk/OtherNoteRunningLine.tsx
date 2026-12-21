@@ -19,7 +19,7 @@ export function OtherNoteRunningLine({ ask }: { ask: NoteAsk }) {
   const live = minds.find((each) => each.id === ask.mindId);
   const noteTitle = (live && mindName(live)) || t("mind.untitled");
   const openTarget = () => {
-    if (ask.conversationId) selectConversation(ask.pairingId, ask.conversationId);
+    if (ask.conversationId) selectConversation(ask.pairingId, ask.conversationId, ask.mindId);
     useAppStore.getState().openMind(ask.mindId);
   };
   return (

@@ -15,7 +15,7 @@ export interface OurToolTargetContext {
 }
 
 const KNOWN_TOOLS = new Set<string>(AGENT_TOOLS);
-const NOT_RUN = new Set(["deny", "refused", "stopped", "closed"]);
+const ALLOWED = new Set(["once", "suggested", "request"]);
 
 const fieldOf = (input: NoteAction["input"], name: string): string =>
   input?.find((entry) => entry.name === name)?.value.trim() ?? "";
@@ -90,9 +90,11 @@ function resolveOurTool(
     return title !== "" ? { tool, target: title } : { tool };
   }
   if (tool === "read_passages") {
+    if (fieldOf(input, "folderId") !== "") return { tool };
     const docIds = parseDocumentIdList(fieldOf(input, "documentId"), fieldOf(input, "documentIds"));
-    const names = docIds.map((id) => ctx.documentNameOf(id).trim()).filter((name) => name !== "");
-    if (names.length === 0) return { tool };
+    if (docIds.length === 0) return { tool };
+    const names = docIds.map((id) => ctx.documentNameOf(id).trim());
+    if (names.some((name) => name === "")) return { tool };
     const [first, ...rest] = names;
     return rest.length > 0 ? { tool, target: first, more: rest.length } : { tool, target: first };
   }
@@ -196,26 +198,38 @@ export function hydrateClosedOurTool(
 }
 
 /**
- * When IncarnaMind's own server refuses or fails a Tool call, marks the matching asked `own` step
- * for that Tool as failed so programs that still report `completed` (e.g. Gemini CLI) never claim
- * the action succeeded (#4862).
+ * When IncarnaMind's own server refuses or fails a Tool call, marks the matching in-flight allowed
+ * `own` step for that Tool as failed so programs that still report `completed` (e.g. Gemini CLI)
+ * never claim the action succeeded (#4862).
  */
 export function markRefusedOurToolStep(
   steps: NoteStep[],
   tool: AgentToolName,
-  beforeStep?: NoteStep,
+  mindId?: string,
 ): void {
-  const bound = beforeStep ? steps.indexOf(beforeStep) : -1;
-  const start = bound === -1 ? steps.length - 1 : bound - 1;
-  for (let i = start; i >= 0; i -= 1) {
-    const step = steps[i];
-    if (!step) continue;
-    if (step.kind === "call" && step.tool === tool) break;
-    if (step.kind === "own" && step.action.kind === "tool" && step.action.ourTool?.tool === tool) {
-      if (step.by === undefined || !NOT_RUN.has(step.by)) {
-        step.failed = true;
-      }
-      break;
+  const candidates = steps.filter(
+    (step): step is Extract<NoteStep, { kind: "own" }> =>
+      step.kind === "own" &&
+      step.going === true &&
+      step.by !== undefined &&
+      ALLOWED.has(step.by) &&
+      step.action.kind === "tool" &&
+      step.action.ourTool?.tool === tool,
+  );
+  if (candidates.length === 1) {
+    const only = candidates[0];
+    const stepMindId = only?.action.kind === "tool" ? only.action.ourTool?.mindId : undefined;
+    if (only && (!mindId || !stepMindId || stepMindId === mindId)) {
+      only.failed = true;
+    }
+    return;
+  }
+  if (candidates.length > 1 && mindId) {
+    const matching = candidates.filter(
+      (step) => step.action.kind === "tool" && step.action.ourTool?.mindId === mindId,
+    );
+    if (matching.length === 1 && matching[0]) {
+      matching[0].failed = true;
     }
   }
 }

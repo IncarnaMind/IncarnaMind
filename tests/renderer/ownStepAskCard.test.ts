@@ -845,6 +845,25 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
       "Couldn’t finish: Verify totals · allowed once",
     );
     expect(await renderStep(failedCommand, "zh-CN")).toBe("未能完成：Verify totals · 已允许一次");
+
+    // A succeeded Good note keeps past tense (once and always) in EN and zh-CN alongside a refused Bad note (#4862).
+    const goodOnce: Step = {
+      kind: "own",
+      action: {
+        kind: "tool",
+        value: "propose_changes",
+        server: SERVER,
+        ourTool: { tool: "propose_changes", mindId: "m-good", target: "Good note" },
+      },
+      by: "once",
+    };
+    const goodAlways: Step = { ...goodOnce, by: "suggested" };
+    expect(await renderStep(goodOnce, "en")).toBe("Changed “Good note” · allowed once");
+    expect(await renderStep(goodOnce, "zh-CN")).toBe("修改了“Good note” · 已允许一次");
+    expect(await renderStep(goodAlways, "en")).toBe(
+      "Changed “Good note” · allowed, not asked again",
+    );
+    expect(await renderStep(goodAlways, "zh-CN")).toBe("修改了“Good note” · 已允许，不再询问");
   });
 
   // protects=#4862 items 1, 4, 5, 6: multi-Document read ask cards name the first and how many more (EN/ZH), screen-reader announce matches card heading instead of "Changing ...", update_canvas steps say "Changing a page" while running and after allowed, and renaming a note updates an open ask card live; fails_when=any of these regressions occurs
