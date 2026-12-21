@@ -18,7 +18,10 @@ interface CachedJoined {
 
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 
-function exactMatchRange(text: string, needle: string): { start: number; end: number } | null {
+export function exactMatchRange(
+  text: string,
+  needle: string,
+): { start: number; end: number } | null {
   if (needle === "") return null;
   let from = 0;
   while (from <= text.length - needle.length) {

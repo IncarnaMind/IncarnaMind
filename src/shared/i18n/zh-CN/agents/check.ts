@@ -168,10 +168,6 @@ export const messages = {
   "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
   "agents.check.references":
     "references 列出了文件参考文献中的段落。在 report_check 中给出 references：其中每一条是参考文献条目（文件引用的作品，而不是文件自己的陈述）或其一部分的 b，一条都不是时给 []。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
-  "agents.check.replacedNotKept":
-    "第 {sentences} 句有替代引文未保留：IncarnaMind 无法在这篇笔记范围内的文档中确认它们。如需显示，请用旧文档中已确认的引用重新交回这些句子。",
-  "agents.check.replacedNotKept.one":
-    "第 {sentences} 句有一条替代引文未保留：IncarnaMind 无法在这篇笔记范围内的文档中确认它。如需显示，请用旧文档中已确认的引用重新交回这一句。",
   "agents.check.replyExplainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.replyExplainInEnglish":

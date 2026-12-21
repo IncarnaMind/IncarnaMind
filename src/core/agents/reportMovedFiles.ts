@@ -106,20 +106,6 @@ export function reportCiteLines(
   ];
 }
 
-/** A report's line for supported sentences whose `replaced` quote could not be confirmed or kept (#4376). */
-export function replacedNotKeptLines(
-  sentences: readonly number[],
-  say: Pick<CiteSay, "t" | "units">,
-): string[] {
-  if (sentences.length === 0) return [];
-  return [
-    say.t(
-      sentences.length === 1 ? "agents.check.replacedNotKept.one" : "agents.check.replacedNotKept",
-      { sentences: say.units(sentences.map(String)) },
-    ),
-  ];
-}
-
 /**
  * One report's file quotes that met a newer version of their Document than the AI read. A Note's
  * conversation can read a Document only as a file, so each such Document is laid out again, once

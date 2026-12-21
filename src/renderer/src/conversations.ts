@@ -78,7 +78,6 @@ const report = (error: unknown) => useAppStore.getState().reportError(error);
 async function load(): Promise<void> {
   try {
     const list = await core.listConversations();
-    if (!Array.isArray(list)) return;
     const { openId } = useConversations.getState();
     // The open one was deleted, here or in another window: the assistant starts a new chat.
     const gone = openId !== null && !list.some((each) => each.id === openId);

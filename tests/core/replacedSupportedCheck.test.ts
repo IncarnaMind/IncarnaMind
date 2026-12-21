@@ -16,8 +16,16 @@ import { Editor } from "@tiptap/core";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { CLAIM_CHECK_MARK, type ClaimCheckAttributes, MIND_CONTENT_FIELD } from "../../src/core";
+import { resolveReportResultCites } from "../../src/core/agents/reportCheckInputs";
+import { classifyReportEvidence } from "../../src/core/agents/reportCiteOutcome";
+import { separateReplacedFromEvidence } from "../../src/core/answers/checks/outsideReplaced";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
+import {
+  createReadableQuoteReader,
+  exactMatchRange,
+} from "../../src/core/documents/readableQuoteReader";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -232,6 +240,10 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         const reportRes = structured<{
           marked: number;
           unconfirmed: number[];
+          unreported: number[];
+          task?: string;
+          sentences?: { n: number; text: string }[];
+          how?: string;
           next: string | null;
         }>(
           await agent.callTool({
@@ -265,17 +277,51 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
                   verdict: "supported",
                   cites: [amendHandle1],
                   replaced: ["[:999.99zz]"],
-                  explanation: "Unknown replaced handle must be dropped without failing report.",
+                  explanation: "Unknown replaced handle stays unmarked via unknownCites.",
                 },
               ],
             },
           }),
         );
-        expect(reportRes.marked).toBe(4);
+        // Made-up replaced handle stays unmarked (#4040 / #4376 item 2) and is handed back on the
+        // next page; same-doc replaced is confirmed and dropped silently with no word to the AI.
+        expect(reportRes.marked).toBe(3);
         expect(reportRes.unconfirmed).toEqual([]);
-        expect(reportRes.next).toContain(String(nOf(sSameDocReplaced)));
-        expect(reportRes.next).toContain(String(nOf(sBadReplaced)));
-        expect(reportRes.next).not.toContain(String(nOf(sReplaced)));
+        expect(reportRes.unreported).toEqual([nOf(sBadReplaced)]);
+        expect(reportRes.sentences?.map((s) => s.text)).toEqual([sBadReplaced]);
+        expect(reportRes.how).toContain("wasn’t marked because its Citations aren’t known");
+        expect(reportRes.next).not.toContain(`Sentence ${nOf(sSameDocReplaced)}`);
+        expect(reportRes.next).not.toContain(`Sentence ${nOf(sReplaced)}`);
+
+        const openedBeforeRetry = await core.openMind(mind.id);
+        const inspectBeforeRetry = new Y.Doc();
+        Y.applyUpdate(inspectBeforeRetry, openedBeforeRetry.state);
+        const marksBeforeRetry = markedSentences(
+          inspectBeforeRetry.getXmlFragment(MIND_CONTENT_FIELD),
+        );
+        inspectBeforeRetry.destroy();
+        expect(marksBeforeRetry.find((m) => m.check.text === sBadReplaced)).toBeUndefined();
+
+        // Retry the handed-back sentence cleanly without the invalid replaced handle.
+        const retryRes = structured<{ marked: number; unconfirmed: number[] }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: mind.id,
+              task: reportRes.task ?? "",
+              results: [
+                {
+                  n: reportRes.sentences?.[0]?.n ?? 1,
+                  verdict: "supported",
+                  cites: [amendHandle1],
+                  explanation: "Confirmed without invalid replaced handle.",
+                },
+              ],
+            },
+          }),
+        );
+        expect(retryRes.marked).toBe(1);
+        expect(retryRes.unconfirmed).toEqual([]);
 
         const opened = await core.openMind(mind.id);
         const inspectDoc = new Y.Doc();
@@ -659,8 +705,8 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
     }
   }, 60_000);
 
-  // protects=unrelated or empty kept-inside Folders never hide a Supported mark's explanation in the check record, while a walled supporting Document keeps "Kept inside {Folder}" with blank quote/file/says and a deleted replaced Document keeps Supported and its explanation (#4376 items 1, 5, 6); fails_when=an unrelated wall hides Supported explanation, a deleted replaced Document turns Supported stale or drops explanation, or a walled supporting Document leaks its quote/says
-  test("keeps explanation under unrelated walls, handles deleted replaced and walled supporting Documents (#4376)", async () => {
+  // protects=a standing connection's unknown read set withholds Supported and Contradicted explanations once Annex W goes behind a wall (including on a duplicated Note), while a known-read check keeps its Supported explanation under empty/unrelated walls, a walled supporting Document shows "Kept inside {Folder}" with blank quote/file/says, and a deleted replaced Document keeps Supported and its explanation (#4376 items 1, 5, 6); fails_when=Annex W words leak into CSV/PDF/duplicate, a known-read check is hidden by an unrelated wall, a deleted replaced Document turns stale or drops explanation, or a walled supporting Document leaks
+  test("withholds standing-connection Annex W probe on Supported and Contradicted, keeps known-read explanation under unrelated walls, and handles deleted replaced and walled supporting Documents (#4376)", async () => {
     const out = await createSourceFolder();
     const printed: { title: string; body: string }[] = [];
     const { core } = await startAgentsCore(replyingModel("OK"), {
@@ -683,29 +729,28 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       "June-2026-Amendment.md",
       "# June 2026 Amendment\n\nBerth 4 upgrade budget is revised to £2.8 million, superseding the 2025 estimate.\n",
     );
+    const annexWFile = await writeSourceFile(
+      sources,
+      "Annex-W.md",
+      "# Annex W\n\nANNEX-W-SECRET-847 reserves £400k for Berth 4 contingencies.\n",
+    );
     const unrelatedFile = await writeSourceFile(
       sources,
       "Private-HR.md",
       "# Private HR\n\nAnnual staff review schedule.\n",
     );
-    const [oldDoc, amendDoc, unrelatedDoc] = await addAndProcess(core, [
+    const [oldDoc, amendDoc, annexW, unrelatedDoc] = await addAndProcess(core, [
       oldFile,
       amendFile,
+      annexWFile,
       unrelatedFile,
     ]);
-    if (!oldDoc || !amendDoc || !unrelatedDoc) throw new Error("Missing Documents");
+    if (!oldDoc || !amendDoc || !annexW || !unrelatedDoc) throw new Error("Missing Documents");
 
     const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
     await core.assignDocumentGroup(oldDoc.id, harbour.id);
     await core.assignDocumentGroup(amendDoc.id, harbour.id);
-    // An empty kept-inside Folder and an unrelated kept-inside Folder holding an unrelated Document.
-    await core.createLibraryGroup({ name: "Empty Vault", description: "", keepInside: true });
-    const unrelatedVault = await core.createLibraryGroup({
-      name: "HR Vault",
-      description: "",
-      keepInside: true,
-    });
-    await core.assignDocumentGroup(unrelatedDoc.id, unrelatedVault.id);
+    await core.assignDocumentGroup(annexW.id, harbour.id);
 
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
@@ -715,19 +760,19 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       propose: true,
     });
     const agent = await connectLegacyAgent(launch);
-    const sentence = "The Berth 4 upgrade budget is £2.8 million.";
-    const reason = "The June 2026 amendment replaces the 2025 estimate of £2.4 million.";
+    const sSup = "The Berth 4 upgrade budget is £2.8 million.";
+    const sContra = "The Berth 4 upgrade budget is £1.9 million.";
+    const supReason = "June 2026 replaces 2025, matching ANNEX-W-SECRET-847.";
+    const contraReason = "June 2026 states £2.8m, matching ANNEX-W-SECRET-847.";
     try {
-      const created = structured<{ mindId: string }>(
+      // Standing AI reads Annex W in Harbour and repeats its words in both Supported and Contradicted explanations.
+      const readAnnex = structured<{ passages: { text: string }[] }>(
         await agent.callTool({
-          name: "create_mind",
-          arguments: {
-            title: "Wall Scope Cases",
-            folderId: harbour.id,
-            markdown: sentence,
-          },
+          name: "read_passages",
+          arguments: { documentId: annexW.id, cited: true },
         }),
       );
+      expect(readAnnex.passages.map((p) => p.text).join("\n")).toContain("ANNEX-W-SECRET-847");
       const readOld = structured<{ passages: { text: string }[] }>(
         await agent.callTool({
           name: "read_passages",
@@ -744,13 +789,23 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
       if (!oldHandle || !amendHandle) throw new Error("Missing handles");
 
+      const created = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Annex W Probe",
+            folderId: harbour.id,
+            markdown: `${sSup}\n\n${sContra}`,
+          },
+        }),
+      );
       const taskRes = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
           name: "check_mind_yourself",
           arguments: { mindId: created.mindId },
         }),
       );
-      const reported = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+      const reported = structured<{ marked: number; unconfirmed: number[] }>(
         await agent.callTool({
           name: "report_check",
           arguments: {
@@ -758,68 +813,124 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
             task: taskRes.task,
             results: [
               {
-                n: taskRes.sentences[0]?.n ?? 1,
+                n: taskRes.sentences.find((s) => s.text === sSup)?.n ?? 1,
                 verdict: "supported",
                 cites: [amendHandle],
                 replaced: [oldHandle],
-                explanation: reason,
+                explanation: supReason,
+              },
+              {
+                n: taskRes.sentences.find((s) => s.text === sContra)?.n ?? 2,
+                verdict: "contradicted",
+                cites: [amendHandle],
+                explanation: contraReason,
               },
             ],
           },
         }),
       );
-      expect(reported.marked).toBe(1);
+      expect(reported.marked).toBe(2);
       expect(reported.unconfirmed).toEqual([]);
-      // Clean confirmed replaced produces no replaced-not-kept warning.
-      expect(reported.next ?? "").not.toContain("replaced");
 
-      // Item 1: Unrelated / empty kept-inside Folders must NOT hide Supported explanation or Replaced row.
-      const savedUnrelated = await core.saveCheckRecord(created.mindId);
-      expect(savedUnrelated.status).toBe("saved");
-      const unrelatedRows = parseCsvRows(
-        readFileSync(join(out, "Check record – Wall Scope Cases.csv"), "utf8"),
+      // Before wall: Annex W words appear in CSV & PDF.
+      const openOut = await createSourceFolder();
+      await core.setOutputLocation(openOut);
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
+      expect(readFileSync(join(openOut, "Check record – Annex W Probe.csv"), "utf8")).toContain(
+        "ANNEX-W-SECRET-847",
       );
-      const unrelatedSentence = unrelatedRows.find(
-        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
-      );
-      expect(unrelatedSentence?.Result).toBe("Supported");
-      expect(unrelatedSentence?.["What it says"]).toBe(reason);
-      expect(
-        unrelatedRows.some(
-          (r) =>
-            r.Kind === "Passage" &&
-            r.Sentence === sentence &&
-            r.Result === "Replaced" &&
-            r.Document?.includes("2025-Estimate"),
-        ),
-      ).toBe(true);
-      expect(printed.at(-1)?.body ?? "").toContain(reason);
 
-      // Item 6: Supporting Document kept inside Secret, replaced Document open.
+      // User keeps Annex W inside a walled Folder -> CSV, PDF, and duplicated Note's record all hide Annex W words.
       const secret = await core.createLibraryGroup({
         name: "Secret",
         description: "",
         keepInside: true,
       });
+      await core.assignDocumentGroup(annexW.id, secret.id);
+
+      const probeOut = await createSourceFolder();
+      await core.setOutputLocation(probeOut);
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
+      const probeCsv = readFileSync(join(probeOut, "Check record – Annex W Probe.csv"), "utf8");
+      const probeHtml = printed.at(-1)?.body ?? "";
+      expect(probeCsv).not.toContain("ANNEX-W-SECRET-847");
+      expect(probeHtml).not.toContain("ANNEX-W-SECRET-847");
+      const probeRows = parseCsvRows(probeCsv);
+      expect(
+        probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
+      ).toBe("");
+      expect(
+        probeRows.find((r) => r.Kind === "Sentence" && r.Sentence === sContra)?.["What it says"],
+      ).not.toContain("ANNEX-W-SECRET-847");
+
+      // Duplicated Note's check record also withholds Annex W words.
+      const dup = await core.duplicateMind(created.mindId);
+      const dupOut = await createSourceFolder();
+      await core.setOutputLocation(dupOut);
+      const dupSaved = await core.saveCheckRecord(dup.id);
+      if (dupSaved.status !== "saved") throw new Error("Expected duplicated check record saved");
+      const dupCsv = readFileSync(
+        join(dupOut, `${dupSaved.file.name.replace(/\.(pdf|csv)$/, "")}.csv`),
+        "utf8",
+      );
+      expect(dupCsv).not.toContain("ANNEX-W-SECRET-847");
+      expect(printed.at(-1)?.body ?? "").not.toContain("ANNEX-W-SECRET-847");
+
+      // Known-read check (Check button / Note conversation): empty or unrelated kept-inside Folders hide nothing.
+      await core.createLibraryGroup({ name: "Empty Vault", description: "", keepInside: true });
+      const hrVault = await core.createLibraryGroup({
+        name: "HR Vault",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(unrelatedDoc.id, hrVault.id);
+      const client = await connectToMind(core, created.mindId);
+      try {
+        const reqs = markedSentences(client.blocks).map((m) => m.check.request);
+        const req = reqs[0] ?? "";
+        recordCheckRead(client.doc, req, [amendDoc.id, oldDoc.id], new Set(reqs));
+        await client.settled();
+      } finally {
+        client.doc.destroy();
+      }
+      await core.setOutputLocation(out);
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
+      const knownRows = parseCsvRows(
+        readFileSync(join(out, "Check record – Annex W Probe.csv"), "utf8"),
+      );
+      expect(
+        knownRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
+      ).toBe(supReason);
+      expect(
+        knownRows.some(
+          (r) =>
+            r.Kind === "Passage" &&
+            r.Sentence === sSup &&
+            r.Result === "Replaced" &&
+            r.Document?.includes("2025-Estimate"),
+        ),
+      ).toBe(true);
+      expect(printed.at(-1)?.body ?? "").toContain(supReason);
+
+      // Item 6: Supporting Document kept inside Secret, replaced Document open.
       await core.assignDocumentGroup(amendDoc.id, secret.id);
       const walledSupOut = await createSourceFolder();
       await core.setOutputLocation(walledSupOut);
-      const savedWalledSup = await core.saveCheckRecord(created.mindId);
-      expect(savedWalledSup.status).toBe("saved");
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
       const walledSupCsv = readFileSync(
-        join(walledSupOut, "Check record – Wall Scope Cases.csv"),
+        join(walledSupOut, "Check record – Annex W Probe.csv"),
         "utf8",
       );
       const walledSupRows = parseCsvRows(walledSupCsv);
       const walledSupSentence = walledSupRows.find(
-        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
+        (r) => r.Kind === "Sentence" && r.Sentence === sSup,
       );
       expect(walledSupSentence?.Result).toBe("Supported");
       expect(walledSupSentence?.Document).toBe("Kept inside Secret");
       expect(walledSupSentence?.Quote).toBe("");
       expect(walledSupSentence?.["What it says"]).toBe("");
       expect(walledSupCsv).not.toContain("June-2026-Amendment");
-      expect(walledSupCsv).not.toContain(reason);
+      expect(walledSupCsv).not.toContain(supReason);
 
       // Item 5: Restore supporting Document open, remove walls, delete replaced Document -> Supported & explanation stay.
       await core.assignDocumentGroup(amendDoc.id, harbour.id);
@@ -835,18 +946,15 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       await core.deleteDocument(oldDoc.id);
       const deletedOut = await createSourceFolder();
       await core.setOutputLocation(deletedOut);
-      const savedDeleted = await core.saveCheckRecord(created.mindId);
-      expect(savedDeleted.status).toBe("saved");
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
       const deletedRows = parseCsvRows(
-        readFileSync(join(deletedOut, "Check record – Wall Scope Cases.csv"), "utf8"),
+        readFileSync(join(deletedOut, "Check record – Annex W Probe.csv"), "utf8"),
       );
-      const deletedSentence = deletedRows.find(
-        (r) => r.Kind === "Sentence" && r.Sentence === sentence,
-      );
+      const deletedSentence = deletedRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup);
       expect(deletedSentence?.Result).toBe("Supported");
-      expect(deletedSentence?.["What it says"]).toBe(reason);
+      expect(deletedSentence?.["What it says"]).toBe(supReason);
       const deletedReplaced = deletedRows.find(
-        (r) => r.Kind === "Passage" && r.Sentence === sentence && r.Result === "Replaced",
+        (r) => r.Kind === "Passage" && r.Sentence === sSup && r.Result === "Replaced",
       );
       expect(deletedReplaced?.Document).toContain("2025-Estimate");
       expect(deletedReplaced?.Quote).toContain("£2.4 million");
@@ -856,8 +964,8 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
     }
   }, 60_000);
 
-  // protects=report_check tells the agent in EN and ZH whenever a replaced quote is dropped (made-up handle, out-of-scope Document, or altered quote) without failing the mark (#4376 item 2); fails_when=dropped replaced quotes fail silently
-  test("reports dropped replaced quotes in report_check reply for out-of-scope, bad-handle, and same-doc entries in EN and ZH", async () => {
+  // protects=unconfirmed replaced entries route through the existing #4040 unconfirmed/unknownCites/changedCites path with sayAgain gating and no new instruction text, while same-Document and out-of-scope replaced land as Supported without asking to report again (#4376 item 2); fails_when=bad replaced marks Supported anyway, changed/unknown replaced skips citeLines, or same-doc/out-of-scope asks to retry
+  test("routes unconfirmed replaced quotes through existing unknownCites/changedCites/unconfirmed paths in EN and ZH without asking to retry same-doc or out-of-scope", async () => {
     const { core } = await startAgentsCore(replyingModel("OK"));
     const sources = await createSourceFolder();
     const amendFile = await writeSourceFile(
@@ -865,17 +973,23 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       "June-2026-Amendment.md",
       "# June 2026 Amendment\n\nBerth 4 upgrade budget is revised to £2.8 million.\n",
     );
+    const oldFile = await writeSourceFile(
+      sources,
+      "2025-Estimate.md",
+      "# 2025 Estimate\n\nThe 2025 estimate put Berth 4 upgrade costs at £2.4 million.\n",
+    );
     const otherFile = await writeSourceFile(
       sources,
       "Outside-Scope.md",
       "# Outside Scope\n\nEarlier note put Berth 4 costs at £2.1 million.\n",
     );
-    const [amendDoc, otherDoc] = await addAndProcess(core, [amendFile, otherFile]);
-    if (!amendDoc || !otherDoc) throw new Error("Missing Documents");
+    const [amendDoc, oldDoc, otherDoc] = await addAndProcess(core, [amendFile, oldFile, otherFile]);
+    if (!amendDoc || !oldDoc || !otherDoc) throw new Error("Missing Documents");
 
     const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
     const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
     await core.assignDocumentGroup(amendDoc.id, harbour.id);
+    await core.assignDocumentGroup(oldDoc.id, harbour.id);
     await core.assignDocumentGroup(otherDoc.id, otherFolder.id);
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
@@ -887,14 +1001,16 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
     const agent = await connectLegacyAgent(launch);
     try {
       const sOutOfScope = "The Berth 4 upgrade budget is £2.8 million.";
+      const sSameDoc = "Berth 4 upgrade funding stands at £2.8 million.";
       const sBadHandle = "Berth 4 upgrade spending is capped at £2.8 million.";
+      const sChangedHandle = "Berth 4 total capital spend is £2.8 million.";
       const created = structured<{ mindId: string }>(
         await agent.callTool({
           name: "create_mind",
           arguments: {
             title: "Replaced Feedback",
             folderId: harbour.id,
-            markdown: [sOutOfScope, sBadHandle].join("\n\n"),
+            markdown: [sOutOfScope, sSameDoc, sBadHandle, sChangedHandle].join("\n\n"),
           },
         }),
       );
@@ -904,6 +1020,12 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: { documentId: amendDoc.id, cited: true },
         }),
       );
+      const readOld = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: oldDoc.id, cited: true },
+        }),
+      );
       const readOther = structured<{ passages: { text: string }[] }>(
         await agent.callTool({
           name: "read_passages",
@@ -911,17 +1033,32 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         }),
       );
       const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
+      const staleOldHandle = extractHandles(readOld.passages.map((p) => p.text).join("\n")).at(-1);
       const otherHandle = extractHandles(readOther.passages.map((p) => p.text).join("\n")).at(-1);
-      if (!amendHandle || !otherHandle) throw new Error("Missing handles");
+      if (!amendHandle || !staleOldHandle || !otherHandle) throw new Error("Missing handles");
 
-      // English: two sentences dropped -> plural wording naming both sentence numbers.
+      // Edit oldDoc on disk and re-process so staleOldHandle becomes a changed-cite.
+      await writeSourceFile(
+        sources,
+        "2025-Estimate.md",
+        "# 2025 Estimate (Revised)\n\nThe revised 2025 estimate put Berth 4 costs at £2.5 million.\n",
+      );
+      await addAndProcess(core, [oldFile]);
+
       const taskEn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
           name: "check_mind_yourself",
           arguments: { mindId: created.mindId },
         }),
       );
-      const enReport = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+      const enReport = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        sentences?: { n: number; text: string }[];
+        how?: string;
+        next: string | null;
+      }>(
         await agent.callTool({
           name: "report_check",
           arguments: {
@@ -929,30 +1066,50 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
             task: taskEn.task,
             results: [
               {
-                n: taskEn.sentences[0]?.n ?? 1,
+                n: 1,
                 verdict: "supported",
                 cites: [amendHandle],
                 replaced: [otherHandle],
                 explanation: "Out-of-scope replaced Document.",
               },
               {
-                n: taskEn.sentences[1]?.n ?? 2,
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [amendHandle],
+                explanation: "Same-document replaced.",
+              },
+              {
+                n: 3,
                 verdict: "supported",
                 cites: [amendHandle],
                 replaced: ["[:999.99zz]"],
                 explanation: "Made-up replaced handle.",
               },
+              {
+                n: 4,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [staleOldHandle],
+                explanation: "Changed replaced handle.",
+              },
             ],
           },
         }),
       );
+      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 3 (unknownCites)
+      // and 4 (changedCites) stay unmarked and are handed back on the next page (renumbered 1 and 2,
+      // gated by sayAgain so next does not repeat the old sentence numbers).
       expect(enReport.marked).toBe(2);
       expect(enReport.unconfirmed).toEqual([]);
-      expect(enReport.next).toContain("replaced");
-      expect(enReport.next).toContain("1");
-      expect(enReport.next).toContain("2");
+      expect(enReport.unreported).toEqual([3, 4]);
+      expect(enReport.sentences?.map((s) => s.text)).toEqual([sBadHandle, sChangedHandle]);
+      expect(enReport.how).toContain("Sentence 1 wasn’t marked because its Citations aren’t known");
+      expect(enReport.how).toContain("Sentence 2 wasn’t marked because that passage in");
+      expect(enReport.next).not.toContain("Sentence 3");
+      expect(enReport.next).not.toContain("Sentence 4");
 
-      // Simplified Chinese: single sentence dropped -> singular Chinese wording.
+      // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording.
       await core.updateSettings({ user: { language: "zh-CN" } });
       const createdZh = structured<{ mindId: string }>(
         await agent.callTool({
@@ -960,7 +1117,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: {
             title: "Replaced Feedback ZH",
             folderId: harbour.id,
-            markdown: sOutOfScope,
+            markdown: sBadHandle,
           },
         }),
       );
@@ -970,7 +1127,13 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: { mindId: createdZh.mindId },
         }),
       );
-      const zhReport = structured<{ marked: number; unconfirmed: number[]; next: string | null }>(
+      const zhReport = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        how?: string;
+        next: string | null;
+      }>(
         await agent.callTool({
           name: "report_check",
           arguments: {
@@ -978,23 +1141,112 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
             task: taskZh.task,
             results: [
               {
-                n: taskZh.sentences[0]?.n ?? 1,
+                n: 1,
                 verdict: "supported",
                 cites: [amendHandle],
-                replaced: [otherHandle],
-                explanation: "Out-of-scope replaced Document.",
+                replaced: ["[:999.99zz]"],
+                explanation: "Made-up replaced handle.",
               },
             ],
           },
         }),
       );
-      expect(zhReport.marked).toBe(1);
-      expect(zhReport.unconfirmed).toEqual([]);
-      expect(zhReport.next).toContain("替代引文未保留");
-      expect(zhReport.next).toContain("第 1 句");
+      expect(zhReport.marked).toBe(0);
+      expect(zhReport.unreported).toEqual([1]);
+      expect(zhReport.how).toContain("第 1 句未标记，因为所给引用不在记录中");
     } finally {
       await agent.close();
       core.close();
     }
   }, 60_000);
+
+  // protects=readable-quote reader keys page cache by contentHash and enforces word boundaries on exact matches, resolveReportResultCites flags unparsable replaced entries, classifyReportEvidence routes altered { file, quote } replaced to replacedUnconfirmed, and separateReplacedFromEvidence drops sole-cite overlap while moving dual-listed overlap (#4376 item 4); fails_when=page cache collides across hashes, exactMatchRange matches inside words, malformed replaced is silent, or same-quote separation fails
+  test("readable-quote cache keys by contentHash and respects word boundaries, and replaced input helpers catch malformed and overlapping entries (#4376)", () => {
+    // 1. Content hash in page key + cache reuse.
+    const calls: string[] = [];
+    const reader = createReadableQuoteReader({
+      find: (id) => ({ id, content_hash: "v1", kind: "markdown" }),
+      parseId: (id) => String(id),
+      pageTexts: (id, hash) => {
+        calls.push(`${id}:${hash}`);
+        return [
+          {
+            kind: "page",
+            page: 1,
+            text:
+              hash === "v1"
+                ? "The category is open. A cat sat on the mat."
+                : "Version two replaced the mat with a rug.",
+          },
+        ];
+      },
+      ownLines: new Set(["markdown"]),
+    });
+    expect(
+      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
+    ).toBe("cat");
+    // Repeat on same hash hits cache without re-reading pageTexts.
+    expect(
+      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
+    ).toBe("cat");
+    expect(calls).toEqual(["doc-1:v1"]);
+    // Different contentHash on the same documentId reads its own page text instead of colliding.
+    expect(
+      reader({ documentId: "doc-1", contentHash: "v2", pageFrom: 1, pageTo: 1, quote: "rug" }),
+    ).toBe("rug");
+    expect(calls).toEqual(["doc-1:v1", "doc-1:v2"]);
+
+    // 2. Word boundary: exactMatchRange skips mid-word "cat" inside "category" and matches standalone "cat".
+    expect(exactMatchRange("The category is open. A cat sat on the mat.", "cat")).toEqual({
+      start: 24,
+      end: 27,
+    });
+    expect(exactMatchRange("The category is open.", "cat")).toBeNull();
+
+    // 3. Unparsable replaced count + altered { file, quote } classification.
+    const parsed = resolveReportResultCites(
+      {
+        cites: ["[:1.1aa]"],
+        replaced: ["", "   ", { file: "", quote: "x" }, 42],
+      },
+      () => ({ kind: "not-found" }),
+    );
+    expect(parsed.replaced).toEqual([]);
+    expect(parsed.replacedMalformed).toBe(true);
+
+    const citeA = {
+      passageId: "p-a",
+      documentId: "doc-a",
+      documentName: "A.md",
+      contentHash: "ha",
+      pageFrom: 1,
+      pageTo: 1,
+      location: null,
+      quote: "Quote A.",
+      check: "found" as const,
+      checkReason: null,
+    };
+    const citeB = { ...citeA, passageId: "p-b", documentId: "doc-b", quote: "Quote B." };
+    const classifiedAltered = classifyReportEvidence({
+      verdict: "supported",
+      cited: [citeA],
+      outcomes: [{ kind: "found", citation: citeA }],
+      replacedOutcomes: [{ kind: "not-found" }],
+      replacedMalformed: false,
+      workingOutcomes: [],
+      workingFailed: false,
+      run: undefined,
+    });
+    expect(classifiedAltered.replacedUnconfirmed).toBe(true);
+    expect(classifiedAltered.evidenceProblem).toBeUndefined();
+
+    // 4. separateReplacedFromEvidence same-quote drop (sole cite vs dual-listed with other support).
+    const sole = separateReplacedFromEvidence("supported", [citeA], [citeA]);
+    expect(sole.evidence).toEqual([citeA]);
+    expect(sole.replaced).toBeUndefined();
+
+    const dual = separateReplacedFromEvidence("supported", [citeA, citeB], [citeB]);
+    expect(dual.evidence).toEqual([citeA]);
+    expect(dual.replaced).toEqual([citeB]);
+  });
 });

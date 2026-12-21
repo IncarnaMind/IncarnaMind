@@ -420,8 +420,6 @@ export interface LandedCheck {
   unknownCites?: number[];
   /** Sentences left unmarked because a handle's Passage changed since it was read (#4040). */
   changedCites?: number[];
-  /** Supported sentences whose `replaced` quote could not be confirmed or kept (#4376). */
-  replacedNotKept?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
   /** Sentences reported that another run of a shared check holds, which that run marks (#4249). */
@@ -2093,7 +2091,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const changed: number[] = [...missingNumbers];
           const unknownCitesSet = new Set<number>();
           const changedCitesSet = new Set<number>();
-          const replacedNotKeptSet = new Set<number>();
           const unknownSet = new Set<number>();
           const heldElsewhere = new Set<number>();
           const explainAgain: number[] = [];
@@ -2258,7 +2255,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (
               worked === null ||
               (worked?.ok &&
-                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId)))
+                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId))) ||
+              (each.verdict === "supported" && each.replacedUnconfirmed)
             ) {
               unconfirmed.push(each.n);
               runPrevInvalid?.delete(id);
@@ -2338,7 +2336,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   }
                 : { framing: framing(sentence.element) },
             });
-            const { fullMark, givenChangeVal, replacedNotKept } = finishOutsideMark({
+            const { fullMark, givenChangeVal } = finishOutsideMark({
               ...resolved,
               base: options.withResult(
                 mark,
@@ -2353,7 +2351,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               sentenceText: sentence.text,
               chart: values !== null,
               worked,
-              priorReplacedDropped: each.replacedUnconfirmed === true || resolved.replacedDropped,
             });
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = rawEvidenceProblem(fullMark);
@@ -2420,7 +2417,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               mark,
               fullMark,
               result,
-              replacedNotKept,
               workbookItem,
               givenChangeVal,
               versions: retainedEvidenceOf(fullMark),
@@ -2549,7 +2545,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 text: heldTextOf(item.sentence),
               });
             }
-            if (item.replacedNotKept) replacedNotKeptSet.add(item.each.n);
             if (item.workbookItem)
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
             // A line judged as a sentence is no longer left out with its Block (#4244).
@@ -2590,7 +2585,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const unknown = [...unknownSet].sort((a, b) => a - b);
           const unknownCites = [...unknownCitesSet].sort((a, b) => a - b);
           const changedCites = [...changedCitesSet].sort((a, b) => a - b);
-          const replacedNotKept = [...replacedNotKeptSet].sort((a, b) => a - b);
           const notStanding = new Set<number>([
             ...unconfirmed,
             ...changed,
@@ -2645,7 +2639,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               changed,
               ...(unknownCites.length > 0 && { unknownCites }),
               ...(changedCites.length > 0 && { changedCites }),
-              ...(replacedNotKept.length > 0 && { replacedNotKept }),
               unknown,
               ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,

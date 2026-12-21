@@ -10,7 +10,7 @@ import {
   wordsPrint,
 } from "../readParts";
 import { AgentRefusedError } from "../refusals";
-import { type ChangedCite, replacedNotKeptLines, reportCiteLines } from "../reportMovedFiles";
+import { type ChangedCite, reportCiteLines } from "../reportMovedFiles";
 import {
   type JsonSize,
   joinedTokens,
@@ -68,7 +68,6 @@ export function createReadParts(
     unknown: readonly number[],
     removed: readonly string[] = [],
   ) => reportCiteLines(changed, unknown, citeSay, removed);
-  const replacedLines = (sentences: readonly number[]) => replacedNotKeptLines(sentences, citeSay);
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
     t(cited ? "agents.read.handles.with" : "agents.read.handles.without");
@@ -276,7 +275,6 @@ export function createReadParts(
     namesSaid,
     citeSay,
     citeLines,
-    replacedLines,
     handlesSaid,
     rereadOf,
     planHolds,
