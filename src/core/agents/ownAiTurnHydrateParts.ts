@@ -1,7 +1,64 @@
 import type * as Y from "yjs";
 import { decisionsOn, pendingProposals } from "../../shared/proposals";
-import type { NoteTurnChange, NoteTurnReading } from "../api";
+import type { NoteAction, NoteTurnChange, NoteTurnReading } from "../api";
+import type { Database } from "../storage";
+import { hydrateClosedOurTool } from "./ourToolAskTarget";
 import type { LiveDocumentLookup } from "./readCoverage";
+
+/** Hydrates closed permission questions for `rows`, refreshing Note titles and visible Document names (#4862, #4887). */
+export function hydrateClosedQuestions(
+  db: Database,
+  rows: readonly { id: string; conversation_id: string; mind_id: string }[],
+  pairingIdByConversation: ReadonlyMap<string, string>,
+  statusOf: (mindId: string, fallback: string) => { title: string; deleted: boolean },
+  liveDocuments:
+    | ((pairingId: string, mindId: string, documentIds: readonly string[]) => LiveDocumentLookup)
+    | undefined,
+): Map<string, NoteAction[]> {
+  const closed = new Map<string, NoteAction[]>();
+  if (rows.length === 0) return closed;
+  const turnIds = rows.map((row) => row.id);
+  const rowByTurnId = new Map(rows.map((row) => [row.id, row]));
+  for (const each of db.all<{
+    turn_id: string;
+    kind: NoteAction["kind"];
+    value: string;
+    server: string | null;
+    our_tool: string | null;
+  }>(
+    `SELECT q.turn_id, q.kind, q.value, q.server, q.our_tool FROM own_ai_questions q
+     WHERE q.turn_id IN (${turnIds.map(() => "?").join(", ")})
+       AND q.answer = 'closed' AND q.deleted_at IS NULL
+     ORDER BY q.created_at, q.rowid`,
+    turnIds,
+  )) {
+    const turnRow = rowByTurnId.get(each.turn_id);
+    const turnPairingId = turnRow
+      ? (pairingIdByConversation.get(turnRow.conversation_id) ?? "")
+      : "";
+    const documentNames = (docIds: readonly string[]): readonly string[] | null => {
+      if (!liveDocuments || !turnRow || turnPairingId === "") return null;
+      const lookup = liveDocuments(turnPairingId, turnRow.mind_id, docIds);
+      return docIds.map(
+        (id) => lookup.readable.get(id)?.name ?? lookup.unreadable.get(id)?.name ?? "",
+      );
+    };
+    const ourTool = hydrateClosedOurTool(
+      each.our_tool,
+      statusOf,
+      { kind: each.kind, value: each.value, server: each.server },
+      documentNames,
+    );
+    const action: NoteAction = {
+      kind: each.kind,
+      value: each.value,
+      ...(each.server !== null && { server: each.server }),
+      ...(ourTool !== undefined && { ourTool }),
+    };
+    closed.set(each.turn_id, [...(closed.get(each.turn_id) ?? []), action]);
+  }
+  return closed;
+}
 
 /** Refreshes a persisted reading summary's Document names against live readable/unreadable titles. */
 export function refreshReadingNames(

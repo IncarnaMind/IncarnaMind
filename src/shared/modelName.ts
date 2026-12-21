@@ -22,10 +22,13 @@ export interface ModelSource {
 const SERVERS: ReadonlySet<ChatProviderKind> = new Set(["ollama", "openai-compatible"]);
 
 /** The sets searched when the provider isn't known: the first-class ones before OpenRouter's many. */
-const SETS = [
-  ...providersWithModels().filter((set) => !set.startsWith("openrouter")),
-  ...providersWithModels().filter((set) => set.startsWith("openrouter")),
-];
+function searchSets(): string[] {
+  const all = providersWithModels();
+  return [
+    ...all.filter((set) => !set.startsWith("openrouter")),
+    ...all.filter((set) => set.startsWith("openrouter")),
+  ];
+}
 
 const tidy = (name: string) => name.replace(/\s*\(latest\)$/i, "").trim();
 
@@ -44,13 +47,14 @@ function catalogName(modelId: string, { kind, endpoint }: ModelSource): string |
       ? undefined
       : catalogModel(modelsProviderOfKind(kind, endpoint), modelId)?.name;
   }
+  const sets = searchSets();
   // A model a provider names for a role is its own; another provider may resell it under a longer name (#1317).
-  for (const set of SETS) {
+  for (const set of sets) {
     if (!namesForRole(set, modelId)) continue;
     const name = catalogModel(set, modelId)?.name;
     if (name) return name;
   }
-  for (const set of SETS) {
+  for (const set of sets) {
     const name = catalogModel(set, modelId)?.name;
     if (name) return name;
   }

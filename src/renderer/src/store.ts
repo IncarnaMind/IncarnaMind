@@ -62,7 +62,7 @@ import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
-import { languageNow } from "./i18n";
+import { langReady, languageNow, readSettings, writeSettings } from "./i18n";
 import {
   activeTabOf,
   createLayoutSlice,
@@ -1150,7 +1150,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           privacy,
         ] = await Promise.all([
           readList("minds", core.listMinds(), readAt),
-          readList("settings", core.getSettings(), readAt),
+          readList("settings", readSettings(core), readAt),
           readList("chatReadiness", core.getChatReadiness(), readAt),
           readList("folders", core.listFolders(), readAt),
           readList("embeddingModel", core.getEmbeddingModel(), readAt),
@@ -1243,7 +1243,7 @@ export const useAppStore = create<AppState>()((set, get) => {
             where: { in: "place" },
           });
         } else await get().openHome();
-        const [settings, every] = await Promise.all([core.getSettings(), readEveryExample()]);
+        const [settings, every] = await Promise.all([readSettings(core), readEveryExample()]);
         set({ settings, ...examplesBy(every, settings.device.work) });
         void get().updateSettings({ device: { openedBefore: true } });
       } catch (error) {
@@ -1790,7 +1790,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ settingsOpen: false, settingsAt: null });
     },
 
-    saveSettings: async (patch) => set({ settings: await core.updateSettings(patch) }),
+    saveSettings: async (patch) => set({ settings: await writeSettings(core, patch) }),
     updateSettings: (patch) => attempt(() => get().saveSettings(patch)),
 
     previewLayout(layout) {
@@ -2311,7 +2311,7 @@ function tickIndexed(): void {
 // Settings can change outside this window (another window, or the core itself), so follow the core's event.
 core.on("settings.changed", (settings) => {
   pushed("settings");
-  useAppStore.setState({ settings });
+  void langReady(settings).then((ready) => useAppStore.setState({ settings: ready }));
 });
 
 // The same for the list of Minds: created, renamed, deleted, or reordered by an edit.

@@ -123,9 +123,9 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
     await core.updateSettings({ device: { meetingNoticeAccepted: true } });
 
     const openai = await core.saveChatProvider({
-      kind: "openai",
+      kind: "openrouter",
       apiKey: "sk-test",
-      modelId: "gpt-4-turbo",
+      modelId: "openai/gpt-4o-2024-05-13",
     });
     if (openai.service) {
       await core.allowDataFlow("chat", openai.service.id);
@@ -193,9 +193,9 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
     if (estimate?.billing !== "per-token" || !estimate.upTo?.cost) {
       throw new Error(`Expected per-token estimate with upTo cost: ${JSON.stringify(estimate)}`);
     }
-    // gpt-4-turbo's maxOutput (4,096) comes from chat.modelShape(); without it sentence-batch asks 5,300 output tokens (raising the estimate above $0.52).
-    expect(estimate.upTo.cost.amount).toBeGreaterThan(0.4);
-    expect(estimate.upTo.cost.amount).toBeLessThanOrEqual(0.52);
+    // openai/gpt-4o-2024-05-13's maxOutput (4,096) comes from chat.modelShape(); without it sentence-batch asks 5,300 output tokens (raising the estimate above $0.26).
+    expect(estimate.upTo.cost.amount).toBeGreaterThan(0.2);
+    expect(estimate.upTo.cost.amount).toBeLessThanOrEqual(0.26);
 
     await core.checkAnswerAgain({
       conversationId: asked1.conversation.id,
@@ -328,7 +328,7 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
     expect(spendEvents).toEqual([
       expect.objectContaining({
         route: "mixed",
-        provider_kind: "openai",
+        provider_kind: "openrouter",
         questions: 2,
       }),
     ]);

@@ -21,9 +21,17 @@ const FILE_TOKENS = 1_600;
 /** What each message adds around its content. */
 const MESSAGE_TOKENS = 4;
 
+const timeOf = (at: Date | string) => (at instanceof Date ? at.getTime() : Date.parse(at));
+
+/** The price in effect at `at`, switching over once a scheduled `from` time arrives. */
+export function priceAt(price: Price, at: Date | string): Price {
+  const { from, ...current } = price;
+  return from && timeOf(at) >= Date.parse(from.at) ? from.price : current;
+}
+
 /** The share of the full price that applies at `at`: less outside the peak hours of a price that has them. */
 export function rateAt(price: Price, at: Date): number {
-  const { offPeak } = price;
+  const { offPeak } = priceAt(price, at);
   if (!offPeak) return 1;
   const there = new Date(at.getTime() + offPeak.utcOffset * 3_600_000);
   const weekend = there.getUTCDay() === 0 || there.getUTCDay() === 6;
@@ -75,7 +83,7 @@ export function costOf(
   { cacheWrites = false }: { cacheWrites?: boolean } = {},
 ): number {
   const input = usage.inputTokens ?? 0;
-  const paid = priceFor(price, input);
+  const paid = priceFor(priceAt(price, at), input);
   const cached = Math.min(usage.cachedInputTokens ?? 0, input);
   const written = cacheWrites ? Math.min(usage.cacheWriteTokens ?? 0, input - cached) : 0;
   const millionths =
@@ -104,7 +112,7 @@ export function reservationOf(
   price: Price,
   at: Date,
 ): number {
-  const paid = priceFor(price, request.promptTokens * promptTokenRatio(request.kind));
+  const paid = priceFor(priceAt(price, at), request.promptTokens * promptTokenRatio(request.kind));
   const input = request.cacheWrites ? paid.input * CACHE_WRITE_FACTOR : paid.input;
   const millionths = request.promptTokens * input + request.outputTokens * paid.output;
   return (millionths / 1_000_000) * rateAt(paid, at);
@@ -144,7 +152,8 @@ export function promptTokensOf(
 }
 
 /** At the full rate, so an estimate doesn't change with the hour. */
-export function typicalAnswerCost(price: Price): number {
-  const { offPeak: _offPeak, ...full } = price;
-  return costOf(TYPICAL_ANSWER, full, new Date());
+export function typicalAnswerCost(price: Price, at: Date | string = new Date()): number {
+  const when = at instanceof Date ? at : new Date(at);
+  const { offPeak: _offPeak, ...full } = priceAt(price, when);
+  return costOf(TYPICAL_ANSWER, full, when);
 }

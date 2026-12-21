@@ -50,7 +50,8 @@ export const preferredAgentFor = <T extends { id: string; lastUsedAt?: string | 
 ): T | null =>
   (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ??
   (activeByPairing && agents[0] && !seeded?.[agents[0].id] && !agents[0].lastUsedAt
-    ? agents.find((each) => Boolean(activeByPairing[each.id]))
+    ? (agents.find((each) => Boolean(activeByPairing[each.id])) ??
+      agents.find((each) => Boolean(seeded?.[each.id])))
     : undefined) ??
   agents[0] ??
   null;

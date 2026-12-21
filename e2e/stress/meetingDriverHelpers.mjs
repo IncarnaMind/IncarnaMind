@@ -51,9 +51,9 @@ function preloadedTranscript(prompt) {
 /**
  * The Transcript's lines as the files path gives them (#4392), with no handles: from the request
  * when it carries the Transcript, else from its file in the conversation's files folder. Null when
- * the conversation's files are off.
+ * the conversation's files are off. With `bySentence`, a line of several sentences gives several.
  */
-function transcriptLinesFromFiles(prompt, targetCount) {
+function transcriptLinesFromFiles(prompt, targetCount, bySentence) {
   const dir = libraryDirOf(prompt);
   if (!dir) return null;
   const index = join(process.cwd(), dir, "INDEX.txt");
@@ -79,7 +79,7 @@ function transcriptLinesFromFiles(prompt, targetCount) {
       .replace(/\s+/g, " ")
       .trim();
     if (stripped.length < 4 || stripped.startsWith("#")) continue;
-    const sentences = splitCleanSentences(stripped);
+    const sentences = bySentence ? splitCleanSentences(stripped) : [];
     for (const sentence of sentences.length > 0 ? sentences : [stripped]) {
       quotes.push({ handle: "", quote: sentence });
       if (quotes.length >= targetCount) return quotes;
@@ -427,10 +427,6 @@ export async function runSealedNoteCheck({ prompt, callTool, finish }) {
   finish(`Checked ${totalMarked} sentence(s) in the Note.`);
 }
 
-async function collectTranscriptHandles(targetCount, prompt) {
-  return transcriptLinesFromFiles(prompt, targetCount) ?? [];
-}
-
 /** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
 function extractTemplateSections(prompt) {
   const match = String(prompt ?? "").match(
@@ -500,7 +496,11 @@ export async function runMeetingFill({
         ? Number(process.env.STRESS_TARGET_CITATIONS)
         : null;
   const targetCitations = explicitTarget ?? 12;
-  const handles = await collectTranscriptHandles(Math.max(targetCitations * 2, 16), prompt);
+  // A run that names how many Citations it wants writes only what a Check can cite; the rest write
+  // one bullet for each line the call heard.
+  const citable = explicitTarget !== null;
+  const handles =
+    transcriptLinesFromFiles(prompt, Math.max(targetCitations * 2, 16), citable) ?? [];
   const seenQuotes = new Set();
   const uniqueHandles = [];
   for (const h of handles) {
@@ -514,7 +514,9 @@ export async function runMeetingFill({
     uniqueHandles.push(h);
   }
   const substantive = uniqueHandles.filter((h) => isSubstantiveQuote(h.quote));
-  const checkable = substantive.filter((h) => !/[?？]$|^\s*thanks\b/i.test(h.quote.trim()));
+  const checkable = citable
+    ? substantive.filter((h) => !/[?？]$|^\s*thanks\b/i.test(h.quote.trim()))
+    : substantive;
   const pool =
     checkable.length > 0 ? checkable : substantive.length > 0 ? substantive : uniqueHandles;
 

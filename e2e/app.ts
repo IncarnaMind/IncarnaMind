@@ -2379,15 +2379,16 @@ export const emit = (app: ElectronApplication, name: string, payload: unknown) =
     { channel: EVENT_CHANNEL, name, payload },
   );
 
-/** Switches the interface's language, as Settings does. */
-export function setLanguage(window: Page, language: "en" | "zh-CN"): Promise<unknown> {
-  return window.evaluate(
+/** Switches the interface's language, as Settings does, and waits until the window shows it. */
+export async function setLanguage(window: Page, language: "en" | "zh-CN"): Promise<void> {
+  await window.evaluate(
     (value) =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         user: { language: value },
       }),
     language,
   );
+  await expect(window.locator("html")).toHaveAttribute("lang", language);
 }
 
 /** Has what the assistant writes checked as it lands, as its switch in Settings does: off on a fresh profile (#3154). */

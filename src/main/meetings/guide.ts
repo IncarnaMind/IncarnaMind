@@ -31,14 +31,14 @@ import {
 } from "../../shared/permissionGuide";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
+import { isGuideWindow, markWindowRole } from "../windowRoles";
+
+export { isGuideWindow };
 
 const POLL_MS = 1000;
 /** How long the done message stays in the window beside System Settings; the app's window keeps it until the User dismisses it. */
 const WINDOW_DONE_MS = 2500;
 const FIRST_HEIGHT = 280;
-
-const guideWindows = new WeakSet<BrowserWindow>();
-export const isGuideWindow = (window: BrowserWindow) => guideWindows.has(window);
 
 export interface PermissionGuideOptions {
   rendererUrl: string | undefined;
@@ -138,7 +138,7 @@ export function servePermissionGuide(options: PermissionGuideOptions): void {
         additionalArguments: [PERMISSION_GUIDE_ARGUMENT],
       },
     });
-    guideWindows.add(window);
+    markWindowRole(window, "guide");
     themeWindow(window, "sheet");
     guide = window;
     // As the meeting's floating panel is, so it follows the User into a full-screen Space.

@@ -5,6 +5,8 @@
  * shown to be text. Anything else is refused, and so is a page of HTML: a Canvas is one page.
  */
 
+import { CANVAS_LIMITS } from "../../shared/canvases";
+
 const starts = (bytes: Uint8Array, mark: readonly number[], at = 0) =>
   bytes.length >= at + mark.length && mark.every((byte, index) => bytes[at + index] === byte);
 
@@ -65,4 +67,12 @@ export function canvasFileType(name: string, bytes: Uint8Array): string | null {
   if (isSvg(text)) return "image/svg+xml";
   const extension = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
   return TEXT_TYPES[extension] ?? null;
+}
+
+/** The name a file is served by: the last part of its path, which the HTML refers to. */
+export function fileNameOf(path: string): string | null {
+  const name = path.split(/[\\/]/).at(-1) ?? "";
+  if (name === "" || name === "." || name === "..") return null;
+  const control = [...name].some((each) => each.charCodeAt(0) < 0x20 || each === "\u007f");
+  return name.length > CANVAS_LIMITS.nameCharacters || control ? null : name;
 }

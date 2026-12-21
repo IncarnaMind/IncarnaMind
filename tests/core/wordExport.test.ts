@@ -1216,6 +1216,92 @@ describe("Blocks added, deleted and moved", () => {
     expect(part("word/settings.xml")).not.toContain("w:updateFields");
   });
 
+  // protects=a Word Note's table of contents includes headings inside unedited table cells, list items, and new tables in exact document order, with valid _Toc bookmarks placed after w:pPr on each nested heading (EN and ZH) (#1037); fails_when=wordPatch only walks top-level nodes or skips unedited tables so nested headings are omitted from the TOC or lack bookmarks.
+  test.each([
+    {
+      lang: "en",
+      top1: "Overview",
+      inTable: "Schedule A",
+      inList: "Delivery terms",
+      inNewTable: "Appendix B",
+      top2: "Conclusion",
+    },
+    {
+      lang: "zh",
+      top1: "概述",
+      inTable: "附表一",
+      inList: "交付条款",
+      inNewTable: "附件二",
+      top2: "结论",
+    },
+  ])(
+    "a Word Note's table of contents lists headings inside table cells and list items in document order with matching bookmarks (%s) (#1037)",
+    async ({ top1, inTable, inList, inNewTable, top2 }) => {
+      const importedTable =
+        `<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>` +
+        `<w:tr><w:tc>${paragraph(inTable, { style: "Heading2" })}${paragraph("Cell note.")}</w:tc></w:tr></w:tbl>`;
+      const { core, mindId, client } = await setUp({
+        body:
+          paragraph(top1, { style: "Heading1" }) +
+          importedTable +
+          paragraph(top2, { style: "Heading1" }),
+      });
+      editMind(client, (blocks) => [
+        { type: "tableOfContents" },
+        blocks[0] as JSONContent,
+        blocks[1] as JSONContent,
+        {
+          type: "bulletList",
+          content: [
+            {
+              type: "listItem",
+              content: [{ type: "heading", attrs: { level: 2 }, content: [text(inList)] }],
+            },
+          ],
+        },
+        {
+          type: "table",
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "heading", attrs: { level: 2 }, content: [text(inNewTable)] }],
+                },
+              ],
+            },
+          ],
+        },
+        blocks[2] as JSONContent,
+      ]);
+      await client.settled();
+
+      const { document } = await exported(core, mindId);
+      expect(document).toContain('TOC \\o "1-6" \\h \\z \\u');
+      const entries = [
+        ...document.matchAll(
+          /<w:hyperlink w:anchor="([^"]+)"[^>]*>[\s\S]*?<w:t[^>]*>([^<]+)<\/w:t>[\s\S]*?<\/w:hyperlink>/g,
+        ),
+      ].map((match) => ({ anchor: match[1] ?? "", label: match[2] ?? "" }));
+
+      expect(entries.map((each) => each.label)).toEqual([top1, inTable, inList, inNewTable, top2]);
+      expect(new Set(entries.map((each) => each.anchor)).size).toBe(5);
+
+      for (const { anchor, label } of entries) {
+        const headingPara = paragraphsIn(document).find(
+          (each) => each.includes(`w:name="${anchor}"`) && textOf(each) === label,
+        );
+        if (!headingPara) throw new Error(`missing bookmark ${anchor} on heading "${label}"`);
+        // Bookmark must appear after <w:pPr>...</w:pPr>, never before it.
+        const pPrEnd = headingPara.indexOf("</w:pPr>");
+        const bmStart = headingPara.indexOf("<w:bookmarkStart");
+        if (pPrEnd !== -1) expect(bmStart).toBeGreaterThan(pPrEnd);
+      }
+      expect(document).not.toContain("w:dirty");
+    },
+  );
+
   test("a new paragraph with a Citation goes after the one before it, in its look; the Citation is a footnote", async () => {
     const { core, mindId, client } = await setUp({
       body: paragraph(run("Intro.", { font: "Georgia" })) + paragraph("Outro."),

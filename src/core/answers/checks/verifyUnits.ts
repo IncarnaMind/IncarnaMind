@@ -107,11 +107,12 @@ export interface VerifyUnitsOptions {
   lifetime?: AbortSignal;
 }
 
-/** Resolves once the Document's text is read, all of it: true, or false when it can't be (no text, or it failed). */
+/** Resolves once the Document's text is read, all of it: true, or false when it can't be (no text, it failed, or the core closed). */
 export function waitForTextRead(
-  options: Pick<VerifyUnitsOptions, "document" | "onStatus">,
+  options: Pick<VerifyUnitsOptions, "document" | "onStatus" | "lifetime">,
   documentId: string,
 ): Promise<boolean> {
+  if (options.lifetime?.aborted) return Promise.resolve(false);
   return new Promise<boolean>((resolve) => {
     const settled = (document: Document | null): boolean => {
       const status = document?.status ?? null;
@@ -123,9 +124,18 @@ export function waitForTextRead(
       resolve(status !== null && READ.includes(status));
       return true;
     };
-    const stop = options.onStatus((document) => {
+    const unlisten = options.onStatus((document) => {
       if (document.id === documentId) settled(document);
     });
+    const closed = () => {
+      stop();
+      resolve(false);
+    };
+    const stop = () => {
+      unlisten();
+      options.lifetime?.removeEventListener("abort", closed);
+    };
+    options.lifetime?.addEventListener("abort", closed);
     try {
       settled(options.document(documentId));
     } catch (error) {
@@ -164,7 +174,7 @@ export async function readUnitsInParts(
 
 /** Checks `document`'s readiness and version before reading its Units; null when ready. */
 export async function checkTextReadOrRefuse(
-  options: Pick<VerifyUnitsOptions, "document" | "onStatus">,
+  options: Pick<VerifyUnitsOptions, "document" | "onStatus" | "lifetime">,
   documentId: string,
   expectedHash: string,
   allowPassword: boolean,
@@ -174,6 +184,7 @@ export async function checkTextReadOrRefuse(
       ? null
       : VERSION_CHANGED_UNREADABLE;
   }
+  if (options.lifetime?.aborted) return { ok: false, reason: "unreadable" };
   const now = options.document(documentId);
   if (now.contentHash !== expectedHash) return VERSION_CHANGED_UNREADABLE;
   if (now.status === "no-text") return { ok: false, reason: "no-text" };

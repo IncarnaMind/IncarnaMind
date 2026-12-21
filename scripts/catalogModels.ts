@@ -432,6 +432,8 @@ export function diffModels(before: Generated, after: Generated, roles: Roles = {
 export const isEmpty = (diff: CatalogDiff) =>
   diff.added.length + diff.removed.length + diff.changed.length + diff.defaults.length === 0;
 
+const WITHDRAWN_DEFAULT = /is no longer in the sources|status \S+ -> deprecated/;
+
 /** The diff as Markdown, which reads as text in a terminal too. */
 export function formatDiff(diff: CatalogDiff): string {
   if (isEmpty(diff)) return "No changes to the catalog's model facts.\n";
@@ -439,12 +441,22 @@ export function formatDiff(diff: CatalogDiff): string {
     lines.length === 0
       ? []
       : [`### ${title} (${lines.length})`, "", ...lines.map((l) => `- ${l}`), ""];
+  const withdrawn = diff.defaults.filter((line) => WITHDRAWN_DEFAULT.test(line));
+  const otherDefaults = diff.defaults.filter((line) => !WITHDRAWN_DEFAULT.test(line));
   return [
-    ...(diff.defaults.length > 0
+    ...(withdrawn.length > 0
+      ? [
+          "### Withdrawn or deprecated defaults",
+          "",
+          ...withdrawn.map((l) => `- ${l}`),
+          "",
+        ]
+      : []),
+    ...(otherDefaults.length > 0
       ? [
           "### A default changed",
           "",
-          ...diff.defaults.map((l) => `- ${l}`),
+          ...otherDefaults.map((l) => `- ${l}`),
           "",
           "A changed default needs the evaluation that cites it before this is merged.",
           "",
