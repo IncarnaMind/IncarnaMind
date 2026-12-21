@@ -63,6 +63,7 @@ import {
   ShowRestButton,
   type ToolbarFocusTarget,
   useAnswersWait,
+  useFirstPress,
   useShowRest,
 } from "./ShowRestButton";
 
@@ -1493,6 +1494,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
   // As on the fitted card: a press, or a key held, that began while the answers took none never
   // answers when it ends after, nor does a key that brought an answer into view.
   const early = useRef({ pointer: false, key: false });
+  const unmatchedRepeat = useFirstPress();
   return (
     <fieldset
       ref={card}
@@ -1555,7 +1557,8 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         className="approval-actions own-ask-actions"
       >
         <AllowReadyAnnouncement
-          announced={showRest.announced && !waiting}
+          questionId={question.id}
+          ready={showRest.announced && !waiting}
           allowLabel={allowLabel}
         />
         <div
@@ -1590,7 +1593,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
             everShowRest={showRest.ever}
             showRestRef={showRest.setButtonRef}
             onShowRest={(event) => {
-              if (waiting || early.current[clickedBy(event)]) return;
+              if (waiting || early.current[clickedBy(event)] || unmatchedRepeat(event)) return;
               showRest.press(event);
             }}
             register={(answerId, element) => {
@@ -1598,7 +1601,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
               else buttons.current.delete(answerId);
             }}
             onAnswer={(chosen, event) => {
-              if (waiting || early.current[clickedBy(event)]) return;
+              if (waiting || early.current[clickedBy(event)] || unmatchedRepeat(event)) return;
               if (
                 !isRejectNoteAnswer(chosen, question.options) &&
                 !read &&
@@ -1828,15 +1831,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
   // after: it was on its way before the card could be read.
   const early = useRef({ pointer: false, key: false });
   const [spot] = useState(sameSpot);
-  // The first press of a double-click: its second press answers only where the first was.
-  const firstPress = useRef<EventTarget | null>(null);
-  useEffect(() => {
-    const pressed = (event: globalThis.MouseEvent) => {
-      if (event.detail <= 1) firstPress.current = event.target;
-    };
-    document.addEventListener("mousedown", pressed, true);
-    return () => document.removeEventListener("mousedown", pressed, true);
-  }, []);
+  const unmatchedRepeat = useFirstPress();
   const answer = (chosen: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => {
     if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
     if (
@@ -1846,8 +1841,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ) {
       return;
     }
-    const first = firstPress.current;
-    if (event.detail > 1 && !(first instanceof Node && event.currentTarget.contains(first))) return;
+    if (unmatchedRepeat(event)) return;
     focusNoteAsk(mindId, card.current);
     if (conversationId) void answerInNote(conversationId, question.id, chosen);
   };
@@ -2236,7 +2230,8 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         className="approval-actions own-ask-actions"
       >
         <AllowReadyAnnouncement
-          announced={showRest.announced && !waiting}
+          questionId={question.id}
+          ready={showRest.announced && !waiting}
           allowLabel={allowLabel}
         />
         {coversBlocks}
@@ -2294,7 +2289,14 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                 if (!refocusing.current) keyedInPlace(event);
               }}
               onShowRest={(event) => {
-                if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
+                if (
+                  waiting ||
+                  early.current[clickedBy(event)] ||
+                  spot.holds(event) ||
+                  unmatchedRepeat(event)
+                ) {
+                  return;
+                }
                 showRest.press(event);
               }}
               register={(answerId, element) => {
@@ -2324,7 +2326,14 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                         if (!refocusing.current) keyedInPlace(event);
                       }}
                       onPress={(event) => {
-                        if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
+                        if (
+                          waiting ||
+                          early.current[clickedBy(event)] ||
+                          spot.holds(event) ||
+                          unmatchedRepeat(event)
+                        ) {
+                          return;
+                        }
                         showRest.press(event);
                       }}
                     />

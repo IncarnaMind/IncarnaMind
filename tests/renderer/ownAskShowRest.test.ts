@@ -9,6 +9,21 @@ import {
   ANSWERS_WAIT_MS,
 } from "../../src/renderer/src/components/noteAsk/answersWait";
 
+const fitFails = vi.hoisted(() => ({ now: false }));
+vi.mock("../../src/renderer/src/components/useTip", async (actual) => {
+  const real = await actual<typeof import("../../src/renderer/src/components/useTip")>();
+  const { useLayoutEffect } = await import("react");
+  return {
+    ...real,
+    useTip: (...given: Parameters<typeof real.useTip>) => {
+      useLayoutEffect(() => {
+        if (fitFails.now) throw new Error("Maximum update depth exceeded.");
+      });
+      return real.useTip(...given);
+    },
+  };
+});
+
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
 const answered: string[] = [];
@@ -121,6 +136,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  fitFails.now = false;
   if (root) await act(() => root?.unmount());
   root = null;
   container?.remove();
@@ -138,10 +154,16 @@ async function mountOverflowingCommand(
   agent: string,
   language: "en" | "zh-CN" = "en",
   buttonWidths?: Record<string, number>,
+  options?: { plain?: boolean },
 ) {
   vi.useFakeTimers();
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language } } as never);
+
+  const quiet = options?.plain
+    ? vi.spyOn(console, "error").mockImplementation(() => undefined)
+    : null;
+  if (options?.plain) fitFails.now = true;
 
   container = document.createElement("div");
   container.className = "own-ask-scroller";
@@ -176,16 +198,21 @@ async function mountOverflowingCommand(
     path
   );
   root = createRoot(container);
-  await act(() =>
-    root?.render(
-      createElement(QuestionCard, {
-        question,
-        agent,
-        mindId: "mind",
-        conversationId: "conv-1",
-      }),
-    ),
-  );
+  try {
+    await act(() =>
+      root?.render(
+        createElement(QuestionCard, {
+          question,
+          agent,
+          mindId: "mind",
+          conversationId: "conv-1",
+        }),
+      ),
+    );
+  } finally {
+    fitFails.now = false;
+    quiet?.mockRestore();
+  }
 
   const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
   const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
@@ -241,6 +268,8 @@ async function mountOverflowingCommand(
         obs.callback([], {} as ResizeObserver);
       }
     }
+  });
+  await act(async () => {
     vi.advanceTimersByTime(64);
   });
 
@@ -843,5 +872,338 @@ describe("Show the rest button on unread command cards (#3942)", () => {
     expect(latestWaiting).toBe(true);
     await act(() => vi.advanceTimersByTime(1));
     expect(latestWaiting).toBe(false);
+  });
+
+  // protects=ShowRestButton prevents default on mousedown even after answersWait finishes (so focus stays in the Note's input on mouse click), and moves focus to the command box without scrolling if the button leaves while focused (such as keyboard focus followed by wheel scroll to the end), across fitted card, plain card, and offered options; fails_when=mousedown only prevents default while waiting or wheel-scrolling drops focus to document.body
+  test.each([
+    ["fitted standard", false, false],
+    ["plain standard", true, false],
+    ["fitted offered options", false, true],
+    ["plain offered options", true, true],
+  ] as const)(
+    "preserves input focus on mouse press and moves focus to command box on wheel scroll (%s)",
+    async (variant, plain, offered) => {
+      let active: Element | null = null;
+      let scrolledIntoView = 0;
+      const originalFocus = window.HTMLElement.prototype.focus;
+      const originalScrollIntoView = window.Element.prototype.scrollIntoView;
+      Object.defineProperty(document, "activeElement", {
+        configurable: true,
+        get: () => active,
+      });
+      window.HTMLElement.prototype.focus = function (this: HTMLElement) {
+        const previous = active;
+        active = this;
+        if (previous && previous !== this) {
+          previous.dispatchEvent(new window.Event("blur", { bubbles: false }));
+        }
+        this.dispatchEvent(new window.Event("focus", { bubbles: false }));
+        this.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+      };
+      window.Element.prototype.scrollIntoView = () => {
+        scrolledIntoView += 1;
+      };
+      try {
+        const makeQuestion = (id: string): NoteQuestion =>
+          offered
+            ? {
+                id,
+                action: { kind: "command", value: fourLineCommand },
+                answers: ["option:deny", "option:allow"],
+                options: [
+                  { id: "deny", label: "Deny", kind: "reject_once" },
+                  { id: "allow", label: "Allow", kind: "allow_once" },
+                ],
+                suggested: [],
+                forRequest: [],
+              }
+            : {
+                id,
+                action: { kind: "command", value: fourLineCommand },
+                answers: ["deny", "once"],
+                suggested: [],
+                forRequest: [],
+              };
+
+        // 1. Mouse press: mousedown prevents default even when waiting is false, so focus stays in an outside input.
+        const input = document.createElement("textarea");
+        document.body.append(input);
+        try {
+          const first = await mountOverflowingCommand(
+            makeQuestion(`ask-mouse-focus-${variant}`),
+            offered ? "Antigravity" : "Claude Code",
+            "en",
+            undefined,
+            { plain },
+          );
+          expect(first.cardEl.hasAttribute("data-plain")).toBe(plain);
+          await act(async () => {
+            vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+          });
+          expect(first.cardEl.hasAttribute("data-answers-wait")).toBe(false);
+          const showRest = first.cardEl.querySelector<HTMLButtonElement>(
+            '[data-testid="own-ask-show-rest"]',
+          );
+          expect(showRest).not.toBeNull();
+          input.focus();
+          expect(active).toBe(input);
+
+          const mousedown = Object.assign(
+            new window.Event("mousedown", { bubbles: true, cancelable: true }),
+            { detail: 1 },
+          );
+          await act(async () => {
+            showRest?.dispatchEvent(mousedown);
+            showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+            showRest?.dispatchEvent(
+              Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
+            );
+            vi.advanceTimersByTime(64);
+          });
+          expect(mousedown.defaultPrevented).toBe(true);
+          expect(first.actionsEl.hasAttribute("data-unseen")).toBe(false);
+          expect(first.cardEl.querySelector('[data-testid="own-ask-show-rest"]')).toBeNull();
+          expect(active).toBe(input);
+        } finally {
+          input.remove();
+        }
+
+        // Unmount before mounting the wheel-scroll card.
+        if (root) await act(() => root?.unmount());
+        root = null;
+        container?.remove();
+        container = null;
+        resizeObservers.length = 0;
+
+        // 2. Keyboard focus on Show the rest -> user reads command to end by wheel -> focus moves to command box.
+        const second = await mountOverflowingCommand(
+          makeQuestion(`ask-wheel-focus-${variant}`),
+          offered ? "Antigravity" : "Claude Code",
+          "en",
+          undefined,
+          { plain },
+        );
+        expect(second.cardEl.hasAttribute("data-plain")).toBe(plain);
+        await act(async () => {
+          vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+        });
+        const showRest2 = second.cardEl.querySelector<HTMLButtonElement>(
+          '[data-testid="own-ask-show-rest"]',
+        );
+        expect(showRest2).not.toBeNull();
+        scrolledIntoView = 0;
+        await act(async () => {
+          showRest2?.focus();
+        });
+        expect(active).toBe(showRest2);
+
+        // Simulate wheel scroll to the end; when React removes the focused button, browser focus drops to body.
+        await act(async () => {
+          second.shownEl.scrollTop = 80;
+          second.shownEl.dispatchEvent(new window.Event("scroll", { bubbles: false }));
+          vi.advanceTimersByTime(64);
+        });
+        expect(second.actionsEl.hasAttribute("data-unseen")).toBe(false);
+        expect(second.cardEl.querySelector('[data-testid="own-ask-show-rest"]')).toBeNull();
+        expect(active).toBe(second.shownEl);
+        expect(scrolledIntoView).toBe(0);
+      } finally {
+        window.HTMLElement.prototype.focus = originalFocus;
+        window.Element.prototype.scrollIntoView = originalScrollIntoView;
+        delete (document as unknown as Record<string, unknown>).activeElement;
+      }
+    },
+  );
+
+  // protects=a slower double click (300, 420, or 480 ms after the next card is drawn) or triple click whose first press was not on Show the rest never scrolls the next command unseen, across fitted card, plain card, and offered options; fails_when=Show the rest lacks the firstPress check and triggers at 420 or 480 ms past the 400 ms wait
+  test.each([
+    ["fitted standard", false, false],
+    ["plain standard", true, false],
+    ["fitted offered options", false, true],
+    ["plain offered options", true, true],
+  ] as const)(
+    "blocks repeat clicks at 300, 420, and 480 ms and triple clicks on Show the rest (%s)",
+    async (variant, plain, offered) => {
+      const makeQuestion = (id: string): NoteQuestion =>
+        offered
+          ? {
+              id,
+              action: { kind: "command", value: fourLineCommand },
+              answers: ["option:deny", "option:allow"],
+              options: [
+                { id: "deny", label: "Deny", kind: "reject_once" },
+                { id: "allow", label: "Allow", kind: "allow_once" },
+              ],
+              suggested: [],
+              forRequest: [],
+            }
+          : {
+              id,
+              action: { kind: "command", value: fourLineCommand },
+              answers: ["deny", "once"],
+              suggested: [],
+              forRequest: [],
+            };
+
+      const outside = document.createElement("button");
+      document.body.append(outside);
+      try {
+        // Test each repeat-click delay (300 ms, 420 ms, 480 ms) plus triple click (detail: 3).
+        for (const [label, delayMs, detail] of [
+          ["300ms-dbl", 300, 2],
+          ["420ms-dbl", 420, 2],
+          ["480ms-dbl", 480, 2],
+          ["480ms-triple", 480, 3],
+        ] as const) {
+          // Simulate the first press (detail: 1) landing on the previous card's Allow button before the next card mounts.
+          outside.dispatchEvent(
+            Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), {
+              detail: 1,
+            }),
+          );
+          const mounted = await mountOverflowingCommand(
+            makeQuestion(`ask-repeat-${variant}-${label}`),
+            offered ? "Antigravity" : "Claude Code",
+            "en",
+            undefined,
+            { plain },
+          );
+          expect(mounted.cardEl.hasAttribute("data-plain")).toBe(plain);
+          const showRest = mounted.cardEl.querySelector<HTMLButtonElement>(
+            '[data-testid="own-ask-show-rest"]',
+          );
+          expect(showRest, label).not.toBeNull();
+
+          // mountOverflowingCommand already advanced 64 ms; advance the remainder to delayMs since draw.
+          await act(async () => {
+            vi.advanceTimersByTime(Math.max(0, delayMs - 64));
+          });
+          if (delayMs >= ANSWERS_WAIT_MS) {
+            expect(mounted.cardEl.hasAttribute("data-answers-wait"), label).toBe(false);
+          }
+
+          // The second (or third) press of the multi-click lands on the new card's Show the rest.
+          await act(async () => {
+            showRest?.dispatchEvent(
+              Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), {
+                detail,
+              }),
+            );
+            showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+            showRest?.dispatchEvent(
+              Object.assign(new window.Event("click", { bubbles: true }), { detail }),
+            );
+            vi.advanceTimersByTime(64);
+          });
+          expect(mounted.getScroll(), label).toBe(0);
+          expect(mounted.actionsEl.hasAttribute("data-unseen"), label).toBe(true);
+          expect(
+            mounted.cardEl.querySelector('[data-testid="own-ask-show-rest"]'),
+            label,
+          ).not.toBeNull();
+
+          // A fresh single click (detail: 1) after the 400 ms wait still works as expected.
+          await act(async () => {
+            vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+          });
+          await act(async () => {
+            showRest?.dispatchEvent(
+              Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), {
+                detail: 1,
+              }),
+            );
+            showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+            showRest?.dispatchEvent(
+              Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
+            );
+          });
+          await act(async () => {
+            vi.advanceTimersByTime(64);
+          });
+          expect(mounted.getScroll(), `${label}-fresh`).toBe(80);
+          expect(mounted.actionsEl.hasAttribute("data-unseen"), `${label}-fresh`).toBe(false);
+
+          if (root) await act(() => root?.unmount());
+          root = null;
+          container?.remove();
+          container = null;
+          resizeObservers.length = 0;
+          vi.restoreAllMocks();
+        }
+      } finally {
+        outside.remove();
+      }
+    },
+  );
+
+  // protects=AllowReadyAnnouncement speaks once per command and stays steady across later window/card resizes instead of clearing and re-announcing; fails_when=waiting flipping true->false on resize clears and re-inserts the live region text
+  test("announces Allow ready once per command and does not re-announce after resize", async () => {
+    const { cardEl, actionsEl } = await mountOverflowingCommand(
+      {
+        id: "ask-announce-once",
+        action: { kind: "command", value: fourLineCommand },
+        answers: ["deny", "once"],
+        suggested: [],
+        forRequest: [],
+      },
+      "Claude Code",
+      "en",
+    );
+    await act(async () => {
+      vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+    });
+    const showRest = cardEl.querySelector<HTMLButtonElement>('[data-testid="own-ask-show-rest"]');
+    const live = cardEl.querySelector<HTMLElement>('[data-testid="own-ask-allow-ready"]');
+    expect(live?.textContent).toBe("");
+
+    await act(async () => {
+      showRest?.dispatchEvent(
+        Object.assign(new window.Event("mousedown", { bubbles: true, cancelable: true }), {
+          detail: 1,
+        }),
+      );
+      showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+      showRest?.dispatchEvent(
+        Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
+      );
+      vi.advanceTimersByTime(64);
+    });
+    expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+    expect(live?.textContent).toBe("");
+
+    await act(async () => {
+      vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS);
+    });
+    expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+    expect(live?.textContent).toBe("Allow once is now available.");
+
+    // Resize the card/window so answersWait re-enters waiting -> live text must NOT clear or change.
+    const seenTexts: string[] = [];
+    const observer = new window.MutationObserver(() => {
+      seenTexts.push(live?.textContent ?? "");
+    });
+    if (live) observer.observe(live, { childList: true, characterData: true, subtree: true });
+    try {
+      Object.defineProperty(cardEl, "offsetWidth", { get: () => 520, configurable: true });
+      cardEl.getBoundingClientRect = () =>
+        ({ top: 120, bottom: 396, left: 0, right: 520, width: 520, height: 276 }) as DOMRect;
+      await act(async () => {
+        for (const obs of resizeObservers) {
+          if (obs.targets.has(cardEl)) obs.callback([], {} as ResizeObserver);
+        }
+        window.dispatchEvent(new window.Event("resize"));
+      });
+      expect(cardEl.hasAttribute("data-answers-wait")).toBe(true);
+      expect(live?.textContent).toBe("Allow once is now available.");
+
+      await act(async () => {
+        vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS);
+      });
+      expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+      expect(live?.textContent).toBe("Allow once is now available.");
+      expect(seenTexts).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
   });
 });

@@ -8,6 +8,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   expectReadyDocuments,
+  fromConversationMenu,
   frontMind,
   launchApp,
   pointAndClick,
@@ -234,7 +235,9 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     expect(denyBefore).not.toBeNull();
     await saveStill(window, "1280x860-en-light-before");
 
-    // Double click on "Show the rest": reveals Allow, leaves request unanswered, Deny never moves.
+    // Double click on "Show the rest": reveals Allow, leaves request unanswered, Deny never moves,
+    // and focus stays in the Note's input rather than falling to the page.
+    await expect(inNote(window, "note-ask-input")).toBeFocused();
     const showBox = await showRest.boundingBox();
     expect(showBox).not.toBeNull();
     if (!showBox || !denyBefore) throw new Error("Missing button bounds");
@@ -245,6 +248,7 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     await expect(actions).not.toHaveAttribute("data-unseen");
     await expect(showRest).toHaveCount(0);
     await expect(once).toBeVisible();
+    await expect(inNote(window, "note-ask-input")).toBeFocused();
     const denyAfter = await deny.boundingBox();
     expect(denyAfter).not.toBeNull();
     if (!denyAfter) throw new Error("Missing Deny box after");
@@ -258,6 +262,8 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     await expect(once).not.toBeFocused();
     await window.keyboard.press("Space");
     expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
+    await expect(inNote(window, "note-ask-input")).toHaveValue(" ");
+    await window.keyboard.press("Backspace");
     await expect(card.getByTestId("own-ask-allow-ready")).toHaveText(
       "Allow once is now available.",
     );
@@ -267,6 +273,61 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     await pointAndClick(window, once);
     await ended(window, mindId, before);
     expect(await lastAnswer()).toBe("allow");
+
+    // 1b. In the open conversation column: focus in the Note's input, one mouse click on Show the
+    // rest keeps focus in the input so Escape still stops the run and closes the column.
+    await pointAndClick(window, inNote(window, "note-ask-handle-toggle"));
+    const upwardPanel = inNote(window, "note-ask-panel");
+    await expect(upwardPanel).toBeVisible();
+    await fromConversationMenu(window, upwardPanel, "conversation-move-left");
+    const column = window.getByTestId("note-column");
+    await expect(column).toBeVisible();
+    const columnInput = column.getByTestId("note-ask-input");
+
+    before = (await outcomesOf(window, mindId)).length;
+    await writeFile(join(bin, "mode"), "ask-four-lines");
+    await pointAndClick(window, columnInput);
+    await window.keyboard.type("Check inside the conversation column");
+    await window.keyboard.press("Enter");
+    const colCard = column.getByTestId("own-ask-card");
+    await expect(colCard).toBeVisible({ timeout: 20_000 });
+    const colShowRest = colCard.getByTestId("own-ask-show-rest");
+    await expect(colShowRest).toBeVisible();
+    await expect(colCard).not.toHaveAttribute("data-answers-wait");
+    await expect(columnInput).toBeFocused();
+
+    await pointAndClick(window, colShowRest);
+    await expect(colCard.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+    await expect(colShowRest).toHaveCount(0);
+    await expect(columnInput).toBeFocused();
+    await window.keyboard.press("Escape");
+    await ended(window, mindId, before);
+    await expect(columnInput).toBeFocused();
+    await window.keyboard.press("Escape");
+    await expect(column).toHaveCount(0);
+
+    // 1c. Button focused by keyboard, then command read to the end by mouse wheel: focus moves to
+    // the command box without falling to the page.
+    before = (await outcomesOf(window, mindId)).length;
+    card = await ask(window, "ask-four-lines", "Check wheel scroll while focused");
+    await expect(card.getByTestId("own-ask-show-rest")).toBeVisible();
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    await inNote(window, "note-ask-input").focus();
+    await window.keyboard.press("Shift+Tab");
+    await expect(card.getByTestId("own-ask-deny")).toBeFocused();
+    await window.keyboard.press("ArrowRight");
+    await expect(card.getByTestId("own-ask-show-rest")).toBeFocused();
+    const shownBox = await card.locator(".own-ask-shown").boundingBox();
+    expect(shownBox).not.toBeNull();
+    if (!shownBox) throw new Error("Missing command box bounds");
+    await window.mouse.move(shownBox.x + shownBox.width / 2, shownBox.y + shownBox.height / 2);
+    await window.mouse.wheel(0, 400);
+    await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+    await expect(card.getByTestId("own-ask-show-rest")).toHaveCount(0);
+    await expect(card.locator(".own-ask-shown")).toBeFocused();
+    await expect(card).not.toHaveAttribute("data-answers-wait");
+    await pointAndClick(window, card.getByTestId("own-ask-deny"));
+    await ended(window, mindId, before);
 
     // 2. 1280 × 860 keyboard flow: Shift+Tab -> Deny, ArrowRight -> Show the rest, Enter reveals
     // Allow and moves focus to the command box without scrolling (Space scrolls instead of running
