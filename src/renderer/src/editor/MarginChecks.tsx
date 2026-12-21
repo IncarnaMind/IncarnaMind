@@ -60,11 +60,6 @@ import {
 import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
-import {
-  isTouchedDescendant,
-  mayMoveMarks,
-  nonLayoutRootClassChange,
-} from "./marginCheckObservers";
 import type { LiveBoxRead } from "./marginHeightShift";
 import {
   endOfSentence,
@@ -95,6 +90,7 @@ import {
 } from "./pointerRest";
 import { isQuietFocus } from "./quietFocus";
 import { scrollMindTo } from "./reviewPick";
+import { isLiveTableResizeMutation } from "./tableResizeDom";
 import { useEveryCheckResult } from "./useEveryCheckResult";
 import { useMindFolded } from "./useMindFolded";
 
@@ -220,6 +216,21 @@ interface BoxCache {
 const samePx = (a: number, b: number) => Math.abs(a - b) < 0.5;
 const sameBoxSize = (cached: BoxCache | undefined, rect: { width: number; height: number }) =>
   cached !== undefined && samePx(cached.width, rect.width) && samePx(cached.height, rect.height);
+
+/**
+ * Whether a change to the editor's DOM may move marks: not one to a node
+ * removed since (its removal is a change of its own), or an attribute set to
+ * the value it had (the editor sets its own at every change).
+ */
+function mayMoveMarks(record: MutationRecord): boolean {
+  const { target } = record;
+  if (!target.isConnected) return false;
+  return (
+    record.type !== "attributes" ||
+    (!isLiveTableResizeMutation(record) &&
+      record.oldValue !== (target as Element).getAttribute(record.attributeName ?? ""))
+  );
+}
 
 const claimVisuallySame = (a: ShownClaim | null, b: ShownClaim | null): boolean =>
   a === b ||
@@ -502,7 +513,6 @@ export function MarginChecks({
     let measuredFolded: boolean | null = null;
     /** The checks' marks as last measured, by key: where each stood. */
     let last = new Map<string, Measured>();
-    let drawnCount = 0;
     /** Last known size of `editor.view.dom`, populated lazily so mount never forces layout (#3943). */
     let domRect: DOMRect | null = null;
     /** Size of `editor.view.dom` when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
@@ -1005,7 +1015,6 @@ export function MarginChecks({
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
-      drawnCount = next.length;
       lastMeasuredDomRect = nextDomRect;
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
       stopMotion?.();
@@ -1036,123 +1045,31 @@ export function MarginChecks({
       all = true;
       schedule();
     };
-    const hasAnyMarksNow = () =>
-      drawnCount > 0 ||
-      last.size > 0 ||
-      shownClaims(editor.state).length > 0 ||
-      (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
     const onFontsDone = () => {
       widthSnapshots.current.clear();
-      if (hasAnyMarksNow()) request();
+      request();
     };
+    if (
+      shownClaims(editor.state).length > 0 &&
+      editor.view.dom.getBoundingClientRect().height > 0
+    ) {
+      measure();
+    } else {
+      request();
+    }
 
     const recordTarget = (target: TouchedTarget) => {
       const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
       touched.set(dom, target);
     };
 
-    let observing = false;
-    let resizes: ResizeObserver | null = null;
-    let paneResizes: ResizeObserver | null = null;
-    let mutations: MutationObserver | null = null;
-
-    const ensureObserving = () => {
-      if (observing) return;
-      observing = true;
-      resizes = new ResizeObserver(() => {
-        const next = editor.view.dom.getBoundingClientRect();
-        if (!domRect) {
-          domRect = next;
-          return;
-        }
-        if (!samePx(next.width, domRect.width)) {
-          domRect = next;
-          request();
-          return;
-        }
-        if (!samePx(next.height, domRect.height)) {
-          domRect = next;
-          if (touched.size === 0) schedule();
-        }
-      });
-      resizes.observe(editor.view.dom);
-      const pane = editor.view.dom.closest(".mind-column");
-      let paneWidth: number | null = null;
-      paneResizes = new ResizeObserver(() => {
-        const width = pane ? mindColumnWidth(pane) : 0;
-        if (paneWidth === null) {
-          paneWidth = width;
-          return;
-        }
-        if (Math.abs(width - paneWidth) < 0.5) return;
-        paneWidth = width;
-        cachedGap = null;
-        request();
-      });
-      if (pane) paneResizes.observe(pane);
-      const targetOf = (node: Node) => {
-        const target = targetAt(editor.view.posAtDOM(node, 0));
-        if (!target) return null;
-        const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
-        return dom.contains(node) ? target : null;
-      };
-      mutations = new MutationObserver((records) => {
-        if (!hasAnyMarksNow()) return;
-        const seenTargets = new Set<Node>();
-        for (const record of records) {
-          if (!mayMoveMarks(record) || nonLayoutRootClassChange(editor.view.dom, record)) continue;
-          if (togglesHiddenSubtreeClass(record)) {
-            request();
-            return;
-          }
-          if (seenTargets.has(record.target)) continue;
-          seenTargets.add(record.target);
-          if (isTouchedDescendant(editor.view.dom, touched, record.target)) continue;
-          const target = targetOf(record.target);
-          if (!target) {
-            if (!all && !foldedNow.current && last.size > 0) {
-              structuralMutation = true;
-              schedule();
-              continue;
-            }
-            request();
-            return;
-          }
-          recordTarget(target);
-          schedule();
-        }
-      });
-      mutations.observe(editor.view.dom, {
-        subtree: true,
-        childList: true,
-        characterData: true,
-        attributes: true,
-        attributeOldValue: true,
-        attributeFilter: ["class", "style"],
-      });
-      document.fonts.addEventListener("loadingdone", onFontsDone);
-      if (document.fonts.status !== "loaded") void document.fonts.ready.then(onFontsDone);
-    };
-
-    if (hasAnyMarksNow()) {
-      ensureObserving();
-      if (
-        shownClaims(editor.state).length > 0 &&
-        editor.view.dom.getBoundingClientRect().height > 0
-      ) {
-        measure();
-      } else {
-        request();
-      }
-    }
-
     let stateNow = editor.state;
     const onTransaction = ({ transaction }: { transaction: Transaction }) => {
       const before = stateNow;
       stateNow = editor.state;
-      if (!hasAnyMarksNow()) return;
-      ensureObserving();
       if (!transaction.docChanged) {
+        // No text moved, so no mark did: a check read again or the selection moved changes only
+        // how the marks show. The editor's keys send transactions that change nothing at all.
         if (
           shownClaims(before) !== shownClaims(stateNow) ||
           !before.selection.eq(stateNow.selection)
@@ -1189,17 +1106,114 @@ export function MarginChecks({
       schedule();
     };
     editor.on("transaction", onTransaction);
-    const stopEarly = useEarlyChecks.subscribe((now, before) => {
-      if (now.byMind[mind.id] !== before.byMind[mind.id] && hasAnyMarksNow()) {
-        ensureObserving();
+    const resizes = new ResizeObserver(() => {
+      const next = editor.view.dom.getBoundingClientRect();
+      if (!domRect) {
+        domRect = next;
+        return;
+      }
+      if (!samePx(next.width, domRect.width)) {
+        domRect = next;
         request();
+        return;
+      }
+      if (!samePx(next.height, domRect.height)) {
+        domRect = next;
+        if (touched.size === 0) schedule();
       }
     });
-    const stopCards = useChangeCardsLayout.subscribe((now, before) => {
-      if (now.byMind[mind.id]?.beside !== before.byMind[mind.id]?.beside && hasAnyMarksNow()) {
-        ensureObserving();
-        request();
+    resizes.observe(editor.view.dom);
+    // A Note's pane can change width with no edit at all: a group opens beside it, the assistant
+    // shows, the splitter moves. The measure stays 680px, so nothing above moves; the room the
+    // marks stand in does, and their places have to follow.
+    const pane = editor.view.dom.closest(".mind-column");
+    let paneWidth: number | null = null;
+    const paneResizes = new ResizeObserver(() => {
+      const width = pane ? mindColumnWidth(pane) : 0;
+      if (paneWidth === null) {
+        paneWidth = width;
+        return;
       }
+      if (Math.abs(width - paneWidth) < 0.5) return;
+      paneWidth = width;
+      cachedGap = null;
+      request();
+    });
+    if (pane) paneResizes.observe(pane);
+    // React draws node views after the transaction; Answers stream in; KaTeX renders.
+    const targetOf = (node: Node) => {
+      const target = targetAt(editor.view.posAtDOM(node, 0));
+      if (!target) return null;
+      const dom = target.kind === "tableCell" ? target.cellDom : target.dom;
+      return dom.contains(node) ? target : null;
+    };
+    const isTouchedDescendant = (node: Node): boolean => {
+      if (touched.size === 0) return false;
+      const root = editor.view.dom;
+      let cur: HTMLElement | null = node instanceof HTMLElement ? node : node.parentElement;
+      while (cur && cur !== root) {
+        if (touched.has(cur)) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+    const nonLayoutRootClassChange = (record: MutationRecord): boolean => {
+      if (
+        record.target !== editor.view.dom ||
+        record.type !== "attributes" ||
+        record.attributeName !== "class"
+      )
+        return false;
+      const before = new Set((record.oldValue ?? "").split(/\s+/).filter(Boolean));
+      const after = new Set(
+        (editor.view.dom.getAttribute("class") ?? "").split(/\s+/).filter(Boolean),
+      );
+      for (const cls of new Set([...before, ...after])) {
+        if (before.has(cls) === after.has(cls)) continue;
+        if (cls !== "ProseMirror-focused" && cls !== "ProseMirror-hideselection") return false;
+      }
+      return true;
+    };
+    const mutations = new MutationObserver((records) => {
+      const seenTargets = new Set<Node>();
+      for (const record of records) {
+        if (!mayMoveMarks(record) || nonLayoutRootClassChange(record)) continue;
+        if (togglesHiddenSubtreeClass(record)) {
+          request();
+          return;
+        }
+        if (seenTargets.has(record.target)) continue;
+        seenTargets.add(record.target);
+        if (isTouchedDescendant(record.target)) continue;
+        const target = targetOf(record.target);
+        if (!target) {
+          if (!all && !foldedNow.current && last.size > 0) {
+            structuralMutation = true;
+            schedule();
+            continue;
+          }
+          request();
+          return;
+        }
+        recordTarget(target);
+        schedule();
+      }
+    });
+    mutations.observe(editor.view.dom, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+      attributeOldValue: true,
+      attributeFilter: ["class", "style"],
+    });
+    document.fonts.addEventListener("loadingdone", onFontsDone);
+    if (document.fonts.status !== "loaded") void document.fonts.ready.then(onFontsDone);
+    const stopEarly = useEarlyChecks.subscribe((now, before) => {
+      if (now.byMind[mind.id] !== before.byMind[mind.id]) request();
+    });
+    const stopCards = useChangeCardsLayout.subscribe((now, before) => {
+      if (now.byMind[mind.id]?.beside !== before.byMind[mind.id]?.beside) request();
     });
     return () => {
       cancelAnimationFrame(frame);
@@ -1208,9 +1222,9 @@ export function MarginChecks({
       stopEarly();
       stopCards();
       editor.off("transaction", onTransaction);
-      resizes?.disconnect();
-      paneResizes?.disconnect();
-      mutations?.disconnect();
+      resizes.disconnect();
+      paneResizes.disconnect();
+      mutations.disconnect();
       document.fonts.removeEventListener("loadingdone", onFontsDone);
     };
   }, [editor, mind.id, applyPositions]);

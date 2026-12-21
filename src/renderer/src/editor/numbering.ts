@@ -14,7 +14,6 @@ import {
   startingNumbers,
 } from "../../../shared/numbering";
 import { asOneStep, undoStackOf } from "./editorUndo";
-import { attachNumberingMeasure } from "./numberingMeasure";
 
 /**
  * A numbered list's scheme (#1419; DESIGN.md › Lists › Numbering styles), the level its outermost
@@ -389,10 +388,23 @@ export const Numbering = Extension.create<object, NumberingStorage>({
             },
           },
         },
-        view: (view) =>
-          attachNumberingMeasure(view, KEY, (fn) => {
-            measure = fn;
-          }),
+        view: (view) => {
+          const canvas = document.createElement("canvas").getContext("2d");
+          let font = "";
+          measure = (text) => {
+            if (!canvas) return 0;
+            if (canvas.font !== font) canvas.font = font;
+            return canvas.measureText(text).width;
+          };
+          // Drawn again once the page's font is known, as markers are measured in it.
+          if (typeof requestAnimationFrame !== "function") return {};
+          const frame = requestAnimationFrame(() => {
+            const style = getComputedStyle(view.dom);
+            font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            if (!view.isDestroyed) view.dispatch(view.state.tr.setMeta(KEY, true));
+          });
+          return { destroy: () => cancelAnimationFrame(frame) };
+        },
       }),
     ];
   },

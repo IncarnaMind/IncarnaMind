@@ -742,7 +742,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
       minds: [],
       keptCitationTexts: [],
     } as never);
-    const { useEarlyChecks } = await import("../../src/renderer/src/earlyChecks");
     const { ClaimChecks } = await import("../../src/renderer/src/editor/claimChecks");
     const marginChecksPath = "../../src/renderer/src/editor/MarginChecks";
     const { MarginChecks }: { MarginChecks: ComponentType<Record<string, unknown>> } = await import(
@@ -772,21 +771,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
     expect(marginTargetAt(editor, -1)).toBeNull();
 
     // Mounted MarginChecks survives a DOM mutation whose posAtDOM returns past doc.content.size and draws nothing.
-    useEarlyChecks.setState({
-      byMind: {
-        "mind-1": {
-          mindId: "mind-1",
-          requestId: "req-stale-pos",
-          sentences: [
-            {
-              from: { blockId: "p-1", offset: 0 },
-              to: { blockId: "p-1", offset: 11 },
-              text: "Short note.",
-            },
-          ],
-        },
-      },
-    });
     const ydoc = new Y.Doc();
     try {
       const caught: Error[] = [];
@@ -822,7 +806,6 @@ describe("CitationView and citationSentence with transient out-of-range getPos (
       expect(scopePickerAllows(editor, editor.state, end)).toBe(false);
       expect(document.querySelector('[data-testid="scope-picker"]')).toBeNull();
     } finally {
-      useEarlyChecks.setState({ byMind: {} });
       ydoc.destroy();
       editorHost.remove();
     }

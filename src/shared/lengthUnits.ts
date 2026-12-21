@@ -16,44 +16,34 @@ export const PX_PER_PT = PX_PER_INCH / 72;
 export const TWIPS_PER_PX = 15;
 
 const INCH_REGIONS: ReadonlySet<string> = new Set(["US", "LR", "MM"]);
+const MAX_CACHED_REGIONS = 64;
+const EXPLICIT_REGION = /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?-([A-Za-z]{2})(?:$|-u-|-t-|-x-)/i;
 const regionCache = new Map<string, string>();
 
 /** Extracts an uppercase ISO 3166 region code from a bare region ("US") or BCP-47 tag ("en-US"). */
 function regionCode(regionOrLocale: string): string {
   const trimmed = regionOrLocale.trim();
   if (!trimmed) return "";
+  if (/^[A-Za-z]{2}$/.test(trimmed)) return trimmed.toUpperCase();
   const cached = regionCache.get(trimmed);
   if (cached !== undefined) return cached;
-  let region = "";
-  if (/^[A-Za-z]{2}$/.test(trimmed)) {
-    region = trimmed.toUpperCase();
+  const normalized = trimmed.replace(/_/g, "-");
+  const explicit = EXPLICIT_REGION.exec(normalized)?.[1]?.toUpperCase();
+  let resolved: string;
+  if (explicit && explicit !== "ZZ" && explicit !== "BU") {
+    resolved = explicit;
   } else {
-    // Read an explicit 2-letter BCP-47 region subtag before falling back to Intl.Locale.maximize(),
-    // which loads ICU likely-subtags data synchronously on first call (#1741).
-    const parts = trimmed.split(/[-_]/);
-    if ((parts[0]?.length ?? 0) >= 2) {
-      for (let i = 1; i < parts.length; i++) {
-        const part = parts[i] ?? "";
-        if (part.length === 1) break;
-        if (/^[A-Za-z]{2}$/.test(part)) {
-          const upper = part.toUpperCase();
-          if (upper !== "ZZ") region = upper;
-          break;
-        }
-      }
-    }
-    if (!region) {
-      try {
-        region = new Intl.Locale(trimmed.replace(/_/g, "-")).maximize().region?.toUpperCase() ?? "";
-      } catch {
-        const tail = parts[parts.length - 1] ?? "";
-        region = /^[A-Za-z]{2}$/.test(tail) ? tail.toUpperCase() : "";
-      }
+    try {
+      resolved = new Intl.Locale(normalized).maximize().region?.toUpperCase() ?? "";
+    } catch {
+      const parts = trimmed.split(/[-_]/);
+      const tail = parts[parts.length - 1] ?? "";
+      resolved = /^[A-Za-z]{2}$/.test(tail) ? tail.toUpperCase() : "";
     }
   }
-  if (regionCache.size >= 64) regionCache.clear();
-  regionCache.set(trimmed, region);
-  return region;
+  if (regionCache.size >= MAX_CACHED_REGIONS) regionCache.clear();
+  regionCache.set(trimmed, resolved);
+  return resolved;
 }
 
 /** The measurement unit a region uses in Word: inches for US/LR/MM, centimetres elsewhere. */
