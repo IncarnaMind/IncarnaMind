@@ -946,12 +946,15 @@ describe("public-interface Check on OpenCode and Codex", () => {
       expect(execHome).toMatch(/codex-home$/);
       expect(existsSync(execHome)).toBe(false);
 
-      // Invalid or unserializable auth blocks fail closed as settings-invalid before preflight or exec.
+      // Invalid or unserializable auth blocks (including over-nested values) fail closed as settings-invalid before preflight or exec.
+      let overNested: Record<string, unknown> = { leaf: "x" };
+      for (let i = 0; i < 8; i++) overNested = { n: overNested };
       for (const [label, badAuth] of [
         ["non-object", "not-a-table"],
         ["empty table", {}],
         ["null in array", { command: "/usr/local/bin/corp-token", args: ["--ok", null] }],
         ["null in nested table", { command: "/usr/local/bin/corp-token", env: { TOKEN: null } }],
+        ["over-nested table", { command: "/usr/local/bin/corp-token", deep: overNested }],
       ] as const) {
         for (const mode of ["signed-out", "check"] as const) {
           capturedSpawns = [];
@@ -989,30 +992,38 @@ describe("public-interface Check on OpenCode and Codex", () => {
         }
       }
 
-      // requires_openai_auth: true is never treated as ready from an auth block alone.
-      capturedSpawns = [];
-      await writeFile(
-        join(bin, "user-config.json"),
-        JSON.stringify({
-          model: "corp-fast",
-          model_provider: "my.corp",
-          model_providers: {
-            "my.corp": {
-              name: "My Corp",
-              base_url: "https://api.corp.test/v1",
-              requires_openai_auth: true,
-              auth: { command: "/usr/local/bin/corp-token" },
+      // requires_openai_auth: true or env_key beside auth fails closed as settings-invalid (matching Codex's ModelProviderInfo::validate).
+      for (const [label, extra] of [
+        ["requires_openai_auth", { requires_openai_auth: true }],
+        ["env_key unset", { env_key: "UNSET_CORP_API_KEY" }],
+      ] as const) {
+        capturedSpawns = [];
+        await writeFile(
+          join(bin, "user-config.json"),
+          JSON.stringify({
+            model: "corp-fast",
+            model_provider: "my.corp",
+            model_providers: {
+              "my.corp": {
+                name: "My Corp",
+                base_url: "https://api.corp.test/v1",
+                ...extra,
+                auth: { command: "/usr/local/bin/corp-token" },
+              },
             },
-          },
-        }),
-      );
-      await writeFile(codexModeFile, "signed-out");
-      expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
-        kind: "problem",
-        pairing: { id: ctx.pairing.id },
-        problem: "settings-invalid",
-      });
-      expect(capturedSpawns.some((s) => s.args[0] === "exec")).toBe(false);
+          }),
+        );
+        await writeFile(codexModeFile, "signed-out");
+        expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id), label).toMatchObject({
+          kind: "problem",
+          pairing: { id: ctx.pairing.id },
+          problem: "settings-invalid",
+        });
+        expect(
+          capturedSpawns.some((s) => s.args[0] === "exec"),
+          label,
+        ).toBe(false);
+      }
     } finally {
       ctx.core.close();
     }

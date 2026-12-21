@@ -19,8 +19,14 @@
  * DOM; the helpers apply them.
  */
 import { type AnimationOptions, type AnimationPlaybackControlsWithThen, animate } from "motion";
-import { type RefObject, useLayoutEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import type { MotionPreference } from "../../core/api";
+import {
+  hideLeavingLayerIfEmpty,
+  leavingLayer,
+  leavingLayerChildren,
+  scheduleWarmLeavingLayer,
+} from "./leavingLayer";
 import { type Box, boxedChildren, boxOf, differ, frameAt } from "./motionFrames";
 import { typesText } from "./undo";
 
@@ -485,56 +491,6 @@ function sourceBox(source: Element | Box | null | undefined): Box | null {
 
 // Leaving copies ----------------------------------------------------------------
 
-let layer: { host: HTMLElement; root: ShadowRoot; sheets: number } | null = null;
-
-/**
- * Where leaving copies fade: a closed shadow root, so nothing can query them,
- * in an inert, pointer-less popover, so nothing can click or focus them, raised
- * to the top layer each time, so they show over any dialog or menu open.
- */
-function leavingLayer(): ShadowRoot {
-  if (!layer) {
-    const host = document.createElement("div");
-    host.setAttribute("popover", "manual");
-    host.setAttribute("aria-hidden", "true");
-    host.inert = true;
-    Object.assign(host.style, {
-      position: "fixed",
-      inset: "0 auto auto 0",
-      width: "0",
-      height: "0",
-      margin: "0",
-      padding: "0",
-      border: "0",
-      background: "transparent",
-      overflow: "visible",
-      pointerEvents: "none",
-    });
-    document.body.append(host);
-    layer = { host, root: host.attachShadow({ mode: "closed" }), sheets: -1 };
-  }
-  // The app's styles, so a copy looks as it did, read again when a stylesheet has come since.
-  if (layer.sheets !== document.styleSheets.length) {
-    let css = "";
-    for (const sheet of Array.from(document.styleSheets)) {
-      try {
-        for (const rule of Array.from(sheet.cssRules)) css += `${rule.cssText}\n`;
-      } catch {
-        // A stylesheet from another origin can't be read; the app has none of its own there.
-      }
-    }
-    const styles = new CSSStyleSheet();
-    styles.replaceSync(
-      `${css}\n* { pointer-events: none !important; user-select: none !important; }`,
-    );
-    layer.root.adoptedStyleSheets = [styles];
-    layer.sheets = document.styleSheets.length;
-  }
-  if (layer.host.matches(":popover-open")) layer.host.hidePopover();
-  layer.host.showPopover();
-  return layer.root;
-}
-
 /** A still copy of `element` as it shows now, at `box`, carrying the text's look it inherited. */
 function copyOf(element: HTMLElement, box: Box): HTMLElement {
   const style = getComputedStyle(element);
@@ -585,9 +541,7 @@ const MOST_RETIRING = 16;
 
 function discard(copy: HTMLElement): void {
   copy.remove();
-  if (layer && !layer.root.childElementCount && layer.host.matches(":popover-open")) {
-    layer.host.hidePopover();
-  }
+  hideLeavingLayerIfEmpty();
 }
 
 /**
@@ -595,8 +549,7 @@ function discard(copy: HTMLElement): void {
  * the layer would sit over it in the top layer, holding Esc from the dialog (#2752).
  */
 export function endLeavingCopies(): void {
-  if (!layer) return;
-  for (const copy of Array.from(layer.root.children)) discard(copy as HTMLElement);
+  for (const copy of leavingLayerChildren()) discard(copy as HTMLElement);
   for (const copy of retiring) discard(copy);
   retiring.clear();
 }
@@ -749,6 +702,9 @@ export function useExitToward(
 ): void {
   const latestSource = useRef(source);
   latestSource.current = source;
+  useEffect(() => {
+    scheduleWarmLeavingLayer();
+  }, []);
   useLayoutEffect(() => {
     const element = ref.current;
     return () => {
@@ -766,6 +722,9 @@ export function useExitToward(
  * stays as it is.
  */
 export function useFade(ref: RefObject<HTMLElement | null>, on = true): void {
+  useEffect(() => {
+    if (on) scheduleWarmLeavingLayer();
+  }, [on]);
   useLayoutEffect(() => {
     if (!on) return;
     const element = ref.current;
@@ -1047,8 +1006,7 @@ export function leavingCopies(): {
   transform: string;
   origin: string;
 }[] {
-  if (!layer) return [];
-  return Array.from(layer.root.children)
+  return leavingLayerChildren()
     .filter((child): child is HTMLElement => child instanceof HTMLElement && !retiring.has(child))
     .map((copy) => {
       const style = getComputedStyle(copy);

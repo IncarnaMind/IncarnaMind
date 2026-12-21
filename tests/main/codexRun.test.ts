@@ -19,7 +19,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -27,7 +27,13 @@ import {
   type RequestTraceChannel,
 } from "../../src/core/agents/requestTrace";
 import { sweepCodexRuns } from "../../src/main/codex";
-import { parseProviderAuth, serializeCodexProviderConfig } from "../../src/main/codexProvider";
+import {
+  isCustomProviderReady,
+  parseProviderAuth,
+  parseProviderSpec,
+  serializeCodexProviderConfig,
+  type TomlValue,
+} from "../../src/main/codexProvider";
 import { createOwnAi } from "../../src/main/ownAi";
 import { requestTraceLine } from "../../src/main/requestTraceStore";
 import { processRunning } from "../helpers/processRunning";
@@ -684,6 +690,239 @@ describe("whether Codex can run a check", () => {
     expect(toml).toContain('args = ["--a", "1"]');
     expect(toml).toContain('"extra.flag" = true');
     expect(toml).toContain('nested = { "k.1" = "v" }');
+  });
+
+  // protects=DEL (U+007F), quotes, backslashes and control characters in any provider string or key are escaped into valid TOML while lone surrogates fail closed (#4819); fails_when=a raw DEL byte or unescaped control character reaches config.toml or a lone surrogate in a provider field is serialized
+  it("escapes DEL, quotes, backslashes and control characters in provider and auth TOML and refuses lone surrogates (#4819)", () => {
+    const tricky = 'a"b\\c\n\r\t\u0000\u001f\u007fd';
+    const trickyKey = 'k\u007f"\\n\t';
+    const parsedAuth = parseProviderAuth({
+      command: "/bin/tok",
+      args: [tricky],
+      [trickyKey]: tricky,
+    });
+    expect(parsedAuth.ok).toBe(true);
+    if (!parsedAuth.ok || !parsedAuth.auth) throw new Error("expected valid auth");
+    const toml = serializeCodexProviderConfig({
+      model: "m\u007f1",
+      modelProvider: "corp\u007f.id",
+      provider: {
+        name: tricky,
+        base_url: "https://corp.test/v1",
+        http_headers: { [trickyKey]: tricky },
+        query_params: { "p\u007f": "v\u007f" },
+        auth: parsedAuth.auth,
+      },
+    });
+    if (toml === null) throw new Error("expected serialized TOML");
+    expect(
+      [...toml].some((ch) => {
+        const code = ch.charCodeAt(0);
+        return code === 0x7f || (code < 0x20 && code !== 0x0a);
+      }),
+    ).toBe(false);
+    expect(toml).toContain('model = "m\\u007f1"');
+    expect(toml).toContain('model_provider = "corp\\u007f.id"');
+    expect(toml).toContain('[model_providers."corp\\u007f.id"]');
+    expect(toml).toContain('[model_providers."corp\\u007f.id".auth]');
+    const escapedTricky = '"a\\"b\\\\c\\n\\r\\t\\u0000\\u001f\\u007fd"';
+    const escapedKey = '"k\\u007f\\"\\\\n\\t"';
+    expect(toml).toContain(`name = ${escapedTricky}`);
+    expect(toml).toContain(`http_headers = { ${escapedKey} = ${escapedTricky} }`);
+    expect(toml).toContain('query_params = { "p\\u007f" = "v\\u007f" }');
+    expect(toml).toContain(`args = [${escapedTricky}]`);
+    expect(toml).toContain(`${escapedKey} = ${escapedTricky}`);
+    expect(
+      serializeCodexProviderConfig({
+        model: "bad\uD800model",
+        modelProvider: "corp",
+        provider: { base_url: "https://corp.test/v1" },
+      }),
+    ).toBeNull();
+    expect(parseProviderSpec({ base_url: "https://corp.test/\uD800" })).toBeNull();
+    expect(
+      parseProviderSpec({
+        base_url: "https://corp.test/v1",
+        http_headers: { "X-Bad": "v\uD800" },
+      }),
+    ).toBeNull();
+  });
+
+  // protects=__proto__ keys inside auth (as a string or a nested table) and string maps are copied into null-prototype objects without dropping values or corrupting prototypes (#4819); fails_when=__proto__ is dropped as a string or causes a table auth block to fail closed
+  it("keeps __proto__ string and table entries inside auth and string maps (#4819)", () => {
+    const protoKey = "__proto__";
+    const authWithString = JSON.parse('{"command":"/bin/tok","__proto__":"kept-string"}');
+    const parsedString = parseProviderAuth(authWithString);
+    expect(parsedString.ok).toBe(true);
+    if (!parsedString.ok || !parsedString.auth) throw new Error("expected parsed auth string");
+    expect(Object.getPrototypeOf(parsedString.auth)).toBeNull();
+    expect(parsedString.auth[protoKey]).toBe("kept-string");
+    const tomlString = serializeCodexProviderConfig({
+      model: "m",
+      modelProvider: "corp",
+      provider: { auth: parsedString.auth },
+    });
+    expect(tomlString).toContain('__proto__ = "kept-string"');
+
+    const authWithTable = JSON.parse(
+      '{"command":"/bin/tok","__proto__":{"inner":"kept-table","__proto__":"nested-str"}}',
+    );
+    const parsedTable = parseProviderAuth(authWithTable);
+    expect(parsedTable.ok).toBe(true);
+    if (!parsedTable.ok || !parsedTable.auth) throw new Error("expected parsed auth table");
+    expect(Object.getPrototypeOf(parsedTable.auth)).toBeNull();
+    const nested = parsedTable.auth[protoKey] as Record<string, TomlValue>;
+    expect(Object.getPrototypeOf(nested)).toBeNull();
+    expect(nested.inner).toBe("kept-table");
+    expect(nested[protoKey]).toBe("nested-str");
+    const tomlTable = serializeCodexProviderConfig({
+      model: "m",
+      modelProvider: "corp",
+      provider: { auth: parsedTable.auth },
+    });
+    expect(tomlTable).toContain('__proto__ = { inner = "kept-table", __proto__ = "nested-str" }');
+
+    const parsedSpec = parseProviderSpec(
+      JSON.parse('{"base_url":"https://corp.test/v1","http_headers":{"__proto__":"hdr"}}'),
+    );
+    expect(parsedSpec?.http_headers?.[protoKey]).toBe("hdr");
+  });
+
+  // protects=over-nested auth values above MAX_TOML_DEPTH fail closed in both parseProviderAuth and serializeCodexProviderConfig (#4819); fails_when=deeply nested tables or arrays pass validation or serialize
+  it("refuses over-nested auth values above the TOML depth limit (#4819)", () => {
+    const nestTable = (depth: number): TomlValue => {
+      let cur: TomlValue = "leaf";
+      for (let i = 0; i < depth; i++) cur = { n: cur };
+      return cur;
+    };
+    const nestArray = (depth: number): TomlValue => {
+      let cur: TomlValue = "leaf";
+      for (let i = 0; i < depth; i++) cur = [cur];
+      return cur;
+    };
+    // Depth 8 inside top-level auth (parseTomlValue starts at depth 1 -> 1+7 = 8) passes; depth 9 fails.
+    expect(parseProviderAuth({ command: "/bin/tok", deep: nestTable(7) }).ok).toBe(true);
+    expect(parseProviderAuth({ command: "/bin/tok", deep: nestTable(8) })).toEqual({ ok: false });
+    expect(parseProviderAuth({ command: "/bin/tok", deep: nestArray(8) })).toEqual({ ok: false });
+    expect(
+      serializeCodexProviderConfig({
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: { command: "/bin/tok", deep: nestTable(8) } },
+      }),
+    ).toBeNull();
+    expect(
+      serializeCodexProviderConfig({
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: { command: "/bin/tok", deep: nestArray(8) } },
+      }),
+    ).toBeNull();
+  });
+
+  // protects=Codex rejects model_providers.<id>.auth combined with env_key, experimental_bearer_token, or requires_openai_auth (openai/codex codex-rs/model-provider-info/src/lib.rs:432-459); IncarnaMind fails closed as settings-invalid instead of reporting ready (#4819); fails_when=auth beside env_key is treated as ready or starts a check
+  it("refuses provider auth combined with env_key or experimental_bearer_token (#4819)", async () => {
+    expect(
+      parseProviderSpec({
+        base_url: "https://corp.test/v1",
+        env_key: "CORP_KEY",
+        auth: { command: "/bin/tok" },
+      }),
+    ).toBeNull();
+    expect(
+      parseProviderSpec({
+        base_url: "https://corp.test/v1",
+        experimental_bearer_token: "tok",
+        auth: { command: "/bin/tok" },
+      }),
+    ).toBeNull();
+    const conflicting = {
+      model: "m",
+      modelProvider: "corp",
+      provider: {
+        base_url: "https://corp.test/v1",
+        env_key: "CORP_KEY",
+        auth: { command: "/bin/tok" },
+      },
+    };
+    expect(isCustomProviderReady(conflicting, {})).toBe(false);
+    expect(isCustomProviderReady(conflicting, { CORP_KEY: "set" })).toBe(false);
+    expect(serializeCodexProviderConfig(conflicting)).toBeNull();
+
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({
+        model: "corp-fast",
+        model_provider: "corp",
+        model_providers: {
+          corp: {
+            name: "Corp",
+            base_url: "https://corp.test/v1",
+            env_key: "CORP_KEY",
+            auth: { command: "/bin/tok" },
+          },
+        },
+      }),
+    );
+    await mode("signed-out");
+    delete shell.CORP_KEY;
+    const own = createOwnAi({ command: null, codexCommand: "codex" });
+    await expect(own.status("codex")).resolves.toEqual({ kind: "settings-invalid" });
+    starts = [];
+    await expect(run()).resolves.toEqual({ kind: "failed", reason: "settings-invalid" });
+    expect(
+      starts.some(
+        (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+      ),
+    ).toBe(false);
+  });
+
+  // protects=relative auth.cwd is resolved against the User's Codex folder rather than the Check's temp CODEX_HOME, while an already-absolute auth.cwd stays unchanged (#4819); fails_when=a relative auth.cwd is written relative into the temp CODEX_HOME/config.toml
+  it("resolves a relative auth.cwd against the User's Codex folder and preserves an absolute one (#4819)", async () => {
+    const userCodexHome = join(bin, "user-codex");
+    const relToml = serializeCodexProviderConfig(
+      {
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: { command: "./tok", cwd: "scripts/auth" } },
+      },
+      userCodexHome,
+    );
+    expect(relToml).toContain(`cwd = ${JSON.stringify(resolve(userCodexHome, "scripts/auth"))}`);
+
+    const absDir = resolve(bin, "already-abs");
+    const absToml = serializeCodexProviderConfig(
+      {
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: { command: "./tok", cwd: absDir } },
+      },
+      userCodexHome,
+    );
+    expect(absToml).toContain(`cwd = ${JSON.stringify(absDir)}`);
+
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({
+        model: "corp-fast",
+        model_provider: "corp",
+        model_providers: {
+          corp: {
+            name: "Corp",
+            base_url: "https://corp.test/v1",
+            auth: { command: "./tok", cwd: "scripts/auth" },
+          },
+        },
+      }),
+    );
+    shell.CODEX_HOME = userCodexHome;
+    await mode("signed-out");
+    starts = [];
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const exec = execOf();
+    expect(exec?.configToml).toContain(
+      `cwd = ${JSON.stringify(resolve(userCodexHome, "scripts/auth"))}`,
+    );
   });
 
   // protects=the codex inside the ChatGPT app's bundle is never started, even when the login shell's PATH reaches it through a link; one installed on its own is; fails_when=IncarnaMind starts the copy an app ships for itself

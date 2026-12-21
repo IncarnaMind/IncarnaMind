@@ -14,8 +14,8 @@
  * ends and swept at the next start if the app didn't live to remove it.
  */
 import { access, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { OwnAiFailure, OwnAiProgress, OwnAiStatus } from "../core/adapters";
 import { traceError } from "../core/agents/requestTrace";
 import type { AgentLaunch } from "../core/api";
@@ -36,6 +36,7 @@ import {
 import { APP_SERVER_ARGS, appServerWriter, initializeParams } from "./codexAppServer";
 import {
   type CodexUserProvider,
+  hasConflictingProviderAuth,
   isCustomProviderConfigured,
   isCustomProviderReady,
   parseProviderSpec,
@@ -126,9 +127,14 @@ const FEATURES_OFF = [
  */
 const toml = (value: string | readonly string[]) =>
   JSON.stringify(value).replace(
-    /[&|<>^%!()]/g,
+    /[&|<>^%!()\u007f]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
   );
+
+const userCodexHomeOf = (environment: Readonly<Record<string, string | undefined>>): string =>
+  environment.CODEX_HOME && environment.CODEX_HOME !== ""
+    ? resolve(environment.CODEX_HOME)
+    : join(environment.HOME || environment.USERPROFILE || homedir(), ".codex");
 
 export type { CodexUserProvider };
 
@@ -226,6 +232,10 @@ async function prepareProviderLaunch(
       useTempCodexHome: false,
     };
   }
+  if (userProvider.provider && hasConflictingProviderAuth(userProvider.provider)) {
+    console.info("Codex custom provider auth conflicts with another auth field.");
+    return "settings-invalid";
+  }
   // A provider requiring ChatGPT/OpenAI auth without OPENAI_API_KEY relies on ~/.codex/auth.json,
   // which is absent from the Check's isolated temp CODEX_HOME; fail closed rather than putting
   // provider settings in argv or falling back to OpenAI.
@@ -239,13 +249,12 @@ async function prepareProviderLaunch(
   if (
     userProvider.provider?.env_key &&
     !environment[userProvider.provider.env_key] &&
-    !userProvider.provider.experimental_bearer_token &&
-    !userProvider.provider.auth
+    !userProvider.provider.experimental_bearer_token
   ) {
     console.info("Codex custom provider API key is missing; the check did not start.");
     return "settings-invalid";
   }
-  const tomlConfig = serializeCodexProviderConfig(userProvider);
+  const tomlConfig = serializeCodexProviderConfig(userProvider, userCodexHomeOf(environment));
   if (tomlConfig === null) {
     console.info("Codex custom provider configuration could not be serialized safely.");
     return "settings-invalid";
@@ -335,15 +344,14 @@ export async function codexStatus(
     const { userProvider, environment = {} } = auth;
     if (userProvider == null) return { kind: "settings-unreadable" };
     const provider = userProvider.provider;
-    if (userProvider.providerInvalid) {
+    if (userProvider.providerInvalid || (provider && hasConflictingProviderAuth(provider))) {
       console.info("Codex custom provider definition is invalid; the check did not start.");
       return { kind: "settings-invalid" };
     }
     if (
       provider?.env_key &&
       !environment[provider.env_key] &&
-      !provider.experimental_bearer_token &&
-      !provider.auth
+      !provider.experimental_bearer_token
     ) {
       console.info("Codex custom provider API key is missing; the check did not start.");
       return { kind: "settings-invalid" };
