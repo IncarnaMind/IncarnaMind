@@ -160,6 +160,23 @@ export function summarizeInputEvents(
   };
 }
 
+/**
+ * Sums JS `processingMs` across all events sharing `event.interactionId` (e.g.
+ * `pointerdown` + `pointerup` + `click`) so a click whose `pointerdown` waits
+ * on `click`'s synchronous handler does not look like 0 ms of JS processing.
+ */
+export function interactionProcessingMsOf(
+  event: Pick<InputEventSample, "interactionId" | "processingMs">,
+  events: readonly InputEventSample[],
+): number {
+  if (event.interactionId === 0) return event.processingMs;
+  let total = 0;
+  for (const each of events) {
+    if (each.interactionId === event.interactionId) total += each.processingMs;
+  }
+  return roundTenth(total);
+}
+
 /** Long tasks whose [at, at + duration] interval overlaps the input's [at, at + duration]. */
 export function overlappingLongTasks(
   event: Pick<InputEventSample, "at" | "duration">,

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  interactionProcessingMsOf,
   overlappingLongTasks,
   resolveFeelExecution,
   shouldWriteTopLevel,
@@ -237,5 +238,39 @@ describe("feelArtifacts", () => {
       { at: 1600, duration: 80, name: "self", attribution: [] },
     ]);
     expect(overlapping.map((task) => task.at)).toEqual([990, 1100]);
+  });
+
+  test("sums JS processing across events sharing an interactionId (pointerdown + click)", () => {
+    const pointerdown = {
+      at: 1000,
+      duration: 576,
+      inputDelayMs: 0.5,
+      processingMs: 0.5,
+      presentationDelayMs: 575,
+      interactionId: 42,
+      on: "pointerdown on button[data-testid=citation-chip]",
+    };
+    const events = [
+      pointerdown,
+      {
+        at: 1010,
+        duration: 560,
+        inputDelayMs: 0.3,
+        processingMs: 230.2,
+        presentationDelayMs: 329.5,
+        interactionId: 42,
+        on: "click on button[data-testid=citation-chip]",
+      },
+      {
+        at: 1700,
+        duration: 40,
+        inputDelayMs: 0.4,
+        processingMs: 5,
+        presentationDelayMs: 34.6,
+        interactionId: 43,
+        on: "keydown on textarea[data-testid=note-ask-input]",
+      },
+    ];
+    expect(interactionProcessingMsOf(pointerdown, events)).toBe(230.7);
   });
 });

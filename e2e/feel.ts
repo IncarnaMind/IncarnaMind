@@ -12,6 +12,7 @@ import {
   type FeelExecutionMeta,
   type InputDistribution,
   type InputEventSample,
+  interactionProcessingMsOf,
   type LongTaskSample,
   overlappingLongTasks,
   quantile,
@@ -80,7 +81,12 @@ interface StepRecord {
   inputMs: number | null;
   /** What the slowest input was: its event and the element it reached. */
   inputOn: string | null;
-  slowestInput: (InputEventSample & { overlappingLongTasks: LongTaskSample[] }) | null;
+  slowestInput:
+    | (InputEventSample & {
+        interactionProcessingMs: number;
+        overlappingLongTasks: LongTaskSample[];
+      })
+    | null;
   inputStats: InputDistribution | null;
   /** Total dispatched input events in the step, including fast (<16 ms) inputs. */
   dispatchedInputs: number;
@@ -412,7 +418,11 @@ export async function feelOf(
       inputMs: input,
       inputOn: slowest?.on ?? null,
       slowestInput: slowest
-        ? { ...slowest, overlappingLongTasks: overlappingLongTasks(slowest, entries.longTasks) }
+        ? {
+            ...slowest,
+            interactionProcessingMs: interactionProcessingMsOf(slowest, entries.events),
+            overlappingLongTasks: overlappingLongTasks(slowest, entries.longTasks),
+          }
         : null,
       inputStats: summarizeInputEvents(entries.events),
       dispatchedInputs: entries.dispatchedInputs,
@@ -596,7 +606,11 @@ function tableOf(
     if (step.inputMs !== null) {
       const slow = step.slowestInput;
       const split = slow
-        ? ` [d ${Math.round(slow.inputDelayMs)} / p ${Math.round(slow.processingMs)} / paint ${Math.round(slow.presentationDelayMs)}]`
+        ? ` [d ${Math.round(slow.inputDelayMs)} / p ${Math.round(slow.processingMs)}${
+            slow.interactionProcessingMs > slow.processingMs + 0.5
+              ? ` (interaction ${Math.round(slow.interactionProcessingMs)})`
+              : ""
+          } / paint ${Math.round(slow.presentationDelayMs)}]`
         : "";
       const dist = step.inputStats
         ? ` (n=${step.inputStats.count}/${step.dispatchedInputs}, p50 ${Math.round(step.inputStats.p50)}, p95 ${Math.round(step.inputStats.p95)})`
