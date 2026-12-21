@@ -346,6 +346,113 @@ describe("leavingLayer pre-warming and per-sheet caching (#1741, #4824)", () => 
     expect(appended[0]?.root?.adoptedStyleSheets).toHaveLength(4);
   });
 
+  test("keeps a copy built by an interleaved synchronous leave when warm-up finishes (#4829)", async () => {
+    let releaseFirst = () => {};
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let resumeFirst = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      resumeFirst = resolve;
+    });
+    let paused = false;
+
+    const { appended } = installFakeDom([{ cssRules: [{ cssText: ".base { color: black; }" }] }], {
+      onReplace: async () => {
+        if (!paused) {
+          paused = true;
+          releaseFirst();
+          await firstGate;
+        }
+      },
+    });
+
+    const warming = warmLeavingLayer();
+    await firstStarted;
+
+    // A synchronous leave caches and adopts its own copy while the async warm-up is still paused.
+    leavingLayer();
+    const adoptedDuringLeave = appended[0]?.root?.adoptedStyleSheets;
+    const syncCopy = adoptedDuringLeave?.[0];
+    expect(syncCopy?.text).toBe(".base { color: black; }");
+
+    // Finishing warm-up must keep the interleaved sync copy without swapping adoptedStyleSheets.
+    resumeFirst();
+    await warming;
+    expect(appended[0]?.root?.adoptedStyleSheets?.[0]).toBe(syncCopy);
+    expect(appended[0]?.root?.adoptedStyleSheets).toBe(adoptedDuringLeave);
+  });
+
+  test("warmLeavingLayer itself re-reads a cached sheet when its rule count changes (#4829)", async () => {
+    const rules = [{ cssText: ".one { color: black; }" }];
+    const { createdSheets, appended } = installFakeDom([{ cssRules: rules }]);
+
+    await warmLeavingLayer();
+    expect(createdSheets.reduce((s, sh) => s + sh.replaceCalls, 0)).toBe(1);
+    expect(
+      (appended[0]?.root?.adoptedStyleSheets ?? []).some((sh) => sh.text.includes(".two")),
+    ).toBe(false);
+
+    // Insert a rule into the same sheet object and re-run warmLeavingLayer without a sync leave.
+    rules.push({ cssText: ".two { color: blue; }" });
+    await warmLeavingLayer();
+    expect(createdSheets.reduce((s, sh) => s + sh.replaceCalls, 0)).toBe(2);
+    expect(
+      (appended[0]?.root?.adoptedStyleSheets ?? []).some((sh) => sh.text.includes(".two")),
+    ).toBe(true);
+
+    // Delete the rule and verify warmLeavingLayer re-reads and drops it too.
+    rules.pop();
+    await warmLeavingLayer();
+    expect(createdSheets.reduce((s, sh) => s + sh.replaceCalls, 0)).toBe(3);
+    expect(
+      (appended[0]?.root?.adoptedStyleSheets ?? []).some((sh) => sh.text.includes(".two")),
+    ).toBe(false);
+    expect(
+      (appended[0]?.root?.adoptedStyleSheets ?? []).some((sh) => sh.text.includes(".one")),
+    ).toBe(true);
+  });
+
+  test("scheduleWarmLeavingLayer queues no extra idle callbacks while a warm-up is in flight (#4829)", async () => {
+    const idleQueue: (() => void)[] = [];
+    vi.stubGlobal("requestIdleCallback", (cb: () => void) => {
+      idleQueue.push(cb);
+      return idleQueue.length;
+    });
+
+    let releaseFirst = () => {};
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let resumeFirst = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      resumeFirst = resolve;
+    });
+
+    installFakeDom([{ cssRules: [{ cssText: ".s1 { color: red; }" }] }], {
+      onReplace: async () => {
+        releaseFirst();
+        await firstGate;
+      },
+    });
+
+    scheduleWarmLeavingLayer();
+    expect(idleQueue).toHaveLength(1);
+
+    // Run the scheduled callback so warmScheduled is cleared while warming is in flight.
+    idleQueue.shift()?.();
+    await firstStarted;
+    expect(idleQueue).toHaveLength(0);
+
+    // Calling scheduleWarmLeavingLayer again while warming is in flight must queue nothing.
+    scheduleWarmLeavingLayer();
+    scheduleWarmLeavingLayer();
+    expect(idleQueue).toHaveLength(0);
+
+    resumeFirst();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  });
+
   test("synchronous fallback before warm-up caches sheets so the second call parses nothing", () => {
     let reads = 0;
     const { createdSheets } = installFakeDom([
