@@ -114,6 +114,29 @@ export class MathCatalog {
       "",
     );
   }
+
+  /** Writes an edited imported display equation, keeping `<w:pPr>`, `<m:oMathParaPr>`, and Track changes. */
+  writeBlock(
+    counterpart: Counterpart,
+    based: BasedRef,
+    scope: Namespaces,
+    inPlace: boolean,
+    review: Review,
+    ids: WordIds,
+    newXml: (xml: string, scope: Namespaces) => string,
+  ): string {
+    return writeBlockMath({
+      text: this.text,
+      parents: this.parents,
+      counterpart,
+      based,
+      scope,
+      inPlace,
+      review,
+      ids,
+      newXml,
+    });
+  }
 }
 
 /**

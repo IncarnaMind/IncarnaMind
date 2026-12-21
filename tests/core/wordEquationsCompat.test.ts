@@ -7,6 +7,7 @@ import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
 import { GENERATED_MARK, PROPOSAL_ATTRIBUTE, WORD_ATOM_NODE } from "../../src/core";
 import { namedNote, proposeNamed } from "../../src/core/agents/proposals";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { placeHash, readWordDocument } from "../../src/core/documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../src/core/documents/formats/docxPackage";
 import { child } from "../../src/core/documents/formats/xml";
@@ -520,5 +521,194 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         `<w:commentRangeStart w:id="${aiCommentId}"\\/>[\\s\\S]*?<m:oMathPara>[\\s\\S]*?<w:commentRangeEnd w:id="${aiCommentId}"\\/>`,
       ),
     );
+  });
+
+  // protects=a numbered list item holding an equation and a display equation paragraph between two items of one numbered list both keep their list numbers and their equations across import -> edit -> export -> import (#1037, #4895); fails_when=list numbering resets or equations are lost.
+  test("list item with an equation and equation paragraph between numbered list items keep numbers and equations", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    // 1. A numbered list item that holds an equation.
+    {
+      const bytes = wordFile({
+        styles: STYLES,
+        numbering: NUMBERING,
+        body: [
+          paragraph(`${run("Use ")}${INLINE_EQ}${run(" here.")}`, { numId: 2, ilvl: 0 }),
+          paragraph("Second item.", { numId: 2, ilvl: 0 }),
+        ].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "ListItemEq.docx",
+        origin: "own",
+      });
+      const before = readMind(client).toJSON().content ?? [];
+      expect(before[0]?.type).toBe("orderedList");
+      expect(before[0]?.attrs?.start).toBe(1);
+
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const item0Para = next[0]?.content?.[0]?.content?.[0];
+        const tail = item0Para?.content?.at(-1);
+        if (tail?.type === "text") tail.text = " everywhere.";
+        return next;
+      });
+      await client.settled();
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      const reimported = await importWordBytes(core, dataDir, Buffer.from(exported.data), {
+        name: "ListItemEqOut.docx",
+        origin: "own",
+      });
+      const after = readMind(reimported.client).toJSON().content ?? [];
+      expect(after[0]?.type).toBe("orderedList");
+      expect(after[0]?.attrs?.start).toBe(1);
+      expect(after[0]?.content).toHaveLength(2);
+      const item0Content = after[0]?.content?.[0]?.content?.[0]?.content ?? [];
+      expect(item0Content.find((n: JSONContent) => n.type === "inlineMath")?.attrs?.latex).toBe(
+        "E=m{c}^{2}",
+      );
+      expect(
+        item0Content
+          .filter((n: JSONContent) => n.type === "text")
+          .map((n: JSONContent) => n.text ?? "")
+          .join(""),
+      ).toBe("Use  everywhere.");
+    }
+
+    // 2. An equation paragraph between two items of one numbered list.
+    {
+      const bytes = wordFile({
+        styles: STYLES,
+        numbering: NUMBERING,
+        body: [
+          paragraph("First step.", { numId: 2, ilvl: 0 }),
+          `<w:p>${DISPLAY_EQ_1}</w:p>`,
+          paragraph("Second step.", { numId: 2, ilvl: 0 }),
+        ].join(""),
+      });
+      const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+        name: "BetweenListEq.docx",
+        origin: "own",
+      });
+      const before = readMind(client).toJSON().content ?? [];
+      expect(before.map((b: JSONContent) => b.type)).toEqual([
+        "orderedList",
+        "blockMath",
+        "orderedList",
+      ]);
+      expect(before[0]?.attrs?.start).toBe(1);
+      expect(before[2]?.attrs?.start).toBe(2);
+
+      editMind(client, (blocks) => {
+        const next = structuredClone(blocks);
+        const firstText = next[0]?.content?.[0]?.content?.[0]?.content?.[0];
+        if (firstText?.type === "text") firstText.text = "First revised step.";
+        return next;
+      });
+      await client.settled();
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      const reimported = await importWordBytes(core, dataDir, Buffer.from(exported.data), {
+        name: "BetweenListEqOut.docx",
+        origin: "own",
+      });
+      const after = readMind(reimported.client).toJSON().content ?? [];
+      expect(after.map((b: JSONContent) => b.type)).toEqual([
+        "orderedList",
+        "blockMath",
+        "orderedList",
+      ]);
+      expect(after[0]?.attrs?.start).toBe(1);
+      expect(after[0]?.content?.[0]?.content?.[0]?.content?.[0]?.text).toBe("First revised step.");
+      expect(after[1]?.attrs?.latex).toBe("a=\\frac{1}{2}");
+      expect(after[2]?.attrs?.start).toBe(2);
+      expect(after[2]?.content?.[0]?.content?.[0]?.content?.[0]?.text).toBe("Second step.");
+    }
+  });
+
+  // protects=money amounts in rewritten paragraphs (and in markdownToBlocks) never become inlineMath, both in paragraphs without formulas and alongside a real formula; fails_when=any currency phrase becomes an inlineMath node or drops the real formula.
+  test("amounts of money stay plain text in rewritten paragraphs, with or without a formula", async () => {
+    const moneyCases = [
+      "costs $5 and $10",
+      "US$5m to US$7m",
+      "between $5 and x$",
+      "a $5/month plan and a $9/month plan",
+    ];
+    const collectInline = (nodes: readonly JSONContent[]): string[] =>
+      nodes.flatMap((node) => [
+        ...(node.type === "inlineMath" && typeof node.attrs?.latex === "string"
+          ? [node.attrs.latex]
+          : []),
+        ...collectInline(node.content ?? []),
+      ]);
+
+    // Check markdownToBlocks directly (shared closingDollar rule).
+    for (const phrase of moneyCases) {
+      expect(collectInline(markdownToBlocks(`Plan ${phrase}.`)), phrase).toEqual([]);
+      expect(
+        collectInline(markdownToBlocks(`Plan ${phrase} where $E=mc^2$ holds.`)),
+        `${phrase} + formula`,
+      ).toEqual(["E=mc^2"]);
+    }
+
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const bytes = wordFile({
+      body: [
+        paragraph("Plain paragraph without maths."),
+        paragraph(`${run("With formula ")}${INLINE_EQ}${run(" here.")}`),
+      ].join(""),
+    });
+
+    for (const phrase of moneyCases) {
+      const { client } = await importWordBytes(core, dataDir, bytes, {
+        name: "MoneyRewrite.docx",
+        origin: "own",
+      });
+      const named = namedNote(client.blocks, {
+        citation: () => null,
+        waiting: "waiting",
+        busy: "busy",
+      });
+      let nextId = 1;
+      const outcome = proposeNamed(
+        client.blocks,
+        named,
+        [
+          { kind: "rewrite", at: 0, text: `It ${phrase} today.` },
+          { kind: "rewrite", at: 1, text: `It ${phrase} while $E=mc^{2}$ holds.` },
+        ],
+        {
+          request: `req-money-${phrase.length}`,
+          made: {
+            source: "outside-agent",
+            agent: "TestAgent",
+            pairingId: "pair-1",
+            createdAt: "2026-12-21T00:00:00.000Z",
+          },
+          cited: () => null,
+          notFound: "[not found]",
+          newId: () => `m-${nextId++}`,
+        },
+      );
+      expect(outcome.waiting, phrase).toBeGreaterThan(0);
+      client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+      await client.settled();
+
+      const blocks = readMind(client).toJSON().content ?? [];
+      expect(collectInline([blocks[0] as JSONContent]), `${phrase} (no formula)`).toEqual([]);
+      expect(collectInline([blocks[1] as JSONContent]), `${phrase} (with formula)`).toEqual([
+        "E=mc^{2}",
+      ]);
+      const text0 = (blocks[0]?.content ?? [])
+        .filter((n: JSONContent) => n.type === "text")
+        .map((n: JSONContent) => n.text ?? "")
+        .join("");
+      expect(text0, phrase).toContain(phrase);
+    }
   });
 });

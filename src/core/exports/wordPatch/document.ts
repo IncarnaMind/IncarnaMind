@@ -68,11 +68,12 @@ import {
 } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
 import { type ListPlace, sameList, sameNumbering } from "./lists";
-import { baseBlockMathTokens, MathCatalog, writeBlockMath } from "./math";
+import { baseBlockMathTokens, MathCatalog } from "./math";
 import { type Counterpart, counterpartsOf } from "./mind";
 import { bookmarkParagraph } from "./toc";
 
 export { bookmarkParagraph };
+
 import {
   alignTokens,
   asCharacters,
@@ -763,17 +764,15 @@ export class DocumentPatch {
       return [];
     const xml =
       counterpart.node.type === "blockMath" && this.input.edited(counterpart.node)
-        ? writeBlockMath({
-            text: this.text,
-            parents: this.parents,
+        ? this.math.writeBlock(
             counterpart,
             based,
-            scope: scopeOf(element, this.parents),
-            inPlace: true,
-            review: this.input.review,
-            ids: this.input.ids,
-            newXml: (chunk, sc) => this.newXml(chunk, sc),
-          })
+            scopeOf(element, this.parents),
+            true,
+            this.input.review,
+            this.input.ids,
+            (chunk, sc) => this.newXml(chunk, sc),
+          )
         : this.untrackedXml(counterpart, scopeOf(element, this.parents), references);
     return replace(this.tracked(xml, counterpart, false));
   }
@@ -821,17 +820,15 @@ export class DocumentPatch {
       return moved(based.element);
     if (counterpart.node.type === "blockMath") {
       if (based) {
-        return writeBlockMath({
-          text: this.text,
-          parents: this.parents,
+        return this.math.writeBlock(
           counterpart,
           based,
           scope,
-          inPlace: false,
-          review: this.input.review,
-          ids: this.input.ids,
-          newXml: (chunk, sc) => this.newXml(chunk, sc),
-        });
+          false,
+          this.input.review,
+          this.input.ids,
+          (chunk, sc) => this.newXml(chunk, sc),
+        );
       }
       const latex =
         typeof counterpart.node.attrs?.latex === "string" ? counterpart.node.attrs.latex : "";
