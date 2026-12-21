@@ -710,7 +710,7 @@ test("the style chosen for a Mind in a Folder, from its menu, is the one a new M
   await chooseStyle(window, "ieee", "IEEE");
 
   // "New note here", from the Folder's menu: it starts in IEEE, ticked in its picker.
-  await openAll(window);
+  await openFolderInAll(window, "Thesis");
   await fromFolderMenu(window, "folder.newMind");
   await openAll(window);
   const rows = await notesInAll(window);
