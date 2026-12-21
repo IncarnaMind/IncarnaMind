@@ -126,14 +126,17 @@ export interface ClaimCheckScope {
 /**
  * Each kind of what a result was judged with (`ClaimCheckBasis.judgedWith`), as a fingerprint.
  * "file": a file's line, its claim and what frames it there, a deck's slide or the headings it is
- * under (#3412). "framing": a Note's sentence, what frames it in the Note (#3986): the headings it
- * is under, the lines that lead into it, a table's caption, header row and its row and column.
- * "rows": a workbook's figure, its own row as given and the rows of its sheets without figures
- * that apply to it, as the agent that checked it said (`workbookReadBy`, #3986). A result that has
- * it keeps "file" too, which a reading that knows "rows" leaves aside, and a build before it reads
- * as before: every unit, note or heading row of the workbook.
+ * under (#3412). "framing": legacy combined Note framing (#3986), kept for results stored before
+ * #4873 and frozen in-app checks. "frame": a Note sentence's structural framing (#4873): its
+ * headings, list/table lead-ins, and table caption, header row, row and column. "opening": the
+ * Note's opening lines (before its first heading, and outer sections' opening lines, #4873),
+ * recorded only when the check tied results below them. "rows": a workbook's figure, its own row
+ * as given and the rows of its sheets without figures that apply to it, as the agent that checked
+ * it said (`workbookReadBy`, #3986). A result that has it keeps "file" too, which a reading that
+ * knows "rows" leaves aside, and a build before it reads as before: every unit, note or heading
+ * row of the workbook.
  */
-export type JudgedWithKind = "file" | "framing" | "rows";
+export type JudgedWithKind = "file" | "framing" | "frame" | "opening" | "rows";
 
 /** A result's record of what it was judged with; a build that knows more kinds keeps them too. */
 export type JudgedWith = Partial<Record<JudgedWithKind, string>>;

@@ -13,23 +13,17 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import { extractCsv } from "../../../core/documents/formats/csv";
-import {
-  type Cell,
-  gridUnits,
-  headerRow,
-  MAX_ROWS,
-  type Sheet,
-  type Workbook,
-} from "../../../core/documents/formats/grid";
-import { shortDatePattern } from "../../../core/documents/formats/numberDisplay";
+import { type Cell, headerRow, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
+import type {
+  ChartReadResult,
+  ChartSourceRange,
+} from "../../../core/documents/formats/officeChart";
 import {
   cellIndex,
   type SheetLayout,
   type WorkbookLayout,
 } from "../../../core/documents/formats/sheetLayout";
-import { noSheetRead, readWorkbook } from "../../../core/documents/formats/xlsx";
-import type { CellStyle, FontStyle } from "../../../core/documents/formats/xlsxStyles";
+import type { CellStyle } from "../../../core/documents/formats/xlsxStyles";
 import type { PageArea } from "../../../shared/citedPage";
 import { anchorsCovered, quoteInUnits } from "../../../shared/locations";
 import { columnName, parseCellRef, type TextUnit } from "../../../shared/units";
@@ -43,7 +37,6 @@ import { useAppStore, type ViewerTarget } from "../store";
 import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
-import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
@@ -57,7 +50,14 @@ import {
 } from "./quoteSteps";
 import { citeRangeAction, SheetSelectionMenu } from "./SelectionMenu";
 import { CellText } from "./SheetCellText";
-import { CaptureRowGap, Drawing, SheetColGroup, SheetTableHead, Spacer } from "./SheetGridParts";
+import { SheetChartSheet } from "./SheetChartSheet";
+import {
+  CaptureRowGap,
+  SheetColGroup,
+  SheetDrawingsLayer,
+  SheetTableHead,
+  Spacer,
+} from "./SheetGridParts";
 import { addRangeToNote, askAboutRange, copyRange } from "./selectionActions";
 import { autoFitUnstatedColumns, csvWidths, fullFont } from "./sheetAutoFit";
 import {
@@ -81,14 +81,22 @@ import {
   rowHeightFor,
   scrollToShow,
 } from "./sheetGeometry";
+import {
+  canvasFont,
+  type LoadedSheetFile,
+  measureSheetText as measure,
+  readCsvFile,
+  readXlsxFile,
+  wrappedSheetLines as wrappedLines,
+} from "./sheetLoader";
 import { type MarkPlace, markGutter, placeSheetMark, scrollAcross } from "./sheetMark";
 import type { SheetMatch } from "./sheetMatches";
 import { cellsOn, withRowNames } from "./sheetRowNames";
 import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
+import { useSheetCharts, workedCellMapOf } from "./useSheetCharts";
 import { ViewerHeader } from "./ViewerHeader";
 import "./officeFonts.css";
-import { officeFontName } from "./officeFontNames";
 import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
@@ -108,51 +116,16 @@ const CELL_PADDING = 3;
 /** One indent level, in CSS pixels. */
 const INDENT = 9;
 
-interface Loaded {
-  workbook: Workbook;
-  units: TextUnit[];
-  /** SHA-256 of the bytes read into `workbook` (for xlsx); binds worked values to what is drawn (#3963). */
-  bytesHash?: string;
-}
-
-const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<Loaded> => {
-  const [workbook, bytesHash] = await Promise.all([
-    readWorkbook(
-      bytes,
-      undefined,
-      { shortDate: shortDatePattern(navigator.language) },
-      readHiddenSheets,
-    ),
-    sha256Hex(bytes),
-  ]);
-  if (workbook.unreadable.length > 0) {
-    console.warn("viewer.xlsx.partsNotRead", workbook.unreadable.join(", "));
-  }
-  // As the Library reads it: no sheet read whole is a damaged file, not an empty one (#3963).
-  if (noSheetRead(workbook)) throw new Error("No sheet of the workbook could be read whole.");
-  // The workbook's fonts, loaded before text is measured to fit rows and spill over cells.
-  const fonts = new Set(
-    (workbook.layout?.styles ?? [])
-      .slice(0, 64)
-      .map((style) => canvasFont(fullFont(style, workbook.layout ?? null), 11)),
-  );
-  await Promise.allSettled([...fonts].map((font) => globalThis.document.fonts.load(font)));
-  return { workbook, units: gridUnits(workbook.sheets, true), bytesHash };
-};
-
-const readCsv = (bytes: Uint8Array, textEncoding: string | null, documentId: string): Loaded =>
-  extractCsv(bytes, undefined, textEncoding, documentId);
-
 /**
  * An Excel workbook or a CSV file (ADR-0011): its sheets as Excel shows them,
  * read with the code that indexed them, with sheet tabs at the bottom as in
  * Excel. A workbook keeps its own look: fonts, fills, borders, alignment,
  * number formats, column widths and row heights, hidden rows and columns,
- * frozen panes, gridlines, notes, and its pictures (a chart is a labelled
- * placeholder). A CSV, which has no look, is a plain grid with its columns
- * fitted to their values. Opened at a Citation, it shows the cited rows'
- * sheet, washes the cells the quote covers, scrolls them into view and sets
- * the Citation's mark beside them. Only the rows and columns in view are drawn.
+ * frozen panes, gridlines, notes, pictures and charts. A CSV, which has no look,
+ * is a plain grid with its columns fitted to their values. Opened at a Citation,
+ * it shows the cited rows' sheet, washes the cells the quote covers, scrolls
+ * them into view and sets the Citation's mark beside them. Only the rows and
+ * columns in view are drawn.
  */
 export function SheetView({ document, target }: { document: Document; target: ViewerTarget }) {
   const { loaded, reload } = useDocumentFile(
@@ -160,8 +133,8 @@ export function SheetView({ document, target }: { document: Document; target: Vi
     // A workbook read with its hidden sheets or a CSV with another recorded encoding looks different at the same content hash (#740, #4032).
     `${document.contentHash}:${document.readHiddenSheets ? "hidden" : "visible"}:${document.textEncoding ?? ""}`,
     document.kind === "csv"
-      ? (bytes) => readCsv(bytes, document.textEncoding, document.id)
-      : (bytes) => readXlsx(bytes, document.readHiddenSheets),
+      ? (bytes) => readCsvFile(bytes, document.textEncoding, document.id)
+      : (bytes) => readXlsxFile(bytes, document.readHiddenSheets),
   );
   return (
     <FileStates
@@ -208,6 +181,8 @@ interface ScrollRequest {
   sheet: string;
   /** Only if they are out of view, as Find brings a match into view. */
   soft?: boolean;
+  /** Also select this range in the grid (e.g. from an unsupported chart's source button, #2079). */
+  select?: boolean;
   top: number;
   bottom: number;
   left: number;
@@ -220,7 +195,7 @@ function Sheets({
   document,
   target,
 }: {
-  loaded: Loaded;
+  loaded: LoadedSheetFile;
   document: Document;
   target: ViewerTarget;
 }) {
@@ -308,6 +283,28 @@ function Sheets({
   ]);
 
   const sheet = sheets[active];
+  const workedAll = useMemo(() => workedCellMapOf(worked), [worked]);
+  const charts = useSheetCharts(
+    loaded.bytes,
+    workbook,
+    sheet?.layout?.drawings,
+    workedAll,
+    worked === null,
+  );
+  const isChartSheet = Boolean(
+    sheet &&
+      sheet.cells.length === 0 &&
+      sheet.layout?.drawings.some((drawing) => drawing.relAnchor !== undefined),
+  );
+  const selectChartSource = useCallback(
+    (source: ChartSourceRange) => {
+      const index = sheets.findIndex((each) => each.name === source.sheet);
+      if (index < 0) return;
+      setActive(index);
+      setScrollTo({ ...source, select: true, request: Date.now() });
+    },
+    [sheets],
+  );
   // A sheet's own header row, among its first ten: the range's chip and table bring it along (#118).
   const headerRows = useMemo(() => {
     const rows = new Map<string, number | null>();
@@ -424,7 +421,14 @@ function Sheets({
         className="viewer-sheet relative flex min-h-0 flex-1 flex-col"
       >
         {find.bar}
-        {sheet && hasContent ? (
+        {sheet && isChartSheet ? (
+          <SheetChartSheet
+            drawings={sheet.layout?.drawings ?? []}
+            charts={charts}
+            t={t}
+            onSelectSource={selectChartSource}
+          />
+        ) : sheet && hasContent ? (
           <Grid
             key={active}
             sheet={sheet}
@@ -437,6 +441,8 @@ function Sheets({
             mark={found?.sheet === sheet.name ? mark : null}
             scrollTo={scrollTo?.sheet === sheet.name ? scrollTo : null}
             worked={worked && (worked.get(sheet.name)?.cells ?? NONE_WORKED)}
+            charts={charts}
+            onSelectSource={selectChartSource}
           />
         ) : (
           <ProblemLine
@@ -499,39 +505,6 @@ function Sheets({
 }
 
 /* Measuring text, for a CSV's column widths, text that spills into the next cells, and "####". */
-
-let measuring: CanvasRenderingContext2D | null = null;
-
-/** A font as the canvas takes it: concrete families, as `var()` means nothing there. */
-function canvasFont(font: FontStyle, fallbackPoints: number): string {
-  const size = ((font.size ?? fallbackPoints) * 4) / 3;
-  const family = font.name ? `"${officeFontName(font.name).replace(/["\\]/g, "")}", ` : "";
-  return `${font.italic ? "italic " : ""}${font.bold ? 700 : 400} ${size}px ${family}system-ui, sans-serif`;
-}
-
-function measure(text: string, font: string): number {
-  if (!measuring) measuring = globalThis.document.createElement("canvas").getContext("2d");
-  if (!measuring) return text.length * 7;
-  measuring.font = font;
-  return measuring.measureText(text).width;
-}
-
-/** How many lines text wraps to in `width` pixels, breaking at spaces as Excel does. */
-function wrappedLines(text: string, font: string, width: number): number {
-  let lines = 0;
-  for (const paragraph of text.split("\n")) {
-    lines++;
-    let line = 0;
-    for (const word of paragraph.split(/(?<=\s)/)) {
-      const size = measure(word, font);
-      if (line > 0 && line + measure(word.trimEnd(), font) > width) {
-        lines++;
-        line = size;
-      } else line += size;
-    }
-  }
-  return Math.max(1, lines);
-}
 
 /** What the grid draws for a sheet: its cells, styles, sizes and merges, worked out once. */
 interface Model {
@@ -694,6 +667,8 @@ function Grid({
   mark,
   scrollTo,
   worked,
+  charts,
+  onSelectSource,
 }: {
   sheet: Sheet;
   doc: Document;
@@ -707,6 +682,8 @@ function Grid({
   scrollTo: ScrollRequest | null;
   /** The values worked out for formulas the file saved no result for, by `cellIndex`; null while read. */
   worked: ReadonlyMap<number, string> | null;
+  charts: ReadonlyMap<string, ChartReadResult>;
+  onSelectSource: (source: ChartSourceRange) => void;
 }) {
   const t = useT();
   const step = useContext(QuoteStepContext);
@@ -892,6 +869,14 @@ function Grid({
     if (view.height !== element.clientHeight || view.width !== element.clientWidth) return;
     if (mark && !measured) return;
     applied.current = scrollTo;
+    if (scrollTo.select) {
+      setPick({
+        anchor: { row: scrollTo.top, column: scrollTo.left },
+        focus: { row: scrollTo.bottom, column: scrollTo.right },
+      });
+      setMenuAnchor(null);
+      keys.current?.focus();
+    }
     const frozenHeight = rows.start(model.frozen.rows + 1);
     const body = element.clientHeight - HEADER_HEIGHT - frozenHeight;
     const headers = { height: HEADER_HEIGHT, width: ROW_HEADER_WIDTH };
@@ -1566,21 +1551,18 @@ function Grid({
             )}
           </tbody>
         </table>
-        {!capturePlan &&
-          model.look?.drawings.map((drawing, index) => (
-            <Drawing
-              // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder
-              key={index}
-              drawing={drawing}
-              rows={rows}
-              columns={columns}
-              label={t}
-              // One anchored in the frozen panes lies over them, as it does in Excel.
-              raised={
-                drawing.from.row <= model.frozen.rows || drawing.from.column < model.frozen.columns
-              }
-            />
-          ))}
+        {!capturePlan && (
+          <SheetDrawingsLayer
+            drawings={model.look?.drawings}
+            charts={charts}
+            rows={rows}
+            columns={columns}
+            frozen={model.frozen}
+            view={view}
+            label={t}
+            onSelectSource={onSelectSource}
+          />
+        )}
         {mark && place && (
           <CitationMark
             mark={mark}

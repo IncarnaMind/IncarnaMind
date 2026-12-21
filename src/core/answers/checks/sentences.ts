@@ -81,6 +81,7 @@ import {
   withAboveNow,
 } from "./figureOccurrences";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
+import { updateMarkedChecks } from "./updateChecks";
 import type { WorkbookCells } from "./verifyTables";
 import { cellAround, rowCellOf } from "./workbookCellTree";
 
@@ -1235,34 +1236,20 @@ export function citationSentences(blocks: Y.XmlFragment): Map<
   return found;
 }
 
+/** Changes every matching check's result in one pass over the Note's marks (#4873). */
+export function updateChecks(
+  blocks: Y.XmlFragment,
+  ids: ReadonlySet<string>,
+  change: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
+): number {
+  return ids.size === 0 ? 0 : updateMarkedChecks(markedSentences(blocks), ids, change);
+}
+
 /** Changes a check's result where its mark is now; false when its mark has gone (its sentence was deleted). */
 export function updateCheck(
   blocks: Y.XmlFragment,
   id: string,
   change: (check: ClaimCheckAttributes) => ClaimCheckAttributes,
 ): boolean {
-  const marked = markedSentences(blocks).find((each) => each.check.id === id);
-  if (!marked) return false;
-  const changed = change(marked.check);
-  if (marked.element.nodeName === CHART_NODE) {
-    writeCheck(marked.element, changed);
-    return true;
-  }
-  for (const { node } of layout(marked.element)) {
-    if (node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE) {
-      const check = readClaimCheck(node.getAttribute(CLAIM_CHECK_MARK));
-      if (check?.id === id) writeCheck(node, changed);
-    }
-    if (!(node instanceof Y.XmlText)) continue;
-    let offset = 0;
-    for (const run of node.toDelta() as Run[]) {
-      const length = typeof run.insert === "string" ? run.insert.length : 1;
-      // Only where this check counts: one that lost to another on these words lands nowhere.
-      const counting = countingCheckOf(run.attributes);
-      if (counting && readClaimCheck(counting.attrs)?.id === id)
-        node.format(offset, length, { [counting.key]: storedCheck(changed) });
-      offset += length;
-    }
-  }
-  return true;
+  return updateChecks(blocks, new Set([id]), change) > 0;
 }

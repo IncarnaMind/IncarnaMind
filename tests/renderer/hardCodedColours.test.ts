@@ -52,9 +52,9 @@ const KEPT: Readonly<Record<string, { colours: readonly string[]; why: string }>
     colours: ["#000000"],
     why: "PowerPoint's default text colour, on the deck's own slide",
   },
-  "src/viewer/slides/ChartView.tsx": {
+  "src/viewer/charts/OfficeChartView.tsx": {
     colours: ["#d9d9d9", "#bfbfbf", "#595959", "#4472c4", "#ffffff"],
-    why: "Office's own chart colours, drawn on the deck's slide as PowerPoint draws them",
+    why: "Office's own chart colours, drawn on slides and workbooks as Office draws them",
   },
   "src/editor/wordLookCss.ts": {
     colours: [
