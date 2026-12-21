@@ -360,13 +360,14 @@ for (const [language, width] of [
     try {
       const { editor } = await askForCitedTable(window, scenarioDir, acmePath, language);
 
-      // Focus the Note editor and move up into the table's last row by keyboard.
+      // Focus the Note editor and jump to the end of the Note (the table's last row) by keyboard.
       await window.keyboard.press("Escape");
       await focusEditor(window, editor);
       await expect(editor).toBeFocused();
-      await window.keyboard.press("ControlOrMeta+End");
+      await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+      let inCell = false;
       for (let press = 0; press < 12; press++) {
-        const inCell = await window.evaluate(() => {
+        inCell = await window.evaluate(() => {
           const anchor = document.getSelection()?.anchorNode;
           const el = anchor instanceof Element ? anchor : anchor?.parentElement;
           return Boolean(el?.closest("td, th"));
@@ -374,6 +375,7 @@ for (const [language, width] of [
         if (inCell) break;
         await window.keyboard.press("ArrowUp");
       }
+      expect(inCell, "Caret did not reach a table cell before opening the table menu").toBe(true);
       await expect(window.getByTestId("table-menu")).toBeVisible();
       await window.keyboard.press("Shift+F10");
       const chartItem = window.getByTestId("block-actions").getByTestId("chart.fromTable");

@@ -1,5 +1,5 @@
 import { Extension, isMacOS } from "@tiptap/core";
-import { AllSelection, Plugin, TextSelection } from "@tiptap/pm/state";
+import { AllSelection, NodeSelection, Plugin, Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { flushDomObserver } from "./domObserver";
 
@@ -29,6 +29,34 @@ export function caretFromPage(view: EditorView, reveal = false): boolean {
   return true;
 }
 
+function documentEdge(
+  selection: EditorView["state"]["selection"],
+  event: KeyboardEvent,
+): "start" | "end" | null {
+  if (event.shiftKey || event.altKey) return null;
+  if (!selection.empty || selection instanceof NodeSelection) return null;
+  const mac = isMacOS();
+  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
+  if (event.key === (mac ? "ArrowUp" : "Home")) return "start";
+  if (event.key === (mac ? "ArrowDown" : "End")) return "end";
+  return null;
+}
+
+/**
+ * Moves directly through ProseMirror rather than `Selection.modify(documentboundary)` + `posAtDOM`,
+ * because Chromium lands on `.tableWrapper` after a trailing table where `posAtDOM` returns the
+ * table's start (#4838).
+ */
+function moveToDocumentEdge(view: EditorView, edge: "start" | "end"): boolean {
+  if (view.composing || !view.hasFocus()) return false;
+  const { selection, doc } = view.state;
+  const target = edge === "start" ? Selection.atStart(doc) : Selection.atEnd(doc);
+  if (!target.eq(selection)) {
+    view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
+  }
+  return true;
+}
+
 function movement(
   selection: EditorView["state"]["selection"],
   event: KeyboardEvent,
@@ -38,11 +66,6 @@ function movement(
     if (event.key === "ArrowLeft") return ["left", "character"];
     if (event.key === "ArrowRight") return ["right", "character"];
   }
-  if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const mac = isMacOS();
-  if (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return null;
-  if (event.key === (mac ? "ArrowUp" : "Home")) return ["backward", "documentboundary"];
-  if (event.key === (mac ? "ArrowDown" : "End")) return ["forward", "documentboundary"];
   return null;
 }
 
@@ -107,6 +130,8 @@ export const PageCaret = Extension.create({
           handleKeyDown(view, event) {
             if (event.isComposing) return false;
             if (focusCheckDue) readPageAfterKey(view);
+            const edge = documentEdge(view.state.selection, event);
+            if (edge) return moveToDocumentEdge(view, edge);
             const moved = moveOnKey(view, event);
             return caretFromPage(view, moved) && moved;
           },

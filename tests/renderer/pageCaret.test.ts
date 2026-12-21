@@ -42,7 +42,7 @@ afterEach(() => {
 const LINE = "The island routes sail every hour from the outer harbour pier.";
 
 /** A Note of one line, its match selected as find leaves it, and the page showing a caret at `at`. */
-function clickedInto(at: number | null, lines = [LINE]) {
+function clickedInto(at: number | null, lines = [LINE], syncOnCollapse = false) {
   const editor = new Editor({
     element: document.createElement("div"),
     extensions: [...editorExtensions(), PageCaret],
@@ -56,7 +56,7 @@ function clickedInto(at: number | null, lines = [LINE]) {
   editor.view.dispatch(
     editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, from + 18)),
   );
-  let text = editor.view.dom.querySelector("p")?.firstChild ?? null;
+  let text: Node | null = editor.view.dom.querySelector("p")?.firstChild ?? null;
   Object.defineProperty(editor.view, "hasFocus", { value: () => true });
   Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
     configurable: true,
@@ -85,11 +85,19 @@ function clickedInto(at: number | null, lines = [LINE]) {
         at = first ? 0 : (text?.textContent?.length ?? 0);
       },
       rangeCount: 0,
-      collapse() {},
+      collapse(node: Node, offset: number) {
+        if (!syncOnCollapse) return;
+        text = node;
+        at = offset;
+      },
       extend() {},
       addRange() {},
       removeAllRanges() {},
-      setBaseAndExtent() {},
+      setBaseAndExtent(an: Node, ao: number, fn: Node, fo: number) {
+        if (!syncOnCollapse || an !== fn || ao !== fo) return;
+        text = fn;
+        at = fo;
+      },
     }),
   });
   return editor;
@@ -176,7 +184,7 @@ test.each([
   "a newly focused %s editor keeps the document-edge move before Enter",
   (platform, end, home, modifiers) => {
     const last = "第二段。";
-    const editor = clickedInto(0, [LINE, last]);
+    const editor = clickedInto(0, [LINE, last], true);
     vi.stubGlobal("navigator", { platform });
     editor.commands.setTextSelection(1);
     press(editor, end, modifiers);
@@ -364,3 +372,123 @@ test("clicking into selected words right after focus returns keeps the caret thr
   expect(shown.anchorOffset).toBe(caret);
   expect(shown.focusOffset).toBe(caret);
 });
+
+test.each([
+  ["Linux x86_64", "End", "Home", { ctrlKey: true }],
+  ["MacIntel", "ArrowDown", "ArrowUp", { metaKey: true }],
+] as const)(
+  "%s document-edge shortcut reaches the last and first cell of a Note ending in a table (#4838)",
+  (platform, end, home, modifiers) => {
+    const editor = new Editor({
+      element: document.createElement("div"),
+      extensions: [...editorExtensions(), PageCaret],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "table",
+            content: [
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableHeader",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "Quarter" }] }],
+                  },
+                  {
+                    type: "tableHeader",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "2025" }] }],
+                  },
+                ],
+              },
+              {
+                type: "tableRow",
+                content: [
+                  {
+                    type: "tableCell",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "Q4" }] }],
+                  },
+                  {
+                    type: "tableCell",
+                    content: [{ type: "paragraph", content: [{ type: "text", text: "401.2" }] }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    editors.push(editor);
+    vi.stubGlobal("navigator", { platform });
+    Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+
+    const wrapper = editor.view.dom.querySelector(".tableWrapper");
+    const firstText = editor.view.dom.querySelector("th p")?.firstChild ?? null;
+    expect(wrapper).not.toBeNull();
+    expect(firstText).not.toBeNull();
+
+    // Match Chromium: Selection.modify(documentboundary) on a trailing table lands on .tableWrapper
+    // offset 1 (outside any cell), where ProseMirror's posAtDOM returns 1 (start of the table).
+    const shown: {
+      anchorNode: Node | null;
+      anchorOffset: number;
+      focusNode: Node | null;
+      focusOffset: number;
+    } = {
+      anchorNode: firstText,
+      anchorOffset: 0,
+      focusNode: firstText,
+      focusOffset: 0,
+    };
+    Object.defineProperty(editor.view.dom.ownerDocument, "getSelection", {
+      configurable: true,
+      value: () => ({
+        ...shown,
+        get isCollapsed() {
+          return shown.anchorNode === shown.focusNode && shown.anchorOffset === shown.focusOffset;
+        },
+        modify(_alter: string, direction: string, granularity: string) {
+          if (granularity === "documentboundary" && wrapper) {
+            const offset = direction === "forward" ? wrapper.childNodes.length : 0;
+            Object.assign(shown, {
+              anchorNode: wrapper,
+              anchorOffset: offset,
+              focusNode: wrapper,
+              focusOffset: offset,
+            });
+          }
+        },
+        rangeCount: 1,
+        collapse(node: Node, offset: number) {
+          Object.assign(shown, {
+            anchorNode: node,
+            anchorOffset: offset,
+            focusNode: node,
+            focusOffset: offset,
+          });
+        },
+        extend() {},
+        addRange() {},
+        removeAllRanges() {},
+        setBaseAndExtent(an: Node, ao: number, fn: Node, fo: number) {
+          Object.assign(shown, {
+            anchorNode: an,
+            anchorOffset: ao,
+            focusNode: fn,
+            focusOffset: fo,
+          });
+        },
+      }),
+    });
+
+    const firstCellPos = editor.state.selection.from;
+    press(editor, end, modifiers);
+    expect(editor.state.selection.$from.parent.textContent).toBe("401.2");
+    expect(editor.state.selection.from).toBeGreaterThan(firstCellPos);
+
+    press(editor, home, modifiers);
+    expect(editor.state.selection.$from.parent.textContent).toBe("Quarter");
+    expect(editor.state.selection.from).toBe(firstCellPos);
+  },
+);
