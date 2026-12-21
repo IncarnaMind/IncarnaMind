@@ -104,10 +104,11 @@ export interface AgentMindCheck extends AgentCheckedNote {
   message?: string;
 }
 
-/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+/** Deduplicated structural frame shared by sentences in a check response (#3973, #4873). */
 export interface AgentCheckFrame {
   id: number;
   heading?: string;
+  opening?: string;
   above?: string;
   table?: string;
   headers?: string;
@@ -188,6 +189,8 @@ export interface AgentReportInput {
     replaced?: ReportCiteInput[];
     /** The change that makes the sentence state what its quotes say (#3715). */
     change?: ClaimChange;
+    /** True when the sentence cannot be read without its frame's `opening` lines (#4873). */
+    opening?: boolean;
   }[];
   /**
    * For a workbook, what each row of `sheets` without figures applies to: "all", every figure on

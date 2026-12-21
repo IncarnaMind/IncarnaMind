@@ -155,7 +155,11 @@ interface Way {
  * The User's own AI's check of the Note, over `check_mind_yourself` and `report_check`: each
  * claim Supported. The sentences it checks, and the frame each was handed out with.
  */
-async function outsideCheck({ agent, cite }: Harbours, mindId: string) {
+async function outsideCheck(
+  { agent, cite }: Harbours,
+  mindId: string,
+  options?: { tieOpening?: boolean },
+) {
   const checked: string[] = [];
   const frames = new Map<string, SentenceFrame | undefined>();
   for (;;) {
@@ -174,7 +178,13 @@ async function outsideCheck({ agent, cite }: Harbours, mindId: string) {
       task: drawn.task,
       results: sentences.map(({ n, text }) =>
         claims(text)
-          ? { n, verdict: "supported", cites: [cite], explanation: "Stated in Harbours." }
+          ? {
+              n,
+              verdict: "supported",
+              cites: [cite],
+              explanation: "Stated in Harbours.",
+              ...(options?.tieOpening && { opening: true }),
+            }
           : { n, verdict: "nothing to check" },
       ),
     });
@@ -695,8 +705,36 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect(await it.again()).toEqual(sorted(ALDER, BIRCH));
   });
 
-  // protects=the lines before a Note's first heading frame every sentence under its headings (#3986); fails_when=an opening line edited leaves the sentences under the headings Supported
+  // protects=the lines before a Note's first heading frame every section when tied (or in Check this Note) and keep every result when untied (#3986, #4873); fails_when=a tied opening line edit leaves sentences Supported or an untied opening line edit asks for a new check
   test("an opening line before the first heading frames every section", async () => {
+    if (way === OUTSIDE) {
+      const untied = await note(["All harbours keep summer hours.", SECTIONS].join("\n\n"));
+      retype(
+        untied.client,
+        "paragraph",
+        "All harbours keep summer hours.",
+        "All harbours keep winter hours.",
+      );
+      expect((await untied.seen()).again).toEqual([]);
+
+      const tiedWay: Way = {
+        name: "the User's own AI (tied opening)",
+        check: async (h, mindId) => (await outsideCheck(h, mindId, { tieOpening: true })).checked,
+      };
+      const tied = await checkedNote(
+        await harbours(),
+        tiedWay,
+        ["All harbours keep summer hours.", SECTIONS].join("\n\n"),
+      );
+      retype(
+        tied.client,
+        "paragraph",
+        "All harbours keep summer hours.",
+        "All harbours keep winter hours.",
+      );
+      expect((await tied.seen()).again).toEqual(sorted(ALDER, BIRCH, CEDAR));
+      return;
+    }
     const it = await note(["All harbours keep summer hours.", SECTIONS].join("\n\n"));
     retype(
       it.client,
@@ -707,14 +745,22 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     expect((await it.seen()).again).toEqual(sorted(ALDER, BIRCH, CEDAR));
   });
 
-  // protects=the Note's opening line and an enclosing section's opening line frame a sentence however much prose stands above it in its own section, which its frame doesn't hold: an edit to them asks a new check of it, and that check settles it (#3986); fails_when=the sentence's own section's prose uses up the room, the opening line is left out of what frames it, and its edit leaves the mark Supported
+  // protects=the Note's opening line and an enclosing section's opening line frame a sentence however much prose stands above it in its own section when tied (#3986, #4873); fails_when=the sentence's own section's prose uses up the room, the opening line is left out of what frames it, and its edit leaves a tied mark Supported
   test.each([
     ["the Note's opening line", OPENED_LONG],
     ["an H1's opening line", UNDER_LONG_H2],
   ])(
     "%s frames a sentence after 2,000 characters of its own section's prose",
     async (_, markdown) => {
-      const it = await note(markdown);
+      const activeWay: Way =
+        way === OUTSIDE
+          ? {
+              name: "the User's own AI (tied opening)",
+              check: async (h, mindId) =>
+                (await outsideCheck(h, mindId, { tieOpening: true })).checked,
+            }
+          : way;
+      const it = await checkedNote(await harbours(), activeWay, markdown);
       expect((await it.seen()).marks[ALDER]).toBe("supported");
       retype(it.client, "paragraph", USD, EUR);
       expect((await it.seen()).marks[ALDER]).toBe("needs-recheck (context)");
@@ -832,9 +878,9 @@ describe.each([OUTSIDE, BUILT_IN])("checked by $name", (way) => {
     retype(it.client, "paragraph", ALDER, "The Alder ferry opens each day.");
     expect(await it.again()).toEqual(["The Alder ferry opens each day."]);
     const stored = storedChecks(it.client);
-    expect(stored.get("The Alder ferry opens each day.")?.judgedWith).toEqual({
-      framing: expect.any(String),
-    });
+    expect(stored.get("The Alder ferry opens each day.")?.judgedWith).toEqual(
+      way === OUTSIDE ? { frame: expect.any(String) } : { framing: expect.any(String) },
+    );
     expect(stored.get(BIRCH)?.judgedWith).toBeUndefined();
   });
 
@@ -962,13 +1008,21 @@ const PINNED_DIGESTS = [
   [DOGWOOD, { framing: "_A-PylD1b9M1_oEdGa8poJ" }],
 ];
 
-// protects=what a Note's results store as what framed each sentence stays as the builds before wrote it: these digests are in Users' Notes, and a change to what `sentenceContext` reads or bounds turns every checked Note's marks to Needs re-check on upgrade, so such a change comes with a new digest version and a migration for the marks under the old one (#3986); fails_when=a change to the framing's rules, bounds, normalization or hashing changes a stored digest
+const PINNED_FRAME_DIGESTS = [
+  [ALDER, { frame: "yWpPnyjMIDV_OpZR_d-JHx" }],
+  [BIRCH, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
+  [CEDAR, { frame: "QwUMVIqyoOVeaCaE_Cv1vZ" }],
+  [PELLIN_FERRY, { frame: "Hiv_QGkmA2dxMbS6JBEoaj" }],
+  [DOGWOOD, { frame: "5qrVDL8_N_6KU_HnpHRoXx" }],
+];
+
+// protects=what a Note's results store as what framed each sentence stays compatible across upgrades: legacy `framing` digests stay untouched for old results and Check this Note, while outside checks store structural `frame` digests (#3986, #4873); fails_when=a change to the framing's rules, bounds, normalization or hashing changes a stored digest
 test.each([OUTSIDE, BUILT_IN])(
   "a Note checked by $name stores the framing digests earlier builds stored",
   async (way) => {
     const it = await checkedNote(await harbours(), way, PINNED);
     expect([...storedChecks(it.client)].map(([text, check]) => [text, check.judgedWith])).toEqual(
-      PINNED_DIGESTS,
+      way === OUTSIDE ? PINNED_FRAME_DIGESTS : PINNED_DIGESTS,
     );
   },
 );
@@ -1485,17 +1539,17 @@ describe("the frame the User's own AI is handed with a sentence", () => {
     ["an H1's opening line", UNDER_LONG_H2],
   ])("%s, past 2,000 characters of the sentence's own section's prose", async (_, markdown) => {
     const { frames } = await handedOut(markdown);
-    expect(frames.get(ALDER)?.above).toContain(USD);
+    expect(frames.get(ALDER)?.opening).toContain(USD);
   });
 
-  // protects=a list's own section's lines lead into it, so they take the room first, nearest first, and a list after 2,000 characters of them is framed and recorded as before (#3986); fails_when=a list's frame or stored digest changes, or its own lines give way to the Note's opening line
+  // protects=a list's own section's lines lead into it, so they take the room first, nearest first, and a list after 2,000 characters of them is framed and recorded in `frame` (#3986, #4873); fails_when=a list's frame or stored digest changes, or its own lines give way to the Note's opening line
   test("a list after 2,000 characters of its own section's prose is framed by them, as before", async () => {
     const { frames, client } = await handedOut(LISTED_LONG);
     expect(frames.get(ALDER)?.above).not.toContain(USD);
     expect(frames.get(ALDER)?.above).toContain(LOG.at(-1));
     expect([...storedChecks(client)].map(([text, check]) => [text, check.judgedWith])).toEqual([
-      [ALDER, { framing: "briQ8Q_xe15IR8I3yWj5Y9" }],
-      [BIRCH, { framing: "briQ8Q_xe15IR8I3yWj5Y9" }],
+      [ALDER, { frame: "05kT7_rRjl051n7hh19E6T" }],
+      [BIRCH, { frame: "05kT7_rRjl051n7hh19E6T" }],
     ]);
   });
 });

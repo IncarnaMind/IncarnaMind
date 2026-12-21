@@ -292,19 +292,17 @@ class Converter {
         return "";
       case "mrow":
         return this.row(children);
-      case "mi": {
+      case "mi":
+      case "mo": {
+        if (children.length > 0) return this.sequence(node.children);
         const text = textOf(node);
-        const variant = node.attributes.mathvariant;
-        // A one-letter identifier is italic; a name such as "sin" is upright.
-        const style = variant ? VARIANTS[variant] : [...text].length > 1 ? { sty: "p" } : {};
+        if (node.name === "mo") return run(text);
+        const style =
+          VARIANTS[node.attributes.mathvariant ?? ""] ?? ([...text].length > 1 ? { sty: "p" } : {});
         return run(text, style as RunStyle);
       }
       case "mn":
         return run(textOf(node), VARIANTS[node.attributes.mathvariant ?? ""] ?? {});
-      case "mo":
-        // An operator made of other parts, e.g. `\mathop{\mathrm{Res}}`.
-        if (children.length > 0) return this.sequence(node.children);
-        return run(textOf(node));
       case "mtext":
         return run(textOf(node), { text: true });
       case "ms":

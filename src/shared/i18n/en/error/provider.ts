@@ -9,6 +9,7 @@ export const messages = {
     "This key has a character keys don’t use ({character}). Paste it again.",
   "error.provider.keyMissing": "Enter an API key for {provider}.",
   "error.provider.modelMissing": "Enter a model name.",
+  "error.provider.notePicksRequest": "That isn’t a list of notes’ models IncarnaMind can read.",
   "error.provider.ollamaCantOpen":
     "This computer can’t open Ollama from here. Get it from ollama.com.",
   "error.provider.ollamaCloud": "{model} runs on ollama.com, not here. Choose a local model.",

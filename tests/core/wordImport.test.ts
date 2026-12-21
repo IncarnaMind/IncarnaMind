@@ -283,7 +283,7 @@ describe("a Word file becomes a Mind", () => {
           ),
           paragraph(textBox(["At a glance", "Route: a partner"])),
           paragraph(
-            `${run("Energy ")}<m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath>${run(" holds.")}<w:r><w:footnoteReference w:id="1"/></w:r>`,
+            `${run("Energy ")}<m:oMath><m:r><m:t>E=mc</m:t></m:r></m:oMath>${run(" and ")}<m:oMath><m:borderBox><m:borderBoxPr><m:strikeH m:val="1"/></m:borderBoxPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:borderBox></m:oMath>${run(" holds.")}<w:r><w:footnoteReference w:id="1"/></w:r>`,
           ),
           '<w:sdt><w:sdtPr><w:docPartObj><w:docPartGallery w:val="Table of Contents"/></w:docPartObj></w:sdtPr><w:sdtContent><w:p><w:r><w:t>Contents</w:t></w:r></w:p><w:p><w:r><w:t>1 Summary</w:t></w:r></w:p></w:sdtContent></w:sdt>',
           '<w:altChunk r:id="rIdChunk"/>',
@@ -323,7 +323,7 @@ describe("a Word file becomes a Mind", () => {
         source: "mc:AlternateContent#0",
         info: { display: true },
       },
-      { kind: "equation", label: "E=mc", text: "", source: "m:oMath#0" },
+      { kind: "equation", label: "x", text: "", source: "m:oMath#1" },
       {
         kind: "control",
         label: "",
@@ -365,7 +365,7 @@ describe("a Word file becomes a Mind", () => {
       "Party: Fenwick Studios7",
       "At a glance",
       "Route: a partner",
-      "Energy E=mc holds.",
+      "Energy $E=mc$ and x holds.",
       "Einstein, 1905.",
       "1 Summary",
       "Page 1",

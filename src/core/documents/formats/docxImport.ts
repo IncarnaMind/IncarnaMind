@@ -94,6 +94,8 @@ import {
 } from "./docxPackage";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
+import { ommlToLatex, standaloneOmml } from "./omml";
+import { equationFormSignature } from "./ommlNormalise";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -1261,6 +1263,22 @@ class Reader {
     return this.listTracker.listOf(styleId, pPr, asHeading);
   }
 
+  private inNote = false;
+  private keepMathAsAtom = false;
+  private readonly equationForms = new Map<string, string>();
+
+  /** First form of a LaTeX (per kind) converts; a later one with different XML stays a kept atom (#1037). */
+  private acceptEquationForm(kind: "inline" | "display", latex: string, el: XmlElement): boolean {
+    const key = `${kind}:${latex}`;
+    const form = equationFormSignature(el);
+    const first = this.equationForms.get(key);
+    if (first === undefined) {
+      this.equationForms.set(key, form);
+      return true;
+    }
+    return first === form;
+  }
+
   private paragraph(p: XmlElement, inCell: boolean): Item {
     const startDepth = this.carry;
     const endDepth = fieldBalance(p, startDepth);
@@ -1281,6 +1299,19 @@ class Reader {
     const styleId = (pPr && child(pPr, "w:pStyle")?.attrs["w:val"]) ?? this.styles.defaultId;
     const level = this.headingLevel(styleId, pPr);
     const list = this.listOf(styleId, pPr, level !== null);
+    const displayLatex =
+      level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
+        ? standaloneOmml(p, pPr)
+        : null;
+    if (displayLatex !== null && this.acceptEquationForm("display", displayLatex, p)) {
+      const id = newId();
+      this.sources.set(id, this.sourceOf(p));
+      this.report.paragraphs++;
+      return {
+        node: { type: "blockMath", attrs: { [BLOCK_ID_ATTRIBUTE]: id, latex: displayLatex } },
+        list: null,
+      };
+    }
     this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const node =
       level === null
@@ -1290,7 +1321,13 @@ class Reader {
     this.pending = [];
     this.fieldDepth = 0;
     this.field = null;
-    this.inline(p, [], node.content);
+    const prevKeep = this.keepMathAsAtom;
+    if (displayLatex !== null) this.keepMathAsAtom = true;
+    try {
+      this.inline(p, [], node.content);
+    } finally {
+      this.keepMathAsAtom = prevKeep;
+    }
     this.commentPlaces.paragraph(node.content);
     const unfinished = this.takeField();
     if (unfinished) {
@@ -1553,16 +1590,22 @@ class Reader {
           out.push(this.bookmark(element));
           break;
         case "m:oMath":
-          out.push(this.atom("equation", this.place(element), { label: mathText(element) }));
+        case "m:oMathPara": {
+          const latex = this.inNote || this.keepMathAsAtom ? null : ommlToLatex(element, false);
+          if (latex !== null && this.acceptEquationForm("inline", latex, element)) {
+            const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
+            this.origins.set(mathNode, element);
+            out.push(mathNode);
+          } else {
+            out.push(
+              this.atom("equation", this.place(element), {
+                label: mathText(element),
+                ...(element.name === "m:oMathPara" && { info: { display: true } }),
+              }),
+            );
+          }
           break;
-        case "m:oMathPara":
-          out.push(
-            this.atom("equation", this.place(element), {
-              label: mathText(element),
-              info: { display: true },
-            }),
-          );
-          break;
+        }
         default:
           if (TRANSPARENT.has(element.name)) this.inline(element, marks, out);
           else if (RANGES.has(element.name)) out.push(this.atom("range", this.place(element), {}));
@@ -1852,36 +1895,41 @@ class Reader {
    * note keeps as is.
    */
   noteParagraphs(note: XmlElement): NoteParagraph[] | null {
-    for (const element of walk(note)) {
-      const { name } = element;
-      if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
-    }
-    const paragraphs: NoteParagraph[] = [];
-    let waiting: NodeJSON[] = [];
-    for (const element of elements(note)) {
-      if (element.name === "w:p") {
-        if (fieldBalance(element, 0) !== 0) return null;
-        this.field = null;
-        this.fieldDepth = 0;
-        this.paragraphLook = this.look.paragraph(element, null);
-        const content = waiting;
-        waiting = [];
-        this.inline(element, [], content);
-        paragraphs.push({ element, content });
-      } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
-        waiting.push(this.bookmark(element));
-      } else if (RANGES.has(element.name)) {
-        waiting.push(this.atom("range", this.place(element), {}));
-      } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
-        return null;
+    this.inNote = true;
+    try {
+      for (const element of walk(note)) {
+        const { name } = element;
+        if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
       }
+      const paragraphs: NoteParagraph[] = [];
+      let waiting: NodeJSON[] = [];
+      for (const element of elements(note)) {
+        if (element.name === "w:p") {
+          if (fieldBalance(element, 0) !== 0) return null;
+          this.field = null;
+          this.fieldDepth = 0;
+          this.paragraphLook = this.look.paragraph(element, null);
+          const content = waiting;
+          waiting = [];
+          this.inline(element, [], content);
+          paragraphs.push({ element, content });
+        } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
+          waiting.push(this.bookmark(element));
+        } else if (RANGES.has(element.name)) {
+          waiting.push(this.atom("range", this.place(element), {}));
+        } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
+          return null;
+        }
+      }
+      const last = paragraphs.at(-1);
+      if (!last) return null;
+      last.content.push(...waiting);
+      return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
+        ? paragraphs
+        : null;
+    } finally {
+      this.inNote = false;
     }
-    const last = paragraphs.at(-1);
-    if (!last) return null;
-    last.content.push(...waiting);
-    return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
-      ? paragraphs
-      : null;
   }
 
   // -------------------------------------------------------------------------
