@@ -53,12 +53,7 @@ export interface ImportCheck {
 }
 
 /** Text compared without its spacing, with Word/KaTeX math character equivalents normalised. */
-const normal = (text: string) =>
-  text
-    .replace(/[\s­]/g, "")
-    .replace(/[‑−]/g, "-")
-    .replace(/∣/g, "|")
-    .replace(/[⏞⏟∑∏∐∫∬∭∮]/g, "");
+const normal = (text: string) => text.replace(/[\s­]/g, "").replace(/[‑−]/g, "-").replace(/∣/g, "|");
 
 /**
  * The text a Mind's nodes keep, in order: atoms by what they show or hold.
@@ -94,14 +89,22 @@ function mindText(nodes: readonly NodeJSON[], into = { shown: "", struck: "" }, 
   return into;
 }
 
-/** An element without what it moved away, which the Document reader reads as if it were still there. */
-const withoutMoves = (node: XmlElement): XmlElement => ({
-  ...node,
-  children: node.children.flatMap((each): XmlNode[] => {
-    if (typeof each === "string") return [each];
-    return each.name === "w:moveFrom" ? [] : [withoutMoves(each)];
-  }),
-});
+/**
+ * An element without what it moved away (which the Document reader reads as if still there) and
+ * without alignment `&` markers inside `<m:eqArr>` runs (which align columns rather than print).
+ */
+const withoutMoves = (node: XmlElement, inEqArr = false): XmlElement => {
+  const eqArr = inEqArr || node.name === "m:eqArr";
+  return {
+    ...node,
+    children: node.children.flatMap((each): XmlNode[] => {
+      if (typeof each === "string") {
+        return [eqArr && node.name === "m:t" ? each.replaceAll("&", "") : each];
+      }
+      return each.name === "w:moveFrom" ? [] : [withoutMoves(each, eqArr)];
+    }),
+  };
+};
 
 /** What the import made editable and kept as is, in one line. */
 function counts(report: WordImportReport, changes: number): string {

@@ -99,7 +99,9 @@ export const OMML_SYMBOLS: Readonly<Record<string, string>> = {
   "⋱": "\\ddots",
   "′": "'",
   "″": "''",
-  "°": "^\\circ",
+  "°": "\\text{°}",
+  "⟹": "\\Longrightarrow",
+  "∖": "\\setminus",
   "∠": "\\angle",
   "⊥": "\\perp",
   "∥": "\\parallel",
@@ -246,6 +248,21 @@ export const OMML_SCRIPTS: Readonly<Record<string, string>> = {
   "sans-serif": "\\mathsf",
 };
 
+export const OMML_INTEGRALS: ReadonlySet<string> = new Set(["∫", "∬", "∭", "∮"]);
+
+export const OMML_BORDER_FLAGS: readonly string[] = [
+  "m:hideTop",
+  "m:hideBot",
+  "m:hideLeft",
+  "m:hideRight",
+  "m:strikeH",
+  "m:strikeV",
+  "m:strikeBLTR",
+  "m:strikeTLBR",
+];
+
+export const OMML_TRACKED_TAGS = ["w:ins", "w:del", "w:moveFrom", "w:moveTo"] as const;
+
 export function escapeLatexText(text: string): string {
   return text
     .replace(/\\/g, "\\textbackslash ")
@@ -262,8 +279,12 @@ export function convertMathText(raw: string): string {
       out += mapped.startsWith("\\") && /[A-Za-z]$/.test(mapped) ? `${mapped} ` : mapped;
       continue;
     }
-    if ("\\{}$%#&".includes(ch)) out += `\\${ch}`;
-    else if (ch === "\u00A0") out += "\\ ";
+    if ("{}$%#&".includes(ch)) out += `\\${ch}`;
+    else if (ch === "_") out += "\\_";
+    else if (ch === "^") out += "\\text{\\textasciicircum }";
+    else if (ch === "~") out += "\\text{\\textasciitilde }";
+    else if (ch === "\\") out += "\\text{\\textbackslash }";
+    else if (ch === " " || ch === "\u00A0") out += "\\ ";
     else out += ch;
   }
   return out;

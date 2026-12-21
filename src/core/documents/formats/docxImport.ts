@@ -1406,6 +1406,8 @@ class Reader {
     };
   }
 
+  private inNote = false;
+
   private paragraph(p: XmlElement, inCell: boolean): Item {
     const startDepth = this.carry;
     const endDepth = fieldBalance(p, startDepth);
@@ -1712,7 +1714,7 @@ class Reader {
           break;
         case "m:oMath":
         case "m:oMathPara": {
-          const latex = ommlToLatex(element, false);
+          const latex = this.inNote ? null : ommlToLatex(element, false);
           if (latex !== null) {
             const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
             this.origins.set(mathNode, element);
@@ -2016,36 +2018,41 @@ class Reader {
    * note keeps as is.
    */
   noteParagraphs(note: XmlElement): NoteParagraph[] | null {
-    for (const element of walk(note)) {
-      const { name } = element;
-      if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
-    }
-    const paragraphs: NoteParagraph[] = [];
-    let waiting: NodeJSON[] = [];
-    for (const element of elements(note)) {
-      if (element.name === "w:p") {
-        if (fieldBalance(element, 0) !== 0) return null;
-        this.field = null;
-        this.fieldDepth = 0;
-        this.paragraphLook = this.look.paragraph(element, null);
-        const content = waiting;
-        waiting = [];
-        this.inline(element, [], content);
-        paragraphs.push({ element, content });
-      } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
-        waiting.push(this.bookmark(element));
-      } else if (RANGES.has(element.name)) {
-        waiting.push(this.atom("range", this.place(element), {}));
-      } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
-        return null;
+    this.inNote = true;
+    try {
+      for (const element of walk(note)) {
+        const { name } = element;
+        if (CHANGES.has(name) || CHANGE_RANGES.has(name) || name in KEPT_CHANGES) return null;
       }
+      const paragraphs: NoteParagraph[] = [];
+      let waiting: NodeJSON[] = [];
+      for (const element of elements(note)) {
+        if (element.name === "w:p") {
+          if (fieldBalance(element, 0) !== 0) return null;
+          this.field = null;
+          this.fieldDepth = 0;
+          this.paragraphLook = this.look.paragraph(element, null);
+          const content = waiting;
+          waiting = [];
+          this.inline(element, [], content);
+          paragraphs.push({ element, content });
+        } else if (element.name === "w:bookmarkStart" || element.name === "w:bookmarkEnd") {
+          waiting.push(this.bookmark(element));
+        } else if (RANGES.has(element.name)) {
+          waiting.push(this.atom("range", this.place(element), {}));
+        } else if (!IGNORED.has(element.name) && !PROPERTIES.has(element.name)) {
+          return null;
+        }
+      }
+      const last = paragraphs.at(-1);
+      if (!last) return null;
+      last.content.push(...waiting);
+      return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
+        ? paragraphs
+        : null;
+    } finally {
+      this.inNote = false;
     }
-    const last = paragraphs.at(-1);
-    if (!last) return null;
-    last.content.push(...waiting);
-    return paragraphs.every((paragraph) => paragraph.content.every(holdsInFootnote))
-      ? paragraphs
-      : null;
   }
 
   // -------------------------------------------------------------------------

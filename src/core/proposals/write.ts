@@ -107,6 +107,7 @@ import {
   type Step,
   splitWords,
 } from "./diff";
+import { inlineFormulaClose } from "./inlineFormula";
 import { keptComments, withoutProposals } from "./newWordMarks";
 import {
   CITING,
@@ -1337,10 +1338,9 @@ function newParagraphs(
       at = match.index + match[0].length;
       const [, footnote, citation, missing, figure] = match;
       if (match[0] === "$") {
-        const nl = paragraph.indexOf("\n", at);
-        const close = formulas.size > 0 ? paragraph.indexOf("$", at) : -1;
-        const formula = close > at && (nl === -1 || close < nl) ? paragraph.slice(at, close) : null;
-        if (formula !== null && formulas.has(formula)) {
+        const close = inlineFormulaClose(paragraph, at, formulas);
+        if (close > at) {
+          const formula = paragraph.slice(at, close);
           tokens.push({
             key: keyOf.math(formula),
             node: { name: MATH, attributes: { latex: formula } },
