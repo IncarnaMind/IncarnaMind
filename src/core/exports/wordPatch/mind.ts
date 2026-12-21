@@ -368,7 +368,7 @@ function collect(
       into.push({
         node,
         kind,
-        key: kind === "other" ? null : key,
+        key: kind === "other" && node.type !== "blockMath" ? null : key,
         list,
         inListText: inListText && node.type === "paragraph",
         pending: inner.pending,

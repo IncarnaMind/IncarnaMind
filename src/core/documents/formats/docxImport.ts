@@ -81,6 +81,7 @@ import {
 } from "./docxPackage";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
+import { ommlToLatex, standaloneOmml } from "./omml";
 import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -1425,6 +1426,19 @@ class Reader {
     const styleId = (pPr && child(pPr, "w:pStyle")?.attrs["w:val"]) ?? this.styles.defaultId;
     const level = this.headingLevel(styleId, pPr);
     const list = level === null ? this.listOf(styleId, pPr) : null;
+    const displayLatex =
+      level === null && list === null && this.pending.length === 0 && this.openComments.size === 0
+        ? standaloneOmml(p, pPr)
+        : null;
+    if (displayLatex !== null) {
+      const id = newId();
+      this.sources.set(id, this.sourceOf(p));
+      this.report.paragraphs++;
+      return {
+        node: { type: "blockMath", attrs: { [BLOCK_ID_ATTRIBUTE]: id, latex: displayLatex } },
+        list: null,
+      };
+    }
     this.paragraphLook = this.look.paragraph(p, this.tableLook);
     const node =
       level === null
@@ -1697,16 +1711,18 @@ class Reader {
           out.push(this.bookmark(element));
           break;
         case "m:oMath":
-          out.push(this.atom("equation", this.place(element), { label: mathText(element) }));
-          break;
-        case "m:oMathPara":
+        case "m:oMathPara": {
+          const latex = ommlToLatex(element, false);
           out.push(
-            this.atom("equation", this.place(element), {
-              label: mathText(element),
-              info: { display: true },
-            }),
+            latex !== null
+              ? { type: "inlineMath", attrs: { latex } }
+              : this.atom("equation", this.place(element), {
+                  label: mathText(element),
+                  ...(element.name === "m:oMathPara" && { info: { display: true } }),
+                }),
           );
           break;
+        }
         default:
           if (TRANSPARENT.has(element.name)) this.inline(element, marks, out);
           else if (RANGES.has(element.name)) out.push(this.atom("range", this.place(element), {}));

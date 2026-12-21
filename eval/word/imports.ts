@@ -31,6 +31,7 @@ import {
   type XmlElement,
   type XmlNode,
 } from "../../src/core/documents/formats/xml";
+import { latexToOmml } from "../../src/core/exports/math";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { readProposalAttribute } from "../../src/shared/proposals";
@@ -76,6 +77,12 @@ function mindText(nodes: readonly NodeJSON[], into = { shown: "", struck: "" }, 
       else if (!["comment", "footnote", "endnote"].includes(atom.kind)) {
         into.shown += `${atom.label}${atom.text}`;
       }
+    } else if (node.type === "inlineMath" || node.type === "blockMath") {
+      const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
+      const omml = latex ? latexToOmml(latex, node.type === "blockMath") : null;
+      const text = omml ? textIn(parseXml(omml)) : latex;
+      if (removed) into.struck += text;
+      else into.shown += text;
     }
     if (node.content) mindText(node.content, into, removed);
   }

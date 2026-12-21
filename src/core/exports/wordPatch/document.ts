@@ -67,6 +67,10 @@ import {
   trackBlocks,
 } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
+import { bookmarkParagraph } from "./bookmark";
+
+export { bookmarkParagraph };
+
 import { type Counterpart, counterpartsOf, type ListPlace } from "./mind";
 import {
   alignTokens,
@@ -182,75 +186,6 @@ const CELL_ORDER = [
 ];
 
 const isTable = (element: XmlElement | null | undefined) => element?.name === "w:tbl";
-
-/** The next `<w:pPr>` opening tag, not a `<w:pPrChange>` inside one. */
-function nextParagraphProperties(xml: string, from: number): number {
-  let at = from;
-  while (at < xml.length) {
-    const found = xml.indexOf("<w:pPr", at);
-    if (found === -1) return -1;
-    const next = xml[found + 6];
-    if (
-      next === ">" ||
-      next === "/" ||
-      next === " " ||
-      next === "\n" ||
-      next === "\t" ||
-      next === "\r"
-    )
-      return found;
-    at = found + 6;
-  }
-  return -1;
-}
-
-/** Whether the tag starting at `at` closes itself, as an empty element can. */
-function closesItself(xml: string, at: number): boolean {
-  const end = xml.indexOf(">", at);
-  return end !== -1 && xml[end - 1] === "/";
-}
-
-/**
- * Writes a bookmark into a paragraph after its properties, so Word's schema
- * order holds even when a tracked formatting change nests another `pPr`
- * inside them. A bookmark taken for the paragraph's only content, before
- * its properties, is invalid and breaks the file.
- */
-export function bookmarkParagraph(xml: string, bookmark: { id: number; name: string }): string {
-  const open = xml.indexOf(">") + 1;
-  const close = xml.lastIndexOf("</w:p>");
-  if (open <= 0 || close === -1) return xml;
-  let insertAt = open;
-  const exact = xml.startsWith("<w:pPr", open) && /[\s>/]/.test(xml[open + 6] ?? "");
-  if (exact && closesItself(xml, open)) {
-    insertAt = xml.indexOf(">", open) + 1;
-  } else if (exact) {
-    const tagEnd = xml.indexOf(">", open) + 1;
-    let depth = 1;
-    let at = tagEnd;
-    while (at < xml.length) {
-      const nextOpen = nextParagraphProperties(xml, at);
-      const nextClose = xml.indexOf("</w:pPr>", at);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        if (closesItself(xml, nextOpen)) {
-          at = xml.indexOf(">", nextOpen) + 1;
-          continue;
-        }
-        depth++;
-        at = nextOpen + 6;
-      } else {
-        at = nextClose + 8;
-        depth--;
-        if (depth === 0) {
-          insertAt = at;
-          break;
-        }
-      }
-    }
-  }
-  return `${xml.slice(0, insertAt)}<w:bookmarkStart w:id="${bookmark.id}" w:name="${bookmark.name}"/>${xml.slice(insertAt, close)}<w:bookmarkEnd w:id="${bookmark.id}"/>${xml.slice(close)}`;
-}
 
 export class DocumentPatch {
   private readonly text: string;
@@ -503,7 +438,10 @@ export class DocumentPatch {
           for (const cell of row.content ?? [])
             yield* this.pieces(this.currentOf(cell.content ?? []));
         }
-      } else if (counterpart.kind === "kept") {
+      } else if (
+        counterpart.kind === "kept" ||
+        (based && !this.input.edited(counterpart.node) && !this.forced.has(based.element))
+      ) {
         yield { key: counterpart.node, authorship: "own" };
       } else {
         yield* piecesOf(this.input.blocksOf(counterpart.node));
@@ -810,7 +748,19 @@ export class DocumentPatch {
         ),
       );
     }
-    return [];
+    if (
+      !this.input.edited(counterpart.node) &&
+      !this.forced.has(element) &&
+      !hasPending(counterpart)
+    )
+      return [];
+    return replace(
+      this.tracked(
+        this.untrackedXml(counterpart, scopeOf(element, this.parents), references),
+        counterpart,
+        false,
+      ),
+    );
   }
 
   /** A counterpart's XML, written where it wasn't before. */
@@ -852,6 +802,8 @@ export class DocumentPatch {
       if (atom.source) this.input.plan.copied(counterpart.node);
       return this.newXml(this.input.writer.render(textBlocks(counterpart.node)), scope);
     }
+    if (based && !this.input.edited(counterpart.node) && !this.forced.has(based.element))
+      return moved(based.element);
     // What changes still waiting do to it as a whole is the counterpart's, tracked once.
     const blocks = this.input
       .blocksOf(counterpart.node)
