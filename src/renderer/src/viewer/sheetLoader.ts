@@ -28,6 +28,32 @@ export function canvasFont(font: FontStyle, fallbackPoints: number): string {
   return `${font.italic ? "italic " : ""}${font.bold ? 700 : 400} ${size}px ${family}system-ui, sans-serif`;
 }
 
+let measuring: CanvasRenderingContext2D | null = null;
+
+export function measureSheetText(text: string, font: string): number {
+  if (!measuring) measuring = globalThis.document.createElement("canvas").getContext("2d");
+  if (!measuring) return text.length * 7;
+  measuring.font = font;
+  return measuring.measureText(text).width;
+}
+
+/** How many lines text wraps to in `width` pixels, breaking at spaces as Excel does. */
+export function wrappedSheetLines(text: string, font: string, width: number): number {
+  let lines = 0;
+  for (const paragraph of text.split("\n")) {
+    lines++;
+    let line = 0;
+    for (const word of paragraph.split(/(?<=\s)/)) {
+      const size = measureSheetText(word, font);
+      if (line > 0 && line + measureSheetText(word.trimEnd(), font) > width) {
+        lines++;
+        line = size;
+      } else line += size;
+    }
+  }
+  return Math.max(1, lines);
+}
+
 export const readXlsxFile = async (
   bytes: Uint8Array,
   readHiddenSheets: boolean,

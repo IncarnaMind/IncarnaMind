@@ -13,13 +13,7 @@ import {
   useState,
 } from "react";
 import type { Document } from "../../../core/api";
-import {
-  type Cell,
-  headerRow,
-  MAX_ROWS,
-  type Sheet,
-  type Workbook,
-} from "../../../core/documents/formats/grid";
+import { type Cell, headerRow, MAX_ROWS, type Sheet } from "../../../core/documents/formats/grid";
 import type {
   ChartReadResult,
   ChartSourceRange,
@@ -87,10 +81,17 @@ import {
   rowHeightFor,
   scrollToShow,
 } from "./sheetGeometry";
+import {
+  canvasFont,
+  type LoadedSheetFile,
+  measureSheetText as measure,
+  readCsvFile,
+  readXlsxFile,
+  wrappedSheetLines as wrappedLines,
+} from "./sheetLoader";
 import { type MarkPlace, markGutter, placeSheetMark, scrollAcross } from "./sheetMark";
 import type { SheetMatch } from "./sheetMatches";
 import { cellsOn, withRowNames } from "./sheetRowNames";
-import { canvasFont, type LoadedSheetFile, readCsvFile, readXlsxFile } from "./sheetLoader";
 import { isInRange, rangeBetween, rangeParts, rangeSize, rangeTable } from "./sheetSelection";
 import { useDocumentFile } from "./useDocumentFile";
 import { useSheetCharts, workedCellMapOf } from "./useSheetCharts";
@@ -498,32 +499,6 @@ function Sheets({
 }
 
 /* Measuring text, for a CSV's column widths, text that spills into the next cells, and "####". */
-
-let measuring: CanvasRenderingContext2D | null = null;
-
-function measure(text: string, font: string): number {
-  if (!measuring) measuring = globalThis.document.createElement("canvas").getContext("2d");
-  if (!measuring) return text.length * 7;
-  measuring.font = font;
-  return measuring.measureText(text).width;
-}
-
-/** How many lines text wraps to in `width` pixels, breaking at spaces as Excel does. */
-function wrappedLines(text: string, font: string, width: number): number {
-  let lines = 0;
-  for (const paragraph of text.split("\n")) {
-    lines++;
-    let line = 0;
-    for (const word of paragraph.split(/(?<=\s)/)) {
-      const size = measure(word, font);
-      if (line > 0 && line + measure(word.trimEnd(), font) > width) {
-        lines++;
-        line = size;
-      } else line += size;
-    }
-  }
-  return Math.max(1, lines);
-}
 
 /** What the grid draws for a sheet: its cells, styles, sizes and merges, worked out once. */
 interface Model {

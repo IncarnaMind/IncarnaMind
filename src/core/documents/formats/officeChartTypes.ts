@@ -191,15 +191,24 @@ export function firstSourceRange(
   resolver: ChartValueResolver | undefined,
 ): ChartSourceRange | null {
   if (!resolver) return null;
+  let combined: ChartSourceRange | null = null;
   for (const ser of descendants(plot, "ser")) {
     for (const tag of ["val", "yVal", "cat", "xVal"] as const) {
       const formula = formulaIn(child(ser, tag));
       if (!formula) continue;
       const range = resolver.sourceRangeOf(formula);
-      if (range) return range;
+      if (!range) continue;
+      if (!combined) {
+        combined = { ...range };
+      } else if (combined.sheet === range.sheet) {
+        combined.top = Math.min(combined.top, range.top);
+        combined.bottom = Math.max(combined.bottom, range.bottom);
+        combined.left = Math.min(combined.left, range.left);
+        combined.right = Math.max(combined.right, range.right);
+      }
     }
   }
-  return null;
+  return combined;
 }
 
 export function chartTitleOf(chart: XmlElement, resolver?: ChartValueResolver): string | null {
