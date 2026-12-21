@@ -43,7 +43,9 @@ export function useFocusKept(shown: readonly AllItem[], scroller: HTMLElement | 
         .reverse()
         .find((each) => left.has(each.key));
     // Once its line is drawn: the item after a deleted one can be made on the next frame.
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
+      const current = document.activeElement;
+      if (current !== null && current !== document.body) return;
       const target = next
         ? openerOf(scroller, next.key)
         : (scroller
@@ -51,5 +53,6 @@ export function useFocusKept(shown: readonly AllItem[], scroller: HTMLElement | 
             ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null);
       target?.focus();
     });
+    return () => cancelAnimationFrame(frame);
   }, [shown, scroller]);
 }

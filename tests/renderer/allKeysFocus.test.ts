@@ -202,4 +202,109 @@ describe("useAllKeys focus timing (#1741)", () => {
     expect(document.activeElement?.textContent).toBe("Harbors");
     expect(queuedRafs.size).toBe(0);
   });
+
+  // protects=useFocusKept never steals focus from a control (such as AllFolderLine's InlineName input) that took focus before its animation frame fires (#1741); fails_when=useFocusKept's rAF focuses the tab without re-checking document.activeElement
+  test("useFocusKept keeps focus on a new Folder's name field when it takes focus before the frame fires", async () => {
+    const { useFocusKept } = await import("../../src/renderer/src/components/all/useFocusKept");
+    let setShown!: (next: readonly AllItem[]) => void;
+
+    function Harness() {
+      const [shown, updateShown] = useState<readonly AllItem[]>(ITEMS);
+      const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+      setShown = updateShown;
+      useFocusKept(shown, scroller);
+      return createElement(
+        "main",
+        null,
+        createElement("button", { type: "button", role: "tab", "aria-selected": "true" }, "All"),
+        createElement("input", { type: "text", "data-testid": "folder-rename-field" }),
+        createElement(
+          "div",
+          { ref: setScroller },
+          shown.map((item) =>
+            createElement(
+              "div",
+              { key: item.key, "data-item": item.key },
+              createElement("button", { type: "button", "data-all-open": "true" }, item.name),
+            ),
+          ),
+        ),
+      );
+    }
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+
+    const opener = container.querySelectorAll<HTMLButtonElement>("[data-all-open]")[1];
+    opener?.focus();
+    opener?.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+
+    // Closing the right-click menu drops focus to body right before All switches to the new Folder.
+    document.body.focus();
+    await act(async () => {
+      setShown([]);
+    });
+    expect(queuedRafs.size).toBe(1);
+
+    // AllFolderLine mounts InlineName and focuses the name input before the next frame fires.
+    const field = container.querySelector<HTMLInputElement>('[data-testid="folder-rename-field"]');
+    field?.focus();
+    expect(document.activeElement).toBe(field);
+
+    const pending = [...queuedRafs.values()];
+    queuedRafs.clear();
+    for (const run of pending) run(16);
+
+    expect(document.activeElement).toBe(field);
+  });
+
+  // protects=useFocusKept cancels its pending animation frame on re-render or unmount so a stale frame never moves focus later (#1741); fails_when=useFocusKept does not cancelAnimationFrame on cleanup
+  test("useFocusKept cancels its pending animation frame when shown changes again or unmounts", async () => {
+    const { useFocusKept } = await import("../../src/renderer/src/components/all/useFocusKept");
+    let setShown!: (next: readonly AllItem[]) => void;
+
+    function Harness() {
+      const [shown, updateShown] = useState<readonly AllItem[]>(ITEMS);
+      const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+      setShown = updateShown;
+      useFocusKept(shown, scroller);
+      return createElement(
+        "main",
+        null,
+        createElement("button", { type: "button", role: "tab", "aria-selected": "true" }, "All"),
+        createElement(
+          "div",
+          { ref: setScroller },
+          shown.map((item) =>
+            createElement(
+              "div",
+              { key: item.key, "data-item": item.key },
+              createElement("button", { type: "button", "data-all-open": "true" }, item.name),
+            ),
+          ),
+        ),
+      );
+    }
+
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+
+    const opener = container.querySelectorAll<HTMLButtonElement>("[data-all-open]")[1];
+    opener?.focus();
+    opener?.dispatchEvent(new window.Event("focusin", { bubbles: true }));
+    document.body.focus();
+    await act(async () => {
+      setShown([]);
+    });
+    expect(queuedRafs.size).toBe(1);
+
+    await act(async () => {
+      setShown(ITEMS);
+    });
+    expect(queuedRafs.size).toBe(0);
+  });
 });

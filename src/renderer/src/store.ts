@@ -75,6 +75,7 @@ import {
   WINDOW_ID,
 } from "./layoutSlice";
 import type { LibraryBridge } from "./libraryBridges";
+import { createLibraryRefresh, librarySnapshotState } from "./libraryRefresh";
 import type { WordsInLine } from "./lineNames";
 import { formatCount, folderName as linkedFolderName } from "./linkedFolders";
 import { isListedDocument } from "./meetingTranscript";
@@ -620,7 +621,14 @@ function windowLoadedBefore(): boolean {
 }
 
 export const useAppStore = create<AppState>()((set, get) => {
-  let libraryRequest = 0;
+  const libraryRefresh = createLibraryRefresh(
+    () => core.getLibrary(),
+    (library) => {
+      // The assignments that came before the snapshot are in it already: it replaces them.
+      documentUpdates.flush();
+      set(librarySnapshotState(library, get().libraryFolderId));
+    },
+  );
   /** The interface's words, outside React: for the lines the store writes (Undo's). */
   const t = (key: MessageKey, params?: MessageParams) =>
     translate(
@@ -634,6 +642,7 @@ export const useAppStore = create<AppState>()((set, get) => {
    * Minds and the Library are read again, as it has them. Returns what it did.
    */
   const move = async (items: MoveItems, folderId: string | null) => {
+    libraryRefresh.invalidate();
     documentUpdates.flush();
     set((state) => movedLocally(state, items, folderId));
     try {
@@ -1059,20 +1068,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     tags: [],
     library: null,
     libraryFolderId: null,
-    refreshLibrary: async () => {
-      const ticket = ++libraryRequest;
-      const library = await core.getLibrary();
-      if (ticket !== libraryRequest) return;
-      // The assignments that came before the snapshot are in it already: it replaces them.
-      documentUpdates.flush();
-      set({
-        library,
-        ...(get().libraryFolderId !== null &&
-        !library.groups.some((g) => g.id === get().libraryFolderId)
-          ? { libraryFolderId: null }
-          : {}),
-      });
-    },
+    refreshLibrary: () => libraryRefresh.refresh(),
     openHome: async (options) => {
       const { layout } = get();
       const group = layout ? focusedGroupOf(layout) : null;
