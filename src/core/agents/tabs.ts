@@ -116,6 +116,11 @@ export function withTabFences(
   return blocks.map((block) => {
     if (block.kind !== "tab") return block;
     number += 1;
-    return { kind: "code", language: TAB_FENCE, code: block.title || untitled(number) };
+    return {
+      kind: "code",
+      language: TAB_FENCE,
+      code: block.title || untitled(number),
+      ...(block.blockId && { blockId: block.blockId }),
+    };
   });
 }

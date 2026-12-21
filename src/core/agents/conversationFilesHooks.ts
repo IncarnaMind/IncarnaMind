@@ -5,31 +5,23 @@ import type { Document, Mind, SearchScope, TranscriptSpeakers } from "../api";
 import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
+import type { NoteMarkdownCopy } from "./closestPlaces";
+import { type ClosestPlacesCoreDeps, wireClosestPlaces } from "./closestPlacesWiring";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
-  unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
-import {
-  CLEAR_CONCURRENCY,
-  clearManyCollectingFailures,
-  clearManySettled,
-  createConversationFilesCleaner,
-} from "./conversationFilesCleaner";
 import {
   type ConversationFileSourceDoc,
   readConversationSourceDocs,
   readFolderByDocument,
 } from "./conversationFilesGather";
-import { laidOutConversations } from "./conversationFilesLaidOut";
 import type { LiveMeetingTranscript } from "./conversationFilesMeeting";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import {
   type ConversationFilesReachWatch,
   createConversationFilesReachWatch,
-  type ReachEvents,
-  wireReachWatch,
 } from "./conversationFilesReachWatch";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import { conversationScopeKey, removeTypedOnlyAtStart } from "./conversationFilesRestart";
@@ -41,70 +33,72 @@ import {
 import { unitsUnlessDeleted } from "./conversationFilesTakenAway";
 import type { FilesWork } from "./conversationFilesWork";
 
-export {
-  CLEAR_CONCURRENCY,
-  clearManyCollectingFailures,
-  clearManySettled,
-  createConversationFilesCleaner,
-};
-
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
-export function createCoreConversationFilesHooks(deps: {
-  adapters: {
-    conversationFilesStore?: ConversationFilesAdapter;
-    log?: Logger;
-  };
-  db: Database;
-  agents: {
-    conversationReach(
+export function createCoreConversationFilesHooks(
+  deps: ClosestPlacesCoreDeps & {
+    adapters: {
+      conversationFilesStore?: ConversationFilesAdapter;
+      log?: Logger;
+    };
+    db: Database;
+    agents: {
+      conversationReach(
+        pairingId: string,
+        mindId: string,
+        options?: ConversationReachOptions,
+      ): ConversationReachSnapshot;
+      recordFileRead(pairingId: string, documentId: string, name: string): void;
+    };
+    mindScope(mindId: string): SearchScope | null;
+    resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
+    documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
+    askScope(
       pairingId: string,
       mindId: string,
-      options?: ConversationReachOptions,
-    ): ConversationReachSnapshot;
-    recordFileRead(pairingId: string, documentId: string, name: string): void;
-  };
-  mindScope(mindId: string): SearchScope | null;
-  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
-  documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
-  askScope(
-    pairingId: string,
-    mindId: string,
-    explicitScope?: SearchScope,
-  ): { documentIds: readonly string[]; explicit: boolean } | null;
-  library: { folders(): readonly ConversationFileFolderMeta[] };
-  documents: {
-    list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
-    rows(): readonly Pick<
-      ConversationFileSourceDoc,
-      "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
-    >[];
-    readUnits(documentId: string): { units: readonly UnitText[] };
-    readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
-    speakersOf?(documentId: string): TranscriptSpeakers | null;
-    passagesCovering(
-      documentId: string,
-      from: number | null,
-      to: number | null,
-    ): readonly { page?: number | null; text: string }[];
-    unreadPartial?(
-      documentIds?: readonly string[],
-    ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
-  };
-  liveTranscripts?(): readonly LiveMeetingTranscript[];
-  minds: { list(): readonly Mind[] };
-  mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
-  nowMs?: () => number;
-  activeConversationIds?: () => ReadonlySet<string>;
-  /** Whether a program may hold copies now: consent given and Local mode off. */
-  mayHoldFiles?: (pairingId: string) => boolean;
-  /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
-  onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
-  lifetime?: AbortSignal;
-  /** Aborted once the files start closing, before the core does (#1741). */
-  filesClosing?: AbortSignal;
-  /** The core's removals followed from their start, which a quit waits for (#1741). */
-  filesWork?: FilesWork;
-}): ConversationFilesTurnHooks & {
+      explicitScope?: SearchScope,
+    ): { documentIds: readonly string[]; explicit: boolean } | null;
+    library: { folders(): readonly ConversationFileFolderMeta[] };
+    documents: {
+      list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
+      rows(): readonly Pick<
+        ConversationFileSourceDoc,
+        "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
+      >[];
+      readUnits(documentId: string): { units: readonly UnitText[] };
+      readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
+      speakersOf?(documentId: string): TranscriptSpeakers | null;
+      passagesCovering(
+        documentId: string,
+        from: number | null,
+        to: number | null,
+      ): readonly { page?: number | null; text: string }[];
+      unreadPartial?(
+        documentIds?: readonly string[],
+      ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
+    };
+    liveTranscripts?(): readonly LiveMeetingTranscript[];
+    minds: { list(): readonly Mind[] };
+    mindMarkdown(
+      mindId: string,
+      footnote: (attributes: Record<string, unknown>) => Footnote,
+    ): string;
+    mindMarkdownCopy?(
+      mindId: string,
+      footnote: (attributes: Record<string, unknown>) => Footnote,
+    ): NoteMarkdownCopy;
+    nowMs?: () => number;
+    activeConversationIds?: () => ReadonlySet<string>;
+    /** Whether a program may hold copies now: consent given and Local mode off. */
+    mayHoldFiles?: (pairingId: string) => boolean;
+    /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
+    onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
+    lifetime?: AbortSignal;
+    /** Aborted once the files start closing, before the core does (#1741). */
+    filesClosing?: AbortSignal;
+    /** The core's removals followed from their start, which a quit waits for (#1741). */
+    filesWork?: FilesWork;
+  },
+): ConversationFilesTurnHooks & {
   forgetPlan(conversationId: string): void;
   reachWatch: ConversationFilesReachWatch | null;
 } {
@@ -212,8 +206,17 @@ export function createCoreConversationFilesHooks(deps: {
       ),
     );
   }
+  const readNoteCopy = (mindId: string): NoteMarkdownCopy =>
+    deps.mindMarkdownCopy
+      ? deps.mindMarkdownCopy(mindId, () => ({ source: "", unverified: false }))
+      : {
+          text: deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
+          blockRanges: new Map(),
+        };
+  const startClosestPlaces = wireClosestPlaces(deps, sync, syncDeps, readNoteCopy);
   return {
     reachWatch,
+    ...(startClosestPlaces && { startClosestPlaces }),
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
       if (!sync) return null;
       await reachWatch?.ready(conversationId);
@@ -246,58 +249,4 @@ export function createCoreConversationFilesHooks(deps: {
     }),
     recordFileRead: deps.agents.recordFileRead,
   };
-}
-
-/** Wires mirrored-file turn hooks, cleaner, and clock helper for `createCore` (#4392). */
-export function createCoreConversationFiles(
-  deps: Omit<Parameters<typeof createCoreConversationFilesHooks>[0], "nowMs" | "adapters"> & {
-    adapters: Parameters<typeof createCoreConversationFilesHooks>[0]["adapters"] & {
-      now?(): Date;
-    };
-    agents: Parameters<typeof createCoreConversationFilesHooks>[0]["agents"] & {
-      recordFilesClearFailed(pairingId: string, folderPath?: string): void;
-    };
-    onClearLeftBehind?: (path: string) => void;
-    lifetime: AbortSignal;
-    events: ReachEvents;
-  },
-) {
-  const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
-  // Told on every clear, so none says all is gone while a folder still holds files of ours (#4392).
-  const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
-    if (deps.lifetime.aborted) return;
-    for (const path of new Set(folderPaths.map((raw) => raw.trim()))) {
-      if (path) deps.onClearLeftBehind?.(path);
-    }
-  };
-  const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
-    if (deps.lifetime.aborted) return;
-    if (folderPaths && folderPaths.length > 0) {
-      for (const path of folderPaths) deps.agents.recordFilesClearFailed(pairingId, path);
-      return;
-    }
-    deps.agents.recordFilesClearFailed(pairingId);
-  };
-  const conversationFiles = createCoreConversationFilesHooks({
-    ...deps,
-    nowMs,
-    onClearFailed: (pairingId, error) => {
-      const paths = unverifiedFolderPathsOf(error);
-      if (pairingId) recordClearFailed(pairingId, paths);
-      reportClearLeftBehind(paths);
-    },
-  });
-  const watch = conversationFiles.reachWatch;
-  if (watch) {
-    wireReachWatch(watch, deps.events, deps.lifetime, () =>
-      laidOutConversations(deps.db, deps.adapters.conversationFilesStore, deps.lifetime),
-    );
-  }
-  const conversationFilesClear = createConversationFilesCleaner(
-    deps.adapters.conversationFilesStore,
-    conversationFiles,
-    recordClearFailed,
-    reportClearLeftBehind,
-  );
-  return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };
 }
