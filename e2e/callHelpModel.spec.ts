@@ -63,11 +63,11 @@ test("call help's model: Same as Answers by default, Fastest offered on Anthropi
   const button = row.getByTestId("call-help-model");
   await expect(row).toContainText("Model");
   await expect(row).toContainText("Fastest: a second or two, less complete, cites less carefully.");
-  await expect(button).toHaveText("Same as Answers (Claude Sonnet 5.5)");
+  await expect(button).toHaveText("Same as main model (Claude Sonnet 5.5)");
   await button.click();
   const options = window.getByTestId("call-help-model-menu").getByRole("menuitemradio");
   await expect(options).toHaveText([
-    "Same as Answers (Claude Sonnet 5.5)",
+    "Same as main model (Claude Sonnet 5.5)",
     "Fastest (Claude Haiku 5.5)",
   ]);
   await expect(options.first()).toHaveAttribute("aria-checked", "true");
@@ -87,7 +87,7 @@ test("call help's model: Same as Answers by default, Fastest offered on Anthropi
   await expect(button).toBeFocused();
   await window.keyboard.press("ArrowDown");
   await options.first().click();
-  await expect(button).toHaveText("Same as Answers (Claude Sonnet 5.5)");
+  await expect(button).toHaveText("Same as main model (Claude Sonnet 5.5)");
   await expect.poll(chosen).toBe("answers");
 
   // In Chinese, at a narrow window, the row names the models and keeps its button in view.
@@ -95,9 +95,12 @@ test("call help's model: Same as Answers by default, Fastest offered on Anthropi
   await setWindowSize(app, window, 900, 700);
   await expect(row).toContainText("模型");
   await expect(row).toContainText("最快：一两秒回复，不够完整，引用不够严谨。");
-  await expect(button).toHaveText("与回答相同（Claude Sonnet 5.5）");
+  await expect(button).toHaveText("与主模型相同（Claude Sonnet 5.5）");
   await button.click();
-  await expect(options).toHaveText(["与回答相同（Claude Sonnet 5.5）", "最快（Claude Haiku 5.5）"]);
+  await expect(options).toHaveText([
+    "与主模型相同（Claude Sonnet 5.5）",
+    "最快（Claude Haiku 5.5）",
+  ]);
   await shot(window, "call-help-model-menu-zh-900");
   await window.keyboard.press("Escape");
   await expect(button).toBeFocused();

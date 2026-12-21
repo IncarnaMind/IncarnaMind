@@ -13,7 +13,7 @@ export const messages = {
   "command.citation.nextQuote": "此引用的下一处引文",
   "command.citation.open": "打开引用页面",
   "command.citation.previousQuote": "此引用的上一处引文",
-  "command.composer.focus": "提问",
+  "command.composer.focus": "向你的 AI 提问",
   "command.edit.removeKept": "删除这次修改漏掉的内容",
   "command.edit.undoApplied": "撤销 AI 编辑",
   "command.group.close": "关闭这一栏",

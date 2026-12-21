@@ -32,11 +32,10 @@ export const messages = {
   "embeddingProviders.kind.ollama": "Ollama",
   "embeddingProviders.kind.openai": "OpenAI",
   "embeddingProviders.kind.openai-compatible": "OpenAI-compatible server",
-  "embeddingProviders.localOnly.body": "Only local models answer, and your own AI is paused.",
+  "embeddingProviders.localOnly.body": "Only local models run, and your own AI is paused.",
   "embeddingProviders.localOnly.body.details":
-    "Search by meaning uses the built-in model or Ollama, search results aren’t sent anywhere to be ordered, Questions are asked only of a model on this computer, your own AI can’t reach your Documents, and no usage data is sent. Turning it on switches a cloud search model back to the built-in one, and reads your Documents again.",
-  "embeddingProviders.localOnly.cloudChat":
-    "Questions aren’t sent to {service}. Choose a local model.",
+    "Search by meaning uses the built-in model or Ollama, search results aren’t sent anywhere to be ordered, checks, edits and call help use only a model on this computer, your own AI can’t reach your Documents, and no usage data is sent. Turning it on switches a cloud search model back to the built-in one, and reads your Documents again.",
+  "embeddingProviders.localOnly.cloudChat": "Nothing is sent to {service}. Choose a local model.",
   "embeddingProviders.localOnly.label": "Keep everything on this computer",
   "embeddingProviders.rebuild.keyRemoved": "Uses the built-in model now: its key was removed.",
   "embeddingProviders.rebuild.localMode":

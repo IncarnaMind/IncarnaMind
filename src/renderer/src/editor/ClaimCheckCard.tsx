@@ -801,10 +801,6 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               void searchWebWithOwnAi(mindId, sentence).catch(useAppStore.getState().reportError);
               done();
             }}
-            onTurnOnWebSearch={() => {
-              useAppStore.getState().openSettings("ai", "web-search");
-              done();
-            }}
             onRemove={() => {
               removeClaimMark(editor, currentClaim());
               done();
@@ -1562,7 +1558,6 @@ export function ClaimCard({
   onFix,
   onFindSources,
   onSearchWeb,
-  onTurnOnWebSearch,
   onRemove,
   onMatchesPage,
   onCut,
@@ -1612,7 +1607,6 @@ export function ClaimCard({
   onFix(): void;
   onFindSources(): void;
   onSearchWeb(): void;
-  onTurnOnWebSearch(): void;
   onRemove(): void;
   /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
   onMatchesPage(quote: CitationAttributes): void;

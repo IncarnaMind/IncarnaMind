@@ -107,13 +107,8 @@ export const CHAT_FLOW_SENDS = [
   "blocks",
   "passages",
   "document-names",
-  "other-minds",
-  "note-catalogue",
   "live-transcript",
-  // A picture the User selects in a Note to ask about (#1937): it goes only when they ask, never
-  // as part of the note's text.
   "pictures",
-  "analysis-results",
 ] as const;
 
 const TEST_TIMEOUT_MS = 30_000;
@@ -757,10 +752,8 @@ export function createChat(options: {
     return listed.find((each) => !each.other)?.id ?? menuModelsOf(row.id)[0];
   };
 
-  // A model server the User runs does its own small calls, so it has no quick-tasks model of its own.
   const testModelOf = (row: ProviderRow, listed: readonly ListedModel[]): string | undefined => {
-    const { quickTasksModel, chatModel } = settings.get().user;
-    if (quickTasksModel?.providerId === row.id) return quickTasksModel.modelId;
+    const { chatModel } = settings.get().user;
     const kind = row.kind as ChatProviderKind;
     const role =
       rowService(row) === null || kind === "ollama"
@@ -777,26 +770,19 @@ export function createChat(options: {
   };
 
   /**
-   * A role's model for Answers asked with `base` (see `quickTasksModel` and
-   * `imageModel`): the User's, else the catalog's for a cloud provider (the
-   * ChatGPT plan's own for the jobs it has), else `base`.
+   * The provider's own small model for small calls under `base`, else `base`.
+   * Stored choices from earlier versions are left unread (#4891).
    */
-  function roleModel(
-    role: "quickTasks" | "images",
-    base: ChatModelChoice | null,
-  ): ChatModelChoice | null {
-    const own = settings.get().user[role === "quickTasks" ? "quickTasksModel" : "imageModel"];
+  function quickTasksFor(base: ChatModelChoice | null): ChatModelChoice | null {
     const answers = base && describeModel(base);
-    let chosen: ChatModelChoice | null = own && rowById(own.providerId) ? own : null;
-    if (!chosen && answers) {
-      // A model server the User runs (Ollama, here or elsewhere, or one on this computer)
-      // does its own small calls: its catalog roles name models it may not have.
-      const catalogRole =
-        answers.service === null || answers.kind === "ollama"
-          ? undefined
-          : catalogRoleModel(answers, role);
-      chosen = catalogRole ? { providerId: answers.choice.providerId, modelId: catalogRole } : base;
-    }
+    const catalogRole =
+      !answers || answers.service === null || answers.kind === "ollama"
+        ? undefined
+        : catalogRoleModel(answers, "quickTasks");
+    const chosen =
+      answers && catalogRole
+        ? { providerId: answers.choice.providerId, modelId: catalogRole }
+        : base;
     if (!chosen || !options.localOnly()) return chosen;
     if (describeModel(chosen)?.service === null) return chosen;
     return answers?.service === null ? answers.choice : null;
@@ -924,14 +910,9 @@ export function createChat(options: {
             ],
           );
         }
-        // Quick tasks and reading images go back to Automatic with the Answers model, with no row of their own (#1922).
         if (makeDefault) {
           settings.update({
-            user: {
-              chatModel: { providerId: id, modelId },
-              quickTasksModel: null,
-              imageModel: null,
-            },
+            user: { chatModel: { providerId: id, modelId } },
           });
         }
       });
@@ -956,19 +937,14 @@ export function createChat(options: {
       if (typeof id !== "string") throw new InvalidInputError("A provider id must be text.");
       if (!rowById(id)) return;
       const at = now();
-      const { chatModel, quickTasksModel, imageModel } = settings.get().user;
+      const { chatModel } = settings.get().user;
       db.transaction(() => {
         db.run("UPDATE chat_providers SET deleted_at = ?, updated_at = ? WHERE id = ?", [
           at,
           at,
           id,
         ]);
-        const held = {
-          ...(chatModel?.providerId === id && { chatModel: null }),
-          ...(quickTasksModel?.providerId === id && { quickTasksModel: null }),
-          ...(imageModel?.providerId === id && { imageModel: null }),
-        };
-        if (Object.keys(held).length > 0) settings.update({ user: held });
+        if (chatModel?.providerId === id) settings.update({ user: { chatModel: null } });
       });
       await secrets.delete(keyName(id));
       if (chatModel?.providerId !== id) return;
@@ -1108,46 +1084,17 @@ export function createChat(options: {
      * none. Null with no Answers model.
      */
     quickTasksModel(answers?: ChatModelChoice | null): ChatModelChoice | null {
-      return roleModel(
-        "quickTasks",
-        answers === undefined ? settings.get().user.chatModel : answers,
-      );
+      return quickTasksFor(answers === undefined ? settings.get().user.chatModel : answers);
     },
 
-    /**
-     * The fastest model call help can answer on under Answers asked with `answers` (the default
-     * model when left out), #2526: the quick-tasks model of the Answers model's own provider, the
-     * User's where they set one there, else the catalog's. It is the same service, so nothing goes
-     * anywhere the User hasn't chosen. A model on this computer, or in Ollama anywhere, keeps call
-     * help, as a second one would push it out of memory. The Answers model itself where its
-     * provider has no quick model; null with no Answers model.
-     */
     fastestHelpModel(answers?: ChatModelChoice | null): ChatModelChoice | null {
       const base = answers === undefined ? settings.get().user.chatModel : answers;
       const described = base && describeModel(base);
       if (!base || !described || described.service === null || described.kind === "ollama") {
         return base;
       }
-      const own = settings.get().user.quickTasksModel;
-      if (own?.providerId === base.providerId) return own;
       const role = catalogRoleModel(described, "quickTasks");
       return role ? { providerId: base.providerId, modelId: role } : base;
-    },
-
-    /**
-     * The model that reads a scan's pages for Answers asked with `answers` (the
-     * default model when left out): the Answers model when it reads images,
-     * else the one the User set, else the catalog's for a cloud provider, when
-     * it reads images. Null when none does, or, in local mode, when the one
-     * that would isn't on this computer.
-     */
-    imageModel(answers?: ChatModelChoice | null): ChatModelChoice | null {
-      const base = answers === undefined ? settings.get().user.chatModel : answers;
-      const described = base && describeModel(base);
-      const chosen = described?.readsImages ? base : roleModel("images", base);
-      const reader = chosen && describeModel(chosen);
-      if (!reader?.readsImages) return null;
-      return options.localOnly() && reader.service !== null ? null : reader.choice;
     },
 
     /**

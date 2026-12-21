@@ -3,7 +3,7 @@ import type { messages as english } from "../../en/meetings/settings";
 export const messages = {
   "meetings.settings.cantRecord": "这个版本的 IncarnaMind 无法录制音频。",
   "meetings.settings.helpModel": "模型",
-  "meetings.settings.helpModel.answers": "与回答相同（{model}）",
+  "meetings.settings.helpModel.answers": "与主模型相同（{model}）",
   "meetings.settings.helpModel.fastest": "最快（{model}）",
   "meetings.settings.helpModel.fastestUnnamed": "最快",
   "meetings.settings.helpModel.notOffered": "{model} 没有“最快”选项，通话助手会用它回复。",

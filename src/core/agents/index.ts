@@ -116,7 +116,7 @@ export { type AgentAccess, AgentRefusedError } from "./access";
 export { agentSocketPath, isSocketPathUsable, MAX_SOCKET_PATH_BYTES } from "./socket";
 
 /** What the "agents" flow sends to a paired agent. */
-export const AGENT_FLOW_SENDS: readonly DataKind[] = ["scoped-passages", "scoped-minds", "answers"];
+export const AGENT_FLOW_SENDS: readonly DataKind[] = ["scoped-passages", "scoped-minds"];
 
 /**
  * What the "hosted-agents" flow sends when IncarnaMind starts the User's own command-line AI for a

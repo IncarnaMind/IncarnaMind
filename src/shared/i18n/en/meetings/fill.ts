@@ -25,7 +25,7 @@ export const messages = {
     "“Keep everything on this computer” is on, and this note’s model isn’t on this computer",
   "meetings.fill.problem.model": "the model couldn’t fill in the notes",
   "meetings.fill.problem.modelRemoved":
-    "this note’s model was removed. Choose another in the assistant, then Try again",
+    "this note’s model was removed. Choose another in Settings › AI, then Try again",
   "meetings.fill.problem.noModel": "connect your AI first",
   "meetings.fill.problem.noTranscript": "the transcript has no lines",
   "meetings.fill.problem.notAllowed": "sending the transcript to {service} isn’t allowed yet",

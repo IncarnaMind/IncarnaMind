@@ -61,12 +61,7 @@ type View =
 const DIRECTORY_TARGET = ["add-provider"] as const;
 
 /** The rows a link may ask for that only show once a model is set up: with none, it lands at the top. */
-const WITH_A_MODEL: readonly SettingsTarget[] = [
-  "model",
-  "chat-model",
-  "web-search",
-  "check-decision",
-];
+const WITH_A_MODEL: readonly SettingsTarget[] = ["model", "chat-model", "check-decision"];
 const WITH_THE_CAP: readonly SettingsTarget[] = [...WITH_A_MODEL, "spending-cap"];
 const NONE: readonly SettingsTarget[] = [];
 
@@ -471,7 +466,7 @@ function RemovedLine({
   const t = useT();
   const language = useLanguage();
   const nameOf = useModelNames();
-  const { provider, answers, automatic } = removed;
+  const { provider, answers } = removed;
   const movedTo = answers && providers.find((each) => each.id === answers.providerId);
   const text =
     answers && movedTo
@@ -481,9 +476,7 @@ function RemovedLine({
         })
       : answers === null && providers.length > 0
         ? t("models.removed.noAnswers", { provider })
-        : automatic
-          ? t("models.removed.automatic", { provider })
-          : t("models.removed", { provider });
+        : t("models.removed", { provider });
   return (
     <p data-testid="models-removed" role="status" className={noticeClass}>
       {text}

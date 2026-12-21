@@ -84,13 +84,10 @@ test("a second saved provider has its own page: it tests, its models go in and o
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(first.host);
     await expect(rows.first().getByTestId("provider-row-status")).toContainText(
-      "On this computer · Used for Answers",
+      "On this computer · Used for checks, edits and meetings",
     );
     const answers = settings.getByTestId("model-default-chatModel");
     await expect(answers).toHaveValue(`${existing.id}\nfirst-model`);
-    const quick = settings.getByTestId("model-default-quickTasksModel");
-    await expect(quick).toHaveValue("");
-    await expect(quick.locator("option:checked")).toHaveText("Follows Answers · first-model");
     await expect(settings.getByTestId("model-default-row-transcription")).toBeVisible();
     await screenshot(window, "models-1100-en");
 
@@ -145,14 +142,12 @@ test("a second saved provider has its own page: it tests, its models go in and o
     await expect(settings.getByTestId("provider-row")).toHaveCount(2);
     await answers.selectOption(`${added}\nb-strong`);
     await expect.poll(() => chatModel(window)).toEqual({ providerId: added, modelId: "b-strong" });
-    // Quick tasks follow it, in their own row.
-    await expect(quick.locator("option:checked")).toHaveText(/^Follows Answers · b-/);
 
-    // Removed, it leaves no default pointing at it, and one line says where Answers went.
+    // Removed, it leaves no default pointing at it, and one line says where checks/edits/meetings went.
     await settings.getByTestId("provider-row").filter({ hasText: second.host }).click();
     await settings.getByTestId("provider-remove").click();
     await expect(settings.getByTestId("models-removed")).toHaveText(
-      `Removed ${second.host}. Answers now use first-model · ${first.host}.`,
+      `Removed ${second.host}. Checks, edits and meetings now use first-model · ${first.host}.`,
     );
     await expect(answers).toHaveValue(`${existing.id}\nfirst-model`);
     await expect(settings.getByTestId("provider-row")).toHaveCount(1);
@@ -204,8 +199,8 @@ test("a key provider's page: where its data goes, its key with Test, and each mo
         const zh = language === "zh-CN";
         await expect(page.getByTestId("provider-sends")).toContainText(
           zh
-            ? "你提问、修改或核对的内容，连同所需的笔记和文档内容，会发送给 DeepSeek。"
-            : "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to DeepSeek.",
+            ? "你核对、编辑或在通话中提问的内容，连同所需的笔记和文档内容，会发送给 DeepSeek。"
+            : "What you check, edit or ask in a call, with the notes and the parts of your Documents it needs, goes to DeepSeek.",
         );
         await expect(page.getByTestId("provider-page-key")).toHaveAttribute(
           "placeholder",
@@ -219,7 +214,7 @@ test("a key provider's page: where its data goes, its key with Test, and each mo
         const cost = flash.getByTestId("provider-model-cost");
         await expect(cost).toHaveText(zh ? /^约 ¥\d+\.\d+$/ : /^About ¥\d+\.\d+$/);
         await expect(page.getByTestId("provider-cost-head")).toHaveText(
-          zh ? "每 100 个回答的费用 · 价格 ↗" : "Cost per 100 Answers · Pricing ↗",
+          zh ? "每 100 次调用的预估费用 · 价格 ↗" : "Est. cost per 100 calls · Pricing ↗",
         );
         // Where the estimate comes from shows in the app's tip on the keyboard's focus too (#1257).
         await expectEstimateTip(

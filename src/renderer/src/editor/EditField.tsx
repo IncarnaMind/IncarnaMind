@@ -1,7 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { type FocusEvent, type KeyboardEvent, type RefObject, useId } from "react";
 import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
-import { ChatLineIcon } from "../components/icons";
 import { ProblemLine, ProblemMark } from "../components/ProblemLine";
 import { stopEdit, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
@@ -21,14 +20,12 @@ export function EditField({
   field,
   keys,
   onLeave,
-  onHandOff,
 }: {
   editor: Editor;
   edit: EditWithAiField;
   field: Field;
   keys: string;
   onLeave(event: FocusEvent<HTMLInputElement>): void;
-  onHandOff(): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -80,20 +77,6 @@ export function EditField({
           <span aria-hidden="true" className="editor-menu-shortcut">
             {keys}
           </span>
-        )}
-        {edit.handOff && (
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="selection-edit-handoff"
-            aria-label={t("editor.edit.handOff")}
-            title={t("editor.edit.handOff.tip")}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onHandOff}
-            className="selection-edit-handoff"
-          >
-            <ChatLineIcon />
-          </button>
         )}
       </div>
       {tooLong && (

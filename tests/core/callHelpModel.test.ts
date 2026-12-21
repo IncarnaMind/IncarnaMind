@@ -282,17 +282,13 @@ describe("Call help's model", { timeout: 60_000 }, () => {
     expect((await core.getModelRoles()).callHelp).toBeNull();
   });
 
-  test("a model on this computer keeps call help, even with a cloud model of the same Ollama set for quick tasks", async () => {
+  test("a model on this computer keeps call help on that local model", async () => {
     const local = saying("Local line");
-    const cloud = saying("Cloud line");
     const { core, meeting } = await setUp(
-      { [SONNET]: saying("Sonnet's line"), "local-model": local, "gpt-oss:120b-cloud": cloud },
+      { [SONNET]: saying("Sonnet's line"), "local-model": local },
       {
         before: async (core) => {
-          const here = await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-          await core.updateSettings({
-            user: { quickTasksModel: { providerId: here.id, modelId: "gpt-oss:120b-cloud" } },
-          });
+          await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
         },
       },
     );
@@ -301,24 +297,18 @@ describe("Call help's model", { timeout: 60_000 }, () => {
 
     expect(answer.text).toContain("Local line");
     expect(answer.model?.modelId).toBe("local-model");
-    expect(answerRequests(cloud)).toHaveLength(0);
     expect((await core.getModelRoles()).callHelp).toBeNull();
   });
 });
 
 describe("Call help's quick model, as Settings offers it", () => {
-  test("is Claude Haiku 5.5 on Anthropic alone: not another quick model the User set there, nor another provider's", async () => {
+  test("is Claude Haiku 5.5 on Anthropic alone, never another provider's", async () => {
     const core = startCore(await createTempDataFolder(), { keychain: createMemoryKeychain() });
     const anthropic = await core.saveChatProvider(SONNET_ON_ANTHROPIC);
     expect((await core.getModelRoles()).callHelp).toEqual({
       providerId: anthropic.id,
       modelId: HAIKU,
     });
-
-    await core.updateSettings({
-      user: { quickTasksModel: { providerId: anthropic.id, modelId: "claude-fable-5-1" } },
-    });
-    expect((await core.getModelRoles()).callHelp).toBeNull();
 
     const openai = await core.saveChatProvider({
       kind: "openai",
@@ -327,7 +317,7 @@ describe("Call help's quick model, as Settings offers it", () => {
     });
     expect((await core.getModelRoles()).callHelp).toBeNull();
 
-    // The model a new Note answers on decides it, as it decides which model call help asks.
+    // The main model decides it, as it decides which model call help asks.
     await core.updateSettings({
       user: { chatModel: { providerId: anthropic.id, modelId: SONNET } },
     });
@@ -339,16 +329,11 @@ describe("Call help's quick model, as Settings offers it", () => {
       user: { chatModel: { providerId: openai.id, modelId: "gpt-6.1-sol" } },
     });
 
-    // Claude on OpenRouter is another service's route to it, not offered even with Haiku set there.
-    const openrouter = await core.saveChatProvider({
+    // Claude on OpenRouter is another service's route to it, not offered.
+    await core.saveChatProvider({
       kind: "openrouter",
       apiKey: "sk-or-test",
       modelId: "anthropic/claude-sonnet-5.5",
-    });
-    await core.updateSettings({
-      user: {
-        quickTasksModel: { providerId: openrouter.id, modelId: "anthropic/claude-haiku-5.5" },
-      },
     });
     expect((await core.getModelRoles()).callHelp).toBeNull();
 
