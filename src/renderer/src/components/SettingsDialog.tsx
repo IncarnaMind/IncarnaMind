@@ -1,5 +1,10 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import type { LanguagePreference } from "../../../core/language";
+import {
+  ensureModelCatalog,
+  modelCatalogVersion,
+  subscribeModelCatalog,
+} from "../../../core/providers/catalog";
 import type { MessageKey } from "../../../shared/i18n";
 import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
@@ -54,8 +59,12 @@ export function SettingsDialog() {
   if (!open && visited.length > 0) setVisited([]);
 
   // Usage data: which pages people open (sent only while the User agrees).
+  useSyncExternalStore(subscribeModelCatalog, modelCatalogVersion);
   useEffect(() => {
-    if (open) recordUsage({ event: "settings_page_viewed", fields: { page } });
+    if (open) {
+      void ensureModelCatalog();
+      recordUsage({ event: "settings_page_viewed", fields: { page } });
+    }
   }, [open, page]);
 
   return (

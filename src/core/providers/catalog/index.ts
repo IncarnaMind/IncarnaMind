@@ -61,6 +61,13 @@ const NON_CHAT = new Map(
   ]),
 );
 
+/** Always loaded in Node/main/tests; the renderer aliases this module to ./renderer.ts. */
+export const ensureModelCatalog = (): Promise<void> => Promise.resolve();
+export const modelCatalogVersion = (): number => 1;
+export const subscribeModelCatalog =
+  (_listener: () => void): (() => void) =>
+  () => {};
+
 /** A model id without a date suffix: "gpt-4o-2024-08-06" is "gpt-4o", "claude-haiku-4-5-20251001" is "claude-haiku-4-5". */
 export const withoutDateSuffix = (modelId: string) =>
   modelId.replace(/-(?:\d{4}-\d{2}-\d{2}|\d{8})$/, "");

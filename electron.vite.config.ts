@@ -120,6 +120,30 @@ function pythonRuntime(): Plugin {
   };
 }
 
+/** Routes renderer imports of shared i18n and model catalog to their lazy loaders (#2006). */
+function lazyRendererModules(): Plugin {
+  const swaps = new Map([
+    [
+      resolve(__dirname, "src/shared/i18n/index.ts"),
+      resolve(__dirname, "src/shared/i18n/renderer.ts"),
+    ],
+    [
+      resolve(__dirname, "src/core/providers/catalog/index.ts"),
+      resolve(__dirname, "src/core/providers/catalog/renderer.ts"),
+    ],
+  ]);
+  const targets = new Set(swaps.values());
+  return {
+    name: "incarnamind:lazy-renderer-modules",
+    enforce: "pre",
+    async resolveId(source, importer, options) {
+      if (!importer || targets.has(importer)) return null;
+      const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+      return resolved ? (swaps.get(resolved.id) ?? null) : null;
+    },
+  };
+}
+
 // Entry points follow electron-vite's defaults (src/main, src/preload and src/renderer), plus the
 // hidden window that records a Meeting's audio: its preload and its page (ADR-0015), the hidden
 // window that prints PDF exports (#100), the page of the hidden window that draws a cited page
@@ -185,6 +209,7 @@ export default defineConfig({
       ),
     },
     plugins: [
+      lazyRendererModules(),
       react(),
       tailwindcss(),
       pdfjsData(),
