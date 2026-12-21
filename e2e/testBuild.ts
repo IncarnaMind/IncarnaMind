@@ -8,10 +8,14 @@ import { join, resolve } from "node:path";
 const FAKES = ["process.env.INCARNAMIND_TEST_AUDIO", "process.env.INCARNAMIND_TEST_TRANSCRIBER"];
 
 function mainBuildFiles(checkout: string): string[] {
-  const main = join(checkout, "out", "main", "index.js");
+  const mainDir = join(checkout, "out", "main");
+  const main = join(mainDir, "index.js");
   if (!existsSync(main)) return [];
   const files = [main];
-  const chunksDir = join(checkout, "out", "main", "chunks");
+  for (const name of readdirSync(mainDir)) {
+    if (name.endsWith(".js") && name !== "index.js") files.push(join(mainDir, name));
+  }
+  const chunksDir = join(mainDir, "chunks");
   if (existsSync(chunksDir)) {
     for (const name of readdirSync(chunksDir)) {
       if (name.endsWith(".js")) files.push(join(chunksDir, name));

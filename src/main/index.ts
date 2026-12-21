@@ -33,7 +33,12 @@ import { whenPageLoaded } from "./pageLoaded";
 import { createQuitWait } from "./quitWait";
 import { ANALYSIS_SCHEME_PRIVILEGES, CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 import { acquireInstance } from "./singleInstance";
-import { quitAfterStartupProblem, reopenAfterQuit, startAgainIfStalled } from "./startDuringQuit";
+import {
+  quitAfterStartupProblem,
+  reopenAfterQuit,
+  showHostLoadFailure,
+  startAgainIfStalled,
+} from "./startDuringQuit";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
@@ -585,7 +590,24 @@ app.whenReady().then(async () => {
       });
     });
   }
-  const { bootCoreHost } = await import("./coreHost");
+  let bootCoreHost: typeof import("./coreHost")["bootCoreHost"];
+  try {
+    ({ bootCoreHost } = await import("./coreHost"));
+  } catch (error) {
+    await showHostLoadFailure(error, {
+      hideWindows: () => {
+        for (const window of BrowserWindow.getAllWindows()) window.hide();
+      },
+      logger,
+      language: systemLanguage,
+      loadStartupError: () => import("./startupError"),
+      showMessageBox: (options) => dialog.showMessageBox(options),
+      showErrorBox: (title, content) => dialog.showErrorBox(title, content),
+      app,
+      quit: () => appEnd?.quit("startFailed"),
+    });
+    return;
+  }
   const booted = await bootCoreHost({
     logger,
     appEnd,

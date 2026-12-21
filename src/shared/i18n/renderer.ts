@@ -4,7 +4,7 @@
  * for the renderer build only (electron.vite.config.ts).
  */
 import type { Language } from "../../core/language";
-import { formatMessage, gap } from "./format";
+import { formatAndList, formatMessage, gap } from "./format";
 import type { Dictionary, MessageKey, MessageParams } from "./types";
 
 export type { MessageKey, MessageParams } from "./types";
@@ -47,10 +47,5 @@ export function translate(language: Language, key: MessageKey, params?: MessageP
 }
 
 /** Names in a run, as a sentence lists them: "A and B", "A, B and C"; "A 和 B", "A、B 和 C". */
-export function andList(language: Language, names: readonly string[]): string {
-  if (names.length < 2) return names.join("");
-  return translate(language, "list.and", {
-    first: names.slice(0, -1).join(translate(language, "list.separator")),
-    last: names.at(-1) ?? "",
-  });
-}
+export const andList = (language: Language, names: readonly string[]): string =>
+  formatAndList(language, names, translate);

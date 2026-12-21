@@ -8,8 +8,6 @@ const isLanguage = (value: string | null): value is Language => value === "en" |
 /** Best guess for the interface language before settings arrive, so the right dictionary loads first. */
 export function initialLanguage(): Language {
   try {
-    const param = new URLSearchParams(window.location.search).get("lang");
-    if (isLanguage(param)) return param;
     const saved = localStorage.getItem(LANGUAGE_KEY);
     if (isLanguage(saved)) return saved;
   } catch {

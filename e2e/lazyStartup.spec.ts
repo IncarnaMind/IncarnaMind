@@ -1,9 +1,12 @@
 import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import {
+  acceptPlainTextKeys,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   newMind,
+  openSettings,
   removeDataFolder,
   setLanguage,
 } from "./app";
@@ -122,5 +125,38 @@ test("defers the second dictionary, model catalog, Settings, KaTeX and code high
     expect(chineseLaunch.some((name) => /^en-.*\.js$/.test(name))).toBe(false);
   } finally {
     await second.app.close();
+  }
+});
+
+test("first Settings open waits for the model catalog before mounting a refused provider's models (#2006)", async () => {
+  const launched = await launchApp(dataDir, { fakeChat: true, ollama: "http://127.0.0.1:9" });
+  try {
+    const { window } = launched;
+    await dismissChatSetup(window);
+    await acceptPlainTextKeys(window);
+    // Save a refused Anthropic key using a real catalog model outside the 3 default role models,
+    // without ever opening Settings first.
+    await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await core.saveChatProvider({
+        kind: "anthropic",
+        apiKey: "sk-ant-refused-0000",
+        modelId: "claude-sonnet-4-5",
+      });
+    });
+
+    const beforeSettings = await parsedScripts(window);
+    expect(beforeSettings.some((name) => /^SettingsDialog-.*\.js$/.test(name))).toBe(false);
+
+    // Opening Settings › AI for the first time loads SettingsDialog and models.json together so
+    // the catalog-backed model list and name are ready on the very first mount.
+    const settings = await openSettings(window, "ai");
+    const afterSettings = await parsedScripts(window);
+    expect(afterSettings.some((name) => /^SettingsDialog-.*\.js$/.test(name))).toBe(true);
+    expect(afterSettings.some((name) => /^models-.*\.js$/.test(name))).toBe(true);
+    const answers = settings.getByTestId("model-default-chatModel");
+    await expect(answers).toContainText("Claude Sonnet 4.5");
+  } finally {
+    await launched.app.close();
   }
 });

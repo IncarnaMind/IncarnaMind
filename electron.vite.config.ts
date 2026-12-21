@@ -174,6 +174,9 @@ export default defineConfig({
           // Already connected agents keep this path in their settings across app updates.
           entryFileNames: ({ name }) =>
             name === "index" || name === "agentShim" ? "[name].js" : "[name]-[hash].js",
+          // Keep lazy main chunks beside index.js so `__dirname` stays `out/main` for relative
+          // preload, renderer, and build-identity lookups (#2006).
+          chunkFileNames: "[name]-[hash].js",
         },
       },
     },

@@ -3,9 +3,11 @@
  * (#1448). The User asked for a window, so they get one: either the quitting copy opens again once
  * it has quit, or the new copy, if it can't get going, steps aside and starts again.
  */
-import type { App, Event, RelaunchOptions } from "electron";
+import type { App, Event, MessageBoxOptions, RelaunchOptions } from "electron";
 import type { Logger } from "../core";
+import type { Language } from "../core/language";
 import { UPDATE_RECOVERY_PREFIX } from "./instanceUpdate";
+import type { FileLogger } from "./log";
 
 const STARTED_AGAIN = "--started-again-after-stall";
 const STALL_MS = 5_000;
@@ -139,4 +141,36 @@ export function quitAfterStartupProblem(
       app.quit();
     }
   });
+}
+
+export interface HostLoadFailureDeps {
+  hideWindows(): void;
+  logger: Pick<FileLogger, "exception">;
+  language(): Language;
+  loadStartupError(): Promise<typeof import("./startupError")>;
+  showMessageBox(options: MessageBoxOptions): Promise<{ response: number }>;
+  showErrorBox(title: string, content: string): void;
+  app: Pick<App, "releaseSingleInstanceLock" | "relaunch">;
+  quit(): void;
+}
+
+/** Reports a failure loading the deferred main-process host, then quits with `startFailed`. */
+export async function showHostLoadFailure(
+  error: unknown,
+  deps: HostLoadFailureDeps,
+): Promise<void> {
+  deps.hideWindows();
+  deps.logger.exception("app.hostLoadFailed", error);
+  try {
+    const { RELAUNCH_BUTTON, startupDialog } = await deps.loadStartupError();
+    const options = startupDialog(error, deps.language());
+    const { response } = await deps.showMessageBox({ type: "error", ...options });
+    if (response === RELAUNCH_BUTTON) {
+      deps.app.releaseSingleInstanceLock();
+      deps.app.relaunch(relaunchOptions());
+    }
+  } catch {
+    deps.showErrorBox("IncarnaMind", error instanceof Error ? error.message : String(error));
+  }
+  deps.quit();
 }

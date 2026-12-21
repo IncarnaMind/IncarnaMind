@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ensureModelCatalog } from "../../core/providers/catalog";
 import { isViewerBesideNote } from "../../shared/sidebarFold";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
@@ -61,8 +62,11 @@ let loadedSettingsDialog: SettingsDialogComponent | null = null;
 let loadingSettingsDialog: Promise<SettingsDialogComponent> | null = null;
 function loadSettingsDialog(): Promise<SettingsDialogComponent> {
   if (loadedSettingsDialog) return Promise.resolve(loadedSettingsDialog);
-  loadingSettingsDialog ??= import("./components/SettingsDialog")
-    .then((module) => {
+  loadingSettingsDialog ??= Promise.all([
+    import("./components/SettingsDialog"),
+    ensureModelCatalog(),
+  ])
+    .then(([module]) => {
       loadedSettingsDialog = module.SettingsDialog;
       return loadedSettingsDialog;
     })
