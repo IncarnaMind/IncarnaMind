@@ -1,5 +1,6 @@
 import type { Logger } from "../adapters";
 import type { NoteCitation, NoteTurnReading, SearchScope } from "../api";
+import type { ClosestPlacesTurnHandle, ClosestPlacesTurnRequest } from "./closestPlacesTurn";
 import { cleanConversationText, replyFileResolver } from "./conversationFilesLinks";
 import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
@@ -71,6 +72,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   fileOf?(conversationId: string, documentId: string): string | null;
   /** Every Document the conversation has had laid out (#4392). */
   documentsLaidOut?(conversationId: string): readonly { documentId: string; name: string }[];
+  /** Starts local scoped closest-places search beside file layout and program start (#4854). */
+  startClosestPlaces?(request: ClosestPlacesTurnRequest): ClosestPlacesTurnHandle;
   /** Laid-out text of a Document version in the conversation's current plan, or null when unavailable (#4883). */
   documentText?(conversationId: string, documentId: string, contentHash: string): string | null;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
@@ -101,6 +104,7 @@ export function conversationPrompt(
   options?: ConversationFilesPromptOptions,
   isCheckPurpose = false,
   preloadedNote?: PreloadedNotePrompt,
+  preloadedClosestPlaces?: readonly string[],
 ): string {
   return conversationFilesPromptOf(
     title,
@@ -117,6 +121,7 @@ export function conversationPrompt(
     scope,
     options,
     preloadedNote,
+    preloadedClosestPlaces,
   );
 }
 

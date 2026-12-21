@@ -175,7 +175,7 @@
     "@types/semver": "7.8.0",
     "@vitejs/plugin-react": "5.2.0",
     "docx-preview": "0.4.1",
-    "electron": "44.9.1",
+    "electron": "44.13.3",
     "electron-builder": "26.17.0",
     "electron-vite": "5.0.0",
     "highlight.js": "11.12.0",

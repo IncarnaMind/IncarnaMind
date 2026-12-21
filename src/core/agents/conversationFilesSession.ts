@@ -1,6 +1,8 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
+import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
+import { startSentClosestPlaces } from "./closestPlacesWiring";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -47,12 +49,15 @@ export const isAllDocumentsTurn = (turn: {
 
 export interface SentFilesEntry {
   mindId: string;
+  words?: string;
   scope?: SearchScope;
   purpose?: NoteRequestPurpose;
   narrow?: { allDocuments?: boolean };
+  quoteCheck?: unknown;
   filesDir?: string;
   filesUnavailable?: boolean;
   documentsReadable?: boolean;
+  closestTurn?: ClosestPlacesTurnHandle;
 }
 
 /** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
@@ -67,27 +72,35 @@ export function sentFilesHooks<E extends SentFilesEntry>(
     beforeSend: async (entry) => {
       const allow = sameScope ? () => sameScope(entry) : undefined;
       if (allow && !allow()) return false;
+      const allDocuments = isAllDocumentsTurn(entry);
+      startSentClosestPlaces(filesHooks, conversationId, pairingId, entry, allDocuments);
       const prepared = await filesHooks.prepare(
         conversationId,
         pairingId,
         entry.mindId,
         entry.scope,
         allow,
-        isAllDocumentsTurn(entry),
+        allDocuments,
       );
-      if (allow && !allow()) return false;
+      if (allow && !allow()) {
+        entry.closestTurn?.cancel();
+        return false;
+      }
       if (!prepared) {
+        entry.closestTurn?.cancel();
         entry.filesDir = undefined;
         entry.filesUnavailable = true;
         entry.documentsReadable = false;
         return true;
       }
+      entry.closestTurn?.layoutReady();
       entry.filesDir = prepared.libraryDir;
       entry.filesUnavailable = false;
       entry.documentsReadable = (prepared.documentCount ?? 0) > 0;
       return true;
     },
     onBeforeSendFailed: (entry) => {
+      entry.closestTurn?.cancel();
       entry.filesDir = undefined;
       entry.filesUnavailable = true;
       entry.documentsReadable = false;
