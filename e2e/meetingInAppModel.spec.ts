@@ -271,6 +271,7 @@ test("help during the call with the live text behind and no line yet: the panel 
   await shot(panel, "help-panel-behind-en");
 
   await setLanguage(window, "zh-CN");
+  await expect(panel.getByTestId("help-more")).toContainText("更多…");
   const chinese = await pressHelp(panel, "回答对方的问题");
   await expect(chinese.getByTestId("help-option")).toHaveCount(1);
   await expect(chinese.getByTestId("help-option")).toContainText(

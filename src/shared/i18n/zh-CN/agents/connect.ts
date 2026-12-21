@@ -30,6 +30,8 @@ export const messages = {
   "agents.connect.noneYet": "还没有文档：之后添加且不在文件夹中的文档，它都能读取。",
   "agents.connect.noteRun": "在笔记里提问时，{agent}会在这台电脑上按自己的设置和工具运行。",
   "agents.connect.noteRun.many": "在笔记里提问时，{agents} 会在这台电脑上按各自的设置和工具运行。",
+  "agents.connect.outsideOnly": "这仅在 IncarnaMind 外部连接{agent}，不会在笔记中开启。",
+  "agents.connect.outsideOnly.many": "这仅在 IncarnaMind 外部连接 {agents}，不会在笔记中开启。",
   "agents.connect.opencodeServers":
     "未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.connect.pickOne": "至少选择一个文件夹。",

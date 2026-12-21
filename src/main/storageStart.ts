@@ -1,7 +1,7 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
-import { DATABASE_FILE } from "../core";
 import type { Logger } from "../core/adapters";
+import { DATABASE_FILE } from "../core/core/types";
 import { heldByAnotherProcess, migrations } from "../core/storage";
 import type { MigrationMessage } from "./migrationWorker";
 import startMigrationWorker from "./migrationWorker?nodeWorker";

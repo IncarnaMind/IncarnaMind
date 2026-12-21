@@ -1,3 +1,4 @@
+import { NOTE_SESSION_SERVER } from "../../shared/agentSocket";
 import {
   AGENT_TOOLS,
   type AgentToolName,
@@ -96,12 +97,14 @@ function resolveOurTool(
     const names = docIds.map((id) => ctx.documentNameOf(id).trim());
     if (names.some((name) => name === "")) return { tool };
     const [first, ...rest] = names;
-    return rest.length > 0 ? { tool, target: first, more: rest.length } : { tool, target: first };
+    return rest.length > 0
+      ? { tool, documentIds: docIds, target: first, more: rest.length }
+      : { tool, documentIds: docIds, target: first };
   }
   if (tool === "read_deck" || tool === "propose_deck_changes") {
     const docId = fieldOf(input, "documentId");
     const name = docId !== "" ? ctx.documentNameOf(docId).trim() : "";
-    return name !== "" ? { tool, target: name } : { tool };
+    return name !== "" ? { tool, documentIds: [docId], target: name } : { tool };
   }
   if (tool === "search") {
     const query = fieldOf(input, "query");
@@ -144,6 +147,11 @@ export function mergeOurToolAction(prev: NoteAction, next: NoteAction): NoteActi
         ? { mindId: prevOur.mindId }
         : {}),
     ...(nextOur.thisNote === true || prevOur.thisNote === true ? { thisNote: true as const } : {}),
+    ...(nextOur.documentIds !== undefined
+      ? { documentIds: nextOur.documentIds }
+      : prevOur.documentIds !== undefined
+        ? { documentIds: prevOur.documentIds }
+        : {}),
     ...(nextOur.target !== undefined
       ? { target: nextOur.target }
       : prevOur.target !== undefined
@@ -176,25 +184,69 @@ export function parseOurTool(raw: unknown): NoteActionOurTool | undefined {
     typeof value.more === "number" && Number.isInteger(value.more) && value.more > 0
       ? value.more
       : undefined;
+  const documentIds = Array.isArray(value.documentIds)
+    ? value.documentIds.filter((id): id is string => typeof id === "string" && id.trim() !== "")
+    : [];
   return {
     tool: value.tool as AgentToolName,
     ...(typeof value.mindId === "string" && value.mindId !== "" && { mindId: value.mindId }),
     ...(value.thisNote === true && { thisNote: true as const }),
+    ...(documentIds.length > 0 && { documentIds }),
     ...(typeof value.target === "string" && value.target !== "" && { target: value.target }),
     ...(more !== undefined && { more }),
   };
 }
 
-/** Parses stored `our_tool` JSON and refreshes any targeted Note's title from live state. */
+function legacyClosedOurTool(legacy?: {
+  kind: NoteAction["kind"];
+  value: string;
+  server: string | null;
+}): NoteActionOurTool | undefined {
+  if (legacy?.kind !== "tool" || legacy.server !== NOTE_SESSION_SERVER) return undefined;
+  let tool = legacy.value.trim();
+  for (const prefix of [
+    `mcp__${NOTE_SESSION_SERVER}__`,
+    `mcp_${NOTE_SESSION_SERVER}_`,
+    `${NOTE_SESSION_SERVER}__`,
+    `${NOTE_SESSION_SERVER}_`,
+  ]) {
+    if (tool.startsWith(prefix)) {
+      tool = tool.slice(prefix.length);
+      break;
+    }
+  }
+  return KNOWN_TOOLS.has(tool) ? { tool: tool as AgentToolName } : undefined;
+}
+
+/**
+ * Parses stored `our_tool` JSON (or recovers IncarnaMind's own Tool from pre-0201 rows) and
+ * refreshes any targeted Note title or visible Document name(s) from live state (#4862, #4887).
+ */
 export function hydrateClosedOurTool(
   raw: string | null,
   statusOf: (mindId: string, fallback: string) => { title: string; deleted: boolean },
+  legacy?: { kind: NoteAction["kind"]; value: string; server: string | null },
+  documentNames?: (documentIds: readonly string[]) => readonly string[] | null,
 ): NoteActionOurTool | undefined {
-  const parsed = parseOurTool(raw);
-  if (!parsed?.mindId) return parsed;
-  const liveTitle = statusOf(parsed.mindId, parsed.target ?? "").title;
-  const { target: _old, ...rest } = parsed;
-  return liveTitle !== "" ? { ...rest, target: liveTitle } : rest;
+  const parsed = parseOurTool(raw) ?? legacyClosedOurTool(legacy);
+  if (!parsed) return undefined;
+  if (parsed.mindId) {
+    const liveTitle = statusOf(parsed.mindId, parsed.target ?? "").title;
+    const { target: _old, ...rest } = parsed;
+    return liveTitle !== "" ? { ...rest, target: liveTitle } : rest;
+  }
+  if (parsed.documentIds && parsed.documentIds.length > 0 && documentNames) {
+    const names = documentNames(parsed.documentIds);
+    if (names === null) return parsed;
+    const { target: _oldTarget, more: _oldMore, ...rest } = parsed;
+    const trimmed = names.map((name) => name.trim());
+    if (trimmed.length === 0 || trimmed.some((name) => name === "")) return rest;
+    const [first, ...more] = trimmed;
+    return more.length > 0
+      ? { ...rest, target: first, more: more.length }
+      : { ...rest, target: first };
+  }
+  return parsed;
 }
 
 /**

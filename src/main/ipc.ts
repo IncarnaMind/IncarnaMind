@@ -1,5 +1,6 @@
 import { type IpcMainInvokeEvent, ipcMain } from "electron";
-import { type Core, coreApiMethods } from "../core";
+import type { Core } from "../core";
+import { coreApiMethods } from "../core/api";
 import { channelFor } from "../shared/bridge";
 import { errorForWindow } from "../shared/errorWording";
 

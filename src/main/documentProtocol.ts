@@ -8,7 +8,7 @@
  * (`documentImageUrl`), only from its own folder, and only images.
  */
 import { type CustomScheme, protocol } from "electron";
-import { type Core, type DocumentKind, ExtractionError, NotFoundError } from "../core";
+import type { Core, DocumentKind } from "../core";
 import { DOCUMENT_SCHEME, documentIdFromUrl, documentImageFromUrl } from "../shared/documentViewer";
 
 const CONTENT_TYPES: Readonly<Record<DocumentKind, string>> = {
@@ -70,6 +70,7 @@ export function serveDocumentFiles(started: Promise<Core>, devServerOrigin: stri
         headers["Content-Length"] = String(size);
         return new Response(stream, { status: 200, headers });
       } catch (error) {
+        const { NotFoundError } = await import("../core/errors");
         if (error instanceof NotFoundError) return new Response(null, { status: 404, headers });
         console.error(error);
         return new Response(null, { status: 500, headers });
@@ -83,6 +84,10 @@ export function serveDocumentFiles(started: Promise<Core>, devServerOrigin: stri
       headers["Content-Length"] = String(size);
       return new Response(stream, { status: 200, headers });
     } catch (error) {
+      const [{ NotFoundError }, { ExtractionError }] = await Promise.all([
+        import("../core/errors"),
+        import("../core/documents/formats/errors"),
+      ]);
       if (error instanceof NotFoundError) return new Response(null, { status: 404, headers });
       if (error instanceof ExtractionError && error.reason === "too-large") {
         return new Response(null, { status: 413, headers });
