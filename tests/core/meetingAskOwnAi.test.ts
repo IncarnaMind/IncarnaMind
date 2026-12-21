@@ -379,6 +379,9 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         const prompt = runner.runs[0]?.prompt ?? "";
         expect(prompt).toContain("This note is for a recorded meeting. Its Transcript is");
         expect(prompt).toContain(`(documentId: ${saved.documentId ?? ""})`);
+        expect(prompt).toContain(
+          "“Me” is the User, who reads these notes: write them in the first person",
+        );
         expect(prompt).toContain("keep offers, suggestions, plans, wishes and conditions");
         expect(prompt.includes("every transcript line it draws on")).toBe(!files);
         expect(prompt).toContain(
