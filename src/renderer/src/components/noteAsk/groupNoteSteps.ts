@@ -1,5 +1,5 @@
 import type { NoteDoing, NoteStep } from "../../../../core/api";
-import { countUniqueReads } from "../../../../shared/noteRead";
+import { countUniqueReads, type NoteReadBatch } from "../../../../shared/noteRead";
 import { isHiddenOwnToolReadStep } from "../../../../shared/ownToolDescriptionRead";
 
 export interface GroupedDocumentRead {
@@ -7,6 +7,7 @@ export interface GroupedDocumentRead {
   readonly documentId?: string;
   readonly documentIds?: readonly string[];
   readonly summary: string;
+  readonly readBatch?: NoteReadBatch;
   readonly durationMs?: number;
 }
 
@@ -47,14 +48,41 @@ const idsOfStep = (step: {
       : [];
 
 const readKey = (
-  step: { documentId?: string; documentIds?: readonly string[] },
+  step: { documentId?: string; documentIds?: readonly string[]; readBatch?: NoteReadBatch },
   fallbackIndex: number,
 ): string => {
+  if (step.readBatch?.folderId) return `folder:${step.readBatch.folderId}`;
   const ids = idsOfStep(step);
   if (ids.length === 1 && ids[0]) return `id:${ids[0]}`;
   if (ids.length > 1) return `ids:${[...new Set(ids)].sort().join(",")}`;
   return `step:${fallbackIndex}`;
 };
+
+function mergeReadBatch(
+  current: NoteReadBatch | undefined,
+  next: NoteReadBatch | undefined,
+  mergedIds: readonly string[],
+): NoteReadBatch | undefined {
+  const base = current ?? next;
+  if (!base) return undefined;
+  const names = [...base.names];
+  if (names.length < 2 && next && next !== base) {
+    for (const name of next.names) {
+      if (names.length >= 2) break;
+      names.push(name);
+    }
+  }
+  const folder = base.folder || next?.folder;
+  const folderId = base.folderId ?? next?.folderId;
+  const total =
+    mergedIds.length > 0 ? mergedIds.length : Math.max(current?.total ?? 0, next?.total ?? 0);
+  return {
+    names,
+    total,
+    ...(folderId !== undefined && { folderId }),
+    ...(folder !== undefined && folder !== "" && { folder }),
+  };
+}
 
 function addUniqueRead(
   target: GroupedDocumentRead[],
@@ -62,6 +90,7 @@ function addUniqueRead(
     documentId?: string;
     documentIds?: readonly string[];
     summary: string;
+    readBatch?: NoteReadBatch;
     durationMs?: number;
   },
   fallbackIndex: number,
@@ -74,6 +103,7 @@ function addUniqueRead(
       ...(step.documentId !== undefined && { documentId: step.documentId }),
       ...(step.documentIds !== undefined && { documentIds: [...new Set(step.documentIds)] }),
       summary: step.summary,
+      ...(step.readBatch && { readBatch: step.readBatch }),
       ...(step.durationMs !== undefined && { durationMs: step.durationMs }),
     });
     return;
@@ -84,6 +114,7 @@ function addUniqueRead(
   const mergedIds = hasAnyIds
     ? [...new Set([...idsOfStep(current), ...idsOfStep(step)])]
     : [...idsOfStep(current)];
+  const readBatch = mergeReadBatch(current.readBatch, step.readBatch, mergedIds);
   const summary = current.summary === "" && step.summary !== "" ? step.summary : current.summary;
   const durationMs =
     current.durationMs !== undefined || step.durationMs !== undefined
@@ -93,6 +124,7 @@ function addUniqueRead(
     ...current,
     ...(hasAnyIds && { documentIds: mergedIds }),
     summary,
+    ...(readBatch && { readBatch }),
     ...(durationMs !== undefined && { durationMs }),
   };
 }

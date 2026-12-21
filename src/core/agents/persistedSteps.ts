@@ -1,3 +1,4 @@
+import type { NoteReadBatch } from "../../shared/noteRead";
 import { isOwnToolDescriptionRead } from "../../shared/ownToolDescriptionRead";
 import {
   AGENT_TOOLS,
@@ -62,6 +63,19 @@ const parseActionLibrary = (raw: unknown): NoteActionLibrary | undefined => {
   }
   return undefined;
 };
+
+function parseReadBatch(raw: unknown): NoteReadBatch | undefined {
+  if (!isRecord(raw) || !Array.isArray(raw.names) || typeof raw.total !== "number") {
+    return undefined;
+  }
+  const names = raw.names.filter((each): each is string => typeof each === "string");
+  return {
+    names,
+    total: raw.total,
+    ...(typeof raw.folderId === "string" && { folderId: raw.folderId }),
+    ...(typeof raw.folder === "string" && { folder: raw.folder }),
+  };
+}
 
 function parseActionSize(raw: unknown): NoteAction["size"] | undefined {
   if (
@@ -150,6 +164,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       });
       continue;
     }
+    const readBatch = parseReadBatch(step.readBatch);
     const handed = parseHandedFile(step.handed);
     const durationMs = parseDurationMs(step.durationMs);
     const documentIds = step.documentIds?.filter((id) => typeof id === "string");
@@ -157,8 +172,11 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       kind: "call",
       tool: step.tool,
       summary: step.summary,
+      ...(readBatch && { readBatch }),
       ...(typeof step.documentId === "string" && { documentId: step.documentId }),
       ...(documentIds && documentIds.length > 0 && { documentIds }),
+      ...(typeof step.part === "number" && { part: step.part }),
+      ...(typeof step.next === "string" && step.next !== "" && { next: step.next }),
       ...(typeof step.mindId === "string" && { mindId: step.mindId }),
       ...(typeof step.waiting === "number" && { waiting: step.waiting }),
       ...(typeof step.done === "boolean" && { done: step.done }),
@@ -223,6 +241,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
         KNOWN_TOOLS.has(each.tool) &&
         typeof each.summary === "string"
       ) {
+        const readBatch = parseReadBatch(each.readBatch);
         const handed = parseHandedFile(each.handed);
         const durationMs = parseDurationMs(each.durationMs);
         const writeProblem = NOTE_WRITE_PROBLEMS.find((problem) => problem === each.writeProblem);
@@ -233,8 +252,11 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
           kind: "call",
           tool: each.tool as AgentToolName,
           summary: each.summary,
+          ...(readBatch && { readBatch }),
           ...(typeof each.documentId === "string" && { documentId: each.documentId }),
           ...(documentIds && documentIds.length > 0 && { documentIds }),
+          ...(typeof each.part === "number" && { part: each.part }),
+          ...(typeof each.next === "string" && each.next !== "" && { next: each.next }),
           ...(typeof each.mindId === "string" && { mindId: each.mindId }),
           ...(typeof each.waiting === "number" && { waiting: each.waiting }),
           ...(typeof each.done === "boolean" && { done: each.done }),

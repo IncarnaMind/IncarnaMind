@@ -30,6 +30,21 @@ export function matchCloseMarker(line: string): boolean {
   return line.replace(/\r$/, "").trim() === CLOSE_NOTE;
 }
 
+function leadingIndentOf(line: string): number {
+  let col = 0;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === " ") {
+      col += 1;
+    } else if (ch === "\t") {
+      col += 4 - (col % 4);
+    } else {
+      break;
+    }
+  }
+  return col;
+}
+
 function couldBeMarkerTarget(line: string, targets: readonly string[]): boolean {
   const endsCr = line.endsWith("\r");
   const clean = endsCr ? line.slice(0, -1) : line;
@@ -90,7 +105,7 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
     const pending = lineBuf;
     lineBuf = "";
     atLineStart = true;
-    if (!fence.inFence && mode === "prose") {
+    if (mode === "prose") {
       const place = matchOpenMarker(pending);
       if (place !== null) {
         mode = "writing";
@@ -100,17 +115,13 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
       resetLine();
       return discardIncompleteMarker ? [] : [{ kind: "prose", text: pending }];
     }
-    if (!fence.inFence && mode === "writing") {
-      if (matchCloseMarker(pending)) {
-        mode = "prose";
-        resetBlock();
-        return [{ kind: "close", rawLine: pending }];
-      }
-      resetLine();
-      return discardIncompleteMarker ? [] : [{ kind: "write", text: pending }];
+    if (matchCloseMarker(pending)) {
+      mode = "prose";
+      resetBlock();
+      return [{ kind: "close", rawLine: pending }];
     }
     resetLine();
-    return [];
+    return discardIncompleteMarker ? [] : [{ kind: "write", text: pending }];
   };
 
   return {
@@ -141,7 +152,7 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
           continue;
         }
 
-        if (fence.inFence) {
+        if (fence.inFence && fence.containerIndent === 0) {
           fence.feed(hasNl ? chunk.slice(0, -1) : chunk);
           pushContent(events, chunk);
           if (hasNl) {
@@ -157,19 +168,23 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
           const rawLine = `${lineBuf}${chunk}`;
           const lineContent = rawLine.slice(0, -1);
           lineBuf = "";
-          if (mode === "prose") {
-            const place = matchOpenMarker(lineContent);
-            if (place !== null) {
-              mode = "writing";
+          const markerAllowed =
+            !fence.inFence || leadingIndentOf(lineContent) < fence.containerIndent;
+          if (markerAllowed) {
+            if (mode === "prose") {
+              const place = matchOpenMarker(lineContent);
+              if (place !== null) {
+                mode = "writing";
+                resetBlock();
+                events.push({ kind: "open", place, rawLine });
+                continue;
+              }
+            } else if (matchCloseMarker(lineContent)) {
+              mode = "prose";
               resetBlock();
-              events.push({ kind: "open", place, rawLine });
+              events.push({ kind: "close", rawLine });
               continue;
             }
-          } else if (matchCloseMarker(lineContent)) {
-            mode = "prose";
-            resetBlock();
-            events.push({ kind: "close", rawLine });
-            continue;
           }
           fence.feed(lineContent);
           pushContent(events, rawLine);
@@ -178,7 +193,10 @@ export function createReplyMarkerParser(): ReplyMarkerParser {
         } else {
           lineBuf += chunk;
           const targets = mode === "prose" ? OPEN_MARKERS : CLOSE_MARKERS;
-          if (!couldBeMarkerTarget(lineBuf, targets)) {
+          const mayBeMarker =
+            (!fence.inFence || leadingIndentOf(lineBuf) < fence.containerIndent) &&
+            couldBeMarkerTarget(lineBuf, targets);
+          if (!mayBeMarker) {
             const flush = lineBuf;
             lineBuf = "";
             atLineStart = false;

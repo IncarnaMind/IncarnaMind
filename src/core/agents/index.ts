@@ -1853,7 +1853,9 @@ export function createAgents(options: AgentsOptions) {
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         if (!scoped) replyCitations.delete(pairingId);
-        if (!stored) return [];
+        if (!stored || error.problem === "outside-scope" || error.problem === "no-folders") {
+          return [];
+        }
         return tokens.flatMap((token) => {
           const saved = stored.get(token);
           return saved ? [saved] : [];
