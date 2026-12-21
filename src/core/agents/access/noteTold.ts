@@ -10,6 +10,7 @@ import { rowsSaid } from "./changeParse";
 import type { createCitationCore } from "./citationCore";
 import { MAX_TOLD } from "./constants";
 import type { createNotePaging } from "./notePaging";
+import { createGivenTracker } from "./noteToldGiven";
 import type { AdmittedPairing } from "./noteTypes";
 import { grantedFolders, reachedFolders } from "./reach";
 import type { createAccessScope } from "./scope";
@@ -139,62 +140,12 @@ export function createNoteTold(
       ...(nextByConv && { lastCallByConversation: nextByConv }),
     });
   };
-  /** Records a preloaded Note delivery and returns a rollback that undoes it if the turn fails (#4852). */
-  const toldGiven = (
-    key: string,
-    note: NamedNote,
-    settled: Settled,
-    readNumbers: readonly number[] | null,
-  ): (() => void) => {
-    const prior = deps.versions.get(key)?.told.find((each) => each.version === note.version);
-    const hadEntry = prior !== undefined;
-    const prevKnown = prior ? (prior.known === null ? null : new Set(prior.known)) : null;
-    const prevMovedFrom = prior?.movedFrom ?? null;
-    const version = note.version;
-    told(key, note, settled, { act: "given", readNumbers });
-    return () => {
-      const real = realReads.get(`${key}\u0001${version}`);
-      if (real === null) return;
-      const state = deps.versions.get(key);
-      if (!state) return;
-      const idx = state.told.findIndex((each) => each.version === version);
-      if (idx < 0) return;
-      const current = state.told[idx];
-      if (!current) return;
-      if (real !== undefined && real.size > 0) {
-        const restoredKnown =
-          hadEntry && prevKnown === null
-            ? null
-            : new Set<number>([
-                ...(prevKnown ?? []),
-                ...[...real].filter((n) => current.blocks.has(n)),
-              ]);
-        const nextTold = state.told.map((each, i) =>
-          i === idx ? { ...each, known: restoredKnown, movedFrom: prevMovedFrom } : each,
-        );
-        deps.versions.set(key, { ...state, told: nextTold });
-        return;
-      }
-      if (!hadEntry) {
-        if (current.act !== "given") return;
-        const nextTold = state.told.filter((_, i) => i !== idx);
-        if (
-          nextTold.length === 0 &&
-          state.wrote === null &&
-          (state.lastCallByConversation?.size ?? 0) === 0
-        ) {
-          deps.versions.delete(key);
-        } else {
-          deps.versions.set(key, { ...state, told: nextTold });
-        }
-        return;
-      }
-      const nextTold = state.told.map((each, i) =>
-        i === idx ? { ...each, known: prevKnown, movedFrom: prevMovedFrom } : each,
-      );
-      deps.versions.set(key, { ...state, told: nextTold });
-    };
-  };
+  const toldGiven = createGivenTracker({
+    versions: deps.versions,
+    realReads,
+    recordGiven: (key, note, settled, readNumbers) =>
+      told(key, note, settled, { act: "given", readNumbers }),
+  });
   /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */
   const reachesIn =
     (inScope: ReadonlySet<string>, live: readonly LiveDocument[]) =>

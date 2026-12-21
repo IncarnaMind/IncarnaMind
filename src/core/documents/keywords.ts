@@ -65,6 +65,59 @@ const SINGLE_HAN = /^[㐀-鿿]$/;
 /** An English possessive: "costco's" (curly apostrophes are straight by now). */
 const POSSESSIVE = /^(.+)'s$/;
 
+const MAX_BOUNDED_QUERY_CHARS = 2_000;
+
+/** Moves `end` off the middle of a UTF-16 surrogate pair so an emoji is never split. */
+function safeSliceEnd(text: string, end: number): number {
+  if (end <= 0 || end >= text.length) return end;
+  const prev = text.charCodeAt(end - 1);
+  return prev >= 0xd800 && prev <= 0xdbff ? end + 1 : end;
+}
+
+function scanTerms(
+  query: string,
+  maxTerms: number,
+): { normalised: string; terms: string[]; cutoff: number | null } {
+  const normalised = normaliseText(query);
+  const terms: string[] = [];
+  const seen = new Set<string>();
+  let cutoff: number | null = null;
+  const pushTerm = (term: string, endOffset: number) => {
+    if (seen.has(term) || seen.size >= maxTerms) return;
+    seen.add(term);
+    terms.push(term);
+    if (seen.size >= maxTerms) cutoff = endOffset;
+  };
+  let run: string[] = [];
+  let runEnd = 0;
+  const endRun = () => {
+    if (run.length > 0) pushTerm(run.join(" "), runEnd);
+    run = [];
+  };
+  for (const segment of segmenter.segment(simplified(normalised))) {
+    if (!segment.isWordLike) {
+      endRun();
+      if (seen.size >= maxTerms) break;
+      continue;
+    }
+    const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
+    const segEnd = segment.index + segment.segment.length;
+    if (STOPWORDS.has(word)) {
+      endRun();
+      if (seen.size >= maxTerms) break;
+    } else if (SINGLE_HAN.test(word)) {
+      run.push(word);
+      runEnd = segEnd;
+    } else {
+      endRun();
+      pushTerm(word, segEnd);
+      if (seen.size >= maxTerms) break;
+    }
+  }
+  endRun();
+  return { normalised, terms, cutoff };
+}
+
 /**
  * The words a search looks for: each distinct word of the query that isn't a
  * stopword, in order. An English possessive is searched without its "'s": the
@@ -74,44 +127,31 @@ const POSSESSIVE = /^(.+)'s$/;
  * a phrase that matches the same run in the index.
  */
 export function keywordTerms(query: string): string[] {
-  const terms: string[] = [];
-  const seen = new Set<string>();
-  const pushTerm = (term: string) => {
-    if (seen.has(term) || seen.size >= MAX_TERMS) return;
-    seen.add(term);
-    terms.push(term);
-  };
-  let run: string[] = [];
-  const endRun = () => {
-    if (run.length > 0) pushTerm(run.join(" "));
-    run = [];
-  };
-  for (const segment of segmenter.segment(simplified(normaliseText(query)))) {
-    if (!segment.isWordLike) {
-      endRun();
-      if (seen.size >= MAX_TERMS) break;
-      continue;
-    }
-    const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
-    if (STOPWORDS.has(word)) {
-      endRun();
-      if (seen.size >= MAX_TERMS) break;
-    } else if (SINGLE_HAN.test(word)) {
-      run.push(word);
-    } else {
-      endRun();
-      pushTerm(word);
-      if (seen.size >= MAX_TERMS) break;
-    }
-  }
-  endRun();
-  return terms;
+  return scanTerms(query, MAX_TERMS).terms;
 }
 
-/** Bounds a pasted search query to head + tail so Chinese segmentation stays fast (#4915). */
-export function boundClosestQuery(query: string, maxChars = 600, edgeChars = 300): string {
-  if (query.length <= maxChars) return query;
-  return `${query.slice(0, edgeChars)}\n${query.slice(-edgeChars)}`;
+/**
+ * Bounds a pasted search query by distinct term count rather than position so questions anywhere
+ * in a long request keep their terms, repeated boilerplate collapses once, and emojis stay whole
+ * (#4915).
+ */
+export function boundClosestQuery(query: string, maxTerms = MAX_TERMS): string {
+  const { normalised, terms, cutoff } = scanTerms(query, maxTerms);
+  if (terms.length === 0) return normalised.length <= MAX_BOUNDED_QUERY_CHARS ? query : "";
+  if (cutoff === null) {
+    return query.length <= MAX_BOUNDED_QUERY_CHARS
+      ? query
+      : terms.map((term) => term.replaceAll(" ", "")).join("\n");
+  }
+  return cutoff <= MAX_BOUNDED_QUERY_CHARS
+    ? normalised.slice(0, safeSliceEnd(normalised, cutoff))
+    : terms.map((term) => term.replaceAll(" ", "")).join("\n");
+}
+
+/** Formats precomputed `keywordTerms` into an FTS5 OR query, or null when empty. */
+export function keywordQueryFromTerms(terms: readonly string[]): string | null {
+  if (terms.length === 0) return null;
+  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
 }
 
 /**
@@ -119,7 +159,5 @@ export function boundClosestQuery(query: string, maxChars = 600, edgeChars = 300
  * phrase, any of them. Null when nothing is left to search for.
  */
 export function keywordQuery(query: string): string | null {
-  const terms = keywordTerms(query);
-  if (terms.length === 0) return null;
-  return terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(" OR ");
+  return keywordQueryFromTerms(keywordTerms(query));
 }
