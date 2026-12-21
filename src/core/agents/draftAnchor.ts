@@ -24,12 +24,25 @@ export const overUserEdit = (
 /**
  * Advances `part.shownText` from its accumulated raw `part.text` through `showText` and returns
  * the new suffix to emit, or `undefined` when nothing new is ready to show yet (#4864).
+ * With no `showText`, appends `addedDelta` straight through in O(delta) without rescanning.
  */
 export function advanceShownDraftPart(
   part: StoredPart,
+  addedDelta?: string,
   showText?: (raw: string) => string,
 ): string | undefined {
-  const next = showText ? showText(part.text) : part.text;
+  if (!showText) {
+    if (addedDelta !== undefined) {
+      if (addedDelta === "") return undefined;
+      part.shownText += addedDelta;
+      return addedDelta;
+    }
+    if (part.text === part.shownText) return undefined;
+    const delta = part.text.slice(part.shownText.length);
+    part.shownText = part.text;
+    return delta;
+  }
+  const next = showText(part.text);
   if (next === part.shownText) return undefined;
   if (next.startsWith(part.shownText)) {
     const delta = next.slice(part.shownText.length);

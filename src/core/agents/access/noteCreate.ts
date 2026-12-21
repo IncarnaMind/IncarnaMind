@@ -3,7 +3,7 @@ import { mindName } from "../../../shared/naming";
 import { recordNoteWriter } from "../../../shared/noteWriter";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import { BLOCK_ID_ATTRIBUTE, type Effect } from "../../api";
-import { shownWithUserName } from "../../meetings/userName";
+import { shownWithUserName, type UserNameOptions } from "../../meetings/userName";
 import { insertBlocks } from "../../noteAdding";
 import { recordLandedCitations } from "../citedPlaces";
 import { AgentRefusedError } from "../refusals";
@@ -62,10 +62,15 @@ export function createNoteCreate(
     createMind(input) {
       const userNameForCall = () =>
         grant?.kind === "conversation" ? (grant.front.userName?.() ?? null) : null;
+      const userNameOptionsForCall = (): UserNameOptions | undefined =>
+        grant?.kind === "conversation" && !grant.front.meetingNotes
+          ? { exactOnly: true }
+          : undefined;
       const named = shownWithUserName(
         typeof input?.title === "string" ? input.title.trim() : "",
         userNameForCall(),
         false,
+        userNameOptionsForCall(),
       );
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
       return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
@@ -103,8 +108,9 @@ export function createNoteCreate(
         }
         const tokens = tokensIn(pairing, inScope, [written]);
         const userName = userNameForCall();
-        const title = shownWithUserName(rawTitle, userName, false);
-        const made = draftBlocks(written, tokens, visuals, userName);
+        const nameOptions = userNameOptionsForCall();
+        const title = shownWithUserName(rawTitle, userName, false, nameOptions);
+        const made = draftBlocks(written, tokens, visuals, userName, nameOptions);
         const placed = underItsTitle(title, made.nodes);
         const mind = deps.createMind(placed.named ? title : "", folder.id);
         deps.editMind(mind.id, (blocks) => {
@@ -192,7 +198,7 @@ export function createNoteCreate(
             leftOut(made.refused),
             (told, refused) => ({
               mindId: mind.id,
-              title: (listed && mindName(listed)) || title,
+              title: userName !== null ? rawTitle : (listed && mindName(listed)) || title,
               folder: folder.name,
               ...told,
               uncited,

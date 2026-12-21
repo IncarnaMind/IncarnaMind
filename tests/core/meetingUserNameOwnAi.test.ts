@@ -208,9 +208,12 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const draftDeltas = drafts.flatMap((event) =>
         event.kind === "delta" ? event.parts.map((p) => p.textDelta ?? "") : [],
       );
-      expect(draftDeltas.join("")).toContain("Dana will send Dana's draft");
+      const joinedDraft = draftDeltas.join("");
+      expect(joinedDraft).toContain("Dana will send Dana's draft");
+      expect(joinedDraft).toContain("Keep `{{me}}` in code and Dana outside.");
+      expect(joinedDraft).toContain("const raw = '{{me}}';");
       for (const delta of draftDeltas) {
-        expect(delta).not.toContain("{");
+        expect(delta.replace("`{{me}}`", "").replace("'{{me}}'", "")).not.toContain("{");
       }
       for (const turn of turns) {
         expect(turn.reply ?? "").not.toContain("{");
@@ -435,6 +438,7 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
             },
           }),
         );
+        expect(made.title).toBe("{{me}}'s follow-up");
         createdMindId = made.mindId;
         const reply =
           "<<note ¶end+>>\n- {{me}} also books the room (follow-up).\n<</note>>\nAdded {{me}} and made {{me}}'s follow-up.";
@@ -484,6 +488,12 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const followUpEnd = await ended(followUp.kind === "started" ? followUp.turnId : undefined);
       expect(followUpEnd.state).toBe("landed");
       expect(followUpEnd.reply).toBe("Added Dana and made Dana's follow-up.");
+      const createStep = followUpEnd.steps.find(
+        (step) => step.kind === "call" && step.tool === "create_mind",
+      );
+      expect(createStep && createStep.kind === "call" ? createStep.summary : "").toBe(
+        "Dana's follow-up",
+      );
       await acceptAll(started.core, started.meeting.mindId);
 
       const mainClient = await connectToMind(started.core, started.meeting.mindId);
@@ -752,7 +762,7 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const landedClient = await connectToMind(started.core, started.meeting.mindId);
       const doc = readMind(landedClient);
       expect(doc.textContent).toContain("A_B* will send A_B*'s draft; A_B* owns the action.");
-      expect(doc.textContent).toContain("由 A_B* 跟进，A_B* 会发更新，并保留 {{me}}。");
+      expect(doc.textContent).toContain("由 A_B*跟进，A_B*会发更新，并保留 {{me}}。");
       expect(doc.textContent).not.toContain("\\*");
       expect(doc.textContent).not.toContain("\\_");
       const docJson = doc.toJSON() as { content?: NodeJSON[] };
@@ -844,6 +854,519 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       ]);
     } finally {
       namedNoMeeting.core.close();
+    }
+  });
+
+  // protects=#4864: braced words already in the Note stay untouched in rewrites and new blocks in both Write notes and follow-ups, and outside Write notes only exact {{me}} (spaces inside allowed) is replaced
+  test("User's own braces stay untouched and non-Write-notes turns replace only exact {{me}}", async () => {
+    let runNo = 0;
+    const runner = ownAi(async (agent, request) => {
+      runNo += 1;
+      const targetMindId = /\(mindId: ([^)]+)\)/.exec(request.prompt)?.[1];
+      if (!targetMindId) throw new Error("Missing mindId in prompt");
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        }),
+      );
+      if (runNo === 1) {
+        // Write notes on a Note that already holds "Dear {{user}}, welcom to {{me}}."
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              version: read.version,
+              changes: [
+                { paragraph: "¶1+", text: "Added {{me}}, {{user}}, and {me} in Write notes." },
+              ],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Added notes while keeping {{user}} and {{me}}." };
+      }
+      if (runNo === 2) {
+        // Follow-up turn on the same Note: fixes the typo in ¶1 and adds a new block.
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              version: read.version,
+              changes: [
+                { paragraph: "¶1", text: "Dear {{user}}, welcome to {{me}}." },
+                { paragraph: "¶end+", text: "Follow-up keeps {{me}} and {{user}}." },
+              ],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Fixed typo in {{user}} and {{me}}." };
+      }
+      if (runNo === 3) {
+        // Second Write notes turn rewriting an AI-written block (¶2) on the same Note.
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              version: read.version,
+              changes: [
+                { paragraph: "¶2", text: "Rewritten {{me}}, {{user}}, and {me} in Write notes." },
+              ],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Rewrote notes." };
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const started = await startStoppedMeeting(runner.adapter, "Dana");
+    try {
+      const seedClient = await connectToMind(started.core, started.meeting.mindId);
+      writeMind(seedClient, [
+        {
+          type: "paragraph",
+          attrs: { id: "p-braces" },
+          content: [{ type: "text", text: "Dear {{user}}, welcom to {{me}}." }],
+        },
+      ]);
+      await seedClient.settled();
+
+      const { ended } = watchEvents(started.core);
+      const first = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      const firstEnd = await ended(first.kind === "started" ? first.turnId : undefined);
+      expect(firstEnd.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const afterFirst = readMind(await connectToMind(started.core, started.meeting.mindId));
+      expect(afterFirst.textContent).toContain("Dear {{user}}, welcom to {{me}}.");
+      expect(afterFirst.textContent).toContain("Added {{me}}, {{user}}, and Dana in Write notes.");
+
+      const second = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Fix the typo.",
+      });
+      const secondEnd = await ended(second.kind === "started" ? second.turnId : undefined);
+      expect(secondEnd.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const afterSecond = readMind(await connectToMind(started.core, started.meeting.mindId));
+      expect(afterSecond.textContent).toContain("Dear {{user}}, welcome to {{me}}.");
+      expect(afterSecond.textContent).toContain("Follow-up keeps {{me}} and {{user}}.");
+
+      const third = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      const thirdEnd = await ended(third.kind === "started" ? third.turnId : undefined);
+      expect(thirdEnd.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const afterThird = readMind(await connectToMind(started.core, started.meeting.mindId));
+      expect(afterThird.textContent).toContain("Dear {{user}}, welcome to {{me}}.");
+      expect(afterThird.textContent).toContain(
+        "Rewritten {{me}}, {{user}}, and {me} in Write notes.",
+      );
+    } finally {
+      started.core.close();
+    }
+
+    // Outside Write notes on a clean Note: only exact {{me}} (spaces inside allowed) is replaced.
+    let cleanRun = 0;
+    const cleanRunner = ownAi(async (agent, request) => {
+      cleanRun += 1;
+      const targetMindId = /\(mindId: ([^)]+)\)/.exec(request.prompt)?.[1];
+      if (!targetMindId) throw new Error("Missing mindId in prompt");
+      if (cleanRun === 1) {
+        const reply = "<<note ¶0+>>\n- {{me}} owns the draft.\n<</note>>\nWrote notes.";
+        request.progress?.({ kind: "said", text: reply, delta: reply, partId: "p1" });
+        return { kind: "finished", reply };
+      }
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        }),
+      );
+      structured(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            version: read.version,
+            changes: [
+              {
+                paragraph: "¶end+",
+                text: "Exact {{me}} and {{ me }}; keep {me}, {user}, {{user}}, {{用户}}.",
+              },
+            ],
+          },
+        }),
+      );
+      return {
+        kind: "finished",
+        reply: "Reply {{me}} and {{ me }}; keep {me}, {user}, {{user}}, {{用户}}.",
+      };
+    });
+
+    const clean = await startStoppedMeeting(cleanRunner.adapter, "Dana");
+    try {
+      const { ended } = watchEvents(clean.core);
+      const w = await clean.core.askInNote({
+        mindId: clean.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      await ended(w.kind === "started" ? w.turnId : undefined);
+      await acceptAll(clean.core, clean.meeting.mindId);
+
+      const f = await clean.core.askInNote({
+        mindId: clean.meeting.mindId,
+        words: "Add template examples.",
+      });
+      const fEnd = await ended(f.kind === "started" ? f.turnId : undefined);
+      expect(fEnd.state).toBe("landed");
+      await acceptAll(clean.core, clean.meeting.mindId);
+
+      const cleanDoc = readMind(await connectToMind(clean.core, clean.meeting.mindId));
+      expect(cleanDoc.textContent).toContain(
+        "Exact Dana and Dana; keep {me}, {user}, {{user}}, {{用户}}.",
+      );
+      expect(fEnd.reply).toBe("Reply Dana and Dana; keep {me}, {user}, {{user}}, {{用户}}.");
+    } finally {
+      clean.core.close();
+    }
+  });
+
+  // protects=#4864: raw Markdown replacement in block rewrites, live drafts, and replies skips closed code spans, fences, formulas, and link addresses while naming prose and link labels
+  test("code spans, fences, formulas, and link addresses stay intact in block rewrites, live drafts, and replies", async () => {
+    let runNo = 0;
+    const rewrittenLine =
+      "{{me}} checked `{{me}}`, $x + {{me}} + 1$, [{{me}}'s doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.";
+    const fencedReply = [
+      rewrittenLine,
+      "```ts",
+      "const who = '{{me}}';",
+      "```",
+      "$$",
+      "{{me}} = 1",
+      "$$",
+    ].join("\n");
+
+    const runner = ownAi(async (agent, request) => {
+      runNo += 1;
+      const targetMindId = /\(mindId: ([^)]+)\)/.exec(request.prompt)?.[1];
+      if (!targetMindId) throw new Error("Missing mindId in prompt");
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        }),
+      );
+      if (runNo === 1) {
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              changes: [{ paragraph: "¶0+", text: "Initial line to rewrite." }],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Initial draft." };
+      }
+      if (runNo === 2) {
+        request.progress?.({
+          kind: "draft",
+          callId: "d-raw",
+          mindId: targetMindId,
+          version: read.version,
+          changes: [{ index: 0, paragraph: "¶1", textDelta: rewrittenLine }],
+        });
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              version: read.version,
+              changes: [{ paragraph: "¶1", text: rewrittenLine }],
+            },
+          }),
+        );
+        request.progress?.({ kind: "draftEnd", callId: "d-raw" });
+        request.progress?.({
+          kind: "said",
+          text: "Step for {{me}} and `{{me}}`.",
+          delta: "Step for {{me}} and `{{me}}`.",
+          partId: "s1",
+        });
+        return { kind: "finished", reply: fencedReply };
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const started = await startStoppedMeeting(runner.adapter, "Dana");
+    try {
+      const { drafts, ended } = watchEvents(started.core);
+      const seedAsk = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      await ended(seedAsk.kind === "started" ? seedAsk.turnId : undefined);
+      await acceptAll(started.core, started.meeting.mindId);
+      drafts.length = 0;
+
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Update the first line with references.",
+      });
+      const finished = await ended(ask.kind === "started" ? ask.turnId : undefined);
+      expect(finished.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const expectedLine =
+        "Dana checked `{{me}}`, $x + {{me}} + 1$, [Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.";
+      const draftText = drafts
+        .flatMap((event) =>
+          event.kind === "delta" ? event.parts.map((p) => p.textDelta ?? "") : [],
+        )
+        .join("");
+      expect(draftText).toBe(expectedLine);
+
+      expect(finished.reply).toBe(
+        [expectedLine, "```ts", "const who = '{{me}}';", "```", "$$", "{{me}} = 1", "$$"].join(
+          "\n",
+        ),
+      );
+      const saidStep = finished.steps.find((step) => step.kind === "said");
+      expect(saidStep && saidStep.kind === "said" ? saidStep.text : "").toBe(
+        "Step for Dana and `{{me}}`.",
+      );
+
+      const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
+      expect(doc.textContent).toContain(
+        "Dana checked `{{me}}`, $x + {{me}} + 1$, [Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.",
+      );
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=#4864: Chinese names take no space next to Western punctuation or emphasis marks (* _ ~), and Dana gets a space outside matching emphasis marks or before **负责**
+  test("Chinese and Latin name spacing matches zh-CN rules in Note and reply", async () => {
+    const zhBody = [
+      "{{me}}'s draft",
+      "Owner: {{me}}.",
+      "({{me}})",
+      "**{{me}}**：负责报价",
+      "由**{{me}}**负责",
+    ].join("\n\n");
+    const zhRunner = ownAi(async (_agent, request) => {
+      const reply = `<<note ¶0+>>\n${zhBody}\n<</note>>\n${zhBody}`;
+      request.progress?.({ kind: "said", text: reply, delta: reply, partId: "p1" });
+      return { kind: "finished", reply };
+    });
+
+    const zhStarted = await startStoppedMeeting(zhRunner.adapter, "林安");
+    try {
+      const { ended } = watchEvents(zhStarted.core);
+      const ask = await zhStarted.core.askInNote({
+        mindId: zhStarted.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      const finished = await ended(ask.kind === "started" ? ask.turnId : undefined);
+      expect(finished.state).toBe("landed");
+      await acceptAll(zhStarted.core, zhStarted.meeting.mindId);
+
+      const expectedReply = [
+        "林安's draft",
+        "Owner: 林安.",
+        "(林安)",
+        "**林安**：负责报价",
+        "由**林安**负责",
+      ].join("\n\n");
+      expect(finished.reply).toBe(expectedReply);
+
+      const doc = readMind(await connectToMind(zhStarted.core, zhStarted.meeting.mindId));
+      expect(doc.textContent).toContain("林安's draft");
+      expect(doc.textContent).toContain("Owner: 林安.");
+      expect(doc.textContent).toContain("(林安)");
+      expect(doc.textContent).toContain("林安：负责报价");
+      expect(doc.textContent).toContain("由林安负责");
+      expect(doc.textContent).not.toContain("林安 's");
+      expect(doc.textContent).not.toContain("林安 .");
+      expect(doc.textContent).not.toContain("( 林安");
+    } finally {
+      zhStarted.core.close();
+    }
+
+    const enBody = "{{me}}**负责**";
+    const enRunner = ownAi(async (_agent, request) => {
+      const reply = `<<note ¶0+>>\n${enBody}\n<</note>>\n${enBody}`;
+      request.progress?.({ kind: "said", text: reply, delta: reply, partId: "p1" });
+      return { kind: "finished", reply };
+    });
+
+    const enStarted = await startStoppedMeeting(enRunner.adapter, "Dana");
+    try {
+      const { ended } = watchEvents(enStarted.core);
+      const ask = await enStarted.core.askInNote({
+        mindId: enStarted.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      const finished = await ended(ask.kind === "started" ? ask.turnId : undefined);
+      expect(finished.state).toBe("landed");
+      await acceptAll(enStarted.core, enStarted.meeting.mindId);
+
+      expect(finished.reply).toBe("Dana **负责**");
+      const doc = readMind(await connectToMind(enStarted.core, enStarted.meeting.mindId));
+      expect(doc.textContent).toContain("Dana 负责");
+      expect(
+        boldTextContaining((doc.toJSON() as { content?: NodeJSON[] }).content ?? [], "负责"),
+      ).toBe(true);
+    } finally {
+      enStarted.core.close();
+    }
+  });
+
+  // protects=#4864: picture alt text, the Note line for a picture that couldn't be added, and a chart's title go through the same User name replacement
+  test("picture alt text, refused picture line, and chart title replace {{me}} with Dana", async () => {
+    const tinyPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let refusedResult: { item: string; reason: string }[] = [];
+    const runner = ownAi(async (agent, request) => {
+      const targetMindId = /\(mindId: ([^)]+)\)/.exec(request.prompt)?.[1];
+      if (!targetMindId) throw new Error("Missing mindId in prompt");
+      const markdown = [
+        `![{{me}}'s diagram](${tinyPng})`,
+        "",
+        "![{{me}}'s photo](https://example.com/photo.png)",
+        "",
+        "| Task | Hours |",
+        "| --- | --- |",
+        "| Draft | 4 |",
+        "| Review | 2 |",
+        "",
+        "```chart",
+        '{"kind":"bar","title":"{{me}}\'s hours"}',
+        "```",
+      ].join("\n");
+      const proposed = structured<{ refused: { item: string; reason: string }[] }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            changes: [{ paragraph: "¶0+", text: markdown }],
+          },
+        }),
+      );
+      refusedResult = proposed.refused;
+      return { kind: "finished", reply: "Added visuals." };
+    });
+
+    const started = await startStoppedMeeting(runner.adapter, "Dana");
+    try {
+      const { ended } = watchEvents(started.core);
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      const finished = await ended(ask.kind === "started" ? ask.turnId : undefined);
+      expect(finished.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
+      const nodes = (doc.toJSON() as { content?: NodeJSON[] }).content ?? [];
+      const picture = nodes.find((node) => node.type === "picture");
+      const chart = nodes.find((node) => node.type === "chart");
+      expect(picture?.attrs?.alt).toBe("Dana's diagram");
+      expect(chart?.attrs?.title).toBe("Dana's hours");
+      expect(doc.textContent).toContain("Dana's photo");
+      expect(doc.textContent).not.toContain("{{me}}");
+      expect(refusedResult.some((each) => each.item === "https://example.com/photo.png")).toBe(
+        true,
+      );
+      expect(JSON.stringify(refusedResult)).not.toContain("Dana");
+    } finally {
+      started.core.close();
+    }
+  });
+
+  // protects=#4864: a Settings name containing paired * characters stays literal in a rewritten paragraph instead of turning into italic
+  test("a name with * in it stays literal with no italic mark in a rewritten block", async () => {
+    let runNo = 0;
+    const runner = ownAi(async (agent, request) => {
+      runNo += 1;
+      const targetMindId = /\(mindId: ([^)]+)\)/.exec(request.prompt)?.[1];
+      if (!targetMindId) throw new Error("Missing mindId in prompt");
+      if (runNo === 1) {
+        structured(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetMindId,
+              changes: [{ paragraph: "¶0+", text: "Someone will send the draft on Monday." }],
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Wrote draft." };
+      }
+      const read = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: targetMindId, named: true },
+        }),
+      );
+      structured(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetMindId,
+            version: read.version,
+            changes: [{ paragraph: "¶1", text: "{{me}} will send the draft on Monday." }],
+          },
+        }),
+      );
+      return { kind: "finished", reply: "Rewrote the owner." };
+    });
+
+    const started = await startStoppedMeeting(runner.adapter, "A*B*C");
+    try {
+      const { ended } = watchEvents(started.core);
+      const seed = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: translate("en", "meetings.foot.writeNotesRequest"),
+        purpose: { kind: "meeting-notes" },
+      });
+      await ended(seed.kind === "started" ? seed.turnId : undefined);
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const ask = await started.core.askInNote({
+        mindId: started.meeting.mindId,
+        words: "Replace Someone with me.",
+      });
+      const finished = await ended(ask.kind === "started" ? ask.turnId : undefined);
+      expect(finished.state).toBe("landed");
+      await acceptAll(started.core, started.meeting.mindId);
+
+      const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
+      const nodes = (doc.toJSON() as { content?: NodeJSON[] }).content ?? [];
+      expect(doc.textContent).toBe("A*B*C will send the draft on Monday.");
+      expect(doc.textContent).not.toContain("\\*");
+      expect(hasMark(nodes, "italic")).toBe(false);
+    } finally {
+      started.core.close();
     }
   });
 });

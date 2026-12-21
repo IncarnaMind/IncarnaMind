@@ -192,7 +192,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           };
           draft.parts.set(held.index, part);
           draft.lastAnchor = anchor;
-          const delta = advanceShownDraftPart(part, draft.showText);
+          const delta = advanceShownDraftPart(part, held.text, draft.showText);
           if (delta !== undefined || part.remove || part.text === "") pushDelta(part, delta);
         }
       }
@@ -268,7 +268,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           part.remove = true;
         }
         if (change.textDelta) part.text += change.textDelta;
-        const textDelta = advanceShownDraftPart(part, draft.showText);
+        const textDelta = advanceShownDraftPart(part, change.textDelta ?? "", draft.showText);
         if (textDelta !== undefined || part.remove || change.textDelta === undefined) {
           pushDelta(part, textDelta);
         }

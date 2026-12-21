@@ -51,7 +51,6 @@ import {
 } from "../api";
 import { InvalidInputError, NotFoundError, TranslatableError } from "../errors";
 import { LANGUAGE_NAMES } from "../language";
-import { shownWithUserName } from "../meetings/userName";
 import { checkRunFields, createCheckVerdictTracker } from "../ownAiUsage";
 import { parseSearchScope } from "../scope";
 import { aiProgramOf } from "../usageEvents";
@@ -65,6 +64,7 @@ import type {
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import * as convFiles from "./conversationFilesTurn";
 import { waitOrAbort } from "./conversationLease";
+import { createConversationUserName } from "./conversationUserName";
 import { handedTitleOf } from "./handedFiles";
 import { flushDeferredSendNow } from "./heldEdit";
 import { isNewerVersionCheckEnd, recordConversationCheckReport } from "./newerVersionCheck";
@@ -1742,19 +1742,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let latest = taking(turnId, initial.startedAt, initial.tracked, newTurnChecks(), turn.scope);
     latest.checkAtSend = turn.checkAtSend;
     if (turn.purpose?.kind === "check") latest.checked = false;
-    let namesUser = noteAskPurpose.conversationNamesUser(db, conversation.id);
-    const activeUserName = (): string | null =>
-      namesUser ? (options.authorName?.()?.trim() ?? "") : null;
-    const shown = (text: string, growing: boolean): string =>
-      shownWithUserName(text, activeUserName(), growing);
-    const shownSteps = (steps: readonly NoteStep[], growing: boolean): NoteStep[] =>
-      steps.map((step) =>
-        step.kind === "said" ? { ...step, text: shown(step.text, growing) } : { ...step },
-      );
-    const markNamesUser = (id: string, purpose: NoteRequestPurpose | undefined) => {
-      namesUser = true;
-      noteAskPurpose.markTurnNamesUser(db, id, purpose);
-    };
+    const userName = createConversationUserName({
+      db,
+      conversationId: conversation.id,
+      ...(options.authorName && { authorName: options.authorName }),
+      ...(options.mindBlocks && { mindBlocks: options.mindBlocks }),
+      isMeetingNotes: () => front.meetingNotes === true,
+    });
+    userName.snapshotNote(mindId);
+    const { shown, shownSteps } = userName;
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
@@ -1771,12 +1767,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         options.liveMeeting?.(mindId, noteAskPurpose.isMeetingNotesPurpose(entry.purpose)) ?? null,
         entry.meetingTemplate,
       );
-      const entryTellsUserName = noteAskPurpose.meetingTellsUserName(
+      const entryTellsUserName = userName.markEntryIfTells(
+        entry.turnId,
         entry.purpose,
         meeting,
-        options.authorName?.(),
+        mindId,
       );
-      if (entryTellsUserName) markNamesUser(entry.turnId, entry.purpose);
       const s = resolvePromptScope(options, pairing.id, mindId);
       const empty = options.noteEmpty?.(mindId) ?? false;
       const sealed = isSealedCheckClient(client);
@@ -1856,7 +1852,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       selection: turn.selection,
       words: turn.request,
       folder: null,
-      userName: activeUserName,
+      userName: userName.active,
       ...(turn.fixAsk && { fixAsk: true as const }),
       ...(turn.purpose && { purpose: turn.purpose }),
       ...(noteAskPurpose.isMeetingNotesPurpose(turn.purpose) && { meetingNotes: true as const }),
@@ -2460,6 +2456,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         else delete front.purpose;
         if (noteAskPurpose.isMeetingNotesPurpose(taken.purpose)) front.meetingNotes = true;
         else delete front.meetingNotes;
+        userName.snapshotNote(taken.mindId ?? mindId);
         const liveTakenRevise = resolveLiveRevise(taken.mindId ?? mindId, taken.reviseProposal);
         if (liveTakenRevise) front.reviseProposal = liveTakenRevise;
         else delete front.reviseProposal;
@@ -2606,7 +2603,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       land: (m, p, t, id, c) =>
         activeGrant?.landReplyWriting?.(m, p, t, id, c) ?? Promise.resolve(null),
       cleanText: convFiles.cleanConversationText(options.conversationFiles, conversation.id),
-      showText: (raw: string) => shown(raw, true),
+      showTextFor: userName.draftShowText,
       isStopped: () => signal.aborted || over || lost !== null,
       unshared: () => lost === "access",
       isLost: () => lost !== null,
@@ -2962,13 +2959,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       } else if (step.kind === "draft") {
         if (options.draftTarget && !signal.aborted && !over) {
+          const showText = userName.draftShowText(step.mindId);
           const shownDraft = drafts.applyDelta({
             conversationId: conversation.id,
             callId: step.callId,
             mindId: step.mindId,
             ...(step.version !== undefined ? { version: step.version } : {}),
             changes: step.changes,
-            showText: (raw: string) => shown(raw, true),
+            ...(showText && { showText }),
             resolveTarget: (targetMindId, version) =>
               options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
           });
@@ -3692,7 +3690,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let transcriptPreloadAttempted = false;
     let preloadedNote: PreloadedNotePrompt | undefined;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
-    let initialTellsUserName = false;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const isCardFollowUp =
@@ -3733,12 +3730,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record === true,
           current ?? latest,
         );
-        const tellsUserName = noteAskPurpose.meetingTellsUserName(
-          turn.purpose,
-          meeting,
-          options.authorName?.(),
-        );
-        if (tellsUserName) initialTellsUserName = true;
+        const tellsUserName = userName.tellsInitial(turn.purpose, meeting);
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
@@ -3884,7 +3876,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(initialPrompt.kept && { handOnQueued: true as const }),
         };
       }
-      if (options.runner && initialTellsUserName) markNamesUser(turnId, turn.purpose);
+      userName.markIfInitial(Boolean(options.runner), turnId, turn.purpose, mindId);
       turnFiles.markReadable(latest, Boolean(options.runner));
       startLimit.begin();
       return options.runner

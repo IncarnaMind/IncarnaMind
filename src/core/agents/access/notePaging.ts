@@ -1,4 +1,5 @@
 import { type Mind, NOT_IN_A_FOLDER_ID } from "../../api";
+import type { UserNameOptions } from "../../meetings/userName";
 import type { AgentMindText } from "../mcpReadMind";
 import { safeInlineBreak } from "../namedNotePlaces";
 import { InvalidNoteWrite, invalidNoteWrite, refusedChangeProblem } from "../noteWriteRefusal";
@@ -45,6 +46,7 @@ export function createNotePaging(
     tokens: ReturnType<typeof tokensIn>,
     visuals: NoteVisuals,
     userName: string | null = null,
+    userNameOptions?: UserNameOptions,
   ): ReturnType<typeof newBlocks> => {
     try {
       return newBlocks(written, t("agents.create.text"), {
@@ -52,6 +54,7 @@ export function createNotePaging(
         notFound: t("agents.answer.notFound"),
         visuals,
         userName,
+        ...(userNameOptions && { userNameOptions }),
       });
     } catch (e) {
       if (!(e instanceof ChangeRefused)) throw e;

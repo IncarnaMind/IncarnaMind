@@ -33,7 +33,7 @@ export interface ReplyWritingStreamDeps<TTurn extends ReplyWritingTurn> {
     versionlessInsert?: boolean,
   ): DraftTargetResolver | null;
   cleanText?(raw: string, landed: boolean): string;
-  showText?(raw: string): string;
+  showTextFor?(mindId: string): ((raw: string) => string) | undefined;
   isStopped(): boolean;
   isLost?(): boolean;
   keepsDoing(of: TTurn): boolean;
