@@ -38,6 +38,7 @@ export interface ReplyFenceTracker {
 export function createReplyFenceTracker(): ReplyFenceTracker {
   let fence: Fence | null = null;
   let listIndents: number[] = [];
+  let inParagraph = false;
   let phase: LinePhase = "indent";
   let col = 0;
   let markerIndent = 0;
@@ -80,6 +81,7 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
   const startContentAfterList = (ch: string, contentCol: number, inFenceRange: boolean): void => {
     popListIndents(markerIndent);
     listIndents.push(contentCol);
+    inParagraph = false;
     if (inFenceRange && tbChar === null && isThematicChar(ch)) {
       tbChar = ch;
       tbCount = 1;
@@ -235,15 +237,25 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     },
     finishLine() {
       if (fence === null) {
-        if (tbChar !== null && tbCount >= 3) {
+        if (phase === "indent") {
+          inParagraph = false;
+        } else if (tbChar !== null && tbCount >= 3) {
           popListIndents(tbIndent);
+          inParagraph = false;
         } else if (
           (phase === "list-marker" &&
             (markerKind === "bullet" || markerKind === "ordered-delim")) ||
           phase === "list-space"
         ) {
-          popListIndents(markerIndent);
-          listIndents.push(markerIndent + markerWidth + 1);
+          // CommonMark §5.2: an empty list item cannot interrupt a paragraph; a lone "-" or "- "
+          // after a paragraph line is a Setext heading underline (ends the paragraph, opens no list).
+          if (!inParagraph) {
+            popListIndents(markerIndent);
+            listIndents.push(markerIndent + markerWidth + 1);
+            inParagraph = false;
+          } else if (markerKind === "bullet" && tbChar === "-") {
+            inParagraph = false;
+          }
         } else if (
           (phase === "fence-run" || phase === "fence-after") &&
           runLen >= 3 &&
@@ -256,13 +268,19 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
             containerIndent,
             maxCloseIndent: containerIndent + 3,
           };
+          inParagraph = false;
+        } else if (inParagraph || col < currentListIndent() + 4) {
+          inParagraph = true;
         }
-      } else if (
-        (phase === "fence-run" || phase === "fence-after") &&
-        runChar === fence.char &&
-        runLen >= fence.len
-      ) {
-        fence = null;
+      } else {
+        inParagraph = false;
+        if (
+          (phase === "fence-run" || phase === "fence-after") &&
+          runChar === fence.char &&
+          runLen >= fence.len
+        ) {
+          fence = null;
+        }
       }
       resetLine();
     },
@@ -270,6 +288,7 @@ export function createReplyFenceTracker(): ReplyFenceTracker {
     resetAll() {
       fence = null;
       listIndents = [];
+      inParagraph = false;
       resetLine();
     },
   };
