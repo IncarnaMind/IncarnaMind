@@ -79,6 +79,7 @@ import {
   WordRefusedError,
   type WordReview,
 } from "./docxPackage";
+import { type PlacedTableCell, tableHeaderRows } from "./docxTableHeaders";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
@@ -1476,13 +1477,7 @@ class Reader {
     }
     const gridColumns = descendants(child(tbl, "w:tblGrid") ?? tbl, "w:gridCol").length;
 
-    interface Placed {
-      cell: XmlElement;
-      column: number;
-      span: number;
-      merge: "restart" | "continue" | null;
-    }
-    const placed: Placed[][] = rows.map((row) => {
+    const placed: PlacedTableCell[][] = rows.map((row) => {
       const trPr = child(row.element, "w:trPr");
       let column = Number(trPr && child(trPr, "w:gridBefore")?.attrs["w:val"]) || 0;
       return row.cells.map((cell) => {
@@ -1505,8 +1500,8 @@ class Reader {
     );
 
     // Each cell that starts a vertical merge spans down over the "continue" cells below it.
-    const rowspans = new Map<Placed, number>();
-    const mergedInto = new Map<Placed, Placed>();
+    const rowspans = new Map<PlacedTableCell, number>();
+    const mergedInto = new Map<PlacedTableCell, PlacedTableCell>();
     placed.forEach((row, r) => {
       for (const at of row) {
         if (at.merge === "continue") continue;
@@ -1524,13 +1519,13 @@ class Reader {
     });
 
     const occupied = placed.map(() => new Array<boolean>(width).fill(false));
-    const content = new Map<Placed, NodeJSON[]>();
+    const content = new Map<PlacedTableCell, NodeJSON[]>();
     const outer = this.tableLook;
     const tableLook = this.look.table(tbl);
-    const cellLooks = new Map<Placed, TableLookContext>();
-    const rowSpanOf = (at: Placed, r: number) =>
+    const cellLooks = new Map<PlacedTableCell, TableLookContext>();
+    const rowSpanOf = (at: PlacedTableCell, r: number) =>
       Math.max(1, Math.min(rowspans.get(at) ?? 1, placed.length - r));
-    const spanOf = (at: Placed) => Math.min(at.span, width - at.column);
+    const spanOf = (at: PlacedTableCell) => Math.min(at.span, width - at.column);
     placed.forEach((row, r) => {
       for (const at of row) {
         if (at.merge === "continue" && mergedInto.has(at)) continue;
@@ -1560,11 +1555,11 @@ class Reader {
     }
     this.tableLook = outer;
 
+    const headerRows = tableHeaderRows(tbl, rows, placed, width, rowSpanOf, spanOf, mergedInto);
     const tableRows: NodeJSON[] = placed.map((row, r) => {
       const trPr = rows[r] && child(rows[r].element, "w:trPr");
-      // A row Word repeats at the top of each page is the table's heading row.
-      const cellType = isOn(trPr && child(trPr, "w:tblHeader")) ? "tableHeader" : "tableCell";
-      const starts = new Map<number, Placed>();
+      const cellType = headerRows[r] ? "tableHeader" : "tableCell";
+      const starts = new Map<number, PlacedTableCell>();
       for (const at of row) {
         if (content.has(at)) starts.set(at.column, at);
       }

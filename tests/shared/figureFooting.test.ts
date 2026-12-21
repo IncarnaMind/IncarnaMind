@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { type FootingEntry, figureFooting, labelRole } from "../../src/shared/figureFooting";
+import {
+  type FootingEntry,
+  figureFooting,
+  labelRole,
+  singleCellTotalRole,
+} from "../../src/shared/figureFooting";
 import { type FigureContext, readFigures } from "../../src/shared/figures";
 
 function entry(
@@ -408,14 +413,45 @@ describe("figureFooting", () => {
 test.each([
   ["Total", "total"],
   [" TOTAL ", "total"],
+  ["Total:", "total"],
   ["Subtotal", "subtotal"],
+  ["Sub-total", "subtotal"],
+  ["Sub total", "subtotal"],
   ["Grand total", "grand-total"],
+  ["Net total", "total"],
+  ["Net-total", "total"],
+  ["Net total:", "total"],
   ["合计", "total"],
+  ["合计：", "total"],
   ["小计", "subtotal"],
   ["总计", "grand-total"],
+  ["Total Energy plc", "detail"],
+  ["Total Energy plc 400", "detail"],
   ["Total revenue", "detail"],
   ["合计收入", "detail"],
   ["Other", "detail"],
 ])('a row labelled "%s" is a %s row by its label', (label, role) => {
   expect(labelRole(label)).toBe(role);
+});
+
+test.each([
+  ["Total — 400", "total"],
+  ["Total: 400", "total"],
+  ["Total 400", "total"],
+  ["Total -400", "total"],
+  ["Subtotal: $350", "subtotal"],
+  ["Grand total — 1,200", "grand-total"],
+  ["Net total 400", "total"],
+  ["合计 400", "total"],
+  ["合计：400", "total"],
+  ["总计 — 750", "grand-total"],
+  ["小计 350", "subtotal"],
+  ["Total Energy plc 400", null],
+  ["Total revenue 400", null],
+  ["Total 400 employees joined", null],
+  ["Total", null],
+  ["400", null],
+  ["Total 400 500", null],
+])('single-cell total "%s" has role %s', (text, role) => {
+  expect(singleCellTotalRole(text)).toBe(role);
 });

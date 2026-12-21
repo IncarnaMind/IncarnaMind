@@ -1,4 +1,4 @@
-import type { Figure, FigureUnit, Reading } from "./figures";
+import { type Figure, type FigureUnit, type Reading, readFigures } from "./figures";
 import { evaluateFormula, type FormulaInput, sameNumber } from "./formula";
 
 export interface FootingEntry {
@@ -25,11 +25,22 @@ export interface FigureFooting {
  * User marks a row like it with Treat as a total.
  */
 export function labelRole(label: string): NonNullable<FootingEntry["role"]> {
-  switch (label.trim().toLowerCase()) {
+  const normalized = label
+    .trim()
+    .replace(/[:：]\s*$/u, "")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLowerCase();
+  switch (normalized) {
     case "subtotal":
+    case "sub-total":
+    case "sub total":
     case "小计":
       return "subtotal";
     case "total":
+    case "net total":
+    case "net-total":
+    case "nettotal":
     case "合计":
       return "total";
     case "grand total":
@@ -40,6 +51,28 @@ export function labelRole(label: string): NonNullable<FootingEntry["role"]> {
     default:
       return "detail";
   }
+}
+
+/**
+ * Whether a single cell's text states only a bare total label and one figure ("Total — 400",
+ * "合计 400"), returning its footing role; null for any other line (including "Total Energy plc 400").
+ */
+export function singleCellTotalRole(
+  text: string,
+): Exclude<NonNullable<FootingEntry["role"]>, "detail"> | null {
+  const found = readFigures(text);
+  if (found.length !== 1) return null;
+  const [only] = found;
+  if (!only) return null;
+  const after = text.slice(only.end).trim();
+  if (after !== "" && !/^[.。]$/u.test(after)) return null;
+  const before = text
+    .slice(0, only.start)
+    .trim()
+    .replace(/(?:\s+[-–—‒]|[:：—–‒])\s*$/u, "")
+    .trim();
+  const role = labelRole(before);
+  return role === "detail" ? null : role;
 }
 
 function roleOf(entry: FootingEntry): NonNullable<FootingEntry["role"]> {
