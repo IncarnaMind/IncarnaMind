@@ -19,9 +19,11 @@ import {
   createReplyMarkerParser,
   type MarkerEvent,
 } from "../../src/core/agents/replyWritingMarker";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { ALL_SHARED_ID, type NoteCitation, type NoteStep } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import type { NodeJSON } from "../../src/shared/blockJson";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
@@ -429,181 +431,104 @@ function summaryOf(events: readonly MarkerEvent[]) {
   };
 }
 
-describe("#4818 CommonMark code fences in lists and marker streaming invariants", () => {
-  // protects=an unclosed code fence opened inside a bullet or ordered list item ends when a later line leaves the list, so <<note ¶end+>> at column 0 still opens Note writing (#4818); fails_when=an unclosed list-item fence swallows subsequent Note markers as prose
-  it("ends an unclosed list-item code fence when a later line leaves the list", () => {
-    const bullet = ["- ```", "  code", "<<note ¶end+>>", "Added from bullet."].join("\n");
-    const bulletResult = summaryOf(parseChunks([bullet]));
-    expect(bulletResult.opens).toEqual(["¶end+"]);
-    expect(bulletResult.write).toBe("Added from bullet.");
-    expect(bulletResult.prose).toBe("- ```\n  code\n");
-
-    const ordered = ["1. ```md", "   code", "<<note ¶end+>>", "Added from ordered."].join("\n");
-    const orderedResult = summaryOf(parseChunks([ordered]));
-    expect(orderedResult.opens).toEqual(["¶end+"]);
-    expect(orderedResult.write).toBe("Added from ordered.");
-    expect(orderedResult.prose).toBe("1. ```md\n   code\n");
-  });
-
-  // protects=an unindented ``` after "- ```" closes the list item and opens a new top-level CommonMark fence so a following marker stays prose until that top-level fence closes (#4818); fails_when=the unindented ``` merely closes the list fence and lets the following marker open Note writing
-  it("treats an unindented ``` after a list-item fence as closing the list and opening a new top-level fence", () => {
-    const input = [
-      "- ```",
-      "```",
-      "<<note ¶0+>>",
-      "Still inside the new top-level fence.",
-      "```",
-      "<<note ¶end+>>",
-      "After top-level fence.",
-    ].join("\n");
-    const result = summaryOf(parseChunks([input]));
-    expect(result.opens).toEqual(["¶end+"]);
-    expect(result.write).toBe("After top-level fence.");
-    expect(result.prose).toContain("<<note ¶0+>>");
-    expect(result.prose).toContain("Still inside the new top-level fence.");
-  });
-
-  // protects=CommonMark thematic breaks (* * *, * **, - - -, ___) do not push a list indent so a following 5-space ``` does not open a fence and indented markers still open Note writing (#4818, #4840); fails_when=a thematic break is mistaken for a bullet list marker and causes a 5-space ``` to swallow a following indented Note marker
-  it("does not treat thematic breaks (* * *, - - -) as list markers before a five-space ```", () => {
-    for (const [rule, marker] of [
-      ["* * *", "  <<note ¶0+>>"],
-      ["* * *", "    <<note ¶0+>>"],
-      ["* **", "  <<note ¶0+>>"],
-      ["- - -", "    <<note ¶0+>>"],
-      ["___", "  <<note ¶0+>>"],
-      ["  *  *  *", "      <<note ¶0+>>"],
-    ]) {
-      const input = [rule, "     ```", marker, "Note body after rule."].join("\n");
-      const result = summaryOf(parseChunks([input]));
-      expect(result.opens, rule).toEqual(["¶0+"]);
-      expect(result.write, rule).toBe("Note body after rule.");
+function markerPlacementInBlocks(
+  blocks: readonly NodeJSON[],
+  marker: string,
+): { inCodeBlock: boolean; outsideCodeBlock: boolean } {
+  let inCodeBlock = false;
+  let outsideCodeBlock = false;
+  const walk = (nodes: readonly NodeJSON[], insideCode: boolean) => {
+    for (const node of nodes) {
+      const code = insideCode || node.type === "codeBlock";
+      if (node.type === "text" && typeof node.text === "string" && node.text.includes(marker)) {
+        if (code) inCodeBlock = true;
+        else outsideCodeBlock = true;
+      }
+      if (node.content) walk(node.content, code);
     }
-  });
+  };
+  walk(blocks, false);
+  return { inCodeBlock, outsideCodeBlock };
+}
 
-  // protects=flushPending handles a marker or incomplete marker at EOF in prose and while writing without losing held characters (#4818, #4840); fails_when=flushPending drops lineBuf at EOF
-  it("flushes buffered text or a marker at EOF right after an unclosed list-item fence and while writing", () => {
-    const openAtEof = parseChunks(["- ```\n", "<<note ¶end+>>"]);
-    expect(summaryOf(openAtEof).opens).toEqual(["¶end+"]);
+const GENERATED_LINE_KINDS = [
+  "Plain prose.",
+  "",
+  "```",
+  "  ```",
+  "   ```",
+  "    ```",
+  "     ```",
+  "~~~",
+  "````",
+  "- item",
+  "-",
+  "- ",
+  "*",
+  "1. item",
+  "2. item",
+  "- ```",
+  "1. ```",
+  "2. ```",
+  "- - ```",
+  "* * *",
+  "---",
+  "===",
+  "# Heading",
+  "> quoted",
+  "> ```",
+  ">\tquoted",
+  ">\t```",
+  "> > ```",
+  "  > quoted",
+  "<details>",
+  "</details>",
+  "<pre>",
+  "</pre>",
+  "<!-- comment -->",
+  "<!-- open",
+  "-->",
+  "<span>",
+  "<?php",
+  "<!DOCTYPE html>",
+] as const;
 
-    const partialAtEof = parseChunks(["- ```\n", " <<no"]);
-    const partialSummary = summaryOf(partialAtEof);
-    expect(partialSummary.opens).toEqual([]);
-    expect(partialSummary.prose).toBe("- ```\n <<no");
+function buildGeneratedPrefixes(): string[] {
+  let seed = 48402026;
+  const nextInt = (max: number) => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed % max;
+  };
+  const prefixes: string[] = [];
+  for (const a of GENERATED_LINE_KINDS) prefixes.push(a);
+  for (const a of GENERATED_LINE_KINDS) {
+    for (const b of GENERATED_LINE_KINDS) prefixes.push(`${a}\n${b}`);
+  }
+  for (let i = 0; i < 1500; i += 1) {
+    const lineCount = 3 + nextInt(2);
+    const lines: string[] = [];
+    for (let j = 0; j < lineCount; j += 1) {
+      lines.push(GENERATED_LINE_KINDS[nextInt(GENERATED_LINE_KINDS.length)] as string);
+    }
+    prefixes.push(lines.join("\n"));
+  }
+  return prefixes;
+}
 
-    const partialCloseWhileWriting = "<<note ¶0+>>\nBody line.\n<</no";
-    const closeSummary = summaryOf(parseChunks([partialCloseWhileWriting]));
-    expect(closeSummary.opens).toEqual(["¶0+"]);
-    expect(closeSummary.closes).toBe(0);
-    expect(closeSummary.write).toBe("Body line.\n<</no");
-    expect(closeSummary.reconstructed).toBe(partialCloseWhileWriting);
+interface MarkerShapeCase {
+  readonly name: string;
+  readonly input: string;
+  readonly opens: readonly ("¶0+" | "¶end+")[];
+  readonly closes?: number;
+  readonly write?: string;
+  readonly prose?: string;
+}
 
-    const partialCloseAfterListFence = "<<note ¶0+>>\n- ```\n  code\n<</no";
-    const listCloseSummary = summaryOf(parseChunks([partialCloseAfterListFence]));
-    expect(listCloseSummary.opens).toEqual(["¶0+"]);
-    expect(listCloseSummary.closes).toBe(0);
-    expect(listCloseSummary.write).toBe("- ```\n  code\n<</no");
-    expect(listCloseSummary.reconstructed).toBe(partialCloseAfterListFence);
-  });
-
-  // protects=CommonMark 0.31.2 lazy continuation lines keep the enclosing list item open so a following indented fence stays inside that list item, while paragraph-interrupting blocks close it (#4840); fails_when=a lazy continuation line pops the list indent prematurely
-  it("preserves list indents across CommonMark lazy continuation lines", () => {
-    // Lazy continuation keeps indent=2 open, so 5-space ``` opens a list fence and 2-space marker stays inside it.
-    const lazyKeepsList = ["- item", "lazy line", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([lazyKeepsList])).opens).toEqual([]);
-
-    // Because lazy continuation kept indent=2, a 2-space fence has containerIndent=2 and a col-0 marker exits it.
-    const lazyThenCol0Marker = [
-      "- item",
-      "lazy line",
-      "  ```",
-      "<<note ¶0+>>",
-      "Landed after list fence.",
-    ].join("\n");
-    const exitResult = summaryOf(parseChunks([lazyThenCol0Marker]));
-    expect(exitResult.opens).toEqual(["¶0+"]);
-    expect(exitResult.write).toBe("Landed after list fence.");
-
-    // A col-0 fence interrupts the paragraph and closes the list item, opening a top-level fence.
-    const col0FenceInterrupts = ["- item", "lazy line", "```", "<<note ¶0+>>", "```"].join("\n");
-    expect(summaryOf(parseChunks([col0FenceInterrupts])).opens).toEqual([]);
-
-    // An ATX heading at col 0 interrupts the paragraph and closes the list item, so 5-space ``` is not a fence.
-    const headingClosesList = [
-      "- item",
-      "# Heading",
-      "     ```",
-      "  <<note ¶0+>>",
-      "After heading.",
-    ].join("\n");
-    const headingResult = summaryOf(parseChunks([headingClosesList]));
-    expect(headingResult.opens).toEqual(["¶0+"]);
-    expect(headingResult.write).toBe("After heading.");
-  });
-
-  // protects=CommonMark 0.31.2 ordered list items not starting at 1 cannot interrupt a paragraph, while start=1 and sibling items in an existing list still open items (#4840); fails_when=2. or 14. after a paragraph pushes a list indent or opens an inline fence
-  it("refuses ordered list markers not starting at 1 when interrupting a paragraph", () => {
-    // CommonMark §5.2: 14. cannot interrupt a paragraph, so neither list nor inline fence opens.
-    const fourteenFence = [
-      "The number of windows in my house is",
-      "14. ```",
-      "    <<note ¶0+>>",
-      "    ```",
-    ].join("\n");
-    expect(summaryOf(parseChunks([fourteenFence])).opens).toEqual(["¶0+"]);
-
-    // 2. item after a paragraph pushes no list indent, so 5-space ``` does not open a fence.
-    const twoItem = ["A paragraph line.", "2. item", "     ```", "   <<note ¶0+>>", "Body."].join(
-      "\n",
-    );
-    const twoResult = summaryOf(parseChunks([twoItem]));
-    expect(twoResult.opens).toEqual(["¶0+"]);
-    expect(twoResult.write).toBe("Body.");
-
-    // Start number 1 CAN interrupt a paragraph.
-    const oneFence = ["A paragraph line.", "1. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([oneFence])).opens).toEqual([]);
-
-    // Sibling item 2. at col 0 inside an existing list does not interrupt a paragraph and DOES open a fence.
-    const siblingTwo = ["1. first", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([siblingTwo])).opens).toEqual([]);
-
-    // Indented 2. inside item 1's paragraph interrupts that paragraph, so it is refused.
-    const nestedTwo = ["1. first", "   2. ```", "      <<note ¶0+>>", "      ```"].join("\n");
-    expect(summaryOf(parseChunks([nestedTwo])).opens).toEqual(["¶0+"]);
-  });
-
-  // protects=CommonMark 0.31.2 §5.2 Example 279: an empty list item followed by a blank line ends the item, while one without a blank line keeps the item open (#4840); fails_when=an empty list item keeps its indent past a blank line
-  it("ends an empty list item when followed by a blank line", () => {
-    // Blank line ends "-", so 2-space ``` is top-level (containerIndent=0) and col-0 marker stays inside it.
-    const emptyThenBlankTopFence = ["-", "", "  ```", "<<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([emptyThenBlankTopFence])).opens).toEqual([]);
-
-    // Blank line ends "-", so 5-space ``` is an indented code block, not a fence.
-    const emptyThenBlankFiveSpace = ["-", "", "     ```", "  <<note ¶0+>>", "After blank."].join(
-      "\n",
-    );
-    const fiveResult = summaryOf(parseChunks([emptyThenBlankFiveSpace]));
-    expect(fiveResult.opens).toEqual(["¶0+"]);
-    expect(fiveResult.write).toBe("After blank.");
-
-    // Without a blank line (CommonMark Example 278), the item stays open: 2-space marker stays inside, col-0 exits.
-    const emptyNoBlankInside = ["-", "  ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([emptyNoBlankInside])).opens).toEqual([]);
-    const emptyNoBlankExit = ["-", "  ```", "<<note ¶0+>>", "Exited item."].join("\n");
-    expect(summaryOf(parseChunks([emptyNoBlankExit])).opens).toEqual(["¶0+"]);
-
-    // Nested empty item ended by blank line while outer item stays open (indent=2).
-    const nestedEmptyBlank = ["- -", "", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([nestedEmptyBlank])).opens).toEqual([]);
-
-    // Once filled, an item no longer counts as empty, so a following blank line keeps its indent.
-    const filledNotEmpty = ["-", "  filled", "", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([filledNotEmpty])).opens).toEqual([]);
-  });
-
-  // protects=a plain line under a block quote lazily continues the quote's paragraph rather than opening an outer paragraph, so a following 2. code block starts normally (#4840); fails_when=the plain line opens an outer paragraph and blocks 2. from starting a list
-  it("handles block quote lazy continuation and list-closing block quotes per CommonMark 0.31.2", () => {
-    const quotedThenTwo = [
+const MARKER_SHAPE_CASES: readonly MarkerShapeCase[] = [
+  // Round 1 & round 2 review shapes, follow-ups, and lone dash (#4840).
+  {
+    name: "round 1: lazy quote continuation then 2. fence",
+    input: [
       "> Quoted line.",
       "Next line.",
       "2. ```",
@@ -611,182 +536,320 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
       "   Sample text",
       "   <</note>>",
       "   ```",
-    ].join("\n");
-    const quotedResult = summaryOf(parseChunks([quotedThenTwo]));
-    expect(quotedResult.opens).toEqual([]);
-    expect(quotedResult.prose).toBe(quotedThenTwo);
-
-    // A blank line ends the block quote, so Next line. opens an outer paragraph and 2. is refused.
-    const blankEndsQuote = ["> Quoted line.", "", "Next line.", "2. ```", "   <<note ¶end+>>"].join(
-      "\n",
-    );
-    expect(summaryOf(parseChunks([blankEndsQuote])).opens).toEqual(["¶end+"]);
-
-    // A fence inside a block quote opens no quote paragraph, so Next line. opens an outer paragraph.
-    const fencedInQuote = [
-      "> ```",
-      "> Quoted line.",
-      "Next line.",
-      "2. ```",
-      "   <<note ¶end+>>",
-    ].join("\n");
-    expect(summaryOf(parseChunks([fencedInQuote])).opens).toEqual(["¶end+"]);
-
-    // A block quote at column 0 closes an enclosing list item so 5-space ``` is not a fence.
-    const quoteEndsList = ["- item", "> q", "     ```", "  <<note ¶0+>>", "After quote."].join(
-      "\n",
-    );
-    const quoteEndsListResult = summaryOf(parseChunks([quoteEndsList]));
-    expect(quoteEndsListResult.opens).toEqual(["¶0+"]);
-    expect(quoteEndsListResult.write).toBe("After quote.");
-  });
-
-  // protects=CommonMark 0.31.2 §4.6 HTML blocks (types 1-7) prevent fences/lists/paragraphs inside them, close lists on types 1-6, cannot interrupt paragraphs on type 7, and never treat << markers as HTML (#4840); fails_when=<details> or <!-- c --> is read as paragraph text or type 7 interrupts a paragraph
-  it("tracks CommonMark 0.31.2 section 4.6 HTML blocks and never treats << as HTML", () => {
-    // 2a: <details> closes "- item" and opens a type-6 HTML block so 4-space ``` is not a fence.
-    const detailsAfterList = [
-      "- item",
+    ].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 1: <details> after list item then 4-space fence",
+    input: ["- item", "<details>", "    ```", "  <<note ¶0+>>", "Real text."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 1: one-line comment then 2. fence",
+    input: ["<!-- c -->", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence inside <details>",
+    input: ["<details>", "```", "<<note ¶0+>>", "```", "</details>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence inside <pre>",
+    input: ["<pre>", "```", "<<note ¶0+>>", "```", "</pre>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: fence after an open HTML comment",
+    input: ["<!-- open", "```", "<<note ¶0+>>", "```", "-->"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: tab after quote before 2. fence",
+    input: [">\tquoted", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: tab after quote with list item fence",
+    input: [">\t- item", "  ```", "  <<note ¶0+>>", "  ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: five quote levels around fence",
+    input: ["> > > > > ```", "<<note ¶0+>>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: five quote levels before 2. fence",
+    input: ["> > > > > quoted", "Next.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: quote whose > moves before col-0 marker",
+    input: ["> ```", "  > line", "<<note ¶0+>>"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "round 2: quote whose > moves before 2. fence",
+    input: ["> q1", "  > q2", "Next.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "Steps: then 2. fence",
+    input: ["Steps:", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4840: lone dash after paragraph before code block",
+    input: ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+    opens: [],
+    write: "",
+  },
+  {
+    name: "#4840: lone dash-space after paragraph before code block",
+    input: ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+    opens: [],
+    write: "",
+  },
+  // Real markers that must open writing.
+  {
+    name: "real marker after a closed fence",
+    input: ["```", "sample", "```", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after a list",
+    input: ["- one", "- two", "", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after </details>",
+    input: [
       "<details>",
-      "    ```",
-      "  <<note ¶0+>>",
-      "Real text.",
-    ].join("\n");
-    const detailsResult = summaryOf(parseChunks([detailsAfterList]));
-    expect(detailsResult.opens).toEqual(["¶0+"]);
-    expect(detailsResult.write).toBe("Real text.");
+      "<summary>S</summary>",
+      "```",
+      "sample",
+      "```",
+      "</details>",
+      "<<note ¶0+>>",
+      "Real.",
+    ].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  {
+    name: "real marker after an unclosed HTML comment",
+    input: ["<!-- open", "comment", "<<note ¶0+>>", "Real."].join("\n"),
+    opens: ["¶0+"],
+    write: "Real.",
+  },
+  // Shapes already in conversationFollowups4818.test.ts on main.
+  {
+    name: "#4818: bullet unclosed fence then col-0 marker (app view keeps inside codeBlock)",
+    input: ["- ```", "  code", "<<note ¶end+>>", "Added from bullet."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4818: ordered unclosed fence then col-0 marker (app view keeps inside codeBlock)",
+    input: ["1. ```md", "   code", "<<note ¶end+>>", "Added from ordered."].join("\n"),
+    opens: [],
+  },
+  {
+    name: "#4818: unindented ``` after - ``` closes list and opens top-level fence",
+    input: [
+      "- ```",
+      "```",
+      "<<note ¶0+>>",
+      "Still inside the new top-level fence.",
+      "```",
+      "<<note ¶end+>>",
+      "After top-level fence.",
+    ].join("\n"),
+    opens: ["¶end+"],
+    write: "After top-level fence.",
+  },
+  {
+    name: "#4818/#4840: thematic break * * * before 5-space ``` and 2-space marker",
+    input: ["* * *", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break * * * before 5-space ``` and 4-space marker",
+    input: ["* * *", "     ```", "    <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break * ** before 5-space ```",
+    input: ["* **", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break - - - before 5-space ```",
+    input: ["- - -", "     ```", "    <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: thematic break ___ before 5-space ```",
+    input: ["___", "     ```", "  <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  {
+    name: "#4818/#4840: indented thematic break before 5-space ```",
+    input: ["  *  *  *", "     ```", "      <<note ¶0+>>", "Note body after rule."].join("\n"),
+    opens: ["¶0+"],
+    write: "Note body after rule.",
+  },
+  // EOF flush cases in prose and while writing.
+  {
+    name: "#4818: EOF marker directly after - ``` (app view keeps inside codeBlock)",
+    input: "- ```\n<<note ¶end+>>",
+    opens: [],
+    prose: "- ```\n<<note ¶end+>>",
+  },
+  {
+    name: "#4818: EOF marker after - ``` and blank line opens writing",
+    input: "- ```\n\n<<note ¶end+>>",
+    opens: ["¶end+"],
+    prose: "- ```\n\n",
+  },
+  {
+    name: "flushPending keeps EOF open marker inside unclosed fence as prose",
+    input: "```\n<<note ¶0+>>",
+    opens: [],
+    prose: "```\n<<note ¶0+>>",
+  },
+  {
+    name: "#4818: EOF partial open marker keeps held text",
+    input: "- ```\n <<no",
+    opens: [],
+    prose: "- ```\n <<no",
+  },
+  {
+    name: "#4840: EOF partial close marker while writing keeps held text",
+    input: "<<note ¶0+>>\nBody line.\n<</no",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "Body line.\n<</no",
+  },
+  {
+    name: "#4840: EOF partial close marker after list fence while writing keeps held text",
+    input: "<<note ¶0+>>\n- ```\n  code\n<</no",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "- ```\n  code\n<</no",
+  },
+  {
+    name: "flushPending keeps EOF close marker inside unclosed fence as written text",
+    input: "<<note ¶0+>>\n```\n<</note>>",
+    opens: ["¶0+"],
+    closes: 0,
+    write: "```\n<</note>>",
+  },
+  {
+    name: "flushPending closes writing on EOF close marker after closed fence",
+    input: "<<note ¶0+>>\n```\ncode\n```\n<</note>>",
+    opens: ["¶0+"],
+    closes: 1,
+    write: "```\ncode\n```\n",
+  },
+];
 
-    // 2b: <!-- c --> starts and ends a type-2 HTML block on one line (no paragraph), so 2. ``` opens a fence.
-    const commentThenTwo = ["<!-- c -->", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([commentThenTwo])).opens).toEqual([]);
-
-    // Type 1 (<pre>), Type 2 (multi-line comment), Type 3 (<?), Type 4 (<!DOCTYPE>), Type 5 (<![CDATA[).
-    const preBlock = ["<pre>", "```", "<<note ¶0+>>", "</pre>"].join("\n");
-    expect(summaryOf(parseChunks([preBlock])).opens).toEqual(["¶0+"]);
-    const oneLinePre = ["<pre>x</pre>", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([oneLinePre])).opens).toEqual([]);
-    const multiComment = ["<!--", "```", "-->", "<<note ¶0+>>", "After comment."].join("\n");
-    expect(summaryOf(parseChunks([multiComment])).opens).toEqual(["¶0+"]);
-    const piBlock = ["<?php", "```", "?>", "<<note ¶0+>>", "After PI."].join("\n");
-    expect(summaryOf(parseChunks([piBlock])).opens).toEqual(["¶0+"]);
-    const declLine = ["<!DOCTYPE html>", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([declLine])).opens).toEqual([]);
-    const cdataBlock = ["<![CDATA[", "```", "]]>", "<<note ¶0+>>", "After CDATA."].join("\n");
-    expect(summaryOf(parseChunks([cdataBlock])).opens).toEqual(["¶0+"]);
-
-    // Type 6 ends at a blank line, after which a fence opens normally.
-    const detailsThenBlank = ["<details>", "```", "", "```", "<<note ¶0+>>", "```"].join("\n");
-    expect(summaryOf(parseChunks([detailsThenBlank])).opens).toEqual([]);
-
-    // Type 7 (<span>) cannot interrupt a paragraph (top-level or inside a list), but starts outside one.
-    const spanInterrupts = ["Plain prose.", "<span>", "2. ```", "   <<note ¶0+>>", "   ```"].join(
-      "\n",
-    );
-    expect(summaryOf(parseChunks([spanInterrupts])).opens).toEqual(["¶0+"]);
-    const spanAfterList = ["- item", "<span>", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([spanAfterList])).opens).toEqual([]);
-    const spanOwnBlock = ["<span>", "```", "<<note ¶0+>>", "Body."].join("\n");
-    expect(summaryOf(parseChunks([spanOwnBlock])).opens).toEqual(["¶0+"]);
-
-    // Lines beginning with << never start an HTML block (they open a normal paragraph).
-    const doubleLt = ["<<not-a-marker", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([doubleLt])).opens).toEqual(["¶0+"]);
-  });
-
-  // protects=every CommonMark paragraph-interruption and list-indent rule fails a test if removed: empty *, +, 1. markers and their indent check, setext underline, indented code after a marker, 4-space indented code, and indentAt for outer containers (#4840); fails_when=any of these guards is removed from replyWritingFence.ts
-  it("enforces empty-item, setext, indented-code, and outer-indent checks", () => {
-    // Empty *, +, 1. cannot interrupt a paragraph, so 3-space ``` stays top-level over col-0 marker.
-    for (const marker of ["*", "+", "1."]) {
-      const input = ["Plain prose.", marker, "   ```", "<<note ¶0+>>", "```"].join("\n");
-      expect(summaryOf(parseChunks([input])).opens, marker).toEqual([]);
+describe("#4840 reply marker parser aligned with the app Markdown view", () => {
+  // protects=every reviewed shape (round 1, round 2, #4818, #4840, and EOF flush) is classified as sample text when the app Markdown view draws it in a codeBlock and as a real marker otherwise (#4840); fails_when=createReplyMarkerParser disagrees with the app view or loses held EOF text
+  it("handles the table of reviewed shapes and EOF flushes", () => {
+    for (const tc of MARKER_SHAPE_CASES) {
+      const result = summaryOf(parseChunks([tc.input]));
+      expect(result.opens, tc.name).toEqual(tc.opens);
+      if (tc.closes !== undefined) expect(result.closes, tc.name).toBe(tc.closes);
+      if (tc.write !== undefined) expect(result.write, tc.name).toBe(tc.write);
+      if (tc.prose !== undefined) expect(result.prose, tc.name).toBe(tc.prose);
+      expect(result.reconstructed, tc.name).toBe(tc.input);
     }
-
-    // Empty-item indent check: col-0 "*" closes "1. item" (indent=3) and opens indent=2, while col-3 "*" cannot interrupt it.
-    const siblingStar = ["1. item", "*", "  ```", "<<note ¶0+>>", "Exited."].join("\n");
-    expect(summaryOf(parseChunks([siblingStar])).opens).toEqual(["¶0+"]);
-    const nestedStar = ["1. item", "   *", "     ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([nestedStar])).opens).toEqual([]);
-
-    // Setext underline ends the paragraph so 2. ``` opens a list fence; col-0 "===" under "- item" is lazy text.
-    const setextEnds = ["Plain prose.", "===", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([setextEnds])).opens).toEqual([]);
-    const lazyEquals = ["- item", "===", "     ```", "  <<note ¶0+>>", "  ```"].join("\n");
-    expect(summaryOf(parseChunks([lazyEquals])).opens).toEqual([]);
-
-    // Indented code after a list marker (5+ spaces) opens no paragraph, so nested 2. ``` at col 2 opens a fence.
-    const indentedAfterMarker = ["-     code", "  2. ```", "     <<note ¶0+>>", "     ```"].join(
-      "\n",
-    );
-    expect(summaryOf(parseChunks([indentedAfterMarker])).opens).toEqual([]);
-
-    // Top-level 4-space indented code opens no paragraph, so 2. ``` opens a list fence.
-    const fourSpaceCode = ["    code", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n");
-    expect(summaryOf(parseChunks([fourSpaceCode])).opens).toEqual([]);
-
-    // Outer-container indent check (indentAt): 4-space ``` under a 6-indent item after a blank line is top-level indented code, not a fence.
-    const outerIndentCheck = ["1000. item", "", "    ```", "<<note ¶0+>>", "Real text."].join("\n");
-    const outerResult = summaryOf(parseChunks([outerIndentCheck]));
-    expect(outerResult.opens).toEqual(["¶0+"]);
-    expect(outerResult.write).toBe("Real text.");
   });
 
-  // protects=a lone "-" or "- " line directly after a paragraph line does not push a list indent so a following code block keeps column-0 markers inside it (#4840); fails_when=an empty dash line interrupting a paragraph pushes a list indent and causes the code block to close early
-  it("keeps a code block closed over column-0 markers after a paragraph and lone dash", () => {
-    for (const dashLine of ["-", "- "]) {
-      const input = [
-        "Plain prose line.",
-        dashLine,
-        "   ```",
-        "   <</note>>",
+  // protects=for generated short replies mixing prose, lists, quotes, fences, rules, and HTML lines, <<note ¶0+>> opens writing if and only if markdownToBlocks does not put it inside a codeBlock (#4840); fails_when=markdownBlockRanges in createReplyMarkerParser diverges from markdownToBlocks
+  it("opens writing on generated short replies iff markdownToBlocks keeps the marker outside a codeBlock", () => {
+    const prefixes = buildGeneratedPrefixes();
+    let inCodeCount = 0;
+    let realOpenCount = 0;
+
+    for (let i = 0; i < prefixes.length; i += 1) {
+      const prefix = prefixes[i] as string;
+      const indent = i % 3 === 0 ? "  " : "";
+      const markerLine = `${indent}<<note ¶0+>>`;
+      const atEof = i % 4 === 0;
+      const input = atEof ? `${prefix}\n${markerLine}` : `${prefix}\n${markerLine}\nBody.`;
+
+      const opened = parseChunks([input]).some((event) => event.kind === "open");
+      const placement = markerPlacementInBlocks(
+        markdownToBlocks(`${prefix}\n${markerLine}`),
         "<<note ¶0+>>",
-        "```",
-      ].join("\n");
-      const result = summaryOf(parseChunks([input]));
-      expect(result.opens).toEqual([]);
-      expect(result.write).toBe("");
-      expect(result.prose).toBe(input);
-      expect(result.reconstructed).toBe(input);
+      );
+      expect(
+        placement.inCodeBlock || placement.outsideCodeBlock,
+        `marker missing from markdownToBlocks for:\n${prefix}\n${markerLine}`,
+      ).toBe(true);
+
+      if (placement.inCodeBlock) inCodeCount += 1;
+      else realOpenCount += 1;
+
+      expect(opened, `mismatch for open marker after:\n${prefix}`).toBe(!placement.inCodeBlock);
     }
+
+    expect(inCodeCount).toBeGreaterThan(500);
+    expect(realOpenCount).toBeGreaterThan(500);
   });
 
-  // protects=the marker parser produces identical events and never loses or doubles a character across every chunk split (#4818); fails_when=chunk boundaries alter fence state, marker matching, or drop/duplicate text
+  // protects=for generated short written stretches, <</note>> closes writing if and only if markdownToBlocks does not put it inside a codeBlock (#4840); fails_when=closing marker detection diverges from markdownToBlocks
+  it("closes writing on <</note>> over generated short stretches iff markdownToBlocks keeps it outside a codeBlock", () => {
+    const prefixes = buildGeneratedPrefixes();
+    let inCodeCount = 0;
+    let realCloseCount = 0;
+
+    for (let i = 0; i < prefixes.length; i += 1) {
+      const prefix = prefixes[i] as string;
+      const indent = i % 3 === 0 ? "  " : "";
+      const closeLine = `${indent}<</note>>`;
+      const atEof = i % 4 === 0;
+      const input = atEof
+        ? `<<note ¶0+>>\n${prefix}\n${closeLine}`
+        : `<<note ¶0+>>\n${prefix}\n${closeLine}\nTail.`;
+
+      const closed = parseChunks([input]).some((event) => event.kind === "close");
+      const placement = markerPlacementInBlocks(
+        markdownToBlocks(`${prefix}\n${closeLine}`),
+        "<</note>>",
+      );
+      expect(
+        placement.inCodeBlock || placement.outsideCodeBlock,
+        `close marker missing from markdownToBlocks for:\n${prefix}\n${closeLine}`,
+      ).toBe(true);
+
+      if (placement.inCodeBlock) inCodeCount += 1;
+      else realCloseCount += 1;
+
+      expect(closed, `mismatch for close marker after:\n${prefix}`).toBe(!placement.inCodeBlock);
+    }
+
+    expect(inCodeCount).toBeGreaterThan(500);
+    expect(realCloseCount).toBeGreaterThan(500);
+  });
+
+  // protects=the marker parser produces identical events and never loses or doubles a character across every chunk split (#4818, #4840); fails_when=chunk boundaries alter marker classification or drop/duplicate text
   it("never loses or doubles text and stays invariant across every split boundary", () => {
     const samples = [
-      ["- ```", "  code", "<<note ¶end+>>", "Note body.", "<</note>>", "Tail."].join("\n"),
-      ["1. ```md", "   <<note ¶0+>>", "   ```", "<<note ¶0+>>", "Real note."].join("\n"),
-      [
-        "- ```",
-        "```",
-        "<<note ¶0+>>",
-        "Inside new fence.",
-        "```",
-        "<<note ¶end+>>",
-        "Landed.",
-      ].join("\n"),
-      ["* * *", "     ```", "  <<note ¶0+>>", "After rule."].join("\n"),
-      ["- * * *", "  <<note ¶0+>>", "  body", "<<note ¶end+>>", "Outside bullet."].join("\n"),
-      ["<<note ¶0+>>", "- ```", "  <</note>>", "<</note>>", "Back to prose."].join("\n"),
-      ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
-      ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
-      ["- item", "lazy line", "     ```", "  <<note ¶0+>>", "  ```"].join("\n"),
-      ["A paragraph line.", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
-      ["-", "", "  ```", "<<note ¶0+>>", "  ```"].join("\n"),
-      [
-        "> Quoted line.",
-        "Next line.",
-        "2. ```",
-        "   <<note ¶end+>>",
-        "   Sample text",
-        "   <</note>>",
-        "   ```",
-      ].join("\n"),
-      ["- item", "<details>", "    ```", "  <<note ¶0+>>", "Real text."].join("\n"),
-      ["<!-- c -->", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
-      ["<pre>", "```", "<<note ¶0+>>", "</pre>"].join("\n"),
-      ["Plain prose.", "<span>", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
-      ["<<not-a-marker", "2. ```", "   <<note ¶0+>>", "   ```"].join("\n"),
-      "<<note ¶0+>>\nBody line.\n<</no",
-      "- ```\n <<note ¶end+>>",
-      "- ```\n <<no",
+      ...MARKER_SHAPE_CASES.map((tc) => tc.input),
+      ["<<note ¶0+>>", "- ```", "  <</note>>", "  ```", "<</note>>", "Back to prose."].join("\n"),
+      ["```", "<<note ¶0+>>", "```", "<<note ¶0+>>", "CRLF body.", "<</note>>", "Tail."].join(
+        "\r\n",
+      ),
     ];
 
     for (const sample of samples) {
