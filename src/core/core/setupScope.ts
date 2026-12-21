@@ -26,7 +26,7 @@ export function setupScope(ctx: Stage6) {
     resolveScope,
     folderIdsInScope,
     walledFolderId,
-    walledUnsupportedFile,
+    unsupportedFileWalls,
     walledDocument,
     walledDocuments,
     walledFolderName,
@@ -94,8 +94,9 @@ export function setupScope(ctx: Stage6) {
           }),
         )
       : null;
-    const files = documents.linkedFolders
-      .unsupportedFiles()
+    const unsupported = documents.linkedFolders.unsupportedFiles();
+    const wallOfFile = named !== null && unsupported.length > 0 ? unsupportedFileWalls() : null;
+    const files = unsupported
       .filter((file) => {
         if (named === null) return true;
         const inFolder = named.some(
@@ -106,7 +107,7 @@ export function setupScope(ctx: Stage6) {
               file.relativeFolder.startsWith(`${folder.relativePath}/`)),
         );
         if (!inFolder) return false;
-        const fileWall = walledUnsupportedFile(file);
+        const fileWall = wallOfFile?.(file) ?? null;
         return fileWall === null || scopeWalls?.has(fileWall) === true;
       })
       .map(

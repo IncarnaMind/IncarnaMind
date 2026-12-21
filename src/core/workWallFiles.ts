@@ -50,18 +50,23 @@ export interface WorkWallOptions {
   askedQuestion(questionId: string): RecordedQuestionPlace | null;
 }
 
+const NO_WALL = () => null;
+
 /**
- * The wall an unsupported file on disk sits behind (#4853): it belongs to the deepest folder on
- * disk above it (or holding it) that a Library Folder is bound to, and sits behind that Folder's
- * wall (`wallOf`); null when no bound Folder covers it or that Folder is behind no wall.
+ * Builds a single-snapshot lookup for the wall an unsupported file on disk sits behind (#4853):
+ * reads Folders, walls and folders on disk once, returning a fast lookup that assigns each file
+ * to the deepest folder on disk above it (or holding it) that a Library Folder is bound to, and
+ * sits it behind that Folder's wall. Returns a constant null lookup without touching walls or
+ * folders on disk when no Folder keeps its work inside.
  */
-export function wallOfUnsupportedFile(
-  file: { linkedFolderId: string; relativeFolder: string },
-  folders: readonly { id: string; boundFolderId?: string | null }[],
-  diskFolders: readonly { id: string; linkedFolderId: string; relativePath: string }[] | undefined,
-  wallOf: (folderId: string) => string | null,
-): string | null {
-  if (!diskFolders || diskFolders.length === 0) return null;
+export function createUnsupportedFileWalls(
+  folders: readonly { id: string; keepInside: boolean; boundFolderId?: string | null }[],
+  readDiskFolders: () =>
+    | readonly { id: string; linkedFolderId: string; relativePath: string }[]
+    | undefined,
+  readWalls: () => ReadonlyMap<string, string | null>,
+): (file: { linkedFolderId: string; relativeFolder: string }) => string | null {
+  if (!folders.some((folder) => folder.keepInside)) return NO_WALL;
   const boundByDiskId = new Map<string, string[]>();
   for (const folder of folders) {
     if (!folder.boundFolderId) continue;
@@ -69,26 +74,52 @@ export function wallOfUnsupportedFile(
     if (list) list.push(folder.id);
     else boundByDiskId.set(folder.boundFolderId, [folder.id]);
   }
-  if (boundByDiskId.size === 0) return null;
-  let deepestPath: string | null = null;
-  let deepestIds: string[] = [];
+  if (boundByDiskId.size === 0) return NO_WALL;
+  const walls = readWalls();
+  const diskFolders = readDiskFolders();
+  if (!diskFolders || diskFolders.length === 0) return NO_WALL;
+  const byLinked = new Map<string, { relativePath: string; wall: string | null }[]>();
+  let anyBoundWall = false;
   for (const disk of diskFolders) {
-    if (disk.linkedFolderId !== file.linkedFolderId) continue;
     const ids = boundByDiskId.get(disk.id);
     if (!ids) continue;
-    const covers =
-      disk.relativePath === "" ||
-      file.relativeFolder === disk.relativePath ||
-      file.relativeFolder.startsWith(`${disk.relativePath}/`);
-    if (!covers) continue;
-    if (deepestPath === null || disk.relativePath.length > deepestPath.length) {
-      deepestPath = disk.relativePath;
-      deepestIds = ids;
+    let wall: string | null = null;
+    for (const id of ids) {
+      const found = walls.get(id) ?? null;
+      if (found !== null) {
+        wall = found;
+        break;
+      }
     }
+    if (wall !== null) anyBoundWall = true;
+    const list = byLinked.get(disk.linkedFolderId);
+    const entry = { relativePath: disk.relativePath, wall };
+    if (list) list.push(entry);
+    else byLinked.set(disk.linkedFolderId, [entry]);
   }
-  for (const id of deepestIds) {
-    const wall = wallOf(id);
-    if (wall !== null) return wall;
+  if (!anyBoundWall) return NO_WALL;
+  for (const list of byLinked.values()) {
+    list.sort((a, b) => b.relativePath.length - a.relativePath.length);
   }
-  return null;
+  const cache = new Map<string, string | null>();
+  return (file) => {
+    const entries = byLinked.get(file.linkedFolderId);
+    if (!entries) return null;
+    const key = `${file.linkedFolderId}\0${file.relativeFolder}`;
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    let wall: string | null = null;
+    for (const entry of entries) {
+      if (
+        entry.relativePath === "" ||
+        file.relativeFolder === entry.relativePath ||
+        file.relativeFolder.startsWith(`${entry.relativePath}/`)
+      ) {
+        wall = entry.wall;
+        break;
+      }
+    }
+    cache.set(key, wall);
+    return wall;
+  };
 }
