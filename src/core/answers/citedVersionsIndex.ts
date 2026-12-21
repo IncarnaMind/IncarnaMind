@@ -90,10 +90,8 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
       return;
     }
     if (dirtyMinds.size === 0) return;
-    const ids = [...dirtyMinds];
-    dirtyMinds.clear();
     const target = mindVersions;
-    for (const mindId of ids) {
+    for (const mindId of [...dirtyMinds]) {
       const row = db.get<{ deleted: number }>(
         "SELECT deleted_at IS NOT NULL AS deleted FROM minds WHERE id = ? AND purged_at IS NULL",
         [mindId],
@@ -101,12 +99,13 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
       if (!row) {
         target.delete(mindId);
         unknownFigureMinds.delete(mindId);
-        continue;
+      } else {
+        const visit = (blocks: Y.XmlFragment) =>
+          readMindInto(mindId, blocks, target, unknownFigureMinds);
+        if (row.deleted === 0) content.peek(mindId, visit);
+        else content.peekDeleted(mindId, visit);
       }
-      const visit = (blocks: Y.XmlFragment) =>
-        readMindInto(mindId, blocks, target, unknownFigureMinds);
-      if (row.deleted === 0) content.peek(mindId, visit);
-      else content.peekDeleted(mindId, visit);
+      dirtyMinds.delete(mindId);
     }
     rebuildMergedMinds();
   };
@@ -120,10 +119,10 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
     );
     const stamp = `${msg?.n ?? 0}:${msg?.u ?? ""}|${conv?.n ?? 0}:${conv?.u ?? ""}`;
     if (stamp === convStamp) return;
-    convStamp = stamp;
     const next: CitedVersions = new Map();
     conversations.addCitedVersions(next);
     convVersions = next;
+    convStamp = stamp;
   };
 
   const ensureReplies = (): void => {
@@ -135,10 +134,10 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
     );
     const stamp = `${turn?.n ?? 0}:${turn?.u ?? ""}|${conv?.n ?? 0}:${conv?.u ?? ""}`;
     if (stamp === replyStamp) return;
-    replyStamp = stamp;
     const next: CitedVersions = new Map();
     addOwnAiReplyCitedVersions(db, next, log);
     replyVersions = next;
+    replyStamp = stamp;
   };
 
   const isRetained = (documentId: string, contentHash: string): boolean =>

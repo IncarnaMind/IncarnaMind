@@ -555,4 +555,47 @@ describe("Obsidian upgrade lifecycle, guards and edge cases (#576)", () => {
     expect(attempts).toBe(2);
     db.close();
   });
+
+  test("a conversation scan or a changed Note that fails once is read again, so the version it cites stays cited", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "test.db"));
+    migrate(db);
+    db.run(
+      `INSERT INTO minds (id, title, created_at, updated_at)
+       VALUES ('mind-1', 'Harbour', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`,
+    );
+    let failing = true;
+    let peeked = 0;
+    const once = () => {
+      if (!failing) return;
+      failing = false;
+      throw new Error("transient read failure");
+    };
+    const index = createCitedVersionsIndex({
+      db,
+      content: {
+        peek: <T>() => {
+          peeked++;
+          once();
+          return undefined as T;
+        },
+        peekDeleted: <T>() => undefined as T,
+      },
+      eachCitingMind: () => {},
+      conversations: {
+        addCitedVersions: (cited) => {
+          once();
+          cited.set("doc-1", new Set(["hash-1"]));
+        },
+      },
+    });
+    expect(() => index.isCited("doc-1", "hash-1")).toThrow("transient read failure");
+    expect(index.isCited("doc-1", "hash-1")).toBe(true);
+
+    failing = true;
+    index.mindChanged("mind-1");
+    expect(() => index.isCited("doc-1", "hash-1")).toThrow("transient read failure");
+    index.isCited("doc-1", "hash-1");
+    expect(peeked).toBe(2);
+    db.close();
+  });
 });
