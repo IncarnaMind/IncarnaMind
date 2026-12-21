@@ -274,6 +274,7 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
     let active = true;
     let frame = 0;
     const apply = () => {
+      if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
       frame = 0;
       if (!active) return;
       const res = computeNoteAskUnderFit(row);
@@ -293,7 +294,7 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       if (!frame) apply();
     };
     apply();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(apply) : null;
     ro?.observe(row);
     const mo =
       typeof MutationObserver === "function"

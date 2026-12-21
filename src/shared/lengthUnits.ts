@@ -36,7 +36,8 @@ function regionCode(regionOrLocale: string): string {
         const part = parts[i] ?? "";
         if (part.length === 1) break;
         if (/^[A-Za-z]{2}$/.test(part)) {
-          region = part.toUpperCase();
+          const upper = part.toUpperCase();
+          if (upper !== "ZZ") region = upper;
           break;
         }
       }

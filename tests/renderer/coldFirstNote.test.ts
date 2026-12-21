@@ -31,6 +31,7 @@ function installDom(): {
   const prevRaf = globalThis.requestAnimationFrame;
   const prevCancelRaf = globalThis.cancelAnimationFrame;
   const prevRic = globalThis.requestIdleCallback;
+  const prevCic = globalThis.cancelIdleCallback;
   const prevCss = globalThis.CSS;
   const prevRO = globalThis.ResizeObserver;
   const prevMO = globalThis.MutationObserver;
@@ -89,6 +90,9 @@ function installDom(): {
     idleQueue.push(cb);
     return idleQueue.length;
   }) as typeof globalThis.requestIdleCallback;
+  globalThis.cancelIdleCallback = (() => {
+    idleQueue.length = 0;
+  }) as typeof globalThis.cancelIdleCallback;
   Object.defineProperty(globalThis, "getComputedStyle", {
     value: () =>
       ({
@@ -134,6 +138,7 @@ function installDom(): {
       globalThis.requestAnimationFrame = prevRaf;
       globalThis.cancelAnimationFrame = prevCancelRaf;
       globalThis.requestIdleCallback = prevRic;
+      globalThis.cancelIdleCallback = prevCic;
       Object.defineProperty(globalThis, "CSS", {
         value: prevCss,
         configurable: true,
@@ -183,10 +188,14 @@ describe("cold first-Note fast paths (#1741)", () => {
     expect(lengthUnitFor("my-MM")).toBe("in");
     expect(lengthUnitFor("en-US-u-hc-h12")).toBe("in");
     expect(localeSpy).not.toHaveBeenCalled();
-    // Script-only tags without an explicit region still fall back to Intl.Locale.maximize().
+    // Script-only and unknown-region (ZZ) tags fall back to Intl.Locale.maximize().
     expect(lengthUnitFor("en-Latn")).toBe("in");
     expect(lengthUnitFor("zh-Hans")).toBe("cm");
-    expect(localeSpy).toHaveBeenCalledTimes(2);
+    expect(lengthUnitFor("en-ZZ")).toBe("in");
+    expect(lengthUnitFor("en_ZZ")).toBe("in");
+    expect(lengthUnitFor("my-ZZ")).toBe("in");
+    expect(lengthUnitFor("zh-ZZ")).toBe("cm");
+    expect(localeSpy).toHaveBeenCalledTimes(6);
   });
 
   test("Numbering skips creating a 2D canvas and font-remeasure rAF until an ordered list appears", () => {
@@ -249,7 +258,7 @@ describe("cold first-Note fast paths (#1741)", () => {
     cleanup = env.restore;
 
     const warnSpy = vi.spyOn(console, "warn");
-    const promise = warmMindEditor({ afterPaint: false });
+    const promise = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 0 });
     expect(env.idleQueue).toHaveLength(1);
     const deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 50 };
 
@@ -276,28 +285,101 @@ describe("cold first-Note fast paths (#1741)", () => {
 
     // Early abort when a real Note opens mid-warm-up.
     resetWarmMindEditorForTests();
-    const aborted = warmMindEditor({ afterPaint: false });
+    const aborted = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 0 });
     expect(env.idleQueue).toHaveLength(1);
     markMindEditorCreated();
-    env.idleQueue.shift()?.(deadline);
     await aborted;
     expect(env.idleQueue).toHaveLength(0);
   });
 
-  test("useNoteAskUnderFit coalesces rapid MutationObserver updates into one rAF pass", async () => {
+  test("warmMindEditor defers slices while input is pending or recent", async () => {
     const env = installDom();
     cleanup = env.restore;
-    const observers: MutationCallback[] = [];
+    const prevNav = globalThis.navigator;
+    let pendingInput = true;
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        platform: prevNav?.platform ?? "MacIntel",
+        userAgent: prevNav?.userAgent ?? "",
+        maxTouchPoints: prevNav?.maxTouchPoints ?? 0,
+        scheduling: { isInputPending: () => pendingInput },
+      },
+      configurable: true,
+      writable: true,
+    });
+    const origCreate = env.doc.createElement.bind(env.doc);
+    let canvasCreated = 0;
+    env.doc.createElement = ((tag: string, options?: ElementCreationOptions) => {
+      if (tag.toLowerCase() === "canvas") canvasCreated++;
+      return origCreate(tag, options);
+    }) as typeof env.doc.createElement;
+
+    try {
+      const deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 50 };
+      const promise = warmMindEditor({ afterPaint: false, settleMs: 0, inputQuietMs: 40 });
+      expect(env.idleQueue).toHaveLength(1);
+
+      // While isInputPending() is true, idle turns re-queue without running slice 1 or slice 2.
+      env.idleQueue.shift()?.(deadline);
+      await Promise.resolve();
+      expect(env.idleQueue).toHaveLength(1);
+      expect(canvasCreated).toBe(0);
+
+      // Once input is no longer pending, slice 1 runs; a keydown then defers slice 2 until quiet.
+      pendingInput = false;
+      env.idleQueue.shift()?.(deadline);
+      await Promise.resolve();
+      expect(env.idleQueue).toHaveLength(1);
+
+      env.win.dispatchEvent(new env.win.Event("keydown"));
+      env.idleQueue.shift()?.(deadline);
+      await Promise.resolve();
+      expect(canvasCreated).toBe(0);
+
+      // After the quiet window elapses, the next idle turn runs the remaining slices.
+      await new Promise((done) => setTimeout(done, 50));
+      while (env.idleQueue.length > 0) {
+        env.idleQueue.shift()?.(deadline);
+        await Promise.resolve();
+      }
+      await promise;
+      expect(canvasCreated).toBe(1);
+    } finally {
+      Object.defineProperty(globalThis, "navigator", {
+        value: prevNav,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  test("useNoteAskUnderFit applies ResizeObserver synchronously and coalesces MutationObserver into one rAF", async () => {
+    const env = installDom();
+    cleanup = env.restore;
+    const mutationObservers: MutationCallback[] = [];
+    const resizeObservers: ResizeObserverCallback[] = [];
     Object.defineProperty(globalThis, "MutationObserver", {
       value: class {
         constructor(cb: MutationCallback) {
-          observers.push(cb);
+          mutationObservers.push(cb);
         }
         observe() {}
         disconnect() {}
         takeRecords() {
           return [];
         }
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: class {
+        constructor(cb: ResizeObserverCallback) {
+          resizeObservers.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
       },
       configurable: true,
       writable: true,
@@ -332,8 +414,15 @@ describe("cold first-Note fast paths (#1741)", () => {
     });
     expect(widthReads).toBe(1);
 
+    // ResizeObserver updates apply synchronously so width/zoom changes never lag a frame.
+    const rowResize = resizeObservers[0];
+    expect(rowResize).toBeDefined();
+    rowResize?.([], {} as ResizeObserver);
+    expect(widthReads).toBe(2);
+    expect(env.rafQueue).toHaveLength(0);
+
     // Three rapid title mutations schedule only one rAF measurement instead of three sync passes.
-    const rowObserver = observers[0];
+    const rowObserver = mutationObservers[0];
     expect(rowObserver).toBeDefined();
     const fakeRecord = {
       type: "characterData",
@@ -343,11 +432,11 @@ describe("cold first-Note fast paths (#1741)", () => {
     rowObserver?.([fakeRecord], {} as MutationObserver);
     rowObserver?.([fakeRecord], {} as MutationObserver);
     rowObserver?.([fakeRecord], {} as MutationObserver);
-    expect(widthReads).toBe(1);
+    expect(widthReads).toBe(2);
     expect(env.rafQueue).toHaveLength(1);
 
     env.rafQueue.shift()?.(16);
-    expect(widthReads).toBe(2);
+    expect(widthReads).toBe(3);
 
     await act(async () => {
       root.unmount();
