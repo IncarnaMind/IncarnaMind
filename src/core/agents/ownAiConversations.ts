@@ -93,7 +93,11 @@ import {
   recordNoteChange,
   recordProposeChangesCall,
 } from "./noteTurnChanges";
-import { enrichOurToolAction } from "./ourToolAskTarget";
+import {
+  enrichOurToolAction,
+  markRefusedOurToolStep,
+  mergeOurToolAction,
+} from "./ourToolAskTarget";
 import { createClientState } from "./ownAiConversations/clientState";
 import {
   BEGUN,
@@ -2653,7 +2657,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           return;
         }
-        runSteps.titled(ownStep(current, step.id, mirroredSteps.actionFor(step.action)).step, step);
+        runSteps.titled(
+          ownStep(current, step.id, enrichAction(mirroredSteps.actionFor(step.action))).step,
+          step,
+        );
         tellWorking();
         return;
       }
@@ -2858,12 +2865,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         if (step.state === "dropped") return;
-        const action = mirroredSteps.actionFor(step.action);
+        const action = enrichAction(mirroredSteps.actionFor(step.action));
         const entry = ownStep(now, step.id, action);
         const taken = entry.step;
         runSteps.classified(taken);
         if (taken.action.kind === "other" || action.kind !== "other") {
-          taken.action = action;
+          taken.action = mergeOurToolAction(taken.action, action);
         }
         if (step.output !== undefined) taken.output = step.output;
         if (step.state === "refused") {
@@ -3037,10 +3044,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : { kind: "thinking" })
       );
     };
+    const enrichAction = (action: NoteAction): NoteAction =>
+      enrichOurToolAction(action, {
+        currentMindId: mindId,
+        titleOf: options.titleOf,
+        documentNameOf: (docId) => {
+          const live = options.liveDocuments?.(pairing.id, mindId, [docId]);
+          return live?.readable.get(docId)?.name ?? live?.unreadable.get(docId)?.name ?? "";
+        },
+      });
     /** The step of the agent's own call `id`, begun now in `of` if it wasn't heard yet. */
     const ownStep = (of: Taken, id: string | null, action: NoteAction) => {
       const known = id === null ? undefined : ownSteps.get(id);
-      if (known) return known;
+      if (known) {
+        known.step.action = mergeOurToolAction(known.step.action, action);
+        return known;
+      }
       const step: Extract<NoteStep, { kind: "own" }> = { kind: "own", action, going: true };
       runSteps.beginTiming(step);
       const entry = { step, of };
@@ -3071,22 +3090,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const id = options.newId();
         const of = current ?? latest;
-        const action = enrichOurToolAction(asked.action, {
-          currentMindId: mindId,
-          titleOf: options.titleOf,
-          documentNameOf: (docId) => {
-            const live = options.liveDocuments?.(pairing.id, mindId, [docId]);
-            return live?.readable.get(docId)?.name ?? live?.unreadable.get(docId)?.name ?? "";
-          },
-        });
+        const action = enrichAction(asked.action);
         const enrichedAsked = action === asked.action ? asked : { ...asked, action };
         const { step } = ownStep(of, enrichedAsked.step, action);
         try {
           const at = options.now();
           db.run(
-            `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [id, of.turnId, action.kind, action.value, action.server ?? null, at, at],
+            `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, our_tool, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              id,
+              of.turnId,
+              action.kind,
+              action.value,
+              action.server ?? null,
+              action.ourTool ? JSON.stringify(action.ourTool) : null,
+              at,
+              at,
+            ],
           );
         } catch (error) {
           options.log.warn("agents.ownAiConversation.questionNotKept", {
@@ -3458,6 +3479,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       };
       runSteps.recordedCall(of.steps, step, started);
       const targetMindId = mind?.kind === "mind" ? mind.mindId : null;
+      if (call.outcome !== "done") {
+        markRefusedOurToolStep(of.steps, call.tool, targetMindId || undefined);
+      }
       if (applyCallLandedUpdate(of, call, targetMindId, mindId) && current === of) {
         if (pending !== null) {
           clearTimeout(pending);

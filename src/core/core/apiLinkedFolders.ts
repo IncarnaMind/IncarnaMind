@@ -62,7 +62,7 @@ export function apiLinkedFolders(
     restoreRemoved,
     sources,
     unlinkFolder,
-    unreadIn,
+    unreadFor,
     usageData,
   } = ctx;
   return {
@@ -111,7 +111,7 @@ export function apiLinkedFolders(
       return { ...linked, batchId, bound, merged };
     },
     listLinkedFolders: async () => documents.linkedFolders.list(),
-    listUnreadFiles: async (scope) => unreadIn(parseSearchScope(scope)),
+    listUnreadFiles: async (scope) => unreadFor({ kind: "all", scope: parseSearchScope(scope) }),
     locateLinkedFolder: (linkedFolderId, path) =>
       documents.linkedFolders.locate(linkedFolderId, path),
     removeLinkedFolder: async (linkedFolderId, options) =>

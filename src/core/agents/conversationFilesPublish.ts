@@ -31,6 +31,7 @@ import { entryLeft, leftReach } from "./conversationFilesTakenAway";
 export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
   readUnits(documentId: string): readonly UnitText[];
+  currentDocumentHash?(documentId: string): string | null;
   speakersOf?(documentId: string): TranscriptSpeakers | null;
   readFallbackPassages?(
     documentId: string,
@@ -76,6 +77,8 @@ export interface HeldLayout {
   readonly bindings: ConversationBindingsMap;
   /** Copies whose earlier version stayed on disk, by folded path: theirs is in `bindings`. */
   readonly earlier?: ReadonlySet<string>;
+  /** Recording Meetings' confirmed text as laid out for this plan (#4883). */
+  readonly liveTexts?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -289,6 +292,7 @@ export function createConversationLayOut(
                 synced.kept.map((each) => foldFileKey(`${synced.libraryDir}/${each}`)),
               ),
             }),
+            ...(liveTexts.size > 0 && { liveTexts }),
           });
           await deps.afterLayout?.(conversationId);
         }

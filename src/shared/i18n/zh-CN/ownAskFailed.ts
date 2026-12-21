@@ -1,0 +1,27 @@
+import type { messages as english } from "../en/ownAskFailed";
+
+export const messages = {
+  "ownAsk.failed.change": "请求修改 {value}",
+  "ownAsk.failed.change.any": "请求修改文件",
+  "ownAsk.failed.command": "请求运行 {value}",
+  "ownAsk.failed.command.any": "请求运行命令",
+  "ownAsk.failed.find": "请求搜索 {value}",
+  "ownAsk.failed.find.any": "请求搜索文件",
+  "ownAsk.failed.list": "请求查看目录 {value}",
+  "ownAsk.failed.list.any": "请求查看目录",
+  "ownAsk.failed.other": "请求使用 {value}",
+  "ownAsk.failed.other.any": "请求调用工具",
+  "ownAsk.failed.our": "请求{what}",
+  "ownAsk.failed.read": "请求读取 {value}",
+  "ownAsk.failed.read.any": "请求读取文件",
+  "ownAsk.failed.search": "请求联网搜索 {value}",
+  "ownAsk.failed.search.any": "请求联网搜索",
+  "ownAsk.failed.skill": "请求使用技能 {value}",
+  "ownAsk.failed.skill.any": "请求使用技能",
+  "ownAsk.failed.tool": "请求调用 {server} 的 {value}",
+  "ownAsk.failed.tool.any": "请求调用工具",
+  "ownAsk.failed.web": "请求打开 {value}",
+  "ownAsk.failed.web.any": "请求打开网页",
+  "ownAsk.failed.write": "请求写入 {value}",
+  "ownAsk.failed.write.any": "请求写入文件",
+} satisfies Record<keyof typeof english, string>;

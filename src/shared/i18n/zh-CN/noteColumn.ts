@@ -58,6 +58,7 @@ export const messages = {
   "noteColumn.failed.search": "无法搜索“{summary}”",
   "noteColumn.failed.search.any": "无法搜索文档",
   "noteColumn.failed.step": "未能完成这一步",
+  "noteColumn.failed.update_canvas": "未能修改页面",
   "noteColumn.history": "历史对话",
   "noteColumn.historyClose": "关闭历史对话",
   "noteColumn.historyCommand": "历史对话",
