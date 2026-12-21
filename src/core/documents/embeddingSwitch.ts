@@ -234,6 +234,7 @@ export async function embedQueryVector(
   background = false,
   retryOnFlip = true,
 ): Promise<Float32Array | null> {
+  if (isClosed()) return null;
   const unavailable = () => {
     if (mode === "vector") throw model.notReadyError();
     return null;
@@ -242,18 +243,23 @@ export async function embedQueryVector(
   const embedOnce = async (): Promise<
     { kind: "ok"; vector: Float32Array | null } | { kind: "flipped" }
   > => {
+    if (isClosed()) return { kind: "ok", vector: null };
     const before = snapshot();
     if (!model.enabled()) {
       if (mode === "vector") throw new InvalidInputError({ key: "error.provider.embeddingsOff" });
       return { kind: "ok", vector: null };
     }
     if (!(await (model.loadForQuery ? model.loadForQuery() : model.load()))) {
+      if (isClosed()) return { kind: "ok", vector: null };
       return snapshot() !== before ? { kind: "flipped" } : { kind: "ok", vector: unavailable() };
     }
+    if (isClosed()) return { kind: "ok", vector: null };
     try {
       const vector = await model.embedQuery(query, background);
+      if (isClosed()) return { kind: "ok", vector: null };
       return snapshot() !== before ? { kind: "flipped" } : { kind: "ok", vector };
     } catch (error) {
+      if (isClosed()) return { kind: "ok", vector: null };
       if (snapshot() !== before) return { kind: "flipped" };
       if (error instanceof EmbeddingUnavailableError) return { kind: "ok", vector: unavailable() };
       if (mode === "vector") throw error;
@@ -263,7 +269,9 @@ export async function embedQueryVector(
   };
   const first = await embedOnce();
   if (first.kind === "ok") return first.vector;
-  if (!retryOnFlip || isClosed()) return mode === "vector" ? unavailable() : null;
+  if (isClosed()) return null;
+  if (!retryOnFlip) return mode === "vector" ? unavailable() : null;
   const second = await embedOnce();
+  if (isClosed()) return null;
   return second.kind === "ok" ? second.vector : mode === "vector" ? unavailable() : null;
 }
