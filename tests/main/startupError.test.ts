@@ -1,6 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DataFromNewerVersionError } from "../../src/core/errors";
-import { startupDialog, startupProblem, updateStartupDialog } from "../../src/main/startupError";
+import {
+  quitAfterStartupProblem,
+  startupDialog,
+  startupProblem,
+  updateStartupDialog,
+} from "../../src/main/startupError";
 import { DatabaseHeldError } from "../../src/main/storageStart";
 
 describe("startupDialog", () => {
@@ -148,4 +153,47 @@ describe("an update that has not produced the expected version", () => {
       }
     });
   }
+});
+
+describe("quitAfterStartupProblem", () => {
+  it("waits for ready, shows the problem, and quits through app.quit()", async () => {
+    const ready = Promise.withResolvers<void>();
+    const order: string[] = [];
+    const app = {
+      whenReady: () => ready.promise,
+      quit: vi.fn(() => order.push("quit")),
+    };
+    const onError = vi.fn();
+    quitAfterStartupProblem(
+      app,
+      async () => {
+        order.push("show");
+      },
+      onError,
+    );
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    ready.resolve();
+    await vi.waitFor(() => expect(app.quit).toHaveBeenCalledTimes(1));
+    expect(order).toEqual(["show", "quit"]);
+    expect(onError).not.toHaveBeenCalled();
+  });
+
+  it("logs and still calls app.quit() when showing the problem throws or rejects", async () => {
+    for (const show of [
+      () => {
+        throw new Error("sync failure");
+      },
+      async () => {
+        throw new Error("async failure");
+      },
+    ]) {
+      const app = { whenReady: () => Promise.resolve(), quit: vi.fn() };
+      const onError = vi.fn();
+      quitAfterStartupProblem(app, show, onError);
+      await vi.waitFor(() => expect(app.quit).toHaveBeenCalledTimes(1));
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(onError.mock.calls[0]?.[0]).toBeInstanceOf(Error);
+    }
+  });
 });

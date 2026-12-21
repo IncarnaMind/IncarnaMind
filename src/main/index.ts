@@ -89,6 +89,7 @@ import {
 } from "./startDuringQuit";
 import {
   DOWNLOAD_BUTTON,
+  quitAfterStartupProblem,
   RELAUNCH_BUTTON,
   RELEASES_PAGE,
   startupDialog,
@@ -136,7 +137,6 @@ if (dataDirOverride !== undefined) app.setPath("userData", resolve(dataDirOverri
 
 // The log in the data folder's `logs/`, from the start, so it has what goes wrong at startup too.
 const logger = startLogging(app.getPath("userData"));
-const appEnd = logAppEnd(app, logger);
 
 /** Whether IncarnaMind keeps running with its window closed (#189), as the last run left it until the core says. */
 let keepsRunning: () => boolean = (() => {
@@ -164,6 +164,7 @@ const instance = acquireInstance(
   { currentVersion: app.getVersion(), recoveryId: updateRecoveryId(process.argv) },
 );
 const ownsDataFolder = instance.kind === "owner";
+const appEnd = ownsDataFolder ? logAppEnd(app, logger) : null;
 const lastRun = instance.kind === "owner" ? instance.owner.lastRunEnd : null;
 if (lastRun?.kind === "app") {
   logger.warn("app.lastRunEndedUnexpectedly", { pid: lastRun.pid, startedAt: lastRun.startedAt });
@@ -181,37 +182,33 @@ const endsToTell = unexpectedEnds(
       : { kind: "session", unsaved: lastRun.unsaved, minds: lastRun.minds }),
 );
 if (instance.kind === "update") {
-  app.whenReady().then(async () => {
-    try {
-      await showUpdateProblem(systemLanguage(), instance.currentVersion, instance.targetVersion);
-    } catch (error) {
-      logger.exception("app.updateProblemFailed", error);
-    } finally {
-      app.exit(0);
-    }
-  });
+  quitAfterStartupProblem(
+    app,
+    () => showUpdateProblem(systemLanguage(), instance.currentVersion, instance.targetVersion),
+    (error) => logger.exception("app.updateProblemFailed", error),
+  );
 } else if (instance.kind === "busy") {
   logger.error("app.dataFolderBusy", { folder: app.getPath("userData") });
   // Before `ready`, Linux writes an error box to stderr and shows nothing (#1493).
-  app.whenReady().then(() => {
-    const { title, detail } = startupProblem(
-      systemLanguage(),
-      instance.phase === "quitting" ||
-        instance.phase === "starting" ||
-        instance.phase === "installing"
-        ? instance.phase
-        : "busy",
-    );
-    try {
+  quitAfterStartupProblem(
+    app,
+    () => {
+      const { title, detail } = startupProblem(
+        systemLanguage(),
+        instance.phase === "quitting" ||
+          instance.phase === "starting" ||
+          instance.phase === "installing"
+          ? instance.phase
+          : "busy",
+      );
       dialog.showErrorBox(title, detail);
-    } finally {
-      app.exit(0);
-    }
-  });
+    },
+    (error) => logger.exception("app.dataFolderBusyDialogFailed", error),
+  );
 } else if (!ownsDataFolder) {
   logger.info("app.anotherCopyRunning");
   notifyAnotherCopyInDev(app.getPath("userData"), app.isPackaged, reportLock);
-  // Not `quit`: its `app.quit` line in the log would read as the running copy's.
+  // Runs before Chromium creates threads or child processes; no `app.quit` in the owner's log.
   app.exit(0);
 }
 if (instance.kind === "owner") {
@@ -646,11 +643,11 @@ function createWindow(options?: {
     forgetMru(window);
     forgetMenuWindow(contentsId);
     if (closingLastWindowQuits(process.platform, keepsRunning()) && appWindows().length === 0)
-      appEnd.quit("lastWindow");
+      appEnd?.quit("lastWindow");
   });
   watchSummaryClosing(window, async () => (await core?.getSettings())?.language ?? "en");
   reopenAfterCrash(window);
-  appEnd.watchSessionEnd(window, {
+  appEnd?.watchSessionEnd(window, {
     store: () => {
       windowStore.markQuitting();
       return core?.sessionEnding() ?? { count: 0, minds: [] };
@@ -707,7 +704,7 @@ function installMenuInLanguage(core: Core): void {
       windows: appWindows,
       newWindow: () => void openNewWindow(),
       openSettings: () => showFrontAndSend(FILES_CHANNELS.menuCommand, "settings.open"),
-      quit: appEnd.quit,
+      quit: (by) => appEnd?.quit(by),
     });
   };
   install(resolveLanguage("system", app.getPreferredSystemLanguages()));
@@ -836,7 +833,7 @@ app.whenReady().then(async () => {
   } catch (error) {
     for (const window of BrowserWindow.getAllWindows()) window.hide();
     await showStartupError(error);
-    appEnd.quit("startFailed");
+    appEnd?.quit("startFailed");
     return;
   }
   started.resolve(core);
@@ -847,7 +844,7 @@ app.whenReady().then(async () => {
   const settleQuit = guardQuit(
     core,
     () => BrowserWindow.getFocusedWindow() ?? appWindows()[0] ?? null,
-    () => appEnd.quit("unsavedChoice"),
+    () => appEnd?.quit("unsavedChoice"),
   );
   app.on("before-quit", (event) => {
     if (!event.defaultPrevented) windowStore.markQuitting();
@@ -882,7 +879,7 @@ app.whenReady().then(async () => {
           return;
         }
         app.relaunch(relaunchOptions());
-        appEnd.quit("permissionRestart");
+        appEnd?.quit("permissionRestart");
       })
       .catch((error: unknown) => {
         restartingForPermission = false;
@@ -906,7 +903,7 @@ app.whenReady().then(async () => {
     showOffer: () => showFrontAndSend(EVENT_CHANNEL, "meetings.offerShown", null),
     showOfferLinkFailure: () => showFrontAndSend(EVENT_CHANNEL, "meetings.offerLinkFailed", null),
     keepRunning: keepsRunning(),
-    quit: () => appEnd.quit("tray"),
+    quit: () => appEnd?.quit("tray"),
     testHooks,
   });
   keepsRunning = background.keepsRunning;
@@ -989,7 +986,7 @@ app.whenReady().then(async () => {
       (reopens) => {
         closingForUpdate = true;
         windowStore.markQuitting();
-        appEnd.asking("update");
+        appEnd?.asking("update");
         if (instance.kind === "owner") instance.owner.installing(reopens);
       },
       (version, reopens) => {
@@ -1032,9 +1029,9 @@ app.whenReady().then(async () => {
   powerMonitor.on("resume", () => core?.systemAwake());
   powerMonitor.on("shutdown", () => {
     windowStore.markQuitting();
-    appEnd.asking("os");
+    appEnd?.asking("os");
   });
-  appEnd.watchSignals();
+  appEnd?.watchSignals();
   served.resolve();
   startupComplete = true;
   finishStartup();
@@ -1051,12 +1048,14 @@ app.on("select-client-certificate", (event, _contents, _url, _list, callback) =>
 app.on("window-all-closed", () => {
   // The engine check's only window, the hidden Analyses one, may close and open again.
   if (closingLastWindowQuits(process.platform, keepsRunning()) && !engineCheckReport)
-    appEnd.quit("lastWindow");
+    appEnd?.quit("lastWindow");
 });
 
-app.on("will-quit", (event) => {
-  if (quitWait.hold(event, () => app.quit())) return;
-  globalShortcut.unregisterAll();
-  core?.close();
-  if (!closingForUpdate) holdQuitForWatchWorker(event, logger);
-});
+if (ownsDataFolder) {
+  app.on("will-quit", (event) => {
+    if (quitWait.hold(event, () => app.quit())) return;
+    globalShortcut.unregisterAll();
+    core?.close();
+    if (!closingForUpdate) holdQuitForWatchWorker(event, logger);
+  });
+}
