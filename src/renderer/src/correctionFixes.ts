@@ -257,7 +257,10 @@ function apply(editor: Editor, mindId: string, doc: Y.Doc, plans: CorrectionPlan
         const again = shownClaims(editor.state).find(
           (each) => each.check.id === plan.claim.check.id,
         );
-        if (again) await checkAgain(editor, mindId, doc, again);
+        if (again)
+          await checkAgain(editor, mindId, doc, again, undefined, undefined, {
+            quietIfNotReady: true,
+          });
       }
     })();
   };

@@ -4,7 +4,7 @@ import { clientInSentence } from "../../../../shared/agentNames";
 import type { AgentConnectOutcome } from "../../agentConnection";
 import { resetClaudeCodeInstall } from "../../claudeCodeInstall";
 import { core } from "../../core";
-import { useGap, useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { InlinePath } from "../PathText";
 import { ProblemMark } from "../ProblemLine";
@@ -26,6 +26,7 @@ import {
   useSecretStorage,
   useShareFolders,
 } from "./connectShared";
+import { HostedConnectDetails, joinAppNames } from "./HostedConnectDetails";
 import { ProposeChoice } from "./ProposeChoice";
 
 const READS_WITH = {
@@ -147,7 +148,7 @@ export function ConnectManyFields({
   actions(allow: { choice: ManyAgentsChoice; disabled: boolean }): ReactNode;
 }) {
   const t = useT();
-  const gap = useGap();
+  const language = useLanguage();
   const folders = useShareFolders();
   const [propose, setPropose] = useState(true);
   const [unchecked, setUnchecked] = useState<ReadonlySet<AgentClientId>>(new Set());
@@ -198,19 +199,23 @@ export function ConnectManyFields({
     });
   };
 
-  const claudeCode = selectedClients.find((client) => client.id === "claude-code");
-  const codex = selectedClients.find((client) => client.id === "codex");
-  const opencode = selectedClients.find((client) => client.id === "opencode");
-  const qwenCode = selectedClients.find((client) => client.id === "qwen-code");
-  const kimiCode = selectedClients.find((client) => client.id === "kimi-code");
-  const antigravity = selectedClients.find((client) => client.id === "antigravity");
-  const geminiCli = selectedClients.find((client) => client.id === "gemini-cli");
-  const goose = selectedClients.find((client) => client.id === "goose");
+  const opencode = selectedClients.some((client) => client.id === "opencode");
+  const namedClients = selectedClients.length > 0 ? selectedClients : clients;
+  const selectedNames = namedClients.map((client) => clientName(client, t));
+  const readsLine = !anyFolder
+    ? namedClients.length === 1
+      ? t(propose ? "agents.connect.reads.all.write" : "agents.connect.reads.all", {
+          agent: namedClients[0] ? clientInSentence(namedClients[0], t) : "",
+        })
+      : t(propose ? "agents.connectAll.reads.all.write" : "agents.connectAll.reads.all", {
+          agents: joinAppNames(selectedNames, language),
+        })
+    : t(READS_WITH[leftOut]);
 
   return (
     <>
       <p data-testid="connect-many-reads" className={dialogTextClass}>
-        {t(!anyFolder ? "agents.connectAll.reads.all" : READS_WITH[leftOut])}
+        {readsLine}
       </p>
       {anyFolder && (
         <fieldset className="flex min-w-0 flex-col gap-1">
@@ -259,48 +264,9 @@ export function ConnectManyFields({
           );
         })}
       </fieldset>
-      {claudeCode && (
-        <p data-testid="connect-many-background-claude" className={dialogTextClass}>
-          {t("agents.connect.background", { agent: clientInSentence(claudeCode, t) })}
-        </p>
-      )}
-      {codex && (
-        <p data-testid="connect-many-background-codex" className={dialogTextClass}>
-          {t("agents.connect.background.codex")}
-        </p>
-      )}
       {opencode && (
         <p data-testid="connect-many-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
-        </p>
-      )}
-      {qwenCode && (
-        <p data-testid="connect-many-background-qwen" className={dialogTextClass}>
-          {qwenCode.sealedCheckBlocked === "managed-settings"
-            ? t("agents.connect.background.managedSettings", {
-                agent: clientInSentence(qwenCode, t),
-              })
-            : t("agents.connect.background.qwen")}
-        </p>
-      )}
-      {kimiCode && (
-        <p data-testid="connect-many-background-kimi" className={dialogTextClass}>
-          {t("agents.connect.background.kimi")}
-        </p>
-      )}
-      {antigravity && (
-        <p data-testid="connect-many-background-antigravity" className={dialogTextClass}>
-          {t("agents.connect.background.antigravity")}
-        </p>
-      )}
-      {geminiCli && (
-        <p data-testid="connect-many-background-gemini" className={dialogTextClass}>
-          {t("agents.connect.background.gemini")}
-        </p>
-      )}
-      {goose && (
-        <p data-testid="connect-many-background-goose" className={dialogTextClass}>
-          {t("agents.connect.background.goose")}
         </p>
       )}
       <p className={dialogTextClass}>{t("agents.connectAll.eachOwn")}</p>
@@ -314,19 +280,11 @@ export function ConnectManyFields({
             {t("agents.connectAll.body")}
           </p>
           <p className={dialogTextClass}>{t("agents.propose.hint")}</p>
-          {claudeCode && (
-            <p className={dialogTextClass}>{t("agents.connect.background.details")}</p>
-          )}
-          {codex && (
-            <p className={dialogTextClass}>
-              {t("agents.connect.background.codex.details")}
-              {gap(
-                t("agents.connect.background.codex.details"),
-                t("agents.connect.codexInstructions"),
-              )}
-              {t("agents.connect.codexInstructions")}
-            </p>
-          )}
+          <HostedConnectDetails
+            clients={selectedClients}
+            testIdPrefix="connect-many"
+            includeOpenCodeServers={false}
+          />
           {selectedClients.map((client) => {
             const preview = previews[client.id];
             const agent = clientInSentence(client, t);

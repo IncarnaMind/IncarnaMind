@@ -324,6 +324,7 @@ function partsOf(t: Translate, language: string, action: NoteAction, agent: stri
   }
   if (action.kind === "search") return [named(t, action.value)];
   if (action.kind === "tool") {
+    if (action.ourTool) return [t("ownAsk.facts.ourStep")];
     return [
       t("ownAsk.facts.tool", {
         tool: named(t, action.value),

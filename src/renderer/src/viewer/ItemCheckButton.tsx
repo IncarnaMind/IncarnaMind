@@ -300,6 +300,7 @@ export function ItemCheckButton({
             stage={stage}
             more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health && !unreadable ? checkRows(health) : []}
+            neutralCount={listKind === "workbook"}
             onRow={listKind ? null : (_row, places) => firstOf(places)}
             problem={cardProblem}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
@@ -317,7 +318,12 @@ export function ItemCheckButton({
               <FileCheckList kind={listKind} file={file} everyResult={everyResult} goTo={shownAt} />
             )}
             {!unreadable && file && !running && (
-              <FileAskAll file={file} place={place} onAsked={() => setOpen(false)} />
+              <FileAskAll
+                file={file}
+                place={place}
+                neutralCount={listKind === "workbook"}
+                onAsked={() => setOpen(false)}
+              />
             )}
             {!unreadable && file && (
               <ReferencesLine

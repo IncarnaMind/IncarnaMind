@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiClient, OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { createOwnAiPreflightCache } from "../../src/core/agents/ownAiPreflight";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
-import { buildAgentShim, startAgentsCore } from "../helpers/agents";
+import { asOlderHostedConnection, buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { ended } from "../helpers/conversationFilesCore";
 
@@ -86,7 +86,12 @@ async function openCore(runner: OwnAiRunner, consent: boolean, dataDir?: string)
  */
 async function startProgram(
   client: OwnAiClient,
-  script: { installed?: boolean; status?: OwnAiStatus; consent?: boolean } = {},
+  script: {
+    installed?: boolean;
+    status?: OwnAiStatus;
+    consent?: boolean;
+    olderConsent?: "none" | "check-only";
+  } = {},
 ) {
   await buildAgentShim();
   const consent = script.consent ?? true;
@@ -98,6 +103,9 @@ async function startProgram(
     folderIds: [ALL_SHARED_ID],
     propose: true,
   });
+  if (script.olderConsent) {
+    asOlderHostedConnection(before.dataDir, pairing.id, script.olderConsent);
+  }
   const mind = await before.core.createMind({ title: "Typed Note" });
   const first = await before.core.askInNote({ mindId: mind.id, words: "Hello?" });
   if (first.kind === "started") await ended(before.core, first, before.events);
@@ -170,7 +178,7 @@ describe("the program checked at the first character typed (#4392)", { timeout: 
   });
 
   it("without the consent typing asks nothing and nothing of the program starts", async () => {
-    const env = await startProgram("codex", { consent: false });
+    const env = await startProgram("codex", { consent: false, olderConsent: "check-only" });
 
     await env.core.typedInNote({ mindId: env.mind.id });
 
@@ -178,6 +186,34 @@ describe("the program checked at the first character typed (#4392)", { timeout: 
     expect(env.counts.probes).toBe(0);
     expect(env.warms).toEqual([]);
     expect(env.counts.runs).toBe(0);
+  });
+
+  it("a new connection made today checks while typing and sends without a second consent dialog", async () => {
+    await buildAgentShim();
+    const program = programOf();
+    const opened = await openCore(program.runner, false);
+    try {
+      await opened.core.setAgentsEnabled(true);
+      await opened.core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const mind = await opened.core.createMind({ title: "Fresh Typed Note" });
+
+      await opened.core.typedInNote({ mindId: mind.id });
+      expect(opened.asked.consent).toBe(0);
+      expect(program.counts.probes).toBe(1);
+
+      const start = await opened.core.askInNote({ mindId: mind.id, words: "What changed?" });
+      expect((await ended(opened.core, start, opened.events)).state).toBe("landed");
+      expect(opened.asked.consent).toBe(0);
+      expect(program.counts.runs).toBe(1);
+    } finally {
+      await opened.core.closingFiles();
+      opened.core.close();
+    }
   });
 
   it.each([

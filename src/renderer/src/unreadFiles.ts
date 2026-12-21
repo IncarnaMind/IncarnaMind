@@ -14,14 +14,18 @@ import { useAppStore } from "./store";
  * and again when what could change them does (`unreadAskKey`). Empty until it
  * answers, and when everything was read.
  */
-export function useUnreadFiles(scope: SearchScope | null): UnreadFile[] {
+export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[] {
   const [files, setFiles] = useState<UnreadFile[]>([]);
   const state = useAppStore((store) =>
     unreadAskKey(store.documents, store.linkedFolders, store.library),
   );
-  const wanted = JSON.stringify(scope);
+  const wanted = scope === "none" ? "none" : JSON.stringify(scope);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is when to ask again.
   useEffect(() => {
+    if (wanted === "none") {
+      setFiles([]);
+      return;
+    }
     let current = true;
     core
       .listUnreadFiles(JSON.parse(wanted) as SearchScope | null)

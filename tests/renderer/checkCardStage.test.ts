@@ -115,8 +115,38 @@ describe("where the card says the Note's check stands", () => {
     });
   });
 
-  // protects=#3840: a check stopped part-way, or results with no whole check, keep Not checked yet, and the sentences still waiting stay a row a click moves to beside the results so far; fails_when=the waiting row goes, or the head reads done before a whole check
-  test("results so far with sentences waiting: Not checked yet, and the waiting row stays", () => {
+  // protects=#4853: a Note never checked with a not-found Citation or a kept-inside sentence still says Not checked yet, never Partly checked; fails_when=non-check rows (notFound, uncheckable) make hadCheck true
+  test("never checked with a not-found Citation or kept-inside sentence stays Not checked yet", () => {
+    const withNotFoundCitation = health({
+      checkable: 3,
+      toCheck: [1, 5, 9],
+      notFound: [1],
+      lookNotFound: [1],
+    });
+    const notFoundStage = stageOf(withNotFoundCitation, null);
+    expect(notFoundStage).toEqual({ kind: "not-checked", sentences: 3, inRow: false });
+    if (notFoundStage === null) throw new Error("No stage.");
+    expect(cardHeadWords(notFoundStage, (key) => translate("en", key), "en")).toEqual({
+      words: "Not checked yet",
+      aside: null,
+    });
+
+    const withKeptInside = health({
+      checkable: 3,
+      toCheck: [1, 5, 9],
+      uncheckable: [1],
+    });
+    const keptInsideStage = stageOf(withKeptInside, null);
+    expect(keptInsideStage).toEqual({ kind: "not-checked", sentences: 2, inRow: false });
+    if (keptInsideStage === null) throw new Error("No stage.");
+    expect(cardHeadWords(keptInsideStage, (key) => translate("en", key), "en")).toEqual({
+      words: "Not checked yet",
+      aside: null,
+    });
+  });
+
+  // protects=#4853: a check stopped part-way (e.g. cost-cap), or results with no whole check, never say Not checked yet or Checked; they say Partly checked / 部分已核对 with when and keep the waiting row beside the results so far; fails_when=the waiting row goes, or the head says Not checked yet or Checked on a partly checked Note
+  test("results so far with sentences waiting: Partly checked with when, and the waiting row stays", () => {
     const partial = health({
       checkable: 3,
       supported: 1,
@@ -126,15 +156,75 @@ describe("where the card says the Note's check stands", () => {
     });
     for (const last of [null, run({ stop: { reason: "cost-cap" } })]) {
       const stage = stageOf(partial, last);
-      expect(stage).toEqual({ kind: "not-checked", sentences: 2, inRow: true });
+      expect(stage).toEqual({ kind: "partly-checked", at: CHECKED_AT, edited: 0, sentences: 2 });
+      if (stage === null) throw new Error("No stage.");
+      expect(cardHeadWords(stage, (key) => translate("en", key), "en")).toEqual({
+        words: "Partly checked",
+        aside: formatDateTime(CHECKED_AT, "en"),
+      });
+      expect(cardHeadWords(stage, (key) => translate("zh-CN", key), "zh-CN")).toEqual({
+        words: "部分已核对",
+        aside: formatDateTime(CHECKED_AT, "zh-CN"),
+      });
       expect(rowShownAt(stage, "toCheck")).toBe(true);
       expect(rowShownAt(stage, "supported")).toBe(true);
     }
     const aiUnchecked = health({ ...partial, unchecked: [5, 9] });
     const aiStage = stageOf(aiUnchecked, run({ unchecked: ["s1", "s2"] }));
-    expect(aiStage).toEqual({ kind: "not-checked", sentences: 2, inRow: true });
+    expect(aiStage).toEqual({ kind: "partly-checked", at: CHECKED_AT, edited: 0, sentences: 2 });
     expect(rowShownAt(aiStage, "toCheck")).toBe(true);
     expect(rowShownAt(aiStage, "supported")).toBe(true);
+  });
+
+  // protects=#4853: partly-checked uses Partly checked / 部分已核对 when some waiting sentences were never checked (e.g. example Note after Change to 38.6%), and Checked / 已核对 when the only waiting sentences changed since their check; fails_when=either head says Not checked yet or overclaims Checked when unchecked sentences remain
+  test("partly-checked chooses Partly checked when unchecked sentences remain, and Checked when only edited sentences wait", () => {
+    const afterCorrection = health({
+      checkable: 7,
+      toCheck: [1, 5, 9, 13, 17, 21, 25],
+      recheck: [1],
+      edited: [1],
+      checkedAt: null,
+      lastCheckedAt: CHECKED_AT,
+    });
+    const stage = stageOf(afterCorrection, null);
+    expect(stage).toEqual({ kind: "partly-checked", at: CHECKED_AT, edited: 1, sentences: 7 });
+    if (stage === null) throw new Error("No stage.");
+    expect(cardHeadWords(stage, (key) => translate("en", key), "en")).toEqual({
+      words: "Partly checked",
+      aside: formatDateTime(CHECKED_AT, "en"),
+    });
+    expect(cardHeadWords(stage, (key) => translate("zh-CN", key), "zh-CN")).toEqual({
+      words: "部分已核对",
+      aside: formatDateTime(CHECKED_AT, "zh-CN"),
+    });
+    expect(rowShownAt(stage, "toCheck")).toBe(true);
+
+    // When every waiting sentence is one that changed since its check, the head says Checked and its line counts it once.
+    const onlyEdited = health({
+      checkable: 1,
+      toCheck: [1],
+      recheck: [1],
+      edited: [1],
+      checkedAt: null,
+      lastCheckedAt: CHECKED_AT,
+    });
+    const editedOnlyStage = stageOf(onlyEdited, run());
+    expect(editedOnlyStage).toEqual({
+      kind: "partly-checked",
+      at: CHECKED_AT,
+      edited: 1,
+      sentences: 1,
+    });
+    if (editedOnlyStage === null) throw new Error("No stage.");
+    expect(cardHeadWords(editedOnlyStage, (key) => translate("en", key), "en")).toEqual({
+      words: "Checked",
+      aside: formatDateTime(CHECKED_AT, "en"),
+    });
+    expect(cardHeadWords(editedOnlyStage, (key) => translate("zh-CN", key), "zh-CN")).toEqual({
+      words: "已核对",
+      aside: formatDateTime(CHECKED_AT, "zh-CN"),
+    });
+    expect(rowShownAt(editedOnlyStage, "toCheck")).toBe(false);
   });
 
   // protects=#3840: a run going says Checking and how far it has got at the head's end, and no row counts what is being checked or waiting; one not counted yet says only its own words; fails_when=a row repeats the head's count, or a count shows before it is known
@@ -214,8 +304,8 @@ describe("where the card says the Note's check stands", () => {
     expect(rowShownAt(stage, "toCheck")).toBe(false);
   });
 
-  // protects=#3961: when a check ends in a problem with sentences still not checked, the card shows the not-checked row even if an earlier whole check stood; fails_when=a failed check hides what was not checked
-  test("a failed check with unchecked sentences shows the not-checked row", () => {
+  // protects=#3961,#4853: when a check ends in a problem with sentences still not checked on a previously checked Note, the card says Partly checked and shows the not-checked row; fails_when=a failed check hides what was not checked or calls a checked Note Not checked yet
+  test("a failed check with unchecked sentences shows Partly checked and the not-checked row", () => {
     const edited = health({
       checkable: 3,
       supported: 2,
@@ -230,7 +320,12 @@ describe("where the card says the Note's check stands", () => {
       health: edited,
       problem: true,
     });
-    expect(stage).toEqual({ kind: "not-checked", sentences: 1, inRow: true });
+    expect(stage).toEqual({ kind: "partly-checked", at: CHECKED_AT, edited: 0, sentences: 1 });
+    if (stage === null) throw new Error("No stage.");
+    expect(cardHeadWords(stage, (key) => translate("en", key), "en").words).toBe("Partly checked");
+    expect(cardHeadWords(stage, (key) => translate("zh-CN", key), "zh-CN").words).toBe(
+      "部分已核对",
+    );
     expect(rowShownAt(stage, "toCheck")).toBe(true);
   });
 

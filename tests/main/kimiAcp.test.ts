@@ -545,7 +545,7 @@ describe("Kimi Code ACP Note conversations (scripted)", () => {
       expect(purpose).toContain("Kimi Code");
       expect(purpose).not.toContain("Check");
       expect(purpose).not.toContain("核对");
-      const bg = translate(lang, "agents.connect.background.kimi");
+      const bg = translate(lang, "agents.connect.noteRun", { agent: "Kimi Code" });
       expect(bg).toContain("Kimi Code");
       expect(bg).not.toMatch(/\d+\.\d+\.\d+/);
     }
