@@ -72,8 +72,8 @@ describe("The labels the speaker pass gives (#138)", () => {
     ]);
   });
 
-  // protects=a line no voice overlaps keeps the source or unknown label instead of silently taking a neighboring speaker's label (#3708); fails_when=an uncovered cue in a room takes a nearby Speaker n or an uncovered cue in a call takes a nearby Speaker n instead of staying "Speaker ?" or "Them".
-  test("a line no voice overlaps keeps the source or unknown label instead of taking a neighboring speaker", () => {
+  // protects=after the pass numbers voices in a call or room, an uncovered line never reads "Them" beside "Speaker 1, 2…" (#138) and never silently takes a neighboring speaker's label (#3708): it gets "Speaker ?" (while a one-voice call keeps "Them"); fails_when=an uncovered line in a numbered call reads "Them" or takes a nearby Speaker n, or an uncovered room line takes a nearby Speaker n.
+  test('an uncovered line gets "Speaker ?" beside numbered voices (never "Them"), and keeps "Them" in a one-voice call', () => {
     const call = [
       line(0, "Me"),
       line(2000, "Them"),
@@ -86,13 +86,16 @@ describe("The labels the speaker pass gives (#138)", () => {
       { startMs: 4100, endMs: 6100, voice: 2 },
       { startMs: 11_500, endMs: 12_000, voice: 5 },
     ];
-    expect(labelled(call, turns, true)?.map((cue) => cue.speaker)).toEqual([
-      "Me",
-      "Speaker 1",
-      "Speaker 2",
-      "Them",
-      "Them",
-    ]);
+    const numberedCall = labelled(call, turns, true)?.map((cue) => cue.speaker);
+    expect(numberedCall).toEqual(["Me", "Speaker 1", "Speaker 2", "Speaker ?", "Speaker ?"]);
+    expect(numberedCall).not.toContain("Them");
+    expect(
+      labelled(
+        [line(0, "Me"), line(2000, "Them"), line(4000, "Them"), line(9000, "Them")],
+        [{ startMs: 1900, endMs: 6100, voice: 5 }],
+        true,
+      )?.map((cue) => cue.speaker),
+    ).toEqual(["Me", "Them", "Them", "Them"]);
     const room = [line(0, "Speaker ?"), line(2000, "Speaker ?"), line(7000, "Speaker ?")];
     expect(
       labelled(

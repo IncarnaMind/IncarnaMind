@@ -36,8 +36,9 @@ const separated = (cue: Cue, call: boolean) =>
 
 /**
  * The lines with the voices the pass found, or null when too little of their speech has a
- * voice to trust it. Each line takes the voice it overlaps most; a line no voice overlaps keeps
- * the source or unknown label rather than taking a neighboring speaker's (#3708).
+ * voice to trust it. Each line takes the voice it overlaps most; a line no voice overlaps gets
+ * "Speaker ?" (or "Them" in a one-voice call whose lines are already "Me" and "Them") rather
+ * than taking a neighboring speaker's (#138, #3708).
  */
 export function labelled(
   cues: readonly Cue[],
@@ -64,7 +65,7 @@ export function labelled(
     if (voice !== null && !names.has(voice)) names.set(voice, numberedVoice(names.size + 1));
   }
   if (call && names.size < 2) for (const voice of names.keys()) names.set(voice, SPEAKER_THEM);
-  const fallback = call ? SPEAKER_THEM : SPEAKER_UNKNOWN;
+  const fallback = call && names.size < 2 ? SPEAKER_THEM : SPEAKER_UNKNOWN;
   return cues.map((cue, at) => {
     if (!separated(cue, call)) return cue;
     const voice = voices[at];
