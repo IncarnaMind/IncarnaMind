@@ -714,4 +714,156 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     expect(host.run.runs).toHaveLength(1);
     expect(useNotices.getState().errors).toHaveLength(0);
   });
+
+  // protects=#4862 items 2 & 9: preferredAgentFor prefers chosen before active and respects last used; asking with one AI, connecting a second, and pressing New conversation keeps the note on the first AI; fails_when=New conversation switches the note to the newly connected AI or preference order regresses
+  it("prefers chosen before active, respects last used, and keeps the first AI after connecting a second and pressing New conversation (#4862)", async () => {
+    const { preferredAgentFor, activeAgentFor } = await import(
+      "../../src/renderer/src/noteAskMissing"
+    );
+    const { selectConversation, startNewConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+
+    const freshSecond = { id: "p-new", lastUsedAt: null };
+    const usedFirst = { id: "p-first", lastUsedAt: "2026-12-21T10:00:00.000Z" };
+    const usedThird = { id: "p-third", lastUsedAt: "2026-12-21T09:00:00.000Z" };
+
+    // 1. Chosen pairing wins over active pairing and over agents[0].
+    expect(
+      preferredAgentFor(
+        [freshSecond, usedFirst, usedThird],
+        "p-third",
+        { "p-first": "conv-1" },
+        { "p-first": true },
+      )?.id,
+    ).toBe("p-third");
+
+    // 2. Without a chosen pairing, an active pairing wins over a brand-new unused unseeded pairing at agents[0].
+    expect(
+      preferredAgentFor([freshSecond, usedFirst], "", { "p-first": "conv-1" }, { "p-first": true })
+        ?.id,
+    ).toBe("p-first");
+
+    // 3. When no chosen or unused-new override applies, last used (agents[0]) wins.
+    const usedSecond = { id: "p-new", lastUsedAt: "2026-12-21T11:00:00.000Z" };
+    expect(
+      preferredAgentFor([usedSecond, usedFirst], "", { "p-first": "conv-1" }, { "p-first": true })
+        ?.id,
+    ).toBe("p-new");
+
+    // 4. Ask with AI 1 -> connect AI 2 -> press New conversation: note still shows AI 1.
+    useNoteColumns.setState({
+      activeByPairing: {},
+      selectedPairingByMind: {},
+      seeded: {},
+    });
+    selectConversation("p-first", "conv-1", "mind-1");
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-1", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+    startNewConversation("p-first", "mind-1");
+    expect(useNoteColumns.getState().activeByPairing["p-first"]).toBeNull();
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-1", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+
+    // Also works when AI 1 was hydrated as active without a prior selectedPairingByMind entry.
+    useNoteColumns.setState({
+      activeByPairing: { "p-first": "conv-hydrated" },
+      selectedPairingByMind: {},
+      seeded: { "p-first": true },
+    });
+    startNewConversation("p-first", "mind-2");
+    expect(activeAgentFor([freshSecond, usedFirst], "mind-2", useNoteColumns.getState())?.id).toBe(
+      "p-first",
+    );
+  });
+
+  // protects=#4862: with a note pinned to AI A in this window and AI B running/queued in the foot (or in another note's running strip), pressing it selects AI B for that note so B's conversation opens instead of A's; fails_when=selectFootConversationIfNeeded or OtherNoteRunningLine calls selectConversation without mindId
+  it("opens AI B's conversation from a foot queued line or other-note running strip when the note is pinned to AI A (#4862)", async () => {
+    const env = await createEnv();
+    const host = await env.startHost();
+    const { activeAgentFor } = await import("../../src/renderer/src/noteAskMissing");
+    const { selectConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+    const { selectFootConversationIfNeeded } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskStop"
+    );
+    const { OtherNoteRunningLine } = await import(
+      "../../src/renderer/src/components/noteAsk/OtherNoteRunningLine"
+    );
+    type NoteAsk = NonNullable<Parameters<typeof selectFootConversationIfNeeded>[0]>;
+
+    const agents = [
+      { id: "p-a", lastUsedAt: "2026-12-21T10:00:00.000Z" },
+      { id: "p-b", lastUsedAt: "2026-12-21T09:00:00.000Z" },
+    ];
+
+    // 1. Note mind-1 pinned to AI A in this window, queued line of AI B in the foot: pressing it opens B's conversation.
+    useNoteColumns.setState({
+      activeByPairing: {},
+      selectedPairingByMind: {},
+      seeded: {},
+    });
+    selectConversation("p-a", "conv-a", "mind-1");
+    expect(activeAgentFor(agents, "mind-1", useNoteColumns.getState())?.id).toBe("p-a");
+
+    const footAskB: NoteAsk = {
+      mindId: "mind-1",
+      conversationId: "conv-b",
+      turnId: "turn-b",
+      pairingId: "p-b",
+      agent: "Codex",
+      state: "working",
+      doing: null,
+      startedAt: "2026-12-21T10:00:00.000Z",
+      problem: null,
+      versions: null,
+      reply: "",
+      citations: [],
+      checkDoc: null,
+      changed: 0,
+      waiting: [],
+      made: [],
+      fresh: false,
+      quiet: false,
+      documentsFound: 0,
+      questions: [],
+      mode: null,
+      queued: ["Queued follow-up"],
+      held: [],
+      asked: { words: "Queued follow-up", quote: "", caret: "", selection: null },
+    };
+    selectFootConversationIfNeeded(footAskB, "conv-b", "p-a", "conv-a");
+    expect(activeAgentFor(agents, "mind-1", useNoteColumns.getState())?.id).toBe("p-b");
+    expect(useNoteColumns.getState().activeByPairing["p-b"]).toBe("conv-b");
+
+    // 2. OtherNoteRunningLine for AI B on mind-2 (pinned to AI A in this window): pressing opens B's conversation for mind-2.
+    selectConversation("p-a", "conv-a-2", "mind-2");
+    expect(activeAgentFor(agents, "mind-2", useNoteColumns.getState())?.id).toBe("p-a");
+    host.useAppStore.setState({
+      minds: [{ id: "mind-2", title: "Other note" }],
+    } as never);
+    if (!container) throw new Error("Missing test container");
+    root = createRoot(container);
+    const otherAskB: NoteAsk = {
+      ...footAskB,
+      mindId: "mind-2",
+      conversationId: "conv-b-2",
+      turnId: "turn-b-2",
+    };
+    await act(async () => {
+      root?.render(createElement(OtherNoteRunningLine, { ask: otherAskB }));
+    });
+    const openBtn = container.querySelector(
+      '[data-testid="note-ask-other-note-running-open"]',
+    ) as HTMLButtonElement;
+    expect(openBtn).not.toBeNull();
+    await act(async () => {
+      openBtn.click();
+    });
+    expect(activeAgentFor(agents, "mind-2", useNoteColumns.getState())?.id).toBe("p-b");
+    expect(useNoteColumns.getState().activeByPairing["p-b"]).toBe("conv-b-2");
+  });
 });

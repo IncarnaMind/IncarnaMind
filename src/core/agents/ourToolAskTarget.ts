@@ -1,4 +1,11 @@
-import type { NoteAction, NoteActionOurTool } from "../api";
+import {
+  AGENT_TOOLS,
+  type AgentToolName,
+  type NoteAction,
+  type NoteActionOurTool,
+  type NoteStep,
+} from "../api";
+import { isRecord } from "../errors";
 import { handedTitleOf } from "./handedFiles";
 
 export interface OurToolTargetContext {
@@ -7,12 +14,39 @@ export interface OurToolTargetContext {
   documentNameOf(documentId: string): string;
 }
 
+const KNOWN_TOOLS = new Set<string>(AGENT_TOOLS);
+const ALLOWED = new Set(["once", "suggested", "request"]);
+
 const fieldOf = (input: NoteAction["input"], name: string): string =>
   input?.find((entry) => entry.name === name)?.value.trim() ?? "";
 
+function parseDocumentIdList(single: string, listRaw: string): string[] {
+  const ids: string[] = [];
+  const push = (id: string) => {
+    const trimmed = id.trim();
+    if (trimmed !== "" && !ids.includes(trimmed)) ids.push(trimmed);
+  };
+  if (single !== "") push(single);
+  if (listRaw !== "") {
+    try {
+      const parsed: unknown = JSON.parse(listRaw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string") push(item);
+        }
+      } else if (typeof parsed === "string") {
+        push(parsed);
+      }
+    } catch {
+      push(listRaw);
+    }
+  }
+  return ids;
+}
+
 /**
- * Resolves the target Note, Document, file, or query for an ask card targeting one of
- * IncarnaMind's own Tools (#4850). Actions without `ourTool` are returned unchanged.
+ * Resolves the target Note, Document(s), file, or query for an ask card or step targeting one of
+ * IncarnaMind's own Tools (#4850, #4862). Actions without `ourTool` are returned unchanged.
  */
 export function enrichOurToolAction(action: NoteAction, ctx: OurToolTargetContext): NoteAction {
   if (action.kind !== "tool" || !action.ourTool) return action;
@@ -44,21 +78,27 @@ function resolveOurTool(
     const targetMindId = fieldOf(input, "mindId");
     if (targetMindId === "") return { tool };
     const title = ctx.titleOf(targetMindId).trim();
-    if (targetMindId === ctx.currentMindId) {
-      return {
-        tool,
-        mindId: targetMindId,
-        thisNote: true,
-        ...(title !== "" && { target: title }),
-      };
-    }
-    return title !== "" ? { tool, mindId: targetMindId, target: title } : { tool };
+    return {
+      tool,
+      mindId: targetMindId,
+      ...(targetMindId === ctx.currentMindId && { thisNote: true as const }),
+      ...(title !== "" && { target: title }),
+    };
   }
   if (tool === "create_mind") {
     const title = fieldOf(input, "title");
     return title !== "" ? { tool, target: title } : { tool };
   }
-  if (tool === "read_passages" || tool === "read_deck" || tool === "propose_deck_changes") {
+  if (tool === "read_passages") {
+    if (fieldOf(input, "folderId") !== "") return { tool };
+    const docIds = parseDocumentIdList(fieldOf(input, "documentId"), fieldOf(input, "documentIds"));
+    if (docIds.length === 0) return { tool };
+    const names = docIds.map((id) => ctx.documentNameOf(id).trim());
+    if (names.some((name) => name === "")) return { tool };
+    const [first, ...rest] = names;
+    return rest.length > 0 ? { tool, target: first, more: rest.length } : { tool, target: first };
+  }
+  if (tool === "read_deck" || tool === "propose_deck_changes") {
     const docId = fieldOf(input, "documentId");
     const name = docId !== "" ? ctx.documentNameOf(docId).trim() : "";
     return name !== "" ? { tool, target: name } : { tool };
@@ -75,8 +115,121 @@ function resolveOurTool(
   if (tool === "save_as_word") {
     const title = fieldOf(input, "title");
     const targetMindId = fieldOf(input, "mindId");
-    const name = title || (targetMindId !== "" ? ctx.titleOf(targetMindId).trim() : "");
-    return name !== "" ? { tool, target: name } : { tool };
+    if (title !== "") return { tool, target: title };
+    if (targetMindId === "") return { tool };
+    const name = ctx.titleOf(targetMindId).trim();
+    return { tool, mindId: targetMindId, ...(name !== "" && { target: name }) };
   }
   return { tool };
+}
+
+/**
+ * Merges a newer progress/ask `NoteAction` onto an existing one without dropping resolved `ourTool`
+ * target metadata when a later stream update omits tool inputs (#4862).
+ */
+export function mergeOurToolAction(prev: NoteAction, next: NoteAction): NoteAction {
+  const prevOur = prev.kind === "tool" ? prev.ourTool : undefined;
+  const nextOur = next.kind === "tool" ? next.ourTool : undefined;
+  if (!prevOur) return next;
+  if (!nextOur) {
+    if (next.kind === "other") return prev;
+    return next.kind === "tool" ? { ...next, ourTool: prevOur } : next;
+  }
+  if (prevOur.tool !== nextOur.tool) return next;
+  const merged: NoteActionOurTool = {
+    tool: nextOur.tool,
+    ...(nextOur.mindId !== undefined
+      ? { mindId: nextOur.mindId }
+      : prevOur.mindId !== undefined
+        ? { mindId: prevOur.mindId }
+        : {}),
+    ...(nextOur.thisNote === true || prevOur.thisNote === true ? { thisNote: true as const } : {}),
+    ...(nextOur.target !== undefined
+      ? { target: nextOur.target }
+      : prevOur.target !== undefined
+        ? { target: prevOur.target }
+        : {}),
+    ...(nextOur.more !== undefined
+      ? { more: nextOur.more }
+      : nextOur.target === undefined && prevOur.more !== undefined
+        ? { more: prevOur.more }
+        : {}),
+  };
+  return { ...next, ourTool: merged };
+}
+
+/** Validates persisted `NoteActionOurTool` data (either an object or a JSON string). */
+export function parseOurTool(raw: unknown): NoteActionOurTool | undefined {
+  let value: unknown = raw;
+  if (typeof value === "string") {
+    if (value === "") return undefined;
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isRecord(value) || typeof value.tool !== "string" || !KNOWN_TOOLS.has(value.tool)) {
+    return undefined;
+  }
+  const more =
+    typeof value.more === "number" && Number.isInteger(value.more) && value.more > 0
+      ? value.more
+      : undefined;
+  return {
+    tool: value.tool as AgentToolName,
+    ...(typeof value.mindId === "string" && value.mindId !== "" && { mindId: value.mindId }),
+    ...(value.thisNote === true && { thisNote: true as const }),
+    ...(typeof value.target === "string" && value.target !== "" && { target: value.target }),
+    ...(more !== undefined && { more }),
+  };
+}
+
+/** Parses stored `our_tool` JSON and refreshes any targeted Note's title from live state. */
+export function hydrateClosedOurTool(
+  raw: string | null,
+  statusOf: (mindId: string, fallback: string) => { title: string; deleted: boolean },
+): NoteActionOurTool | undefined {
+  const parsed = parseOurTool(raw);
+  if (!parsed?.mindId) return parsed;
+  const liveTitle = statusOf(parsed.mindId, parsed.target ?? "").title;
+  const { target: _old, ...rest } = parsed;
+  return liveTitle !== "" ? { ...rest, target: liveTitle } : rest;
+}
+
+/**
+ * When IncarnaMind's own server refuses or fails a Tool call, marks the matching in-flight allowed
+ * `own` step for that Tool as failed so programs that still report `completed` (e.g. Gemini CLI)
+ * never claim the action succeeded (#4862).
+ */
+export function markRefusedOurToolStep(
+  steps: NoteStep[],
+  tool: AgentToolName,
+  mindId?: string,
+): void {
+  const candidates = steps.filter(
+    (step): step is Extract<NoteStep, { kind: "own" }> =>
+      step.kind === "own" &&
+      step.going === true &&
+      step.by !== undefined &&
+      ALLOWED.has(step.by) &&
+      step.action.kind === "tool" &&
+      step.action.ourTool?.tool === tool,
+  );
+  if (candidates.length === 1) {
+    const only = candidates[0];
+    const stepMindId = only?.action.kind === "tool" ? only.action.ourTool?.mindId : undefined;
+    if (only && (!mindId || !stepMindId || stepMindId === mindId)) {
+      only.failed = true;
+    }
+    return;
+  }
+  if (candidates.length > 1 && mindId) {
+    const matching = candidates.filter(
+      (step) => step.action.kind === "tool" && step.action.ourTool?.mindId === mindId,
+    );
+    if (matching.length === 1 && matching[0]) {
+      matching[0].failed = true;
+    }
+  }
 }

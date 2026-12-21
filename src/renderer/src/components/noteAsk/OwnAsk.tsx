@@ -31,6 +31,7 @@ import {
   PlainAskButtons,
 } from "./OfferedAskButtons";
 import { useMeasured, useWide, Whole } from "./OwnAskWhole";
+import { useLiveOurToolAction } from "./OwnStepText";
 import {
   allLinesOf,
   BODY_FADE,
@@ -1461,6 +1462,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
   // As on the fitted card: a press, or a key held, that began while the answers took none never
   // answers when it ends after, nor does a key that brought an answer into view.
   const early = useRef({ pointer: false, key: false });
+  const liveAction = useLiveOurToolAction(action);
   const unmatchedRepeat = useFirstPress();
   return (
     <fieldset
@@ -1477,7 +1479,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         <div className="approval-head">
           <p id={titleId} className="approval-title">
             <span className="approval-title-text own-ask-headline">
-              {firstLine(t, action, agent, mindId)}
+              {firstLine(t, liveAction, agent, mindId)}
             </span>
           </p>
           {facts && (
@@ -1966,7 +1968,8 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ...(action.background ? [t("ownAsk.runs.background")] : []),
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
   ];
-  const line = firstLine(t, action, agent, mindId);
+  const liveAction = useLiveOurToolAction(action);
+  const line = firstLine(t, liveAction, agent, mindId);
   const facts = factsWords(t, language, action, agent);
   const showable = shown !== null || content !== "";
   // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
@@ -2477,18 +2480,10 @@ export function useAnnounce(
 ): string {
   const t = useT();
   const language = useLanguage();
+  const liveAction = useLiveOurToolAction(question?.action ?? { kind: "other", value: "" });
   if (!question) return "";
-  const { action } = question;
-  return t("ownAsk.announce", {
-    agent,
-    title: titleText(t, action, mindId),
-    value:
-      action.kind === "tool"
-        ? action.ourTool
-          ? t("ownAsk.facts.ourStep").replace(/[.。]+$/, "")
-          : visible(action.server ?? "")
-        : visibleExactly(action.value),
-    answers: (question.options && question.options.length > 0
+  const answers = (
+    question.options && question.options.length > 0
       ? question.options.map((each) => offeredOptionLabel(t, each, language))
       : question.answers.map((kind) =>
           kind === "suggested"
@@ -2499,6 +2494,21 @@ export function useAnnounce(
                 ? t("ownAsk.answer.once")
                 : t("ownAsk.answer.deny"),
         )
-    ).join(language === "zh-CN" ? "、" : ", "),
+  ).join(language === "zh-CN" ? "、" : ", ");
+  if (liveAction.kind === "tool" && liveAction.ourTool) {
+    return t("ownAsk.announce.our", {
+      heading: firstLine(t, liveAction, agent, mindId),
+      value: t("ownAsk.facts.ourStep").replace(/[.。]+$/, ""),
+      answers,
+    });
+  }
+  return t("ownAsk.announce", {
+    agent,
+    title: titleText(t, liveAction, mindId),
+    value:
+      liveAction.kind === "tool"
+        ? visible(liveAction.server ?? "")
+        : visibleExactly(liveAction.value),
+    answers,
   });
 }

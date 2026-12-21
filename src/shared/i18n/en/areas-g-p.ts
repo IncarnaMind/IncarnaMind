@@ -37,6 +37,7 @@ import { messages as opinionsMessages } from "./opinions";
 import { messages as originMessages } from "./origin";
 import { messages as outputLocationMessages } from "./outputLocation";
 import { messages as ownAskMessages } from "./ownAsk";
+import { messages as ownAskFailedMessages } from "./ownAskFailed";
 import { messages as pageMessages } from "./page";
 import { messages as paletteMessages } from "./palette";
 import { messages as panelMessages } from "./panel";
@@ -88,6 +89,7 @@ export const messages = {
   ...originMessages,
   ...outputLocationMessages,
   ...ownAskMessages,
+  ...ownAskFailedMessages,
   ...pageMessages,
   ...paletteMessages,
   ...panelMessages,
