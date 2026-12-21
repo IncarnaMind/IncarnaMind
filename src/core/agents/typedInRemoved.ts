@@ -92,7 +92,15 @@ export function createTypedInRemoved(docOf: (mindId: string) => Y.Doc | null) {
       }
     },
 
+    /** Whether a Block the last write removed came back for the User's typing, without consuming it. */
+    peek: (mindId: string): boolean => kept.has(mindId),
+
     /** Whether a Block the last write removed came back for the User's typing; true once. */
     take: (mindId: string): boolean => kept.delete(mindId),
+
+    /** Puts the notice back when a delivered request that carried it did not finish cleanly (#4852). */
+    restore: (mindId: string): void => {
+      kept.add(mindId);
+    },
   };
 }

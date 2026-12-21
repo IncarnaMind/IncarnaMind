@@ -59,6 +59,7 @@ export function createDraftTarget(
           key,
           pairingId: pairing.id,
           mindId: mind.id,
+          ...(front.conversationId !== undefined && { conversationId: front.conversationId }),
           reaches,
         });
         if (!versionState.ok) return null;
