@@ -29,7 +29,7 @@ import {
 } from "../api";
 import type { Consent } from "../consent";
 import type { Meter, MeteredModel } from "../cost/meter";
-import { typicalAnswerCost } from "../cost/price";
+import { priceAt, typicalAnswerCost } from "../cost/price";
 import { ChatNotReadyError, InvalidInputError, isRecord, LocalModeError } from "../errors";
 import type { Secrets } from "../secrets";
 import { createSendGate, gateStop } from "../sendGate";
@@ -722,7 +722,7 @@ export function createChat(options: {
       ollamaCloud: kind === "ollama" && service?.id === OLLAMA_CLOUD.id,
       readsImages: readsImages(capabilities),
       name: catalogModel(set, choice.modelId)?.name ?? choice.modelId,
-      price: capabilities.facts.price,
+      price: capabilities.facts.price && priceAt(capabilities.facts.price, now()),
     };
   }
 
@@ -730,7 +730,7 @@ export function createChat(options: {
     const billing = billingOf(row.kind as ChatProviderKind, cloud ? OLLAMA_CLOUD : rowService(row));
     if (billing !== "per-token") return { kind: billing };
     return price
-      ? { kind: "estimate", currency: price.currency, amount: typicalAnswerCost(price) }
+      ? { kind: "estimate", currency: price.currency, amount: typicalAnswerCost(price, now()) }
       : null;
   };
 
