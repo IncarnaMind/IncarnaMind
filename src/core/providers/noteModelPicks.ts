@@ -40,17 +40,14 @@ const reasonOf = (error: unknown) => (error instanceof Error ? error.message : "
 
 const modelKey = (choice: ChatModelChoice) => `${choice.providerId}\n${choice.modelId}`;
 
-function parsePicks(raw: unknown, method: string): NoteModelPick[] {
-  if (!Array.isArray(raw)) throw new InvalidInputError(`${method} expects a list of note picks.`);
+function parsePicks(raw: unknown): NoteModelPick[] {
+  const invalid = () => new InvalidInputError({ key: "error.provider.notePicksRequest" });
+  if (!Array.isArray(raw)) throw invalid();
   const seen = new Set<string>();
   const picks: NoteModelPick[] = [];
   for (const item of raw) {
-    if (!isRecord(item) || typeof item.mindId !== "string" || item.mindId === "") {
-      throw new InvalidInputError(`${method} expects each entry to have a mindId.`);
-    }
-    if (!isChatModelChoice(item.model)) {
-      throw new InvalidInputError(`${method} expects each entry to have a valid model.`);
-    }
+    if (!isRecord(item) || typeof item.mindId !== "string" || item.mindId === "") throw invalid();
+    if (!isChatModelChoice(item.model)) throw invalid();
     if (seen.has(item.mindId)) continue;
     seen.add(item.mindId);
     picks.push({
@@ -234,10 +231,7 @@ export function createNoteModelPicks(options: NoteModelPicksOptions) {
   }
 
   async function forget(rawExpected?: unknown): Promise<NoteModelPick[]> {
-    const targets =
-      rawExpected === undefined
-        ? (await list()).notes
-        : parsePicks(rawExpected, "forgetNoteModelPicks");
+    const targets = rawExpected === undefined ? (await list()).notes : parsePicks(rawExpected);
     if (targets.length === 0 || signal.aborted) return [];
 
     return mutateInSlices(targets, (mindId, entry, loaded) => {
@@ -279,7 +273,7 @@ export function createNoteModelPicks(options: NoteModelPicksOptions) {
   }
 
   async function restore(rawPicks: unknown): Promise<NoteModelPick[]> {
-    const targets = parsePicks(rawPicks, "restoreNoteModelPicks");
+    const targets = parsePicks(rawPicks);
     if (targets.length === 0 || signal.aborted) return [];
 
     return mutateInSlices(targets, (mindId, entry, loaded) => {
