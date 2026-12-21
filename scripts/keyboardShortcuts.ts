@@ -27,6 +27,8 @@ type RowSpec =
       kind: "command";
       id: CommandId;
       labelKey?: MessageKey;
+      /** The command's name on Windows and Linux, where the app shows another one there. */
+      otherLabelKey?: MessageKey;
       duplicates?: readonly CommandId[];
     }
   | {
@@ -132,7 +134,12 @@ const SECTIONS: readonly SectionSpec[] = [
     title: { en: "Lists and items", "zh-CN": "列表与项目" },
     rows: [
       { kind: "command", id: "document.peek" },
-      { kind: "command", id: "file.info" },
+      {
+        kind: "command",
+        id: "file.info",
+        labelKey: "info.get",
+        otherLabelKey: "info.get.other",
+      },
       { kind: "command", id: "file.copyPath" },
       {
         kind: "command",
@@ -275,7 +282,14 @@ export function renderKeyboardShortcuts(
       if (row.kind === "command") {
         const command = byId.get(row.id);
         if (!command) throw new Error(`Missing registered command: ${row.id}`);
-        const label = row.labelKey ? t(row.labelKey) : labelOf(command, DEFAULT_CTX, t);
+        const name = row.labelKey ? t(row.labelKey) : labelOf(command, DEFAULT_CTX, t);
+        const otherName = row.otherLabelKey ? t(row.otherLabelKey) : name;
+        const label =
+          otherName === name
+            ? name
+            : language === "en"
+              ? `${name} (Windows, Linux: ${otherName})`
+              : `${name}（Windows、Linux：${otherName}）`;
         const mac = keysForCommand(command, true);
         const other = keysForCommand(command, false);
         lines.push(`| ${escapeCell(label)} | ${escapeCell(mac)} | ${escapeCell(other)} |`);

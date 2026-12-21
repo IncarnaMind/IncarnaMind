@@ -73,7 +73,7 @@
 | 命令 | macOS | Windows、Linux |
 | --- | --- | --- |
 | 预览 | Space | Space |
-| 显示简介 | ⌘I | Ctrl+I |
+| 显示简介（Windows、Linux：属性） | ⌘I | Ctrl+I |
 | 复制路径 | ⌥⌘C | Ctrl+Alt+C |
 | 移动到… | ⇧⌘M | Ctrl+Shift+M |
 | 重命名 | F2 | F2 |
