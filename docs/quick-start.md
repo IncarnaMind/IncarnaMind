@@ -1,0 +1,53 @@
+# Quick start
+
+**English** · [简体中文](quick-start.zh-CN.md)
+
+IncarnaMind works with the AI program you already use — Claude Code, Codex, Antigravity, OpenCode or another agent. You do not need an IncarnaMind account, an API key or a model setup inside the app.
+
+## 1. Install
+
+Download the build for your computer from the [Releases page](https://github.com/IncarnaMind/IncarnaMind/releases):
+
+- **macOS (Apple silicon):** open the .dmg and drag IncarnaMind to Applications.
+- **Windows:** run the .exe installer.
+- **Linux:** install the .deb package on Ubuntu or Debian, or make the .AppImage executable.
+
+If macOS or Windows warns that a test build is not signed yet, or if Linux turns off the app's sandbox, see [Troubleshooting](troubleshooting.md).
+
+## 2. Connect your AI
+
+When IncarnaMind opens for the first time, its `Your AI` step lists the AI apps found on your computer. Tick the one you use and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses.
+
+You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for every supported program and what a connection allows.
+
+## 3. Add files
+
+Click `New or add` at the top of the sidebar:
+
+- `Add Documents…` copies or imports PDF, Word, PowerPoint, Excel and text files into your Library.
+- `Link a folder…` reads a folder on disk where it already sits, without copying it.
+
+IncarnaMind reads and indexes your files on your computer. Nothing is uploaded to an IncarnaMind server.
+
+## 4. Ask in a note
+
+Click `New note` (macOS: ⌘T, Windows and Linux: Ctrl+T).
+
+At the bottom of the note, click the box that says `Ask, or describe a change…`, type a question — or pick a starter such as `Summarize these Documents` — and press `Send`. Your AI reads your files and answers there, or writes in the note when you ask it to.
+
+## 5. Check a sentence and open its source
+
+Click `Check` at the top of the note.
+
+- Your AI compares each sentence with your Documents, and a Mark appears beside every one that needs a look.
+- IncarnaMind confirms on your computer, word for word, that each quote is in its Document.
+
+Click a sentence's Mark to read why, with the words from your Document. `Open the page` (or `Open the Document`) opens the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
+
+## Next
+
+- [Connect your AI](connect-your-ai.md) — supported programs, folder scopes, models and disconnecting.
+- [How the check works](how-the-check-works.md) — what every verdict and Mark means.
+- [Where your data goes](where-your-data-goes.md) — what stays on your computer and what goes to your AI.
+- [Keyboard shortcuts](keyboard-shortcuts.md) — every shortcut in the app.
+- [Troubleshooting](troubleshooting.md) — unsigned builds, meeting permissions, unreadable files and AI sign-in.

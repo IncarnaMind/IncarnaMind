@@ -177,7 +177,12 @@ function setActiveConversation(
 }
 
 /** Sets the active conversation for a connected AI and keeps it across Note switches. */
-export function selectConversation(pairingId: string, conversationId: string | null): void {
+export function selectConversation(
+  pairingId: string,
+  conversationId: string | null,
+  mindId?: string,
+): void {
+  if (mindId) setSelectedPairingForMind(mindId, pairingId);
   setActiveConversation(pairingId, conversationId, false, true);
 }
 
@@ -193,7 +198,8 @@ export function setSelectedPairingForMind(mindId: string, pairingId: string): vo
 }
 
 /** Starts a fresh empty conversation for `pairingId`; the earlier one stays in History (#3731). */
-export function startNewConversation(pairingId: string): void {
+export function startNewConversation(pairingId: string, mindId?: string): void {
+  if (mindId) setSelectedPairingForMind(mindId, pairingId);
   selectConversation(pairingId, null);
   useNoteColumns.setState({ open: true, at: null });
 }

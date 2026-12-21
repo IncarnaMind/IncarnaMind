@@ -138,11 +138,9 @@ export function commandStepParts(
   // Cut off while it ran: its mark says so, and nothing says whether it finished.
   if (step.stopped) return marked(purpose || t("noteAsk.doing.own.command"));
   if (isFailedStep(step)) {
-    return {
-      label: purpose
-        ? t("noteColumn.command.failedWith", { purpose })
-        : t("noteColumn.command.failed"),
-    };
+    return marked(
+      purpose ? t("noteColumn.command.failedWith", { purpose }) : t("noteColumn.command.failed"),
+    );
   }
   return marked(purpose || t("noteColumn.command.ran"));
 }

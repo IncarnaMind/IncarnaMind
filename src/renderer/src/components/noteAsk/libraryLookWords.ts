@@ -7,14 +7,15 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 /** Plain Library wording for an in-folder search or listing step (#4392), never showing paths. */
 export function libraryLookText(
   library: NoteActionLibrary,
-  tense: "did" | "doing" | "didnt",
+  tense: "did" | "doing" | "didnt" | "failed",
   t: Translate,
 ): string {
-  if (tense === "didnt") {
+  if (tense === "didnt" || tense === "failed") {
+    const prefix = tense === "failed" ? "ownAsk.failed" : "ownAsk.didnt";
     return t(
       library.kind === "folder" || library.kind === "library"
-        ? "ownAsk.didnt.list.any"
-        : "ownAsk.didnt.find.any",
+        ? (`${prefix}.list.any` as MessageKey)
+        : (`${prefix}.find.any` as MessageKey),
     );
   }
   const verb = tense === "doing" ? "doing" : "did";

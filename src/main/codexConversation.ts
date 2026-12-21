@@ -5,21 +5,20 @@
  * User's card and back as they answer; each item it starts is a step; Stop ends it and everything
  * it started. Codex keeps the conversation as a thread of its own, by the id `kept` is told.
  */
-import { realpath } from "node:fs/promises";
 import type { Writable } from "node:stream";
-import {
-  type OwnAiAsk,
-  type OwnAiDeliverPrompt,
-  type OwnAiEnd,
-  type OwnAiFailure,
-  type OwnAiLimit,
-  type OwnAiModel,
-  type OwnAiProgress,
-  type OwnAiPrompt,
-  resolveOwnAiPrompt,
+import type {
+  OwnAiAsk,
+  OwnAiDeliverPrompt,
+  OwnAiEnd,
+  OwnAiFailure,
+  OwnAiLimit,
+  OwnAiModel,
+  OwnAiProgress,
+  OwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
+import { resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
   MAX_LINE_BYTES,
@@ -48,6 +47,7 @@ import { codexCommandActionsOf } from "./codexCommandActions";
 import { createCodexDeliveryTracker } from "./codexDelivery";
 import { createCodexOwnSteps, createCodexStepPreviews } from "./codexStepPreviews";
 import { missingThread, ownFolder } from "./codexThreads";
+import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit, mergeOwnAiLimit } from "./ownAiLimit";
 import {
@@ -177,9 +177,11 @@ const DEFAULT_CODEX_STOP_GRACE_MS = 3_000;
  * app-server` and any already-open thread rather than spawning a fresh process.
  */
 export async function runCodexConversation(
-  run: CodexConversation,
+  input: CodexConversation,
   warm?: CodexWarmServerHandle,
 ): Promise<OwnAiEnd> {
+  const realCwd = await canonicalFolder(input.cwd);
+  const run = realCwd === input.cwd ? input : { ...input, cwd: realCwd };
   const { own } = run;
   const program = traceProgram("codex", run.trace);
   program?.instructions(run.instructions);
@@ -197,7 +199,7 @@ export async function runCodexConversation(
   });
   const environment = await processes.environment();
   const places: Places = {
-    folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+    folders: [input.cwd, realCwd],
     home: environment.HOME || "",
     codexHome: codexHomeOf(environment),
     opencodeConfig: opencodeConfigOf(environment),
@@ -367,15 +369,8 @@ export async function runCodexConversation(
     return { kind: "failed", reason: "service" };
   };
 
-  const deliveredPrompt = (): string => {
-    if (!run.deliverPrompt) return run.prompt;
-    try {
-      return run.deliverPrompt();
-    } catch (error) {
-      console.warn("Could not deliver Codex turn prompt:", error);
-      return run.deliverPrompt.plain;
-    }
-  };
+  const deliveredPrompt = (): string =>
+    resolveOwnAiPrompt(run.deliverPrompt ?? run.prompt, run.prompt, "Codex");
 
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);

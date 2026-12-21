@@ -123,6 +123,12 @@ jobs:
             && git diff --name-only HEAD^1 HEAD | grep -qE '^(src|eval)/'; then
             npm test -- tests/shared/keyedMarkReaders.test.ts
           fi
+          # These start plain Node on the engines' own modules in a child process, so --changed never
+          # reaches them from a file those modules come to import (#1741).
+          if [ "$EVENT" = pull_request ] && [ "${#only[@]}" -gt 0 ] && [ "${{ matrix.shard }}" = 1 ] \
+            && git diff --name-only HEAD^1 HEAD | grep -qE '^(src/(core|shared)/|scripts/tsResolve\.mjs$)'; then
+            npm test -- tests/core/engineModules.test.ts tests/core/sherpaNativeImport.test.ts tests/core/cloudSocketNativeImport.test.ts
+          fi
           # Dry-run profile tests spawn eval/ownAiLive/profile.ts and the scripted AI driver as
           # child processes, so --changed never reaches them from source or eval edits; spread
           # across the 8 shards because the 9 files total ~12.4 min on the runner (#1741).
