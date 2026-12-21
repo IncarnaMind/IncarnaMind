@@ -106,7 +106,11 @@ function verticalMaxWidthFor(
       const idx = bounds.reversed ? count - 1 - at : at;
       const center = bounds.plotLeft + (idx + 0.5) * bandSize;
       const edgeRoom = 2 * Math.min(center - bounds.areaLeft, bounds.areaRight - center);
-      if (w > edgeRoom + 0.01) limit = Math.min(limit, Math.max(size * 1.5, edgeRoom));
+      const overrun = (w - edgeRoom) / 2;
+      const neighbour = Math.max(widths[prev] ?? 0, widths[next] ?? 0);
+      const canMoveInward = overrun + (w + neighbour) / 2 + TRIM_GAP <= stride;
+      if (overrun > 0.005 && !canMoveInward)
+        limit = Math.min(limit, Math.max(size * 1.5, edgeRoom));
     }
     return limit;
   };

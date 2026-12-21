@@ -210,6 +210,7 @@ export function axisChart(
     const middle = bandStart(at) + bandSize / 2;
     const budget = labelPlan.maxWidthFor ? labelPlan.maxWidthFor(at) : labelPlan.maxWidth;
     const shown = fitLabel(label, budget, style.size);
+    const halfWidth = chartTextWidth(shown, style.size) / 2;
     push(
       horizontal ? (
         <text
@@ -223,7 +224,7 @@ export function axisChart(
         </text>
       ) : (
         <text
-          x={middle}
+          x={Math.max(area.left + halfWidth, Math.min(middle, area.right - halfWidth))}
           y={plot.bottom + style.size * 1.3}
           textAnchor="middle"
           fontSize={style.size}

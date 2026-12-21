@@ -1279,6 +1279,43 @@ describe("Review round 3: General formatting, 1/2/5 axis steps, measured slide l
     expect(monthTexts.some((t) => t.includes("…"))).toBe(false);
   });
 
+  test("the last name under the columns moves inside the chart instead of being cut", () => {
+    const categories = Array.from(
+      { length: 13 },
+      (_, i) => `2024-${String((i % 12) + 1).padStart(2, "0")}`,
+    );
+    const svg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories,
+          series: [
+            {
+              name: "Series 1",
+              values: categories.map((_, i) => 10 + i),
+              colour: "#4472C4",
+              pointColours: categories.map(() => null),
+            },
+          ],
+        }),
+        width: 300,
+        height: 200,
+      }),
+    );
+    const names = parseTexts(svg).filter((t) => t.text.startsWith("20"));
+    expect(names.map((t) => t.text)).toEqual([
+      "2024-01",
+      "2024-04",
+      "2024-07",
+      "2024-10",
+      "2024-01",
+    ]);
+    const last = names[names.length - 1];
+    expect((last?.x ?? 0) + chartTextWidth("2024-01", last?.fontSize ?? 0) / 2).toBeLessThanOrEqual(
+      300,
+    );
+  });
+
   test("Guard 4: OfficeChartView uses per-point formats so 3.5 in 0.0 renders 3.5 rather than 4", () => {
     const svg = renderToStaticMarkup(
       createElement(OfficeChartView, {
