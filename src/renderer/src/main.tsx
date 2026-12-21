@@ -10,11 +10,14 @@ import { installOpenNoteAgentAccept } from "./editor/openNoteAgentAccept";
 import "./fonts.css";
 import "./styles.css";
 import "./components/versions/versions.css";
+import { ensureLanguage } from "../../shared/i18n";
 import { installErrorLog } from "./errorLog";
+import { initialLanguage } from "./i18nLanguage";
 import { installMotion } from "./motion";
 import { installNoteDrafts } from "./noteDrafts";
 import { installRateLimitWaits } from "./rateLimitWaits";
 
+void ensureLanguage(initialLanguage());
 installErrorLog();
 installRateLimitWaits();
 installAgentOpened();

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, it, vi } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import { type Logger, type OwnAiRunner, resolveOwnAiPrompt } from "../../src/core/adapters";
+import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { agentSocketPath } from "../../src/core/agents";
 import { formatAcpFirstPrompt } from "../../src/core/agents/acpFirstPrompt";
 import { parseComposedRequest } from "../../src/core/agents/noteAskComposed";
@@ -26,6 +26,7 @@ import {
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
+import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";

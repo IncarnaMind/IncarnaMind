@@ -1,19 +1,26 @@
 import { useCallback } from "react";
-import { type Language, resolveLanguage } from "../../core/language";
+import type { Language } from "../../core/language";
 import { gap, type MessageKey, type MessageParams, translate } from "../../shared/i18n";
+import {
+  initialLanguage,
+  langReady,
+  prepareLanguage,
+  readSettings,
+  writeSettings,
+} from "./i18nLanguage";
 import { formatCount } from "./linkedFolders";
 import { useAppStore } from "./store";
 
-/** The interface language: from settings once loaded, the OS language before that. */
+export { initialLanguage, langReady, prepareLanguage, readSettings, writeSettings };
+
+/** The interface language: from settings once loaded, the remembered or OS language before that. */
 export function useLanguage(): Language {
   const language = useAppStore((state) => state.settings?.language);
-  return language ?? resolveLanguage("system", navigator.languages);
+  return language ?? initialLanguage();
 }
 
 export function languageNow(): Language {
-  return (
-    useAppStore.getState().settings?.language ?? resolveLanguage("system", navigator.languages)
-  );
+  return useAppStore.getState().settings?.language ?? initialLanguage();
 }
 
 /** A message in the interface language now, outside React: e.g. an Undo line's. */

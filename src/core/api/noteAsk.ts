@@ -30,6 +30,8 @@ export interface NoteActionOurTool {
   mindId?: string;
   /** True when the target Note is the Note the request belongs to (checked against the Note in front). */
   thisNote?: true;
+  /** Resolved target Document id(s) when this Tool targets specific Documents (#4887). */
+  documentIds?: readonly string[];
   /** Target Note title, Document name, file name, or search query. */
   target?: string;
   /** Number of additional Documents beyond `target` when reading several Documents (#4862). */

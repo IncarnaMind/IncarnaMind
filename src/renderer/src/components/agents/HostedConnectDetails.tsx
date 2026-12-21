@@ -2,9 +2,10 @@ import {
   isNoteConversationClient,
   isSealedCheckClient,
 } from "../../../../core/agents/clientDefinitions";
-import type { AgentClient } from "../../../../core/api";
+import type { AgentClient, AgentClientId, AgentSettings } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import { clientInSentence } from "../../../../shared/agentNames";
+import { useAgentSettings } from "../../agentNote";
 import { useGap, useLanguage, useT } from "../../i18n";
 import { dialogTextClass } from "../ui";
 import { clientName } from "./agentWords";
@@ -20,45 +21,79 @@ export function joinAppNames(names: readonly string[], language: Language): stri
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+/** Whether connecting `client` outside IncarnaMind keeps it switched off for notes (#4887). */
+export function staysOffForNotes(
+  clientId: AgentClientId,
+  settings: AgentSettings | null | undefined,
+): boolean {
+  if (clientId === "other" || !settings) return false;
+  const pairing = settings.pairings.find((each) => each.client === clientId);
+  if (!pairing) return false;
+  return (
+    (settings.tickedOnly ?? []).includes(pairing.id) &&
+    (settings.consentTakenBack ?? []).includes(pairing.id)
+  );
+}
+
 /**
- * Shared Details lines for every AI that can hold a note's conversation (#4850): one shared line
- * explaining that note requests run on this computer with the AI's own settings and tools, plus
- * only the lines that genuinely differ by program (Claude Code and Codex background checks,
- * OpenCode's own servers, Qwen Code / managed settings limits, and asking for checks in the
- * conversation where a program cannot run sealed background checks).
+ * Shared Details lines for every AI that can hold a note's conversation (#4850, #4887): explains
+ * when note requests run on this computer with the AI's own settings and tools (and which programs
+ * stay switched off for notes when connected outside only), plus lines that differ by program.
  */
 export function HostedConnectDetails({
   clients,
   testIdPrefix,
   includeOpenCodeServers = true,
+  outsideOnly,
 }: {
   clients: readonly AgentClient[];
   testIdPrefix: string;
   includeOpenCodeServers?: boolean;
+  outsideOnly?: ReadonlySet<AgentClientId>;
 }) {
   const t = useT();
   const language = useLanguage();
   const gap = useGap();
+  const agents = useAgentSettings();
   const hosted = clients.filter((client) => isNoteConversationClient(client.id));
   if (hosted.length === 0) return null;
 
+  const isOutsideOnly = (client: AgentClient) =>
+    outsideOnly ? outsideOnly.has(client.id) : staysOffForNotes(client.id, agents);
+  const withNotes = hosted.filter((client) => !isOutsideOnly(client));
+  const outsideOnlyClients = hosted.filter(isOutsideOnly);
+
   const hostedName = (client: AgentClient) =>
     client.id === "codex" ? "Codex" : clientName(client, t);
-  const hostedNames = hosted.map(hostedName);
-  const claudeCode = hosted.find((client) => client.id === "claude-code");
-  const codex = hosted.some((client) => client.id === "codex");
+  const withNotesNames = withNotes.map(hostedName);
+  const outsideOnlyNames = outsideOnlyClients.map(hostedName);
+  const claudeCode = withNotes.find((client) => client.id === "claude-code");
+  const codex = withNotes.some((client) => client.id === "codex");
   const opencode = hosted.some((client) => client.id === "opencode");
-  const qwenCode = hosted.find((client) => client.id === "qwen-code");
-  const askCheck = hosted.filter((client) => !isSealedCheckClient(client.id));
+  const qwenCode = withNotes.find((client) => client.id === "qwen-code");
+  const askCheck = withNotes.filter((client) => !isSealedCheckClient(client.id));
   const askCheckNames = askCheck.map(hostedName);
 
   return (
     <>
-      <p data-testid={`${testIdPrefix}-note-run`} className={dialogTextClass}>
-        {hostedNames.length === 1
-          ? t("agents.connect.noteRun", { agent: hostedNames[0] ?? "" })
-          : t("agents.connect.noteRun.many", { agents: joinAppNames(hostedNames, language) })}
-      </p>
+      {withNotesNames.length > 0 && (
+        <p data-testid={`${testIdPrefix}-note-run`} className={dialogTextClass}>
+          {withNotesNames.length === 1
+            ? t("agents.connect.noteRun", { agent: withNotesNames[0] ?? "" })
+            : t("agents.connect.noteRun.many", { agents: joinAppNames(withNotesNames, language) })}
+        </p>
+      )}
+      {outsideOnlyClients.length > 0 && (
+        <p data-testid={`${testIdPrefix}-outside-only`} className={dialogTextClass}>
+          {outsideOnlyClients.length === 1 && outsideOnlyClients[0]
+            ? t("agents.connect.outsideOnly", {
+                agent: clientInSentence(outsideOnlyClients[0], t),
+              })
+            : t("agents.connect.outsideOnly.many", {
+                agents: joinAppNames(outsideOnlyNames, language),
+              })}
+        </p>
+      )}
       {claudeCode && (
         <div data-testid={`${testIdPrefix}-background`} className="flex flex-col gap-2.5">
           <p className={dialogTextClass}>

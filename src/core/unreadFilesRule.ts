@@ -15,9 +15,20 @@ import { explicitWalledFolderScope } from "./answers/scopeLine";
 import type { SearchScope, UnreadFile } from "./api";
 import type { DocumentFilter } from "./documents";
 import {
+  anyInIndex,
+  collectDiskFolders,
+  collectTreeDocuments,
+  deepestInIndex,
+  expandDescendants,
+  filterByFolder,
+  indexDisks,
+  isInsideDisk,
+  ownedByOtherSubfolder,
+  treeRootsOf,
+} from "./unreadFilesIndex";
+import {
   createDiskFolderOwnership,
   type DiskFolderMeta,
-  type DiskFolderOwnership,
   type LibraryFolderMeta,
 } from "./workWallFiles";
 
@@ -62,41 +73,6 @@ export interface UnreadFilesRuleDeps {
   walledFolderId(folderId: string | null): string | null;
 }
 
-const isInsideDisk = (
-  file: Pick<UnsupportedFileMeta, "linkedFolderId" | "relativeFolder">,
-  disk: DiskFolderMeta,
-): boolean =>
-  disk.linkedFolderId === file.linkedFolderId &&
-  (disk.relativePath === "" ||
-    file.relativeFolder === disk.relativePath ||
-    file.relativeFolder.startsWith(`${disk.relativePath}/`));
-
-const deepestMatchedDisk = (
-  file: UnsupportedFileMeta,
-  disks: readonly DiskFolderMeta[],
-): DiskFolderMeta | null => {
-  let deepest: DiskFolderMeta | null = null;
-  for (const disk of disks) {
-    if (
-      isInsideDisk(file, disk) &&
-      (!deepest || disk.relativePath.length > deepest.relativePath.length)
-    ) {
-      deepest = disk;
-    }
-  }
-  return deepest;
-};
-
-const ownedByOtherSubfolder = (
-  file: UnsupportedFileMeta,
-  matched: DiskFolderMeta,
-  allowedLib: ReadonlySet<string>,
-  ownership: DiskFolderOwnership,
-): boolean =>
-  ownership.ownerDepthOf(file) > matched.relativePath.length &&
-  ownership.ownersOf(file).length > 0 &&
-  !ownership.ownersOf(file).some((owner) => allowedLib.has(owner));
-
 const toUnreadFile = (file: UnsupportedFileMeta): UnreadFile => ({
   id: file.path,
   name: file.name,
@@ -111,61 +87,14 @@ const sortUnread = (files: readonly UnreadFile[]): UnreadFile[] =>
     (a, b) => a.name.localeCompare(b.name, "en", { numeric: true }) || a.id.localeCompare(b.id),
   );
 
-function expandDescendants(
-  roots: readonly string[],
-  folders: readonly LibraryFolderMeta[],
-  includeWalledChildren: boolean,
-  treeFolderIds: (id: string) => string[],
-): Set<string> {
-  if (!includeWalledChildren) return new Set(roots.flatMap((root) => treeFolderIds(root)));
-  const out = new Set<string>(roots);
-  let grew = true;
-  while (grew) {
-    grew = false;
-    for (const folder of folders) {
-      if (folder.parentId && out.has(folder.parentId) && !out.has(folder.id)) {
-        out.add(folder.id);
-        grew = true;
-      }
-    }
-  }
-  return out;
-}
-
-function collectDiskFolders(
-  libIds: ReadonlySet<string>,
-  bareDiskIds: readonly string[],
-  libById: ReadonlyMap<string, LibraryFolderMeta>,
-  diskById: ReadonlyMap<string, DiskFolderMeta>,
-  deps: Pick<UnreadFilesRuleDeps, "treeDocumentIds" | "allTreeDocumentIds" | "documentFolderIdsOf">,
-  includeAllTree: boolean,
-): DiskFolderMeta[] {
-  const ids = new Set<string>(bareDiskIds);
-  const filedDocIds: string[] = [];
-  for (const id of libIds) {
-    const bound = libById.get(id)?.boundFolderId;
-    if (bound) ids.add(bound);
-    filedDocIds.push(...(includeAllTree ? deps.allTreeDocumentIds(id) : deps.treeDocumentIds(id)));
-  }
-  if (filedDocIds.length > 0) {
-    for (const diskId of deps.documentFolderIdsOf(filedDocIds)) ids.add(diskId);
-  }
-  return [...ids].flatMap((id) => {
-    const disk = diskById.get(id);
-    return disk ? [disk] : [];
-  });
-}
-
 function resolveAllScopeDocuments(
   scope: SearchScope,
-  allowedLib: ReadonlySet<string>,
+  libDocIds: readonly string[],
   bareDiskIds: readonly string[],
-  deps: Pick<UnreadFilesRuleDeps, "allTreeDocumentIds" | "diskSubtree" | "documentIds">,
+  deps: Pick<UnreadFilesRuleDeps, "diskSubtree" | "documentIds">,
 ): string[] {
   const merged = new Set<string>(scope.documentIds);
-  for (const id of allowedLib) {
-    for (const docId of deps.allTreeDocumentIds(id)) merged.add(docId);
-  }
+  for (const docId of libDocIds) merged.add(docId);
   if (bareDiskIds.length > 0) {
     const subtree = bareDiskIds.flatMap((id) => deps.diskSubtree(id));
     for (const docId of deps.documentIds({ folderIds: subtree })) merged.add(docId);
@@ -178,62 +107,93 @@ function resolveAllScopeDocuments(
 
 /** Returns every unreadable Document and unsupported file that `place` is allowed to name. */
 export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): UnreadFile[] {
-  const folders = deps.libraryFolders();
-  const libById = new Map(folders.map((folder) => [folder.id, folder]));
-  const walls = deps.wallsOf();
-  const diskList = deps.diskFolders();
-  const unsupported = deps.unsupportedFiles();
-
   if (place.kind === "all") {
     if (place.scope === null || !hasSearchScope(place.scope)) {
-      return sortUnread([...deps.unreadDocuments(undefined), ...unsupported.map(toUnreadFile)]);
+      return sortUnread([
+        ...deps.unreadDocuments(undefined),
+        ...deps.unsupportedFiles().map(toUnreadFile),
+      ]);
     }
-    const ownership = createDiskFolderOwnership(folders, diskList, walls);
+    const folders = deps.libraryFolders();
+    const libById = new Map(folders.map((folder) => [folder.id, folder]));
     const namedLib = place.scope.folderIds.filter((id) => libById.has(id));
-    const allowedLib = expandDescendants(namedLib, folders, true, deps.treeFolderIds);
+    const allowedLib = expandDescendants(namedLib, folders, true);
     const boundOfAllowed = new Set<string>();
     for (const id of allowedLib) {
       const bound = libById.get(id)?.boundFolderId;
       if (bound) boundOfAllowed.add(bound);
     }
-    const bareDiskIds = place.scope.folderIds.filter(
-      (id) => ownership.diskById.has(id) && !boundOfAllowed.has(id),
+    const maybeBare = place.scope.folderIds.filter(
+      (id) => !libById.has(id) && !boundOfAllowed.has(id),
     );
-    const docIds = resolveAllScopeDocuments(place.scope, allowedLib, bareDiskIds, deps);
+    let diskList: readonly DiskFolderMeta[] | null = null;
+    const readDisks = () => {
+      diskList ??= deps.diskFolders();
+      return diskList;
+    };
+    const bareDiskIds =
+      maybeBare.length > 0
+        ? (() => {
+            const diskIds = new Set(readDisks().map((disk) => disk.id));
+            return maybeBare.filter((id) => diskIds.has(id));
+          })()
+        : [];
+    const libDocIds =
+      allowedLib.size > 0
+        ? collectTreeDocuments(treeRootsOf(allowedLib, libById), deps.allTreeDocumentIds)
+        : [];
+    const docIds = resolveAllScopeDocuments(place.scope, libDocIds, bareDiskIds, deps);
     const unreadDocs = docIds.length > 0 ? deps.unreadDocuments(docIds) : [];
+    const unsupported = deps.unsupportedFiles();
 
     if (place.scope.folderIds.length === 0 || unsupported.length === 0) {
       return sortUnread(unreadDocs);
     }
+    const walls = deps.wallsOf();
+    const ownership = createDiskFolderOwnership(folders, readDisks(), walls);
     const allowedWalls = new Set<string>();
     for (const id of allowedLib) {
       const w = walls.get(id) ?? null;
       if (w !== null) allowedWalls.add(w);
     }
-    const libDisks =
+    const libIndex =
       allowedLib.size > 0
-        ? collectDiskFolders(allowedLib, [], libById, ownership.diskById, deps, true)
-        : [];
-    const bareDisks = bareDiskIds
-      .map((id) => ownership.diskById.get(id))
-      .filter((disk): disk is DiskFolderMeta => disk !== undefined);
+        ? indexDisks(
+            collectDiskFolders(
+              allowedLib,
+              libDocIds,
+              [],
+              libById,
+              ownership.diskById,
+              deps.documentFolderIdsOf,
+            ),
+          )
+        : new Map<string, readonly DiskFolderMeta[]>();
+    const bareIndex = indexDisks(
+      bareDiskIds
+        .map((id) => ownership.diskById.get(id))
+        .filter((disk): disk is DiskFolderMeta => disk !== undefined),
+    );
 
-    const files = unsupported.filter((file) => {
-      const fOwners = ownership.ownersOf(file);
-      const fWalls = ownership.wallsOf(file);
-      for (const disk of bareDisks) {
-        if (!isInsideDisk(file, disk)) continue;
-        const dOwners = ownership.diskOwners(disk.id);
-        if (dOwners.length === 0) return true;
-        if (
-          fOwners.length === 0 ||
-          fOwners.some((owner) => dOwners.includes(owner) || allowedLib.has(owner))
-        ) {
-          return true;
+    const files = filterByFolder(unsupported, (file) => {
+      const bareList = bareIndex.get(file.linkedFolderId);
+      if (bareList) {
+        for (const disk of bareList) {
+          if (!isInsideDisk(file, disk)) continue;
+          const dOwners = ownership.diskOwners(disk.id);
+          if (dOwners.length === 0) return true;
+          const fOwners = ownership.ownersOf(file);
+          if (
+            fOwners.length === 0 ||
+            fOwners.some((owner) => dOwners.includes(owner) || allowedLib.has(owner))
+          ) {
+            return true;
+          }
         }
       }
-      const matched = deepestMatchedDisk(file, libDisks);
+      const matched = deepestInIndex(file, libIndex);
       if (matched === null) return false;
+      const fWalls = ownership.wallsOf(file);
       if (fWalls.length > 0 && !fWalls.some((w) => allowedWalls.has(w))) return false;
       return !ownedByOtherSubfolder(file, matched, allowedLib, ownership);
     });
@@ -256,19 +216,36 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
         ? deps.scopeDocuments(folderScope(ownWall), place.mindId)
         : deps.scopeDocuments(null, place.mindId);
     const unreadDocs = deps.unreadDocuments(docIds ?? undefined);
+    const unsupported = deps.unsupportedFiles();
     if (unsupported.length === 0) return sortUnread(unreadDocs);
-    const ownership = createDiskFolderOwnership(folders, diskList, walls);
+    const folders = deps.libraryFolders();
     if (ownWall === null) {
-      const files = unsupported.filter((file) => ownership.wallsOf(file).length === 0);
+      if (!folders.some((folder) => folder.keepInside)) {
+        return sortUnread([...unreadDocs, ...unsupported.map(toUnreadFile)]);
+      }
+      const ownership = createDiskFolderOwnership(folders, deps.diskFolders(), deps.wallsOf());
+      const files = filterByFolder(unsupported, (file) => ownership.wallsOf(file).length === 0);
       return sortUnread([...unreadDocs, ...files.map(toUnreadFile)]);
     }
-    const allowedLib = expandDescendants([ownWall], folders, false, deps.treeFolderIds);
-    const libDisks = collectDiskFolders(allowedLib, [], libById, ownership.diskById, deps, false);
-    const files = unsupported.filter((file) => {
-      const matched = deepestMatchedDisk(file, libDisks);
+    const libById = new Map(folders.map((folder) => [folder.id, folder]));
+    const ownership = createDiskFolderOwnership(folders, deps.diskFolders(), deps.wallsOf());
+    const allowedLib = expandDescendants([ownWall], folders, false);
+    const libDocIds = collectTreeDocuments(treeRootsOf(allowedLib, libById), deps.treeDocumentIds);
+    const libIndex = indexDisks(
+      collectDiskFolders(
+        allowedLib,
+        libDocIds,
+        [],
+        libById,
+        ownership.diskById,
+        deps.documentFolderIdsOf,
+      ),
+    );
+    const files = filterByFolder(unsupported, (file) => {
+      const matched = deepestInIndex(file, libIndex);
+      if (matched === null) return false;
       const fWalls = ownership.wallsOf(file);
       return (
-        matched !== null &&
         (fWalls.length === 0 || fWalls.includes(ownWall)) &&
         !ownedByOtherSubfolder(file, matched, allowedLib, ownership)
       );
@@ -278,6 +255,7 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
 
   const docIds = deps.scopeDocuments(scope, place.mindId);
   const unreadDocs = deps.unreadDocuments(docIds ?? undefined);
+  const unsupported = deps.unsupportedFiles();
   if (unsupported.length === 0) return sortUnread(unreadDocs);
 
   const explicitWall =
@@ -292,7 +270,9 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
         : deps.constrainedScope(scope, null);
   if (effective.folderIds.length === 0) return sortUnread(unreadDocs);
 
-  const ownership = createDiskFolderOwnership(folders, diskList, walls);
+  const folders = deps.libraryFolders();
+  const libById = new Map(folders.map((folder) => [folder.id, folder]));
+  const ownership = createDiskFolderOwnership(folders, deps.diskFolders(), deps.wallsOf());
   const allowedWalls = new Set<string>();
   if (ownWall !== null) {
     allowedWalls.add(ownWall);
@@ -304,26 +284,33 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
   }
   const namedLib = effective.folderIds.filter((id) => libById.has(id));
   const namedDisk = effective.folderIds.filter((id) => ownership.diskById.has(id));
-  const allowedLib = expandDescendants(namedLib, folders, false, deps.treeFolderIds);
+  const allowedLib = expandDescendants(namedLib, folders, false);
+  const libDocIds =
+    allowedLib.size > 0
+      ? collectTreeDocuments(treeRootsOf(allowedLib, libById), deps.treeDocumentIds)
+      : [];
   const scopeDisks = collectDiskFolders(
     allowedLib,
+    libDocIds,
     namedDisk,
     libById,
     ownership.diskById,
-    deps,
-    false,
+    deps.documentFolderIdsOf,
   );
   if (scopeDisks.length === 0) return sortUnread(unreadDocs);
 
-  const namedDisks = namedDisk
-    .map((id) => ownership.diskById.get(id))
-    .filter((disk): disk is DiskFolderMeta => disk !== undefined);
-  const files = unsupported.filter((file) => {
-    const matched = deepestMatchedDisk(file, scopeDisks);
+  const scopeIndex = indexDisks(scopeDisks);
+  const namedDiskIndex = indexDisks(
+    namedDisk
+      .map((id) => ownership.diskById.get(id))
+      .filter((disk): disk is DiskFolderMeta => disk !== undefined),
+  );
+  const files = filterByFolder(unsupported, (file) => {
+    const matched = deepestInIndex(file, scopeIndex);
     if (matched === null) return false;
     const fWalls = ownership.wallsOf(file);
     if (fWalls.length > 0 && !fWalls.some((w) => allowedWalls.has(w))) return false;
-    if (namedDisks.some((disk) => isInsideDisk(file, disk))) return true;
+    if (anyInIndex(file, namedDiskIndex)) return true;
     return namedLib.length === 0 || !ownedByOtherSubfolder(file, matched, allowedLib, ownership);
   });
   return sortUnread([...unreadDocs, ...files.map(toUnreadFile)]);
