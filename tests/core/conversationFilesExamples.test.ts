@@ -6,10 +6,11 @@
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { silentLogger } from "../../src/core/activityLog";
-import { type OwnAiPrompt, type OwnAiRunner, resolveOwnAiPrompt } from "../../src/core/adapters";
+import type { OwnAiPrompt, OwnAiRunner } from "../../src/core/adapters";
 import { withExamplesLine } from "../../src/core/agents/conversationFilesSession";
 import type { ConversationFilesTurnHooks } from "../../src/core/agents/conversationFilesTurn";
 import { ALL_SHARED_ID } from "../../src/core/api";
+import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { translate } from "../../src/shared/i18n";
 import { startAgentsCore } from "../helpers/agents";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
