@@ -150,6 +150,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "XyGoFdEp8AykYuywQmExIn"
           },
@@ -249,6 +252,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "y2SqPKbJwcElzPyd7Uztfx"
           },
@@ -348,6 +354,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "A96g8L8Pzj5EXVe_IW7-L1"
           },
@@ -447,6 +456,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "Rfts5p1HqBYbM5a50iD4Gq"
           },
@@ -612,6 +624,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "XyGoFdEp8AykYuywQmExIn"
           },
@@ -711,6 +726,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "y2SqPKbJwcElzPyd7Uztfx"
           },
@@ -810,6 +828,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "dFLdgc5mbXSPXQLj85KNUw"
           },
@@ -909,6 +930,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "A96g8L8Pzj5EXVe_IW7-L1"
           },
@@ -1008,6 +1032,9 @@
           "excluded": [],
           "checkedAt": "<time>",
           "outside": true,
+          "reachableDocuments": [
+            "<id5>"
+          ],
           "judgedWith": {
             "framing": "Rfts5p1HqBYbM5a50iD4Gq"
           },

@@ -179,7 +179,11 @@ import {
 import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
-import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
+import {
+  type CheckRecordDocument,
+  listCheckRecordDocuments,
+  loadDocumentTexts,
+} from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
 import { createStillReading } from "./stillReading";
@@ -3666,6 +3670,7 @@ export function createDocuments(options: DocumentsOptions) {
       ids: readonly string[];
       hashes: readonly string[];
     }): CheckRecordDocument[] => listCheckRecordDocuments(db, refs),
+    documentTextsFor: (ids: readonly string[]) => loadDocumentTexts(db, ids),
     rows,
     names,
     speakersOf,

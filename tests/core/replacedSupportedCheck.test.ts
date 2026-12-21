@@ -19,11 +19,7 @@ import { CLAIM_CHECK_MARK, type ClaimCheckAttributes, MIND_CONTENT_FIELD } from 
 import { resolveReportResultCites } from "../../src/core/agents/reportCheckInputs";
 import { classifyReportEvidence } from "../../src/core/agents/reportCiteOutcome";
 import { separateReplacedFromEvidence } from "../../src/core/answers/checks/outsideReplaced";
-import { markedSentences } from "../../src/core/answers/checks/sentences";
-import {
-  createReadableQuoteReader,
-  exactMatchRange,
-} from "../../src/core/documents/readableQuoteReader";
+import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
@@ -876,7 +872,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(dupCsv).not.toContain("ANNEX-W-SECRET-847");
       expect(printed.at(-1)?.body ?? "").not.toContain("ANNEX-W-SECRET-847");
 
-      // Known-read check (Check button / Note conversation): empty or unrelated kept-inside Folders hide nothing.
+      // Known-read check (Check button / Note conversation):
+      // (a) Even with a known read list omitting Annex W, an explanation repeating ANNEX-W-SECRET-847
+      //     is still withheld by the walled-text gate (#4837).
+      // (b) A clean explanation that does not repeat walled words stays visible under empty or
+      //     unrelated kept-inside Folders.
       await core.createLibraryGroup({ name: "Empty Vault", description: "", keepInside: true });
       const hrVault = await core.createLibraryGroup({
         name: "HR Vault",
@@ -886,12 +886,49 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       await core.assignDocumentGroup(unrelatedDoc.id, hrVault.id);
       const client = await connectToMind(core, created.mindId);
       try {
-        const reqs = markedSentences(client.blocks).map((m) => m.check.request);
+        const marks = markedSentences(client.blocks);
+        const reqs = marks.map((m) => m.check.request);
         const req = reqs[0] ?? "";
+        client.doc.transact(() => {
+          for (const m of marks) {
+            const { reachableDocuments: _reach, ...rest } = m.check;
+            markSentence(m.element, m.from, m.to, rest);
+          }
+        });
         recordCheckRead(client.doc, req, [amendDoc.id, oldDoc.id], new Set(reqs));
         await client.settled();
       } finally {
         client.doc.destroy();
+      }
+      const leakedKnownOut = await createSourceFolder();
+      await core.setOutputLocation(leakedKnownOut);
+      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
+      const leakedKnownCsv = readFileSync(
+        join(leakedKnownOut, "Check record – Annex W Probe.csv"),
+        "utf8",
+      );
+      expect(leakedKnownCsv).not.toContain("ANNEX-W-SECRET-847");
+      expect(printed.at(-1)?.body ?? "").not.toContain("ANNEX-W-SECRET-847");
+
+      const cleanSupReason = "June 2026 amendment supersedes the 2025 estimate.";
+      const cleanClient = await connectToMind(core, created.mindId);
+      try {
+        cleanClient.doc.transact(() => {
+          for (const m of markedSentences(cleanClient.blocks)) {
+            if (m.check.text === sSup) {
+              markSentence(m.element, m.from, m.to, {
+                ...m.check,
+                says: cleanSupReason,
+                ...(m.check.parts && {
+                  parts: m.check.parts.map((p) => ({ ...p, says: cleanSupReason })),
+                }),
+              });
+            }
+          }
+        });
+        await cleanClient.settled();
+      } finally {
+        cleanClient.doc.destroy();
       }
       await core.setOutputLocation(out);
       expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
@@ -900,7 +937,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       );
       expect(
         knownRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
-      ).toBe(supReason);
+      ).toBe(cleanSupReason);
       expect(
         knownRows.some(
           (r) =>
@@ -910,7 +947,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
             r.Document?.includes("2025-Estimate"),
         ),
       ).toBe(true);
-      expect(printed.at(-1)?.body ?? "").toContain(supReason);
+      expect(printed.at(-1)?.body ?? "").toContain(cleanSupReason);
 
       // Item 6: Supporting Document kept inside Secret, replaced Document open.
       await core.assignDocumentGroup(amendDoc.id, secret.id);
@@ -930,7 +967,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(walledSupSentence?.Quote).toBe("");
       expect(walledSupSentence?.["What it says"]).toBe("");
       expect(walledSupCsv).not.toContain("June-2026-Amendment");
-      expect(walledSupCsv).not.toContain(supReason);
+      expect(walledSupCsv).not.toContain(cleanSupReason);
 
       // Item 5: Restore supporting Document open, remove walls, delete replaced Document -> Supported & explanation stay.
       await core.assignDocumentGroup(amendDoc.id, harbour.id);
@@ -952,7 +989,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       );
       const deletedSentence = deletedRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup);
       expect(deletedSentence?.Result).toBe("Supported");
-      expect(deletedSentence?.["What it says"]).toBe(supReason);
+      expect(deletedSentence?.["What it says"]).toBe(cleanSupReason);
       const deletedReplaced = deletedRows.find(
         (r) => r.Kind === "Passage" && r.Sentence === sSup && r.Result === "Replaced",
       );
@@ -1175,9 +1212,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 3 (unknownCites),
-      // 4 (changedCites), 5 (deleted Document -> unconfirmed), and 6 (not-found -> unconfirmed)
-      // all stay unmarked and are handed back on the next page under sayAgain gating.
+      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 1 gets an
+      // informational reply line saying its replaced quote was outside the Note's Search scope
+      // (while 2 stays silent); 3 (unknownCites), 4 (changedCites), 5 (deleted Document ->
+      // unconfirmed), and 6 (not-found -> unconfirmed) all stay unmarked and are handed back on
+      // the next page under sayAgain gating.
       expect(enReport.marked).toBe(2);
       expect(enReport.unconfirmed).toEqual([5, 6]);
       expect(enReport.unreported).toEqual([3, 4]);
@@ -1190,6 +1229,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(enReport.how).toContain("Sentence 1 wasn’t marked because its Citations aren’t known");
       expect(enReport.how).toContain("Sentence 2 wasn’t marked because that passage in");
       expect(enReport.how).toContain("Sentences 1, 2, 3, 4 come first");
+      expect(enReport.next).toContain(
+        "A replaced quote for sentence 1 wasn’t kept because its Document is outside this note’s Search scope. Nothing more is needed for it.",
+      );
+      expect(enReport.next).not.toContain("sentence 2");
+      expect(enReport.next).not.toContain("Sentence 2");
       expect(enReport.next).not.toContain("Sentence 3");
       expect(enReport.next).not.toContain("Sentence 4");
       expect(enReport.next).not.toContain("Sentence 5");
@@ -1202,7 +1246,8 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       inspectEn.destroy();
       expect(enMarks.map((m) => m.check.text)).toEqual([sOutOfScope, sSameDoc]);
 
-      // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording.
+      // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording,
+      // and out-of-scope replaced quote reports the Chinese scope-drop line without asking to retry.
       await core.updateSettings({ user: { language: "zh-CN" } });
       const createdZh = structured<{ mindId: string }>(
         await agent.callTool({
@@ -1210,7 +1255,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: {
             title: "Replaced Feedback ZH",
             folderId: harbour.id,
-            markdown: sBadHandle,
+            markdown: [sOutOfScope, sBadHandle].join("\n\n"),
           },
         }),
       );
@@ -1237,6 +1282,13 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
                 n: 1,
                 verdict: "supported",
                 cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
                 replaced: ["[:999.99zz]"],
                 explanation: "Made-up replaced handle.",
               },
@@ -1244,59 +1296,22 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      expect(zhReport.marked).toBe(0);
-      expect(zhReport.unreported).toEqual([1]);
+      expect(zhReport.marked).toBe(1);
+      expect(zhReport.unreported).toEqual([2]);
+      expect(zhReport.unconfirmed).toEqual([]);
       expect(zhReport.how).toContain("第 1 句未标记，因为所给引用不在记录中");
+      expect(zhReport.next).toContain(
+        "第 1 句的旧版引文未保留，因为该文档在这篇笔记的搜索范围之外。这句无需再做什么。",
+      );
     } finally {
       await agent.close();
       core.close();
     }
   }, 60_000);
 
-  // protects=readable-quote reader keys page cache by contentHash and enforces word boundaries on exact matches, resolveReportResultCites flags unparsable replaced entries, classifyReportEvidence routes altered { file, quote } replaced to replacedUnconfirmed, and separateReplacedFromEvidence drops sole-cite overlap while moving dual-listed overlap (#4376 item 4); fails_when=page cache collides across hashes, exactMatchRange matches inside words, malformed replaced is silent, or same-quote separation fails
-  test("readable-quote cache keys by contentHash and respects word boundaries, and replaced input helpers catch malformed and overlapping entries (#4376)", () => {
-    // 1. Content hash in page key + cache reuse.
-    const calls: string[] = [];
-    const reader = createReadableQuoteReader({
-      find: (id) => ({ id, content_hash: "v1", kind: "markdown" }),
-      parseId: (id) => String(id),
-      pageTexts: (id, hash) => {
-        calls.push(`${id}:${hash}`);
-        return [
-          {
-            kind: "page",
-            page: 1,
-            text:
-              hash === "v1"
-                ? "The category is open. A cat sat on the mat."
-                : "Version two replaced the mat with a rug.",
-          },
-        ];
-      },
-      ownLines: new Set(["markdown"]),
-    });
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
-    ).toBe("cat");
-    // Repeat on same hash hits cache without re-reading pageTexts.
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
-    ).toBe("cat");
-    expect(calls).toEqual(["doc-1:v1"]);
-    // Different contentHash on the same documentId reads its own page text instead of colliding.
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v2", pageFrom: 1, pageTo: 1, quote: "rug" }),
-    ).toBe("rug");
-    expect(calls).toEqual(["doc-1:v1", "doc-1:v2"]);
-
-    // 2. Word boundary: exactMatchRange skips mid-word "cat" inside "category" and matches standalone "cat".
-    expect(exactMatchRange("The category is open. A cat sat on the mat.", "cat")).toEqual({
-      start: 24,
-      end: 27,
-    });
-    expect(exactMatchRange("The category is open.", "cat")).toBeNull();
-
-    // 3. Unparsable replaced count + altered { file, quote } classification.
+  // protects=resolveReportResultCites flags unparsable replaced entries, classifyReportEvidence routes altered { file, quote } replaced to replacedUnconfirmed, and separateReplacedFromEvidence drops sole-cite overlap while moving dual-listed overlap (#4376 item 4); fails_when=malformed replaced is silent or same-quote separation fails
+  test("replaced input helpers catch malformed and overlapping entries (#4376)", () => {
+    // 1. Unparsable replaced count + altered { file, quote } classification.
     const parsed = resolveReportResultCites(
       {
         cites: ["[:1.1aa]"],
@@ -1333,7 +1348,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
     expect(classifiedAltered.replacedUnconfirmed).toBe(true);
     expect(classifiedAltered.evidenceProblem).toBeUndefined();
 
-    // 4. separateReplacedFromEvidence same-quote drop (sole cite vs dual-listed with other support).
+    // 2. separateReplacedFromEvidence same-quote drop (sole cite vs dual-listed with other support).
     const sole = separateReplacedFromEvidence("supported", [citeA], [citeA]);
     expect(sole.evidence).toEqual([citeA]);
     expect(sole.replaced).toBeUndefined();

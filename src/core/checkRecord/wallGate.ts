@@ -96,6 +96,7 @@ export interface WallGate {
    * Document, or is limited to some, so one deleted since may have been out of its reach (#4080).
    */
   readonly hidesUnknownReads: boolean;
+  readonly restrictedReach: boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -187,7 +188,16 @@ export function createWallGate(sources: WallGateSources): WallGate {
   };
 
   const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
-  return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
+  const restrictedReach = sources.reach != null;
+  return {
+    hasWall,
+    seesAllDocuments,
+    hidesUnknownReads,
+    restrictedReach,
+    keptInside,
+    checkId,
+    checkCitation,
+  };
 }
 
 export function addRef(
@@ -249,6 +259,7 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
     replaced?: readonly Partial<CitationAttributes>[];
     versions?: readonly CheckedVersion[];
     readBeyondEvidence?: readonly string[];
+    reachableDocuments?: readonly string[];
     readDocuments?: readonly { documentId: string }[];
     working?: { rows: readonly { citation: Partial<CitationAttributes> }[] };
   }) => {
@@ -257,7 +268,8 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
     for (const version of basis.versions ?? []) {
       addRef(refs, version.documentId, version.contentHash);
     }
-    for (const id of basis.readBeyondEvidence ?? []) addRef(refs, id);
+    for (const id of [...(basis.readBeyondEvidence ?? []), ...(basis.reachableDocuments ?? [])])
+      addRef(refs, id);
     for (const read of basis.readDocuments ?? []) addRef(refs, read.documentId);
     for (const row of basis.working?.rows ?? []) {
       addRef(refs, row.citation.documentId, row.citation.contentHash);
@@ -384,12 +396,15 @@ export function evaluateSentenceMarkWall(
   const reportedOutside = isReportedOutside(check);
   const reportedReadIds =
     reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
-  const outsideReadRefs: ExtraReadRef[] =
-    reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
+  const outsideReadRefs: ExtraReadRef[] = (reportedReadIds ?? []).map((id) => ({ id }));
   const hidden = gate.hidesUnknownReads;
-  const outsideUnproven = reportedOutside && !fixedNoReading && reportedReadIds === null && hidden;
-  const fromAnswerUnproven = hidden && check.fromAnswer !== undefined && !check.readBeyondEvidence;
-  const unproven = outsideUnproven || fromAnswerUnproven;
+  const outsideUnknown =
+    reportedOutside &&
+    !fixedNoReading &&
+    reportedReadIds === null &&
+    (gate.restrictedReach || check.reachableDocuments === undefined);
+  const unproven =
+    hidden && (outsideUnknown || (check.fromAnswer !== undefined && !check.readBeyondEvidence));
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
   const markExtraRefs: ExtraReadRef[] = [
     ...(check.parts ?? []).flatMap((part) => extraReadRefs(part)),
@@ -405,14 +420,7 @@ export function evaluateSentenceMarkWall(
     markWall.hasOutsideReach ||
     markWall.hasGoneUnderWall ||
     unproven;
-  return {
-    solePart,
-    unproven,
-    checkLevelExtraRefs,
-    markExtraRefs,
-    ...markWall,
-    withholdReason,
-  };
+  return { solePart, unproven, checkLevelExtraRefs, markExtraRefs, ...markWall, withholdReason };
 }
 
 export function gateRecordCite(
@@ -420,23 +428,15 @@ export function gateRecordCite(
   gate: WallGate,
   documents: readonly SourceDocument[],
 ): GatedRecordCite {
-  const citeId =
-    typeof cite.documentId === "string" &&
-    cite.documentId !== "" &&
-    !isLibraryDocumentId(cite.documentId)
-      ? cite.documentId
-      : null;
+  const citeId = cite.documentId && !isLibraryDocumentId(cite.documentId) ? cite.documentId : null;
   const citeOutcome = citeId !== null ? gate.checkId(citeId) : null;
   const walledFolder = citeOutcome?.walledFolder ?? null;
   const withheld = citeOutcome !== null && isWallBlocked(citeOutcome);
   const candidates = (cite.candidates ?? [])
-    .filter((candidate) => {
-      if (isLibraryDocumentId(candidate.id)) return true;
-      return !isWallBlocked(gate.checkId(candidate.id));
-    })
-    .map((candidate) => ({
-      id: candidate.id,
-      name: liveDocumentOf({ documentId: candidate.id }, documents)?.name ?? candidate.name,
+    .filter((c) => isLibraryDocumentId(c.id) || !isWallBlocked(gate.checkId(c.id)))
+    .map((c) => ({
+      id: c.id,
+      name: liveDocumentOf({ documentId: c.id }, documents)?.name ?? c.name,
     }));
   return { walledFolder, withheld, candidates };
 }
@@ -499,29 +499,25 @@ export function gateFigureScheduleRow(
   t: Translate,
 ): RecordFigureRow {
   const candidates: { citation: Partial<CitationAttributes> }[] = [];
-  const push = (citation: Partial<CitationAttributes> | null | undefined) => {
-    if (citation) candidates.push({ citation });
+  const push = (...list: (Partial<CitationAttributes> | null | undefined)[]) => {
+    for (const citation of list) if (citation) candidates.push({ citation });
   };
-  push(row.source);
-  push(row.sourceInput?.citation);
-  push(row.sourceInput?.unitStatement?.citation);
+  push(row.source, row.sourceInput?.citation, row.sourceInput?.unitStatement?.citation);
   for (const input of row.calculated?.figure.inputs ?? []) {
-    push(input.citation);
-    push(input.unitStatement?.citation);
+    push(input.citation, input.unitStatement?.citation);
   }
   const workbook = row.calculated?.figure.workbook;
   if (workbook) {
-    push(workbook.cell.input?.citation);
-    push(workbook.cell.input?.unitStatement?.citation);
-    push(workbook.text?.citation);
+    push(
+      workbook.cell.input?.citation,
+      workbook.cell.input?.unitStatement?.citation,
+      workbook.text?.citation,
+    );
   }
   for (const proof of row.sourceFooting ?? []) {
-    for (const input of proof.inputs) {
-      push(input.citation);
-      push(input.unitStatement?.citation);
-    }
+    for (const input of proof.inputs) push(input.citation, input.unitStatement?.citation);
   }
-  for (const citation of row.analysisRecord?.citations ?? []) push(citation);
+  push(...(row.analysisRecord?.citations ?? []));
 
   const wall = evaluateWall(candidates, gate);
   const blocked =

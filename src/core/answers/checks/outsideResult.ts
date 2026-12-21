@@ -69,6 +69,7 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
   confirmedOtherwise: Citation[];
   evidence: Citation[];
   candidateReplaced: readonly Citation[] | undefined;
+  replacedOutsideScope: boolean;
   result: ClaimCheckResult;
 } {
   const { item, scopeDocumentIds, citesItself, citedOutside } = input;
@@ -77,7 +78,8 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     scopeDocumentIds.has(citation.documentId) ||
     (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
   const rawEvidence = item.evidence.filter(inCheckScope);
-  const scopedReplaced = input.replaced?.filter(inCheckScope);
+  const rawReplaced = input.replaced;
+  const scopedReplaced = rawReplaced?.filter(inCheckScope);
   const { item: confirmedItem, confirmedOtherwise } = confirmOutsideVerdict(
     item,
     input.otherwise,
@@ -127,11 +129,17 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     unsure,
     ...(backing?.workedOut && { workedOut: backing.workedOut }),
   });
+  const replacedOutsideScope =
+    result.verdict === "supported" &&
+    rawReplaced !== undefined &&
+    scopedReplaced !== undefined &&
+    scopedReplaced.length < rawReplaced.length;
   return {
     confirmedItem,
     confirmedOtherwise,
     evidence,
     candidateReplaced,
+    replacedOutsideScope,
     result,
   };
 }

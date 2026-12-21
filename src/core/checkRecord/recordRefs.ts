@@ -57,6 +57,7 @@ const ID_ARRAY_KEYS = new Set([
   "documentIds",
   "readDocuments",
   "readBeyondEvidence",
+  "reachableDocuments",
   "excluded",
   "verdictDocuments",
   "read",

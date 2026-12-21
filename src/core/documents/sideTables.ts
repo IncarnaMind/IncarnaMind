@@ -256,3 +256,29 @@ export function listCheckRecordDocuments(
     web: row.kind === "web" ? (webPages.get(row.id) ?? null) : null,
   }));
 }
+
+/** Loads id, name and live passage text for `documentIds` in one query (#4837). */
+export function loadDocumentTexts(
+  db: Database,
+  documentIds: readonly string[],
+): { id: string; name: string; text: string }[] {
+  if (documentIds.length === 0) return [];
+  const rows = db.all<{ id: string; name: string; text: string | null }>(
+    `SELECT d.id, d.name, p.text
+     FROM documents d
+     LEFT JOIN passages p ON p.document_id = d.id AND p.deleted_at IS NULL
+     WHERE d.id IN (SELECT value FROM json_each(?)) AND d.deleted_at IS NULL
+     ORDER BY d.id, p.position`,
+    [JSON.stringify(documentIds)],
+  );
+  const byId = new Map<string, { id: string; name: string; parts: string[] }>();
+  for (const row of rows) {
+    let entry = byId.get(row.id);
+    if (!entry) {
+      entry = { id: row.id, name: row.name, parts: [] };
+      byId.set(row.id, entry);
+    }
+    if (row.text) entry.parts.push(row.text);
+  }
+  return [...byId.values()].map(({ id, name, parts }) => ({ id, name, text: parts.join("\n") }));
+}

@@ -45,6 +45,7 @@ export function setupExports(ctx: Stage12) {
     systemPaper,
     usageData,
     userLibraryVersion,
+    walledDocuments,
     walledFolderName,
   } = ctx;
   const exportDependenciesOf = (notes: NoteReader): ExportsDependencies => ({
@@ -147,6 +148,11 @@ export function setupExports(ctx: Stage12) {
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
+    walledDocumentTexts: (mindId) => {
+      const ids = [...new Set(walledDocuments().filter((id) => !mayRecheckIn(mindId, id)))];
+      return documents.documentTextsFor(ids);
+    },
+    documentText: (documentId) => documents.documentTextsFor([documentId])[0] ?? null,
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));

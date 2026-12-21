@@ -633,7 +633,7 @@ function coverageOf(value: unknown): ClaimPartCoverage | null {
 }
 
 /** Document ids read for a Part beyond its stored versions and evidence (#4050); null when malformed. */
-function readBeyondEvidenceIds(value: unknown): string[] | null {
+export function readBeyondEvidenceIds(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const ids = new Set<string>();
   for (const each of value) {

@@ -174,6 +174,10 @@ export const messages = {
     "第 {sentences} 句已经标记，但说明是中文，而这条回复是英文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用英文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.reportAgain":
     "还有句子没有结果。重新调用 check_mind_yourself 取剩下的句子。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的 cite 引用、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
+  "agents.check.replacedOutsideScope":
+    "第 {sentences} 句的旧版引文未保留，因为这些文档在这篇笔记的搜索范围之外。这些句子无需再做什么。",
+  "agents.check.replacedOutsideScope.one":
+    "第 {sentences} 句的旧版引文未保留，因为该文档在这篇笔记的搜索范围之外。这句无需再做什么。",
   "agents.check.reportAgain.shared":
     "task {task} 中还有句子没有结果：用 task {task} 把它们重新交给 report_check。判为有依据或矛盾的句子，需要一条 IncarnaMind 能确认的引用（来自 cite 或所给段落）、这次核对中 run_analysis 的结果，或一份计算过程（其中每个数都出自所引原文，算式能得出所给结果），且不能来自用户自己的工作文件。",
   "agents.check.reportLeft":

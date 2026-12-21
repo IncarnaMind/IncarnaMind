@@ -17,6 +17,7 @@ export interface OutsidePendingMarkInput {
   scope: ClaimCheckScope;
   checkedAt: string;
   judgedWith?: JudgedWith;
+  reachableDocuments?: string[];
 }
 
 /** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
@@ -33,6 +34,9 @@ export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAt
     scope: input.scope,
     checkedAt: input.checkedAt,
     outside: true,
+    ...(input.reachableDocuments !== undefined && {
+      reachableDocuments: input.reachableDocuments,
+    }),
     ...(input.judgedWith && { judgedWith: input.judgedWith }),
   });
 }

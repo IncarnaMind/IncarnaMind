@@ -39,6 +39,7 @@ import {
   keepCheckAsView,
   leftOutByAssistant,
   partCitations,
+  readBeyondEvidenceIds,
   readCheckedVersions,
   readClaimCalculation,
   readClaimCorrection,
@@ -51,12 +52,7 @@ import {
 } from "./claimParts";
 import { aggregateFigureStates, figureProblem, readFigureFinding } from "./figureChecks";
 import type { MessageKey } from "./i18n";
-import {
-  GRANT_LIBRARY_FACTS,
-  isLibraryDocumentId,
-  LIBRARY_FACTS,
-  readLibraryVersion,
-} from "./libraryFacts";
+import { GRANT_LIBRARY_FACTS, LIBRARY_FACTS, readLibraryVersion } from "./libraryFacts";
 import { parseLocation } from "./locations";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
@@ -271,11 +267,8 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     : [];
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
-  const readBeyondEvidence =
-    Array.isArray(value.readBeyondEvidence) &&
-    value.readBeyondEvidence.every((id): id is string => typeof id === "string" && id !== "")
-      ? [...new Set(value.readBeyondEvidence.filter((id) => !isLibraryDocumentId(id)))]
-      : undefined;
+  const readBeyondEvidence = readBeyondEvidenceIds(value.readBeyondEvidence);
+  const reachableDocuments = readBeyondEvidenceIds(value.reachableDocuments);
   const detailDocumentId = text(value.detailDocumentId);
   const agent = text(value.agent);
   const check: ClaimCheckAttributes = {
@@ -312,9 +305,10 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(value.kept === true && { kept: true }),
     ...(read && { read }),
     ...(text(value.fromAnswer) !== null && { fromAnswer: text(value.fromAnswer) as string }),
-    ...(readBeyondEvidence !== undefined && { readBeyondEvidence }),
+    ...(readBeyondEvidence !== null && { readBeyondEvidence }),
     ...(value.citedOnly === true && { citedOnly: true }),
     ...(value.outside === true && { outside: true }),
+    ...(reachableDocuments !== null && { reachableDocuments }),
     ...(judgedWith && {
       judgedWith:
         judgedRows !== null && judgedWith.file !== undefined

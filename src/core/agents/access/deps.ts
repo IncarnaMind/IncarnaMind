@@ -300,6 +300,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     narrow?: SingleSentenceCheckScope,
     reportedModel?: string | null,
     allDocuments?: boolean,
+    standingConnection?: boolean,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
