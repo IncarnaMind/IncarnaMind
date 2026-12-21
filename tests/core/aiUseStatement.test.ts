@@ -14,6 +14,7 @@ import {
 import { contentHash } from "../../src/core/answers/blocks";
 import type { MarkedCitation } from "../../src/core/api";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
+import { appRecordLinesOf, isAppRecordNote } from "../../src/shared/appRecordLines";
 import { formatDate } from "../../src/shared/dates";
 import { checkingModel, type Plan } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
@@ -1077,4 +1078,26 @@ describe("Checks in the statement", () => {
       expect(list).toEqual(each.list);
     },
   );
+
+  // protects=#4872 createAiUseStatement marks the created statement Note's own Yjs document with its app-written sentence keys so Home, Check and Export leave those unchanged lines out without a new database column; fails_when=the created statement Note lacks appRecordLines
+  test("marks the created AI use statement Note with its app-written lines in its Yjs document (#4872)", async () => {
+    const setup = await setUpWithDocuments(checkingModel(PLANS), [TIDES, OFFICE], {
+      now: manualClock(NOW).now,
+    });
+    const { core, client, mind } = setup;
+    const block = sentencesBlock(MOON);
+    writeMind(client, [block]);
+    await client.settled();
+
+    const statement = await core.createAiUseStatement(mind.id);
+    const opened = await core.openMind(statement.id);
+    const doc = new Y.Doc();
+    try {
+      Y.applyUpdate(doc, opened.state);
+      expect(isAppRecordNote(doc)).toBe(true);
+      expect(appRecordLinesOf(doc).size).toBeGreaterThan(0);
+    } finally {
+      doc.destroy();
+    }
+  });
 });

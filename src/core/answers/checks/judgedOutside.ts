@@ -96,6 +96,7 @@ import {
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import { createOnlyCheck } from "./onlyScope";
 import {
   carriedMarkSignature,
   createBasisCache,
@@ -1727,6 +1728,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       });
     },
 
+    onlyCheck: createOnlyCheck({
+      requireMind: options.requireMind,
+      titleOf: options.titleOf,
+      keptOf: (task) => given.get(task),
+      idOf: lineId,
+      readNote: (mindId) => content.read(mindId, noteReadOf),
+      isPerCellWorkbook,
+      contextKeyOf: (n, t, l: Line) =>
+        contextKeyOf(contextReader(n.verification, n.tableCache, t)(l.element)),
+    }),
+
     /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
     keepOnly(mindId: string, task: string, ns: readonly number[]): void {
       const known = given.get(task);
@@ -2573,7 +2585,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               blocks,
               request,
               sessionReadIds,
-              options.unread?.(scope.check.wanted),
+              options.unread?.(scope.check.wanted, mindId),
             );
 
           if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);

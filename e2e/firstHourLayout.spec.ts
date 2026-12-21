@@ -180,10 +180,22 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(await clippedInSetupBody(window), `${stepName} clipped controls`).toEqual([]);
       };
 
-      // Step 1: Work — pick Meetings so Step 3 is reached.
+      // Step 1: Work — pick Meetings and reach Continue (setup-next) using the keyboard alone at 900x560.
       await assertStepClean("work");
-      await panel.locator('[data-testid="setup-work"][data-value="meetings"]').click();
-      await panel.getByTestId("setup-next").click();
+      const meetingsChoice = panel.locator('[data-testid="setup-work"][data-value="meetings"]');
+      await meetingsChoice.focus();
+      await window.keyboard.press("Space");
+      const nextBtn = panel.getByTestId("setup-next");
+      let reachedContinue = false;
+      for (let i = 0; i < 20; i += 1) {
+        if (await nextBtn.evaluate((el) => document.activeElement === el)) {
+          reachedContinue = true;
+          break;
+        }
+        await window.keyboard.press("Tab");
+      }
+      expect(reachedContinue, `Continue reachable by keyboard (${language})`).toBe(true);
+      await window.keyboard.press("Enter");
 
       // Step 2: Your AI.
       await assertStepClean("ai");

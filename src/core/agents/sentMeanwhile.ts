@@ -1,5 +1,7 @@
 import type { Logger, OwnAiPrompt } from "../adapters";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
+import type { PreloadedNotePrompt } from "./preloadedRequest";
+import type { PreloadedNoteDelivery } from "./preloadNoteState";
 import { fittingRequest, type RequestPreloads } from "./requestPreloads";
 
 export interface SentRequest {
@@ -31,27 +33,53 @@ export const checkTaskAtDelivery = (
  * takes whole; else without it, the AI reading the Note through its Tools as a first request's
  * does, and the draw left undelivered (#4341). `prepare` runs once, as the request goes.
  */
+type SentPrepared =
+  | ((checkTask: string | undefined) => string)
+  | {
+      note: PreloadedNotePrompt | undefined;
+      build: (checkTask: string | undefined, note: PreloadedNotePrompt | undefined) => string;
+    };
+
 function sentPrompt<E extends SentRequest>(
   client: string,
   entry: E,
   deliver: () => DeliverCheck | undefined,
-  prepare: (entry: E) => (checkTask: string | undefined) => string,
+  deliverNote: () =>
+    | ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null)
+    | undefined,
+  prepare: (entry: E) => SentPrepared,
 ): OwnAiPrompt {
   const build = () => {
-    const withCheck = prepare(entry);
-    const prepared = { transcript: false, offer: Boolean(entry.checkTask) };
-    const request = (preloads: RequestPreloads, record?: boolean) => ({
-      prompt: withCheck(
-        preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
-      ),
-    });
+    const raw = prepare(entry);
+    const ready =
+      typeof raw === "function"
+        ? { note: undefined, build: (checkTask: string | undefined) => raw(checkTask) }
+        : raw;
+    const prepared = {
+      note: Boolean(ready.note),
+      transcript: false,
+      offer: Boolean(entry.checkTask),
+    };
+    const request = (preloads: RequestPreloads, record?: boolean) => {
+      const note =
+        preloads.note && ready.note
+          ? (deliverNote()?.(record, entry.turnId)?.prompt ?? undefined)
+          : undefined;
+      return {
+        prompt: ready.build(
+          preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
+          note,
+        ),
+      };
+    };
     // Sent into the running session: no instructions are wrapped into it.
     return fittingRequest(client, "", prepared, request, true, undefined).prompt;
   };
   return entry.fix ||
     entry.composed?.kind === "update-citation" ||
     entry.quoteCheck ||
-    entry.checkTask
+    entry.checkTask ||
+    deliverNote() !== undefined
     ? build
     : build();
 }
@@ -67,9 +95,10 @@ export function createSentHanding<E extends SentRequest>(deps: {
   sent: E[];
   /** The run's program, whose limit a request sent meanwhile stays under. */
   client: string;
-  /** What is done once as a request goes, and what then builds it with the check data, if any. */
-  prepare(entry: E): (checkTask: string | undefined) => string;
+  /** What is done once as a request goes, and what then builds it with the check/note data. */
+  prepare(entry: E): SentPrepared;
   deliverCheck(): DeliverCheck | undefined;
+  deliverNote?(): ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null) | undefined;
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;
@@ -146,7 +175,16 @@ export function createSentHanding<E extends SentRequest>(deps: {
         continue;
       }
       handed.add(entry);
-      write(entry.turnId, sentPrompt(deps.client, entry, deps.deliverCheck, deps.prepare));
+      write(
+        entry.turnId,
+        sentPrompt(
+          deps.client,
+          entry,
+          deps.deliverCheck,
+          deps.deliverNote ?? (() => undefined),
+          deps.prepare,
+        ),
+      );
     }
   }
 

@@ -677,13 +677,23 @@ describe("the input at a Note's foot (#3627)", () => {
     });
   });
 
-  // protects=the pill shows a reply's first words as the User reads them: no Markdown marks, no Citation tokens, the first line that has words; fails_when=the pill shows "**", "# " or "[cite:…]"
+  // protects=the pill shows a reply's first words as the User reads them: no Markdown marks, no Citation tokens, the first line that has words; fails_when=the pill shows "**", "*", "_", "# " or "[cite:…]"
   test("shows a reply's first words, its marks and Citation tokens left out", () => {
     expect(
       firstWordsOf("## Summary\n\n**Ten interviews** [cite:ab12cd34] say the boat is fine."),
     ).toBe("Summary");
     expect(firstWordsOf("- **Kofi** says the ramp is hard [cite:x9y8z7w6].\n- Mei agrees.")).toBe(
       "Kofi says the ramp is hard.",
+    );
+    expect(
+      firstWordsOf(
+        "I have drafted a one-page board summary covering *Harbour-Operations-Manual-2026*, `v2`, and [notes](https://example.com) (Harbour_Operations_Manual, 2*3*4).",
+      ),
+    ).toBe(
+      "I have drafted a one-page board summary covering Harbour-Operations-Manual-2026, v2, and notes (Harbour_Operations_Manual, 2*3*4).",
+    );
+    expect(firstWordsOf("已完成关于*港口*运营与_码头_扩建的摘要。\n第二行")).toBe(
+      "已完成关于港口运营与码头扩建的摘要。",
     );
   });
 

@@ -17,14 +17,43 @@ import {
   plainAllowOnceOption,
 } from "../../../../core/agents/noteAskOptions";
 import type { NoteAnswer } from "../../../../core/api";
+import type { Language } from "../../../../core/language";
 import type { MessageKey } from "../../../../shared/i18n";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
+import {
+  primaryAllowOptionOf,
+  SHOW_REST_ANSWER,
+  ShowRestButton,
+  type ToolbarFocusTarget,
+} from "./ShowRestButton";
 
 type Translate = ReturnType<typeof useT>;
 
-/** Label for an offered ACP option: the program's own label, or the localized word for its kind. */
-export function offeredOptionLabel(t: Translate, option: NoteAskOption): string {
-  return option.label !== "" ? option.label : t(`ownAsk.option.${option.kind}` as MessageKey);
+const PLAIN_OPTION_LABELS: Readonly<Record<NoteAskOption["kind"], ReadonlySet<string>>> = {
+  allow_once: new Set(["allow", "allow once"]),
+  allow_always: new Set(["always allow", "allow always"]),
+  reject_once: new Set(["deny", "reject", "reject once", "deny once"]),
+  reject_always: new Set(["always deny", "reject always", "always reject"]),
+};
+
+/**
+ * Label for an offered ACP option: the program's own label, or the localized word for its kind.
+ * In Chinese, plain English answer names matching the option's kind use the Chinese kind label;
+ * English stays byte-for-byte, and mismatched or richer labels stay as sent (#4872).
+ */
+export function offeredOptionLabel(
+  t: Translate,
+  option: NoteAskOption,
+  language: Language = "en",
+): string {
+  if (option.label === "") return t(`ownAsk.option.${option.kind}` as MessageKey);
+  if (
+    language === "zh-CN" &&
+    PLAIN_OPTION_LABELS[option.kind].has(option.label.trim().toLowerCase())
+  ) {
+    return t(`ownAsk.option.${option.kind}` as MessageKey);
+  }
+  return option.label;
 }
 
 /**
@@ -43,11 +72,13 @@ export function defaultOfferedAnswer(options: readonly NoteAskOption[]): NoteAns
 /** True when at least one offered button currently owns `tabIndex={0}` in roving focus. */
 export function hasTabbableOfferedButton(
   options: readonly NoteAskOption[],
-  at: NoteAnswer | null,
+  at: ToolbarFocusTarget | null,
   shown: boolean,
   reachable: boolean,
+  showRest = false,
 ): boolean {
   if (at === null) return false;
+  if (showRest && at === SHOW_REST_ANSWER) return true;
   return options.some((option) => {
     if (optionAnswerOf(option.id) !== at) return false;
     return isRejectOptionKind(option.kind) || (reachable && shown);
@@ -58,20 +89,21 @@ export function hasTabbableOfferedButton(
 export function offeredToolbarTabIndex(
   options: readonly NoteAskOption[] | null | undefined,
   drawnCount: number,
-  at: NoteAnswer | null,
+  at: ToolbarFocusTarget | null,
   shown: boolean,
   reachable: boolean,
+  showRest = false,
 ): 0 | undefined {
   if (!options || drawnCount === 0) return undefined;
-  return hasTabbableOfferedButton(options, at, shown, reachable) ? undefined : 0;
+  return hasTabbableOfferedButton(options, at, shown, reachable, showRest) ? undefined : 0;
 }
 
 /** Picks the next answer in `drawn` for an arrow-key `step` (`1` or `-1`). */
-export function nextRovingAnswer(
-  drawn: readonly NoteAnswer[],
-  at: NoteAnswer | null,
+export function nextRovingAnswer<T>(
+  drawn: readonly T[],
+  at: T | null,
   step: 1 | -1,
-): NoteAnswer | undefined {
+): T | undefined {
   if (drawn.length === 0) return undefined;
   const from = at !== null ? drawn.indexOf(at) : -1;
   return from >= 0
@@ -105,24 +137,36 @@ export function OfferedAskButtons({
   shown,
   reachable,
   waiting,
+  showRest = false,
+  everShowRest = false,
+  showRestRef,
+  onFocusShowRest,
+  onShowRest,
   register,
   onFocusOption,
   onAnswer,
 }: {
   options: readonly NoteAskOption[];
   agent: string;
-  at: NoteAnswer | null;
+  at: ToolbarFocusTarget | null;
   roving?: boolean;
   shown: boolean;
   reachable: boolean;
   waiting: boolean;
+  showRest?: boolean;
+  everShowRest?: boolean;
+  showRestRef?: (element: HTMLButtonElement | null) => void;
+  onFocusShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
+  onShowRest?: (event: MouseEvent<HTMLButtonElement>) => void;
   register?: (answer: NoteAnswer, element: HTMLButtonElement | null) => void;
   onFocusOption?: (answer: NoteAnswer, event: FocusEvent<HTMLButtonElement>) => void;
   onAnswer: (answer: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const baseId = useId();
   const primaryAllowOnce = plainAllowOnceOption(options);
+  const allowSlotOption = primaryAllowOptionOf(options);
   return (
     <>
       {options.map((option, index) => {
@@ -130,6 +174,8 @@ export function OfferedAskButtons({
         const isReject = isRejectOptionKind(option.kind);
         const isLasting = isLastingOptionKind(option.kind);
         const allowHidden = !isReject && !shown;
+        const isAllowSlot = option.id === allowSlotOption?.id;
+        const replaced = showRest && isAllowSlot && onShowRest !== undefined;
         const scopeText = isLasting
           ? t(`ownAsk.scope.${option.scope ?? "program-settings"}` as MessageKey, { agent })
           : undefined;
@@ -150,12 +196,23 @@ export function OfferedAskButtons({
             : -1;
         return (
           <Fragment key={option.id}>
+            {replaced && (
+              <ShowRestButton
+                buttonRef={showRestRef}
+                tabIndex={roving ? (at === SHOW_REST_ANSWER ? 0 : -1) : 0}
+                waiting={waiting}
+                onFocus={onFocusShowRest}
+                onPress={onShowRest}
+              />
+            )}
             <button
               ref={register ? (element) => register(answerId, element) : undefined}
               type="button"
               data-testid={`own-ask-option-${option.id}`}
               data-option-kind={option.kind}
               data-lasting={isLasting || undefined}
+              data-replaced-by-show-rest={replaced || undefined}
+              data-allow-slot={(!replaced && isAllowSlot && everShowRest) || undefined}
               tabIndex={tabIndex}
               aria-hidden={allowHidden || undefined}
               aria-describedby={describedBy}
@@ -173,7 +230,7 @@ export function OfferedAskButtons({
                     : ""
               }`}
             >
-              {offeredOptionLabel(t, option)}
+              {offeredOptionLabel(t, option, language)}
             </button>
             {scopeText && (
               <p
@@ -211,6 +268,12 @@ export function PlainAskButtons({
   answers,
   read,
   waiting,
+  showRest = false,
+  everShowRest = false,
+  showRestRef,
+  onFocusShowRest,
+  onShowRest,
+  register,
   onAnswer,
 }: {
   options?: readonly NoteAskOption[];
@@ -218,17 +281,33 @@ export function PlainAskButtons({
   answers: readonly NoteAnswer[];
   read: boolean;
   waiting: boolean;
+  showRest?: boolean;
+  everShowRest?: boolean;
+  showRestRef?: (element: HTMLButtonElement | null) => void;
+  onFocusShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
+  onShowRest?: (event: MouseEvent<HTMLButtonElement>) => void;
+  register?: (answer: NoteAnswer, element: HTMLButtonElement | null) => void;
   onAnswer: (answer: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const t = useT();
   const buttons = useRef(new Map<NoteAnswer, HTMLButtonElement>());
+  const showRestEl = useRef<HTMLButtonElement | null>(null);
   const defaultAt = options && options.length > 0 ? defaultOfferedAnswer(options) : null;
-  const [chosenAt, setAt] = useState<NoteAnswer | null>(defaultAt);
+  const [chosenAt, setAt] = useState<ToolbarFocusTarget | null>(defaultAt);
   if (options && options.length > 0) {
-    const drawn: NoteAnswer[] = options
-      .filter((each) => isRejectOptionKind(each.kind) || read)
-      .map((each) => optionAnswerOf(each.id));
-    const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : defaultAt;
+    const allowSlotOption = primaryAllowOptionOf(options);
+    const drawn: ToolbarFocusTarget[] = options.flatMap((each): ToolbarFocusTarget[] => {
+      if (showRest && each.id === allowSlotOption?.id && onShowRest) return [SHOW_REST_ANSWER];
+      if (isRejectOptionKind(each.kind) || read) return [optionAnswerOf(each.id)];
+      return [];
+    });
+    const fallbackAt =
+      defaultAt !== null && drawn.includes(defaultAt)
+        ? defaultAt
+        : drawn[0] === SHOW_REST_ANSWER
+          ? SHOW_REST_ANSWER
+          : defaultAt;
+    const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
     const move = (event: KeyboardEvent<HTMLDivElement>) => {
       const step =
         event.key === "ArrowRight" || event.key === "ArrowDown"
@@ -241,10 +320,11 @@ export function PlainAskButtons({
       if (!next) return;
       event.preventDefault();
       setAt(next);
-      buttons.current.get(next)?.focus({ preventScroll: true });
+      const target = next === SHOW_REST_ANSWER ? showRestEl.current : buttons.current.get(next);
+      target?.focus({ preventScroll: true });
     };
     const needsToolbarTabStop =
-      drawn.length > 0 && !hasTabbableOfferedButton(options, at, read, read);
+      drawn.length > 0 && !hasTabbableOfferedButton(options, at, read, read, showRest);
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: roving keyboard wrapper inside the toolbar
       <div
@@ -263,9 +343,21 @@ export function PlainAskButtons({
           shown={read}
           reachable={read}
           waiting={waiting}
+          showRest={showRest}
+          everShowRest={everShowRest}
+          showRestRef={(element) => {
+            showRestEl.current = element;
+            showRestRef?.(element);
+          }}
+          onFocusShowRest={(event) => {
+            setAt(SHOW_REST_ANSWER);
+            onFocusShowRest?.(event);
+          }}
+          onShowRest={onShowRest}
           register={(answerId, element) => {
             if (element) buttons.current.set(answerId, element);
             else buttons.current.delete(answerId);
+            register?.(answerId, element);
           }}
           onFocusOption={(answerId) => setAt(answerId)}
           onAnswer={onAnswer}
@@ -277,22 +369,38 @@ export function PlainAskButtons({
     <>
       {(["once", "deny"] as const)
         .filter((kind) => answers.includes(kind))
-        .map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            data-testid={`own-ask-${kind}`}
-            tabIndex={kind === "deny" || read ? 0 : -1}
-            aria-hidden={(kind !== "deny" && !read) || undefined}
-            aria-disabled={waiting || undefined}
-            onClick={(event) => onAnswer(kind, event)}
-            className={`approval-button ${
-              kind === "once" ? "approval-button--primary" : "approval-button--ghost"
-            }`}
-          >
-            {t(`ownAsk.answer.${kind}`)}
-          </button>
-        ))}
+        .map((kind) => {
+          const replaced = showRest && kind === "once" && onShowRest !== undefined;
+          return (
+            <Fragment key={kind}>
+              {replaced && (
+                <ShowRestButton
+                  buttonRef={showRestRef}
+                  tabIndex={0}
+                  waiting={waiting}
+                  onFocus={onFocusShowRest}
+                  onPress={onShowRest}
+                />
+              )}
+              <button
+                ref={register ? (element) => register(kind, element) : undefined}
+                type="button"
+                data-testid={`own-ask-${kind}`}
+                data-replaced-by-show-rest={replaced || undefined}
+                data-allow-slot={(!replaced && kind === "once" && everShowRest) || undefined}
+                tabIndex={kind === "deny" || read ? 0 : -1}
+                aria-hidden={(kind !== "deny" && !read) || undefined}
+                aria-disabled={waiting || undefined}
+                onClick={(event) => onAnswer(kind, event)}
+                className={`approval-button ${
+                  kind === "once" ? "approval-button--primary" : "approval-button--ghost"
+                }`}
+              >
+                {t(`ownAsk.answer.${kind}`)}
+              </button>
+            </Fragment>
+          );
+        })}
     </>
   );
 }

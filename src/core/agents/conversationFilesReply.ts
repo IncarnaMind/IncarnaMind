@@ -11,6 +11,7 @@ import {
   wholeNoteCheckForTurn,
 } from "./conversationFilesPrompt";
 import type { AgentNoteSearchScope, OwnAiLiveMeeting } from "./noteRequestPrompt";
+import type { PreloadedNotePrompt } from "./preloadedRequest";
 import type {
   EarlierReadingState,
   LiveDocumentLookup,
@@ -97,6 +98,7 @@ export function conversationPrompt(
   scope: AgentNoteSearchScope | null,
   options?: ConversationFilesPromptOptions,
   isCheckPurpose = false,
+  preloadedNote?: PreloadedNotePrompt,
 ): string {
   return conversationFilesPromptOf(
     title,
@@ -112,6 +114,7 @@ export function conversationPrompt(
     preloadedCheckTask,
     scope,
     options,
+    preloadedNote,
   );
 }
 

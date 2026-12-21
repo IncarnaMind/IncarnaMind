@@ -4,6 +4,7 @@
  * over the page carrying its headings on, and each row one claim, said with its columns' headings.
  */
 import * as Y from "yjs";
+import { singleCellTotalRole } from "../../../shared/figureFooting";
 import {
   formatWorkbookColumnHeading,
   isOnlyWorkedOutRow,
@@ -18,7 +19,8 @@ import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, paragraphsOf } from "./claims";
-import { paragraphOf, rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
 /** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
@@ -160,6 +162,7 @@ interface CachedRow {
 interface CachedTable {
   rows: Y.XmlElement[];
   headings: string[];
+  cellColumns: Map<Y.XmlElement, readonly number[]>;
   caption: string;
   sections: Map<Y.XmlElement, string | undefined>;
   rowData: Map<Y.XmlElement, CachedRow>;
@@ -184,6 +187,7 @@ interface FoundTable {
   table: Y.XmlElement;
   cells: unknown[];
   column: number;
+  cellColumns: readonly number[];
   rows: Y.XmlElement[];
   headings: string[];
   cached?: CachedTable;
@@ -197,25 +201,18 @@ function cachedTableOf(
   const existing = cache.tables.get(table);
   if (existing) return existing;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const first = rows[0];
-  const headed =
-    first instanceof Y.XmlElement && first.toArray()[0] instanceof Y.XmlElement
-      ? (first.toArray()[0] as Y.XmlElement).nodeName === "tableHeader"
-      : false;
-  const headings = headed && first ? cellsOf(first) : [];
+  const { headings, cellColumns } = tableGridHeadings(rows, workbook);
   const caption = captionOf(table);
   const sections = new Map<Y.XmlElement, string | undefined>();
   let currentSection: string | undefined;
   for (const each of rows) {
     sections.set(each, currentSection);
-    const firstPara = paragraphOf(each.toArray()[0]);
-    const firstText = firstPara ? wordsOf(firstPara).trim() : "";
-    if (/[:：]$/.test(firstText)) {
+    if (/[:：]$/.test(firstCellText(each))) {
       const texts = cellsOf(each, workbook);
       if (isSection(texts)) currentSection = texts[0];
     }
   }
-  const built: CachedTable = { rows, headings, caption, sections, rowData: new Map() };
+  const built: CachedTable = { rows, headings, cellColumns, caption, sections, rowData: new Map() };
   cache.tables.set(table, built);
   return built;
 }
@@ -225,17 +222,18 @@ function cachedRowOf(table: CachedTable, row: Y.XmlElement, workbook?: WorkbookC
   if (existing) return existing;
   const cells = row.toArray();
   const rowCells = rowCellsOf(row, workbook);
+  const cols = table.cellColumns.get(row) ?? [];
   const fullLabel = rowCells[0]?.text ?? "";
   const fullValues = rowCells.flatMap((each, col) => {
     if (each.text === "" || (fullLabel && col === 0)) return [];
-    const heading = table.headings[col] ?? "";
+    const heading = table.headings[cols[col] ?? col] ?? "";
     return [heading ? `${heading}: ${each.text}` : each.text];
   });
   const fullRow =
     fullValues.length > 0
       ? `${fullLabel ? `${fullLabel} — ` : ""}${fullValues.join("; ")}`
-      : table.headings[0]
-        ? `${table.headings[0]}: ${fullLabel}`
+      : table.headings[cols[0] ?? 0]
+        ? `${table.headings[cols[0] ?? 0]}: ${fullLabel}`
         : fullLabel;
   const built: CachedRow = { cells, rowCells, fullRow };
   table.rowData.set(row, built);
@@ -263,6 +261,7 @@ function tableOf(
       table,
       cells: rowData.cells,
       column,
+      cellColumns: cached.cellColumns.get(row) ?? [],
       rows: cached.rows,
       headings: cached.headings,
       cached,
@@ -272,13 +271,17 @@ function tableOf(
   const column = cells.indexOf(cell);
   if (column < 0) return null;
   const rows = table.toArray().filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
-  const first = rows[0];
-  const headed =
-    first instanceof Y.XmlElement && first.toArray()[0] instanceof Y.XmlElement
-      ? (first.toArray()[0] as Y.XmlElement).nodeName === "tableHeader"
-      : false;
-  const headings = headed && first ? cellsOf(first) : [];
-  return { cell, row, table, cells, column, rows, headings };
+  const { headings, cellColumns } = tableGridHeadings(rows, workbook);
+  return {
+    cell,
+    row,
+    table,
+    cells,
+    column,
+    cellColumns: cellColumns.get(row) ?? [],
+    rows,
+    headings,
+  };
 }
 
 function sectionAbove(
@@ -288,10 +291,7 @@ function sectionAbove(
 ): string | undefined {
   for (let i = rows.indexOf(row) - 1; i >= 0; i--) {
     const each = rows[i];
-    if (!each) continue;
-    const first = paragraphOf(each.toArray()[0]);
-    const firstText = first ? wordsOf(first).trim() : "";
-    if (!/[:：]$/.test(firstText)) continue;
+    if (!each || !/[:：]$/.test(firstCellText(each))) continue;
     const texts = cellsOf(each, workbook);
     if (isSection(texts)) return texts[0];
   }
@@ -312,7 +312,7 @@ function rowClaim(
 ): { claim: string; context: string } | "not-a-claim" | null {
   const found = tableOf(sentence.element, workbook, tableCache);
   if (!found) return null;
-  const { cell, row, table, column, rows, headings, cached } = found;
+  const { cell, row, table, column, cellColumns, rows, headings, cached } = found;
   const rowCells = cached ? cachedRowOf(cached, row, workbook).rowCells : rowCellsOf(row, workbook);
   if (workbook?.typed && isOnlyWorkedOutRow(rowCells)) return "not-a-claim";
   const texts = rowCells.map((each) => each.text);
@@ -321,16 +321,16 @@ function rowClaim(
     return "not-a-claim";
   }
   if (isSection(texts)) return "not-a-claim";
-  const label = anchor === 0 ? texts[0] : "";
+  const label = anchor === 0 ? (texts[0] ?? "") : "";
   const values = texts.flatMap((text, col) => {
     if (text === "" || (label && col === 0)) return [];
-    const heading = headings[col] ?? "";
+    const heading = headings[cellColumns[col] ?? col] ?? "";
     return [heading ? `${heading}: ${text}` : text];
   });
-  if (values.length === 0) return "not-a-claim";
+  if (values.length === 0 && !(label && singleCellTotalRole(label) !== null)) return "not-a-claim";
   const section = cached ? cached.sections.get(row) : sectionAbove(rows, row, workbook);
   const caption = cached ? cached.caption : captionOf(table);
-  const claim = `${label ? `${label} — ` : ""}${values.join("; ")}`;
+  const claim = values.length > 0 ? `${label ? `${label} — ` : ""}${values.join("; ")}` : label;
   const context = [caption, section].filter((each) => each).join("\n");
   return { claim, context: context || claim };
 }
