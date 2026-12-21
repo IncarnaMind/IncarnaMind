@@ -471,3 +471,59 @@ test("a HEIC pasted is read by the computer's own decoder", async () => {
     await app.close();
   }
 });
+
+test("jumping to the end of a Note that ends with a picture keeps the picture and types below it (#4838)", async () => {
+  const { app, window, editor } = await startNote("en", 900);
+  try {
+    await window.keyboard.type("Before picture.");
+    await window.keyboard.press("Enter");
+    const png = writePicture("trailing.png", gradientPng());
+    await loadFiles(window, [png]);
+    await paste(window);
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+
+    // Ensure the picture is the last Block (drop any empty paragraph pasted below it).
+    await editor.evaluate((element) => {
+      const ed = (
+        element as unknown as {
+          editor?: {
+            state: {
+              doc: {
+                lastChild: { type: { name: string }; content: { size: number } } | null;
+                content: { size: number };
+              };
+              tr: { delete(from: number, to: number): unknown };
+            };
+            view: { dispatch(tr: unknown): void };
+          };
+        }
+      ).editor;
+      const last = ed?.state.doc.lastChild;
+      if (ed && last?.type.name === "paragraph" && last.content.size === 0) {
+        const size = ed.state.doc.content.size;
+        ed.view.dispatch(ed.state.tr.delete(size - 2, size));
+      }
+    });
+
+    await pointAndClick(window, editor.locator("p", { hasText: "Before picture." }));
+    await afterEditorFocus(window);
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End");
+    await window.keyboard.type("After picture.");
+
+    await expect(editor.getByTestId("mind-picture")).toHaveCount(1);
+    await expect(editor.locator("p", { hasText: "After picture." })).toHaveCount(1);
+    const order = await editor.evaluate((element) =>
+      [...element.children]
+        .map((child) =>
+          child.getAttribute("data-testid") === "mind-picture" ||
+          child.querySelector('[data-testid="mind-picture"]')
+            ? "PICTURE"
+            : (child.textContent ?? "").trim(),
+        )
+        .filter((entry) => entry.length > 0),
+    );
+    expect(order).toEqual(["Before picture.", "PICTURE", "After picture."]);
+  } finally {
+    await app.close();
+  }
+});
