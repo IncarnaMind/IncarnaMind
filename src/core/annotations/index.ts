@@ -36,6 +36,7 @@ import { InvalidInputError, NotFoundError } from "../errors";
 import type { Language } from "../language";
 import type { Database } from "../storage";
 import { excerptOf, searchTerms } from "../wordSearch";
+import { selectReanchorRows } from "./reanchorRows";
 
 /** Where re-anchoring reads a Document's current version (see `citeSelection`). */
 export interface AnnotationCiter {
@@ -289,16 +290,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
    * placed in, by the selection it was made from: its Location and quote follow
    * its words, and one whose words are gone says "missing".
    */
-  function reanchor(documentId: string): void {
+  function reanchor(documentId: string, force = false): boolean {
     const current = citer.currentVersion(documentId);
-    if (current === null) return;
-    const rows = db.all<AnnotationRow>(
-      `SELECT ${COLUMNS} ${FROM}
-       WHERE a.document_id = ? AND a.deleted_at IS NULL AND a.source = 'user'
-         AND (a.content_hash IS NULL OR a.content_hash <> ?)`,
-      [documentId, current],
-    );
-    if (rows.length === 0) return;
+    if (current === null) return false;
+    const rows = selectReanchorRows<AnnotationRow>(db, COLUMNS, FROM, documentId, current, force);
+    if (rows.length === 0) return false;
     const at = now();
     db.transaction(() => {
       for (const row of rows) {
@@ -365,6 +361,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
         }
       }
     });
+    return true;
   }
 
   const list = (documentId: string): Annotation[] => {
@@ -380,6 +377,11 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
   };
 
   return {
+    /** Re-anchors every user highlight on `documentId` after a same-hash reading change (#576). */
+    reanchorDocument(documentId: string): boolean {
+      return reanchor(documentId, true);
+    },
+
     /** Highlights words the User selected, already cited by the core. */
     create(input: CreateAnnotationInput & CitationRecheckLike & { quote: string }): Annotation {
       const note = noteOf(input.note);

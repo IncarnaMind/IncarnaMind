@@ -596,6 +596,8 @@ export interface DocumentsOptions {
    * version they were read in, in place of an earlier one's.
    */
   fileAnnotations?(documentId: string, contentHash: string, found: readonly FileAnnotation[]): void;
+  /** Called after a Document's stored reading changes (including a same-hash vault re-read, #576). */
+  readingChanged?(documentId: string): void;
   readingSpeed: Pick<ReadingMeterOptions, "read" | "write">;
   linkedFolders: {
     watch: WatchFolder;
@@ -1419,7 +1421,6 @@ export function createDocuments(options: DocumentsOptions) {
       const swapped =
         !staged &&
         obsidianVault.retireActivePages(db, job.documentId, result.contentHash, at, {
-          sameHash: result.contentHash === row.content_hash,
           kind: row.kind,
           nextPages: result.outcome === "ready" ? result.pages : [],
           isVersionCited: options.isVersionCited,
@@ -1500,6 +1501,9 @@ export function createDocuments(options: DocumentsOptions) {
     // After the row names this version, so each quote is cited against the pages it came with.
     if (recorded && taken.outcome === "ready" && taken.fileAnnotations) {
       options.fileAnnotations?.(job.documentId, taken.contentHash, taken.fileAnnotations);
+    }
+    if (recorded?.replaced && (taken.outcome === "ready" || taken.outcome === "no-text")) {
+      options.readingChanged?.(job.documentId);
     }
     return recorded;
   }
@@ -3223,6 +3227,7 @@ export function createDocuments(options: DocumentsOptions) {
     pageTexts,
     priorPageTexts: (id: string, hash: string, from: number | null, to: number | null) =>
       pageTexts(id, hash, from, to, 1),
+    isVaultNote: (id: string) => find(id)?.vault_root != null,
 
     keptCitationTexts,
 
@@ -4544,17 +4549,7 @@ export function createDocuments(options: DocumentsOptions) {
 
     /** Whether any live Document has text of a version other than its current one. */
     hasOldVersions(): boolean {
-      return (
-        db.get(
-          `SELECT 1 FROM document_pages dp JOIN documents d ON d.id = dp.document_id
-           WHERE d.deleted_at IS NULL AND dp.content_hash IS NOT d.content_hash
-           UNION ALL
-           SELECT 1 FROM passages p JOIN documents d ON d.id = p.document_id
-           WHERE d.deleted_at IS NULL AND p.deleted_at IS NOT NULL
-             AND p.content_hash IS NOT d.content_hash
-           LIMIT 1`,
-        ) !== undefined || obsidianVault.hasPriorReadingPages(db)
-      );
+      return obsidianVault.hasOldOrPriorVersions(db);
     },
 
     /**

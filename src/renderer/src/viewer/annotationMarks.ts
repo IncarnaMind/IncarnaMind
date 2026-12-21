@@ -6,6 +6,8 @@
  * focus (`AnnotationNoteLayer`).
  */
 import type { Annotation, AnnotationColour } from "../../../core/api";
+import type { SourceUnit } from "../../../core/documents/formats/text";
+import { vaultReadableQuote } from "../../../shared/obsidian";
 import { findQuote, findQuoteOccurrences, type TextRange } from "../../../shared/quoteMatch";
 import { iconMarkup } from "../components/icons";
 import { markText, piecesOf, textNodes } from "./domQuote";
@@ -43,14 +45,32 @@ export function placedRange(
 export function annotationRangesIn(
   text: string,
   annotations: readonly Annotation[],
+  units?: readonly SourceUnit[],
+  vault = false,
 ): AnnotationRange[] {
   const ranges: AnnotationRange[] = [];
   for (const annotation of annotations) {
     if (annotation.missing || annotation.quote.trim() === "") continue;
-    const range = placedRange(text, annotation);
+    let sliceStart = 0;
+    let haystack = text;
+    if (units && annotation.pageFrom !== null) {
+      const to = annotation.pageTo ?? annotation.pageFrom;
+      const span = units.filter((u) => u.page >= (annotation.pageFrom ?? 0) && u.page <= to);
+      const first = span[0];
+      const last = span.at(-1);
+      if (!first || !last) continue;
+      sliceStart = first.start;
+      haystack = text.slice(first.start, last.end);
+    }
+    let range = placedRange(haystack, annotation);
+    if (!range && vault) {
+      const alt = vaultReadableQuote(annotation.quote);
+      if (alt) range = placedRange(haystack, annotation, alt);
+    }
     if (!range) continue;
     ranges.push({
-      ...range,
+      start: range.start + sliceStart,
+      end: range.end + sliceStart,
       id: annotation.id,
       colour: annotation.colour,
       hasNote: annotation.note !== null,

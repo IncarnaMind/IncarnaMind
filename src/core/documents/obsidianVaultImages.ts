@@ -158,6 +158,10 @@ export function createVaultLinkCache<T = unknown>(): VaultLinkCache<T> {
   };
 }
 
+const VAULT_IMAGE_DRIVE_RE = /^[a-zA-Z]:[\\/]/;
+const VAULT_IMAGE_SCHEME_RE =
+  /^(?:[a-zA-Z][a-zA-Z\d+.-]*:(?:\/\/|\/|\\)|(?:file|mailto|data|javascript|vbscript):)/i;
+
 /**
  * Opens an embedded image inside an Obsidian vault by its path relative to the vault root,
  * rejecting anything outside the vault or Linked folder, non-images, and files over MAX_IMAGE_BYTES.
@@ -174,7 +178,11 @@ export async function openVaultImage(
   if (
     vaultRelPath === "" ||
     vaultRelPath.includes("\0") ||
+    vaultRelPath.startsWith("/") ||
+    vaultRelPath.startsWith("\\") ||
     isAbsolute(vaultRelPath) ||
+    VAULT_IMAGE_DRIVE_RE.test(vaultRelPath) ||
+    VAULT_IMAGE_SCHEME_RE.test(vaultRelPath) ||
     parts.includes("..")
   ) {
     throw new NotFoundError({ key: "error.document.noSuchPicture" });

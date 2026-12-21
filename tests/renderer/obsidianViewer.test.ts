@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Document } from "../../src/core/api";
+import { obsidianUnits } from "../../src/core/documents/formats/obsidianUnits";
 import { markdownUnits } from "../../src/core/documents/formats/text";
 import { allItemsOf, shownItems } from "../../src/renderer/src/allItems";
 import type { Findings } from "../../src/renderer/src/finding";
 import type * as Palette from "../../src/renderer/src/palette";
 import { type ScopeLibrary, scopeChoices } from "../../src/renderer/src/scope";
+import { annotationRangesIn } from "../../src/renderer/src/viewer/annotationMarks";
 import type * as ObsidianViewer from "../../src/renderer/src/viewer/obsidianViewer";
 import { parseObsidianNote } from "../../src/shared/obsidian";
 import { documentOf } from "../helpers/storeDocuments";
@@ -113,44 +115,98 @@ describe("Obsidian aliases in Library, ⌘K and @ scope", () => {
   });
 });
 
-describe("Obsidian viewer heading and fallback quote helpers", () => {
-  test("findHeadingIndex matches exact, case-insensitive, Chinese, and missing headings", () => {
+describe("Obsidian viewer heading and Rule 1/2 unit-scoped quote helpers", () => {
+  test("findHeadingIndex matches exact, case-insensitive, Chinese, punctuation-stripped, and missing headings", () => {
     const units = markdownUnits(
-      "# Top\n\nIntro\n\n## Budget Review\n\nNumbers\n\n## 预算评估\n\n金额",
+      "# Top\n\nIntro\n\n## Budget Review\n\nNumbers\n\n## 预算评估\n\n金额\n\n## Step 1: Setup\n\nGo",
     );
     expect(obsidianViewer.findHeadingIndex(units, "Budget Review")).toBe(1);
     expect(obsidianViewer.findHeadingIndex(units, "budget review")).toBe(1);
     expect(obsidianViewer.findHeadingIndex(units, "预算评估")).toBe(2);
+    expect(obsidianViewer.findHeadingIndex(units, "Step 1 Setup")).toBe(3);
+    expect(obsidianViewer.findHeadingIndex(units, "Step 1: Setup")).toBe(3);
     expect(obsidianViewer.findHeadingIndex(units, "Renamed Heading")).toBeNull();
     expect(obsidianViewer.findHeadingIndex(units, undefined)).toBeNull();
   });
 
-  test("fallbackObsidianHighlight finds a pre-upgrade bracketed quote in cleaned body", () => {
-    const raw =
-      "---\ntitle: Note\n---\n\n# Section One\n\nReview the [[Target|clean words]] before approval.";
+  test("annotationRangesIn scopes highlights to their own Unit and reads older bracketed quotes via the vault reader", () => {
+    const raw = [
+      "---",
+      "title: Note",
+      "---",
+      "",
+      "# Acme",
+      "",
+      "The invoice was paid in full on time.",
+      "Review the [[Target|clean words]] before approval.",
+      "",
+      "# Bolt",
+      "",
+      "The invoice was paid in full on time.",
+    ].join("\n");
     const parsed = parseObsidianNote(raw);
-    const units = markdownUnits(parsed.body);
-    const ranges = obsidianViewer.fallbackObsidianHighlight(
+    const units = obsidianUnits(raw, parsed);
+    expect(units).toHaveLength(3);
+    expect(units[0]?.text).toBe("");
+    expect(units[1]?.label?.path).toEqual(["Acme"]);
+    expect(units[2]?.label?.path).toEqual(["Bolt"]);
+
+    const base = {
+      documentId: "doc-1",
+      documentName: "Note",
+      contentHash: "h1",
+      passageId: null,
+      source: "user" as const,
+      colour: "yellow" as const,
+      note: null,
+      author: null,
+      location: { kind: "section" as const, heading: "Acme" },
+      check: "found" as const,
+      checkReason: null,
+      missing: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const ranges = annotationRangesIn(
       parsed.body,
-      units,
-      ["Review the [[Target|clean words]] before approval."],
-      {
-        documentId: "doc-1",
-        request: 1,
-        citation: {
-          contentHash: "h1",
-          check: "found",
-          location: { kind: "section", heading: "Section One" },
+      [
+        {
+          ...base,
+          id: "ann-link",
+          pageFrom: 2,
+          pageTo: 2,
+          quote: "Review the [[Target|clean words]] before approval.",
+          anchor: null,
         },
-      },
+        {
+          ...base,
+          id: "ann-acme",
+          pageFrom: 2,
+          pageTo: 2,
+          quote: "The invoice was paid in full on time.",
+          anchor: null,
+        },
+        {
+          ...base,
+          id: "ann-wrong-unit",
+          pageFrom: 3,
+          pageTo: 3,
+          quote: "Review the [[Target|clean words]] before approval.",
+          anchor: null,
+        },
+      ],
+      units,
+      true,
     );
-    expect(ranges).toHaveLength(1);
-    const first = ranges[0];
-    if (first) {
-      expect(parsed.body.slice(first.start, first.end)).toBe(
-        "Review the clean words before approval.",
-      );
-    }
+    // ann-link and ann-acme match strictly inside Unit 2 (Acme); ann-wrong-unit is NOT drawn in Unit 3.
+    expect(ranges.map((r) => r.id)).toEqual(["ann-acme", "ann-link"]);
+    const linkRange = ranges.find((r) => r.id === "ann-link");
+    const acmeRange = ranges.find((r) => r.id === "ann-acme");
+    expect(parsed.body.slice(linkRange?.start ?? 0, linkRange?.end ?? 0)).toBe(
+      "Review the clean words before approval.",
+    );
+    expect(acmeRange?.start).toBeGreaterThanOrEqual(units[1]?.start ?? 0);
+    expect(acmeRange?.end).toBeLessThanOrEqual(units[1]?.end ?? 0);
   });
 
   test("vaultMembershipKey ignores status/progress updates and other folders, changing only on vault file add/move/remove", () => {

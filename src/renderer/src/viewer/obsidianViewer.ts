@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Document, ResolvedVaultLink, VaultLinkRequest } from "../../../core/api";
 import type { SourceUnit } from "../../../core/documents/formats/text";
-import { type ObsidianNote, parseObsidianNote } from "../../../shared/obsidian";
-import { findQuote } from "../../../shared/quoteMatch";
+import type { ObsidianNote } from "../../../shared/obsidian";
 import { core } from "../core";
-import { useAppStore, type ViewerTarget } from "../store";
-import type { QuoteRange } from "./quoteSteps";
+import { useAppStore } from "../store";
 import { headingIndexes } from "./textHeadings";
 
 const foldHeading = (value: string): string =>
-  value.normalize("NFC").replace(/\s+/g, " ").trim().toLocaleLowerCase("en-US");
+  value
+    .normalize("NFC")
+    .replace(/\[\[|\]\]|%%|[:|#^]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("en-US");
 
 /**
  * Finds the heading index (`data-heading`) matching an Obsidian `#Heading` or `#Parent#Child`
@@ -40,63 +43,6 @@ export function findHeadingIndex(
     if (title === wanted) return index;
   }
   return null;
-}
-
-/**
- * Fallback highlight matching for a pre-upgrade Citation on an Obsidian vault note whose stored
- * quote still contains brackets or whose unit number shifted when front matter left the body (#576).
- */
-export function fallbackObsidianHighlight(
-  body: string,
-  units: readonly SourceUnit[],
-  quotes: readonly string[],
-  target: ViewerTarget,
-): QuoteRange[] {
-  const several = quotes.length > 1;
-  const sectionHeading =
-    target.citation?.location?.kind === "section" ? target.citation.location.heading : null;
-  const matchingUnits = sectionHeading
-    ? units.filter((unit) => {
-        const heading = unit.label?.path?.at(-1);
-        return heading !== undefined && foldHeading(heading) === foldHeading(sectionHeading);
-      })
-    : [];
-  const ranges: QuoteRange[] = [];
-  quotes.forEach((rawQuote, index) => {
-    const cleaned = parseObsidianNote(rawQuote).body.trim();
-    const candidates = cleaned && cleaned !== rawQuote ? [rawQuote, cleaned] : [rawQuote];
-    for (const candidate of candidates) {
-      if (matchingUnits.length > 0) {
-        const first = matchingUnits[0];
-        const last = matchingUnits.at(-1);
-        if (first && last) {
-          const inside = findQuote(body.slice(first.start, last.end), candidate);
-          if (inside) {
-            for (const r of inside) {
-              ranges.push({
-                start: r.start + first.start,
-                end: r.end + first.start,
-                ...(several && { quote: index }),
-              });
-            }
-            return;
-          }
-        }
-      }
-      const anywhere = findQuote(body, candidate);
-      if (anywhere) {
-        for (const r of anywhere) {
-          ranges.push({
-            start: r.start,
-            end: r.end,
-            ...(several && { quote: index }),
-          });
-        }
-        return;
-      }
-    }
-  });
-  return ranges.sort((a, b) => a.start - b.start);
 }
 
 const membershipKeyCache = new WeakMap<readonly Document[], Map<string, string>>();

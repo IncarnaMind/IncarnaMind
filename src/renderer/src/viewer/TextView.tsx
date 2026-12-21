@@ -3,9 +3,10 @@ import type { Document } from "../../../core/api";
 import { decodeDocumentText } from "../../../core/documents/decode";
 import { ExtractionError } from "../../../core/documents/formats/errors";
 import { htmlMarkdown } from "../../../core/documents/formats/html";
+import { obsidianUnits } from "../../../core/documents/formats/obsidianUnits";
 import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
-import { type ObsidianNote, parseObsidianNote } from "../../../shared/obsidian";
+import { type ObsidianNote, parseObsidianNote, vaultReadableQuote } from "../../../shared/obsidian";
 import { applyObsidianMarkup } from "../../../shared/obsidianMarkdown";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
@@ -25,11 +26,7 @@ import { MarkdownBlocks, MarkdownDocumentContext } from "./MarkdownBlocks";
 import { parseMarkdown } from "./markdown";
 import { ObsidianLinkContext } from "./ObsidianEmbed";
 import { ObsidianProperties } from "./ObsidianProperties";
-import {
-  fallbackObsidianHighlight,
-  findHeadingIndex,
-  useObsidianLinkContext,
-} from "./obsidianViewer";
+import { findHeadingIndex, useObsidianLinkContext } from "./obsidianViewer";
 import { PlainText } from "./PlainTextBody";
 import { looksLikeCode } from "./plainText";
 import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./quoteMark";
@@ -168,21 +165,17 @@ export function TextView({ document, target }: { document: Document; target: Vie
       loaded.kind !== "ready"
         ? []
         : markdown
-          ? markdownUnits(viewText, { literal })
+          ? obsidian && !source
+            ? obsidianUnits(loaded.text, obsidian)
+            : markdownUnits(viewText, { literal })
           : lineUnits(viewText),
-    [loaded.kind, markdown, literal, viewText],
+    [loaded, markdown, obsidian, source, literal, viewText],
   );
   const outline = useMemo(() => (markdown ? headingsOf(units) : []), [markdown, units]);
   const reload = () => setAttempt((count) => count + 1);
   const hasPropertiesOnly = obsidian !== null && obsidian.properties.kind !== "none";
   const placeGone =
-    loaded.kind === "ready" &&
-    target.heading === undefined &&
-    citedPlaceGone(target, units.length) &&
-    !(
-      obsidian &&
-      fallbackObsidianHighlight(obsidian.body, units, quotesOf(target), target).length > 0
-    );
+    loaded.kind === "ready" && target.heading === undefined && citedPlaceGone(target, units.length);
 
   return (
     <>
@@ -275,7 +268,10 @@ function TextContent({
   useEffect(() => {
     void loadAnnotations(documentId);
   }, [loadAnnotations, documentId]);
-  const annotations = useMemo(() => annotationRangesIn(text, stored ?? []), [text, stored]);
+  const annotations = useMemo(
+    () => annotationRangesIn(text, stored ?? [], units, obsidian !== null && !source),
+    [text, stored, units, obsidian, source],
+  );
   useSelectionReader(
     useCallback(
       (range) =>
@@ -304,25 +300,30 @@ function TextContent({
   const obsidianLinkCtx = useObsidianLinkContext(documentId, obsidian && !source ? obsidian : null);
   const highlight = useMemo((): readonly QuoteRange[] => {
     const several = quotes.length > 1;
+    const isVault = obsidian !== null && !source;
+    const matchIn = (haystack: string, quote: string): readonly TextRange[] => {
+      const direct = findQuote(haystack, quote);
+      if (direct) return direct;
+      if (isVault) {
+        const alt = vaultReadableQuote(quote);
+        if (alt) return findQuote(haystack, alt) ?? [];
+      }
+      return [];
+    };
     const ranges = quotes.flatMap((quote, index) => {
       const at = (range: TextRange, offset: number): QuoteRange => ({
         start: range.start + offset,
         end: range.end + offset,
         ...(several && { quote: index }),
       });
-      if (target.pageFrom === undefined)
-        return (findQuote(text, quote) ?? []).map((range) => at(range, 0));
+      if (target.pageFrom === undefined) return matchIn(text, quote).map((range) => at(range, 0));
       if (!cited) return [];
-      const inside = findQuote(text.slice(cited.start, cited.end), quote) ?? [];
-      return inside.map((range) => at(range, cited.start));
+      return matchIn(text.slice(cited.start, cited.end), quote).map((range) =>
+        at(range, cited.start),
+      );
     });
-    if (ranges.length > 0) return ranges.sort((a, b) => a.start - b.start);
-    if (obsidian && !source && quotes.length > 0) {
-      const fallback = fallbackObsidianHighlight(text, units, quotes, target);
-      if (fallback.length > 0) return fallback;
-    }
-    return NO_HIGHLIGHT;
-  }, [text, quotes, target, cited, obsidian, source, units]);
+    return ranges.length > 0 ? ranges.sort((a, b) => a.start - b.start) : NO_HIGHLIGHT;
+  }, [text, quotes, target.pageFrom, cited, obsidian, source]);
   const blocks = useMemo(() => {
     if (!markdown) return null;
     const parsed = parseMarkdown(text, { literal });

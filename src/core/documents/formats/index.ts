@@ -14,6 +14,7 @@ import { extractCsv } from "./csv";
 import { extractDocx } from "./docx";
 import { ExtractionError } from "./errors";
 import { readHtml } from "./html";
+import { obsidianUnits } from "./obsidianUnits";
 import { extractPptx } from "./pptx";
 import { rtfMarkdown } from "./rtf";
 import { lineUnits, markdownUnits } from "./text";
@@ -83,16 +84,17 @@ export async function readUnits(
       // The Units' offsets in the file are for the viewer; what is stored is the Unit itself.
       // A converted RTF or HTML file's own lines are words, not Markdown structure (#762).
       let aliases: string[] | undefined;
-      let text = read.text;
+      let units: ReturnType<typeof markdownUnits>;
       if (kind === "markdown" && options.obsidianVault === true) {
         const parsed = parseObsidianNote(read.text);
-        text = parsed.body;
         if (parsed.aliases.length > 0) aliases = parsed.aliases;
+        units = obsidianUnits(read.text, parsed);
+      } else {
+        units =
+          kind === "text"
+            ? lineUnits(read.text)
+            : markdownUnits(read.text, { literal: kind === "rtf" || kind === "html" });
       }
-      const units =
-        kind === "text"
-          ? lineUnits(text)
-          : markdownUnits(text, { literal: kind === "rtf" || kind === "html" });
       const damaged =
         "damaged" in read ? read.damaged : read.unsure && read.text.includes("\ufffd");
       return {

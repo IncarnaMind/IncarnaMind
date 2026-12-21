@@ -11,8 +11,9 @@ import {
   type VaultLinkCache,
 } from "./obsidianVaultImages";
 
-const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
-const DRIVE_PATH_RE = /^[a-zA-Z]:/;
+const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+.-]*:(?:\/\/|\/|\\)/;
+const SPECIAL_SCHEME_RE = /^(?:file|mailto|data|javascript|vbscript):/i;
+const DRIVE_PATH_RE = /^[a-zA-Z]:[\\/]/;
 const PDF_PAGE_RE = /(?:^|&)page=(\d+)(?:&|$)/i;
 
 const depthOf = (rel: string): number => {
@@ -35,7 +36,8 @@ function normalizeInVault(baseDir: string, rawTarget: string): string | null {
     rawTarget.startsWith("/") ||
     rawTarget.startsWith("\\") ||
     DRIVE_PATH_RE.test(rawTarget) ||
-    URI_SCHEME_RE.test(rawTarget)
+    URI_SCHEME_RE.test(rawTarget) ||
+    SPECIAL_SCHEME_RE.test(rawTarget)
   ) {
     return null;
   }

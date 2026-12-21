@@ -12,6 +12,11 @@ export interface ObsidianSpan {
   height?: number;
 }
 
+export interface CodeRange {
+  start: number;
+  end: number;
+}
+
 export interface TransformState {
   out: string;
   spans: ObsidianSpan[];
@@ -19,6 +24,7 @@ export interface TransformState {
 }
 
 const EMBED_SIZE_RE = /^(\d+)(?:x(\d+))?$/;
+const isSpace = (char: string | undefined): boolean => !char || /\s/u.test(char);
 
 function fileNameOf(target: string): string {
   const normalized = target.replaceAll("\\", "/").replace(/\/+$/, "");
@@ -85,26 +91,38 @@ function embedDisplay(target: string, subpath: string | undefined): string {
   return subpath ? subpath.replace(/^\^/, "") : "";
 }
 
-function findCloseDouble(text: string, from: number, close: string): number {
-  for (let i = from; i + 1 < text.length; i++) {
-    if (text[i] === "\\") {
+function codeRangeContaining(ranges: readonly CodeRange[], pos: number): CodeRange | undefined {
+  for (const range of ranges) {
+    if (range.end <= pos) continue;
+    return pos >= range.start ? range : undefined;
+  }
+  return undefined;
+}
+
+function findOutsideCode(
+  text: string,
+  from: number,
+  to: number,
+  pair: string,
+  codeRanges: readonly CodeRange[],
+  skipEscapes: boolean,
+  requireNonSpaceBefore = false,
+): number {
+  let codeIdx = 0;
+  for (let i = from; i + 1 < to; i++) {
+    while (codeIdx < codeRanges.length && (codeRanges[codeIdx] as CodeRange).end <= i) codeIdx++;
+    const cr = codeRanges[codeIdx];
+    if (cr && i >= cr.start && i < cr.end) {
+      i = cr.end - 1;
+      continue;
+    }
+    if (skipEscapes && text[i] === "\\") {
       i++;
       continue;
     }
-    if (text[i] === close[0] && text[i + 1] === close[1]) return i;
-  }
-  return -1;
-}
-
-function findInlineCodeClose(text: string, from: number, ticks: number): number {
-  let at = from;
-  while (at < text.length) {
-    const found = text.indexOf("`", at);
-    if (found < 0) return -1;
-    let run = 1;
-    while (text[found + run] === "`") run++;
-    if (run === ticks) return found;
-    at = found + run;
+    if (text[i] === pair[0] && text[i + 1] === pair[1]) {
+      if (!requireNonSpaceBefore || (i > from && !isSpace(text[i - 1]))) return i;
+    }
   }
   return -1;
 }
@@ -114,6 +132,7 @@ export function transformObsidianLine(
   state: TransformState,
   quotePrefix: string,
   allowEmbedLineBreak: boolean,
+  codeRanges: readonly CodeRange[] = [],
 ): void {
   let at = 0;
 
@@ -127,10 +146,21 @@ export function transformObsidianLine(
 
   const emitInline = (text: string, from: number, to: number, nested: boolean) => {
     let i = from;
+    let noCloseBracket = false;
+    let noCloseHighlight = false;
     while (i < to) {
+      const cr = codeRangeContaining(codeRanges, i);
+      if (cr) {
+        const end = Math.min(cr.end, to);
+        // Code ranges stay verbatim; `%%` inside code neither opens nor closes a comment.
+        if (!state.inComment) state.out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+
       if (state.inComment) {
-        const close = text.indexOf("%%", i);
-        if (close < 0 || close + 2 > to) return;
+        const close = findOutsideCode(text, i, to, "%%", codeRanges, false);
+        if (close < 0) return;
         state.inComment = false;
         i = close + 2;
         continue;
@@ -152,23 +182,9 @@ export function transformObsidianLine(
         }
       }
 
-      if (ch === "`") {
-        let ticks = 1;
-        while (i + ticks < to && text[i + ticks] === "`") ticks++;
-        const close = findInlineCodeClose(text.slice(0, to), i + ticks, ticks);
-        if (close >= 0) {
-          state.out += text.slice(i, close + ticks);
-          i = close + ticks;
-          continue;
-        }
-        state.out += text.slice(i, i + ticks);
-        i += ticks;
-        continue;
-      }
-
       if (ch === "%" && text[i + 1] === "%") {
-        const close = text.indexOf("%%", i + 2);
-        if (close >= 0 && close + 2 <= to) {
+        const close = findOutsideCode(text, i + 2, to, "%%", codeRanges, false);
+        if (close >= 0) {
           const after = close + 2;
           if (state.out.endsWith(" ") && text[after] === " ") i = after + 1;
           else i = after;
@@ -178,9 +194,11 @@ export function transformObsidianLine(
         return;
       }
 
-      if (ch === "!" && text[i + 1] === "[" && text[i + 2] === "[") {
-        const close = findCloseDouble(text, i + 3, "]]");
-        if (close >= 0 && close + 2 <= to) {
+      if (!noCloseBracket && ch === "!" && text[i + 1] === "[" && text[i + 2] === "[") {
+        const close = findOutsideCode(text, i + 3, to, "]]", codeRanges, true);
+        if (close < 0) {
+          noCloseBracket = true;
+        } else {
           const inner = text.slice(i + 3, close);
           if (inner.trim() !== "") {
             const { target, subpath, alias } = splitWikiParts(inner);
@@ -218,9 +236,11 @@ export function transformObsidianLine(
         }
       }
 
-      if (ch === "[" && text[i + 1] === "[") {
-        const close = findCloseDouble(text, i + 2, "]]");
-        if (close >= 0 && close + 2 <= to) {
+      if (!noCloseBracket && ch === "[" && text[i + 1] === "[") {
+        const close = findOutsideCode(text, i + 2, to, "]]", codeRanges, true);
+        if (close < 0) {
+          noCloseBracket = true;
+        } else {
           const inner = text.slice(i + 2, close);
           if (inner.trim() !== "") {
             const { target, subpath, alias, hasPipe } = splitWikiParts(inner);
@@ -241,9 +261,19 @@ export function transformObsidianLine(
         }
       }
 
-      if (!nested && ch === "=" && text[i + 1] === "=" && text[i + 2] !== "=") {
-        const close = findCloseDouble(text, i + 2, "==");
-        if (close > i + 2 && close + 2 <= to) {
+      if (
+        !nested &&
+        !noCloseHighlight &&
+        ch === "=" &&
+        text[i + 1] === "=" &&
+        i + 2 < to &&
+        text[i + 2] !== "=" &&
+        !isSpace(text[i + 2])
+      ) {
+        const close = findOutsideCode(text, i + 2, to, "==", codeRanges, true, true);
+        if (close < 0) {
+          noCloseHighlight = true;
+        } else if (close > i + 2) {
           const spanStart = state.out.length;
           emitInline(text, i + 2, close, true);
           const spanEnd = state.out.length;
@@ -260,7 +290,12 @@ export function transformObsidianLine(
     }
   };
 
-  if (quotePrefix && line.startsWith(quotePrefix) && !state.inComment) {
+  if (
+    quotePrefix &&
+    line.startsWith(quotePrefix) &&
+    !state.inComment &&
+    !codeRangeContaining(codeRanges, 0)
+  ) {
     state.out += quotePrefix;
     at = quotePrefix.length;
   }

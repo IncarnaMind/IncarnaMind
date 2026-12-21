@@ -82,6 +82,7 @@ import {
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
   fileTimeMoved,
+  holdsAny,
   IDENTITY_COLUMNS,
   identityValues,
   isRacilyClean,
@@ -90,6 +91,7 @@ import {
   type PassRequest,
   PLACE_COLUMNS,
   type Place,
+  parseLinkedFolderId,
   placeDiffers,
   placeValues,
   queryDocumentsUnder,
@@ -99,7 +101,12 @@ import {
 } from "./libraryHelpers";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
-import { markdownVaultRoot, vaultTransition } from "./obsidianVault";
+import {
+  markdownVaultRoot,
+  updateUnchangedKnownRow,
+  vaultRootForFile,
+  vaultTransition,
+} from "./obsidianVault";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
 import type { WatchFolder } from "./watcher";
 
@@ -133,9 +140,6 @@ const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, f
   file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
-
-/** At most this many of a Linked folder's files are looked for in a folder offered as its new place. */
-const LOCATE_SAMPLE = 100;
 
 interface LinkedFolderRow {
   id: string;
@@ -227,32 +231,6 @@ export interface LibraryOptions {
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
   owner: LinkedFolderRow | null;
-}
-
-/**
- * Whether `folder` holds one of a Linked folder's files at its relative path,
- * those whose file was last seen first: a few of them are enough to tell the
- * folder it moved to from a wrong one, which would leave all of them missing.
- */
-async function holdsAny(
-  folder: string,
-  documents: readonly { relative_path: string; file_status: string }[],
-): Promise<boolean> {
-  const sample = [...documents]
-    .sort((a, b) => Number(a.file_status === "missing") - Number(b.file_status === "missing"))
-    .slice(0, LOCATE_SAMPLE);
-  for (const each of sample) {
-    if (await statFile(pathIn(folder, each.relative_path)).catch(() => undefined)) return true;
-  }
-  return false;
-}
-
-/** A Linked folder's id, as the API takes it. */
-function parseLinkedFolderId(idInput: unknown): string {
-  if (typeof idInput !== "string" || idInput === "") {
-    throw new InvalidInputError("A Linked folder id is required.");
-  }
-  return idInput;
 }
 
 export function createLibrary(options: LibraryOptions) {
@@ -622,13 +600,18 @@ export function createLibrary(options: LibraryOptions) {
         return true;
       }
       if (closed) return true;
-      const vaultUpdate = vault.changed && !file.onlineOnly;
-      const nextVaultRoot = file.onlineOnly ? row.vault_root : vault.next;
-      if (placeChanged || vaultUpdate || row.file_status !== "available") {
-        db.run(
-          `UPDATE documents SET ${PLACE_COLUMNS}, vault_root = ?, file_status = 'available', updated_at = ? WHERE id = ?`,
-          [...placeValues(place), nextVaultRoot, now(), row.id],
-        );
+      if (
+        updateUnchangedKnownRow(
+          db,
+          PLACE_COLUMNS,
+          row,
+          placeValues(place),
+          vault,
+          placeChanged,
+          file.onlineOnly,
+          now(),
+        )
+      ) {
         changes.announced.add(row.id);
       }
       if (placeChanged) noteMoved(row, place, changes);
@@ -681,8 +664,9 @@ export function createLibrary(options: LibraryOptions) {
     if (shown) changes.announced.add(row.id);
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
-    // A new version (or vault transition) is processed; its text replaces the old one's in search once indexed.
-    if (newVersion || vault.changed) hooks.process(row.id, true, hashed.contentHash);
+    // A new version (or vault transition) is processed; a vault change skips hash coalescing so an in-flight read still re-reads cleanly.
+    if (vault.changed) hooks.process(row.id, true);
+    else if (newVersion) hooks.process(row.id, true, hashed.contentHash);
     else if (current.status === "queued" || current.status === "extracting") {
       hooks.stillQueued(row.id, hashed.contentHash);
     }
@@ -1886,6 +1870,7 @@ export function createLibrary(options: LibraryOptions) {
           const inFolder = ownerOf(real, linked);
           const owner =
             inFolder && !ignoreOf(inFolder)(relativePath(inFolder.path, real)) ? inFolder : null;
+          const vaultRoot = await vaultRootForFile(kind, owner?.path ?? null, real);
           const file: Found = {
             path: real,
             kind,
@@ -1893,6 +1878,7 @@ export function createLibrary(options: LibraryOptions) {
             mtimeMs: info.mtimeMs,
             onlineOnly: false,
             owner,
+            ...(vaultRoot !== null && { vaultRoot }),
           };
           const existing = documentAt(real);
           if (existing) {

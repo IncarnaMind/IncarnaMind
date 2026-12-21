@@ -1,3 +1,5 @@
+import { vaultReadableQuote } from "../../shared/obsidian";
+import type { TextRange } from "../../shared/quoteMatch";
 import { transcriptCueLines } from "../../shared/units";
 import type { CitationLocation, CitationRecheck, Document, TranscriptSpeakers } from "../api";
 import type { PageText } from "../documents/passages";
@@ -15,6 +17,8 @@ export interface RecheckDocuments {
   pageTexts: AnswerDocuments["pageTexts"];
   /** Pre-re-read Units kept for cited versions whose reading changed on the same bytes (#576). */
   priorPageTexts?: AnswerDocuments["pageTexts"];
+  /** Whether a live Document is a Markdown note inside an Obsidian vault (#576). */
+  isVaultNote?(documentId: string): boolean;
   /** A live Document's name as the app shows it, which words in quotation marks may give (#2504). */
   documentName(documentId: string): string | null;
   /** Who's who in a Transcript (#138): who speaks each line now; null for none. */
@@ -116,10 +120,57 @@ export function withPriorFallback<T extends { check: string }>(
   documentId: string,
   contentHash: string,
   run: (units?: PageText[]) => T | null,
-): T | null {
+): { value: T; units?: readonly PageText[] } | null {
   const checked = run();
-  if (checked?.check === "found") return checked;
+  if (checked?.check === "found") return { value: checked };
   const prior = priorUnitsOf(documents, documentId, contentHash);
   const retry = prior ? run(prior) : null;
-  return retry?.check === "found" ? retry : checked;
+  if (retry?.check === "found") return { value: retry, units: prior ?? undefined };
+  return checked ? { value: checked } : null;
+}
+
+/** Filters `units` to `[pageFrom, pageTo]`, or returns all when either end is null. */
+export function unitsInRange(
+  units: readonly PageText[],
+  range: { pageFrom: number | null; pageTo: number | null },
+): PageText[] {
+  return units.filter(
+    (unit) =>
+      range.pageFrom === null ||
+      range.pageTo === null ||
+      (unit.page !== null && unit.page >= range.pageFrom && unit.page <= range.pageTo),
+  );
+}
+
+/** Retries a quote match in the same Unit with its vault-readable text when on a vault note (#576). */
+export function matchWithVaultFallback(
+  documents: RecheckDocuments,
+  documentId: string,
+  quote: string,
+  match: (q: string) => TextRange[] | null,
+  allowVault = true,
+): TextRange[] | null {
+  const direct = match(quote);
+  if (direct || !allowVault || !documents.isVaultNote?.(documentId)) return direct;
+  const alt = vaultReadableQuote(quote);
+  return alt ? match(alt) : null;
+}
+
+/** Retries a selection's `placesIn` lookup in the same Unit with vault-readable text (#576). */
+export function placesWithVaultFallback(
+  documents: RecheckDocuments,
+  documentId: string,
+  text: string,
+  around: { before?: string; after?: string },
+  find: (needle: string, ctx: { before?: string; after?: string }) => TextRange[][],
+): { places: TextRange[][]; text: string } {
+  const direct = find(text, around);
+  if (direct.length > 0 || !documents.isVaultNote?.(documentId)) return { places: direct, text };
+  const alt = vaultReadableQuote(text);
+  if (!alt) return { places: direct, text };
+  const altAround = {
+    before: around.before ? (vaultReadableQuote(around.before) ?? around.before) : undefined,
+    after: around.after ? (vaultReadableQuote(around.after) ?? around.after) : undefined,
+  };
+  return { places: find(alt, altAround), text: alt };
 }

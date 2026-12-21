@@ -632,6 +632,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
   const inlines: Inline[] = [];
   let textStart = start;
   let at = start;
+  const lastCloseBracket = source.lastIndexOf("]", end - 1);
   const flush = (upTo: number) => {
     if (textStart < upTo) inlines.push({ kind: "text", start: textStart, end: upTo });
   };
@@ -730,7 +731,7 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     if (char === "[" || (char === "!" && source[at + 1] === "[")) {
       const image = char === "!";
       const open = image ? at + 1 : at;
-      const closeBracket = closingBracket(source, open, end);
+      const closeBracket = open < lastCloseBracket ? closingBracket(source, open, end) : -1;
       if (closeBracket >= 0) {
         let href: string | undefined;
         let after = closeBracket + 1;

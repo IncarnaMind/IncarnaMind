@@ -4,6 +4,10 @@ import { CORE_SCHEMA, load } from "js-yaml";
 export const MAX_FRONT_MATTER_SIZE = 64 * 1024;
 /** Maximum total values counted while walking parsed YAML (including through aliases). */
 export const MAX_FRONT_MATTER_VALUES = 2_000;
+/** Maximum length of one alias (guards recursive pinyin reading expansion in `matcher.ts`). */
+export const MAX_ALIAS_LENGTH = 200;
+/** Maximum number of aliases extracted from one note. */
+export const MAX_ALIASES = 50;
 const MAX_FRONT_MATTER_DEPTH = 64;
 
 export type ObsidianPropertyScalar =
@@ -90,7 +94,10 @@ function toPropertyValue(value: unknown): ObsidianPropertyValue {
 function scalarAlias(value: unknown): string | null {
   if (typeof value === "string") {
     const trimmed = value.trim();
-    return trimmed === "" ? null : trimmed;
+    if (trimmed === "") return null;
+    return trimmed.length > MAX_ALIAS_LENGTH
+      ? trimmed.slice(0, MAX_ALIAS_LENGTH).trim() || null
+      : trimmed;
   }
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
@@ -100,6 +107,7 @@ function extractAliases(record: Record<string, unknown>): string[] {
   const seen = new Set<string>();
   const aliases: string[] = [];
   const add = (raw: unknown) => {
+    if (aliases.length >= MAX_ALIASES) return;
     const text = scalarAlias(raw);
     if (text === null || seen.has(text)) return;
     seen.add(text);

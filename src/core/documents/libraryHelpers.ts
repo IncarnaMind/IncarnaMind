@@ -2,9 +2,10 @@ import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
+import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
-import { type FileIdentity, parentOf } from "./files";
+import { type FileIdentity, parentOf, pathIn, statFile } from "./files";
 
 /** A folder is laid out flat when this share of its folders with files hold exactly one. */
 const FLAT_SHARE = 0.9;
@@ -289,3 +290,30 @@ export async function entryAt(path: string): Promise<Stats | null> {
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */
 export const closeInSize = (a: number, b: number): boolean =>
   Math.abs(a - b) <= Math.max(EDITED_SIZE_BYTES, EDITED_SIZE_SHARE * Math.max(a, b));
+
+const LOCATE_SAMPLE = 100;
+
+/**
+ * Whether `folder` holds one of a Linked folder's files at its relative path,
+ * those whose file was last seen first.
+ */
+export async function holdsAny(
+  folder: string,
+  documents: readonly { relative_path: string; file_status: string }[],
+): Promise<boolean> {
+  const sample = [...documents]
+    .sort((a, b) => Number(a.file_status === "missing") - Number(b.file_status === "missing"))
+    .slice(0, LOCATE_SAMPLE);
+  for (const each of sample) {
+    if (await statFile(pathIn(folder, each.relative_path)).catch(() => undefined)) return true;
+  }
+  return false;
+}
+
+/** A Linked folder's id, as the API takes it. */
+export function parseLinkedFolderId(idInput: unknown): string {
+  if (typeof idInput !== "string" || idInput === "") {
+    throw new InvalidInputError("A Linked folder id is required.");
+  }
+  return idInput;
+}

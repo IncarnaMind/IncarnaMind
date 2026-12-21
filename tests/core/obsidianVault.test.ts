@@ -130,9 +130,10 @@ describe("Obsidian vault support (#576)", () => {
     expect(byZhAlias.map((hit) => hit.documentId)).toContain(zhPlan?.id);
 
     // Citation check of a sentence containing [[Reference Note|supplier schedule]] quotes "supplier schedule" and passes.
+    // Front matter occupies blank Unit 1, so # Overview starts at Unit 2 (Rule 1).
     const cited = await core.citeSelection({
       documentId: overview?.id ?? "",
-      parts: [{ unit: 1, text: "Review the supplier schedule before signing the vendor order." }],
+      parts: [{ unit: 2, text: "Review the supplier schedule before signing the vendor order." }],
     });
     expect(cited.check).toBe("found");
     expect(cited.quote).toContain("supplier schedule");
@@ -575,7 +576,7 @@ describe("Obsidian vault support (#576)", () => {
 
     const cleanCited = await core.citeSelection({
       documentId: doc.id,
-      parts: [{ unit: 1, text: "Review the clean words before approval." }],
+      parts: [{ unit: rawUnit, text: "Review the clean words before approval." }],
     });
     expect(cleanCited.check).toBe("found");
     const cleanAttrs = {

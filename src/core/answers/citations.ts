@@ -83,7 +83,7 @@ import { unsureSpansIn } from "../documents/scan/layout";
 import type { WindowedPassage } from "../documents/search";
 import { writtenInCjk } from "../documents/textLanguage";
 import { asAttribute, fromData, type PromptTag, tagged } from "../promptData";
-import { diffSteps, splitWords } from "../proposals/diff";
+import { changedParts, changedWordCount as wordCount } from "./changedParts";
 import {
   type ContextCitation,
   type ContextCitations,
@@ -115,10 +115,13 @@ import {
 import { readDocumentPages } from "./readDocumentPages";
 import {
   isRowsSpan,
+  matchWithVaultFallback,
   notOnPages,
   onlyGrew,
+  placesWithVaultFallback,
   priorUnitsOf,
   type RecheckDocuments,
+  unitsInRange,
   withPriorFallback,
 } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
@@ -811,10 +814,15 @@ function quotedWordsPlaceIn(
   contentHash: string,
   range: PageRange,
   location: CitationLocation | null | undefined,
+  overrideUnits?: readonly PageText[],
 ): QuotedWordsPlace {
-  const all = documents.pageTexts(documentId, contentHash, null, null);
+  const all = overrideUnits
+    ? [...overrideUnits]
+    : documents.pageTexts(documentId, contentHash, null, null);
   const matching = matchingOf(all);
-  const units = documents.pageTexts(documentId, contentHash, range.pageFrom, range.pageTo);
+  const units = overrideUnits
+    ? unitsInRange(all, range)
+    : documents.pageTexts(documentId, contentHash, range.pageFrom, range.pageTo);
   return {
     units,
     matching,
@@ -827,11 +835,19 @@ function quotedWordsPlaceIn(
             matching,
             documents.speakersOf?.(documentId) ?? null,
           )
-        : quoteInUnits(units, words, matching),
+        : matchWithVaultFallback(
+            documents,
+            documentId,
+            words,
+            (q) => quoteInUnits(units, q, matching),
+            !overrideUnits,
+          ),
     documentName: documents.documentName(documentId),
     throughNextUnit: () =>
       range.pageFrom !== null && range.pageFrom === range.pageTo
-        ? documents.pageTexts(documentId, contentHash, range.pageFrom, range.pageTo + 1)
+        ? overrideUnits
+          ? unitsInRange(all, { pageFrom: range.pageFrom, pageTo: range.pageTo + 1 })
+          : documents.pageTexts(documentId, contentHash, range.pageFrom, range.pageTo + 1)
         : null,
     titleRows: (sheet) => titleRowsOf(all, sheet),
     cantCheck: false,
@@ -853,10 +869,18 @@ function withQuotedWords(
   location: CitationLocation | null | undefined,
   asked: QuotedWordsCheck | null | undefined,
   check: CheckResult,
+  overrideUnits?: readonly PageText[],
 ): CheckResult {
   if (check.check !== "found" || !asked || !("answer" in asked)) return check;
   const words = asked.answer.map((piece) => piece.text).join("");
-  const place = quotedWordsPlaceIn(documents, documentId, contentHash, range, location);
+  const place = quotedWordsPlaceIn(
+    documents,
+    documentId,
+    contentHash,
+    range,
+    location,
+    overrideUnits,
+  );
   const verdict = quotedWordsVerdict(words, [place], []).kind;
   return verdict === "not-found" || verdict === "translation"
     ? { check: "not-found", checkReason: "quoted-words-not-on-pages" }
@@ -875,7 +899,7 @@ export function recheckCitation(
   documents: RecheckDocuments,
   input: Rechecked & Pick<CitationToRecheck, "contentHash" | "quotedWords">,
 ): CitationRecheck {
-  const quoteOnly = recheckInCurrent(documents, input);
+  const { recheck: quoteOnly, units: currentUnits } = recheckInCurrentWithReading(documents, input);
   const now =
     quoteOnly.contentHash === null
       ? quoteOnly
@@ -889,6 +913,7 @@ export function recheckCitation(
             input.location,
             input.quotedWords,
             quoteOnly,
+            currentUnits,
           ),
         };
   const quoted = input.contentHash ?? "";
@@ -910,7 +935,8 @@ export function recheckCitation(
         input,
         input.location,
         input.quotedWords,
-        inQuoted,
+        inQuoted.value,
+        inQuoted.units,
       ),
     changed:
       quoteOnly.check === "not-found"
@@ -923,7 +949,7 @@ function checkInVersion(
   documents: RecheckDocuments,
   input: Rechecked,
   contentHash: string,
-): CheckResult | null {
+): { value: CheckResult; units?: readonly PageText[] } | null {
   return withPriorFallback(documents, input.documentId, contentHash, (overrideUnits) => {
     const version = versionOf(documents, input.documentId, contentHash, overrideUnits);
     // That version's text is no longer kept: the check made when it was cited stands.
@@ -931,18 +957,20 @@ function checkInVersion(
     const range = { pageFrom: input.pageFrom, pageTo: input.pageTo };
     const quote = cleanQuote(input.quote);
     const pages = version.inRange(range);
+    const speakers = documents.speakersOf?.(input.documentId) ?? null;
+    const findIn = () =>
+      matchWithVaultFallback(
+        documents,
+        input.documentId,
+        quote,
+        (q) => quoteForRecheck(pages, q, version.matching, input.location, true, speakers),
+        !overrideUnits,
+      );
     if (isRowsSpan(pages, input.location, MAX_CITED_PAGES)) {
       if (pages.every((page) => page.text.trim() === "")) {
         return { check: "cant-check", checkReason: "no-text" };
       }
-      const found = quoteForRecheck(
-        pages,
-        quote,
-        version.matching,
-        input.location,
-        true,
-        documents.speakersOf?.(input.documentId) ?? null,
-      );
+      const found = findIn();
       if (!found) return NOT_ON_PAGES;
       const unsure = unsureWordsCovered(pages, found);
       return unsure.length > 0
@@ -957,22 +985,19 @@ function checkInVersion(
       pages,
       lostLigatures: version.matching.lostLigatures ?? false,
     });
-    return result.check === "found" &&
-      !quoteForRecheck(
-        pages,
-        quote,
-        version.matching,
-        input.location,
-        true,
-        documents.speakersOf?.(input.documentId) ?? null,
-      )
-      ? NOT_ON_PAGES
-      : result;
+    if (result.check === "found") return findIn() ? result : NOT_ON_PAGES;
+    if (!overrideUnits && result.checkReason === "quote-not-on-pages") {
+      const found = findIn();
+      if (found) {
+        const unsure = unsureWordsCovered(pages, found);
+        return unsure.length > 0
+          ? { check: "cant-check", checkReason: "unsure-word", unsure }
+          : FOUND;
+      }
+    }
+    return result;
   });
 }
-
-const holdsWord = (token: string) => /[\p{L}\p{N}]/u.test(token);
-const wordCount = (text: string) => splitWords(text).filter(holdsWord).length;
 
 /** At least this share of a quote's words stays at its place for the words there now to be its words, changed. */
 const LEAST_KEPT = 0.5;
@@ -1024,105 +1049,20 @@ function changedQuote(
   return now?.check === "found" ? { parts, now: { ...now, quote: words } } : null;
 }
 
-type Segment = { same: string } | { removed: string; added: string };
-
-function changedParts(
-  oldText: string,
-  newText: string,
-  start: number,
-  end: number,
-): ChangedQuote["parts"] {
-  const a = splitWords(oldText);
-  const b = splitWords(newText);
-  const steps = diffSteps(a, b);
-  const segments: Segment[] = [];
-  const keep = (text: string) => {
-    const last = segments.at(-1);
-    if (last && "same" in last) last.same += text;
-    else if (text !== "") segments.push({ same: text });
-  };
-  const inQuote = (token: string, at: number) =>
-    token.slice(Math.max(0, start - at), Math.max(0, Math.min(token.length, end - at)));
-  let x = 0;
-  let i = 0;
-  let j = 0;
-  for (let step = 0; step < steps.length; ) {
-    if (steps[step] === "equal") {
-      const token = a[i++] ?? "";
-      j++;
-      keep(inQuote(token, x));
-      x += token.length;
-      step++;
-      continue;
-    }
-    const from = x;
-    let removed = "";
-    let added = "";
-    for (; step < steps.length && steps[step] !== "equal"; step++) {
-      if (steps[step] === "insert") {
-        added += b[j++] ?? "";
-        continue;
-      }
-      const token = a[i++] ?? "";
-      removed += inQuote(token, x);
-      x += token.length;
-    }
-    // Words put in where nothing was taken out belong to the quote only inside it.
-    const touches = from === x ? start < from && from < end : from < end && x > start;
-    if (touches) segments.push({ removed, added });
-  }
-  // Changes with only spaces and marks kept between them read as one: "sixty (60)" became
-  // "forty-five (45)", not "sixty" became "forty-five" and "60" became "45".
-  const joined: Segment[] = [];
-  for (const [index, segment] of segments.entries()) {
-    const before = joined.at(-1);
-    const next = segments[index + 1];
-    const between = "same" in segment && next && "removed" in next && !holdsWord(segment.same);
-    const change = "same" in segment ? { removed: segment.same, added: segment.same } : segment;
-    if (before && "removed" in before && (between || "removed" in segment)) {
-      joined[joined.length - 1] = {
-        removed: before.removed + change.removed,
-        added: before.added + change.added,
-      };
-    } else joined.push(segment);
-  }
-  // A bracket or quotation mark against a change goes with it: "(60)", not "(60" and ")".
-  for (const [index, segment] of joined.entries()) {
-    const before = joined[index - 1];
-    const after = joined[index + 1];
-    if (!("removed" in segment)) continue;
-    const lead =
-      before && "same" in before ? (/[\p{Ps}\p{Pi}"]+$/u.exec(before.same)?.[0] ?? "") : "";
-    const tail = after && "same" in after ? (/^[\p{Pe}\p{Pf}"]+/u.exec(after.same)?.[0] ?? "") : "";
-    if (before && "same" in before)
-      before.same = before.same.slice(0, before.same.length - lead.length);
-    if (after && "same" in after) after.same = after.same.slice(tail.length);
-    segment.removed = lead + segment.removed + tail;
-    segment.added = lead + segment.added + tail;
-  }
-  const first = joined[0];
-  const last = joined.at(-1);
-  if (first && "same" in first) first.same = first.same.trimStart();
-  if (last && "same" in last) last.same = last.same.trimEnd();
-  return joined.flatMap((segment): ChangedQuote["parts"] =>
-    "same" in segment
-      ? segment.same === ""
-        ? []
-        : [{ kind: "same", text: segment.same }]
-      : [
-          ...(segment.removed ? [{ kind: "removed" as const, text: segment.removed }] : []),
-          ...(segment.added ? [{ kind: "added" as const, text: segment.added }] : []),
-        ],
-  );
-}
-
 function recheckInCurrent(
   documents: RecheckDocuments,
   input: Rechecked & { contentHash?: string | null },
 ): CitationRecheck {
+  return recheckInCurrentWithReading(documents, input).recheck;
+}
+
+function recheckInCurrentWithReading(
+  documents: RecheckDocuments,
+  input: Rechecked & { contentHash?: string | null },
+): { recheck: CitationRecheck; units?: readonly PageText[] } {
   const cited = { pageFrom: input.pageFrom, pageTo: input.pageTo };
   const contentHash = documents.currentVersion(input.documentId);
-  if (contentHash === null) return removedFrom(cited);
+  if (contentHash === null) return { recheck: removedFrom(cited) };
   const quote = cleanQuote(input.quote);
   const version = versionOf(documents, input.documentId, contentHash);
   const { units, matching, inRange } = version;
@@ -1132,8 +1072,29 @@ function recheckInCurrent(
       : undefined;
   const result = (check: CheckResult, range: PageRange, found?: readonly TextRange[]) =>
     version.result(check, range, quote, found, location);
+  const tryPrior = (): { recheck: CitationRecheck; units: readonly PageText[] } | null => {
+    if (quote === "" || (input.contentHash && input.contentHash !== contentHash)) return null;
+    const prior = priorUnitsOf(documents, input.documentId, contentHash);
+    if (!prior) return null;
+    const pv = versionOf(documents, input.documentId, contentHash, prior);
+    const pr = pv.inRange(cited);
+    const pf =
+      pr.length > 0
+        ? quoteForRecheck(
+            pr,
+            quote,
+            pv.matching,
+            input.location,
+            true,
+            documents.speakersOf?.(input.documentId) ?? null,
+          )
+        : null;
+    return pf ? { recheck: pv.result(FOUND, cited, quote, pf, location), units: prior } : null;
+  };
   if (units.every((unit) => unit.text.trim() === "")) {
-    return result({ check: "cant-check", checkReason: "no-text" }, cited);
+    return (
+      tryPrior() ?? { recheck: result({ check: "cant-check", checkReason: "no-text" }, cited) }
+    );
   }
   const range = inRange(cited);
   const [first, second] = range;
@@ -1152,13 +1113,9 @@ function recheckInCurrent(
       !!input.contentHash &&
       input.contentHash !== contentHash &&
       !units.some((unit) => unit.kind === "cues" && unit.label?.speakers?.includes(speaker));
-    const found = quoteForRecheck(
-      range,
-      quote,
-      matching,
-      input.location,
-      !renamed,
-      documents.speakersOf?.(input.documentId) ?? null,
+    const speakers = documents.speakersOf?.(input.documentId) ?? null;
+    const found = matchWithVaultFallback(documents, input.documentId, quote, (q) =>
+      quoteForRecheck(range, q, matching, input.location, !renamed, speakers),
     );
     if (found) {
       const unsure = unsureWordsCovered(range, found);
@@ -1176,30 +1133,12 @@ function recheckInCurrent(
         checked.location?.kind === "rows" &&
         checked.location.sheet === inputLocation.sheet &&
         checked.location.from === inputLocation.from;
-      return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
+      return {
+        recheck: unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked,
+      };
     }
   }
-  const prior =
-    quote !== "" && (!input.contentHash || input.contentHash === contentHash)
-      ? priorUnitsOf(documents, input.documentId, contentHash)
-      : null;
-  if (prior) {
-    const pv = versionOf(documents, input.documentId, contentHash, prior);
-    const pr = pv.inRange(cited);
-    const pf =
-      pr.length > 0
-        ? quoteForRecheck(
-            pr,
-            quote,
-            pv.matching,
-            input.location,
-            true,
-            documents.speakersOf?.(input.documentId) ?? null,
-          )
-        : null;
-    if (pf) return pv.result(FOUND, cited, quote, pf, location);
-  }
-  return notOnPages(documents, input, (check) => result(check, cited));
+  return tryPrior() ?? { recheck: notOnPages(documents, input, (check) => result(check, cited)) };
 }
 
 /** About this many characters of a version are matched between yields: some 15 ms of the matcher. */
@@ -1602,12 +1541,19 @@ function citeSelectionAt(
     const wider = units.slice(from, at + covered.length + 1);
     const start = joinUnits(wider).starts[at - from] ?? 0;
     const end = start + joinUnits(covered).text.length;
-    const places = placesIn(wider, text, around, matching).flatMap((place) =>
-      (place[0]?.start ?? -1) >= start && (place.at(-1)?.end ?? end + 1) <= end
-        ? [place.map((range) => ({ start: range.start - start, end: range.end - start }))]
-        : [],
+    const matched = placesWithVaultFallback(
+      documents,
+      input.documentId,
+      text,
+      around,
+      (needle, ctx) =>
+        placesIn(wider, needle, ctx, matching).flatMap((place) =>
+          (place[0]?.start ?? -1) >= start && (place.at(-1)?.end ?? end + 1) <= end
+            ? [place.map((range) => ({ start: range.start - start, end: range.end - start }))]
+            : [],
+        ),
     );
-    return citeAt(covered, places, range, text);
+    return citeAt(covered, matched.places, range, matched.text);
   };
   if (units.every((unit) => unit.text.trim() === "")) {
     return refused({ check: "cant-check", checkReason: "no-text" }, selected);

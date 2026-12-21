@@ -1,8 +1,14 @@
 import { describe, expect, test } from "vitest";
+import { obsidianUnits } from "../../src/core/documents/formats/obsidianUnits";
+import { markdownUnits } from "../../src/core/documents/formats/text";
 import { parseMarkdown } from "../../src/shared/markdownParse";
 import { parseObsidianNote } from "../../src/shared/obsidian";
 import { applyObsidianMarkup } from "../../src/shared/obsidianMarkdown";
-import { MAX_FRONT_MATTER_SIZE } from "../../src/shared/obsidianYaml";
+import {
+  MAX_ALIAS_LENGTH,
+  MAX_ALIASES,
+  MAX_FRONT_MATTER_SIZE,
+} from "../../src/shared/obsidianYaml";
 
 describe("Obsidian YAML front matter", () => {
   test("parses scalars, lists, dates, booleans, numbers and aliases without putting them in body", () => {
@@ -218,5 +224,194 @@ describe("Obsidian inline syntax, comments, embeds and callouts", () => {
     expect(parsed.body).toContain("%%fenced comment%%");
     expect(parsed.body).toContain("==fenced highlight==");
     expect(parsed.spans).toHaveLength(0);
+  });
+
+  test.each([
+    [
+      "fence in a numbered step (four spaces)",
+      [
+        "1. Run this:",
+        "",
+        "    ```sh",
+        "    %% x",
+        '    if [[ "$a" == "$b" ]]; then',
+        "    a == b || c == d",
+        "    ```",
+        "",
+        "2. The mean temperature was 21 degrees.",
+        "",
+        "## Results",
+        "The final yield was 84 percent.",
+      ].join("\n"),
+    ],
+    [
+      "list marker before fence (- ```js)",
+      [
+        "- ```js",
+        "  %% x",
+        '  [[ "$a" == "$b" ]]',
+        "  a == b || c == d",
+        "  ```",
+        "",
+        "Afterwards [[Linked Note]] and %%hidden%% stay parsed.",
+      ].join("\n"),
+    ],
+    [
+      "tab-indented fence",
+      [
+        "- Step",
+        "\t```js",
+        "\t%% x",
+        '\t[[ "$a" == "$b" ]]',
+        "\ta == b || c == d",
+        "\t```",
+        "",
+        "Trailing line survives.",
+      ].join("\n"),
+    ],
+    [
+      "tilde fence (~~~)",
+      [
+        "~~~sh",
+        "%% x",
+        '[[ "$a" == "$b" ]]',
+        "a == b || c == d",
+        "~~~",
+        "",
+        "Trailing line survives.",
+      ].join("\n"),
+    ],
+    [
+      "fence inside a quote",
+      [
+        "> ```sh",
+        "> %% x",
+        '> [[ "$a" == "$b" ]]',
+        "> a == b || c == d",
+        "> ```",
+        "",
+        "Trailing line survives.",
+      ].join("\n"),
+    ],
+    [
+      "indented code (four spaces)",
+      [
+        "Intro:",
+        "",
+        "    %% x",
+        '    [[ "$a" == "$b" ]]',
+        "    a == b || c == d",
+        "",
+        "Trailing line survives.",
+      ].join("\n"),
+    ],
+    [
+      "inline code",
+      [
+        'Check `%% x` and `[[ "$a" == "$b" ]]` and `a == b || c == d` here.',
+        "Trailing line survives.",
+      ].join("\n"),
+    ],
+  ])("preserves code verbatim in %s without opening comments or stripping marks", (_label, raw) => {
+    const parsed = parseObsidianNote(raw);
+    expect(parsed.body).toContain("%% x");
+    expect(parsed.body).toContain('[[ "$a" == "$b" ]]');
+    expect(parsed.body).toContain("a == b || c == d");
+    if (raw.includes("final yield")) {
+      expect(parsed.body).toContain("The mean temperature was 21 degrees.");
+      expect(parsed.body).toContain("The final yield was 84 percent.");
+    } else if (raw.includes("Afterwards")) {
+      expect(parsed.body).toContain("Afterwards Linked Note and stay parsed.");
+      expect(parsed.body).not.toContain("%%hidden%%");
+    } else {
+      expect(parsed.body).toContain("Trailing line survives.");
+    }
+  });
+
+  test("keeps embeds inline inside table rows and headings, and ignores spaced == comparisons", () => {
+    const raw = [
+      "# Before ![[banner.png]] After",
+      "",
+      "| Picture | Name | Count |",
+      "| --- | --- | --- |",
+      "| ![[cat.png\\|100]] | Whiskers | 42 |",
+      "",
+      "Check a == b and c == d in prose, plus ==real highlight==.",
+    ].join("\n");
+    const parsed = parseObsidianNote(raw);
+    expect(parsed.body).toContain("# Before banner.png After");
+    expect(parsed.body).toContain("| cat.png | Whiskers | 42 |");
+    expect(parsed.body).toContain("Check a == b and c == d in prose, plus real highlight.");
+
+    const blocks = parseMarkdown(parsed.body);
+    const table = blocks.find((b) => b.kind === "table");
+    expect(table?.kind).toBe("table");
+    if (table?.kind === "table") expect(table.rows).toHaveLength(1);
+    const highlights = parsed.spans.filter((s) => s.kind === "highlight");
+    expect(highlights).toHaveLength(1);
+    expect(parsed.body.slice(highlights[0]?.start ?? 0, highlights[0]?.end ?? 0)).toBe(
+      "real highlight",
+    );
+  });
+
+  test("caps alias length at 200 chars, alias count at 50, and handles thousands of unclosed [[ in linear time", () => {
+    const manyAliases = Array.from({ length: 80 }, (_, i) => `  - alias-${i}-${"a".repeat(250)}`);
+    const parsed = parseObsidianNote(`---\naliases:\n${manyAliases.join("\n")}\n---\nBody`);
+    expect(parsed.aliases).toHaveLength(MAX_ALIASES);
+    for (const alias of parsed.aliases) expect(alias.length).toBeLessThanOrEqual(MAX_ALIAS_LENGTH);
+
+    const unclosed = "[[ ".repeat(5_000);
+    const started = performance.now();
+    const res = parseObsidianNote(unclosed);
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(res.body).toBe(unclosed);
+  });
+
+  test("Rule 1 property: obsidianUnits keeps the exact Unit count, numbers and raw line starts of markdownUnits across 250 generated notes", () => {
+    let seed = 576_2026;
+    const next = () => {
+      seed = (seed * 1_664_525 + 1_013_904_223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)] as T;
+    const blocks = [
+      "# Meeting with [[Alice]]\nPlain line with ==mark== and [[Bob|Robert]].",
+      "## Section %%comment%%\nLine with ![[pic.png]] inside.",
+      "%%\n# Hidden Heading\nSecret body.\n%%",
+      "1. Step\n\n    ```sh\n    %% code\n    a == b\n    ```\n\n2. After code.",
+      "| Pic | Val |\n| --- | --- |\n| ![[cat.png\\|80]] | 42 |",
+      "> [!tip] Helpful [[Link]]\n> Quoted line.",
+      "Just a paragraph with a == b and c == d.",
+    ];
+
+    for (let trial = 0; trial < 250; trial++) {
+      const parts: string[] = [];
+      if (next() < 0.7) {
+        parts.push("---\ntitle: Trial\naliases: [A]\n---");
+      }
+      const count = 1 + Math.floor(next() * 5);
+      for (let i = 0; i < count; i++) parts.push(pick(blocks));
+      const eol = next() < 0.25 ? "\r\n" : "\n";
+      const raw = parts.join("\n\n").replaceAll("\n", eol);
+
+      const rawUnits = markdownUnits(raw);
+      const parsed = parseObsidianNote(raw);
+      const vaultUnits = obsidianUnits(raw, parsed);
+
+      expect(vaultUnits.length).toBe(rawUnits.length);
+      for (let i = 0; i < rawUnits.length; i++) {
+        const r = rawUnits[i];
+        const v = vaultUnits[i];
+        expect(v?.page).toBe(r?.page);
+        if (v) {
+          expect(v.text).toBe(parsed.body.slice(v.start, v.end));
+          expect(v.label?.path ?? []).not.toContain("Hidden Heading");
+        }
+      }
+      if (raw.includes("# Meeting with [[Alice]]")) {
+        const meeting = vaultUnits.find((u) => u.label?.path?.includes("Meeting with Alice"));
+        expect(meeting).toBeDefined();
+      }
+    }
   });
 });

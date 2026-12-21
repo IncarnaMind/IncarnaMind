@@ -48,7 +48,12 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
   let replyStamp = "";
   let replyVersions: CitedVersions = new Map();
 
-  const readMind = (mindId: string, blocks: Y.XmlFragment): void => {
+  const readMindInto = (
+    mindId: string,
+    blocks: Y.XmlFragment,
+    target: Map<string, CitedVersions>,
+    unknown: Set<string>,
+  ): void => {
     const versions: CitedVersions = new Map();
     let complete = true;
     try {
@@ -60,9 +65,9 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
         error: error instanceof Error ? error.name : "unknown",
       });
     }
-    mindVersions?.set(mindId, versions);
-    if (complete) unknownFigureMinds.delete(mindId);
-    else unknownFigureMinds.add(mindId);
+    target.set(mindId, versions);
+    if (complete) unknown.delete(mindId);
+    else unknown.add(mindId);
   };
 
   const rebuildMergedMinds = (): void => {
@@ -75,27 +80,31 @@ export function createCitedVersionsIndex(deps: CitedVersionsIndexDeps) {
 
   const ensureMinds = (): void => {
     if (mindVersions === null) {
-      mindVersions = new Map();
-      unknownFigureMinds = new Set();
+      const built = new Map<string, CitedVersions>();
+      const unknown = new Set<string>();
+      eachCitingMind((blocks, mindId) => readMindInto(mindId, blocks, built, unknown));
+      mindVersions = built;
+      unknownFigureMinds = unknown;
       dirtyMinds.clear();
-      eachCitingMind((blocks, mindId) => readMind(mindId, blocks));
       rebuildMergedMinds();
       return;
     }
     if (dirtyMinds.size === 0) return;
     const ids = [...dirtyMinds];
     dirtyMinds.clear();
+    const target = mindVersions;
     for (const mindId of ids) {
       const row = db.get<{ deleted: number }>(
         "SELECT deleted_at IS NOT NULL AS deleted FROM minds WHERE id = ? AND purged_at IS NULL",
         [mindId],
       );
       if (!row) {
-        mindVersions.delete(mindId);
+        target.delete(mindId);
         unknownFigureMinds.delete(mindId);
         continue;
       }
-      const visit = (blocks: Y.XmlFragment) => readMind(mindId, blocks);
+      const visit = (blocks: Y.XmlFragment) =>
+        readMindInto(mindId, blocks, target, unknownFigureMinds);
       if (row.deleted === 0) content.peek(mindId, visit);
       else content.peekDeleted(mindId, visit);
     }

@@ -119,6 +119,11 @@ export function setupDocuments(ctx: Stage3) {
         annotations.replaceFileAnnotations(documentId, contentHash, found);
         events.emit("annotations.changed", { documentId });
       },
+      readingChanged: (documentId) => {
+        if (annotations?.reanchorDocument(documentId)) {
+          events.emit("annotations.changed", { documentId });
+        }
+      },
       foldersChanged,
       linkedFoldersChanged: (list) => {
         events.emit("linkedFolders.changed", list);

@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { MAX_ALIAS_LENGTH, MAX_ALIASES } from "../../shared/obsidianYaml";
 import type { CitedUnits } from "../answers/citedVersions";
 import type { Database } from "../storage";
 import { keywordText } from "./keywords";
@@ -60,6 +61,17 @@ export function markdownVaultRoot(
   return kind === "markdown" && hasOwner ? (vaultRoot ?? null) : null;
 }
 
+/** Looks up the vault root for a single file added by hand inside a Linked folder (#576). */
+export async function vaultRootForFile(
+  kind: string,
+  ownerPath: string | null,
+  filePath: string,
+): Promise<string | null> {
+  return kind === "markdown" && ownerPath !== null
+    ? vaultRootAbove(ownerPath, dirname(filePath))
+    : null;
+}
+
 /** Computes a known Document's next vault root and whether its vault status changed. */
 export function vaultTransition(
   row: { kind: string; vault_root: string | null },
@@ -74,9 +86,18 @@ export function parseStoredAliases(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string" && item.trim() !== "")
-      : [];
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (out.length >= MAX_ALIASES) break;
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (trimmed === "") continue;
+      const capped =
+        trimmed.length > MAX_ALIAS_LENGTH ? trimmed.slice(0, MAX_ALIAS_LENGTH).trim() : trimmed;
+      if (capped !== "") out.push(capped);
+    }
+    return out;
   } catch {
     return [];
   }
@@ -133,21 +154,20 @@ export function retireActivePages(
   contentHash: string,
   at: string,
   preserveForCitations: {
-    sameHash: boolean;
     kind: string;
     nextPages: readonly PageText[];
     isVersionCited?: (documentId: string, contentHash: string) => boolean;
     citedUnits?: (ids: readonly string[]) => CitedUnits[];
   },
 ): boolean {
-  const { sameHash, kind, nextPages, isVersionCited, citedUnits } = preserveForCitations;
+  const { kind, nextPages, isVersionCited, citedUnits } = preserveForCitations;
   const checkCited = () =>
     isVersionCited
       ? isVersionCited(documentId, contentHash)
       : (citedUnits?.([documentId]).some(
           (units) => units.contentHash === null || units.contentHash === contentHash,
         ) ?? false);
-  if (sameHash && kind === "markdown" && (isVersionCited || citedUnits)) {
+  if (kind === "markdown" && (isVersionCited || citedUnits)) {
     const existing = db.all<StoredPageRow>(
       `SELECT page, text, kind, label, anchors, scale_marker FROM document_pages
        WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND prior_reading = 0
@@ -208,6 +228,42 @@ export function retireActivePages(
     [at, at, documentId, contentHash],
   );
   return false;
+}
+
+/** Updates a known Document's place and vault root when its file bytes did not change (#576). */
+export function updateUnchangedKnownRow(
+  db: Database,
+  placeColumns: string,
+  row: { id: string; vault_root: string | null; file_status: string },
+  place: readonly (string | null)[],
+  vault: { next: string | null; changed: boolean },
+  placeChanged: boolean,
+  onlineOnly: boolean,
+  at: string,
+): boolean {
+  const vaultUpdate = vault.changed && !onlineOnly;
+  if (!placeChanged && !vaultUpdate && row.file_status === "available") return false;
+  const storedRoot = onlineOnly ? row.vault_root : vault.next;
+  db.run(
+    `UPDATE documents SET ${placeColumns}, vault_root = ?, file_status = 'available', updated_at = ? WHERE id = ?`,
+    [...place, storedRoot, at, row.id],
+  );
+  return true;
+}
+
+/** Whether any live Document has old-version pages, old deleted passages, or prior-reading pages. */
+export function hasOldOrPriorVersions(db: Database): boolean {
+  return (
+    db.get(
+      `SELECT 1 FROM document_pages dp JOIN documents d ON d.id = dp.document_id
+       WHERE d.deleted_at IS NULL AND dp.content_hash IS NOT d.content_hash
+       UNION ALL
+       SELECT 1 FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE d.deleted_at IS NULL AND p.deleted_at IS NOT NULL
+         AND p.content_hash IS NOT d.content_hash
+       LIMIT 1`,
+    ) !== undefined || hasPriorReadingPages(db)
+  );
 }
 
 /** Whether any live Document still holds `prior_reading = 1` rows on its current version. */

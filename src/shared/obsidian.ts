@@ -1,5 +1,12 @@
 import { type ObsidianSpan, type TransformState, transformObsidianLine } from "./obsidianInline";
 import {
+  collectObsidianMarkdownRanges,
+  overlapsRange,
+  type RawLine,
+  rangesOnLine,
+  splitRawLines,
+} from "./obsidianRanges";
+import {
   extractObsidianFrontMatter,
   type ObsidianProperties,
   type ObsidianPropertyEntry,
@@ -22,6 +29,13 @@ export interface ObsidianCallout {
   type: string;
 }
 
+export interface ObsidianLineOffset {
+  /** Offset in `body` where this raw source line's output starts (`start === end` when hidden). */
+  start: number;
+  /** Offset in `body` where this raw source line's output ends. */
+  end: number;
+}
+
 export interface ObsidianNote {
   properties: ObsidianProperties;
   aliases: string[];
@@ -31,15 +45,14 @@ export interface ObsidianNote {
   spans: ObsidianSpan[];
   /** Callout quotes in `body`, keyed by their starting offset. */
   callouts: ObsidianCallout[];
+  /** Output span in `body` for every raw line of `source` (0-indexed, same count as `markdownUnits`). */
+  lineOffsets: ObsidianLineOffset[];
+  /** 0-based raw line indices inside a Markdown verbatim code block (fenced or indented). */
+  codeLines: ReadonlySet<number>;
 }
 
-const FENCE_RE = /^((?: {0,3}> ?)*) {0,3}(`{3,}|~{3,})/;
 const CALLOUT_RE = /^((?: {0,3}> ?)+)\[!([a-zA-Z0-9_-]+)\]([+-])?(?:[ \t]+(.*))?$/;
 const QUOTE_PREFIX_RE = /^((?: {0,3}> ?)+)/;
-
-function splitLines(text: string): string[] {
-  return text.split("\n").map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-}
 
 function capitalize(word: string): string {
   const first = word[0];
@@ -54,111 +67,97 @@ function quoteDepthOf(prefix: string): number {
 
 /**
  * Parses an Obsidian vault Markdown note into its Properties, aliases, single readable text `body`,
- * and exact offsets in `body` for wikilinks, embeds, highlights, and callouts.
+ * exact offsets in `body` for wikilinks, embeds, highlights, and callouts, and per-raw-line output
+ * offsets so `obsidianUnits` keeps main's exact Unit numbers (Rule 1, #576).
  */
 export function parseObsidianNote(source: string): ObsidianNote {
   const { properties, aliases, bodyStart } = extractObsidianFrontMatter(source);
-  const rawBody = source.slice(bodyStart);
-  if (rawBody === "") {
-    return { properties, aliases, body: "", spans: [], callouts: [] };
+  const rawLines = splitRawLines(source);
+  const lineOffsets: ObsidianLineOffset[] = rawLines.map(() => ({ start: 0, end: 0 }));
+  const codeLines = new Set<number>();
+
+  if (bodyStart >= source.length) {
+    return { properties, aliases, body: "", spans: [], callouts: [], lineOffsets, codeLines };
   }
 
-  const lines = splitLines(rawBody);
+  // Blank front matter with equal-length spaces so `parseMarkdown` offsets match `source` 1-to-1
+  // and a horizontal `---` rule right after front matter isn't mistaken for YAML.
+  const masked =
+    bodyStart > 0
+      ? source.slice(0, bodyStart).replace(/[^\n]/g, " ") + source.slice(bodyStart)
+      : source;
+  const { codeRanges, verbatimRanges, noBreakRanges } = collectObsidianMarkdownRanges(masked);
+
   const state: TransformState = { out: "", spans: [], inComment: false };
   const callouts: ObsidianCallout[] = [];
-  let fence: { char: "`" | "~"; len: number; quoteDepth: number } | null = null;
+  const codeCursor = { at: 0 };
+  const verbatimCursor = { at: 0 };
+  const noBreakCursor = { at: 0 };
   let needNewline = false;
 
-  const appendNewline = () => {
-    if (needNewline) state.out += "\n";
-    needNewline = true;
-  };
+  for (let idx = 0; idx < rawLines.length; idx++) {
+    const rawLine = rawLines[idx] as RawLine;
+    if (rawLine.start < bodyStart) {
+      lineOffsets[idx] = { start: 0, end: 0 };
+      continue;
+    }
 
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx] ?? "";
+    const line = rawLine.text;
+    const inVerbatim = overlapsRange(verbatimRanges, rawLine, verbatimCursor);
+    if (inVerbatim) codeLines.add(idx);
+    const lineCodes = rangesOnLine(codeRanges, rawLine, codeCursor);
+    const noEmbedBreak = overlapsRange(noBreakRanges, rawLine, noBreakCursor);
 
-    if (fence !== null) {
-      appendNewline();
+    if (inVerbatim && !state.inComment) {
+      if (needNewline) state.out += "\n";
+      const lineStart = state.out.length;
       state.out += line;
-      const closeMatch = FENCE_RE.exec(line);
-      if (closeMatch) {
-        const prefix = closeMatch[1] ?? "";
-        const marker = closeMatch[2] ?? "";
-        const after = line.slice(closeMatch[0].length);
-        if (
-          quoteDepthOf(prefix) === fence.quoteDepth &&
-          marker[0] === fence.char &&
-          marker.length >= fence.len &&
-          /^[ \t]*$/.test(after)
-        ) {
-          fence = null;
+      lineOffsets[idx] = { start: lineStart, end: state.out.length };
+      needNewline = true;
+      continue;
+    }
+
+    if (!state.inComment && !inVerbatim) {
+      const calloutMatch = CALLOUT_RE.exec(line);
+      if (calloutMatch) {
+        const quotePrefix = calloutMatch[1] ?? "";
+        const type = calloutMatch[2] ?? "";
+        const rawTitle = (calloutMatch[4] ?? "").trim();
+        const titleOffsetInLine = rawTitle !== "" ? line.indexOf(rawTitle, quotePrefix.length) : -1;
+        const titleCodes =
+          titleOffsetInLine >= 0
+            ? lineCodes
+                .map((r) => ({
+                  start: Math.max(0, r.start - titleOffsetInLine),
+                  end: Math.min(rawTitle.length, r.end - titleOffsetInLine),
+                }))
+                .filter((r) => r.end > r.start)
+            : [];
+        if (needNewline) state.out += "\n";
+        const lineStart = state.out.length;
+        callouts.push({ offset: lineStart, type: type.toLowerCase() });
+        state.out += quotePrefix;
+        if (rawTitle !== "") {
+          transformObsidianLine(rawTitle, state, "", false, titleCodes);
+        } else {
+          state.out += capitalize(type);
         }
-      }
-      continue;
-    }
-
-    if (state.inComment) {
-      const close = line.indexOf("%%");
-      if (close < 0) continue;
-      state.inComment = false;
-      const rest = line.slice(close + 2);
-      if (rest.trim() === "") continue;
-      appendNewline();
-      const qm = QUOTE_PREFIX_RE.exec(rest);
-      transformObsidianLine(rest, state, qm?.[1] ?? "", true);
-      continue;
-    }
-
-    const trimmed = line.trim();
-    if (trimmed.startsWith("%%")) {
-      const close = trimmed.indexOf("%%", 2);
-      if (close < 0) {
-        state.inComment = true;
+        const nextLine = rawLines[idx + 1]?.text;
+        if (nextLine !== undefined) {
+          const nextQuote = QUOTE_PREFIX_RE.exec(nextLine);
+          const nextPrefix = nextQuote?.[1];
+          if (
+            nextPrefix &&
+            quoteDepthOf(nextPrefix) >= quoteDepthOf(quotePrefix) &&
+            nextLine.slice(nextPrefix.length).trim() !== ""
+          ) {
+            state.out += `\n${quotePrefix.trimEnd()}`;
+          }
+        }
+        lineOffsets[idx] = { start: lineStart, end: state.out.length };
+        needNewline = true;
         continue;
       }
-      if (trimmed.slice(close + 2).trim() === "") continue;
-    }
-
-    const openFence = FENCE_RE.exec(line);
-    if (openFence) {
-      const prefix = openFence[1] ?? "";
-      const marker = openFence[2] ?? "";
-      const char = marker[0] === "~" ? "~" : "`";
-      const rest = line.slice(openFence[0].length);
-      if (char !== "`" || !rest.includes("`")) {
-        fence = { char, len: marker.length, quoteDepth: quoteDepthOf(prefix) };
-        appendNewline();
-        state.out += line;
-        continue;
-      }
-    }
-
-    const calloutMatch = CALLOUT_RE.exec(line);
-    if (calloutMatch) {
-      const quotePrefix = calloutMatch[1] ?? "";
-      const type = calloutMatch[2] ?? "";
-      const rawTitle = (calloutMatch[4] ?? "").trim();
-      appendNewline();
-      callouts.push({ offset: state.out.length, type: type.toLowerCase() });
-      state.out += quotePrefix;
-      if (rawTitle !== "") {
-        transformObsidianLine(rawTitle, state, "", false);
-      } else {
-        state.out += capitalize(type);
-      }
-      const nextLine = lines[idx + 1];
-      if (nextLine !== undefined) {
-        const nextQuote = QUOTE_PREFIX_RE.exec(nextLine);
-        const nextPrefix = nextQuote?.[1];
-        if (
-          nextPrefix &&
-          quoteDepthOf(nextPrefix) >= quoteDepthOf(quotePrefix) &&
-          nextLine.slice(nextPrefix.length).trim() !== ""
-        ) {
-          state.out += `\n${quotePrefix.trimEnd()}`;
-        }
-      }
-      continue;
     }
 
     const qm = QUOTE_PREFIX_RE.exec(line);
@@ -167,15 +166,43 @@ export function parseObsidianNote(source: string): ObsidianNote {
     const prevNeedNewline: boolean = needNewline;
     if (needNewline) state.out += "\n";
     const lineBodyStart = state.out.length;
-    transformObsidianLine(line, state, quotePrefix, true);
+    const wasInComment = state.inComment;
+    transformObsidianLine(line, state, quotePrefix, !noEmbedBreak, lineCodes);
     const produced = state.out.slice(lineBodyStart);
-    if (line.trim() !== "" && produced.trim() === "") {
+    if (
+      (line.trim() !== "" && produced.trim() === "") ||
+      (wasInComment && produced.trim() === "")
+    ) {
       state.out = state.out.slice(0, before);
       needNewline = prevNeedNewline;
+      lineOffsets[idx] = { start: before, end: before };
+    } else if (!prevNeedNewline && line.trim() === "") {
+      state.out = state.out.slice(0, before);
+      lineOffsets[idx] = { start: before, end: before };
     } else {
+      lineOffsets[idx] = { start: lineBodyStart, end: state.out.length };
       needNewline = true;
     }
   }
 
-  return { properties, aliases, body: state.out, spans: state.spans, callouts };
+  return {
+    properties,
+    aliases,
+    body: state.out,
+    spans: state.spans,
+    callouts,
+    lineOffsets,
+    codeLines,
+  };
+}
+
+/**
+ * Reads an older stored quote through the vault reader when it differs from the raw text,
+ * returning null when the quote has no vault markup or reads empty (Rule 2, #576).
+ */
+export function vaultReadableQuote(quote: string): string | null {
+  const trimmed = quote.trim();
+  if (trimmed === "") return null;
+  const cleaned = parseObsidianNote(trimmed).body.trim();
+  return cleaned !== "" && cleaned !== trimmed ? cleaned : null;
 }
