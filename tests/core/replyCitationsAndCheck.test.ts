@@ -806,4 +806,109 @@ describe("Note-input reply Check (#3889, #4392)", () => {
     expect(given).toEqual(["given"]);
     await core.close();
   });
+
+  // protects=#4872 a turn whose AI had report_check accepted at least once cannot have its reply checked, live or after restart, while a turn whose report_check was only refused stays checkable; fails_when=core.checkReplyWithOwnAi accepts a check-report reply or forgets after restart
+  it("refuses to check a reply from a turn that had report_check accepted, before and after restart (#4872)", async () => {
+    let askCount = 0;
+    const run = runner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      if (targetId.startsWith("reply:")) return { kind: "finished", reply: "Checked." };
+      askCount += 1;
+      if (askCount === 1) {
+        // Accepted report_check on the Note.
+        const check = structured<{
+          task: string;
+          sentences: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: targetId },
+          }),
+        );
+        const found = structured<{ passages: { passageId: string; text: string }[] }>(
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "212,000 passengers" },
+          }),
+        );
+        const cited = structured<{ citations: { cite?: string }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: found.passages[0]?.passageId ?? "", quote: FERRY }],
+            },
+          }),
+        );
+        const token = cited.citations[0]?.cite ?? "";
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task: check.task,
+              results: check.sentences.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [token],
+                explanation: "Backed by the harbour report.",
+              })),
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Check complete: 1 supported." };
+      }
+      // Refused report_check only (bad task id) -> never accepted.
+      await agent.callTool({
+        name: "report_check",
+        arguments: { mindId: targetId, task: "missing-task", results: [] },
+      });
+      return {
+        kind: "finished",
+        reply: "The ferry carried 212,000 passengers in 2025.",
+      };
+    });
+
+    const ctx = await setup(run.adapter);
+    // Write a sentence into the Note so check_mind_yourself has a sentence to check.
+    const opened = await ctx.core.openMind(ctx.mindId);
+    const ydoc = new Y.Doc();
+    Y.applyUpdate(ydoc, opened.state);
+    const update = await new Promise<Uint8Array>((resolve) => {
+      ydoc.once("update", (bytes: Uint8Array) => resolve(bytes));
+      ydoc.transact(() => {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", "p-check");
+        p.insert(0, [new Y.XmlText(FERRY)]);
+        ydoc.getXmlFragment(MIND_CONTENT_FIELD).insert(0, [p]);
+      });
+    });
+    await ctx.core.applyMindUpdate(ctx.mindId, update);
+
+    // Turn 1: report_check accepted -> core refuses checkReplyWithOwnAi.
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "Check this note" });
+    const reported = await ctx.waitForEndedTurn(1);
+    const reportedId = reported?.turnId ?? "";
+    await expect(ctx.core.checkReplyWithOwnAi(reportedId)).rejects.toThrow(InvalidInputError);
+
+    // Turn 2: report_check only refused -> core allows checkReplyWithOwnAi.
+    await ctx.core.askInNote({ mindId: ctx.mindId, words: "Tell me the passenger count" });
+    const refusedOnly = await ctx.waitForEndedTurn(2);
+    const refusedId = refusedOnly?.turnId ?? "";
+
+    // Restart core and verify persistence agrees for both turns.
+    await ctx.core.close();
+    const reopened = await startCore(ctx.dataDir, {
+      canvasFiles: ctx.canvasFiles,
+      ownAi: run.adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+    });
+    try {
+      await expect(reopened.checkReplyWithOwnAi(reportedId)).rejects.toThrow(InvalidInputError);
+      await expect(reopened.checkReplyWithOwnAi(refusedId)).resolves.toMatchObject({
+        kind: "started",
+      });
+    } finally {
+      await reopened.close();
+    }
+  });
 });

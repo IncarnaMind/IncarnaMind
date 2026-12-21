@@ -1457,7 +1457,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
     afterScroll: () => cut.measure(),
   });
   const allowOpt = primaryAllowOptionOf(question.options);
-  const allowLabel = allowOpt ? offeredOptionLabel(t, allowOpt) : t("ownAsk.answer.once");
+  const allowLabel = allowOpt ? offeredOptionLabel(t, allowOpt, language) : t("ownAsk.answer.once");
   const waiting = useAnswersWait(question.id, card, toolbar, read, showRest.ever);
   // As on the fitted card: a press, or a key held, that began while the answers took none never
   // answers when it ends after, nor does a key that brought an answer into view.
@@ -1770,7 +1770,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
   const allowOpt = primaryAllowOptionOf(offered);
   const allowLabel = allowOpt
-    ? offeredOptionLabel(t, allowOpt)
+    ? offeredOptionLabel(t, allowOpt, language)
     : primaryAllow === "suggested"
       ? lasting.label
       : primaryAllow === "request"
@@ -2484,7 +2484,7 @@ export function useAnnounce(
   if (!question) return "";
   const answers = (
     question.options && question.options.length > 0
-      ? question.options.map((each) => offeredOptionLabel(t, each))
+      ? question.options.map((each) => offeredOptionLabel(t, each, language))
       : question.answers.map((kind) =>
           kind === "suggested"
             ? lastingSaid(lastingWords(t, language, question.suggested))

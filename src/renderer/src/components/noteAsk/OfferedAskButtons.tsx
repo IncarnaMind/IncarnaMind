@@ -17,8 +17,9 @@ import {
   plainAllowOnceOption,
 } from "../../../../core/agents/noteAskOptions";
 import type { NoteAnswer } from "../../../../core/api";
+import type { Language } from "../../../../core/language";
 import type { MessageKey } from "../../../../shared/i18n";
-import { useT } from "../../i18n";
+import { useLanguage, useT } from "../../i18n";
 import {
   primaryAllowOptionOf,
   SHOW_REST_ANSWER,
@@ -28,9 +29,31 @@ import {
 
 type Translate = ReturnType<typeof useT>;
 
-/** Label for an offered ACP option: the program's own label, or the localized word for its kind. */
-export function offeredOptionLabel(t: Translate, option: NoteAskOption): string {
-  return option.label !== "" ? option.label : t(`ownAsk.option.${option.kind}` as MessageKey);
+const PLAIN_OPTION_LABELS: Readonly<Record<NoteAskOption["kind"], ReadonlySet<string>>> = {
+  allow_once: new Set(["allow", "allow once"]),
+  allow_always: new Set(["always allow", "allow always"]),
+  reject_once: new Set(["deny", "reject", "reject once", "deny once"]),
+  reject_always: new Set(["always deny", "reject always", "always reject"]),
+};
+
+/**
+ * Label for an offered ACP option: the program's own label, or the localized word for its kind.
+ * In Chinese, plain English answer names matching the option's kind use the Chinese kind label;
+ * English stays byte-for-byte, and mismatched or richer labels stay as sent (#4872).
+ */
+export function offeredOptionLabel(
+  t: Translate,
+  option: NoteAskOption,
+  language: Language = "en",
+): string {
+  if (option.label === "") return t(`ownAsk.option.${option.kind}` as MessageKey);
+  if (
+    language === "zh-CN" &&
+    PLAIN_OPTION_LABELS[option.kind].has(option.label.trim().toLowerCase())
+  ) {
+    return t(`ownAsk.option.${option.kind}` as MessageKey);
+  }
+  return option.label;
 }
 
 /**
@@ -140,6 +163,7 @@ export function OfferedAskButtons({
   onAnswer: (answer: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const t = useT();
+  const language = useLanguage();
   const baseId = useId();
   const primaryAllowOnce = plainAllowOnceOption(options);
   const allowSlotOption = primaryAllowOptionOf(options);
@@ -206,7 +230,7 @@ export function OfferedAskButtons({
                     : ""
               }`}
             >
-              {offeredOptionLabel(t, option)}
+              {offeredOptionLabel(t, option, language)}
             </button>
             {scopeText && (
               <p

@@ -257,105 +257,76 @@ describe("quote parts, worked multi-Passage cites, and Document-identity file qu
       expect(digitRel).not.toBe("");
       expect(zhRel).not.toBe("");
 
-      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+      const citesByNumber = new Map<number, { file: string; quote: string }>([
+        // 1: 2-part EN across 2 Passages (deciding date on p2) -> confirmed with pages 1 & 2.
+        [1, { file: twoRel, quote: `${twoP1} ${twoP2}` }],
+        // 2: 2-part EN with fabricated date on p2 -> refused.
+        [2, { file: twoRel, quote: `${twoP1} April 2027.` }],
+        // 3: 3-part quote inside ONE Passage spanning pages 1–3 (and "March 2027." repeats on p1 & p3) -> confirmed!
+        [3, { file: threeRel, quote: `${threeP1}\n${threeP2}\n${threeP3}` }],
+        // 4: Break inside a hyphenated word across 2 Passages ("inter-" | "national") -> confirmed!
+        [
+          4,
+          { file: wordRel, quote: "The harbour covenant is international in scope across ports." },
+        ],
+        // 5: Break inside a word with fabricated second half -> refused!
+        [5, { file: wordRel, quote: "The harbour covenant is interstate in scope across ports." }],
+        // 6: Break inside a number range across 2 Passages ("2026–" | "2027") -> confirmed!
+        [6, { file: numRel, quote: "During fiscal years 2026-2027 revenue grew 15%." }],
+        // 7: Chinese text with no spaces across 2 Passages -> confirmed!
+        [7, { file: zhRel, quote: `${zhP1}${zhP2}` }],
+        // 8: Chinese text with fabricated date in second half -> refused!
+        [8, { file: zhRel, quote: `${zhP1}四月底并完成全部验收。` }],
+        // 9: Ellipsis quote jumping from Page 1 to Page 3 inside one 3-page Passage -> confirmed with p1 and p3!
+        [
+          9,
+          {
+            file: threeRel,
+            quote:
+              "Stage one design finishes in January ... and final handover closes in March 2027.",
+          },
+        ],
+        // 10: Split digits across page break ("402" | "85") quoted as broken -> confirmed!
+        [10, { file: digitRel, quote: `${splitDigitP1}\n${splitDigitP2}` }],
+        // 11: Split digits across page break with wrong second half ("402" | "99") -> refused!
+        [11, { file: digitRel, quote: `${splitDigitP1}\n99 confirmed.` }],
+      ]);
+
+      let page = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
-      expect(batch.sentences).toHaveLength(11);
-      const [s1, s2, s3, s4, s5, s6, s7, s8, s9, s10, s11] = batch.sentences;
-
-      reportRes = structured(
-        await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId,
-            task: batch.task,
-            results: [
-              // 1: 2-part EN across 2 Passages (deciding date on p2) -> confirmed with pages 1 & 2.
-              {
-                n: s1?.n,
+      const seen = new Set<number>();
+      let marked = 0;
+      const unconfirmed: number[] = [];
+      while (page.task && page.sentences && page.sentences.length > 0) {
+        const batch = page.sentences.filter((s) => !seen.has(s.n));
+        if (batch.length === 0) break;
+        for (const s of batch) seen.add(s.n);
+        const res = structured<{
+          marked: number;
+          unconfirmed?: number[];
+          task?: string;
+          sentences?: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: page.task,
+              results: batch.map((s) => ({
+                n: s.n,
                 verdict: "supported",
-                cites: [{ file: twoRel, quote: `${twoP1} ${twoP2}` }],
-              },
-              // 2: 2-part EN with fabricated date on p2 -> refused.
-              {
-                n: s2?.n,
-                verdict: "supported",
-                cites: [{ file: twoRel, quote: `${twoP1} April 2027.` }],
-              },
-              // 3: 3-part quote inside ONE Passage spanning pages 1–3 (and "March 2027." repeats on p1 & p3) -> confirmed!
-              {
-                n: s3?.n,
-                verdict: "supported",
-                cites: [{ file: threeRel, quote: `${threeP1}\n${threeP2}\n${threeP3}` }],
-              },
-              // 4: Break inside a hyphenated word across 2 Passages ("inter-" | "national") -> confirmed!
-              {
-                n: s4?.n,
-                verdict: "supported",
-                cites: [
-                  {
-                    file: wordRel,
-                    quote: "The harbour covenant is international in scope across ports.",
-                  },
-                ],
-              },
-              // 5: Break inside a word with fabricated second half -> refused!
-              {
-                n: s5?.n,
-                verdict: "supported",
-                cites: [
-                  {
-                    file: wordRel,
-                    quote: "The harbour covenant is interstate in scope across ports.",
-                  },
-                ],
-              },
-              // 6: Break inside a number range across 2 Passages ("2026–" | "2027") -> confirmed!
-              {
-                n: s6?.n,
-                verdict: "supported",
-                cites: [{ file: numRel, quote: "During fiscal years 2026-2027 revenue grew 15%." }],
-              },
-              // 7: Chinese text with no spaces across 2 Passages -> confirmed!
-              {
-                n: s7?.n,
-                verdict: "supported",
-                cites: [{ file: zhRel, quote: `${zhP1}${zhP2}` }],
-              },
-              // 8: Chinese text with fabricated date in second half -> refused!
-              {
-                n: s8?.n,
-                verdict: "supported",
-                cites: [{ file: zhRel, quote: `${zhP1}四月底并完成全部验收。` }],
-              },
-              // 9: Ellipsis quote jumping from Page 1 to Page 3 inside one 3-page Passage -> confirmed with p1 and p3!
-              {
-                n: s9?.n,
-                verdict: "supported",
-                cites: [
-                  {
-                    file: threeRel,
-                    quote:
-                      "Stage one design finishes in January ... and final handover closes in March 2027.",
-                  },
-                ],
-              },
-              // 10: Split digits across page break ("402" | "85") quoted as broken -> confirmed!
-              {
-                n: s10?.n,
-                verdict: "supported",
-                cites: [{ file: digitRel, quote: `${splitDigitP1}\n${splitDigitP2}` }],
-              },
-              // 11: Split digits across page break with wrong second half ("402" | "99") -> refused!
-              {
-                n: s11?.n,
-                verdict: "supported",
-                cites: [{ file: digitRel, quote: `${splitDigitP1}\n99 confirmed.` }],
-              },
-            ],
-          },
-        }),
-      );
+                cites: [citesByNumber.get(s.n) ?? { file: twoRel, quote: "" }],
+              })),
+            },
+          }),
+        );
+        marked += res.marked;
+        unconfirmed.push(...(res.unconfirmed ?? []));
+        page = res;
+      }
+      expect(seen.size).toBe(11);
+      reportRes = { marked, unconfirmed: unconfirmed.sort((a, b) => a - b) };
       return { kind: "finished", reply: "Checked." };
     });
 

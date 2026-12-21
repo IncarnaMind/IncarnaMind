@@ -80,7 +80,7 @@ export function CheckButton({
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
   const held = useHeldWidth(room, view.fresh);
-  const opensCard = view.kind !== "check" && !view.disabled;
+  const opensCard = view.kind !== "check" && view.kind !== "unavailable" && !view.disabled;
   return (
     <span
       ref={room}

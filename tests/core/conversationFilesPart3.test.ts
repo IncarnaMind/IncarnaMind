@@ -210,55 +210,50 @@ describe("conversationFiles Part 3 (#4392)", () => {
       expect(enRel).not.toBe("");
       expect(zhRel).not.toBe("");
 
-      const batch = structured<{ task: string; sentences: { n: number; text: string }[] }>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
-      expect(batch.sentences).toHaveLength(4);
-      const [s1, s2, s3, s4] = batch.sentences;
-
       // S1 (EN) & S2 (ZH): real halves across Page 1 + Page 2 -> confirmed with BOTH Citations in order.
       // S3 (EN) & S4 (ZH): real Page 1 half + fabricated Page 2 half -> ENTIRE quote refused!
-      reportAll = structured(
-        await agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId,
-            task: batch.task,
-            results: [
-              {
-                n: s1?.n,
-                verdict: "supported",
-                cites: [{ file: enRel, quote: `${enP1}\n${enP2}` }],
-              },
-              {
-                n: s2?.n,
-                verdict: "supported",
-                cites: [{ file: zhRel, quote: `${zhP1}\n${zhP2}` }],
-              },
-              {
-                n: s3?.n,
-                verdict: "supported",
-                cites: [
-                  {
-                    file: enRel,
-                    quote: `${enP1}\nInvented clause never appearing on page two.`,
-                  },
-                ],
-              },
-              {
-                n: s4?.n,
-                verdict: "supported",
-                cites: [
-                  {
-                    file: zhRel,
-                    quote: `${zhP1}\n第二页中完全不存在的虚构验收条款。`,
-                  },
-                ],
-              },
-            ],
-          },
-        }),
+      const citesByNumber = new Map<number, { file: string; quote: string }>([
+        [1, { file: enRel, quote: `${enP1}\n${enP2}` }],
+        [2, { file: zhRel, quote: `${zhP1}\n${zhP2}` }],
+        [3, { file: enRel, quote: `${enP1}\nInvented clause never appearing on page two.` }],
+        [4, { file: zhRel, quote: `${zhP1}\n第二页中完全不存在的虚构验收条款。` }],
+      ]);
+
+      let page = structured<{ task?: string; sentences?: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
       );
+      const seen = new Set<number>();
+      let marked = 0;
+      const unconfirmed: number[] = [];
+      while (page.task && page.sentences && page.sentences.length > 0) {
+        const batch = page.sentences.filter((s) => !seen.has(s.n));
+        if (batch.length === 0) break;
+        for (const s of batch) seen.add(s.n);
+        const res = structured<{
+          marked: number;
+          unconfirmed?: number[];
+          task?: string;
+          sentences?: { n: number; text: string }[];
+        }>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId,
+              task: page.task,
+              results: batch.map((s) => ({
+                n: s.n,
+                verdict: "supported",
+                cites: [citesByNumber.get(s.n) ?? { file: enRel, quote: "" }],
+              })),
+            },
+          }),
+        );
+        marked += res.marked;
+        unconfirmed.push(...(res.unconfirmed ?? []));
+        page = res;
+      }
+      expect(seen.size).toBe(4);
+      reportAll = { marked, unconfirmed: unconfirmed.sort((a, b) => a - b) };
       return { kind: "finished", reply: "Cross-passage checks done." };
     });
 
