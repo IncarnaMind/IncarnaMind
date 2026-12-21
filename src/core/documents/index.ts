@@ -95,6 +95,7 @@ import {
   purgeStagedBeforeRemove,
   readStoredPages,
 } from "./chunkedRecord";
+import { createClosestPassages } from "./closestSearch";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
@@ -186,6 +187,7 @@ import { createStillReading } from "./stillReading";
 import { storeChanges } from "./storeChanges";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
+import { withTitle } from "./title";
 import {
   readUnitsInPages,
   type UnitsInPages,
@@ -622,15 +624,6 @@ export interface DocumentFilter {
   /** Only those with a row of their own: a Meeting's Transcript is its Note's (#2528). */
   listed?: boolean;
 }
-
-// A file named "2306.10683v1" says nothing of what is in it: the model gets its title too. A
-// title taken from a first line that is a sentence, as a text file's is, says no more than a search.
-const withTitle = (name: string, title: string | null) => {
-  const shown = title?.replace(/\s+/g, " ").trim() ?? "";
-  const same = (a: string) => a.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  const heading = shown.length <= 160 && !/[.!?。！？]$/.test(shown);
-  return heading && shown && !same(name).includes(same(shown)) ? `${name} (“${shown}”)` : name;
-};
 
 /**
  * The kinds whose viewer shows their own line breaks, which a quote shown on a card keeps: a text
@@ -4422,6 +4415,14 @@ export function createDocuments(options: DocumentsOptions) {
         similar.length > 0 ? keywordOnlyPassages(db, lists[0] ?? [], model.id) : undefined;
       return passagesBySeq(db, fuseRankings(lists, limit, keywordOnly));
     },
+
+    closestPassages: createClosestPassages({
+      db,
+      searchScope,
+      vectors,
+      queryVector,
+      state: () => ({ model, closed }),
+    }),
 
     batesHolders,
 
