@@ -5,6 +5,7 @@
 export const TRANSCRIPT_DATA_TAG = "preloaded-transcript-data";
 export const CHECK_DATA_TAG = "preloaded-check-data";
 export const NOTE_DATA_TAG = "preloaded-note-data";
+export const CLOSEST_PLACES_DATA_TAG = "closest-places-data";
 
 /** Maximum characters of named Note Markdown carried in a Note's conversation request (#4852). */
 export const MAX_PRELOADED_NOTE_CHARS = 12_000;

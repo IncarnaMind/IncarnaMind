@@ -43,7 +43,7 @@ export function OwnStepText({
   const resolvedFront = frontMindId ?? front;
   const liveAction = useLiveOurToolAction(action);
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
-  const wordTense = tense === "did" && failed ? "failed" : tense;
+  const wordTense = tense === "did" && failed ? (by ? "failed" : "didnt") : tense;
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
   if (liveAction.library) {
     const text = libraryLookText(liveAction.library, wordTense, t);

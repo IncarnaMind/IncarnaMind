@@ -6,7 +6,14 @@
 
 import type { NoteDraftAnchor, NoteDraftEvent, NoteDraftPart, NoteDraftSnapshot } from "../api";
 import type { NoteTouch } from "../noteTouches";
-import { canDrawWithoutVersion, redrawnOn, replayDrawnParts } from "./draftAnchor";
+import {
+  advanceShownDraftPart,
+  canDrawWithoutVersion,
+  overUserEdit,
+  redrawnOn,
+  replayDrawnParts,
+  snapshotDrafts,
+} from "./draftAnchor";
 import type {
   ActiveDraft,
   HeldPart,
@@ -17,12 +24,6 @@ import type {
 export type { DraftTargetResolver, StreamedDraftDeltaInput } from "./streamedDraftTypes";
 
 const BARE_ADD = /^¶\+$/;
-
-/** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
-const overUserEdit = (draft: ActiveDraft, anchor: NoteDraftAnchor): boolean =>
-  "blockId" in anchor &&
-  (draft.removedBlocks.has(anchor.blockId) ||
-    (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
 
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
@@ -118,6 +119,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           resolveTarget: input.resolveTarget,
           changedBlocks: new Set(),
           removedBlocks: new Set(),
+          ...(input.showText && { showText: input.showText }),
         };
         active.set(draftId, draft);
       }
@@ -186,10 +188,12 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             anchor,
             remove: held.remove,
             text: held.text,
+            shownText: "",
           };
           draft.parts.set(held.index, part);
           draft.lastAnchor = anchor;
-          pushDelta(part, part.text);
+          const delta = advanceShownDraftPart(part, held.text, draft.showText);
+          if (delta !== undefined || part.remove || part.text === "") pushDelta(part, delta);
         }
       }
 
@@ -246,6 +250,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             anchor,
             remove: change.remove === true,
             text: "",
+            shownText: "",
           };
           draft.parts.set(change.index, part);
           draft.lastAnchor = anchor;
@@ -263,7 +268,10 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           part.remove = true;
         }
         if (change.textDelta) part.text += change.textDelta;
-        pushDelta(part, change.textDelta);
+        const textDelta = advanceShownDraftPart(part, change.textDelta ?? "", draft.showText);
+        if (textDelta !== undefined || part.remove || change.textDelta === undefined) {
+          pushDelta(part, textDelta);
+        }
       }
 
       if (draft.parts.size === 0) return false;
@@ -364,22 +372,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     },
 
     snapshots(): NoteDraftSnapshot[] {
-      const out: NoteDraftSnapshot[] = [];
-      for (const draft of active.values()) {
-        if (!draft.emitted || draft.parts.size === 0) continue;
-        const parts = [...draft.parts.values()]
-          .sort((a, b) => a.index - b.index)
-          .map(({ index, anchor, remove, text }) => ({ index, anchor, remove, text }));
-        out.push({
-          draftId: draft.draftId,
-          conversationId: draft.conversationId,
-          mindId: draft.mindId,
-          mode: draft.mode,
-          revision: draft.revision,
-          parts,
-        });
-      }
-      return out;
+      return snapshotDrafts(active.values());
     },
   };
 }

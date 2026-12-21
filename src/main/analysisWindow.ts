@@ -13,11 +13,9 @@
 import { join } from "node:path";
 import { BrowserWindow, type Session } from "electron";
 import { ANALYSIS_ORIGIN } from "../shared/analysisWindow";
+import { isAnalysisWindow, markWindowRole } from "./windowRoles";
 
-const analysisWindows = new WeakSet<BrowserWindow>();
-
-/** Whether `window` is the hidden Pyodide analysis sandbox, not a User app window. */
-export const isAnalysisWindow = (window: BrowserWindow): boolean => analysisWindows.has(window);
+export { isAnalysisWindow };
 
 export function createAnalysisSandboxWindow(
   analysisSession: Session,
@@ -45,7 +43,7 @@ export function createAnalysisSandboxWindow(
       disableDialogs: true,
     },
   });
-  analysisWindows.add(window);
+  markWindowRole(window, "analysis");
   const contents = window.webContents;
   contents.setAudioMuted(true);
   contents.setWindowOpenHandler(() => ({ action: "deny" }));

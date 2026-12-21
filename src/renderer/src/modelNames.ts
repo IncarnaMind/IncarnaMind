@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from "react";
+import { modelCatalogVersion, subscribeModelCatalog } from "../../core/providers/catalog";
 import { type ModelSource, modelName } from "../../shared/modelName";
 import { useAnswers } from "./answers";
 import { useT } from "./i18n";
@@ -36,6 +38,7 @@ export function shownModelNow(modelId: string, providerId?: string | null): Show
 export function useModelNames(): (modelId: string, providerId?: string | null) => ShownModel {
   useAnswers((state) => state.models);
   useAppStore((state) => state.chatReadiness);
+  useSyncExternalStore(subscribeModelCatalog, modelCatalogVersion);
   return shownModelNow;
 }
 

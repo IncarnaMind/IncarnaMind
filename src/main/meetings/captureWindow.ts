@@ -21,11 +21,10 @@ import {
 } from "electron";
 import type { Logger } from "../../core";
 import { CAPTURE_PARTITION } from "../../shared/capture";
+import { isCaptureWindow, markWindowRole } from "../windowRoles";
 
-/** The capture windows, and the windows a test shares, so the app's own window handling leaves them out. */
-const captureWindows = new WeakSet<BrowserWindow>();
-export const isCaptureWindow = (window: BrowserWindow) => captureWindows.has(window);
-export const leaveOut = (window: BrowserWindow) => captureWindows.add(window);
+export { isCaptureWindow };
+export const leaveOut = (window: BrowserWindow) => markWindowRole(window, "capture");
 
 /** What the next display request without audio is answered with: a window, or a test's page. */
 export type ScreenChoice =
@@ -132,7 +131,7 @@ export function createCaptureWindows({ log, rendererUrl }: CaptureWindowOptions)
             backgroundThrottling: false,
           },
         });
-        captureWindows.add(window);
+        markWindowRole(window, "capture");
         const contents = window.webContents;
         const gone = new Set<() => void>();
         contents.on("console-message", (event) => {

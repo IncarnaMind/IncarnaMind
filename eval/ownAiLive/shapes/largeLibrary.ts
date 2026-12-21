@@ -15,9 +15,13 @@ const REQUEST_PATTERNS: readonly {
   { id: "cross-zh-to-en", pattern: /支线机场冬季除冰坪/ },
 ];
 
+const DATA_TAGS_RE =
+  /<(?:closest-places-data|preloaded-note-data|preloaded-check-data|preloaded-transcript-data)>[\s\S]*?<\/(?:closest-places-data|preloaded-note-data|preloaded-check-data|preloaded-transcript-data)>/gi;
+
 function matchLargeLibraryRequest(promptText: string): LargeLibraryRequestSpec | null {
+  const withoutData = promptText.replace(DATA_TAGS_RE, "");
   for (const entry of REQUEST_PATTERNS) {
-    if (entry.pattern.test(promptText)) {
+    if (entry.pattern.test(withoutData)) {
       return LARGE_LIBRARY_REQUESTS.find((r) => r.id === entry.id) ?? null;
     }
   }

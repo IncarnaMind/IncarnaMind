@@ -48,6 +48,8 @@ export interface ConversationFilesPromptOptions {
   readonly filesUnavailable?: boolean;
   /** As `AgentAccess.examplesNotShared`: no Tool here gives the AI that line (#3918, #4392). */
   readonly examplesNotShared?: string;
+  /** Whether Settings › General has a name set for the User; passed as boolean so the name isn't sent from Settings (#4864). */
+  readonly hasUserName?: boolean;
 }
 
 const MINTED_TAG = /^\[cite:[a-z0-9]{8}\\?\]$/;
@@ -148,7 +150,11 @@ export function conversationFilesServerInstructions(dir = CONVERSATION_LIBRARY_D
 
 export const CONVERSATION_FILES_SERVER_INSTRUCTIONS = conversationFilesServerInstructions();
 
-function filesMeetingLines(meeting: OwnAiLiveMeeting | null, dir: string): string[] {
+function filesMeetingLines(
+  meeting: OwnAiLiveMeeting | null,
+  dir: string,
+  hasUserName: boolean,
+): string[] {
   if (!meeting) return [];
   if (meeting.stopped) {
     if (!meeting.documentId) return [];
@@ -158,6 +164,7 @@ function filesMeetingLines(meeting: OwnAiLiveMeeting | null, dir: string): strin
         ? FILES_TRANSCRIPT_PRELOADED
         : `Read its text file in \`${dir}/\` (listed in \`${conversationIndexRel(dir)}\`) before writing notes.`,
       null,
+      hasUserName,
     );
   }
   const transcript =
@@ -238,6 +245,7 @@ export function conversationFilesPromptOf(
   scope: AgentNoteSearchScope | null,
   options?: ConversationFilesPromptOptions,
   preloadedNote?: PreloadedNotePrompt,
+  preloadedClosestPlaces?: readonly string[],
 ): string {
   const dir = options?.libraryDir ?? CONVERSATION_LIBRARY_DIR;
   const unavailable = options?.filesUnavailable === true;
@@ -281,8 +289,11 @@ export function conversationFilesPromptOf(
     ...(empty || wholeNoteCheck || preloadedCheckTask !== undefined
       ? []
       : preloadedNoteLines(preloadedNote)),
-    ...filesMeetingLines(meeting, dir),
+    ...filesMeetingLines(meeting, dir, options?.hasUserName === true),
     ...(unavailable ? [] : filesScopeLines(scope, dir)),
+    ...(unavailable || quote !== "" || wholeNoteCheck || preloadedCheckTask !== undefined
+      ? []
+      : (preloadedClosestPlaces ?? [])),
     ...(checkAsItLands
       ? [
           "The following instructions apply to checking what you write as it lands.",

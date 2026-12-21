@@ -65,9 +65,9 @@ export function startupDialog(error: unknown, language: Language): StartupDialog
     };
   }
   const message = error instanceof Error ? error.message : String(error);
-  // SQLite's own words for a held file, "disk I/O error" or "database is locked", read as a broken
-  // disk; the hold ends by itself, and the next start opens the same data (#2067). A hold the
-  // migration worker met arrives as the cause of a `DatabaseHeldError`.
+  // SQLite's own words for a held file, "database is locked", read as a broken disk; the hold ends
+  // by itself, and the next start opens the same data. A hold the migration worker met arrives as
+  // the cause of a `DatabaseHeldError`.
   const held =
     heldByAnotherProcess(error) || (error instanceof Error && heldByAnotherProcess(error.cause));
   return {
@@ -100,24 +100,4 @@ export function startupProblem(
   };
 }
 
-/**
- * Shows a startup problem once Electron is ready, then quits through `app.quit()`. On Windows and
- * Linux `whenReady` resolves inside `PreMainMessageLoopRun`, before Electron's message-loop exit
- * path is armed; calling `app.exit(0)` there falls back to raw `exit(0)`, skipping Chromium's
- * child-process teardown and leaving `NetworkService` alive on the data folder (#1741).
- */
-export function quitAfterStartupProblem(
-  app: { whenReady(): Promise<void>; quit(): void },
-  show: () => Promise<void> | void,
-  onError: (error: unknown) => void,
-): void {
-  void app.whenReady().then(async () => {
-    try {
-      await show();
-    } catch (error) {
-      onError(error);
-    } finally {
-      app.quit();
-    }
-  });
-}
+export { quitAfterStartupProblem } from "./startDuringQuit";

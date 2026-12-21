@@ -49,6 +49,7 @@ import {
   comparisonQuestionsOf,
   visibleComparisonQuestions,
 } from "../shared/comparisons";
+import type { CustomListNumbering } from "../shared/customNumbering";
 import {
   calculatedSources,
   figureRunsFor,
@@ -68,14 +69,7 @@ import {
   markValueOf,
 } from "../shared/markKeys";
 import { cutTitle } from "../shared/naming";
-import {
-  isNumberingScheme,
-  itemLevel,
-  type NumberingScheme,
-  nextNumbers,
-  numberingMarker,
-  startingNumbers,
-} from "../shared/numbering";
+import { type NumberingScheme, nextNumbers } from "../shared/numbering";
 import {
   readParagraphFormat,
   readTextColor,
@@ -401,7 +395,12 @@ export type Block = (
        * A numbered list's scheme and its items' level (#1419), and each item's marker as the
        * editor draws it ("(a)", "1.2.", "（一）"); absent on bullets and checklists.
        */
-      numbering?: { scheme: NumberingScheme; level: number; markers: string[] };
+      numbering?: {
+        scheme: NumberingScheme;
+        level: number;
+        markers: string[];
+        custom?: CustomListNumbering;
+      };
     }
   | { kind: "quote"; content: Block[] }
   | { kind: "rule" }
@@ -439,7 +438,10 @@ export type Block = (
   /** The Bibliography a citation style adds at the end of an export (./exports/citations). */
   | { kind: "bibliography"; heading: string; items: BibliographyItem[]; hangingIndent: boolean }
 ) &
-  Pendings;
+  Pendings & {
+    /** Top-level Yjs Block id when read with `ReadOptions.blockIds` (#4854). */
+    blockId?: string;
+  };
 
 export interface ReadOptions {
   includeQuestions: boolean;
@@ -515,6 +517,8 @@ export interface ReadOptions {
    * footnotes use (#2577). Absent: it is read as nothing.
    */
   missingNumber?: string;
+  /** Carry each top-level Block's `blockId` onto the Blocks read from it (#4854). */
+  blockIds?: boolean;
 }
 
 /** What reading for review needs to know of a Mind's changes (`reviewReading`). */
@@ -629,7 +633,8 @@ interface Run {
  * order. Answers are unwrapped into their Blocks.
  */
 export function readBlocks(parent: Y.XmlFragment | Y.XmlElement, options: ReadOptions): Block[] {
-  return readChildren(parent.toArray(), withWordLook(parent, options));
+  const resolved = withWordLook(parent, options);
+  return readChildren(parent.toArray(), resolved, resolved.blockIds === true);
 }
 
 /**
@@ -686,42 +691,7 @@ export function firstLineOf(blocks: Y.XmlFragment, options?: PlainTextOptions): 
   return "";
 }
 
-export interface HeadingEntry {
-  block: Extract<Block, { kind: "heading" }>;
-  level: number;
-  text: string;
-}
-
-/** Every heading of the Blocks, in the order a writer meets them (a table of contents, #1935). */
-export function headingEntries(blocks: readonly Block[]): HeadingEntry[] {
-  const entries: HeadingEntry[] = [];
-  const visit = (block: Block) => {
-    switch (block.kind) {
-      case "heading": {
-        const text = block.content
-          .flatMap((inline) => (inline.kind === "text" ? [inline.text] : []))
-          .join("")
-          .trim();
-        if (text !== "") entries.push({ block, level: block.level, text });
-        break;
-      }
-      case "list":
-        for (const item of block.items) for (const child of item) visit(child);
-        break;
-      case "quote":
-        for (const child of block.content) visit(child);
-        break;
-      case "table":
-        for (const row of block.rows)
-          for (const cell of row) for (const child of cell.content) visit(child);
-        break;
-      default:
-        break;
-    }
-  };
-  for (const block of blocks) visit(block);
-  return entries;
-}
+export { footnotesIn, type HeadingEntry, headingEntries } from "./mindBlockWalk";
 
 /** How many Question Blocks the Mind has. */
 export function countQuestions(blocks: Y.XmlFragment): number {
@@ -730,58 +700,24 @@ export function countQuestions(blocks: Y.XmlFragment): number {
     .filter((child) => child instanceof Y.XmlElement && child.nodeName === QUESTION_BLOCK).length;
 }
 
-/**
- * Every Citation's footnote in the Blocks, in order, those inside the User's footnotes too
- * unless `inFootnotes` is false: there a Citation is words of the note, with no marker.
- */
-export function footnotesIn(
-  blocks: readonly Block[],
-  { inFootnotes = true }: { inFootnotes?: boolean } = {},
-): Footnote[] {
-  const found: Footnote[] = [];
-  const inInline = (content: readonly Inline[]) => {
-    for (const inline of content) {
-      if (inline.kind === "citation") found.push(inline.footnote);
-      else if (inline.kind === "footnote" && inFootnotes) inInline(inline.content);
-    }
-  };
-  const visit = (block: Block) => {
-    switch (block.kind) {
-      case "paragraph":
-      case "heading":
-      case "question":
-        inInline(block.content);
-        break;
-      case "list":
-        for (const item of block.items) item.forEach(visit);
-        break;
-      case "quote":
-        block.content.forEach(visit);
-        break;
-      case "table":
-        for (const row of block.rows) for (const cell of row) cell.content.forEach(visit);
-        break;
-      case "chart":
-        inInline(block.sources);
-        break;
-    }
-  };
-  blocks.forEach(visit);
-  return found;
-}
-
 function readChildren(
   children: readonly (Y.XmlElement | Y.XmlText | Y.XmlHook)[],
   options: ReadOptions,
+  withBlockIds = false,
 ): Block[] {
+  const childOptions = withBlockIds ? { ...options, blockIds: false } : options;
   const blocks: Block[] = [];
   for (const child of children) {
     if (child instanceof Y.XmlElement) {
-      const change = changeOf(child, options);
-      if (change) blocks.push(...withChange(readBlockElement(child, options), change));
+      const change = changeOf(child, childOptions);
+      if (!change) continue;
+      const read = withChange(readBlockElement(child, childOptions), change);
+      const id = withBlockIds ? child.getAttribute(BLOCK_ID_ATTRIBUTE) : null;
+      if (typeof id === "string" && id !== "") for (const each of read) each.blockId = id;
+      blocks.push(...read);
     } else if (child instanceof Y.XmlText) {
       // Text straight in a Block container: keep it as a paragraph.
-      const content = readInline([child], options);
+      const content = readInline([child], childOptions);
       if (content.length > 0) blocks.push({ kind: "paragraph", content });
     }
   }
@@ -809,72 +745,9 @@ const hasBlockChildren = (element: Y.XmlElement) =>
     .toArray()
     .some((child) => child instanceof Y.XmlElement && !INLINE_TYPES.has(child.nodeName));
 
-interface OuterList {
-  scheme: NumberingScheme;
-  level: number;
-  numbers: readonly number[];
-}
+import { firstNumberOf, numberingOf, type OuterList, orderedListMarker } from "./mindListNumbering";
 
-const startOf = (element: Y.XmlElement) =>
-  Math.max(Math.trunc(Number(element.getAttribute("start"))) || 1, 1);
-
-/**
- * A numbered list's scheme, its items' level, and the numbers before its first item, as the
- * editor draws them: nested, its outer list's scheme one level deeper; outermost, its own scheme
- * from the level it starts at, going on from the numbered list before when it continues.
- */
-function numberingOf(
-  element: Y.XmlElement,
-  outer: OuterList | undefined,
-): { scheme: NumberingScheme; level: number; numbers: number[] } {
-  if (outer) {
-    const level = Math.min(outer.level, 8);
-    return {
-      scheme: outer.scheme,
-      level,
-      numbers: startingNumbers({ start: startOf(element), level, from: outer.numbers }),
-    };
-  }
-  const scheme = element.getAttribute("numbering");
-  const level = itemLevel(0, Number(element.getAttribute("startLevel")) || 0);
-  const before =
-    (element.getAttributes() as Record<string, unknown>).continues === true
-      ? lastNumbersBefore(element)
-      : null;
-  return {
-    scheme: isNumberingScheme(scheme) ? scheme : "default",
-    level,
-    numbers: startingNumbers({
-      start: startOf(element),
-      level,
-      from: before,
-      continues: before !== null,
-    }),
-  };
-}
-
-/**
- * The number a numbered list's first item is drawn with: `nested` in a numbered list's item, its
- * own start; else as its own numbering counts it, going on from the list before when it continues.
- */
-export function firstNumberOf(element: Y.XmlElement, nested: boolean): number {
-  if (nested) return startOf(element);
-  const { level, numbers } = numberingOf(element, undefined);
-  return (numbers[level] ?? 0) + 1;
-}
-
-/** The numbers the closest earlier numbered list among `element`'s siblings ended with, or null. */
-function lastNumbersBefore(element: Y.XmlElement): number[] | null {
-  for (let at = element.prevSibling; at; at = at.prevSibling) {
-    if (!(at instanceof Y.XmlElement) || at.nodeName !== "orderedList") continue;
-    const { level, numbers } = numberingOf(at, undefined);
-    let ended = numbers;
-    for (const item of at.toArray())
-      if (item instanceof Y.XmlElement) ended = nextNumbers(ended, level);
-    return ended;
-  }
-  return null;
-}
+export { firstNumberOf };
 
 function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] {
   switch (element.nodeName) {
@@ -923,10 +796,15 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
             : options;
           if (numbering) {
             numbers = nextNumbers(numbers, numbering.level);
-            markers.push(numberingMarker(numbering.scheme, numbering.level, numbers));
+            markers.push(orderedListMarker(numbering, numbers));
             inside = {
               ...options,
-              outerList: { scheme: numbering.scheme, level: numbering.level + 1, numbers },
+              outerList: {
+                scheme: numbering.scheme,
+                level: numbering.level + 1,
+                numbers,
+                ...(numbering.custom && { custom: numbering.custom }),
+              },
             };
           }
           const attributes: Record<string, unknown> = item.getAttributes();
@@ -942,7 +820,12 @@ function readBlockElement(element: Y.XmlElement, options: ReadOptions): Block[] 
           items: items.map((item) => item.content),
           ...(element.nodeName === "taskList" && { checked: items.map((item) => item.checked) }),
           ...(numbering && {
-            numbering: { scheme: numbering.scheme, level: numbering.level, markers },
+            numbering: {
+              scheme: numbering.scheme,
+              level: numbering.level,
+              markers,
+              ...(numbering.custom && { custom: numbering.custom }),
+            },
           }),
         },
       ];

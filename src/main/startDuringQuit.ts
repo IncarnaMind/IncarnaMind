@@ -3,9 +3,11 @@
  * (#1448). The User asked for a window, so they get one: either the quitting copy opens again once
  * it has quit, or the new copy, if it can't get going, steps aside and starts again.
  */
-import type { App, Event, RelaunchOptions } from "electron";
+import type { App, Event, MessageBoxOptions, RelaunchOptions } from "electron";
 import type { Logger } from "../core";
+import type { Language } from "../core/language";
 import { UPDATE_RECOVERY_PREFIX } from "./instanceUpdate";
+import type { FileLogger } from "./log";
 
 const STARTED_AGAIN = "--started-again-after-stall";
 const STALL_MS = 5_000;
@@ -117,4 +119,58 @@ export function startAgainIfStalled(
     }
   }, STALL_MS);
   app.whenReady().then(() => clearTimeout(timer));
+}
+
+/**
+ * Shows a startup problem once Electron is ready, then quits through `app.quit()`. On Windows and
+ * Linux `whenReady` resolves inside `PreMainMessageLoopRun`, before Electron's message-loop exit
+ * path is armed; calling `app.exit(0)` there falls back to raw `exit(0)`, skipping Chromium's
+ * child-process teardown and leaving `NetworkService` alive on the data folder (#1741).
+ */
+export function quitAfterStartupProblem(
+  app: { whenReady(): Promise<void>; quit(): void },
+  show: () => Promise<void> | void,
+  onError: (error: unknown) => void,
+): void {
+  void app.whenReady().then(async () => {
+    try {
+      await show();
+    } catch (error) {
+      onError(error);
+    } finally {
+      app.quit();
+    }
+  });
+}
+
+export interface HostLoadFailureDeps {
+  hideWindows(): void;
+  logger: Pick<FileLogger, "exception">;
+  language(): Language;
+  loadStartupError(): Promise<typeof import("./startupError")>;
+  showMessageBox(options: MessageBoxOptions): Promise<{ response: number }>;
+  showErrorBox(title: string, content: string): void;
+  app: Pick<App, "releaseSingleInstanceLock" | "relaunch">;
+  quit(): void;
+}
+
+/** Reports a failure loading the deferred main-process host, then quits with `startFailed`. */
+export async function showHostLoadFailure(
+  error: unknown,
+  deps: HostLoadFailureDeps,
+): Promise<void> {
+  deps.hideWindows();
+  deps.logger.exception("app.hostLoadFailed", error);
+  try {
+    const { RELAUNCH_BUTTON, startupDialog } = await deps.loadStartupError();
+    const options = startupDialog(error, deps.language());
+    const { response } = await deps.showMessageBox({ type: "error", ...options });
+    if (response === RELAUNCH_BUTTON) {
+      deps.app.releaseSingleInstanceLock();
+      deps.app.relaunch(relaunchOptions());
+    }
+  } catch {
+    deps.showErrorBox("IncarnaMind", error instanceof Error ? error.message : String(error));
+  }
+  deps.quit();
 }
