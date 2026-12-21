@@ -191,7 +191,26 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       ]);
       await client.settled();
 
-      // By top-level list blockId (as selectedForRequest sends it):
+      // By innermost list-item blockIds (as selectedForRequest sends them since #4921):
+      const a0 = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "Tighten these items",
+        selection: [
+          { blockId: "late-item-0", before: "", after: "" },
+          { blockId: "late-item-1", before: "", after: "" },
+        ],
+      });
+      if (a0.kind !== "started") throw new Error("expected started");
+      await waitEnd(a0.turnId);
+      const p0 = extractPreloadedNote(prompts[0] ?? "");
+      expect(p0?.markdown ?? "").toContain("First late selected list item about drydock schedule.");
+      expect(p0?.markdown ?? "").toContain(
+        "Second late selected list item about crane inspection.",
+      );
+      expect(prompts[0] ?? "").toContain("around the selection");
+
+      // By legacy top-level list blockId (backward compatibility for selections stored before #4921):
       const a1 = await core.askInNote({
         mindId: mind.id,
         pairingId: pairing.id,
@@ -200,12 +219,12 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       });
       if (a1.kind !== "started") throw new Error("expected started");
       await waitEnd(a1.turnId);
-      const p1 = extractPreloadedNote(prompts[0] ?? "");
+      const p1 = extractPreloadedNote(prompts[1] ?? "");
       expect(p1?.markdown ?? "").toContain("First late selected list item about drydock schedule.");
       expect(p1?.markdown ?? "").toContain(
         "Second late selected list item about crane inspection.",
       );
-      expect(prompts[0] ?? "").toContain("around the selection");
+      expect(prompts[1] ?? "").toContain("around the selection");
 
       // By multi-item quote across list items (when selection blockIds are absent):
       const a2 = await core.askInNote({
@@ -217,12 +236,12 @@ describe("long notes and preloaded-note follow-ups (#4886)", { timeout: 60_000 }
       });
       if (a2.kind !== "started") throw new Error("expected started");
       await waitEnd(a2.turnId);
-      const p2 = extractPreloadedNote(prompts[1] ?? "");
+      const p2 = extractPreloadedNote(prompts[2] ?? "");
       expect(p2?.markdown ?? "").toContain("First late selected list item about drydock schedule.");
       expect(p2?.markdown ?? "").toContain(
         "Second late selected list item about crane inspection.",
       );
-      expect(prompts[1] ?? "").toContain("around the selection");
+      expect(prompts[2] ?? "").toContain("around the selection");
     } finally {
       core.close();
     }
