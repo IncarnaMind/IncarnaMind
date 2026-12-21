@@ -78,6 +78,7 @@ import {
   CODEX_THREADS,
   CONVERSATION_KEY,
   CUSTOM_ACP_SESSIONS,
+  canonicalFolder,
   createMover,
   GEMINI_SESSIONS,
   GOOSE_SESSIONS,
@@ -578,7 +579,7 @@ export function createOwnAi({
     await mkdir(keptIn, { recursive: true, mode: 0o700 });
     if (process.platform !== "win32") await chmod(keptIn, 0o700);
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    return { kind: "ready", folder };
+    return { kind: "ready", folder: await canonicalFolder(folder) };
   };
   /** The conversation's folder, ready, or why it can't be: the request fails before it starts. */
   const folderReady = (key: string): Promise<Ready> =>
@@ -1698,9 +1699,9 @@ export function createOwnAi({
       }
       const resolvedPath = snap.kind === "found" ? snap.path : null;
       const ensurePrewarmCwd = async (): Promise<string> => {
-        if (!keptIn) return tmpdir();
+        if (!keptIn) return canonicalFolder(tmpdir());
         await mkdir(keptIn, { recursive: true });
-        return keptIn;
+        return canonicalFolder(keptIn);
       };
       // Keep per-Note abortable OpenCode prewarm outside the shared `preflight.checkStatus` slot
       // so stopping one Note cannot return `unsupported` to another Note joining the same probe.
@@ -1892,7 +1893,7 @@ export function createOwnAi({
       const useWarmClaude =
         request.leaseKey !== undefined && conversation !== undefined && request.own !== undefined;
       const scratch = useWarmClaude ? null : await mkdtemp(join(tmpdir(), "incarnamind-check-"));
-      const cwd = ready?.folder ?? scratch ?? tmpdir();
+      const cwd = ready?.folder ?? (await canonicalFolder(scratch ?? tmpdir()));
       let places: Places = { folders: [cwd], home: process.env.HOME || homedir() };
       const ours = (tool: unknown) =>
         typeof tool === "string" && tool.startsWith(`mcp__${SERVER}__`);

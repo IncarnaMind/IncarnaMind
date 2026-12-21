@@ -74,15 +74,12 @@ import * as stopState from "./ownAiStopState";
 import {
   applyDiscardedTurn,
   applyTurnChanges,
-  finishTurnApplyTracking,
   isOtherLiveTurn,
-  isRequestAppliedEarly,
   patchDiscardedTurn,
   patchEndedTurn,
   patchHeldTurn,
   restoreRefusalOf,
   turnApplied,
-  unappliedWritingChanges,
 } from "./ownAiTurnApply";
 import {
   askedFromTurn,
@@ -381,7 +378,6 @@ export { turnApplied };
  * applies with the rest of the request once it ends (#3885, #3901).
  */
 export function writingAsAsked(doc: Y.Doc, mindId: string, request: string): boolean {
-  if (isRequestAppliedEarly(request)) return false;
   const made = proposalRequestOf(doc, request);
   if (made?.source !== "outside-agent" || made.requested !== "edit") return false;
   const trails = useNoteTrails.getState().byTurn;
@@ -417,7 +413,7 @@ onMindEditorOpen((mindId) => {
 function drawHeard(event: NoteTurnEvent): void {
   if (event.state === "working") {
     if (useNoteAsks.getState().endedByTurn[event.turnId]) return;
-    const writing = unappliedWritingChanges(event.turnId, event.applied);
+    const writing = event.applied.filter((each) => !each.own);
     // A request sent into a run from another Note writes in the Note the run was asked from.
     writingNow.set(event.turnId, {
       mindId: event.mindId,
@@ -670,9 +666,8 @@ function heard(event: NoteTurnEvent): void {
     ((was.state !== "working" || was.queued.includes(event.turnId)) &&
       (was.startedAt === null || event.startedAt >= was.startedAt));
   if (!shown) {
-    // Not the line's, an ended or landed request asked here still has its changes applied.
+    // Not the line's, an ended request asked here still has its changes applied.
     if (event.state !== "working") applyEnded(event);
-    else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
     return;
   }
   // A turn that ended stays ended: nothing of it said later takes it back to working (#4313).
@@ -777,16 +772,6 @@ function heard(event: NoteTurnEvent): void {
     selectConversation(event.pairingId, event.conversationId);
   }
   if (event.state !== "working") applyEnded(event);
-  else if (event.doing?.kind === "landed" && event.doing.what === "written") applyLanded(event);
-}
-
-// Early apply during the closing turn is off until cross-tab, ownership, and pending-proposal orders are solved (#4213).
-const EARLY_APPLY_ON_LANDED = false;
-
-function applyLanded(event: NoteTurnEvent): void {
-  if (!EARLY_APPLY_ON_LANDED) return;
-  if (!askedHere.has(event.turnId)) return;
-  applyTurnChanges(event, askedTab.get(event.turnId), { early: true });
 }
 
 /** An ended request asked in this window: its changes in the Notes, applied here once. */
@@ -797,7 +782,6 @@ function applyEnded(event: NoteTurnEvent): void {
   sentHere.delete(event.turnId);
   if (event.fresh) useNotices.getState().confirm("noteAsk.fresh");
   applyTurnChanges(event, askedTabId);
-  finishTurnApplyTracking(event.turnId);
 }
 
 let listening = false;

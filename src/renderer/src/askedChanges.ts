@@ -15,14 +15,16 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import { useCallback, useSyncExternalStore } from "react";
 import type * as Y from "yjs";
 import { create } from "zustand";
-import type {
-  AskedChangeApplication,
-  AskedChangeTransition,
-  ConversationAnswer,
-  ConversationMessage,
-  TabItem,
+import {
+  type AskedChangeApplication,
+  type AskedChangeTransition,
+  type ConversationAnswer,
+  type ConversationMessage,
+  MIND_CONTENT_FIELD,
+  type TabItem,
 } from "../../core/api";
 import { requestedRequests } from "../../shared/askedChanges";
+import { outOfDateProposals, pendingProposals } from "../../shared/proposals";
 import {
   type AppliedAsked,
   applyArrived,
@@ -41,7 +43,7 @@ import { core } from "./core";
 import type { FollowedSteps } from "./editor/editorUndo";
 import { historyEditor } from "./editor/keptHistories";
 import { mindEditor, onMindEditorOpen, whenMindEditor } from "./editor/openEditors";
-import { applyingIn, editorDoc, setApplying } from "./editor/proposalReview";
+import { applyingIn, editorDoc, proposalsIn, setApplying } from "./editor/proposalReview";
 import { currentTabOf, sameTabItem } from "./layoutSlice";
 import { useAppStore } from "./store";
 import { keptTabCopy, tabCopyNow } from "./tabCopies";
@@ -406,6 +408,22 @@ export async function applyWhatWasAsked(
 const askedOf = (doc: Y.Doc, row: ChangedMind): Set<string> =>
   requestedRequests(doc, new Set(row.requests));
 
+const liveInHistory = (doc: Y.Doc, row: ChangedMind): Set<string> => {
+  const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  const stale = outOfDateProposals(blocks);
+  const present = new Set(
+    pendingProposals(blocks)
+      .filter((each) => !stale.has(each.id))
+      .map((each) => each.request),
+  );
+  return new Set([...askedOf(doc, row)].filter((request) => present.has(request)));
+};
+
+const liveInEditor = (editor: Editor, doc: Y.Doc, row: ChangedMind): Set<string> => {
+  const present = new Set(proposalsIn(editor.state.doc).map((each) => each.request));
+  return new Set([...askedOf(doc, row)].filter((request) => present.has(request)));
+};
+
 const OPEN_WAIT_MS = 10_000;
 
 const refOf = ({ undoId, held }: AskedChangeApplication): ApplicationRef => ({ undoId, held });
@@ -563,7 +581,7 @@ export async function applyTurn(
   if (!editor) {
     const kept = keptTabCopy(row.mindId, askedTabId);
     if (kept) {
-      const requests = askedOf(kept.doc, row);
+      const requests = liveInHistory(kept.doc, row);
       if (requests.size === 0) {
         useAskedChanges.setState((state) => {
           const { [row.mindId]: _gone, ...rest } = state.outcomes[turnId] ?? {};
@@ -642,7 +660,7 @@ export async function applyTurn(
   }
   const doc = editorDoc(editor);
   if (!doc) return;
-  const requests = askedOf(doc, row);
+  const requests = liveInEditor(editor, doc, row);
   if (requests.size === 0) {
     // Only changes that wait, which the card lists as waiting.
     useAskedChanges.setState((state) => {

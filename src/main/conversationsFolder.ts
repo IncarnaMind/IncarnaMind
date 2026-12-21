@@ -11,7 +11,17 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
-import { cp, lstat, mkdir, readdir, readlink, rename, rm, rmdir } from "node:fs/promises";
+import {
+  cp,
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+} from "node:fs/promises";
 import nodePath from "node:path";
 import { clearFormerOpenCodeInstructions } from "./opencodeInstructions";
 import { sameFile } from "./sameFile";
@@ -152,6 +162,10 @@ export function realFolder(root: string): string {
   }
   return root;
 }
+
+/** Resolves a conversation folder through symlinks so every program gets one real path (#4253). */
+export const canonicalFolder = (folder: string): Promise<string> =>
+  folder === "" ? Promise.resolve(folder) : realpath(folder).catch(() => folder);
 
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "unknown";

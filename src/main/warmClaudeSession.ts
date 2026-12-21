@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
+import { deliverPromptText } from "../core/agents/requestPreloads";
 import type { AgentLaunch } from "../core/api";
 import {
   MAX_LINE_BYTES,
@@ -351,7 +352,11 @@ export function createWarmClaudePool(
       promptsWritten += 1;
       writeLine(
         stdin,
-        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
+        claudeUserMessage(
+          deliverPromptText(request.deliverPrompt, request.prompt, (error) => {
+            console.warn("Could not deliver Claude Code turn prompt:", error);
+          }),
+        ),
       );
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };
@@ -372,7 +377,11 @@ export function createWarmClaudePool(
       promptsWritten += 1;
       writeLine(
         stdin,
-        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
+        claudeUserMessage(
+          deliverPromptText(request.deliverPrompt, request.prompt, (error) => {
+            console.warn("Could not deliver Claude Code turn prompt:", error);
+          }),
+        ),
       );
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };

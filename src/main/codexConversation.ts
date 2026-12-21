@@ -5,7 +5,6 @@
  * User's card and back as they answer; each item it starts is a step; Stop ends it and everything
  * it started. Codex keeps the conversation as a thread of its own, by the id `kept` is told.
  */
-import { realpath } from "node:fs/promises";
 import type { Writable } from "node:stream";
 import {
   type OwnAiAsk,
@@ -19,6 +18,7 @@ import {
   resolveOwnAiPrompt,
 } from "../core/adapters";
 import { SERVER_KEY } from "../core/agents/clients";
+import { deliverPromptText } from "../core/agents/requestPreloads";
 import type { AgentLaunch, NoteAction, NoteAnswer } from "../core/api";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import {
@@ -30,6 +30,7 @@ import {
   wholeTree,
 } from "./agentCommand";
 import { TOOL_OUTPUT_TOKENS } from "./codex";
+import { canonicalFolder } from "./conversationsFolder";
 import {
   APP_SERVER_ARGS,
   appServerWriter,
@@ -177,9 +178,11 @@ const DEFAULT_CODEX_STOP_GRACE_MS = 3_000;
  * app-server` and any already-open thread rather than spawning a fresh process.
  */
 export async function runCodexConversation(
-  run: CodexConversation,
+  input: CodexConversation,
   warm?: CodexWarmServerHandle,
 ): Promise<OwnAiEnd> {
+  const realCwd = await canonicalFolder(input.cwd);
+  const run = realCwd === input.cwd ? input : { ...input, cwd: realCwd };
   const { own } = run;
   const program = traceProgram("codex", run.trace);
   program?.instructions(run.instructions);
@@ -197,7 +200,7 @@ export async function runCodexConversation(
   });
   const environment = await processes.environment();
   const places: Places = {
-    folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+    folders: [input.cwd, realCwd],
     home: environment.HOME || "",
     codexHome: codexHomeOf(environment),
     opencodeConfig: opencodeConfigOf(environment),
@@ -367,15 +370,10 @@ export async function runCodexConversation(
     return { kind: "failed", reason: "service" };
   };
 
-  const deliveredPrompt = (): string => {
-    if (!run.deliverPrompt) return run.prompt;
-    try {
-      return run.deliverPrompt();
-    } catch (error) {
+  const deliveredPrompt = (): string =>
+    deliverPromptText(run.deliverPrompt, run.prompt, (error) => {
       console.warn("Could not deliver Codex turn prompt:", error);
-      return run.deliverPrompt.plain;
-    }
-  };
+    });
 
   const opened = (message: Record<string, unknown>): OwnAiEnd | undefined => {
     const result = object(message.result);
