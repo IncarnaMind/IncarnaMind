@@ -1455,7 +1455,6 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       });
       expect(second.kind).toBe("sent");
       const secondTurnId = second.kind === "sent" ? second.turnId : "";
-      await core.sendNowInNote(convId, secondTurnId);
 
       const waitSecond = new Promise<{ reply: string; sawCard: boolean }>((resolve) => {
         let sawCard = false;
@@ -1480,6 +1479,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
         });
       });
 
+      await core.sendNowInNote(convId, secondTurnId);
       await writeFile(releaseTurn1, "1");
       const res2 = await waitSecond;
       expect(res2.sawCard).toBe(true);
@@ -1770,7 +1770,6 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
       });
       expect(second.kind).toBe("sent");
       const secondTurnId = second.kind === "sent" ? second.turnId : "";
-      await core.sendNowInNote(convId, secondTurnId);
 
       const waitSecond = new Promise<{ reply: string; sawCard: boolean }>((resolve) => {
         let sawCard = false;
@@ -1795,6 +1794,7 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
         });
       });
 
+      await core.sendNowInNote(convId, secondTurnId);
       await writeFile(releaseTurn1, "1");
       const res2 = await waitSecond;
       expect(res2.sawCard).toBe(true);

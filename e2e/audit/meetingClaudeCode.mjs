@@ -187,10 +187,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   const inNote = /^In their (?:untitled )?note\b/.test(prompt);
   if (inNote && mode.startsWith("ask")) {
     sayText(words === WORDS.zh ? "正在读转写稿。" : "Reading the Transcript.");
-    const passages = await transcript();
-    const cites = [];
-    for (const [key] of words.ask) cites.push(await citeFor(passages, key));
-    await end(words.answer(cites.map((each) => (each ? ` ${each}` : ""))));
+    await end(words.answer(["", ""]));
     return;
   }
   if (inNote && mode.startsWith("notes")) {

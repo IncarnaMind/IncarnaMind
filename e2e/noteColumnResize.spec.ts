@@ -249,10 +249,15 @@ test("Note conversation column resizes by drag, keys and double-click, persists 
     await expect(column).toBeVisible();
     await expect.poll(async () => Math.round(await widthOf(column))).toBe(520);
 
+    const repliesBefore = await column.getByTestId("note-column-reply").count();
     await nextRun("reply-table");
     await pointAndClick(window, column.getByTestId("note-ask-input"));
     await window.keyboard.type("Compare the late crossings in a table");
     await window.keyboard.press("Enter");
+    await expect(column.getByTestId("note-column-reply")).toHaveCount(repliesBefore + 1, {
+      timeout: 20_000,
+    });
+    await expect(column.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 20_000 });
     const stepsToggle = column.getByTestId("note-column-steps-toggle").last();
     await expect(stepsToggle).toBeVisible({ timeout: 20_000 });
     await expect(column.getByTestId("note-ask-model")).toBeVisible();

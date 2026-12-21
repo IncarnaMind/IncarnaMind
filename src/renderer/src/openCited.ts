@@ -6,6 +6,7 @@ import type {
 } from "../../core/api";
 import { citationState, citedSpeakers, quoteStanding } from "../../shared/citations";
 import { citationLocation, formatLocation } from "../../shared/locations";
+import { showCitedInTranscript } from "./components/meetings/MeetingFoot";
 import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
@@ -59,8 +60,34 @@ export function openCited(
     place?: { pageFrom: number | null; pageTo: number | null };
     /** The Document as it is now, not the version the Citation quotes: the tab says the Document changed. */
     currentVersion?: boolean;
+    /** Opened from a Note-conversation reply: raise the meeting's own Transcript sheet when citing it. */
+    inReply?: boolean;
   },
 ): void {
+  const target = {
+    documentId: citation.documentId,
+    // A whole TXT or Markdown file cited before Locations, whose quote wasn't found, opens at the top.
+    pageFrom: (how.place ? how.place.pageFrom : citation.pageFrom) ?? undefined,
+    pageTo: (how.place ? how.place.pageTo : citation.pageTo) ?? undefined,
+    quote: how.withQuote && citation.quote ? citation.quote : undefined,
+    ...(how.withQuote && how.quotes && how.quotes.length > 1 && { quotes: [...how.quotes] }),
+    ...(how.currentVersion && { currentVersion: true as const }),
+    ...(citation.location?.kind === "section" && citation.location.figure
+      ? { figure: citation.location.figure }
+      : {}),
+    citation: {
+      check: how.check,
+      origin: how.origin,
+      ...(how.checkReason ? { checkReason: how.checkReason } : {}),
+      ...(how.number && how.number > 0 ? { number: how.number } : {}),
+      ...(how.label ? { label: how.label } : {}),
+      ...(citation.contentHash ? { contentHash: citation.contentHash } : {}),
+      ...(citation.location ? { location: citation.location } : {}),
+      ...(citation.pageFrom !== null && { pageFrom: citation.pageFrom }),
+      ...(citation.pageTo !== null && { pageTo: citation.pageTo }),
+    },
+  };
+  if (how.inReply && showCitedInTranscript({ ...target, request: 0 })) return;
   const composer = useComposer.getState();
   const seat = composer.seat;
   const previous = composer.citedSource;
@@ -70,37 +97,12 @@ export function openCited(
       ? { ...previous, documentId: citation.documentId }
       : null;
   const openSheetId = useOldConversationSheet.getState().openId;
-  const opened = useAppStore.getState().openDocument(
-    {
-      documentId: citation.documentId,
-      // A whole TXT or Markdown file cited before Locations, whose quote wasn't found, opens at the top.
-      pageFrom: (how.place ? how.place.pageFrom : citation.pageFrom) ?? undefined,
-      pageTo: (how.place ? how.place.pageTo : citation.pageTo) ?? undefined,
-      quote: how.withQuote && citation.quote ? citation.quote : undefined,
-      ...(how.withQuote && how.quotes && how.quotes.length > 1 && { quotes: [...how.quotes] }),
-      ...(how.currentVersion && { currentVersion: true as const }),
-      ...(citation.location?.kind === "section" && citation.location.figure
-        ? { figure: citation.location.figure }
-        : {}),
-      citation: {
-        check: how.check,
-        origin: how.origin,
-        ...(how.checkReason ? { checkReason: how.checkReason } : {}),
-        ...(how.number && how.number > 0 ? { number: how.number } : {}),
-        ...(how.label ? { label: how.label } : {}),
-        ...(citation.contentHash ? { contentHash: citation.contentHash } : {}),
-        ...(citation.location ? { location: citation.location } : {}),
-        ...(citation.pageFrom !== null && { pageFrom: citation.pageFrom }),
-        ...(citation.pageTo !== null && { pageTo: citation.pageTo }),
-      },
-    },
-    {
-      as: "citation",
-      ...(how.from && { from: how.from }),
-      ...(how.keep && { keep: true }),
-      ...(how.stay && { stay: true }),
-    },
-  );
+  const opened = useAppStore.getState().openDocument(target, {
+    as: "citation",
+    ...(how.from && { from: how.from }),
+    ...(how.keep && { keep: true }),
+    ...(how.stay && { stay: true }),
+  });
   useComposer.setState({ citedSource: source });
   void Promise.resolve(opened).then((layout) => {
     if (layout) closeOldConversationIf(openSheetId);

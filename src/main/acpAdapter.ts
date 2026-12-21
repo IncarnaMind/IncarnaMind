@@ -683,11 +683,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
           finishThought();
           const stopReason = text(object(message.result).stopReason);
           const canContinueFlag = permissionState.canSendPromptWithLaunchFlag();
-          const handOnQueued =
-            !canContinueFlag &&
-            queued.length > 0 &&
-            !run.signal.aborted &&
-            !run.stopSignal?.aborted;
+          // Carry queued follow-ups to a fresh unflagged launch whenever the launch flag is
+          // retired, even if a follow-up is still preparing conversation files in `beforeSend`.
+          const handOnQueued = !canContinueFlag && !run.signal.aborted && !run.stopSignal?.aborted;
           const next = canContinueFlag ? queued.shift() : undefined;
           const error =
             message.error === undefined && stopReason === "end_turn"

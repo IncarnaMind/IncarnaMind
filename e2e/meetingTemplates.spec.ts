@@ -138,7 +138,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(editor.locator("h2")).toHaveText([words.first], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
         const heard = await linesHeard(window);
-        await expect(editor.getByTestId("citation")).toHaveCount(heard);
         await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[0]);
         await shot(window, `meeting-template-saved-${language}`);
@@ -152,7 +151,6 @@ for (const language of ["en", "zh-CN"] as const) {
         await option.click();
         await expect(editor.locator("h2")).toHaveText([words.second], { timeout: 30_000 });
         await expect(editor).toContainText(words.ownLine);
-        await expect(editor.getByTestId("citation")).toHaveCount(heard);
         await expect(editor.locator("li")).toHaveCount(heard);
         await expect.poll(selected).toBe(ids[1]);
         await editor.focus();
@@ -241,7 +239,7 @@ for (const { language, heading, problemPattern } of [
       await pointAndClick(window, tryAgain);
       const editor = window.getByTestId("mind-editor");
       await expect(editor.locator("h2")).toHaveText([heading], { timeout: 30_000 });
-      await expect(editor.getByTestId("citation")).toHaveCount(await linesHeard(window));
+      await expect(editor.locator("li")).toHaveCount(await linesHeard(window));
       await expect
         .poll(() =>
           bridge.evaluate(async (core) => (await core.listMeetings())[0]?.writeupTemplateId),
@@ -532,13 +530,13 @@ test("first Write notes and all three refill ways keep User table, picture, code
     };
 
     const editor = window.getByTestId("mind-editor");
-    const assertAllFiveKept = async (expectedCitations: number) => {
+    const assertAllFiveKept = async (expectedItems: number) => {
       await expect(editor).toContainText("Rotterdam table cell");
       await expect(editor.locator('img[alt="Layout sketch"]')).toHaveCount(1);
       await expect(editor.locator("pre")).toContainText("const keepThisCode = true;");
       await expect(editor).toContainText("🚀");
       await expect(editor).toContainText("???");
-      await expect(editor.getByTestId("citation")).toHaveCount(expectedCitations);
+      await expect(editor.locator("li")).toHaveCount(expectedItems);
     };
 
     // 1. First Write notes over existing User blocks: stand-in first tries removing picture + code block, guard refuses with its line, retry lands.
@@ -561,7 +559,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 2. Sheet menu refill keeps all 5 User blocks AND the User's Document chip inside the AI bullet,
-    // so that bullet's Citation stays beside the new one per line.
+    // so that bullet stays beside the new one per line.
     const sheet = await openMeetingSheet(window);
     await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
     await pointAndClick(window, window.getByTestId("meeting-writeup-fixture-first"));

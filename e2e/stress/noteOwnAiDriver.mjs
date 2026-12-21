@@ -1358,11 +1358,12 @@ async function runTurn(message) {
         ? matchedBody.replace(/\[(?:kept|cite):[^\]]*\]/, () => handle)
         : matchedBody;
     } else if (updateMode === "recite-only") {
-      const recited = handle
-        ? oldSentence.endsWith(".")
-          ? `${oldSentence.slice(0, -1)}${handle}.`
-          : `${oldSentence}${handle}`
-        : oldSentence;
+      const recited =
+        !file && handle
+          ? oldSentence.endsWith(".")
+            ? `${oldSentence.slice(0, -1)}${handle}.`
+            : `${oldSentence}${handle}`
+          : oldSentence;
       updatedBody = sentenceWithCites.test(matchedBody)
         ? matchedBody.replace(sentenceWithCites, () => recited)
         : recited;

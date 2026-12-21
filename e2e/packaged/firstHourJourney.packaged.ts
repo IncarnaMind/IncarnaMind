@@ -694,6 +694,15 @@ async function runFullJourney(
       await expect(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="unsupported"]'),
       ).toHaveCount(1);
+      // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes.
+      const addAllCard = await checkCard(window, focusedGroup);
+      const addAll = addAllCard.getByTestId("found-passages-add");
+      await expect(addAll).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(window, addAll);
+      press();
+      await expect(frontMind(window).getByTestId("citation").first()).toBeVisible({
+        timeout: 30_000,
+      });
       await captureStill(
         app,
         window,

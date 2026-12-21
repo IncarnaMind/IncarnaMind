@@ -2116,6 +2116,33 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
           expect(widened.rows).toBe(2);
         },
       },
+      {
+        name: "model-button-measures-16px-svg-chevron",
+        run: () => {
+          const { row, model } = makeBaseRow(312);
+          const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+          Object.defineProperty(svg, "getBoundingClientRect", {
+            configurable: true,
+            value: () => ({
+              width: 16,
+              height: 16,
+              top: 0,
+              left: 0,
+              right: 16,
+              bottom: 16,
+              x: 0,
+              y: 0,
+              toJSON: () => ({}),
+            }),
+          });
+          model.appendChild(svg);
+          // Row 2 has agent (110) + model (104 + 2 + 16 = 122) + mode (88) + gaps (8) = 328 > 312
+          // -> must step agent down to mark instead of overflowing row 2 onto a third row.
+          const res = computeNoteAskUnderFit(row);
+          expect(res.rows).toBe(2);
+          expect(res.r2).toBe("agent-mark");
+        },
+      },
     ];
 
     for (const tc of tableCases) {
