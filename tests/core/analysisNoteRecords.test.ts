@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type ConversationAnswer } from "../../src/core/api";
+import type { ConversationAnswer } from "../../src/core/api";
 import { answerBlocks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { calculatedFiguresIn } from "../../src/shared/figureRuns";

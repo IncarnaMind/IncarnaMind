@@ -83,7 +83,6 @@ export interface SourceHostOptions {
   workbookCellPageCap?: number;
   checkFirstDraw?: number;
   checkFirstDrawFirstSessionOnly?: boolean;
-  conversationFiles?: boolean;
   scanScript?: FakeScanScript;
 }
 
@@ -178,7 +177,6 @@ export async function openSourceHost(options: SourceHostOptions): Promise<LiveCo
     ...(options.checkFirstDrawFirstSessionOnly !== undefined && {
       checkFirstDrawFirstSessionOnly: options.checkFirstDrawFirstSessionOnly,
     }),
-    ...(options.conversationFiles === true && { conversationFiles: true }),
     conversationFilesStore: createConversationFilesStore({
       folderOf: (key) => ownAi.folder?.(key) ?? null,
       conversationsRoot: () => conversationsDir,

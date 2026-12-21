@@ -1,8 +1,10 @@
-import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
-import type { CoreBridge, Document as CoreDocument } from "../src/core/api";
+import { ALL_SHARED_ID, type CoreBridge, type Document as CoreDocument } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
@@ -32,6 +34,7 @@ import {
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   launchWithOwnAi,
+  seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
 
@@ -42,8 +45,6 @@ import {
  * - A cited Note turned into a report keeps its Citations in the reply, in the new Note, and in its Markdown export (#1800).
  * - A call-help reply keeping a Citation of another call's Transcript leaves it Not checked in the panel and explains why on its Citation card (#3005).
  */
-
-const REPORT_DRIVER_PATH = resolve(__dirname, "citationReportDriver.mjs");
 
 const HARBOUR = buildPdf([
   {
@@ -142,19 +143,6 @@ const CALLS = [
     search: "我该怎么说",
   },
 ];
-
-async function installReportDriverShim(binDir: string): Promise<string> {
-  if (process.platform === "win32") {
-    const shim = join(binDir, "claude.cmd");
-    await writeFile(shim, `@echo off\r\n"${process.execPath}" "${REPORT_DRIVER_PATH}" %*\r\n`);
-    return shim;
-  }
-  const shim = join(binDir, "claude");
-  const sq = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-  await writeFile(shim, `#!/bin/sh\nexec ${sq(process.execPath)} ${sq(REPORT_DRIVER_PATH)} "$@"\n`);
-  await chmod(shim, 0o755);
-  return shim;
-}
 
 let dataDir: string;
 let sources: string;
@@ -392,27 +380,78 @@ test("a quote the page has, asked without quotation marks, stays found", async (
   }
 });
 
-test("a cited Note turned into a report keeps its Citations in the reply, in the new Note and in its Markdown export", async () => {
+test("a cited Note turned into a report keeps its Citations in the new Note and in its Markdown export", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const shim = await installReportDriverShim(binDir);
-  const { app, window } = await launchWithOwnAi(dataDir, { ownAi: shim });
+  const { app, window } = await launchWithOwnAi(dataDir);
   try {
     await dismissChatSetup(window);
     await connectOwnAiStandIn(window);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const tidesId = await documentIdOf(window, "Tides");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await editor.click();
+    const mindId = await window.evaluate(async () => {
+      const minds = await (
+        globalThis as unknown as { incarnamind: CoreBridge }
+      ).incarnamind.listMinds();
+      return minds[0]?.id ?? "";
+    });
 
-    await askNoteOwnAi(window, "When do spring tides happen?");
+    await seedCitedNoteFromOutside(window, mindId, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: tidesId,
+          quoteMatch: "Spring tides happen",
+          text: "Spring tides occur at new moon and full moon {{H}}.",
+        },
+      ],
+    });
     await expect(editor.getByTestId("citation").first()).toHaveAttribute("data-check", "found");
 
-    await askNoteOwnAi(window, "Turn this Note into a report", { openReply: true });
-    const reply = window.getByTestId("note-column-reply").last();
-    await expect(reply.getByTestId("citation").first()).toHaveAttribute("data-check", "found");
-    await expect(reply).not.toContainText(/C\d|\[Tides|\[cite:/);
+    // An outside desktop agent reads the cited Note (receiving [cite:…] tokens) and turns it
+    // into a new report Note via create_mind, preserving its Citations (#1800).
+    const outside = await window.evaluate(
+      async ({ ids }) => {
+        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const { pairing, launch } = await core.connectAgent({
+          name: "Outside Report Agent",
+          folderIds: [...ids],
+          propose: true,
+        });
+        return { pairingId: pairing.id, launch };
+      },
+      { ids: [ALL_SHARED_ID] },
+    );
+    const agent = new Client({ name: "e2e-outside-report", version: "1.0.0" });
+    try {
+      await agent.connect(new StdioClientTransport({ ...outside.launch, stderr: "pipe" }));
+      const readRes = (await agent.callTool({
+        name: "read_mind",
+        arguments: { mindId, named: true },
+      })) as { structuredContent?: { markdown?: string } };
+      const token = (readRes.structuredContent?.markdown ?? "").match(/\[cite:[^\]]+\]/)?.[0] ?? "";
+      expect(token).toMatch(/^\[cite:/);
+      await agent.callTool({
+        name: "create_mind",
+        arguments: {
+          title: "Tides report",
+          markdown: `# Tides Report\n\nSpring tides occur at new moon and full moon ${token}.`,
+        },
+      });
+    } finally {
+      await agent.close().catch(() => undefined);
+      await window
+        .evaluate(async (id) => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await core.disconnectAgent(id);
+        }, outside.pairingId)
+        .catch(() => undefined);
+    }
 
     // The new report Note created by the AI opens in its own tab and keeps its Citations.
     await expect(window.getByTestId("mind-tab")).toHaveCount(2);

@@ -52,9 +52,8 @@ export interface HydrateTurnsDeps {
   db: Database;
   log: Logger;
   maxWords: number;
-  filesPath: boolean;
   noteStatus(): (mindId: string, fallback: string) => { title: string; deleted: boolean };
-  citationsOf(
+  citationsOf?(
     pairingId: string,
     tokens: readonly string[],
     stored?: ReadonlyMap<string, NoteCitation>,
@@ -70,7 +69,7 @@ export interface HydrateTurnsDeps {
   agentName(pairingId: string): string;
   heldTurnIds(conversationId: string): readonly string[];
   activeQuestions(conversationId: string, turnId: string): NoteQuestion[];
-  parseReplyCitations(raw: string): NoteCitation[];
+  parseReplyCitations?(raw: string): NoteCitation[];
   parseProblemDetail(raw: string | null): {
     agent?: string;
     client?: AgentClientId;
@@ -116,6 +115,9 @@ export function hydrateTurnRows(
   const scopeKey = (pairingId: string, mindId: string) => `${pairingId}\0${mindId}`;
   const groups = new Map<string, { pairingId: string; mindId: string; rows: TurnRow[] }>();
   for (const row of rows) {
+    if (!row.reply.includes("[cite:") && (!row.reply_citations || row.reply_citations === "[]")) {
+      continue;
+    }
     const pairingId = pairingIdByConversation.get(row.conversation_id) ?? "";
     const key = scopeKey(pairingId, row.mind_id);
     let group = groups.get(key);
@@ -128,23 +130,24 @@ export function hydrateTurnRows(
   for (const [key, group] of groups) {
     const stored = new Map<string, NoteCitation>();
     for (const row of group.rows) {
-      for (const each of deps.parseReplyCitations(row.reply_citations))
+      for (const each of deps.parseReplyCitations?.(row.reply_citations) ?? []) {
         stored.set(each.token, each);
+      }
     }
     const tokens = [...new Set(group.rows.flatMap((row) => extractCitationTokens(row.reply)))];
-    foundByScope.set(
-      key,
-      new Map(
-        deps
-          .citationsOf(
+    const hydrated =
+      tokens.length > 0 && deps.citationsOf
+        ? deps.citationsOf(
             group.pairingId,
             tokens,
             stored.size > 0 ? stored : undefined,
             group.mindId || undefined,
           )
-          .map((cited) => [cited.token, cited]),
-      ),
-    );
+        : tokens.flatMap((token) => {
+            const saved = stored.get(token);
+            return saved ? [saved] : [];
+          });
+    foundByScope.set(key, new Map(hydrated.map((cited) => [cited.token, cited])));
   }
   const holding = new Set<string>();
   for (const row of rows) {
@@ -162,6 +165,18 @@ export function hydrateTurnRows(
       legacyRowsByConv.set(row.conversation_id, list);
     }
   }
+  const emptyChange = (mindId: string, title: string, changed: number): NoteTurnChange => ({
+    mindId,
+    title,
+    changed,
+    added: 0,
+    removed: 0,
+    tablesAdded: 0,
+    tablesRemoved: 0,
+    waiting: 0,
+    requests: [],
+    blockIds: [],
+  });
   const derivedByTurn = new Map<string, NoteTurnChange[]>();
   if (legacyRowsByConv.size > 0) {
     const candidateConvIds = [...legacyRowsByConv.entries()]
@@ -198,18 +213,7 @@ export function hydrateTurnRows(
           const noteInfo = statusOf(each.mind_id, each.mind_title);
           const list = derivedByTurn.get(singleTurn.id) ?? [];
           if (list.some((card) => card.mindId === each.mind_id)) continue;
-          list.push({
-            mindId: each.mind_id,
-            title: noteInfo.title,
-            changed: 0,
-            added: 0,
-            removed: 0,
-            tablesAdded: 0,
-            tablesRemoved: 0,
-            waiting: 0,
-            requests: [],
-            blockIds: [],
-          });
+          list.push(emptyChange(each.mind_id, noteInfo.title, 0));
           derivedByTurn.set(singleTurn.id, list);
         }
       }
@@ -241,21 +245,7 @@ export function hydrateTurnRows(
           ? row.changed_count > 0 &&
             row.mind_id !== "" &&
             !derived.some((each) => each.mindId === row.mind_id)
-            ? [
-                {
-                  mindId: row.mind_id,
-                  title: note.title,
-                  changed: row.changed_count,
-                  added: 0,
-                  removed: 0,
-                  tablesAdded: 0,
-                  tablesRemoved: 0,
-                  waiting: 0,
-                  requests: [],
-                  blockIds: [],
-                },
-                ...derived,
-              ]
+            ? [emptyChange(row.mind_id, note.title, row.changed_count), ...derived]
             : derived
           : undefined;
     return {
@@ -269,10 +259,12 @@ export function hydrateTurnRows(
       outcome: row.outcome === "waiting" && holding.has(row.id) ? "held" : row.outcome,
       problem: (row.problem as NoteTurnProblem | null) ?? null,
       at: row.created_at,
-      citations: extractCitationTokens(row.reply).flatMap((token) => {
-        const cited = found?.get(token);
-        return cited ? [cited] : [];
-      }),
+      citations: found
+        ? extractCitationTokens(row.reply).flatMap((token) => {
+            const cited = found.get(token);
+            return cited ? [cited] : [];
+          })
+        : [],
       checkDoc: deps.toCheckDoc(row.check_doc),
       questions: row.outcome === "working" ? deps.activeQuestions(row.conversation_id, row.id) : [],
       closed: closed.get(row.id) ?? [],
@@ -281,7 +273,6 @@ export function hydrateTurnRows(
       ...(steps.length > 0 && { steps }),
       ...(row.worked_ms !== null && { workedMs: row.worked_ms }),
       ...(reading !== null && { reading }),
-      ...(deps.filesPath && { filesPath: true as const }),
       ...(noteChanges && { noteChanges }),
       ...(row.ended_at_ask === 1 && { endedAtAsk: true }),
       ...(pairingId && { pairingId }),

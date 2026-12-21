@@ -408,7 +408,7 @@ describe("version-list follow-ups", () => {
     };
     const started = await startAgentsCore(
       checkingModel({}, []),
-      { ownAi, conversationFiles: false, now: () => new Date(now++) },
+      { ownAi, now: () => new Date(now++) },
       { modelSetUp: false },
     );
     const { core } = started;

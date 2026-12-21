@@ -81,7 +81,6 @@ import {
   type Effect,
   type Mind,
   NOT_IN_A_FOLDER_ID,
-  type NoteReadBatch,
 } from "../api";
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
@@ -128,6 +127,7 @@ import type {
 import { createCitationAdvice } from "./access/citationAdvice";
 import { createCitationCore } from "./access/citationCore";
 import { createCitationInline, type ResolvedInlineFiles } from "./access/citationInline";
+import { createCitationsNow } from "./access/citationsNow";
 import { createCitationTell } from "./access/citationTell";
 import { createCitationTokens, type PendingAdvice } from "./access/citationTokens";
 import { createAccessCite } from "./access/cite";
@@ -194,7 +194,6 @@ import {
   sharesAll,
 } from "./access/reach";
 import { createReadDocument, type NamedReadable } from "./access/readDocument";
-import { createAccessReadNamed } from "./access/readNamed";
 import { createReadPartOf } from "./access/readPartOf";
 import { createReadParts } from "./access/readParts";
 import { createReadState } from "./access/readState";
@@ -207,7 +206,6 @@ import type {
   AgentReadRequest,
   AgentSearchInput,
 } from "./access/readTypes";
-import { createReplyCitations } from "./access/replyCitations";
 import { createAccessScope } from "./access/scope";
 import { createAccessSearch } from "./access/search";
 import { createAccessShow } from "./access/show";
@@ -231,13 +229,7 @@ import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
 import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
-import {
-  type AgentCitation,
-  CITATION_TOKEN,
-  citeTag,
-  randomCiteCode,
-  unlinkedReplyCitationEntry,
-} from "./citations";
+import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
 import { cantCheckScanPlaces, recordLandedCitations } from "./citedPlaces";
 import { findReportableInlineTags } from "./codeSpanReports";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
@@ -464,14 +456,11 @@ export type {
   AgentCited,
   AgentCiteInput,
   AgentCiteResult,
-  AgentNoteFolderParts,
   AgentPartResult,
   AgentPassage,
   AgentPhraseResult,
   AgentPhraseSentence,
   AgentReadInput,
-  AgentReadNamed,
-  AgentReadNamedRef,
   AgentReadRequest,
   AgentReadRequestInput,
   AgentReadResult,
@@ -480,7 +469,6 @@ export type {
   AgentShowInput,
   AgentShown,
   AgentToldCitations,
-  PersistedReplyCitations,
 } from "./access/readTypes";
 export { forgetTold, sentencesOf } from "./access/text";
 export { CONVERSATION_CHECK_PAGE_SENTENCES } from "./checkFirstDraw";
@@ -575,7 +563,7 @@ export function createAgentAccess(
 
   const markSessionUnknown = sessionReads.markUnknown;
 
-  const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
+  const conversationFiles = grant?.kind === "conversation";
 
   const internalProposeInputs = new WeakMap<AgentProposeInput, ReplyWritingLandControl | null>();
 
@@ -717,7 +705,6 @@ export function createAgentAccess(
       checkReport?: CheckReportUsage,
       usageMeta?: Done<T>["usageMeta"],
       handed?: AgentHandedFileInfo,
-      readBatch?: NoteReadBatch,
       nothingLeft?: true,
       reads?: readonly RunCallRead[],
       declared?: RunCallDeclaredScope,
@@ -755,7 +742,6 @@ export function createAgentAccess(
         ...(saved && { saved }),
         ...(checkReport && { checkReport }),
         ...(handed && { handed }),
-        ...(readBatch && { readBatch }),
         ...(readCursor && { readCursor }),
         ...(nothingLeft && { nothingLeft }),
         ...(reads && reads.length > 0 && { reads }),
@@ -865,7 +851,6 @@ export function createAgentAccess(
       (grant?.kind === "conversation" &&
         grant.calling?.(tool, {
           summary: startSummary,
-          ...(initial?.readBatch && { readBatch: initial.readBatch }),
           ...(initial?.documentIds && { documentIds: initial.documentIds }),
         })) ||
       null;
@@ -890,7 +875,6 @@ export function createAgentAccess(
         done.checkReport,
         done.usageMeta,
         done.handed,
-        done.readBatch,
         done.nothingLeft,
         deliveredReads(done.reads, done.result, bounded),
         done.declared,
@@ -2181,7 +2165,7 @@ export function createAgentAccess(
     citationCoreMod,
     citationAdviceMod,
   );
-  const { checkToken, tokensIn } = citationTokensMod;
+  const { tokensIn } = citationTokensMod;
   const citationInlineMod = createCitationInline(stage3, scopeMod, citationCoreMod);
   const { inlineTagKey, resolveInlineFileCitations, codeSpanHandleOptions } = citationInlineMod;
   const notePagingMod = createNotePaging(stage3, callFormatMod, citationTokensMod);
@@ -3551,6 +3535,19 @@ export function createAgentAccess(
       if (tag.kind === "file") continue;
       const key = inlineTagKey(tag);
       if (byKey.has(key)) continue;
+      if (conversationFiles) {
+        byKey.set(key, null);
+        failedReports.push({
+          cite: clip(tag.raw, 120),
+          check: "unknown",
+          document: null,
+          location: null,
+          quote: null,
+          changed: false,
+          text: t("agents.propose.citationUnknownFilesPath"),
+        });
+        continue;
+      }
       if (tag.kind === "malformed") {
         byKey.set(key, null);
         if (deferAdvice) {
@@ -3714,27 +3711,17 @@ export function createAgentAccess(
     showMod,
     checkedNoteMod,
   );
-  const replyCitationsMod = createReplyCitations(
-    stage4,
-    scopeMod,
-    citationCoreMod,
-    citationInlineMod,
-    notePagingMod,
-  );
-  const readNamedMod = createAccessReadNamed(stage4, scopeMod);
-  const { readStarting } = readNamedMod;
-  const readToolsMod = createReadTools(
-    stage4,
-    callFormatMod,
-    scopeMod,
-    readStateMod,
-    readDocumentMod,
-    readPartsMod,
-    readNamedMod,
-  );
+  const readToolsMod = createReadTools(stage4, scopeMod, readStateMod);
   const { tailOf, changedBefore, phrasesOf } = readToolsMod;
   const searchMod = createAccessSearch(stage4, callFormatMod, scopeMod, readStateMod);
   const citeMod = createAccessCite(stage4, callFormatMod, scopeMod, citationCoreMod);
+  const citationsNow = createCitationsNow(
+    stage4,
+    callFormatMod,
+    scopeMod,
+    citationCoreMod,
+    citationTokensMod,
+  );
   const draftTargetMod = createDraftTarget(stage4, scopeMod, notePagingMod, noteToldMod);
   const noteReadWriteMod = createNoteReadWrite(
     stage4,
@@ -3764,13 +3751,10 @@ export function createAgentAccess(
     ...{ passageInScope, passageReading, placeOf, partialFor, passagesFrom, stateSaid },
     ...{ readOn, readStart, currentPartBound },
     readCall: <T>(
-      input: AgentReadInput,
+      _input: AgentReadInput,
       run: (pairing: AdmittedPairing) => Done<T> | Promise<Done<T>>,
       failedSummary?: () => string,
-    ) =>
-      call<T>("read_passages", "", [READ_DOCUMENTS], run, failedSummary, (pairing) =>
-        readStarting(pairing, input),
-      ),
+    ) => call<T>("read_passages", "", [READ_DOCUMENTS], run, failedSummary),
   };
 
   const readOne = createReadOnePassage(passageReadTools);
@@ -3806,330 +3790,11 @@ export function createAgentAccess(
 
     cite: citeMod.cite,
 
-    citationsNow(tokens, stored) {
-      const pairing = deps.reachOf(pairingId);
-      const inScope = new Set(scopeOf(pairing, undefined));
-      const live = deps.liveDocuments();
-      const keptTexts = deps.keptCitationTexts?.() ?? [];
-      const liveById = new Map(live.map((document) => [document.id, document]));
-      const hashes = new Map(live.map((document) => [document.id, document.contentHash]));
-      const recheck = (kept: AgentCitation) => {
-        const hash = hashes.get(kept.documentId) ?? null;
-        const was = rechecked.get(kept.token);
-        if (was && was.hash === hash) return was.now;
-        const now = recheckKept(kept);
-        rechecked.set(kept.token, { hash, now });
-        return now;
-      };
-      return tokens.map((token) => {
-        const sentence = parseSentenceHandle(token);
-        if (sentence) {
-          const resolved = resolveLiveSentenceHandle(pairing, inScope, sentence);
-          const cite = sentenceRefTag(sentence);
-          if (resolved.citation && resolved.passage) {
-            const check =
-              resolved.status === "found" || resolved.status === "cant-check"
-                ? resolved.status
-                : "not-found";
-            return {
-              report: {
-                cite,
-                check,
-                document: resolved.citation.documentName,
-                location: label(
-                  resolved.citation.location,
-                  resolved.citation.pageFrom,
-                  resolved.citation.pageTo,
-                  resolved.passage.documentId,
-                  resolved.citation.quote,
-                ),
-                quote: resolved.citation.quote,
-                changed: resolved.changed,
-              },
-              citation: resolved.citation,
-            };
-          }
-          if (resolved.status === "changed") {
-            return {
-              report: {
-                cite,
-                check: "not-found" as const,
-                document: resolved.document,
-                location: null,
-                quote: null,
-                changed: true,
-              },
-              citation: null,
-            };
-          }
-          return {
-            report: {
-              cite,
-              check: "unknown" as const,
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-            },
-            citation: null,
-          };
-        }
-        const kept = deps.citations.find(pairing.id, token);
-        if (kept) {
-          const replacement = !liveById.has(kept.documentId) ? liveDocumentOf(kept, live) : null;
-          if (replacement) {
-            if (usable(inScope, replacement.id)) {
-              const documentName = replacement.name ?? kept.documentName;
-              const now = deps.recheck({
-                documentId: replacement.id,
-                quote: kept.quote,
-                pageFrom: kept.pageFrom,
-                pageTo: kept.pageTo,
-                location: kept.location,
-              });
-              const check =
-                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-              const liveCitation: Citation =
-                check === "found" && now.contentHash !== null
-                  ? {
-                      passageId: now.passageId ?? kept.passageId,
-                      documentId: replacement.id,
-                      documentName,
-                      contentHash: now.contentHash,
-                      pageFrom: now.pageFrom,
-                      pageTo: now.pageTo,
-                      location: now.location ?? kept.location,
-                      quote: kept.quote,
-                      check: "found",
-                      checkReason: null,
-                    }
-                  : {
-                      passageId: kept.passageId,
-                      documentId: replacement.id,
-                      documentName,
-                      contentHash: kept.contentHash,
-                      pageFrom: kept.pageFrom,
-                      pageTo: kept.pageTo,
-                      location: kept.location,
-                      quote: kept.quote,
-                      check,
-                      checkReason: now.checkReason,
-                    };
-              return {
-                report: {
-                  cite: citeTag(token),
-                  check,
-                  document: documentName,
-                  location: label(
-                    liveCitation.location,
-                    liveCitation.pageFrom,
-                    liveCitation.pageTo,
-                    replacement.id,
-                    kept.quote,
-                  ),
-                  quote: kept.quote,
-                  changed: now.contentHash !== null && now.contentHash !== kept.contentHash,
-                },
-                citation: liveCitation,
-              };
-            }
-            return {
-              report: {
-                cite: citeTag(token),
-                check: "unknown" as const,
-                document: null,
-                location: null,
-                quote: null,
-                changed: false,
-              },
-              citation: null,
-            };
-          }
-          if (usable(inScope, kept.documentId)) {
-            const { report, found } = checkToken(pairing, inScope, live, token, recheck);
-            if (found) return { report, citation: found };
-            const now = recheck(kept);
-            const check = now.check === "cant-check" ? "cant-check" : "not-found";
-            return {
-              report,
-              citation: {
-                passageId: kept.passageId,
-                documentId: kept.documentId,
-                documentName: withShownName(kept, live).documentName,
-                contentHash: kept.contentHash,
-                pageFrom: kept.pageFrom,
-                pageTo: kept.pageTo,
-                location: kept.location,
-                quote: kept.quote,
-                check,
-                checkReason: now.checkReason,
-              },
-            };
-          }
-          // A deleted Document keeps its stored quote as not-found ("Document removed"), whereas a
-          // live Document moved outside this connection's Folders stays hidden (#3889).
-          if (!liveById.has(kept.documentId)) {
-            return unlinkedReplyCitationEntry(
-              token,
-              kept,
-              kept.documentName,
-              label(kept.location, kept.pageFrom, kept.pageTo, kept.documentId, kept.quote),
-              keptTexts,
-            );
-          }
-          return {
-            report: {
-              cite: citeTag(token),
-              check: "unknown" as const,
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-            },
-            citation: null,
-          };
-        }
-        const saved = stored?.get(token);
-        if (saved) {
-          const { citation } = saved;
-          if (!citation.documentId) {
-            const check = citation.check === "cant-check" ? "cant-check" : "not-found";
-            return {
-              report: {
-                cite: citeTag(token),
-                check,
-                document: null,
-                location: null,
-                quote: saved.quote || null,
-                changed: false,
-              },
-              citation,
-            };
-          }
-          const replacement = !liveById.has(citation.documentId)
-            ? liveDocumentOf(citation, live)
-            : null;
-          const targetDocumentId = replacement?.id ?? citation.documentId;
-          if (usable(inScope, targetDocumentId)) {
-            const documentName =
-              replacement?.name ??
-              liveById.get(targetDocumentId)?.name ??
-              citation.documentName ??
-              saved.documentName;
-            const quote = citation.quote || saved.quote;
-            if (quote.trim() === "") {
-              const check = citation.check === "cant-check" ? "cant-check" : "not-found";
-              const liveHash = liveById.get(targetDocumentId)?.contentHash ?? null;
-              return {
-                report: {
-                  cite: citeTag(token),
-                  check,
-                  document: documentName,
-                  location: null,
-                  quote: null,
-                  changed: liveHash !== null && liveHash !== citation.contentHash,
-                },
-                citation: {
-                  ...citation,
-                  documentId: targetDocumentId,
-                  documentName,
-                  check,
-                  checkReason: citation.checkReason ?? null,
-                },
-              };
-            }
-            const now = deps.recheck({
-              documentId: targetDocumentId,
-              quote,
-              pageFrom: citation.pageFrom,
-              pageTo: citation.pageTo,
-              location: citation.location,
-            });
-            const check =
-              now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-            const liveCitation: Citation =
-              check === "found" && now.contentHash !== null
-                ? {
-                    ...citation,
-                    documentId: targetDocumentId,
-                    passageId: now.passageId ?? citation.passageId,
-                    documentName,
-                    contentHash: now.contentHash,
-                    pageFrom: now.pageFrom,
-                    pageTo: now.pageTo,
-                    location: now.location ?? citation.location,
-                    check: "found",
-                    checkReason: null,
-                  }
-                : {
-                    ...citation,
-                    documentId: targetDocumentId,
-                    documentName,
-                    check,
-                    checkReason: now.checkReason,
-                  };
-            return {
-              report: {
-                cite: citeTag(token),
-                check,
-                document: documentName,
-                location: label(
-                  liveCitation.location,
-                  liveCitation.pageFrom,
-                  liveCitation.pageTo,
-                  targetDocumentId,
-                  saved.quote,
-                ),
-                quote: saved.quote,
-                changed: now.contentHash !== null && now.contentHash !== citation.contentHash,
-              },
-              citation: liveCitation,
-            };
-          }
-          if (!replacement && !liveById.has(citation.documentId)) {
-            return unlinkedReplyCitationEntry(
-              token,
-              { ...citation, quote: saved.quote },
-              citation.documentName ?? saved.documentName,
-              label(
-                citation.location,
-                citation.pageFrom,
-                citation.pageTo,
-                citation.documentId,
-                saved.quote,
-              ),
-              keptTexts,
-              citation.check === "found",
-            );
-          }
-        }
-        return {
-          report: {
-            cite: citeTag(token),
-            check: "unknown" as const,
-            document: null,
-            location: null,
-            quote: null,
-            changed: false,
-          },
-          citation: null,
-        };
-      });
-    },
-
-    persistReplyCitations: replyCitationsMod.persistReplyCitations,
-
-    previewReplyCitations: replyCitationsMod.previewReplyCitations,
-
-    folderParts: readToolsMod.folderParts,
-
-    noteFolderParts: readToolsMod.noteFolderParts,
+    citationsNow,
 
     examplesNotShared: readToolsMod.examplesNotShared,
 
     draftTarget: draftTargetMod.draftTarget,
-
-    readNamed: readNamedMod.readNamed,
 
     checkCitations(input) {
       return call("check_citations", "", [READ_DOCUMENTS], async (pairing) => {
@@ -5435,13 +5100,17 @@ export function createAgentAccess(
         if (version === "" && !isFirstWriteAddOnly(asked)) {
           throw invalidNoteWrite(t, "reread", "agents.propose.version");
         }
-        // The request this call was made for, as it is now: the AI may take one sent meanwhile
-        // while the pictures are read, which moves the run on to that request's words (#3765).
-        assertUpdateCitationScope(grant, mind.id, t);
-        const madeFor =
-          grant?.kind === "conversation" && grant.front.mindId === mind.id
-            ? { ...grant.front }
-            : null;
+        // The request this call was made for: for reply-stream landings, the snapshotted front
+        // from when the writing section opened so a newer request taken meanwhile cannot clear
+        // selection or overwrite words while the landing waits (#3765, #4392).
+        const activeFront =
+          cancelControl?.front ?? (grant?.kind === "conversation" ? grant.front : null);
+        assertUpdateCitationScope(
+          activeFront ? { kind: "conversation", front: activeFront } : grant,
+          mind.id,
+          t,
+        );
+        const madeFor = activeFront && activeFront.mindId === mind.id ? { ...activeFront } : null;
         const reviseTarget = madeFor?.reviseProposal ?? null;
         const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
@@ -5503,9 +5172,7 @@ export function createAgentAccess(
         const front = immediate ? null : madeFor;
         let askedHere = false;
         const fromFixAsk =
-          (grant?.kind === "conversation" &&
-            grant.front.fixAsk === true &&
-            grant.front.mindId === mind.id) ||
+          (activeFront?.fixAsk === true && activeFront.mindId === mind.id) ||
           (!grant && deps.fixAskMindOf?.(pairing.id) === mind.id);
         const naming = namingOf(own, mind.id, reviseTarget);
         const key = versionKey(pairing, mind.id);

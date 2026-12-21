@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 
@@ -51,15 +51,35 @@ export const shape: LiveShape = {
       const zh = /我笔记里这句话引用的文档已更新。/.test(promptText);
       const docMatch = promptText.match(/new version of [“"]([^”"]+)[”"]|新版《([^》]+)》/);
       const docName = (docMatch?.[1] ?? docMatch?.[2] ?? "").trim();
+      const filesMatch = promptText.match(
+        /[(（]((?:incarnamind-)?library\/.+?)[)）](?:, rewrite only|，只用)/,
+      );
+      const fileRel = filesMatch?.[1]?.trim() ?? null;
       const quoteMatch = promptText.match(
         /(?:The new version says:|新版本写的是：)\s*[“"]([^”"]+)[”"]/,
       );
-      const newQuote = quoteMatch?.[1]?.trim() ?? null;
       const afterPrompt = promptText.split(
         /The Document cited by this sentence in my note changed\.[^\n]*\n+|我笔记里这句话引用的文档已更新。[^\n]*\n+/,
       )[1];
-      const firstBlock = (afterPrompt ?? "").split(/\n\n/)[0]?.trim() ?? "";
+      const firstBlock = (afterPrompt ?? "").split(fileRel ? /\n/ : /\n\n/)[0]?.trim() ?? "";
       const oldSentence = firstBlock.replace(/^[“"]|[”"]$/g, "").trim();
+      let newQuote = quoteMatch?.[1]?.trim() ?? null;
+      if (!newQuote && fileRel) {
+        const full = join(session.cwd, fileRel);
+        if (existsSync(full)) {
+          const words = new Set(oldSentence.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []);
+          let best: { line: string; score: number } | null = null;
+          for (const raw of readFileSync(full, "utf8").split("\n")) {
+            const line = raw.trim();
+            if (!line || line.startsWith("#") || line.startsWith("[")) continue;
+            const score = (line.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) =>
+              words.has(w),
+            ).length;
+            if (!best || score > best.score) best = { line, score };
+          }
+          if (best && best.score > 0) newQuote = best.line;
+        }
+      }
 
       const read = await session.mcp.callTool("read_mind", { mindId, named: true });
       const markdown = String(read?.markdown ?? "");
@@ -97,14 +117,7 @@ export const shape: LiveShape = {
         return;
       }
 
-      let handle = "";
-      if (newQuote) {
-        const found = await session.mcp.callTool("search", { query: newQuote, cited: true });
-        const handles = helpers.extractHandles(
-          (found?.passages as Record<string, unknown>[] | undefined) ?? [],
-        );
-        handle = helpers.findHandle(handles, newQuote);
-      }
+      const handle = "";
       const dryModeFile = process.env.INCARNAMIND_DRY_UPDATE_MODE_FILE;
       let dryMode = "";
       if (dryModeFile) {

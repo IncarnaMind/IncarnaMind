@@ -33,6 +33,7 @@ import type {
 import { openAppHost } from "./appHost";
 import {
   buildCustomRequestSchedule,
+  type CustomNoteChangeKind,
   type CustomRequestCase,
   type CustomRequestRunResult,
   type CustomRequestsReport,
@@ -61,6 +62,8 @@ import {
   buildAcceptProposalsUpdate,
   buildClearMindScopeUpdate,
   buildSeedNoteUpdate,
+  buildSelectionFromSnapshot,
+  countPendingProposals,
   countReadableSentences,
   type InspectedNote,
   inspectNoteSnapshot,
@@ -133,6 +136,7 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
     repeats: 1,
     langs: ["en", "zh"],
     shapes: [...defaultShapes],
+    conversationFiles: true,
     timeoutSec: 300,
     dryRun: false,
     keepData: false,
@@ -554,6 +558,8 @@ interface NoteTurnOutcome {
   profile: RequestProfile;
   reply: string;
   noteText: string;
+  appliedCount: number;
+  waitingProposals: number;
   traceEvents: TraceEvent[];
 }
 
@@ -803,6 +809,12 @@ async function openNoteRepeatSession(options: {
           conversationId,
           ...(conversationId === null && noteMode !== undefined ? { mode: noteMode } : {}),
           ...(requestModel ? { model: requestModel } : {}),
+          ...(testCase.quote !== undefined && testCase.quote !== ""
+            ? { quote: testCase.quote }
+            : {}),
+          ...(testCase.selection && testCase.selection.length > 0
+            ? { selection: [...testCase.selection] }
+            : {}),
         });
         if (start.kind !== "started") {
           errors.push(`askInNote=${start.kind}`);
@@ -848,7 +860,14 @@ async function openNoteRepeatSession(options: {
       let noteSummary: "yes" | "no" | "—" = "—";
       let checkCounts: CheckCounts | null = null;
       let inspected: InspectedNote | null = null;
-      const wroteNoteApplied = (settledEvent?.applied ?? []).some((c) => c.mindId === mindId);
+      const appliedRequests = new Set(
+        (settledEvent?.applied ?? []).filter((c) => c.mindId === mindId).map((c) => c.request),
+      );
+      const waitingFromEvent = (settledEvent?.waiting ?? [])
+        .filter((c) => c.mindId === mindId)
+        .reduce((sum, c) => sum + c.count, 0);
+      const wroteNoteApplied = appliedRequests.size > 0;
+      let waitingProposals = waitingFromEvent;
       const allDocuments =
         isWriter || isChecker || isCustom || wroteNoteApplied || testCase.scopeTarget || repliesFile
           ? await host.listDocuments()
@@ -856,8 +875,16 @@ async function openNoteRepeatSession(options: {
       if (isWriter || isChecker || isCustom || wroteNoteApplied || repliesFile) {
         let snapshot = await host.readMindSnapshot(mindId);
         let acceptedProposals = false;
-        if ((isWriter || wroteNoteApplied || isCustom) && snapshot) {
-          const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
+        if (snapshot) {
+          // For custom requests, accept only changes core marked `applied`, leaving any waiting
+          // Proposal untouched so the report reflects whether a selection edit waited or landed.
+          const acceptUpdate = isCustom
+            ? appliedRequests.size > 0
+              ? buildAcceptProposalsUpdate(snapshot, (ref) => appliedRequests.has(ref.request))
+              : null
+            : isWriter || wroteNoteApplied
+              ? buildAcceptProposalsUpdate(snapshot)
+              : null;
           if (acceptUpdate) {
             const a0 = Date.now();
             await host.applyMindUpdate(mindId, acceptUpdate);
@@ -867,6 +894,7 @@ async function openNoteRepeatSession(options: {
           }
         }
         if (snapshot) {
+          waitingProposals = Math.max(waitingFromEvent, countPendingProposals(snapshot));
           const minPoints = testCase.shape === "scoped-docs" ? 2 : 3;
           inspected = inspectNoteSnapshot(snapshot, allDocuments, folderId, minPoints);
           if (isWriter) {
@@ -1042,7 +1070,14 @@ async function openNoteRepeatSession(options: {
       profiles.push(profile);
       const reply = settledEvent?.reply ?? "";
       const noteText = inspected?.text ?? "";
-      outcomes.push({ profile, reply, noteText, traceEvents });
+      outcomes.push({
+        profile,
+        reply,
+        noteText,
+        appliedCount: appliedRequests.size,
+        waitingProposals,
+        traceEvents,
+      });
       if (repliesFile) {
         await appendReplyJsonl(repliesFile, {
           at: new Date().toISOString(),
@@ -1089,8 +1124,24 @@ async function openNoteRepeatSession(options: {
     const beforeSnap = await host.readMindSnapshot(mindId);
     const docs = await host.listDocuments();
     const beforeText = beforeSnap ? inspectNoteSnapshot(beforeSnap, docs, folderId).text : "";
+    const selectionPayload =
+      req.selection !== undefined
+        ? (() => {
+            if (!beforeSnap) {
+              throw new Error(`Cannot build selection for "${req.id}": Note snapshot missing.`);
+            }
+            return buildSelectionFromSnapshot(beforeSnap, req.selection);
+          })()
+        : null;
     const [outcome] = await runSequenceFor(mindId, req.lang, [
-      { shape: req.id, label: req.label, notePrompt: req.notePrompt },
+      {
+        shape: req.id,
+        label: req.label,
+        notePrompt: req.notePrompt,
+        ...(selectionPayload
+          ? { quote: selectionPayload.quote, selection: selectionPayload.selection }
+          : {}),
+      },
     ]);
     if (!outcome) {
       throw new Error(`Custom Note request "${req.id}" returned no outcome.`);
@@ -1098,6 +1149,11 @@ async function openNoteRepeatSession(options: {
     const ourTools = summarizeCustomOurTools(outcome.traceEvents);
     const failed = outcome.profile.errors.length > 0 || outcome.profile.skipped === true;
     const afterText = outcome.noteText;
+    const hasLanded =
+      outcome.appliedCount > 0 || (afterText !== beforeText && outcome.waitingProposals === 0);
+    const hasWaiting = outcome.waitingProposals > 0;
+    const noteChangeKind: CustomNoteChangeKind =
+      hasLanded && hasWaiting ? "both" : hasWaiting ? "waiting" : hasLanded ? "landed" : "none";
     return {
       repeat: options.repeat,
       requestId: req.id,
@@ -1114,7 +1170,9 @@ async function openNoteRepeatSession(options: {
       ourHandlingMs: ourTools.handlingMs,
       errors: [...outcome.profile.errors],
       reply: outcome.reply,
-      noteChanged: afterText !== beforeText,
+      noteChanged: noteChangeKind !== "none",
+      noteChangeKind,
+      waitingProposals: outcome.waitingProposals,
       noteChars: afterText.length,
       noteText: afterText,
       profile: outcome.profile,
@@ -1613,7 +1671,7 @@ export async function runProfileCli(
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
-        "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
+        "  --conversation-files  No-op (Note conversations always mirror reachable Documents and Notes into library/)",
         "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
@@ -1804,7 +1862,6 @@ export async function runProfileCli(
           hostOpts.sourceOnlyReason ?? "This shape requires source mode (omit --app).",
         );
       }
-      const useConversationFiles = hostOpts.conversationFiles ?? args.conversationFiles;
       if (args.appPath && !hostOpts.sourceOnly) {
         return openAppHost({
           appPath: args.appPath,
@@ -1813,7 +1870,6 @@ export async function runProfileCli(
           appHome: hostOpts.appHome,
           tapBinDir,
           tapCommand: tapShim,
-          ...(useConversationFiles ? { conversationFiles: true } : {}),
         });
       }
       return openSourceHost({
@@ -1832,7 +1888,6 @@ export async function runProfileCli(
         ...(hostOpts.checkFirstDrawFirstSessionOnly !== undefined
           ? { checkFirstDrawFirstSessionOnly: hostOpts.checkFirstDrawFirstSessionOnly }
           : {}),
-        ...(useConversationFiles ? { conversationFiles: true } : {}),
         ...(hostOpts.scanScript ? { scanScript: hostOpts.scanScript } : {}),
       });
     };
@@ -1856,7 +1911,7 @@ export async function runProfileCli(
         ...(args.workbookCells ? { workbookCells: args.workbookCells } : {}),
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
-        ...(args.conversationFiles ? { conversationFiles: true } : {}),
+        conversationFiles: true,
         ...(args.checkAfter ? { checkAfter: true } : {}),
         keepData: args.keepData,
         baseDataDir,
@@ -1972,6 +2027,8 @@ export async function runProfileCli(
                 errors: [...profile.errors],
                 reply,
                 noteChanged: null,
+                noteChangeKind: null,
+                waitingProposals: null,
                 noteChars: null,
                 noteText: null,
                 profile,
@@ -1999,7 +2056,7 @@ export async function runProfileCli(
         title: spec.title,
         host: args.appPath ? "app" : "source",
         dryRun: args.dryRun,
-        conversationFiles: args.conversationFiles === true,
+        conversationFiles: true,
         standaloneSupported: supportsStandaloneAcp,
         docsFolderName: effectiveDocsFolderName ?? null,
         docCount: docPaths.length,

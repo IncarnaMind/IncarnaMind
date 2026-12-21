@@ -85,7 +85,7 @@ async function setUp(
   });
   const started = await startAgentsCore(
     checkingModel({}),
-    { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+    { ownAi: runner, conversationFilesStore: store },
     { modelSetUp: false },
   );
   core = started.core;

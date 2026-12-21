@@ -35,11 +35,15 @@ import {
   BODY_FADE,
   bodyTextLines,
   type Drawn,
+  floorPx,
   linesToSee,
   planBodyLayout,
   sentenceLinesInBody,
+  setStyle,
   targetSpanInBody,
+  upwardRoomOf,
   valuePadY,
+  verticalBorderOf,
   withoutScrollOffset,
 } from "./ownAskBodyLayout";
 import {
@@ -982,11 +986,6 @@ function overLine(note: HTMLElement, drawn: HTMLElement, scroller: HTMLElement, 
   return line ? Math.ceil(edge - line.top) : 0;
 }
 
-/** Sets a style property on `element` only when it changes: it is set again on every scroll. */
-function setStyle(element: HTMLElement, name: string, value: string) {
-  if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
-}
-
 /**
  * How the card fits the box it is in (#3942). The box of the thing itself takes what the card
  * leaves, from twelve lines down to three (a command box never drops below three rendered rows);
@@ -1114,7 +1113,7 @@ function useFit(
         (Number.parseFloat(getComputedStyle(text.parentElement ?? text).rowGap) || 0),
       0,
     );
-    const cardBorder = (element.offsetHeight || 0) - (element.clientHeight || 0);
+    const cardBorder = verticalBorderOf(element);
     const actionsHeight = actionsEl ? actionsEl.getBoundingClientRect().height : 0;
     const naturalHeight =
       bodyEl && actionsEl ? bodyEl.scrollHeight + actionsHeight + cardBorder : at.height;
@@ -1127,10 +1126,8 @@ function useFit(
     const words = purpose.current;
     if (note && drawn) {
       // It opens upward from the Note's input: its foot stays put as it grows.
-      most =
-        scroller.getBoundingClientRect().height +
-        drawn.getBoundingClientRect().top -
-        note.getBoundingClientRect().top;
+      most = upwardRoomOf(note, drawn, scroller);
+      const mostFloor = floorPx(most);
       // Grown past its own height, 40vh in styles.css.
       const least = (height: number) =>
         Math.ceil(height) +
@@ -1139,8 +1136,8 @@ function useFit(
           : 0);
       const leastWithOpen = least(need + opened);
       setStyle(scroller, "--own-ask-least", `${leastWithOpen}px`);
-      setStyle(scroller, "--own-ask-limit", `${Math.floor(most)}px`);
-      scrollerMax = Math.min(Math.max(window.innerHeight * 0.4, leastWithOpen), Math.floor(most));
+      setStyle(scroller, "--own-ask-limit", `${mostFloor}px`);
+      scrollerMax = Math.min(Math.max(window.innerHeight * 0.4, leastWithOpen), mostFloor);
       // Its fade ends at the Note's top, never over the tabs above it.
       const above = drawn.getBoundingClientRect().top - note.getBoundingClientRect().top;
       setStyle(
@@ -1166,8 +1163,8 @@ function useFit(
     // around sticky ::after) so the card never exceeds its box and the answers and covers line stay
     // pinned at its foot (#3942); falls back to whole-card scrolling when two clear lines don't fit.
     // Measure at scrollTop = 0 so a resize while scrolled plans identically to one at the top.
-    const innerRoom = Math.floor(scrollerMax - head - foot);
-    const availableBodyMax = Math.floor(innerRoom - actionsHeight - cardBorder);
+    const innerRoom = floorPx(scrollerMax - head - foot);
+    const availableBodyMax = floorPx(innerRoom - actionsHeight - cardBorder);
     const { bodyMax, landingScroll, says } = withoutScrollOffset([bodyEl, shown], () => {
       const bodyLines = bodyEl && actionsEl ? bodyTextLines(bodyEl) : [];
       const sentenceLines =
@@ -1235,10 +1232,10 @@ function useFit(
       now.at[fit.tight] = Math.min(
         now.at[fit.tight] ?? Number.POSITIVE_INFINITY,
         need,
-        Math.floor(most),
+        floorPx(most),
       );
     } else if ((now.at[fit.tight] ?? 0) <= most) {
-      now.at[fit.tight] = Math.floor(most) + 1;
+      now.at[fit.tight] = floorPx(most) + 1;
     }
     const levels = open && !command ? BOX_STEPS : NO_STEPS;
     const step = levels.indexOf(fit.tight);
@@ -1514,8 +1511,8 @@ function useFit(
       watch();
       measureNow();
     });
-    observer.observe(scroller);
-    observer.observe(element);
+    const under = scroller.closest(".note-ask-box")?.querySelector(".note-ask-under");
+    for (const target of [scroller, element, under]) if (target) observer.observe(target);
     scroller.addEventListener("scroll", scrolled, { passive: true });
     // The upper body and the command's own box scroll too, drawing what they hold.
     element.addEventListener("scroll", scrolled, { capture: true, passive: true });

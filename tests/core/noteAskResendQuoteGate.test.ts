@@ -1059,7 +1059,6 @@ describe("Point 2: Carrying reviseProposal on card follow-ups (#822)", () => {
             end: async () => undefined,
           };
         },
-        citationsOf: () => [],
         consented: async () => true,
         heldBack: () => null,
         onReachChange: () => () => undefined,

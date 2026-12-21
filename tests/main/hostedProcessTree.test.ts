@@ -375,111 +375,108 @@ describe("hosted process-tree standing-server defence (#4049)", () => {
     }
   });
 
-  it.each([false, true])(
-    "refuses standing-token calls from a hosted run's process tree (even when env is scrubbed) while allowing its session server and a separate User window (conversation files %s)",
-    async (files) => {
-      const dataDir = await createTempDataFolder();
-      const agents = await agentsAdapter(dataDir);
-      let capturedServer: AgentLaunch | null = null;
-      let releaseTurn = () => {};
-      const turnStarted = new Promise<void>((resolve) => {
-        releaseTurn = resolve;
+  it("refuses standing-token calls from a hosted run's process tree (even when env is scrubbed) while allowing its session server and a separate User window", async () => {
+    const dataDir = await createTempDataFolder();
+    const agents = await agentsAdapter(dataDir);
+    let capturedServer: AgentLaunch | null = null;
+    let releaseTurn = () => {};
+    const turnStarted = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    let finishTurn = () => {};
+    const waitToFinish = new Promise<void>((resolve) => {
+      finishTurn = resolve;
+    });
+    const runner: OwnAiRunner = {
+      installed: async () => true,
+      choosesModes: () => false,
+      status: async () => ({ kind: "ready" }),
+      purge: async () => true,
+      async run(request) {
+        capturedServer = request.server;
+        releaseTurn();
+        await waitToFinish;
+        return { kind: "finished", reply: "Done." };
+      },
+    };
+    const core = await startCore(dataDir, {
+      agents: { ...agents, isHostedDescendant: isInHostedProcessTree },
+      ...(await ownAiWithFiles(runner, true)),
+    });
+    const launcher = createProcessLauncher(
+      async () => ({ ...process.env }) as Record<string, string>,
+    );
+    try {
+      await core.setAgentsEnabled(true);
+      const folder = await core.createLibraryGroup({ name: "Deal Room", description: "" });
+      const mind = await core.createMind({ title: "Board Memo", folderId: folder.id });
+      const { launch: standingLaunch } = await core.connectAgent({
+        name: "Codex",
+        client: "codex",
+        folderIds: [folder.id],
       });
-      let finishTurn = () => {};
-      const waitToFinish = new Promise<void>((resolve) => {
-        finishTurn = resolve;
+      core.on("consent.requested", (req) => {
+        void core.respondToConsent(req.requestId, true);
       });
-      const runner: OwnAiRunner = {
-        installed: async () => true,
-        choosesModes: () => false,
-        status: async () => ({ kind: "ready" }),
-        purge: async () => true,
-        async run(request) {
-          capturedServer = request.server;
-          releaseTurn();
-          await waitToFinish;
-          return { kind: "finished", reply: "Done." };
+
+      const started = await core.askInNote({ mindId: mind.id, words: "Summarize" });
+      expect(started.kind).toBe("started");
+      await turnStarted;
+      const sessionServer = capturedServer as AgentLaunch | null;
+      if (!sessionServer) throw new Error("Expected session server launch");
+      expect(sessionServer.args).toContain(HOSTED_SESSION_ARG);
+
+      // 1. Direct child of a hosted run (env marker stripped): standing token is refused.
+      const directHosted = await runStrippingHost(launcher, standingLaunch, { hosted: true });
+      expect(JSON.stringify(directHosted)).toMatch(/came from a chat or check/i);
+      expect(JSON.stringify(directHosted)).not.toContain("Board Memo");
+
+      // 2. Grandchild through a shell wrapper inside a hosted run (env stripped): also refused.
+      if (process.platform !== "win32") {
+        const nestedHosted = await runStrippingHost(launcher, standingLaunch, {
+          hosted: true,
+          viaShell: true,
+        });
+        expect(JSON.stringify(nestedHosted)).toMatch(/came from a chat or check/i);
+        expect(JSON.stringify(nestedHosted)).not.toContain("Board Memo");
+      }
+
+      // 3. The hosted run's own per-session grant server inside the same hosted tree still works.
+      const hostedGrant = await runStrippingHost(launcher, sessionServer, {
+        hosted: true,
+        tool: { name: "read_mind", arguments: { mindId: mind.id } },
+      });
+      expect(JSON.stringify(hostedGrant)).toContain("Board Memo");
+
+      // 4. A separate User window (outside any hosted child's process tree) using the exact same
+      //    standing token works uninterrupted even while a hosted child is actively running!
+      const liveHosted = await launcher.spawn(
+        process.execPath,
+        ["-e", "setInterval(() => {}, 1000)"],
+        {
+          env: { [HOSTED_RUN_ENV]: "1" },
         },
-      };
-      const core = await startCore(dataDir, {
-        agents: { ...agents, isHostedDescendant: isInHostedProcessTree },
-        ...(await ownAiWithFiles(runner, files)),
-      });
-      const launcher = createProcessLauncher(
-        async () => ({ ...process.env }) as Record<string, string>,
       );
       try {
-        await core.setAgentsEnabled(true);
-        const folder = await core.createLibraryGroup({ name: "Deal Room", description: "" });
-        const mind = await core.createMind({ title: "Board Memo", folderId: folder.id });
-        const { launch: standingLaunch } = await core.connectAgent({
-          name: "Codex",
-          client: "codex",
-          folderIds: [folder.id],
-        });
-        core.on("consent.requested", (req) => {
-          void core.respondToConsent(req.requestId, true);
-        });
-
-        const started = await core.askInNote({ mindId: mind.id, words: "Summarize" });
-        expect(started.kind).toBe("started");
-        await turnStarted;
-        const sessionServer = capturedServer as AgentLaunch | null;
-        if (!sessionServer) throw new Error("Expected session server launch");
-        expect(sessionServer.args).toContain(HOSTED_SESSION_ARG);
-
-        // 1. Direct child of a hosted run (env marker stripped): standing token is refused.
-        const directHosted = await runStrippingHost(launcher, standingLaunch, { hosted: true });
-        expect(JSON.stringify(directHosted)).toMatch(/came from a chat or check/i);
-        expect(JSON.stringify(directHosted)).not.toContain("Board Memo");
-
-        // 2. Grandchild through a shell wrapper inside a hosted run (env stripped): also refused.
-        if (process.platform !== "win32") {
-          const nestedHosted = await runStrippingHost(launcher, standingLaunch, {
-            hosted: true,
-            viaShell: true,
-          });
-          expect(JSON.stringify(nestedHosted)).toMatch(/came from a chat or check/i);
-          expect(JSON.stringify(nestedHosted)).not.toContain("Board Memo");
-        }
-
-        // 3. The hosted run's own per-session grant server inside the same hosted tree still works.
-        const hostedGrant = await runStrippingHost(launcher, sessionServer, {
-          hosted: true,
-          ...(files && { tool: { name: "read_mind", arguments: { mindId: mind.id } } }),
-        });
-        expect(JSON.stringify(hostedGrant)).toContain("Board Memo");
-
-        // 4. A separate User window (outside any hosted child's process tree) using the exact same
-        //    standing token works uninterrupted even while a hosted child is actively running!
-        const liveHosted = await launcher.spawn(
-          process.execPath,
-          ["-e", "setInterval(() => {}, 1000)"],
-          {
-            env: { [HOSTED_RUN_ENV]: "1" },
-          },
-        );
+        expect(hostedProcessTreeForTests.size()).toBeGreaterThanOrEqual(1);
+        const separateWindow = await legacyAgentClient(standingLaunch);
         try {
-          expect(hostedProcessTreeForTests.size()).toBeGreaterThanOrEqual(1);
-          const separateWindow = await legacyAgentClient(standingLaunch);
-          try {
-            const result = await separateWindow.callTool({ name: "list_minds", arguments: {} });
-            expect(JSON.stringify(result)).toContain("Board Memo");
-          } finally {
-            await separateWindow.close();
-          }
+          const result = await separateWindow.callTool({ name: "list_minds", arguments: {} });
+          expect(JSON.stringify(result)).toContain("Board Memo");
         } finally {
-          const closed = new Promise<void>((resolve) => liveHosted.once("close", () => resolve()));
-          liveHosted.kill();
-          await closed;
+          await separateWindow.close();
         }
-
-        // Active hosted PIDs clean up once hosted children exit.
-        expect(hostedProcessTreeForTests.size()).toBe(0);
       } finally {
-        finishTurn();
-        await core.close();
+        const closed = new Promise<void>((resolve) => liveHosted.once("close", () => resolve()));
+        liveHosted.kill();
+        await closed;
       }
-    },
-  );
+
+      // Active hosted PIDs clean up once hosted children exit.
+      expect(hostedProcessTreeForTests.size()).toBe(0);
+    } finally {
+      finishTurn();
+      await core.close();
+    }
+  });
 });

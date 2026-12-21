@@ -319,7 +319,11 @@ test("Home ask box and Note foot render 1, 3, and 3+count removable scope chips 
       await expect(foot.getByTestId("note-ask-scope-chip")).toHaveCount(1);
       await expect(foot.getByTestId("note-ask-scope-chip")).toContainText("5 Documents");
       await foot.getByTestId("note-ask-scope-remove").click();
-      await expect(foot.getByTestId("note-ask-scope-chip")).toHaveCount(0);
+      await expect(foot.getByTestId("note-ask-scope-remove")).toHaveCount(0);
+      await expect(foot.getByTestId("note-ask-scope-chip")).toHaveAttribute(
+        "data-scope-kind",
+        "all",
+      );
     }
   } finally {
     await app.close();

@@ -1,7 +1,6 @@
 import { chmod, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { Editor } from "@tiptap/core";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import {
@@ -208,25 +207,6 @@ const uncovered = (target: Locator) =>
     );
   });
 
-/**
- * The words a Citation chip in a reply quotes, from its Citation in the reply, which is drawn as a
- * Note is (#3765): the reply's Citations in order, as its chips are.
- */
-async function quoteOf(chip: Locator): Promise<string> {
-  return chip.evaluate((element) => {
-    const text = element.closest(".ProseMirror");
-    const editor = (text as unknown as { editor?: Editor } | null)?.editor;
-    const citation = element.closest('[data-testid="citation"]');
-    if (!text || !editor || !citation) return "";
-    const at = [...text.querySelectorAll('[data-testid="citation"]')].indexOf(citation);
-    const quotes: string[] = [];
-    editor.state.doc.descendants((node) => {
-      if (node.type.name === "citation") quotes.push(String(node.attrs.quote));
-    });
-    return quotes[at] ?? "";
-  });
-}
-
 /** The sheet is up at the cited line: its words washed as a found quote, in view in its body. */
 async function shownAtQuote(window: Page, quote: string): Promise<Locator> {
   const sheet = window.getByTestId("meeting-sheet");
@@ -292,37 +272,58 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  // protects=a Citation chip pressed in a reply raises the sheet at the line it cites, washed as a found quote and scrolled into view, with the reply still in view: in the window's column at 1,440 the reply stays beside the sheet; opened upward at 900 the conversation folds to the reply's line below the sheet (#3762); fails_when=the chip opens anything else, the sheet opens away from the cited line or without its wash, or the sheet covers the reply
+  // protects=opening a cited Transcript line from a checked reply raises the sheet at the line it cites, washed as a found quote and scrolled into view, with the reply still in view: in the window's column at 1,440 the reply stays beside the sheet; opened upward at 900 the conversation folds to the reply's line below the sheet (#3762, #4392); fails_when=opening the source opens anything else, the sheet opens away from the cited line or without its wash, or the sheet covers the reply
   test(`a Citation pressed in a reply raises the sheet at the cited line, washed, with the reply in view, in the column and upward at 900 (${language})`, async () => {
     test.setTimeout(150_000);
     const words = WORDS[language];
     const { app, window, column, panel } = await askedIntoColumn(language);
     try {
+      // Check the reply on the files path so its supported Transcript quote can be opened (#4392).
+      await writeFile(join(bin, "mode"), "check");
+      const openCheckedReplySource = async (container: Locator) => {
+        const checkBtn = container.getByTestId("reply-check").getByTestId("note-check").last();
+        await expect(checkBtn).toBeVisible();
+        if ((await checkBtn.getAttribute("data-state")) === "check") {
+          await pointAndClick(window, checkBtn);
+          await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 30_000 });
+        }
+        await pointAndClick(window, checkBtn);
+        const replyCard = window.getByTestId("reply-check-card");
+        await expect(replyCard).toBeVisible();
+        await pointAndClick(
+          window,
+          replyCard
+            .getByTestId("reply-health-supported")
+            .or(replyCard.getByTestId("reply-health-notYetCited"))
+            .first(),
+        );
+        const claimCard = window.getByTestId("claim-card");
+        await expect(claimCard).toBeVisible();
+        const quote = (await claimCard.getByTestId("claim-quote").innerText()).trim();
+        await pointAndClick(window, claimCard.getByTestId("claim-open-quote"));
+        return quote;
+      };
+
       // In the window's column: the reply stays beside the sheet.
       const reply = column.getByTestId("note-column-reply").last();
-      const chip = reply.getByTestId("citation-chip").first();
-      await expect(chip).toBeVisible();
-      const quote = await quoteOf(chip);
+      const quote = await openCheckedReplySource(column);
       expect(quote).toContain(words.cited);
-      await pointAndClick(window, chip);
       const sheet = await shownAtQuote(window, quote);
       await expect(column).toBeVisible();
       await expect(reply).toBeInViewport();
       expect(boxesOverlap(await boxOf(sheet), await boxOf(column))).toBe(false);
-      expect(await uncovered(chip)).toBe(true);
+      expect(await uncovered(reply)).toBe(true);
       await shot(window, `meeting-column-citation-${language}-1440`);
       await pointAndClick(window, sheet.getByTestId("meeting-sheet-hide"));
       await expect(sheet).toBeHidden();
 
       // At 900 the column can't stand: the conversation opens upward, and as the sheet rises from
-      // its chip it folds to the reply's line, below the sheet.
+      // the checked reply's quote it folds to the reply's line, below the sheet.
       await setWindowSize(app, window, 900, 900);
       await expect(panel).toBeVisible();
       await expect(column).toHaveCount(0);
-      const upward = panel.getByTestId("citation-chip").first();
-      await expect(upward).toBeVisible();
-      expect(await quoteOf(upward)).toBe(quote);
-      await pointAndClick(window, upward);
+      const upwardQuote = await openCheckedReplySource(panel);
+      expect(upwardQuote).toBe(quote);
       const again = await shownAtQuote(window, quote);
       await expect(panel).toBeHidden();
       const line = window.getByTestId("note-ask-pill");

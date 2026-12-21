@@ -366,9 +366,11 @@ for (const [language, width] of [
       await expect(editor).toBeFocused();
       await window.keyboard.press("ControlOrMeta+End");
       for (let press = 0; press < 12; press++) {
-        const inCell = await window.evaluate(() =>
-          Boolean(document.getSelection()?.anchorNode?.parentElement?.closest("td, th")),
-        );
+        const inCell = await window.evaluate(() => {
+          const anchor = document.getSelection()?.anchorNode;
+          const el = anchor instanceof Element ? anchor : anchor?.parentElement;
+          return Boolean(el?.closest("td, th"));
+        });
         if (inCell) break;
         await window.keyboard.press("ArrowUp");
       }

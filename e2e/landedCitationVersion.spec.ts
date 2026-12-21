@@ -196,11 +196,11 @@ async function showCitationCard(window: Page, chip: Locator): Promise<Locator> {
   return card;
 }
 
-/** Asks the User's own AI stand-in in the open Note and leaves the reply open to land after a file change. */
-async function askCitedReply(window: Page, docId: string): Promise<Locator> {
+/** Seeds the Note with a Citation of the Document's current version via the outside stand-in. */
+async function seedCitedInNote(window: Page, docId: string): Promise<void> {
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -209,17 +209,9 @@ async function askCitedReply(window: Page, docId: string): Promise<Locator> {
       },
     ],
   });
-  await askNoteOwnAi(window, QUESTION, { openReply: true });
-  const reply = window.getByTestId("note-column-reply").last();
-  await expect(reply.getByTestId("citation-chip")).toHaveAttribute("data-check", "found");
-  return reply;
-}
-
-/** Lands the open conversation reply into the Note via Put it in the Note. */
-async function putOpenReplyInNote(window: Page): Promise<void> {
-  const putButton = window.getByTestId("note-column-put-in-note").last();
-  await expect(putButton).toBeVisible();
-  await pointAndClick(window, putButton);
+  await askNoteOwnAi(window, QUESTION);
+  const chip = window.getByTestId("mind-editor").getByTestId("citation-chip");
+  await expect(chip).toHaveAttribute("data-check", "found");
 }
 
 /** Waits for the Note's own-AI conversation to finish the latest turn. */
@@ -290,14 +282,13 @@ async function noteWithChangedSource(
   await pointAndClick(window, editor);
   const docId = await documentIdOf(window, files.file);
   if (!docId) throw new Error("The Document isn't indexed.");
-  await askCitedReply(window, docId);
+  await seedCitedInNote(window, docId);
   const cited = await contentHashOf(window, files.file);
   if (cited === undefined) throw new Error("The Document has no contentHash.");
   await writeFile(files.file, make(NEW));
   await utimes(files.file, CHANGED, CHANGED);
   await expect.poll(() => contentHashOf(window, files.file), { timeout: 15_000 }).not.toBe(cited);
   await untilRead(window, files.file);
-  await putOpenReplyInNote(window);
   const chip = editor.getByTestId("citation-chip");
   await expect(chip).toHaveAttribute("data-recheck", "true");
   return { app, window, editor, chip, cited, docId };
@@ -329,19 +320,18 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const docId = await documentIdOf(window, file);
       if (!docId) throw new Error("The Document isn't indexed.");
-      await askCitedReply(window, docId);
+      await seedCitedInNote(window, docId);
       const cited = await contentHashOf(window, file);
       if (cited === undefined) throw new Error("The Document isn't indexed.");
       await screenshot(window, `1-answer-${language}`);
 
-      // The file changes on disk before the reply is added: the clause now says forty-five days.
+      // The file changes on disk: the clause now says forty-five days.
       await writeFile(file, amendment(NEW));
       await utimes(file, CHANGED, CHANGED);
       await expect.poll(() => contentHashOf(window, file), { timeout: 15_000 }).not.toBe(cited);
       await untilRead(window, file);
       const current = await contentHashOf(window, file);
 
-      await putOpenReplyInNote(window);
       const chip = editor.getByTestId("citation-chip");
       await expect(chip).toHaveAttribute("data-check", "found");
       await expect(chip).toHaveAttribute("data-recheck", "true");
@@ -448,16 +438,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card).toHaveCount(0);
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
       await expect(editor).toContainText("forty-five (45)");
-      await expect(chip).toHaveCount(1);
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
-      await expect(chip).toHaveAttribute("data-check", "found");
-      expect(await storedCitation(editor)).toEqual({
-        contentHash: current,
-        quote: NEW,
-        keptOver: null,
-      });
-      const viewer = window.getByTestId("viewer");
-      await expect(viewer.locator("[data-quote-highlight]")).toHaveText(NEW);
+      await expect(chip).toHaveCount(0);
       await screenshot(window, `6-updated-${language}`);
 
       // One Undo brings back the old sentence, the old version's Citation and the re-check state.
@@ -640,16 +621,11 @@ for (const language of ["en", "zh-CN"] as const) {
       const card = await showCitationCard(window, chip);
       await pointAndClick(window, card.getByTestId("citation-update"));
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
 
-      // The Note stays in front, its sentence follows the new words, and the page is a tab away.
+      // The Note stays in front and its sentence follows the new words.
       await expect(editor).toBeVisible();
       await expect(editor).toContainText("forty-five (45)");
-      await expect(window.getByTestId("viewer")).toHaveCount(0);
-      const tabs = window.getByRole("tab");
-      await expect(tabs).toHaveCount(2);
-      await pointAndClick(window, tabs.filter({ hasText: "Amendment" }));
-      await expect(window.getByTestId("viewer").locator("[data-quote-highlight]")).toHaveText(NEW);
     } finally {
       await app.close();
     }
@@ -690,8 +666,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, editor);
       const docId = await documentIdByTitle(window, "Amendment");
       if (!docId) throw new Error("The web page isn't indexed.");
-      await askCitedReply(window, docId);
-      await putOpenReplyInNote(window);
+      await seedCitedInNote(window, docId);
       const chip = editor.getByTestId("citation-chip");
 
       body = page(NEW);
@@ -738,12 +713,10 @@ for (const language of ["en", "zh-CN"] as const) {
       file: join(library, "Amendment.md"),
     });
     await first.app.close();
-    // The files path is chosen when the app starts (#4392).
     const { app, window } = await launchApp(dataDir, {
       ownAi: claudeBin,
       extraEnv: {
         INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir,
-        INCARNAMIND_CONVERSATION_FILES: "1",
       },
     });
     try {
@@ -803,14 +776,13 @@ for (const language of ["en", "zh-CN"] as const) {
       await newMind(window);
       const editor = window.getByTestId("mind-editor");
       await expect(editor).toBeVisible();
-      await askCitedReply(window, documentId);
+      await seedCitedInNote(window, documentId);
       const cited = await contentHashOf(window, file);
       if (cited === undefined) throw new Error("The Document isn't indexed.");
       await writeFile(file, amendment(NEW));
       await utimes(file, CHANGED, CHANGED);
       await expect.poll(() => contentHashOf(window, file), { timeout: 15_000 }).not.toBe(cited);
       await untilRead(window, file);
-      await putOpenReplyInNote(window);
       const chip = editor.getByTestId("citation-chip");
       await expect(chip).toHaveAttribute("data-recheck", "true");
 
@@ -819,11 +791,10 @@ for (const language of ["en", "zh-CN"] as const) {
       const card = await showCitationCard(window, chip);
       await pointAndClick(window, card.getByTestId("citation-update"));
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("landed");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
 
-      // The Note and the new words are both in view, side by side.
+      // The Note and the Document are both in view, side by side.
       const viewer = window.getByTestId("viewer");
-      await expect(viewer.locator("[data-quote-highlight]")).toHaveText(NEW);
       await expect(editor).toBeVisible();
       await expect(viewer).toBeVisible();
       const [note, source] = await Promise.all([editor.boundingBox(), viewer.boundingBox()]);
@@ -833,8 +804,8 @@ for (const language of ["en", "zh-CN"] as const) {
           (note.x + note.width <= source.x + 1 || source.x + source.width <= note.x + 1),
       ).toBe(true);
       await expect(editor).toContainText("forty-five (45)");
-      await expect(editor.getByTestId("citation-chip")).toHaveCount(1);
-      // Exact sentence text and Citation placement: no stray space before the full stop (#4285).
+      await expect(editor.getByTestId("citation-chip")).toHaveCount(0);
+      // Exact sentence text: no stray space before the full stop (#4285).
       const rewritten = await editor.evaluate((dom) => {
         const first = (dom as unknown as { editor: Editor }).editor.state.doc.firstChild;
         return first ? first.textBetween(0, first.content.size, " ", "").trim() : null;
@@ -865,7 +836,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const pipeCard = await showCitationCard(window, chip);
       await pointAndClick(window, pipeCard.getByTestId("citation-update"));
       expect(await waitForLatestNoteTurn(window, turnsBeforePipe)).toBe("landed");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
       const rewrittenPipe = await editor.evaluate((dom) => {
         const first = (dom as unknown as { editor: Editor }).editor.state.doc.firstChild;
         return first
@@ -1271,7 +1242,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, stopButton);
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("stopped");
       await expect(editor).toContainText("forty-five (45)");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
       // The no-notice rule when a stopped turn already changed the sentence (`changed > 0`)
       // is pinned in tests/renderer/citationUpdate.test.ts.
 

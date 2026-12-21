@@ -31,12 +31,8 @@ import {
   withheldConversationToolLine,
 } from "../../src/core/agents/conversationFilesPrompt";
 import { SERVER_INSTRUCTIONS } from "../../src/core/agents/mcp";
-import { instructionsOf, promptOf } from "../../src/core/agents/noteRequestPrompt";
 import { LANGUAGE_NAMES } from "../../src/core/language";
-import {
-  createConversationFilesStore,
-  isConversationFilesEnabled,
-} from "../../src/main/conversationFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import {
   MANIFEST_FILE,
   type ManifestData,
@@ -337,26 +333,9 @@ describe("conversationFilesPlan & store (#4392)", () => {
 
   it("carries no withheld Tool names, source handles, or skill pointer in instructions/prompts and reduces byte sizes", () => {
     const withheldNames = [...CONVERSATION_FILES_OMITTED_TOOLS];
-    const enBefore = instructionsOf(LANGUAGE_NAMES.en);
-    const zhBefore = instructionsOf(LANGUAGE_NAMES["zh-CN"]);
     const enAfter = conversationFilesInstructionsOf(LANGUAGE_NAMES.en);
     const zhAfter = conversationFilesInstructionsOf(LANGUAGE_NAMES["zh-CN"]);
 
-    const promptEnBefore = promptOf(
-      "Q3 Summary",
-      "mind-1",
-      "Summarize the folder.",
-      "",
-      "",
-      null,
-      LANGUAGE_NAMES.en,
-      false,
-      null,
-      true,
-      true,
-      undefined,
-      null,
-    );
     const promptEnAfter = conversationFilesPromptOf(
       "Q3 Summary",
       "mind-1",
@@ -368,21 +347,6 @@ describe("conversationFilesPlan & store (#4392)", () => {
       false,
       true,
       false,
-      undefined,
-      null,
-    );
-    const promptZhBefore = promptOf(
-      "第三季度摘要",
-      "mind-1",
-      "总结文件夹。",
-      "",
-      "",
-      null,
-      LANGUAGE_NAMES["zh-CN"],
-      false,
-      null,
-      true,
-      true,
       undefined,
       null,
     );
@@ -431,25 +395,9 @@ describe("conversationFilesPlan & store (#4392)", () => {
     );
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");
-    console.log(
-      `[bench:bytes] standingEN=${bytes(enBefore)}->${bytes(enAfter)} standingZH=${bytes(zhBefore)}->${bytes(zhAfter)} server=${bytes(SERVER_INSTRUCTIONS)}->${bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)} promptEN=${bytes(promptEnBefore)}->${bytes(promptEnAfter)} promptZH=${bytes(promptZhBefore)}->${bytes(promptZhAfter)} plainCombinedEN=${bytes(`${enAfter}\n${promptEnAfter}`)} plainCombinedZH=${bytes(`${zhAfter}\n${promptZhAfter}`)}`,
-    );
-    expect(bytes(enAfter)).toBeLessThan(bytes(enBefore));
-    expect(bytes(zhAfter)).toBeLessThan(bytes(zhBefore));
     expect(bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
     expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_200);
     expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_200);
-  });
-
-  it("enables conversationFiles only when --conversation-files or INCARNAMIND_CONVERSATION_FILES=1 is set", () => {
-    expect(isConversationFilesEnabled(["node", "app"], {})).toBe(false);
-    expect(isConversationFilesEnabled(["node", "app", "--conversation-files"], {})).toBe(true);
-    expect(
-      isConversationFilesEnabled(["node", "app"], { INCARNAMIND_CONVERSATION_FILES: "1" }),
-    ).toBe(true);
-    expect(
-      isConversationFilesEnabled(["node", "app"], { INCARNAMIND_CONVERSATION_FILES: "0" }),
-    ).toBe(false);
   });
 
   it("prevents folder/file clashes, NFC/NFD Unicode clashes, and resolves absolute paths under roots (Items 3 & 4)", async () => {

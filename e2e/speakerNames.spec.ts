@@ -16,7 +16,12 @@ import {
   turnOf,
 } from "./app";
 import { encode, film } from "./feel";
-import { assertNoBuiltInChatModel, connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
+import {
+  assertNoBuiltInChatModel,
+  checkAndCiteInNote,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+} from "./ownAiStandIn";
 
 /**
  * Who speaks a line of a saved Meeting's Transcript (#138): its Speaker's name opens a menu of the
@@ -143,6 +148,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(window.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
         timeout: 60_000,
       });
+      await checkAndCiteInNote(window);
       await expect(
         window.getByTestId("mind-editor").getByTestId("citation-chip-text").first(),
       ).toBeVisible({ timeout: 30_000 });

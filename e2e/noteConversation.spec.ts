@@ -1885,7 +1885,7 @@ test("what a reply made shows under its words, a card each with its kind's icon 
   }
 });
 
-test("a Citation in a reply shows its quote on hover and opens its Document there, as one in the Note does; scrolled, the conversation open upward fades out under its controls, never cut by the box's edge", async () => {
+test("scrolled, the conversation open upward fades out under its controls, never cut by the box's edge", async () => {
   const { app, window } = await launched();
   try {
     await setWindowSize(app, window, 1440, 900);
@@ -1899,22 +1899,10 @@ test("a Citation in a reply shows its quote on hover and opens its Document ther
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
 
-    // Open, the reply's chips are the Note's own.
     await showConversation(window, 0, true);
     const reply = window.getByTestId("note-ask-reply").last();
-    const chip = reply.locator(".citation-marker").first();
-    await expect(chip).toBeVisible();
-    await chip.hover();
-    const card = window.getByTestId("citation-card");
-    await expect(card).toBeVisible();
-    await expect(card).toContainText("Ferry interview");
-    await capture(window, "reply-citation-card-1440-en");
-    await pointAndClick(window, chip);
-    await expect(window.getByTestId("viewer-title")).toContainText("Ferry interview");
-    await expect(
-      window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
-    ).toBeVisible();
-    await capture(window, "reply-citation-opened-1440-en");
+    await expect(reply).toBeVisible();
+    await expect(reply.locator(".citation-marker")).toHaveCount(0);
 
     // At 900 the conversation opens upward, at its end: scrolled, its top fades out.
     await setWindowSize(app, window, 900, 760);

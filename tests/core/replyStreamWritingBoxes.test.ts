@@ -117,7 +117,6 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: true,
       conversationFilesStore: store,
       ...((options.beforeCall || options.openNoteEditor) && {
         agents: {

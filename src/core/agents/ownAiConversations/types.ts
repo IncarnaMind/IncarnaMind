@@ -7,7 +7,6 @@ import type {
   AgentLaunch,
   AgentPairing,
   AskedSentence,
-  Citation,
   NoteCitation,
   NoteDraftEvent,
   NoteRequestPurpose,
@@ -18,7 +17,6 @@ import type {
 } from "../../api";
 import type { Database } from "../../storage";
 import type { UsageEventFields } from "../../usageEvents";
-import type { AgentNoteFolderParts, AgentReadNamed, AgentReadNamedRef } from "../access";
 import type { ConversationHears, ConversationRun } from "../askedChecks";
 import type * as convFiles from "../conversationFilesTurn";
 import type { ScopedWarmLease } from "../conversationLease";
@@ -76,35 +74,21 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   isTickedOnly?(pairing: AgentPairing): boolean;
   /** Shared set of programs seen installed in this session across Ask and Check (#4260). */
   everInstalled?: Set<OwnAiClient>;
-  /** Per-conversation mirrored Library files hooks when `--conversation-files` is on (#4392). */
+  /** Per-conversation mirrored Library files hooks (#4392). */
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
-  /** Clearing-only hooks always wired so files from a prior switch-on launch are still removed (#4392). */
+  /** Clearing-only hooks wired so mirrored files are removed on delete, revoke, Local mode, or stop (#4392). */
   conversationFilesClear?: convFiles.ConversationFilesCleaner;
-  /** Of `tokens`, the Citations IncarnaMind gave this connection or stored on the reply, checked now. */
-  citationsOf(
+  /** Read-only hydration of stored Citations on older Note replies (#3889, #4392). */
+  citationsOf?(
     pairingId: string,
     tokens: readonly string[],
     stored?: ReadonlyMap<string, NoteCitation>,
     mindId?: string,
   ): NoteCitation[];
-  /** Resolves sentence handles and inline quotes in a completed reply into durable Citation tokens (#3753, #3889). */
-  persistReplyCitations?(
-    pairingId: string,
-    reply: string,
-    mindId?: string,
-  ): { reply: string; citations: NoteCitation[] };
-  /** Read-only Citation preview for a streaming reply: trims partial handles and verifies complete ones. */
-  previewReplyCitations?(
-    pairingId: string,
-    reply: string,
-    mindId?: string,
-    cache?: Map<string, Citation | null>,
-  ): { reply: string; citations: NoteCitation[] };
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
   releaseReplyRetention?(turnIds: readonly string[]): void;
-  readNamed?(pairingId: string, ref: AgentReadNamedRef): AgentReadNamed | null;
   /** App-known Document set asked about for `(pairingId, mindId, explicitScope)`, or null when unscoped (#3977). */
   askScope?(
     pairingId: string,
@@ -123,13 +107,6 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
     mindId: string,
     documentIds: readonly string[],
   ): LiveDocumentLookup;
-  /** The Folder a Note is in and the parts its Documents' whole text is read in; else null. */
-  noteFolderParts?(
-    pairingId: string,
-    mindId: string,
-    startedVersion?: string | null,
-    deliveryVerified?: boolean,
-  ): AgentNoteFolderParts | null;
   /** As `AgentAccess.examplesNotShared`, said in the request where the Library comes as files. */
   examplesNotShared?(pairingId: string, mindId: string): string | null;
   /** Resolves a streamed `propose_changes` call's target mode and paragraph anchors (#4046). */

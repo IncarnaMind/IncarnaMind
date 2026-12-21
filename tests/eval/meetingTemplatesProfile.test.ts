@@ -101,13 +101,10 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       const [noTemplate, teamSync, customTemplate, refillTeam, fillAgain, case6] = report.runs;
       // No source handles exist where the Library comes as files (#4392).
       for (const run of report.runs) {
-        expect(run.promptSent?.includes("[:"), run.id).toBe(!files);
+        expect(run.promptSent?.includes("[:"), run.id).toBe(false);
       }
       expect(noTemplate?.errors).toEqual([]);
-      expect(
-        (noTemplate?.citationCount ?? 0) > 0,
-        "notes carry Citations only off the files path",
-      ).toBe(!files);
+      expect(noTemplate?.citationCount ?? 0).toBe(0);
       expect(noTemplate?.promptSent).not.toContain("A Meeting template was chosen.");
 
       expect(teamSync?.errors).toEqual([]);
@@ -117,10 +114,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         "Blockers",
         "Next steps with owners",
       ]);
-      expect(
-        (teamSync?.citationCount ?? 0) > 0,
-        "notes carry Citations only off the files path",
-      ).toBe(!files);
+      expect(teamSync?.citationCount ?? 0).toBe(0);
       expect(teamSync?.promptSent).toContain("A Meeting template was chosen.");
 
       expect(customTemplate?.errors).toEqual([]);
@@ -129,10 +123,7 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
         "Open commitments",
         "Risks",
       ]);
-      expect(
-        (customTemplate?.citationCount ?? 0) > 0,
-        "notes carry Citations only off the files path",
-      ).toBe(!files);
+      expect(customTemplate?.citationCount ?? 0).toBe(0);
 
       expect(refillTeam?.errors).toEqual([]);
       expect(refillTeam?.proposalCount).toBe(1);
@@ -195,16 +186,12 @@ describe("eval:live:profile --shapes meeting-templates (#4270)", () => {
       expect(report.runs).toHaveLength(6);
       for (const run of report.runs) {
         expect(run.errors).toEqual([]);
-        expect((run.citationCount ?? 0) > 0, "notes carry Citations only off the files path").toBe(
-          !files,
-        );
+        expect(run.citationCount ?? 0).toBe(0);
         expect(run.proposalCount).toBe(1);
         expect(run.promptSent).toBeTruthy();
         expect(run.promptSent).toContain("<preloaded-transcript-data>");
-        expect(run.promptSent?.includes("[:"), run.id).toBe(!files);
-        expect(run.promptSent).toContain(
-          files ? "without reading its file first" : "without calling read_passages first",
-        );
+        expect(run.promptSent?.includes("[:"), run.id).toBe(false);
+        expect(run.promptSent).toContain("without reading its file first");
         expect(run.promptSent).not.toContain("small enough to read whole for any request");
         expect(run.profile, `${run.id} profile`).toBeDefined();
         const profile = run.profile;

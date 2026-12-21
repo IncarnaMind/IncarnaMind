@@ -236,16 +236,16 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     );
     await pointAndClick(window, remove);
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
 
     await narrowToHarbour();
     await remove.focus();
     await window.keyboard.press("Enter");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
 
-    // Filed in a Folder that holds a Document: removing a narrowed Document chip clears the chip
-    // by mouse or keyboard, and in Chinese Space clears both a Folder chip and a Document chip.
+    // Filed in a Folder that holds a Document: removing a narrowed Document chip widens to All
+    // Documents by mouse or keyboard, and in Chinese Space clears both a Folder chip and a Document chip.
     const folderId = await (await coreOf(window)).evaluate(
       async (core, documentId) => {
         const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
@@ -259,13 +259,13 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     await narrowToHarbour();
     await pointAndClick(window, remove);
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
 
     await narrowToHarbour();
     await remove.focus();
     await window.keyboard.press("Enter");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
 
     await setLanguage(window, "zh-CN");
     await fileMind(null);
@@ -281,7 +281,7 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     await remove.focus();
     await window.keyboard.press("Space");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
 
     await narrowToHarbour();
     await expect(remove).toHaveAccessibleName(
@@ -290,7 +290,7 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     await remove.focus();
     await window.keyboard.press("Space");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveCount(0);
+    await expect(chip).toHaveAttribute("data-scope-kind", "all");
   } finally {
     await app.close();
   }

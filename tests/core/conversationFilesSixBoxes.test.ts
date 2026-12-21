@@ -192,7 +192,6 @@ async function setupCoreEnv(
   };
   const { core } = await startAgentsCore(checkingModel({}), {
     ownAi: runner,
-    conversationFiles: true,
     conversationFilesStore: store,
     ...(options?.log && { log: options.log }),
   });
@@ -622,7 +621,7 @@ describe("conversation files six open boxes (#4392)", { timeout: 60_000 }, () =>
       "Mirrored\n",
     );
 
-    // (d) Switch OFF idle sweep: keeps a forged manifest's folder untouched and logs 0 ambiguousOrphan warnings.
+    // (d) Forged manifest's folder stays untouched on idle sweep.
     const offConv = join(root, "conv-forged-off");
     await mkdir(join(offConv, "my-work"), { recursive: true });
     await writeFile(join(offConv, "my-work", "keep.txt"), "Off user work\n", "utf8");
@@ -632,16 +631,10 @@ describe("conversation files six open boxes (#4392)", { timeout: 60_000 }, () =>
       undefined,
       () => root,
       join(base, "state-off.json"),
-      [],
-      {},
       offLog.log,
     );
-    expect(offAdapters.conversationFiles).toBeUndefined();
     await offAdapters.conversationFilesStore.evict?.({ nowMs: 40_000, idleMs: 1_000 });
     expect(await readFile(join(offConv, "my-work", "keep.txt"), "utf8")).toBe("Off user work\n");
-    expect(
-      offLog.warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
-    ).toHaveLength(0);
   });
 
   it("box 5: with root known, a tampered saved record pointing at another conversation's User-owned library/ leaves it untouched across evict, clear, clearAll, and sync (both with ownFolder known and null)", async () => {

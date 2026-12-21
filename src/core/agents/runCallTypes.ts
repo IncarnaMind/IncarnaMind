@@ -1,10 +1,4 @@
-import type {
-  AgentActivity,
-  AgentHandedFileInfo,
-  AgentSavedFile,
-  AgentToolName,
-  NoteReadBatch,
-} from "../api";
+import type { AgentActivity, AgentHandedFileInfo, AgentSavedFile, AgentToolName } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
 import type { NotePartRead } from "./noteStep";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
@@ -52,7 +46,6 @@ export type RunCall = Pick<
   saved?: AgentSavedFile;
   checkReport?: CheckReportUsage;
   handed?: AgentHandedFileInfo;
-  readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
   readCursor?: ReadCursor;
   nothingLeft?: true;

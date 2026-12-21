@@ -128,7 +128,7 @@ async function setupEnv(files?: boolean) {
 
 describe("warm Note session turn-gated MCP lease security", () => {
   // protects=an idle warm MCP connection holds zero ambient authority between turns and re-binds cleanly on the next turn; fails_when=any MCP tool succeeds while no turn is active or fails to work once Turn 2 binds
-  it.each([false, true])(
+  it.each([true])(
     "refuses every MCP tool call between turns and re-enables them when the next turn binds (conversation files %s)",
     async (files) => {
       const { core, noteA, run, waitForTurns } = await setupEnv(files);
@@ -367,9 +367,7 @@ describe("warm Note session turn-gated MCP lease security", () => {
 
   // protects=a retained MCP connection from Note A never receives the turn authority of a later turn in Note B (including cross-Note continuation of the same conversation) on Codex or OpenCode; fails_when=Note A's retained connection can call tools while Note B's turn is active
   it.each([
-    ["codex", false],
     ["codex", true],
-    ["opencode", false],
     ["opencode", true],
   ] as const)(
     "never grants a retained %s connection from Note A the authority of a later turn in Note B (conversation files %s)",
@@ -1617,7 +1615,7 @@ if (args.includes("app-server")) {
   });
 
   // protects=stopping a live Note turn immediately drops MCP authority to zero even during the graceful stop grace window, keeps the warm lease alive only when the runner retains its warm process, and re-binds on the next turn; fails_when=an MCP call succeeds during grace or while idle after user Stop
-  it.each([false, true])(
+  it.each([true])(
     "keeps the warm lease with zero idle authority during grace and after user Stop, and re-binds on the next turn (conversation files %s)",
     async (files) => {
       const { core, noteA, run, waitForTurns } = await setupEnv(files);

@@ -2,7 +2,6 @@ import { parseLocation } from "../../shared/locations";
 import type { Citation, CitationRecheck } from "../api";
 import type { CitedPlace } from "../citedPages";
 import type { AgentCitation } from "./citations";
-import { extractCitationTokens } from "./inlineCitations";
 import type { CitedToken } from "./proposals";
 
 const unitNumber = (value: unknown): number | null =>
@@ -38,31 +37,6 @@ export function recordLandedCitations(
   if (places.length === 0) return;
   try {
     citationsMade(places);
-  } catch (error) {
-    if (onError) onError(error);
-    else throw error;
-  }
-}
-
-/** Records emitted and pre-minted Citations in a persisted own-AI reply (#4256). */
-export function recordReplyCitations(
-  emitted: readonly CitedPlace[],
-  rewritten: string,
-  pairingId: string,
-  getKept: (pairingId: string, token: string) => AgentCitation | null,
-  citationsMade: ((citations: readonly CitedPlace[]) => void) | undefined,
-  onError?: (error: unknown) => void,
-): void {
-  if (!citationsMade) return;
-  const all: CitedPlace[] = [...emitted];
-  for (const tok of extractCitationTokens(rewritten)) {
-    if (!/^[a-z0-9]{8}$/.test(tok)) continue;
-    const kept = getKept(pairingId, tok);
-    if (kept) all.push(kept);
-  }
-  if (all.length === 0) return;
-  try {
-    citationsMade(all);
   } catch (error) {
     if (onError) onError(error);
     else throw error;
@@ -117,26 +91,6 @@ export function cantCheckCitationNow(
     check: "cant-check",
     checkReason: now.checkReason,
     ...(now.unsure && now.unsure.length > 0 && { unsure: [...now.unsure] }),
-  };
-}
-
-export function unverifiedReplyCitation(
-  check: "not-found" | "cant-check",
-  quote: string,
-  documentId = "",
-  documentName = "",
-): Citation {
-  return {
-    passageId: "",
-    documentId,
-    documentName,
-    contentHash: "",
-    pageFrom: null,
-    pageTo: null,
-    location: null,
-    quote,
-    check,
-    checkReason: null,
   };
 }
 

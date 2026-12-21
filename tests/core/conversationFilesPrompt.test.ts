@@ -213,7 +213,7 @@ describe("short conversation-files request text (#4392)", () => {
     });
     expect(baseUnavailable).toContain("could not lay out the User's Documents");
     expect(baseUnavailable).toContain(
-      "Change a Note only through IncarnaMind's Tools (`read_mind`, `propose_changes`, `create_mind`).",
+      "Edit existing Note text only through IncarnaMind's Tools (`read_mind`, `propose_changes`) or make a new Note with `create_mind`.",
     );
     expect(baseUnavailable).not.toContain("plain text copies in `library/`");
 
@@ -428,7 +428,6 @@ describe("short conversation-files request text (#4392)", () => {
 
     const { core } = await startAgentsCore(checkingModel({}), {
       ownAi,
-      conversationFiles: true,
       conversationFilesStore: store,
     });
     core.on("consent.requested", (req) => {

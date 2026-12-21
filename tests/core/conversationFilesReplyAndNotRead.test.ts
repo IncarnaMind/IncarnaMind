@@ -617,169 +617,166 @@ describe("conversationFiles end-to-end reply preservation and partly read Docume
     }
   });
 
-  describe.each([false, true])(
-    "undecoded text Document (conversationFiles=%s)",
-    (conversationFiles) => {
-      it("carries the exact notRead notice and never counts damaged text as read in full or earlier", async () => {
-        const damagedBytes = new Uint8Array(
-          new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
-        );
-        damagedBytes[damagedBytes.findIndex((byte) => byte >= 0xe0)] = 0xff;
-        const expectedNotRead =
-          "Some characters may be misread: the file's text encoding couldn't be told for sure.";
+  describe.each([true])("undecoded text Document (conversationFiles=%s)", (conversationFiles) => {
+    it("carries the exact notRead notice and never counts damaged text as read in full or earlier", async () => {
+      const damagedBytes = new Uint8Array(
+        new TextEncoder().encode("第一季度港口费用为一百二十万元。\nSpring tides happen.\n"),
+      );
+      damagedBytes[damagedBytes.findIndex((byte) => byte >= 0xe0)] = 0xff;
+      const expectedNotRead =
+        "Some characters may be misread: the file's text encoding couldn't be told for sure.";
 
-        let cleanDocId = "";
-        let damagedDocId = "";
-        let noteMindId = "";
-        let folderId = "";
-        let seenIndex = "";
-        let seenDamagedFile = "";
-        let seenCleanFile = "";
-        let seenOldNotRead: string | undefined;
-        let seenProposeWarning: string | undefined;
-        let seenTurn2CreateWarning: string | undefined;
+      let cleanDocId = "";
+      let damagedDocId = "";
+      let noteMindId = "";
+      let folderId = "";
+      let seenIndex = "";
+      let seenDamagedFile = "";
+      let seenCleanFile = "";
+      let seenOldNotRead: string | undefined;
+      let seenProposeWarning: string | undefined;
+      let seenTurn2CreateWarning: string | undefined;
 
-        const { core, events, pairing } = await setupConversationCore(
-          async (agent, request, folder) => {
-            if (request.prompt.includes("Turn 2")) {
-              const created = structured<{ unreadDocuments?: string }>(
-                await agent.callTool({
-                  name: "create_mind",
-                  arguments: {
-                    title: "Follow-up summary",
-                    folderId,
-                    markdown: "Follow-up line without re-reading.",
-                  },
-                }),
-              );
-              seenTurn2CreateWarning = created.unreadDocuments;
-              return { kind: "finished", reply: "Follow-up without re-reading." };
-            }
-            if (conversationFiles) {
-              seenIndex = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
-              const cleanEntry = indexEntryFor(seenIndex, "clean");
-              const damagedEntry = indexEntryFor(seenIndex, "damaged");
-              seenCleanFile = await readFile(join(folder, cleanEntry.path), "utf8");
-              seenDamagedFile = await readFile(join(folder, damagedEntry.path), "utf8");
-              emitMirroredFileRead(request, "read-clean", cleanEntry.path);
-              emitMirroredFileRead(request, "read-damaged", damagedEntry.path);
-            } else {
+      const { core, events, pairing } = await setupConversationCore(
+        async (agent, request, folder) => {
+          if (request.prompt.includes("Turn 2")) {
+            const created = structured<{ unreadDocuments?: string }>(
               await agent.callTool({
-                name: "read_passages",
-                arguments: { documentId: cleanDocId },
-              });
-              const res = structured<{ next: string | null; notRead?: string }>(
-                await agent.callTool({
-                  name: "read_passages",
-                  arguments: { documentId: damagedDocId },
-                }),
-              );
-              expect(res.next).toBeNull();
-              seenOldNotRead = res.notRead;
-            }
-            const proposed = structured<{ unreadDocuments?: string }>(
-              await agent.callTool({
-                name: "propose_changes",
+                name: "create_mind",
                 arguments: {
-                  mindId: noteMindId,
-                  changes: [{ paragraph: "¶0+", text: "Summary line." }],
+                  title: "Follow-up summary",
+                  folderId,
+                  markdown: "Follow-up line without re-reading.",
                 },
               }),
             );
-            seenProposeWarning = proposed.unreadDocuments;
-            return { kind: "finished", reply: "Checked both." };
-          },
-          { conversationFiles },
-        );
-
-        try {
-          const sources = await createSourceFolder();
-          const cleanPath = await writeSourceFile(
-            sources,
-            "clean.md",
-            "Clean harbour schedule for Q1.",
-          );
-          const damagedPath = join(sources, "damaged.txt");
-          await writeFile(damagedPath, Buffer.from(damagedBytes));
-          const [cleanDoc, damagedDoc] = await addAndProcess(core, [cleanPath, damagedPath]);
-          if (!cleanDoc || !damagedDoc) throw new Error("Expected both Documents to process");
-          cleanDocId = cleanDoc.id;
-          damagedDocId = damagedDoc.id;
-
-          const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
-          folderId = folder.id;
-          await core.assignDocumentGroup(cleanDoc.id, folder.id);
-          await core.assignDocumentGroup(damagedDoc.id, folder.id);
-          const mind = await core.createMind({ title: "Harbour brief", folderId: folder.id });
-          noteMindId = mind.id;
-
-          const s1 = await core.askInNote({
-            mindId: mind.id,
-            words: "Turn 1 read all",
-            pairingId: pairing.id,
-          });
-          const e1 = await waitTurnEnded(core, s1, events);
-          expect(e1.state).toBe("landed");
-
+            seenTurn2CreateWarning = created.unreadDocuments;
+            return { kind: "finished", reply: "Follow-up without re-reading." };
+          }
           if (conversationFiles) {
-            expect(seenIndex).toContain("Documents (2):");
-            expect(seenIndex).not.toContain("Not ready yet");
+            seenIndex = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
             const cleanEntry = indexEntryFor(seenIndex, "clean");
             const damagedEntry = indexEntryFor(seenIndex, "damaged");
-            expect(cleanEntry.line).not.toContain("read in part");
-            expect(damagedEntry.line).toContain(`| read in part: ${expectedNotRead}`);
-            expect(seenDamagedFile.startsWith(`[Not read: ${expectedNotRead}]\n\n`)).toBe(true);
-            expect(seenCleanFile.startsWith("[Not read:")).toBe(false);
+            seenCleanFile = await readFile(join(folder, cleanEntry.path), "utf8");
+            seenDamagedFile = await readFile(join(folder, damagedEntry.path), "utf8");
+            emitMirroredFileRead(request, "read-clean", cleanEntry.path);
+            emitMirroredFileRead(request, "read-damaged", damagedEntry.path);
           } else {
-            expect(seenOldNotRead).toBe(expectedNotRead);
+            await agent.callTool({
+              name: "read_passages",
+              arguments: { documentId: cleanDocId },
+            });
+            const res = structured<{ next: string | null; notRead?: string }>(
+              await agent.callTool({
+                name: "read_passages",
+                arguments: { documentId: damagedDocId },
+              }),
+            );
+            expect(res.next).toBeNull();
+            seenOldNotRead = res.notRead;
           }
-
-          expect(e1.reading).toMatchObject({
-            kind: "scope",
-            total: 2,
-            read: 1,
-            partial: 1,
-            untouched: 0,
-          });
-          expect(e1.reading?.documents).toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({ name: "clean", state: "read" }),
-              expect.objectContaining({ name: "damaged", state: "partial" }),
-            ]),
+          const proposed = structured<{ unreadDocuments?: string }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: noteMindId,
+                changes: [{ paragraph: "¶0+", text: "Summary line." }],
+              },
+            }),
           );
-          expect(seenProposeWarning).toMatch(/1 of 2 Documents/);
+          seenProposeWarning = proposed.unreadDocuments;
+          return { kind: "finished", reply: "Checked both." };
+        },
+        { conversationFiles },
+      );
 
-          const s2 = await core.askInNote({
-            mindId: mind.id,
-            words: "Turn 2 follow-up",
-            pairingId: pairing.id,
-            conversationId: e1.conversationId,
-          });
-          const e2 = await waitTurnEnded(core, s2, events);
-          expect(e2.state, JSON.stringify(e2)).toBe("landed");
-          expect(e2.reading).toMatchObject({
-            kind: "scope",
-            total: 2,
-            read: 1,
-            readEarlier: 1,
-            partial: 0,
-            untouched: 1,
-          });
-          expect(e2.reading?.documents).toEqual(
-            expect.arrayContaining([
-              expect.objectContaining({ name: "clean", state: "earlier" }),
-              expect.objectContaining({ name: "damaged", state: "untouched" }),
-            ]),
-          );
-          expect(seenTurn2CreateWarning).toMatch(/1 of 2 Documents/);
-        } finally {
-          await core.close();
+      try {
+        const sources = await createSourceFolder();
+        const cleanPath = await writeSourceFile(
+          sources,
+          "clean.md",
+          "Clean harbour schedule for Q1.",
+        );
+        const damagedPath = join(sources, "damaged.txt");
+        await writeFile(damagedPath, Buffer.from(damagedBytes));
+        const [cleanDoc, damagedDoc] = await addAndProcess(core, [cleanPath, damagedPath]);
+        if (!cleanDoc || !damagedDoc) throw new Error("Expected both Documents to process");
+        cleanDocId = cleanDoc.id;
+        damagedDocId = damagedDoc.id;
+
+        const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+        folderId = folder.id;
+        await core.assignDocumentGroup(cleanDoc.id, folder.id);
+        await core.assignDocumentGroup(damagedDoc.id, folder.id);
+        const mind = await core.createMind({ title: "Harbour brief", folderId: folder.id });
+        noteMindId = mind.id;
+
+        const s1 = await core.askInNote({
+          mindId: mind.id,
+          words: "Turn 1 read all",
+          pairingId: pairing.id,
+        });
+        const e1 = await waitTurnEnded(core, s1, events);
+        expect(e1.state).toBe("landed");
+
+        if (conversationFiles) {
+          expect(seenIndex).toContain("Documents (2):");
+          expect(seenIndex).not.toContain("Not ready yet");
+          const cleanEntry = indexEntryFor(seenIndex, "clean");
+          const damagedEntry = indexEntryFor(seenIndex, "damaged");
+          expect(cleanEntry.line).not.toContain("read in part");
+          expect(damagedEntry.line).toContain(`| read in part: ${expectedNotRead}`);
+          expect(seenDamagedFile.startsWith(`[Not read: ${expectedNotRead}]\n\n`)).toBe(true);
+          expect(seenCleanFile.startsWith("[Not read:")).toBe(false);
+        } else {
+          expect(seenOldNotRead).toBe(expectedNotRead);
         }
-      });
-    },
-  );
 
-  describe.each([false, true])(
+        expect(e1.reading).toMatchObject({
+          kind: "scope",
+          total: 2,
+          read: 1,
+          partial: 1,
+          untouched: 0,
+        });
+        expect(e1.reading?.documents).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "clean", state: "read" }),
+            expect.objectContaining({ name: "damaged", state: "partial" }),
+          ]),
+        );
+        expect(seenProposeWarning).toMatch(/1 of 2 Documents/);
+
+        const s2 = await core.askInNote({
+          mindId: mind.id,
+          words: "Turn 2 follow-up",
+          pairingId: pairing.id,
+          conversationId: e1.conversationId,
+        });
+        const e2 = await waitTurnEnded(core, s2, events);
+        expect(e2.state, JSON.stringify(e2)).toBe("landed");
+        expect(e2.reading).toMatchObject({
+          kind: "scope",
+          total: 2,
+          read: 1,
+          readEarlier: 1,
+          partial: 0,
+          untouched: 1,
+        });
+        expect(e2.reading?.documents).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ name: "clean", state: "earlier" }),
+            expect.objectContaining({ name: "damaged", state: "untouched" }),
+          ]),
+        );
+        expect(seenTurn2CreateWarning).toMatch(/1 of 2 Documents/);
+      } finally {
+        await core.close();
+      }
+    });
+  });
+
+  describe.each([true])(
     "pages-unread and forms-unread PDFs (conversationFiles=%s)",
     (conversationFiles) => {
       it("lists partly read PDFs under Documents with exact notRead headers, keeps 0-Passage PDFs in Not ready yet, never counts partial PDFs as read in full, and clears on clean retry", async () => {

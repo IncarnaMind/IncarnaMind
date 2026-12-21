@@ -801,7 +801,11 @@ describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", ()
       completedAt: expect.any(Number),
       text: "Checking the ferry schedule first.",
     });
-    expect(thought.steps).toContainEqual({ kind: "said", text: "Let me inspect the folder." });
+    expect(thought.steps).toContainEqual({
+      kind: "said",
+      text: "Let me inspect the folder.",
+      partId: "p1",
+    });
 
     await mode("conv-meanwhile");
     const queued = converse({

@@ -321,10 +321,12 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     noteChanged(mindId: string, touch: NoteTouch): void {
       for (const draft of [...active.values()]) {
         if (draft.mindId !== mindId) continue;
-        if (draft.versionlessInsert) continue;
-        // Drawn without a version only because the Note was empty, which an edit may end.
+        // Drawn without a version (empty Note or versionless insert): re-check anchor and target.
         if (draft.version === undefined && draft.parts.size > 0) {
-          const kept = redrawnOn(draft, draft.resolveTarget(mindId, draft.version));
+          const kept = redrawnOn(
+            draft,
+            draft.resolveTarget(mindId, draft.version, draft.versionlessInsert),
+          );
           if (kept) Object.assign(draft, kept);
           else clearDraft(draft);
           continue;

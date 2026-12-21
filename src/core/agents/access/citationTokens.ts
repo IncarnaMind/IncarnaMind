@@ -45,6 +45,21 @@ export function createCitationTokens(
     disclosedDocumentId?: string;
     pendingAdvice?: PendingAdvice;
   } => {
+    if (conversationFiles) {
+      return {
+        cited: null,
+        found: null,
+        report: {
+          cite: citeTag(token),
+          check: "unknown",
+          document: null,
+          location: null,
+          quote: null,
+          changed: false,
+          text: t("agents.propose.citationUnknownFilesPath"),
+        },
+      };
+    }
     const kept = deps.citations.find(pairing.id, token);
     if (!kept || !usable(inScope, kept.documentId)) {
       if (deferAdvice) {
@@ -59,22 +74,12 @@ export function createCitationTokens(
             location: null,
             quote: null,
             changed: false,
-            text: t(
-              conversationFiles
-                ? "agents.propose.citationUnknownFilesPath"
-                : "agents.propose.citationUnknownToken",
-            ),
+            text: t("agents.propose.citationUnknownToken"),
           },
         };
       }
       const advice = kept
-        ? {
-            text: t(
-              conversationFiles
-                ? "agents.propose.citationUnknownFilesPath"
-                : "agents.propose.citationUnknownToken",
-            ),
-          }
+        ? { text: t("agents.propose.citationUnknownToken") }
         : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,

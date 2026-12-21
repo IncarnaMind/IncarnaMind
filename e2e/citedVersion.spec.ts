@@ -19,7 +19,6 @@ import {
   motionSettled,
   newMind,
   pointAndClick,
-  pointAt,
   removeDataFolder,
   runFromPalette,
   setLanguage,
@@ -28,7 +27,6 @@ import {
 import {
   askNoteOwnAi,
   connectOwnAiStandIn,
-  ensureReplyOpen,
   installOwnAiDriverShim,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
@@ -262,11 +260,16 @@ interface CitationAttrs {
   check?: string;
 }
 
-/** The Citations of a Note conversation reply: their Document, the version they quote and their place. */
-const citationsOf = (reply: Locator) =>
-  reply.locator(".ProseMirror").evaluate((dom) => {
+/** The Citations of a seeded Note paragraph: their Document, the version they quote and their place. */
+const citationsOf = (paragraph: Locator) =>
+  paragraph.evaluate((el) => {
+    const dom = el.closest(".ProseMirror") as (Element & { editor?: Editor }) | null;
+    const editor = dom?.editor;
+    if (!editor) return [] as CitationAttrs[];
+    const pos = editor.view.posAtDOM(el, 0);
+    const block = editor.state.doc.resolve(pos).node(1);
     const found: CitationAttrs[] = [];
-    (dom as unknown as { editor: Editor }).editor.state.doc.descendants((node) => {
+    block?.descendants((node) => {
       if (node.type.name !== "citation") return;
       found.push({
         documentId: typeof node.attrs.documentId === "string" ? node.attrs.documentId : null,
@@ -349,7 +352,7 @@ async function expectWashOnQuote(
   expect(center.y).toBeLessThanOrEqual(bottom + 1);
 }
 
-/** Asks the User's own AI in the Note conversation and returns the reply locator at its index. */
+/** Seeds a cited paragraph into the open Note via the outside stand-in and returns its paragraph locator. */
 async function asked(
   window: Page,
   kind: keyof typeof OLD,
@@ -358,7 +361,7 @@ async function asked(
 ): Promise<Locator> {
   await writeOwnAiScenario(scenarioDir, {
     mode: "cite-script",
-    target: "reply",
+    target: "note",
     entries: [
       {
         docId,
@@ -368,40 +371,35 @@ async function asked(
       },
     ],
   });
-  await askNoteOwnAi(window, QUESTION[kind], { openReply: true });
-  return window.getByTestId("note-column-reply").nth(index);
+  await askNoteOwnAi(window, QUESTION[kind]);
+  return window.getByTestId("mind-editor").locator(":scope > p").nth(index);
 }
 
 /** Shows a Citation's card by pointing at it, as a person does; it is put away first if it is already up. */
-async function showCard(window: Page, chip: Locator): Promise<Locator> {
-  const card = window.getByTestId("citation-card");
-  await expect(async () => {
-    if ((await card.count()) > 0) {
-      await window.keyboard.press("Escape");
-      await expect(card).toHaveCount(0, { timeout: 1000 });
-    }
-    await ensureReplyOpen(window);
-    await window.mouse.move(0, 0);
-    await pointAt(window, chip);
-    await expect(card).toBeVisible({ timeout: 2000 });
-  }).toPass({ timeout: 20_000 });
-  return card;
-}
-
-/** Opens a Citation's card and its Open, and gives the viewer of the Document's own tab. */
+/** Opens a Citation by clicking its chip (or its card menu on narrow windows), and gives the viewer of the Document's own tab. */
 async function openCitation(
   window: Page,
   answer: Locator,
   kind: keyof typeof NAME,
 ): Promise<Locator> {
-  const card = await showCard(window, answer.getByTestId("citation-chip"));
+  const viewer = window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  const card = window.getByTestId("citation-card");
   await expect(async () => {
-    const open = card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway"));
-    await open.click({ timeout: 2000 });
-    await expect(card).toHaveCount(0, { timeout: 2000 });
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, answer.getByTestId("citation-chip"));
+    if (!(await viewer.isVisible())) {
+      await expect(card).toBeVisible({ timeout: 2000 });
+      const direct = card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway"));
+      if ((await direct.count()) > 0) {
+        await direct.first().click({ timeout: 2000 });
+      } else {
+        await card.locator("[data-object-menu]").click({ timeout: 2000 });
+        await window.getByTestId("citation.open").click({ timeout: 2000 });
+      }
+    }
+    await expect(viewer).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
-  // Its own tab: more than one Document can be open, each in its group.
-  return window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  return viewer;
 }
 
 /** Closes the Document's tab, so the next Citation opens a page of its own. */

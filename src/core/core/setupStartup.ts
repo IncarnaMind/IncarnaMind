@@ -1,4 +1,3 @@
-import { addOwnAiReplyCitedUnits } from "../agents/ownAiConversations";
 import { locateQuote, matchingOf, recheckCitation } from "../answers/citations";
 import { addCitedUnits, type CitedUnits } from "../answers/citedVersions";
 import { InvalidInputError, isRecord } from "../errors";
@@ -115,7 +114,6 @@ export function setupStartup(ctx: Stage19) {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited), exceptMindId);
       conversations.addCitedUnits(wanted, cited);
-      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       return cited.length > 0;
     },
     cite: (input) => {

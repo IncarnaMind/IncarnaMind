@@ -1,8 +1,6 @@
 import { summarizeNoteRead } from "../../../shared/noteRead";
 import { withoutOverlap } from "../../answers/documentText";
-import { NOT_IN_A_FOLDER_ID } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
-import { summarizeFolderParts } from "../noteSearchScope";
 import {
   MAX_PHRASE_CHARS,
   MAX_PHRASE_PARTS,
@@ -15,34 +13,22 @@ import { AgentRefusedError, text } from "../refusals";
 import type { ResultBound } from "../resultBound";
 import { partReadCursor } from "../runCallTypes";
 import type { AccessStage4 } from "./base";
-import type { createCallFormat } from "./callFormat";
-import { MAX_LISTED_PART_CHARS, MAX_TAIL_PARTS, READ_DOCUMENTS } from "./constants";
+import { MAX_TAIL_PARTS, READ_DOCUMENTS } from "./constants";
 import type { AgentAccess } from "./interface";
 import { type PartPlan, TAIL_BATCH } from "./partPlan";
-import { hasUnlentExamples, reachedFolders } from "./reach";
-import type { createReadDocument } from "./readDocument";
-import type { createAccessReadNamed } from "./readNamed";
-import type { createReadParts } from "./readParts";
+import { hasUnlentExamples } from "./reach";
 import type { createReadState } from "./readState";
 import type { createAccessScope } from "./scope";
 import { joinLeft } from "./text";
 
 export function createReadTools(
   base: AccessStage4,
-  callFormatMod: ReturnType<typeof createCallFormat>,
   scopeMod: ReturnType<typeof createAccessScope>,
   readStateMod: ReturnType<typeof createReadState>,
-  readDocumentMod: ReturnType<typeof createReadDocument>,
-  readPartsMod: ReturnType<typeof createReadParts>,
-  readNamedMod: ReturnType<typeof createAccessReadNamed>,
 ) {
   const { call, currentPartBound, deps, pairingId, phraseSearch, readPart, t } = base;
-  const { clipLabel } = callFormatMod;
-  const { scopeOf, unreadLine, unreadOf } = scopeMod;
+  const { scopeOf } = scopeMod;
   const { repeatedOf } = readStateMod;
-  const { handOver } = readDocumentMod;
-  const { filedIn, partsOf } = readPartsMod;
-  const { readStarting } = readNamedMod;
   /**
    * The Passages a Document holds past `last` now, read in batches while what they show, without
    * what each repeats of the one before, could still fit one part, and while what they hold could
@@ -129,10 +115,7 @@ export function createReadTools(
     );
     return { phrases: taken.phrases, unsearched };
   };
-  const methods: Pick<
-    AgentAccess,
-    "searchPhrases" | "readParts" | "folderParts" | "noteFolderParts" | "examplesNotShared"
-  > &
+  const methods: Pick<AgentAccess, "searchPhrases" | "readParts" | "examplesNotShared"> &
     ThisType<AgentAccess> = {
     searchPhrases(input, signal) {
       const given: unknown = input?.phrases;
@@ -145,60 +128,27 @@ export function createReadTools(
     },
     readParts(input) {
       const limit = currentPartBound();
-      return call(
-        "read_passages",
-        "",
-        [READ_DOCUMENTS],
-        async (pairing) => {
-          const reach = new Set(scopeOf(pairing, undefined));
-          const { result, passages, folder, disclosedDocumentIds, reads, declared, chosen } =
-            await readPart(pairing, reach, input, limit);
-          const named = summarizeNoteRead(
-            result.documents.map((each) => ({ id: each.documentId, name: each.document })),
-            folder,
-            t,
-          );
-          return {
-            result,
-            bound: limit,
-            count: passages,
-            documentIds: [...named.documentIds],
-            ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
-            summary: named.summary,
-            ...(named.readBatch && { readBatch: named.readBatch }),
-            readCursor: partReadCursor(result, { ...chosen, cited: input.cited }),
-            ...(reads.length > 0 && { reads }),
-            ...(declared && { declared }),
-          };
-        },
-        undefined,
-        (pairing) => readStarting(pairing, input),
-      );
-    },
-    folderParts(folderId) {
-      const pairing = deps.reachOf(pairingId);
-      if (!reachedFolders(deps, pairing).has(folderId)) return null;
-      const docIds = filedIn(folderId, new Set(scopeOf(pairing, undefined)));
-      if (docIds.length === 0) return null;
-      const unread = unreadOf(docIds);
-      const line = unreadLine(unread, docIds.length);
-      const raw =
-        folderId === NOT_IN_A_FOLDER_ID ? "" : deps.folders().find((f) => f.id === folderId)?.name;
-      const asked = { asked: { folderId }, cited: true, listed: false } as const;
-      const count = (ids: string[]) => partsOf(pairing, ids, line, asked, MAX_LISTED_PART_CHARS);
-      return summarizeFolderParts(
-        folderId,
-        clipLabel(raw ?? ""),
-        docIds,
-        unread,
-        line,
-        count,
-        handOver,
-      );
-    },
-    noteFolderParts(mindId) {
-      const mind = deps.minds().find((each) => each.id === mindId);
-      return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
+      return call("read_passages", "", [READ_DOCUMENTS], async (pairing) => {
+        const reach = new Set(scopeOf(pairing, undefined));
+        const { result, passages, folder, disclosedDocumentIds, reads, declared, chosen } =
+          await readPart(pairing, reach, input, limit);
+        const named = summarizeNoteRead(
+          result.documents.map((each) => ({ id: each.documentId, name: each.document })),
+          folder,
+          t,
+        );
+        return {
+          result,
+          bound: limit,
+          count: passages,
+          documentIds: [...named.documentIds],
+          ...(disclosedDocumentIds.length > 0 && { disclosedDocumentIds }),
+          summary: named.summary,
+          readCursor: partReadCursor(result, { ...chosen, cited: input.cited }),
+          ...(reads.length > 0 && { reads }),
+          ...(declared && { declared }),
+        };
+      });
     },
     examplesNotShared() {
       try {

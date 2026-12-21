@@ -244,7 +244,7 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
     await rm(tmp, { recursive: true, force: true });
   });
 
-  async function startCodexCore(conversationFiles: boolean) {
+  async function startCodexCore(_conversationFiles = true) {
     const dataDir = await createTempDataFolder();
     const conversationsDir = join(dataDir, "conversations");
     const ownAi = createOwnAi({
@@ -265,8 +265,7 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       agents: await agentsAdapter(dataDir),
       createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
       ownAi,
-      conversationFiles,
-      ...(conversationFiles && { conversationFilesStore: store }),
+      conversationFilesStore: store,
     });
     core.on("consent.requested", (req) => {
       void core.respondToConsent(req.requestId, true);
@@ -939,77 +938,6 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       } finally {
         offAsk();
       }
-    } finally {
-      await env.core.close();
-    }
-  });
-
-  it("leaves the old path unchanged when conversationFiles is off", async () => {
-    const env = await startCodexCore(false);
-    try {
-      await env.setPlan([
-        {
-          id: "exec-off-read",
-          command: "/bin/zsh -lc 'cat library/Harbour/Alpha.txt'",
-          commandActions: [
-            {
-              type: "read",
-              command: "cat library/Harbour/Alpha.txt",
-              name: "Alpha.txt",
-              path: "library/Harbour/Alpha.txt",
-            },
-          ],
-        },
-        {
-          id: "exec-off-search",
-          command: "/bin/zsh -lc 'rg berth library/Harbour'",
-          commandActions: [
-            {
-              type: "search",
-              command: "rg berth library/Harbour",
-              query: "berth",
-              path: "library/Harbour",
-            },
-          ],
-        },
-        {
-          id: "exec-off-list",
-          command: "/bin/zsh -lc 'ls library/Harbour'",
-          commandActions: [
-            { type: "listFiles", command: "ls library/Harbour", path: "library/Harbour" },
-          ],
-        },
-      ]);
-      const start = await env.core.askInNote({
-        mindId: env.mind.id,
-        pairingId: env.pairing.id,
-        words: "Switch off check",
-      });
-      const ended = await waitTurnEnded(env.core, start, env.events);
-      expect(ended.state).toBe("landed");
-      expect(workSteps(ended)).toEqual([
-        expect.objectContaining({
-          kind: "own",
-          action: expect.objectContaining({
-            kind: "command",
-            value: "cat library/Harbour/Alpha.txt",
-          }),
-        }),
-        expect.objectContaining({
-          kind: "own",
-          action: expect.objectContaining({
-            kind: "command",
-            value: "rg berth library/Harbour",
-          }),
-        }),
-        expect.objectContaining({
-          kind: "own",
-          action: expect.objectContaining({
-            kind: "command",
-            value: "ls library/Harbour",
-          }),
-        }),
-      ]);
     } finally {
       await env.core.close();
     }

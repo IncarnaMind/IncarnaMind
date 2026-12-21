@@ -141,7 +141,7 @@ import {
   sweepQwenRuns,
 } from "./qwenAcp";
 import { claudeStrayCalls, StrayRunError } from "./sealedRunCalls";
-import { quotingNow, StreamedWriteParser, writingNow } from "./streamedInput";
+import { StreamedWriteParser, writingNow } from "./streamedInput";
 import { createStreamedPart } from "./streamedPartText";
 import { createStreamedThinking } from "./streamedThinking";
 import { shortenPlaces, toolOutput, withShortenedToolPaths } from "./toolOutput";
@@ -804,7 +804,6 @@ export function createOwnAi({
         own: asking,
         ...(request.model && { model: request.model }),
         ...(request.listModels && { listModels: true }),
-        ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.onPartDelivery && { onPartDelivery: request.onPartDelivery }),
         ...(request.onDeliverySettled && { onDeliverySettled: request.onDeliverySettled }),
@@ -1133,7 +1132,6 @@ export function createOwnAi({
         ...(request.model && { model: request.model }),
         ...(request.modes && { modes: request.modes }),
         ...(request.listModels && { listModels: true }),
-        ...(request.conversationFiles && { filesMode: true }),
         ...(request.progress && { progress: request.progress }),
         ...(request.started && { started: request.started }),
         signal,
@@ -1976,7 +1974,7 @@ export function createOwnAi({
       let failure: OwnAiFailure | null = null;
       let limitInfo: OwnAiLimit | undefined;
       let begun = false;
-      const written = createStreamedPart(request.conversationFiles);
+      const written = createStreamedPart();
       const failedEnd = (reason: OwnAiFailure, extra?: unknown): OwnAiEnd => {
         const limit =
           reason === "plan-limit"
@@ -2229,16 +2227,10 @@ export function createOwnAi({
           kept.hold(inputOf(index), call.bytes);
           if (performance.now() - call.at < SAY_EVERY_MS) return;
           const text = writingNow(call.name, call.json);
-          const passageId = text === null ? quotingNow(call.name, call.json) : null;
-          const told = text ?? passageId ?? "";
-          if (told === "" || told === call.told) return;
-          call.told = told;
+          if (text === null || text === "" || text === call.told) return;
+          call.told = text;
           call.at = performance.now();
-          progress?.(
-            text !== null
-              ? { kind: "writing", tool: call.name, text }
-              : { kind: "quoting", passageId: told },
-          );
+          progress?.({ kind: "writing", tool: call.name, text });
         } else if (delta.type === "text_delta" && typeof delta.text === "string") {
           const step = progress ? written.append(delta.text) : null;
           if (step) progress?.(step);

@@ -101,7 +101,7 @@ async function setup(client: "opencode" | "codex") {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi, conversationFiles: false },
+    { canvasFiles, ownAi },
     { modelSetUp: false },
   );
   core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));

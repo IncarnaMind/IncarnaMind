@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { conversationToolsFor } from "../../src/core/agents/askedChecks";
-import { promptOf } from "../../src/core/agents/noteRequestPrompt";
+import { conversationFilesPromptOf } from "../../src/core/agents/conversationFilesPrompt";
 import { createElement as createYElement } from "../../src/core/answers/blocks";
 import { everySentence } from "../../src/core/answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../src/core/api";
@@ -212,8 +212,8 @@ describe("non-sealed own-AI clients omit check_this_note so they do not waste a 
     expect(conversationToolsFor("opencode")).toContain("check_this_note");
   });
 
-  test("promptOf instructs check_this_note only when wholeNoteCheck is enabled", () => {
-    const sealed = promptOf(
+  test("conversationFilesPromptOf instructs check_this_note only when wholeNoteCheck is enabled", () => {
+    const sealed = conversationFilesPromptOf(
       "Notes",
       "mind-1",
       "Check this note",
@@ -222,11 +222,12 @@ describe("non-sealed own-AI clients omit check_this_note so they do not waste a 
       null,
       "English",
       false,
-      null,
       false,
       true,
+      undefined,
+      null,
     );
-    const nonSealed = promptOf(
+    const nonSealed = conversationFilesPromptOf(
       "Notes",
       "mind-1",
       "Check this note",
@@ -235,12 +236,12 @@ describe("non-sealed own-AI clients omit check_this_note so they do not waste a 
       null,
       "English",
       false,
+      false,
+      false,
+      undefined,
       null,
-      false,
-      false,
     );
     expect(sealed).toContain("check_this_note");
     expect(nonSealed).not.toContain("check_this_note");
-    expect(nonSealed).toContain("check_mind_yourself");
   });
 });

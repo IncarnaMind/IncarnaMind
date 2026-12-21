@@ -321,7 +321,7 @@ export function checkedUpdateCitation<T extends { changed: boolean } & WriteRepo
   options: { request: string; updateCitation?: UpdateCitationGuard; cannotCite?: boolean },
   onReject: (reason: UpdateCitationRefusal) => never,
 ): T {
-  if (options.updateCitation && wrote.changed && !refusalOf(wrote)) {
+  if (options.updateCitation && !refusalOf(wrote)) {
     const refusal = checkUpdateCitation(
       copy,
       options.request,

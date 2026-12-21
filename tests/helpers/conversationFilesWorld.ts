@@ -346,7 +346,6 @@ export async function startWorld(
       log,
       agents: await agentsAdapter(dataDir),
       ownAi: runner,
-      conversationFiles: true,
       conversationFilesStore: store,
     });
     core.on("consent.requested", (request) => {

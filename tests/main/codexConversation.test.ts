@@ -22,7 +22,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
-import { promptOf } from "../../src/core/agents/noteRequestPrompt";
+import { conversationFilesPromptOf } from "../../src/core/agents/conversationFilesPrompt";
 import type { NoteAnswer } from "../../src/core/api";
 import { LANGUAGE_NAMES } from "../../src/core/language";
 import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
@@ -1218,8 +1218,8 @@ rl.on("line", (line) => {
       { kind: "tool", name: "search", id: "rej-2", done: true, failed: true },
     ]);
     expect(steps.filter((step) => step.kind === "said")).toEqual([
-      { kind: "said", text: "\n\n   Done." },
-      { kind: "said", text: "\n\n   Done." },
+      { kind: "said", text: "\n\n   Done.", partId: "msg-ws" },
+      { kind: "said", text: "\n\n   Done.", partId: "msg-ws" },
     ]);
   });
 
@@ -1810,14 +1810,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         unconfirmed: [],
       };
       const words = "List every action item from the Transcript below.";
-      const folder = {
-        folderId: "folder-1",
-        name: "Launch",
-        documents: 2,
-        whole: { parts: 1, tokens: 1_200 },
-      };
       const requestOf = (preloaded: boolean) =>
-        promptOf(
+        conversationFilesPromptOf(
           "Q3 Brief",
           "mind-1",
           words,
@@ -1832,14 +1826,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
             : meeting,
           LANGUAGE_NAMES.en,
           false,
-          folder,
           false,
           false,
           preloaded ? '{"task":"t1","passages":[{"text":"stale secret"}]}' : undefined,
+          null,
         );
       const promptWithPreload = requestOf(true);
       const plainPrompt = requestOf(false);
-      expect(promptWithPreload).not.toContain("small enough to read whole for any request");
       const end = await runCodexConversation({
         path: join(bin, "codex"),
         cwd: bin,
@@ -1866,11 +1859,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const delivered = await readFile(promptLog, "utf8");
       expect(delivered).toBe(plainPrompt);
       expect(delivered).toContain(`the User's request: ${words}\n`);
-      expect(delivered).toContain("small enough to read whole for any request");
-      expect(delivered).toContain("check_mind_yourself");
-      expect(delivered).toContain("report_check");
-      expect(delivered).toContain("Read it with read_passages (cited: true) before writing notes.");
-      expect(delivered).toContain("from read_passages (cited: true)");
+      expect(delivered).toContain("Read its text file in `library/`");
       expect(delivered).not.toContain("<preloaded-check-data>");
       expect(delivered).not.toContain("stale secret");
       expect(delivered).not.toContain("<preloaded-transcript-data>");

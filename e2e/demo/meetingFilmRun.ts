@@ -10,7 +10,12 @@ import {
   setLanguage,
   setWindowSize,
 } from "../app";
-import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
+import {
+  assertNoBuiltInChatModel,
+  checkAndCiteInNote,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import { atSurface, type Box, film, pointer, SURFACE, sleep } from "./agentTake";
 import { openMind } from "./steps";
@@ -290,6 +295,7 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pressTarget(ready, "ask");
     mark("asked");
     await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
+    await checkAndCiteInNote(window);
     await shot("08-notes");
     take.note = (await editor.textContent())?.slice(0, 4000);
 

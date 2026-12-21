@@ -163,7 +163,7 @@ async function setupHarness(
 }
 
 describe("Preloaded conversation Check offer with Passages (#4213)", () => {
-  it.each([false, true])(
+  it.each([true])(
     "gives the exact same cited and searched Passages as the sealed Check button run and lands verdicts without reading Passages (conversation files %s)",
     async (convFiles) => {
       const docAText =
@@ -543,7 +543,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
   });
 
   // protects=moving a Document out of the agent's reach before prompt delivery falls back to the plain no-Passages offer and writes zero Activity rows (#4213); fails_when=out-of-reach Passage text still ships via deliverPrompt or an Activity row is written before delivery
-  it.each([false, true])(
+  it.each([true])(
     "falls back to the plain no-Passages offer at prompt delivery if an offered Document leaves reach, with zero Activity rows (conversation files %s)",
     async (convFiles) => {
       const docAText = "# Confidential Brief\n\nProject Atlas budget is $14.5 million.\n";
@@ -739,7 +739,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     expect(view.health.supported).toBe(0);
   });
 
-  it.each([false, true])(
+  it.each([true])(
     "falls back whole to the no-Passages offer when cited Passages exceed the result bound (conversation files %s)",
     async (convFiles) => {
       const filler =
@@ -999,7 +999,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     const offer = JSON.parse(json ?? "") as AgentCheckTask;
     expect(offer.sentences).toHaveLength(1);
     expect(offer.passages).toBeUndefined();
-    expect(offer.how).toContain("For each sentence: search the Documents with `search`");
+    expect(offer.how).toContain("`{ file, quote }`");
     expect(reported).toEqual([searchError]);
     expect(access.deliverPreloadedCheckTask?.(json ?? "")).toBe(json);
     expect(recordedActivity).toHaveLength(0);
@@ -1024,7 +1024,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
   });
 
   // protects=editing a Document between preloadCheckTask and deliverPrompt drops stale Passage text and falls back to the plain offer before sending (#4253 item 1); fails_when=deliverPrompt still ships pre-edit Passage text or records disclosure activity for stale Passages
-  it.each([false, true])(
+  it.each([true])(
     "drops stale Passage text at deliverPrompt when an offered Document is edited after draw (#4253, conversation files %s)",
     async (convFiles) => {
       const docAText = "# Northwind Q3\n\nNorthwind reported Q3 revenue of $48.2 million.\n";

@@ -38,7 +38,6 @@ import {
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
-import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import {
   MANIFEST_FILE,
   type ManifestData,
@@ -375,7 +374,6 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     };
     const { core } = await startAgentsCore(checkingModel({}), {
       ownAi: runner,
-      conversationFiles: true,
       conversationFilesStore: store,
       log,
     });
@@ -587,20 +585,6 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     expect(existsSync(join(restoredRoot, "conv-legacy-no-sha", CONVERSATION_LIBRARY_DIR))).toBe(
       false,
     );
-
-    // Switch OFF: zero ambiguousOrphan warnings on idle sweep.
-    const offLog = captureWarnings();
-    const offAdapters = createHostConversationFilesAdapters(
-      undefined,
-      () => restoredRoot,
-      join(base, "off-state.json"),
-      [],
-      {},
-      offLog.log,
-    );
-    expect(offAdapters.conversationFiles).toBeUndefined();
-    await offAdapters.conversationFilesStore.evict?.({ nowMs: 999_999, idleMs: 1_000 });
-    expect(offLog.warnings).toHaveLength(0);
   });
 
   it("TOCTOU after SHA-256 backup-restore verification still catches a same-length edit or symlink swap before unlink", async () => {

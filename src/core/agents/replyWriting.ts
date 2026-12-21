@@ -123,6 +123,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(
     const segment: ReplySegment = { kind: "writing", text: "" };
     state.segments.push(segment);
     const callId = deps.newCallId();
+    const frontSnapshot = deps.snapshotFront?.();
     active = createActiveReplyWriting(
       of,
       state,
@@ -131,7 +132,14 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(
         mindId: deps.mindId,
         paragraph: place,
         rawOpenLine: rawLine,
-        land: (text, control) => deps.land(deps.mindId, place, text, callId, control),
+        land: (text, control) =>
+          deps.land(
+            deps.mindId,
+            place,
+            text,
+            callId,
+            control ? { ...control, ...(frontSnapshot && { front: frontSnapshot }) } : undefined,
+          ),
       },
       segment,
     );
@@ -228,23 +236,21 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(
       const state = stateOf(of);
       const next = nextStreamDelta(state, text, delta, partId);
       if (next === null) return { kind: "consumed" };
-      let proseUpdated = false;
+      let lastProse: string | null = null;
       let startNewWritePart = false;
       if (next.isNewPart) {
-        if (processMarkerEvents(rt, of, state, state.parser.onPartBoundary())) proseUpdated = true;
+        const boundaryProse = processMarkerEvents(rt, of, state, state.parser.onPartBoundary());
+        if (boundaryProse !== null) lastProse = boundaryProse;
         if (active && active.of === of) startNewWritePart = true;
         else state.currentProseSegment = null;
       }
-      if (
-        processMarkerEvents(rt, of, state, state.parser.push(next.delta), {
-          ...(partId !== undefined && { partId }),
-          startNewWritePart,
-        })
-      ) {
-        proseUpdated = true;
-      }
-      if (proseUpdated && state.currentProseSegment !== null) {
-        return { kind: "prose", text: state.currentProseSegment.text };
+      const pushedProse = processMarkerEvents(rt, of, state, state.parser.push(next.delta), {
+        ...(partId !== undefined && { partId }),
+        startNewWritePart,
+      });
+      if (pushedProse !== null) lastProse = pushedProse;
+      if (lastProse !== null) {
+        return { kind: "prose", text: lastProse };
       }
       return { kind: "consumed" };
     },

@@ -209,7 +209,7 @@ beforeAll(async () => {
 
 describe("closing a Note conversation run's grant when grant.end() fails (#3815)", () => {
   // protects=when grant.end() fails after R1 answered and R2 was taken and finished with a reply and Citation, both requests keep identical turns, replies, stored problems, Citations and events as when grant.end() succeeds (#3815); fails_when=grant.end() throwing overwrites R2's reply, Citations or landed state with failed or leaves running stuck
-  it.each([false, true])(
+  it.each([true])(
     "matches grant.end() success when R1 answered and R2 was taken and finished with a reply and Citation (conversation files %s)",
     async (files) => {
       const citeSuffix = files ? "" : "[cite:<token>]";
@@ -323,9 +323,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
 
   // protects=when grant.end() fails after R1 answered while an untaken message waited, the carry-vs-unsent rule, stored problems and Citations match grant.end() succeeding (carried on clean finish, unsent on failure) (#3815); fails_when=grant.end() throwing overwrites R1 as failed or drops a carried message to unsent
   it.each([
-    ["finished", false],
     ["finished", true],
-    ["failed", false],
     ["failed", true],
   ] as const)(
     "matches grant.end() success when R1 answered and M2 was untaken (%s, conversation files %s)",
@@ -431,7 +429,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
   );
 
   // protects=when the User presses Stop while an untaken message waits and grant.end() fails, R1 stays stopped and the untaken message follows the exact same carry rule as when grant.end() succeeds (#3815); fails_when=grant.end() throwing marks R1 as failed or strands the queued message as unsent
-  it.each([false, true])(
+  it.each([true])(
     "matches grant.end() success after Stop with an untaken message (conversation files %s)",
     async (files) => {
       const runScenario = async (shouldFailClose: boolean) => {
@@ -498,7 +496,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
   );
 
   // protects=when a single request finishes with a reply and Citation and grant.end() rejects, it keeps its reply, Citations, problem and landed state (#3815); fails_when=grant.end() throwing turns a completed request into failed or drops Citations
-  it.each([false, true])(
+  it.each([true])(
     "matches grant.end() success on a single completed request with Citation (conversation files %s)",
     async (files) => {
       const citeSuffix = files ? "" : "[cite:<token>]";
@@ -547,7 +545,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
   );
 
   // protects=an unexpected throw from converse after an earlier request already ended via answered keeps that earlier request's reply, Citations and landed state, marks held messages unsent, and tells windows held is empty (#3815); fails_when=begin().catch overwrites the earlier landed turn to failed
-  it.each([false, true])(
+  it.each([true])(
     "keeps an earlier landed request when converse throws after answered (conversation files %s)",
     async (files) => {
       const citeSuffix = files ? "" : "[cite:<token>]";

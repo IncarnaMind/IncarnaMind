@@ -947,7 +947,7 @@ describe("general ACP adapter (#4049)", () => {
       },
     ]);
     expect(steps4.filter((step) => step.kind === "said")).toEqual([
-      { kind: "said", text: "\n\n   Done." },
+      { kind: "said", text: "\n\n   Done.", partId: "p1" },
     ]);
   });
 

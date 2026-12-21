@@ -1,7 +1,6 @@
-import { hasSearchScope, oneFolderOf } from "../../shared/searchScope";
+import { hasSearchScope } from "../../shared/searchScope";
 import { ALL_SHARED_ID, type Document, type SearchScope } from "../api";
 import type { Database } from "../storage";
-import type { AgentNoteFolderParts } from "./access";
 import type { AgentNoteSearchScope } from "./noteRequestPrompt";
 import {
   liveDocumentsWithTags,
@@ -46,13 +45,12 @@ export interface ResolveNoteSearchScopeDeps {
   folders(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly { id: string; name: string }[];
   tagDocuments?(tagIds: readonly string[]): readonly string[];
-  folderParts(folderId: string): AgentNoteFolderParts | null;
   hasTranscript?(): boolean;
 }
 
 /**
- * Resolves a Note's chosen Search scope into the named Folders, Documents, and (for a
- * single Folder) folder parts that `promptOf` includes in each request (#4275).
+ * Resolves a Note's chosen Search scope into the named Folders and Documents that a conversation
+ * request tells the AI are in scope (#4275).
  */
 export function resolveNoteSearchScope(
   deps: ResolveNoteSearchScopeDeps,
@@ -89,54 +87,28 @@ export function resolveNoteSearchScope(
   }
   const explicitDocs = new Set(allowed.documentIds);
   const includesMore = readableTagDocs.some((id) => !explicitDocs.has(id));
-  const singleFolder = oneFolderOf(chosen);
-  const folderParts =
-    singleFolder && allowed.folderIds.includes(singleFolder)
-      ? deps.folderParts(singleFolder)
-      : null;
   return {
     folders,
     documents,
     ...(includesMore && { includesMore: true as const }),
-    ...(folderParts && { folderParts }),
   };
 }
 
 export type NoteSearchScopeReader = (
   pairingId: string,
   mindId: string,
-  startedVersion?: string | null,
-  deliveryVerified?: boolean,
 ) => AgentNoteSearchScope | null;
 
 export function resolvePromptScope(
   readers: {
     noteSearchScope?: NoteSearchScopeReader;
-    noteFolderParts?(
-      pairingId: string,
-      mindId: string,
-      startedVersion?: string | null,
-      deliveryVerified?: boolean,
-    ): AgentNoteFolderParts | null;
   },
   pairingId: string,
   mindId: string,
-  grant: { programVersion?(): string | null },
-  deliveryVerified: boolean,
-  withFolderFallback: boolean,
 ): {
   searchScope: AgentNoteSearchScope | null;
-  folderParts: AgentNoteFolderParts | null;
-  disclosureParts: AgentNoteFolderParts | null;
 } {
-  const startedVersion = grant.programVersion?.();
-  const searchScope =
-    readers.noteSearchScope?.(pairingId, mindId, startedVersion, deliveryVerified) ?? null;
-  const folderParts =
-    !withFolderFallback || searchScope
-      ? null
-      : (readers.noteFolderParts?.(pairingId, mindId, startedVersion, deliveryVerified) ?? null);
-  return { searchScope, folderParts, disclosureParts: searchScope?.folderParts ?? folderParts };
+  return { searchScope: readers.noteSearchScope?.(pairingId, mindId) ?? null };
 }
 
 /** Builds `liveDocuments`, `noteSearchScope` and `noteScopeOutside` callbacks for `createOwnAiConversations` (#4275). */
@@ -151,12 +123,6 @@ export function createNoteScopeCallbacks(deps: {
       opts?: { hosted?: boolean },
     ): { folderIds: string[]; documentIds: string[] };
     settings(): { pairings: readonly { id: string; folderIds: readonly string[] }[] };
-    folderParts(
-      pairingId: string,
-      folderId: string,
-      startedVersion?: string | null,
-      deliveryVerified?: boolean,
-    ): AgentNoteFolderParts | null;
   };
   library: {
     folders(): readonly { id: string; name: string }[];
@@ -178,20 +144,13 @@ export function createNoteScopeCallbacks(deps: {
           : reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds;
       return classifyLiveDocuments(ids.length > 0 ? deps.documents(ids) : []);
     },
-    noteSearchScope: (
-      pairingId: string,
-      mindId: string,
-      startedVersion?: string | null,
-      deliveryVerified?: boolean,
-    ) =>
+    noteSearchScope: (pairingId: string, mindId: string) =>
       resolveNoteSearchScope({
         chosen: deps.readMindScope(mindId),
         reads: (scope) => reads(pairingId, scope, mindId),
         folders: () => deps.library.folders(),
         documents: deps.documents,
         tagDocuments: (tagIds) => liveDocumentsWithTags(deps.db, tagIds),
-        folderParts: (folderId) =>
-          deps.agents.folderParts(pairingId, folderId, startedVersion, deliveryVerified),
         hasTranscript: () => noteHasTranscript(deps.db, mindId),
       }),
     noteScopeOutside: (pairingId: string, mindId: string) =>
@@ -242,32 +201,4 @@ export function classifyLiveDocuments(docs: readonly Document[]): {
     }
   }
   return { readable, unreadable };
-}
-
-/** Shapes a Folder's whole-Document part summary for `folderParts` / `noteFolderParts` (#4275). */
-export function summarizeFolderParts<TPlan extends { plan: readonly unknown[]; handle: string }>(
-  folderId: string,
-  name: string,
-  documentIds: readonly string[],
-  unread: readonly { id: string }[],
-  line: string | null,
-  countParts: (readIds: string[]) => { plan: TPlan; tokens: number } | { plan: null },
-  handOver: (plan: TPlan) => void,
-): AgentNoteFolderParts {
-  const unreadIds = new Set(unread.map((each) => each.id));
-  const readIds = documentIds.filter((id) => !unreadIds.has(id));
-  const said: AgentNoteFolderParts = {
-    folderId,
-    name,
-    documents: documentIds.length,
-    ...(line !== null && { unread: line, unreadDocumentIds: unread.map((each) => each.id) }),
-  };
-  if (readIds.length === 0) return said;
-  const counted = countParts(readIds);
-  if (counted.plan === null || !("tokens" in counted)) return { ...said, tooMuch: true };
-  const { plan, tokens } = counted;
-  if (plan.plan.length === 0) return said;
-  if (plan.plan.length === 1) return { ...said, whole: { parts: 1, tokens } };
-  handOver(plan);
-  return { ...said, whole: { parts: plan.plan.length, tokens, plan: plan.handle } };
 }

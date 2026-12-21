@@ -71,7 +71,7 @@ test.afterEach(async () => {
   for (const folder of [dataDir, home, bin]) await removeDataFolder(folder);
 });
 
-const launched = (data: string, { command }: Client, conversationFiles = false) =>
+const launched = (data: string, { command }: Client) =>
   launchApp(data, {
     home,
     ...(command === "claude" && { ownAi: join(bin, command) }),
@@ -79,7 +79,6 @@ const launched = (data: string, { command }: Client, conversationFiles = false) 
     ...(command === "opencode" && { ownOpenCode: join(bin, command) }),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
-      ...(conversationFiles && { INCARNAMIND_CONVERSATION_FILES: "1" }),
     },
   });
 
@@ -322,7 +321,7 @@ test("a conversation whose files can't leave the data folder says so, and a new 
   test.skip(process.getuid?.() === 0, "The superuser writes to any folder.");
   test.setTimeout(120_000);
   const [claude] = CLIENTS;
-  let { app, window } = await launched(dataDir, claude, true);
+  let { app, window } = await launched(dataDir, claude);
   let mindId = "";
   try {
     await setWindowSize(app, window, 1280, 860);
@@ -342,7 +341,7 @@ test("a conversation whose files can't leave the data folder says so, and a new 
   await chmod(former, 0o555);
   const ranBefore = (await ranIn()).length;
 
-  ({ app, window } = await launched(dataDir, claude, true));
+  ({ app, window } = await launched(dataDir, claude));
   try {
     await setWindowSize(app, window, 1280, 860);
     await dismissChatSetup(window);

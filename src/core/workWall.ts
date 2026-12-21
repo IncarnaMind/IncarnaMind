@@ -181,12 +181,19 @@ export function createWorkWall(options: WorkWallOptions) {
       .flatMap((folder) => behindWall(folder.id));
   const walledFolderName = (documentId: string): string | null =>
     wallOfDocument(documentId)?.name ?? null;
+  const hasAnyWall = (): boolean =>
+    library()
+      .folders()
+      .some((folder) => folder.keepInside);
   /** Whether any live kept-inside Folder exists outside `mindId`'s own wall (#4050). */
   const hasWallOutside = (mindId: string): boolean => {
-    const ownWall = walledFolder(mindId);
-    return library()
+    const walled = library()
       .folders()
-      .some((folder) => folder.keepInside && folder.id !== ownWall);
+      .filter((folder) => folder.keepInside);
+    if (walled.length === 0) return false;
+    if (walled.length > 1) return true;
+    const ownWall = walledFolder(mindId);
+    return walled[0]?.id !== ownWall;
   };
   /**
    * The wall of a Question asked from a Note, else in a conversation with no Note open: the
@@ -369,6 +376,7 @@ export function createWorkWall(options: WorkWallOptions) {
     walledByDocument,
     documentWalls,
     walledFolderName,
+    hasAnyWall,
     hasWallOutside,
     turnWall,
     walledFolder,

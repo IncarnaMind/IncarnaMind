@@ -84,7 +84,6 @@ export const messages = {
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.doing.check_mind": "Checking the note",
   "noteAsk.doing.cite": "Checking quotes",
-  "noteAsk.doing.cite.from": "Checking quotes from “{document}”",
   "noteAsk.doing.create_mind": "Writing “{summary}”",
   "noteAsk.doing.create_mind.any": "Writing a new note",
   "noteAsk.doing.hand_over_file": "Adding “{summary}” to your Library",

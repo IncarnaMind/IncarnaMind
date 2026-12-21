@@ -194,7 +194,6 @@ describe("conversationFiles follow-ups (#4392)", () => {
         now: fixedNow,
         agents: await agentsAdapter(dataDir),
         ownAi: makeRunner(root),
-        conversationFiles: true,
         conversationFilesStore: makeStore(root, stateFile, () => blocked),
       });
       let conversationId = "";
@@ -253,7 +252,6 @@ describe("conversationFiles follow-ups (#4392)", () => {
         now: fixedNow,
         agents: await agentsAdapter(dataDir),
         ownAi: makeRunner(root),
-        conversationFiles: true,
         conversationFilesStore: makeStore(root, stateFile, () => false),
       });
       try {

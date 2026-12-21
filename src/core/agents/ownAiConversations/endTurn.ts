@@ -7,7 +7,6 @@ import * as convFiles from "../conversationFilesTurn";
 import * as noteAskPurpose from "../noteAskPurpose";
 import { persistFinishedTurn, type StoredResultMeta } from "../ownAiTurnPersist";
 import { serializeProblemDetail, serializeResultMeta } from "./problemDetail";
-import { tokensOfReply } from "./replyCitations";
 import type { TurnRunRecord } from "./runtimeTypes";
 import type { OwnAiConversationsOptions, StoredProblemDetail } from "./types";
 
@@ -49,9 +48,6 @@ export function createEndTurn(ctx: EndTurnContext) {
     const { reply, citations, storedCitations, newest } = convFiles.resolveTurnReply(
       options,
       rest.reply,
-      turn.pairingId,
-      turn.mindId,
-      tokensOfReply,
       turn.conversationId,
       rest.newest,
     );

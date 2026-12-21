@@ -144,7 +144,6 @@ describe("closing the app with conversation files being written (#1741)", () => 
     const entered = makeGate();
     const { store, sweep } = heldStore(files, held, entered);
     const core = startCore(await dataWithConversation("conversation-1"), {
-      conversationFiles: true,
       conversationFilesStore: store,
     });
     await entered.shut;
@@ -456,7 +455,6 @@ describe("removing conversation files when the app quits (#1741)", () => {
     };
     const store = nextStart(files);
     const core = startCore(await createTempDataFolder(), {
-      conversationFiles: true,
       conversationFilesStore: store,
       log,
     });
@@ -526,7 +524,6 @@ describe("the start sweep and a folder named as no conversation is (#1741)", () 
           stateFile: files.stateFile,
         });
         const core = startCore(dataFolder, {
-          conversationFiles: switchOn,
           conversationFilesStore: store,
         });
         try {

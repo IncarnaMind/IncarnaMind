@@ -9,7 +9,7 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import type { Core, Document, TranscriptSpeakers } from "../../src/core";
 import { cleanQuote } from "../../src/core/answers/citations";
-import { type Cue } from "../../src/core/documents/formats/vtt";
+import type { Cue } from "../../src/core/documents/formats/vtt";
 import { clockTime } from "../../src/shared/clock";
 import {
   SPEAKER_ME,

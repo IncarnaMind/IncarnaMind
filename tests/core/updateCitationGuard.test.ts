@@ -1353,7 +1353,7 @@ describe("Update the sentence core guard (#4285)", () => {
 describe("call()-site update-citation scope enforcement through createAgentAccess (#4285)", () => {
   const grantWith = (purpose?: ConversationRun["front"]["purpose"]): ConversationRun => ({
     kind: "conversation",
-    tools: CONVERSATION_TOOLS,
+    tools: [...CONVERSATION_TOOLS, "search"],
     front: {
       mindId: "note-front",
       selection: null,

@@ -13,6 +13,7 @@ import {
 
 export type CustomRequestArm = "note" | "standalone";
 export type CustomRequestNoteMode = "default" | "empty";
+export type CustomNoteChangeKind = "landed" | "waiting" | "both" | "none";
 
 export interface CustomRequestCase {
   readonly id: string;
@@ -21,6 +22,7 @@ export interface CustomRequestCase {
   readonly notePrompt: string;
   readonly note: CustomRequestNoteMode;
   readonly noteText?: string;
+  readonly selection?: string;
   readonly standalonePrompt?: string;
   readonly arms: readonly CustomRequestArm[];
 }
@@ -48,6 +50,8 @@ export interface CustomRequestRunResult {
   readonly errors: readonly string[];
   readonly reply: string;
   readonly noteChanged: boolean | null;
+  readonly noteChangeKind?: CustomNoteChangeKind | null;
+  readonly waitingProposals?: number | null;
   readonly noteChars: number | null;
   readonly noteText: string | null;
   readonly profile: RequestProfile;
@@ -112,6 +116,35 @@ function parseNoteMode(raw: unknown, index: number): CustomRequestNoteMode {
   );
 }
 
+function parseSelection(
+  raw: unknown,
+  note: CustomRequestNoteMode,
+  noteText: string | undefined,
+  index: number,
+): string | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string" || raw.length === 0) {
+    throw new Error(
+      `--requests entry #${index + 1} has invalid "selection": expected a non-empty string`,
+    );
+  }
+  if (note === "empty" || noteText === undefined) {
+    throw new Error(
+      `--requests entry #${index + 1} has "selection" without "noteText" containing it`,
+    );
+  }
+  const first = noteText.indexOf(raw);
+  if (first === -1) {
+    throw new Error(`--requests entry #${index + 1} "selection" was not found in "noteText"`);
+  }
+  if (noteText.indexOf(raw, first + 1) !== -1) {
+    throw new Error(
+      `--requests entry #${index + 1} "selection" must occur exactly once in "noteText"`,
+    );
+  }
+  return raw;
+}
+
 /** Parses a `--requests` file (JSON array, `{ "requests": [...] }`, or newline-delimited prompts). */
 export function parseCustomRequests(raw: string, sourceLabel = "--requests"): CustomRequestCase[] {
   const trimmed = raw.trim();
@@ -163,6 +196,7 @@ export function parseCustomRequests(raw: string, sourceLabel = "--requests"): Cu
           `--requests entry #${idx + 1} cannot combine "note": "empty" with non-empty "noteText"`,
         );
       }
+      const selection = parseSelection(obj.selection, note, noteText, idx);
       const standalonePrompt =
         typeof obj.standalonePrompt === "string" && obj.standalonePrompt.trim()
           ? obj.standalonePrompt.trim()
@@ -175,6 +209,7 @@ export function parseCustomRequests(raw: string, sourceLabel = "--requests"): Cu
         note,
         arms,
         ...(noteText !== undefined ? { noteText } : {}),
+        ...(selection !== undefined ? { selection } : {}),
         ...(standalonePrompt !== undefined ? { standalonePrompt } : {}),
       };
     });
@@ -303,8 +338,19 @@ function formatOurToolsCell(row: CustomRequestRunResult | undefined): string {
 function formatNoteChangedCell(row: CustomRequestRunResult | undefined): string {
   if (!row) return "—";
   if (isCustomRunFailed(row)) return "failed";
-  const changed = row.noteChanged === true ? "yes" : "no";
   const chars = row.noteChars ?? 0;
+  const waiting = row.waitingProposals ?? 0;
+  if (row.noteChangeKind === "waiting") {
+    const label = waiting === 1 ? "1 Proposal" : `${waiting} Proposals`;
+    return `waiting (${label}, ${chars} chars)`;
+  }
+  if (row.noteChangeKind === "both") {
+    const label = waiting === 1 ? "1 Proposal" : `${waiting} Proposals`;
+    return `landed + waiting (${label}, ${chars} chars)`;
+  }
+  if (row.noteChangeKind === "landed") return `landed (${chars} chars)`;
+  if (row.noteChangeKind === "none") return `no (${chars} chars)`;
+  const changed = row.noteChanged === true ? "yes" : "no";
   return `${changed} (${chars} chars)`;
 }
 
@@ -338,8 +384,24 @@ function formatMedianNoteChangedCell(rows: readonly CustomRequestRunResult[]): s
   if (rows.length === 0) return "—";
   const ok = rows.filter((r) => !isCustomRunFailed(r));
   if (ok.length === 0) return "failed";
-  const changedCount = ok.filter((r) => r.noteChanged === true).length;
   const medChars = median(ok.map((r) => r.noteChars ?? 0));
+  const waitingCount = ok.filter(
+    (r) => r.noteChangeKind === "waiting" || r.noteChangeKind === "both",
+  ).length;
+  const landedCount = ok.filter(
+    (r) => r.noteChangeKind === "landed" || r.noteChangeKind === "both",
+  ).length;
+  if (waitingCount > 0 || landedCount > 0) {
+    const parts: string[] = [];
+    if (landedCount > 0) {
+      parts.push(landedCount === ok.length ? "landed" : `${landedCount}/${ok.length} landed`);
+    }
+    if (waitingCount > 0) {
+      parts.push(waitingCount === ok.length ? "waiting" : `${waitingCount}/${ok.length} waiting`);
+    }
+    return `${parts.join(" + ")} (${medChars ?? 0} chars)`;
+  }
+  const changedCount = ok.filter((r) => r.noteChanged === true).length;
   const changedLabel =
     changedCount === ok.length
       ? "yes"

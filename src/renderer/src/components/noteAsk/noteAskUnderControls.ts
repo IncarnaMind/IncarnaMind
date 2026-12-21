@@ -23,9 +23,14 @@ export function measureAgent(agentEl: HTMLElement | null) {
     const nameEl = agentEl.querySelector<HTMLElement>(".note-ask-model-name");
     const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
     const isButton = agentEl.tagName === "BUTTON";
-    // Full always reserves the 12px chevron slot (hidden on plain) so adding a second program keeps size.
-    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + 12);
-    const mark = Math.ceil(pad + markW + (isButton ? 2 + 12 : 0));
+    const chevEl = agentEl.querySelector<SVGElement>(".note-ask-agent-chevron");
+    const chevW =
+      chevEl && !isHidden(chevEl as unknown as HTMLElement)
+        ? Math.ceil(chevEl.getBoundingClientRect().width) || 12
+        : 12;
+    // Full always reserves the chevron slot (hidden on plain) so adding a second program keeps size.
+    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + chevW);
+    const mark = Math.ceil(pad + markW + (isButton ? 2 + chevW : 0));
     return { value: { full, mark }, cacheable: nameFull > 0 };
   });
 }
@@ -46,7 +51,8 @@ export function measureModel(modelEl: HTMLElement | null) {
       };
     }
     const nameFull = isHidden(nameEl) ? 0 : unclippedTextWidth(nameEl);
-    const chevW = isButton ? 12 : 0;
+    const chevEl = isButton ? modelEl.querySelector<SVGElement>("svg") : null;
+    const chevW = isButton ? Math.ceil(chevEl?.getBoundingClientRect().width ?? 0) || 12 : 0;
     const gap = isButton ? 2 : 0;
     const full = Math.ceil(pad + nameFull + gap + chevW);
     const arrow = isButton ? Math.ceil(pad + chevW) : full;

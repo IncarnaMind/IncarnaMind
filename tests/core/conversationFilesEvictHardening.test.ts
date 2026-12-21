@@ -33,7 +33,6 @@ import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
 import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
-import { startCore } from "../helpers/core";
 
 function captureWarnings() {
   const warnings: Array<{ event: string; fields?: Record<string, unknown> }> = [];
@@ -782,11 +781,10 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await expect(newStore.clear("conv-symlink-inside")).resolves.toBeUndefined();
   });
 
-  test("box 6: switch off does not log ambiguousOrphan for a conversation folder holding the User's own library/INDEX.txt and no manifest", async () => {
+  test("box 6: logs ambiguousOrphan once for a conversation folder holding the User's own library/INDEX.txt and no manifest while keeping it untouched", async () => {
     const base = await makeTempDir("im-4392-box6-");
     const root = join(base, "conversations");
     const stateFile = join(base, "state.json");
-    const dataDir = await makeTempDir("im-4392-box6-data-");
     const userConv = join(root, "conv-user-index");
     await mkdir(join(userConv, CONVERSATION_LIBRARY_DIR), { recursive: true });
     await writeFile(
@@ -795,53 +793,21 @@ describe("conversationFiles eviction hardening (#4392)", () => {
       "utf8",
     );
 
-    // Switch OFF: startup sweep via Core produces 0 ambiguousOrphan warnings and keeps the file.
-    const offLog = captureWarnings();
-    const offAdapters = createHostConversationFilesAdapters(
-      undefined,
-      () => root,
-      stateFile,
-      [],
-      {},
-      offLog.log,
-    );
-    expect(offAdapters.conversationFiles).toBeUndefined();
-    const coreOff = await startCore(dataDir, {
-      ...offAdapters,
-      log: offLog.log,
-    });
-    try {
-      // Wait for startCore's own startup sweep and run an un-overridden evict sweep.
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      await offAdapters.conversationFilesStore.evict?.({
-        nowMs: 2_000,
-        idleMs: 60_000,
-      });
-    } finally {
-      await coreOff.close();
-    }
-    expect(
-      offLog.warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
-    ).toHaveLength(0);
-    expect(
-      await readFile(join(userConv, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE), "utf8"),
-    ).toBe("User's own index\n");
-
-    // Switch ON: ambiguousOrphan IS still logged once per folder.
+    // ambiguousOrphan IS logged once per folder, while keeping User's own index untouched.
     const onLog = captureWarnings();
     const onAdapters = createHostConversationFilesAdapters(
       undefined,
       () => root,
       stateFile,
-      ["--conversation-files"],
-      {},
       onLog.log,
     );
-    expect(onAdapters.conversationFiles).toBe(true);
     await onAdapters.conversationFilesStore.evict?.({ nowMs: 2_000, idleMs: 60_000 });
     expect(
       onLog.warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
     ).toHaveLength(1);
+    expect(
+      await readFile(join(userConv, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE), "utf8"),
+    ).toBe("User's own index\n");
   });
 
   test("box 7: a lookup error in markPairingPendingClear logs and still runs the notice, the clear, and revoking cleanup", async () => {

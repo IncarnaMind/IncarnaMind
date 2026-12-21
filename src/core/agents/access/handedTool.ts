@@ -14,7 +14,7 @@ export function createAccessHandedTool(
   notePagingMod: ReturnType<typeof createNotePaging>,
 ) {
   const { bound, call, deps, grant, opened, pairingId, t } = base;
-  const conversationFiles = grant?.kind === "conversation" && grant.conversationFiles === true;
+  const conversationFiles = grant?.kind === "conversation";
   const { fitResult, notStopped } = callFormatMod;
   const { scopeOf } = scopeMod;
   const { placeToWriteIn, reaches } = notePagingMod;

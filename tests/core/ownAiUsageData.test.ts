@@ -265,7 +265,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
     }
   });
 
-  test.each([false, true])(
+  test.each([true])(
     "with consent on: ai_connected, ai_request_ended, check_run, check_mark_opened, check_fix_applied, file_handed_over and save_as_word (mind_exported) (conversation files %s)",
     async (conversationFiles) => {
       const clock = manualClock("2026-11-01T12:00:00.000Z");
@@ -1118,7 +1118,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
     }
   });
 
-  test.each([false, true])(
+  test.each([true])(
     "toggling usage data off or turning it on mid-run drops in-flight usage for all three starters (conversation files %s)",
     async (conversationFiles) => {
       const clock = manualClock("2026-11-02T10:00:00.000Z");
@@ -1534,7 +1534,7 @@ describe("Own-AI usage data (#4048)", { timeout: 60_000 }, () => {
     }
   });
 
-  test.each([false, true])(
+  test.each([true])(
     "conversation broke path keeps startedAt, wrote_note and carried_citations (conversation files %s)",
     async (conversationFiles) => {
       const clock = manualClock("2026-11-05T10:00:00.000Z");

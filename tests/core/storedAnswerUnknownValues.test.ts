@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type AnswerSteps, type MarkedCitation } from "../../src/core";
+import type { AnswerSteps, MarkedCitation } from "../../src/core";
 import {
   mergeStoredSteps,
   STEP_KEYS,

@@ -1,17 +1,14 @@
 import type {
   AgentToolName,
-  Citation,
   NoteChangeApplied,
   NoteCitation,
   NoteDoing,
-  NoteReadBatch,
   NoteStep,
   SearchScope,
 } from "../api";
 import type { CheckVerdictTracker } from "../ownAiUsage";
 import type * as noteAskPurpose from "./noteAskPurpose";
 import type { createTurnChecks } from "./noteCheckShares";
-import type { NotePartRead } from "./noteStep";
 import type { NoteChangesState } from "./noteTurnChanges";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { createRunReadTracker, type RunReadTracker } from "./readCoverage";
@@ -19,7 +16,6 @@ import { createRunReadTracker, type RunReadTracker } from "./readCoverage";
 export interface ActiveCall {
   tool: AgentToolName;
   summary: string;
-  readBatch?: NoteReadBatch;
   documentIds?: readonly string[];
   startingPython?: true;
 }
@@ -37,7 +33,6 @@ export interface Taken extends NoteChangesState {
   written: string;
   lastToldReply: string;
   lastReplyToldAt: number;
-  previewCache: Map<string, Citation | null>;
   previewInput: string;
   previewResult: { reply: string; citations: NoteCitation[] };
   named: Map<string, Set<string>>;
@@ -52,18 +47,8 @@ export interface Taken extends NoteChangesState {
   /** A call of IncarnaMind's that wrote something finished: marks, a page, a file. */
   wrote: boolean;
   steps: NoteStep[];
-  /** The Documents its searches found and its reads reached, and how many Passages of each it read. */
+  /** The Documents this turn read. */
   found: Set<string>;
-  readOf: Map<string, number>;
-  /** Reading steps whose tool output has not yet been confirmed delivered without truncation (#3948). */
-  unconfirmedReads: {
-    step: Extract<NoteStep, { kind: "call" }>;
-    documentId?: string;
-    priorRead: number;
-    total: number;
-    continuation?: string;
-    replay?: NotePartRead;
-  }[];
   calledSince: boolean;
   filesPrepareFailed?: boolean;
   /** Whether the turn ran with at least one Document laid out in the conversation's files (#4392). */
@@ -111,7 +96,6 @@ export const taking = (
   written: "",
   lastToldReply: "",
   lastReplyToldAt: Number.NEGATIVE_INFINITY,
-  previewCache: new Map(),
   previewInput: "",
   previewResult: { reply: "", citations: [] },
   named: new Map(),
@@ -127,8 +111,6 @@ export const taking = (
   wrote: false,
   steps: [],
   found: new Set(),
-  readOf: new Map(),
-  unconfirmedReads: [],
   calledSince: false,
   calls: 0,
   activeCalls: [],

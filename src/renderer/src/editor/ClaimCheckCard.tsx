@@ -1998,7 +1998,7 @@ export function ClaimCard({
           const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            { ...how, check: evidenceCheck(claim, evidence, how.check) },
+            { ...how, check: evidenceCheck(claim, evidence, how.check), inReply: !canEdit },
           );
           onOpen();
         }

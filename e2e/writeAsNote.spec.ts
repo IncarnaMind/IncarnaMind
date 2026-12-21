@@ -27,6 +27,7 @@ import {
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   launchWithOwnAi,
   writeOwnAiScenario,
@@ -241,18 +242,15 @@ for (const language of LANGUAGES) {
         await writeFile(tidesPath, TIDES);
         await addDocuments(window, [tidesPath]);
         await expectReadyDocuments(window, 1);
-        const docId = await documentIdOf(window, "Tides");
         await setOutputLocation(window, outputDir);
 
         await writeOwnAiScenario(scenarioDir, {
           mode: "cite-script",
           target: "note",
+          via: "files",
           entries: [
             {
-              docId,
-              quoteMatch: "Spring tides happen",
-              citeQuote: "Spring tides happen at new moon and at full moon.",
-              text: "# Spring tides\n\nSpring tides happen at new moon and at full moon. {{H}}",
+              text: "# Spring tides\n\nSpring tides happen at new moon and at full moon.",
             },
           ],
           reply: "Wrote the answer into the note.",
@@ -260,12 +258,13 @@ for (const language of LANGUAGES) {
 
         const done = window.getByTestId("export-result").getByTestId("export-done");
 
-        // By mouse: ask in the Note's own box, then Export -> Word.
+        // By mouse: ask in the Note's own box, Check to add its Citation, then Export -> Word.
         await newMind(window);
         await askNoteOwnAi(window, w.question);
         await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
           "Spring tides happen at new moon and at full moon",
         );
+        await checkAndCiteInNote(window);
         await expect(frontMind(window).getByTestId("citation-chip").first()).toHaveAttribute(
           "data-check",
           "found",

@@ -10,7 +10,6 @@ import type {
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import { createSliceYielder } from "../core/sliceYielder";
 import {
-  isConversationFilesEnabled,
   prepareSyncItems,
   syncFilesSliced,
   verifySyncConversationDir,
@@ -38,8 +37,6 @@ import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOpti
 import { finalizeSyncManifest, removeStaleWrite } from "./conversationFilesSyncDir";
 import { targetOfFolder } from "./conversationFilesTarget";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
-
-export { isConversationFilesEnabled };
 
 /**
  * Node filesystem adapter for mirrored per-conversation Library files (#4392): writes under an

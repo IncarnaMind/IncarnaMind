@@ -15,7 +15,6 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import type { Core } from "../../src/core";
 import type { OpenNoteEditor, OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { conversationToolsFor } from "../../src/core/agents/askedChecks";
-import { instructionsOf, promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
   ALL_SHARED_ID,
   CONTENT_SCHEMA_VERSION,
@@ -117,7 +116,6 @@ async function setupEnv(
       }
     },
   };
-  const enabled = options.conversationFiles !== false;
   const store = createConversationFilesStore({
     folderOf: folderFor,
     conversationsRoot: () => conversationsDir,
@@ -126,8 +124,7 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      conversationFiles: enabled,
-      ...(enabled && { conversationFilesStore: store }),
+      conversationFilesStore: store,
       ...(options.openNoteEditor && { agents: { openNoteEditor: options.openNoteEditor } }),
     },
     { modelSetUp: false },
@@ -729,7 +726,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         }
         const marker = r === 0 ? "<<note ¶0+>>\n" : "<<note ¶end+>>\n";
         const payload = `${marker}${target}`;
-        const part = createStreamedPart(true);
+        const part = createStreamedPart();
         for (let i = 0; i < payload.length; i += chunkSize) {
           const piece = payload.slice(i, i + chunkSize);
           const chunk = measureStringWork(() => {
@@ -791,8 +788,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     ).toBeLessThanOrEqual(Math.max(small.scannedChars * 1.5, largeText.length));
   }, 60_000);
 
-  // protects=switch-off parity (#4392): with conversationFiles off, start_writing is not listed, not callable, instructions/prompts/Tool descriptions are unchanged, and standing connections / sealed Checks never list start_writing; fails_when=switch-off path leaks start_writing or alters instructions
-  it("preserves switch-off parity and never offers start_writing on standing connections or sealed Checks", async () => {
+  // protects=start_writing is never listed, callable, or mentioned in Note conversations, standing connections, or sealed Checks (#4392); fails_when=start_writing leaks into any Tool list, instructions, or prompt
+  it("never offers start_writing in Note conversations, standing connections, or sealed Checks", async () => {
     let offTools: { name: string; description?: string }[] = [];
     let offInstructions = "";
     let offPrompt = "";
@@ -815,9 +812,9 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         } catch (error) {
           offCallError = error instanceof Error ? error.message : String(error);
         }
-        return { kind: "finished", reply: "Switch off ok." };
+        return { kind: "finished", reply: "Ok." };
       },
-      { conversationFiles: false, client: "claude-code" },
+      { client: "claude-code" },
     );
 
     const offMind = await offEnv.core.createMind({ title: "Off Note", folderId: offEnv.folder.id });
@@ -831,43 +828,15 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(offEnd.state).toBe("landed");
     expect(offTools.map((t) => t.name)).not.toContain("start_writing");
     expect(offCallError).not.toBe("");
-    expect(offInstructions).toBe(instructionsOf("English"));
-    expect(offPrompt).toBe(
-      promptOf(
-        "Off Note",
-        offMind.id,
-        "Hello",
-        "",
-        "",
-        null,
-        "English",
-        false,
-        {
-          folderId: offEnv.folder.id,
-          name: "Harbour",
-          documents: 1,
-          whole: { parts: 1, tokens: 100 },
-        },
-        true,
-        true,
-        undefined,
-        null,
-      ),
-    );
     expect(offInstructions).not.toContain("start_writing");
     expect(offPrompt).not.toContain("start_writing");
     expect(offTools.map((t) => t.description ?? "").join("\n")).not.toContain("start_writing");
-    expect(conversationToolsFor("claude-code", { conversationFiles: false })).not.toContain(
-      "start_writing",
-    );
-    expect(conversationToolsFor("antigravity", { conversationFiles: true })).not.toContain(
-      "start_writing",
-    );
+    expect(conversationToolsFor("claude-code")).not.toContain("start_writing");
+    expect(conversationToolsFor("antigravity")).not.toContain("start_writing");
 
-    // Standing connection and sealed background Check never list start_writing even when switch is ON.
+    // Standing connection and sealed background Check never list start_writing.
     let sealedTools: string[] = [];
     const onEnv = await setupEnv(async () => ({ kind: "finished", reply: "ok" }), {
-      conversationFiles: true,
       client: "claude-code",
       sealCheckAct: async (agent) => {
         sealedTools = (await agent.listTools()).tools.map((t) => t.name);
@@ -1561,7 +1530,7 @@ describe("Note text marker rules (#4392)", () => {
     // 1. Marker split across three chunks with surrounding spaces.
     const body = "Split marker body text.";
     const splitEnv = await setupEnv(async (_agent, request) => {
-      const part = createStreamedPart(true);
+      const part = createStreamedPart();
       for (const piece of ["  <<no", "te ¶0+", ">>  \n", body]) {
         const step = part.append(piece);
         if (step) request.progress?.(step);
@@ -1591,7 +1560,7 @@ describe("Note text marker rules (#4392)", () => {
     // 2. Prefix that diverges ("<<no" + "t a marker") and unsupported place ("<<note ¶1+>>") stay prose.
     const proseText = "<<not a marker\n<<note ¶1+>>\nPlain conversation reply.";
     const nonMarkerEnv = await setupEnv(async (_agent, request) => {
-      const part = createStreamedPart(true);
+      const part = createStreamedPart();
       for (const piece of ["<<no", "t a marker\n", "<<note ¶1+>>\n", "Plain conversation reply."]) {
         const step = part.append(piece);
         if (step) request.progress?.(step);
@@ -1620,7 +1589,7 @@ describe("Note text marker rules (#4392)", () => {
     const firstChunkSeen = gate();
     const continueReply = gate();
     const env = await setupEnv(async (_agent, request) => {
-      const part = createStreamedPart(true);
+      const part = createStreamedPart();
       const step1 = part.append("Hello");
       if (step1) request.progress?.(step1);
       await continueReply.shut;
@@ -1656,7 +1625,7 @@ describe("Note text marker rules (#4392)", () => {
     const body = "Note paragraph before closing marker.";
     const closing = "I added the paragraph to your note.";
     const env = await setupEnv(async (_agent, request) => {
-      const part = createStreamedPart(true);
+      const part = createStreamedPart();
       for (const piece of ["<<note ¶0+>>\n", `${body}\n`, "<</no", "te>>\n", closing]) {
         const step = part.append(piece);
         if (step) request.progress?.(step);
@@ -1696,7 +1665,7 @@ describe("Note text marker rules (#4392)", () => {
       "~~~",
     ].join("\n");
     const proseEnv = await setupEnv(async (_agent, request) => {
-      const part = createStreamedPart(true);
+      const part = createStreamedPart();
       for (let i = 0; i < fencedReply.length; i += 7) {
         const step = part.append(fencedReply.slice(i, i + 7));
         if (step) request.progress?.(step);

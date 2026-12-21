@@ -38,8 +38,6 @@ export type OwnAiProgress =
     }
   /** Ends a streamed draft whose call stopped before executing (#4046). */
   | { kind: "draftEnd"; callId: string }
-  /** The Passage of the quote a call of IncarnaMind's server is writing, as it streams (#3677). */
-  | { kind: "quoting"; passageId: string }
   /** The model the run answers on, as its start names it. */
   | { kind: "model"; model: string }
   /** The models the agent offers, as it answered `listModels` before the prompt went. */

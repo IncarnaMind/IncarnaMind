@@ -8,7 +8,6 @@ import {
   checkNote,
   createDataFolder,
   dismissChatSetup,
-  documentIdOf,
   focusSettled,
   launchApp,
   motionSettled,
@@ -25,6 +24,7 @@ import {
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
+  checkAndCiteInNote,
   connectOwnAiStandIn,
   launchWithOwnAi,
   writeOwnAiScenario,
@@ -59,6 +59,7 @@ const TEXTS = {
     undo: "Undo",
     answer: "Answers written",
     added: "Answers added to the note",
+    documentsReadable: "Requests where the AI could read the author’s own Documents",
     found: "Quote found",
     note: "Schools have their own forms for declaring AI use. Use these counts to fill in yours.",
     empty:
@@ -85,6 +86,7 @@ const TEXTS = {
     undo: "撤销",
     answer: "生成回答",
     added: "将助手的回答加入笔记",
+    documentsReadable: "AI 可读取作者自己文档的请求",
     found: "找到引文",
     note: "各学校对 AI 使用声明另有格式要求，请以学校提供的表格为准，可据此处的统计数字填写。",
     empty: "无可说明的内容：IncarnaMind 中没有这篇笔记使用 AI 的记录，笔记中也没有引用和核对结果。",
@@ -120,7 +122,6 @@ const tabs = (window: Page) => window.getByRole("tab");
 async function writeThesis(window: Page, heading: string): Promise<Locator> {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
-  const docId = await documentIdOf(window, "Tides");
   await newMind(window);
   await nameMind(window, "Thesis");
   const editor = editorOf(window);
@@ -132,17 +133,16 @@ async function writeThesis(window: Page, heading: string): Promise<Locator> {
     target: "reply",
     entries: [
       {
-        docId,
-        quoteMatch: "Spring tides happen at new moon",
-        text: "Spring tides happen at new moon and at full moon {{H}}.",
+        text: "Spring tides happen at new moon and at full moon.",
       },
     ],
   });
   await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
   await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+  await expect(editor).toContainText("Spring tides happen at new moon and at full moon.");
+  await checkAndCiteInNote(window);
   await expect(editor.getByTestId("citation")).toHaveCount(1);
   await expect(editor.getByTestId("citation")).toHaveAttribute("data-check", "found");
-  await checkNote(window);
   await expect(noteCheck(window)).toHaveAttribute("data-state", "checked", {
     timeout: 30_000,
   });
@@ -228,9 +228,10 @@ for (const { language, width, via } of CASES) {
       text.usesColumns,
       [text.answer, modelLabel, "1"],
       [text.added, modelLabel, "1"],
+      [text.documentsReadable, modelLabel, "2"],
       [text.checkedUse, modelLabel, "1"],
     ]);
-    expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "1", "0"]);
+    expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "0", "1"]);
     expect(Number(byHeading?.at(1)?.[3])).toBeGreaterThan(0);
     expect(citations?.at(1)).toEqual([text.found, String(found)]);
     await expect(statement.locator(":scope > p").last()).toHaveText(text.note);

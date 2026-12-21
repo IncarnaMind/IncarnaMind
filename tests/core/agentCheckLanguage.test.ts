@@ -570,7 +570,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
   }, 60_000);
 
   // protects=a reply's check asks for explanations in the language of the reply its marks are on; fails_when=the conversation's Note decides it, so a Chinese reply in an English Note keeps English explanations, or its Chinese ones are asked for in English
-  it("asks for explanations in the reply's own language, not its Note's (conversation files switch off)", async () => {
+  it("asks for explanations in the reply's own language, not its Note's", async () => {
     const reports: Reported[] = [];
     const ownAi: OwnAiRunner = {
       installed: async () => true,
@@ -582,18 +582,9 @@ describe("a check of a reply in the Note's conversation, written in another lang
         const agent = await connectLegacyAgent(request.server);
         const targetId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
         if (!targetId.startsWith("reply:")) {
-          const { passages } = structured<{ passages: { text: string }[] }>(
-            await agent.callTool({
-              name: "search",
-              arguments: { query: "大潮 每月 两次 潮差", cited: true },
-            }),
-          );
-          const text = passages.map((each) => each.text).join("\n");
-          const handle = (words: string) =>
-            text.match(new RegExp(`(\\[:\\d+\\.\\d+[a-z]{2}\\])\\s*[^\\n]*${words}`))?.[1] ?? "";
           return {
             kind: "finished",
-            reply: `大潮每月出现两次。 ${handle("两次")} 大潮的潮差是一个月中最大的。 ${handle("潮差")}`,
+            reply: "大潮每月出现两次。大潮的潮差是一个月中最大的。",
           };
         }
         const given = structured<Task>(
@@ -617,7 +608,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
         return { kind: "finished", reply: "Checked." };
       },
     };
-    const { core, mindId } = await written({ ownAi, conversationFiles: false }, [SPRING, NEAP]);
+    const { core, mindId } = await written({ ownAi }, [SPRING, NEAP]);
     const turns: NoteTurnEvent[] = [];
     core.on("agents.noteTurn", (event) => turns.push(event));
     const ends: ReplyCheckEnd[] = [];
@@ -626,7 +617,7 @@ describe("a check of a reply in the Note's conversation, written in another lang
     await core.askInNote({ mindId, words: "大潮多久一次？" });
     await expect.poll(() => turns.some((each) => each.state !== "working")).toBe(true);
     const turn = turns.find((each) => each.state !== "working");
-    expect(turn?.citations).toHaveLength(2);
+    expect(turn?.citations).toEqual([]);
     // The reply's Check is the one press every item has (#4170).
     const reply = { kind: "reply", turnId: turn?.turnId ?? "" } as const;
     expect(await core.checkStates([reply])).toMatchObject([{ kind: "not-checked" }]);

@@ -168,7 +168,6 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "recite-only",
         "neighbor-rewrite",
         "delete-sentence",
-        "drop-new-cite",
         "other-note",
         "target-gone",
       ]);
@@ -176,19 +175,17 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         expect(row.errors, `${row.id} errors`).toEqual([]);
         expect(row.citationStateBefore).toBe("needs-recheck");
         expect(row.citationBeforeStopBefore).toBe(row.id !== "after-abbreviation");
-        expect(row.citationBeforeStopAfter).toBe(true);
-        expect(row.spaceBeforeCitationAfter).toBe(false);
         expect(row.seconds).toBeGreaterThanOrEqual(0);
       }
       expect(report.cases[0]?.sentenceAfter).toBe(
         "For the Supplier, the notice period is forty-five (45) days.",
       );
-      expect(report.cases[0]?.citationStateAfter).toBe("settled-new-version");
+      expect(report.cases[0]?.citationStateAfter).toBe("removed");
       expect(report.cases[0]?.requests).toBe(1);
       expect(report.cases[1]?.sentenceAfter).toBe(
         "Initial delivery is scheduled for November 30, 2026 at the Rotterdam depot.",
       );
-      expect(report.cases[1]?.citationStateAfter).toBe("settled-new-version");
+      expect(report.cases[1]?.citationStateAfter).toBe("removed");
       expect(report.cases[1]?.requests).toBe(1);
       expect(report.cases[2]?.sentenceAfter).toBe(report.cases[2]?.sentenceBefore);
       expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
@@ -200,17 +197,17 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "Annual volume is approx. US$55m under this agreement.",
       );
       for (const row of report.cases.slice(3, 5)) {
-        expect(row.citationStateAfter).toBe("settled-new-version");
+        expect(row.citationStateAfter).toBe("removed");
       }
       const guardRows = report.cases.slice(5);
-      expect(guardRows).toHaveLength(6);
+      expect(guardRows).toHaveLength(5);
       for (const guardRow of guardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);
         expect(guardRow.citationStateAfter).toBe("stale-old-version");
         expect(guardRow.refusalLine).toBeTruthy();
       }
-      expect(new Set(guardRows.map((row) => row.refusalLine)).size).toBe(6);
-      expect(report.totalRequests).toBe(10);
+      expect(new Set(guardRows.map((row) => row.refusalLine)).size).toBe(5);
+      expect(report.totalRequests).toBe(9);
       expect(markdown).toContain("Changed number");
       expect(markdown).toContain("Changed date");
       expect(markdown).toContain("Removed clause");
@@ -298,12 +295,10 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
 
       const report = JSON.parse(await readFile(outJson, "utf8")) as UpdateCitationReport;
       expect(report.program).toBe("antigravity");
-      expect(report.cases).toHaveLength(11);
-      expect(report.totalRequests).toBe(10);
+      expect(report.cases).toHaveLength(10);
+      expect(report.totalRequests).toBe(9);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
-        expect(row.citationBeforeStopAfter).toBe(true);
-        expect(row.spaceBeforeCitationAfter).toBe(false);
       }
       expect(report.cases[0]?.sentenceAfter).toBe(
         "For the Supplier, the notice period is forty-five (45) days.",
@@ -319,13 +314,13 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "Annual volume is approx. US$55m under this agreement.",
       );
       const acpGuardRows = report.cases.slice(5);
-      expect(acpGuardRows).toHaveLength(6);
+      expect(acpGuardRows).toHaveLength(5);
       for (const guardRow of acpGuardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);
         expect(guardRow.citationStateAfter).toBe("stale-old-version");
         expect(guardRow.refusalLine).toBeTruthy();
       }
-      expect(new Set(acpGuardRows.map((row) => row.refusalLine)).size).toBe(6);
+      expect(new Set(acpGuardRows.map((row) => row.refusalLine)).size).toBe(5);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }

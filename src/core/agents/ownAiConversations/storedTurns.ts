@@ -166,14 +166,17 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
       );
       const tokens = tokensOfReply(row.reply);
       const live =
-        tokens.length > 0
+        tokens.length > 0 && options.citationsOf
           ? options.citationsOf(
               row.pairing_id,
               tokens,
               stored.size > 0 ? stored : undefined,
               row.mind_id || undefined,
             )
-          : [];
+          : tokens.flatMap((token) => {
+              const saved = stored.get(token);
+              return saved ? [saved] : [];
+            });
       const byToken = new Map(live.map((each) => [each.token, each]));
       return {
         turnId: row.id,

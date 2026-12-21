@@ -140,11 +140,11 @@ for (const language of ["en", "zh-CN"] as const) {
       await writeOwnAiScenario(scenarioDir, {
         mode: "cite-script",
         target: "note",
+        via: "files",
+        paragraph: "¶end+",
         entries: [
           {
-            docId: tidesDocId,
-            quoteMatch: "high water every 12 months",
-            text: "High water times are published annually {{H}}.",
+            text: "High water times are published annually.",
           },
         ],
         reply: "Added the tide table summary to the Note.",

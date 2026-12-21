@@ -45,8 +45,6 @@ describe("Local mode on the host's conversation files", () => {
       real,
       () => root,
       join(top, "conversation-files-dirs.json"),
-      ["--conversation-files"],
-      {},
     );
     const store = host.conversationFilesStore;
     // The runner the core talks to has the real folders; no program is ever started.
@@ -63,7 +61,7 @@ describe("Local mode on the host's conversation files", () => {
     };
     const { core } = await startAgentsCore(
       checkingModel({}),
-      { ownAi: runner, conversationFiles: true, conversationFilesStore: store },
+      { ownAi: runner, conversationFilesStore: store },
       { modelSetUp: false },
     );
     cores.push(core);

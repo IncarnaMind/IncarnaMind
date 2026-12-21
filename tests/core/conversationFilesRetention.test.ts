@@ -855,11 +855,14 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       await launch1.core.close();
     }
 
-    // Launch 2 (switch OFF!):
+    // Launch 2:
     // 1) Delete Clean Note (no leftovers) -> ZERO files-clear-failed Activity!
-    // 2) Lock convDel and convMind (on non-root POSIX) or test store failure -> deleteNoteConversation and deleteMind
-    //    both succeed without throwing, record files-clear-failed (tool: null), mark pendingClear: true!
+    // 2) After startup reach sync settles, lock convDel and convMind (on non-root POSIX) ->
+    //    deleteNoteConversation and deleteMind both succeed without throwing, record
+    //    files-clear-failed (tool: null), and mark pendingClear: true!
     // 3) Unlock -> next sweep just 1 second later (well before 1 hour!) removes BOTH leftovers!
+    const syncedAtStart = new Set<string>();
+    const startupSynced = makeGate();
     const launch2 = await launchCoreEnv({
       dataDir,
       conversationsDir,
@@ -867,11 +870,25 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
       conversationFiles: false,
       nowMs: () => nowMs,
       bounds: { idleMs: CONVERSATION_FILES_IDLE_MS, sweepMs: 60_000 },
+      storeOverride: (base) => ({
+        ...base,
+        async sync(key, ...rest) {
+          try {
+            return await base.sync(key, ...rest);
+          } finally {
+            syncedAtStart.add(key);
+            if (syncedAtStart.has(convDel) && syncedAtStart.has(convMind)) {
+              startupSynced.open();
+            }
+          }
+        },
+      }),
     });
     const convDelDir = join(conversationsDir, convDel);
     const convMindDir = join(conversationsDir, convMind);
     const canChmod = !isRoot() && process.platform !== "win32";
     try {
+      await Promise.all([launch2.startupSweep, startupSynced.shut]);
       // C13 clean case: deleting a Note with no leftovers records ZERO files-clear-failed Activity.
       await launch2.core.deleteMind(convCleanMindId);
       const cleanActivity = await launch2.core.listAgentActivity(launch2.pairing.id);
@@ -881,9 +898,9 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
         await chmod(convDelDir, 0o500);
         await chmod(convMindDir, 0o500);
 
-        // C13 + C12: permanent delete of conversation whose switch-on leftover fails to remove
+        // C13 + C12: permanent delete of conversation whose leftover fails to remove
         await launch2.core.deleteNoteConversation(convDel);
-        // C13 + C12: deleting Note whose switch-on leftover fails to remove
+        // C13 + C12: deleting Note whose leftover fails to remove
         await launch2.core.deleteMind(mindFailId);
 
         const failActivity = (await launch2.core.listAgentActivity(launch2.pairing.id)).filter(

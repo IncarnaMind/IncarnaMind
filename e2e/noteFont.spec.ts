@@ -110,7 +110,7 @@ for (const { language, width } of [
     await window.keyboard.type(words.line);
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
-      target: "reply",
+      target: "note",
       entries: [
         {
           docId,
@@ -119,8 +119,7 @@ for (const { language, width } of [
         },
       ],
     });
-    await askNoteOwnAi(window, "When do spring tides happen?", { openReply: true });
-    await pointAndClick(window, window.getByTestId("note-column-put-in-note").last());
+    await askNoteOwnAi(window, "When do spring tides happen?");
     await expect(editor.getByTestId("citation").first()).toBeVisible();
 
     // A footnote of the User's own, written in its popover; then a table under the first line.

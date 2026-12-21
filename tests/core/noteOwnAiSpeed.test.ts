@@ -201,7 +201,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     ).toBe(false);
   });
 
-  it.each([false, true])(
+  it.each([true])(
     "preloads check_mind_yourself for non-sealed clients, omits check_this_note, and lands verdicts on turn 1 (conversation files %s)",
     async (files) => {
       let toolsListed: string[] = [];
@@ -348,7 +348,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
     expect(runs[1]?.prompt).not.toContain("<preloaded-check-data>");
   });
 
-  it.each([false, true])(
+  it.each([true])(
     "signals done on cleanly cited propose_changes, holds done back for uncited/unconfirmed citations, and marks applied writes landed (conversation files %s)",
     async (files) => {
       const proposeState: {
@@ -893,9 +893,6 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       await core.askInNote({ mindId, words });
       await waitDone(i + 1);
       expect(runs[i]?.prompt, `prompt for "${words}"`).not.toContain("<preloaded-check-data>");
-      expect(runs[i]?.prompt, `order sentence for "${words}"`).toContain(
-        "Follow the order the User asks for",
-      );
     }
 
     // Now test an input that DOES attach the offer, where the AI ignores it and replies directly.
@@ -1060,7 +1057,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
   });
 
   // protects=when the Check button runs before the AI reports on its preloaded offer, nothing is marked twice or lost: full-take refuses with taskChanged and partial-batch take marks only unclaimed sentences (#4213, #4392); fails_when=a sentence is marked twice, lost, or the AI is not told to call check_mind_yourself
-  it.each([false, true])(
+  it.each([true])(
     "handles Check button pressed before the AI reports on its preloaded offer (full-take and partial overlap, conversation files %s)",
     async (files) => {
       // Part A: Check button already drew and marked all 3 sentences before AI reports on offer
@@ -1398,7 +1395,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
   );
 
   // protects=when the AI reports on its preloaded offer first, pressing Check afterwards shares the live CheckShare and draws only what is left (#4213, #4392); fails_when=Check button re-checks sentences already reported or held by the conversation
-  it.each([false, true])(
+  it.each([true])(
     "shares the remaining sentences with the Check button when the AI reports on its preloaded offer first (conversation files %s)",
     async (files) => {
       const paragraphs = Array.from(

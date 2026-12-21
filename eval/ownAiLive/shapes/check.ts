@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveShapeCase } from "../fixtures";
 import type { LiveShape } from "../shapeRegistry";
@@ -49,25 +49,38 @@ export const shape: LiveShape = {
     matchNote: (promptText) => CHECK_RE.test(promptText),
     async handleNote({ session, sessionId, mindId, zh, emitReply, helpers }) {
       if (!session.mcp) return;
-      const found = await session.mcp.callTool("search", {
-        query: zh
-          ? "Northwind 营收 营业利润率 员工 鹿特丹"
-          : "Northwind revenue operating margin staff Rotterdam",
-        cited: true,
-      });
-      const passages = (found.passages as Record<string, unknown>[] | undefined) ?? [];
-      const docIds = [...new Set(passages.map((p) => String(p.documentId ?? "")).filter(Boolean))];
-      const allPassages = [...passages];
-      for (const documentId of docIds) {
-        const read = await session.mcp.callTool("read_passages", { documentId, cited: true });
-        allPassages.push(...((read.passages as Record<string, unknown>[] | undefined) ?? []));
+      const indexPath = join(session.cwd, "library", "INDEX.txt");
+      const files: { file: string; lines: string[] }[] = [];
+      if (existsSync(indexPath)) {
+        const index = readFileSync(indexPath, "utf8");
+        for (const [, raw] of index.matchAll(/^- ([^|\n]+?) \|/gm)) {
+          const trimmed = (raw ?? "").trim();
+          if (!trimmed) continue;
+          const file = trimmed.startsWith("library/") ? trimmed : `library/${trimmed}`;
+          const full = join(session.cwd, file);
+          if (existsSync(full)) {
+            files.push({
+              file,
+              lines: readFileSync(full, "utf8")
+                .split("\n")
+                .map((l) => l.trim())
+                .filter((l) => l !== "" && !l.startsWith("#") && !l.startsWith("[")),
+            });
+          }
+        }
       }
-      const handles = helpers.extractHandles(allPassages);
-      const revCite = helpers.findHandle(handles, zh ? "4820 万美元" : "$48.2 million");
-      const marginCite = helpers.findHandle(handles, "18.4%");
-      const staffCite = helpers.findHandle(handles, "1,420");
-      const solarCite = helpers.findHandle(handles, "22%");
-      const onTimeCite = helpers.findHandle(handles, "96.7%");
+      const fileCite = (needle: string): { file: string; quote: string } | null => {
+        for (const entry of files) {
+          const hit = entry.lines.find((line) => line.includes(needle));
+          if (hit) return { file: entry.file, quote: hit };
+        }
+        return null;
+      };
+      const revCite = fileCite(zh ? "4820 万美元" : "$48.2 million");
+      const marginCite = fileCite("18.4%");
+      const staffCite = fileCite("1,420");
+      const solarCite = fileCite("22%");
+      const onTimeCite = fileCite("96.7%");
 
       let checked = await session.mcp.callTool("check_mind_yourself", { mindId });
       // Under Antigravity's result bound the rules come first, in parts with no sentence (#4339).
@@ -91,17 +104,19 @@ export const shape: LiveShape = {
       let finalCounts: CountsShape | null = null;
       while (sentences.length > 0) {
         const results = sentences.map((s) => {
-          const cites: string[] = [];
-          if (s.text.includes("48.2") || s.text.includes("4820")) cites.push(revCite);
-          if (s.text.includes("18.4")) cites.push(marginCite);
-          if (s.text.includes("1,420") || s.text.includes("1420")) cites.push(staffCite);
-          if (s.text.includes("96.7")) cites.push(onTimeCite);
-          if (s.text.includes("22%")) cites.push(solarCite);
-          const uniqueCites = [...new Set(cites.filter(Boolean))];
+          const cites: { file: string; quote: string }[] = [];
+          if ((s.text.includes("48.2") || s.text.includes("4820")) && revCite) cites.push(revCite);
+          if (s.text.includes("18.4") && marginCite) cites.push(marginCite);
+          if ((s.text.includes("1,420") || s.text.includes("1420")) && staffCite) {
+            cites.push(staffCite);
+          }
+          if (s.text.includes("96.7") && onTimeCite) cites.push(onTimeCite);
+          if (s.text.includes("22%") && solarCite) cites.push(solarCite);
+          if (cites.length === 0 && staffCite) cites.push(staffCite);
           return {
             n: s.n,
             verdict: "supported",
-            cites: uniqueCites.length > 0 ? uniqueCites : staffCite ? [staffCite] : [],
+            cites,
           };
         });
         const reported = await session.mcp.callTool("report_check", { mindId, task, results });
