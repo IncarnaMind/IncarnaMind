@@ -533,11 +533,6 @@ export function SelectionMenu({
     }
   };
 
-  const handOff = () => {
-    edit?.handOff?.(editor, field.text);
-    hideMenu(editor);
-  };
-
   const linkField = linking && (
     <LinkField
       anchor={linking.anchor}
@@ -797,7 +792,6 @@ export function SelectionMenu({
                     field={field}
                     keys={shortcutLabel("composer.focus")}
                     onLeave={leaveField}
-                    onHandOff={handOff}
                   />
                 )}
               </div>

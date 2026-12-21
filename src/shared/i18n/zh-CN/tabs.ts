@@ -26,7 +26,7 @@ export const messages = {
   "tabs.menu.splitView": "分栏视图",
   "tabs.menu.unpin": "取消置顶",
   "tabs.new": "新建笔记（{shortcut}）",
-  "tabs.new.about": "新建笔记：写作并向文档提问（{shortcut}）",
+  "tabs.new.about": "新建笔记：写作并向你的 AI 提问（{shortcut}）",
   "tabs.notice.maxGroups": "最多只能并排三栏。",
   "tabs.notice.merged": "空间不够，各栏合为一栏。加宽窗口即可恢复。",
   "tabs.notice.noGroup": "还没有第 {n} 栏。{shortcut} 可把当前标签页拆分到右侧。",
@@ -37,5 +37,5 @@ export const messages = {
   "tabs.resize": "调整各栏宽度：← 和 → 也可移动；双击可让各栏等宽",
   "tabs.tabMenu": "“{title}”的更多操作",
   "tabs.unpin": "取消置顶“{title}”",
-  "tabs.writing": "正在生成回答",
+  "tabs.writing": "AI 正在处理",
 } satisfies Record<keyof typeof english, string>;

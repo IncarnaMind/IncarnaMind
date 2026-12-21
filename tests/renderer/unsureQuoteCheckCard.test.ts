@@ -208,7 +208,6 @@ async function renderCard(options: {
         onFix: noop,
         onFindSources: noop,
         onSearchWeb: noop,
-        onTurnOnWebSearch: noop,
         onRemove: noop,
         onMatchesPage: (quote: CitationAttributes) =>
           confirmScanQuote(live, marks.claimByKey(live.state, markKey), quote),

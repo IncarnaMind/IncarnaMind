@@ -1,9 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
 import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
   acceptPlainTextKeys,
@@ -108,22 +110,18 @@ const TITLES = {
 
 const JOBS = {
   en: [
-    "Answers and writing",
-    "Quick tasks",
+    "Checks, edits and meetings",
     "Checking sentences",
-    "Reading images",
+    "Check what your own AI writes",
     "Meeting transcription",
     "Document search",
-    "Search the web in Answers",
   ],
   "zh-CN": [
-    "回答和写作",
-    "快速任务",
+    "核对、编辑和会议",
     "核对句子",
-    "读取图片",
+    "自动核对你自己的 AI 写入的内容",
     "会议转写",
     "文档搜索",
-    "回答时搜索网页",
   ],
 } as const;
 
@@ -176,13 +174,11 @@ for (const width of [1440, 900] as const) {
 /** Every picker that chooses a job's model or service, by the job it chooses for. */
 const JOB_PICKERS = {
   answers: "model-default-chatModel",
-  quick: "model-default-quickTasksModel",
   checks: "check-decision-switch",
-  images: "model-default-imageModel",
+  checkWrites: "check-writes-switch",
   transcription: "meetings-route",
   search: "embedding-model",
   rerank: "rerank-choice",
-  web: "web-search-switch",
 } as const;
 
 // protects=each job is chosen in one place: Settings › AI has each job's picker once, and no other Settings page has any; fails_when=a page keeps or gains a second place to choose a job; no_claim=what the pickers offer.
@@ -246,10 +242,6 @@ test("each job's picker chooses, and keeps it", async () => {
       "Your keys · billed to the key",
     );
     await choose(answers, `${server}\nlocal-b`);
-    // The jobs that follow Answers say so, and each can have its own.
-    const quick = jobs.getByTestId("model-default-quickTasksModel");
-    await expect(quick.locator("option:checked")).toHaveText(/^Follows Answers · /);
-    await choose(quick, `${server}\nlocal-a`);
 
     await choose(jobs.getByTestId("meetings-route"), "openai");
 
@@ -265,36 +257,26 @@ test("each job's picker chooses, and keeps it", async () => {
     await confirm.getByTestId("embedding-confirm-switch").click();
     await expect(search).toHaveValue("openai");
 
-    await jobs.getByTestId("web-search-switch").check();
-
     await closeSettings(window);
     const kept = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const settings = await bridge.getSettings();
       return {
         answers: settings.user.chatModel,
-        quick: settings.user.quickTasksModel,
         route: settings.device.transcriptionRoute,
-        web: settings.user.webSearch,
         search: (await bridge.getEmbeddingSettings()).provider,
       };
     });
     expect(kept).toMatchObject({
       answers: { providerId: server, modelId: "local-b" },
-      quick: { providerId: server, modelId: "local-a" },
       route: "openai",
-      web: true,
       search: { kind: "openai", hasApiKey: true },
     });
 
     const again = (await openSettings(window, "ai")).getByTestId("ai-jobs");
     await expect(again.getByTestId("model-default-chatModel")).toHaveValue(`${server}\nlocal-b`);
-    await expect(again.getByTestId("model-default-quickTasksModel")).toHaveValue(
-      `${server}\nlocal-a`,
-    );
     await expect(again.getByTestId("meetings-route")).toHaveValue("openai");
     await expect(again.getByTestId("embedding-model")).toHaveValue("openai");
-    await expect(again.getByTestId("web-search-switch")).toBeChecked();
 
     // One row for OpenAI says what its one key does now: it transcribes and searches too.
     const openai = row(window.getByTestId("settings"), "OpenAI").getByTestId("provider-row-status");
@@ -308,21 +290,6 @@ test("each job's picker chooses, and keeps it", async () => {
   }
 });
 
-// protects=Reading images keeps a model of its own, apart from Answers; fails_when=it isn't kept, or Answers changes with it; no_claim=which models read images.
-test("Reading images keeps its own choice", async () => {
-  const window = await launch();
-  const ids = await twoKeys(window);
-  const settings = await openSettings(window, "ai");
-  const images = settings.getByTestId("model-default-imageModel");
-  await expect(images.locator("option:checked")).toHaveText("Follows Answers · GPT-6 Luna");
-  await images.selectOption(`${ids.openai}\ngpt-6-luna`);
-  await closeSettings(window);
-  const again = await openSettings(window, "ai");
-  await expect(again.getByTestId("model-default-imageModel")).toHaveValue(
-    `${ids.openai}\ngpt-6-luna`,
-  );
-});
-
 // protects=a key row says what it is used for today and whether it works, and one nothing uses says "not used yet" and what it can do, in both languages; fails_when=a row claims a use it doesn't have, or says nothing of its state; no_claim=the order of the rows.
 test("a key's row says its use and its state, and “not used yet”", async () => {
   const window = await launch();
@@ -331,11 +298,11 @@ test("a key's row says its use and its state, and “not used yet”", async () 
   const openai = row(settings, "OpenAI");
   const anthropic = row(settings, "Anthropic");
   await expect(openai.getByTestId("provider-row-status")).toHaveText(
-    /^Your key · Used for Answers/,
+    /^Your key · Used for checks, edits and meetings/,
   );
   await expect(openai.getByTestId("account-state")).toHaveText("Key works");
   await expect(anthropic.getByTestId("provider-row-status")).toHaveText(
-    "Your key · Not used yet · can answer",
+    "Your key · Not used yet · can check, edit and help in calls",
   );
   await expect(anthropic.getByTestId("account-state")).toHaveText("Key works");
   await expect(settings.getByTestId("built-in-row-status")).toContainText(
@@ -343,7 +310,7 @@ test("a key's row says its use and its state, and “not used yet”", async () 
   );
   await setLanguage(window, "zh-CN");
   await expect(anthropic.getByTestId("provider-row-status")).toHaveText(
-    "你的密钥 · 尚未使用 · 可用于回答",
+    "你的密钥 · 尚未使用 · 可用于核对、编辑和辅助通话",
   );
   await expect(openai.getByTestId("account-state")).toHaveText("密钥可用");
 });
@@ -352,14 +319,20 @@ test("a key's row says its use and its state, and “not used yet”", async () 
 test("Local mode: the pickers offer only what runs here, and cloud rows are paused", async () => {
   const window = await launch();
   const ids = await twoKeys(window);
-  await window.evaluate(async () => {
+  await window.evaluate(async (anthropicId) => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model", keepDefault: true });
-  });
+    await bridge.setChatModelInMenu({
+      providerId: anthropicId,
+      modelId: "claude-haiku-5-5",
+      inMenu: true,
+    });
+  }, ids.anthropic);
   const settings = await openSettings(window, "ai");
   const jobs = settings.getByTestId("ai-jobs");
-  const quick = jobs.getByTestId("model-default-quickTasksModel");
-  const cloud = quick.locator(`option[value^="${ids.openai}"]`);
+  const mainModel = jobs.getByTestId("model-default-chatModel");
+  // OpenAI is the current model (stays shown); Anthropic is an unchosen cloud option and hides in Local mode.
+  const cloud = mainModel.locator(`option[value^="${ids.anthropic}"]`);
   await expect(cloud).toHaveCount(1);
 
   await pointAndClick(window, settings.getByTestId("local-only"));
@@ -456,7 +429,7 @@ test("a plan and a key for the same model: the key's row says the plan is the on
     });
     const settings = await openSettings(window, "ai");
     await expect(row(settings, "ChatGPT plan").getByTestId("provider-row-status")).toHaveText(
-      /^Used for Answers/,
+      /^Used for checks, edits and meetings/,
     );
     await expect(row(settings, "ChatGPT plan").getByTestId("account-state")).toHaveText(
       "Signed in",
@@ -482,7 +455,7 @@ test("a local runtime says “Running”, and “Not running” once it stops", 
     let settings = await openSettings(window, "ai");
     await expect(row(settings, "Ollama").getByTestId("account-state")).toHaveText("Running");
     await expect(row(settings, "Ollama").getByTestId("provider-row-status")).toHaveText(
-      /^On this computer · Used for Answers/,
+      /^On this computer · Used for checks, edits and meetings/,
     );
     await closeSettings(window);
 
@@ -490,7 +463,7 @@ test("a local runtime says “Running”, and “Not running” once it stops", 
     settings = await openSettings(window, "ai");
     await expect(row(settings, "Ollama").getByTestId("account-state")).toHaveText("Not running");
     await expect(row(settings, "Ollama").getByTestId("provider-row-status")).toHaveText(
-      /^On this computer · Used for Answers/,
+      /^On this computer · Used for checks, edits and meetings/,
     );
   } finally {
     ollama.server.close();
@@ -589,4 +562,73 @@ test("an older Document search key is named under its company's row, and the acc
     return bridge.getOlderKeys();
   });
   expect(left).toEqual([]);
+});
+
+// protects=a profile from an earlier alpha storing quickTasksModel, imageModel, webSearch on and a web-search permission opens Settings › AI and Privacy with no error, and still lets the User take the web-search permission back (#4891); fails_when=either page errors, a removed job row appears, or the earlier web-search permission can't be revoked
+test("earlier alpha settings and web-search permission open Settings › AI and Privacy cleanly (#4891)", async () => {
+  const first = await launch();
+  const ids = await twoKeys(first);
+  const serviceId = await first.evaluate(async (id) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const provider = (await bridge.listChatProviders()).find((each) => each.id === id);
+    return provider?.service?.id ?? null;
+  }, ids.openai);
+  expect(serviceId).toBeTruthy();
+  await app?.close();
+  app = null;
+
+  const db = openDatabase(join(dataDir, "incarnamind.db"));
+  const at = new Date().toISOString();
+  const legacyChoice = JSON.stringify({ providerId: ids.openai, modelId: "gpt-6-luna" });
+  db.run(
+    "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    [randomUUID(), "quickTasksModel", legacyChoice, at, at],
+  );
+  db.run(
+    "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    [randomUUID(), "imageModel", legacyChoice, at, at],
+  );
+  db.run(
+    "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+    [randomUUID(), "webSearch", "true", at, at],
+  );
+  db.run(
+    `INSERT INTO data_flow_consents
+       (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      randomUUID(),
+      "web-search",
+      serviceId as string,
+      "OpenAI",
+      "accepted",
+      JSON.stringify(["web-searches"]),
+      0,
+      at,
+      at,
+    ],
+  );
+  db.close();
+
+  const window = await launch();
+  const settings = await openSettings(window, "ai");
+  await expect(settings.getByTestId("model-default-chatModel")).toBeVisible();
+  await expect(settings.getByTestId("model-default-quickTasksModel")).toHaveCount(0);
+  await expect(settings.getByTestId("model-default-imageModel")).toHaveCount(0);
+  await expect(settings.getByTestId("web-search-switch")).toHaveCount(0);
+  await expect(window.getByTestId("error-banner")).toHaveCount(0);
+
+  await settings.getByTestId("settings-nav-privacy").click();
+  const privacy = settings.getByTestId("privacy-settings");
+  await expect(privacy).toBeVisible();
+  const openaiService = privacy.locator(
+    `[data-testid="data-service"][data-service-id="${serviceId}"]`,
+  );
+  await expect(openaiService).toBeVisible();
+  await openaiService.getByTestId("data-service-decision-details").click();
+  const webFlow = openaiService.getByTestId("data-flow").filter({ hasText: "Web search" });
+  await expect(webFlow).toHaveCount(1);
+  await webFlow.getByTestId("data-flow-revoke").click();
+  await expect(webFlow).toHaveCount(0);
+  await expect(window.getByTestId("error-banner")).toHaveCount(0);
 });

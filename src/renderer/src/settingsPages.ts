@@ -17,7 +17,6 @@ export type SettingsTarget =
   | "author-name"
   | "local-mode"
   | "spending-cap"
-  | "web-search"
   | "chat-model"
   | "add-provider"
   | "meeting-templates"

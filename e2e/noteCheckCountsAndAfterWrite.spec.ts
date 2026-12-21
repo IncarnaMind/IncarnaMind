@@ -92,7 +92,7 @@ async function expectCheckWritesOff(window: Page, language: "en" | "zh-CN") {
   const settings = await openSettings(window, "ai");
   await setLanguage(window, language);
   const row = settings.getByTestId("check-writes-settings");
-  await expect(row).toContainText(translate(language, "ai.jobs.checkWrites.ownAi"));
+  await expect(row).toContainText(translate(language, "ai.jobs.checkWrites"));
   await expect(row.getByTestId("check-writes-switch")).not.toBeChecked();
   await window.keyboard.press("Escape");
   await expect(settings).toBeHidden();

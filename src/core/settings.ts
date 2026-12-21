@@ -156,8 +156,6 @@ const userScope: Scope<UserSettings> = {
   defaults: {
     language: "system",
     chatModel: null,
-    quickTasksModel: null,
-    imageModel: null,
     callHelpModel: "answers",
     suggestWhileWriting: false,
     leaveOutOwnFiles: true,
@@ -173,7 +171,6 @@ const userScope: Scope<UserSettings> = {
     authorName: null,
     personId: null,
     monthlyCap: null,
-    webSearch: false,
     keepWebPageLook: false,
     citationNumbers: false,
     recentCitationStyles: [],
@@ -184,8 +181,6 @@ const userScope: Scope<UserSettings> = {
   validators: {
     language: isLanguagePreference,
     chatModel: isModelSetting,
-    quickTasksModel: isModelSetting,
-    imageModel: isModelSetting,
     callHelpModel: (value): value is CallHelpModel =>
       CALL_HELP_MODELS.some((each) => each === value),
     suggestWhileWriting: isBoolean,
@@ -195,7 +190,6 @@ const userScope: Scope<UserSettings> = {
     authorName: (value): value is string | null => value === null || isNonBlankText(value),
     personId: (value): value is string | null => value === null || isNonBlankText(value),
     monthlyCap: (value): value is MonthlyCap | null => value === null || isMonthlyCap(value),
-    webSearch: isBoolean,
     keepWebPageLook: isBoolean,
     citationNumbers: isBoolean,
     recentCitationStyles: isRecentStyles,

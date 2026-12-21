@@ -49,7 +49,6 @@ const PAGES = [
       "ai-jobs",
       "ai-document-search",
       "rerank-settings",
-      "web-search-settings",
       "your-providers",
       "built-in-row",
       "ai-limits",
@@ -216,7 +215,7 @@ test("signed in with ChatGPT, the plan's model is chosen in one place: the Answe
     await expect(settings.getByTestId("provider-row").getByTestId("account-state")).toHaveText(
       "Signed in",
     );
-    const model = settings.getByRole("combobox", { name: "Answers and writing" });
+    const model = settings.getByRole("combobox", { name: "Checks, edits and meetings" });
     await expect(model.locator("optgroup")).toHaveAttribute(
       "label",
       "Included in your ChatGPT plan",

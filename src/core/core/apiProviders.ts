@@ -144,8 +144,6 @@ export function apiProviders(
     testChatConnection: (input) => loggingTest("chat")(chat.test(input)),
     testChatProvider: (providerId) => loggingTest("chat")(chat.testProvider(providerId)),
     getModelRoles: async () => ({
-      quickTasks: chat.quickTasksModel(),
-      images: chat.imageModel(),
       callHelp: offeredHelp(chat.modelInUse(null)),
     }),
     getChatReadiness: () => chat.readiness(),

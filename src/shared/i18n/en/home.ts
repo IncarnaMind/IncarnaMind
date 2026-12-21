@@ -21,7 +21,6 @@ export const messages = {
   "home.next.exported": "Sent as Word {time} · Open",
   "home.next.look": "{count} need a look in “{mind}”",
   "home.next.unread": "“{mind}” · {files}",
-  "home.next.write": "Write the Answer as a note",
   "home.reading": "{count} Documents being read",
   "home.reading.one": "1 Document being read",
   "home.recent": "Recent",

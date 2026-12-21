@@ -9,7 +9,6 @@ import type { RouteWayBack, SignInRoute } from "../../core/providers/signInRoute
 import { signInToClaudeAgain } from "./claudeSignIn";
 import { signInToCopilotAgain } from "./copilotSignIn";
 import { core } from "./core";
-import { requestModelMenu } from "./modelMenu";
 import type { SettingsPage, SettingsTarget } from "./settingsPages";
 import { useAppStore } from "./store";
 
@@ -37,7 +36,7 @@ export function wayBackRun(
     case "try-again":
       return line.onRetry;
     case "use-another-model":
-      return requestModelMenu;
+      return () => line.onOpenSettings("ai", "chat-model");
   }
 }
 
