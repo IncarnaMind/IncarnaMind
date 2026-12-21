@@ -336,7 +336,8 @@ export interface MeetingFillStretch {
  * - "not-allowed": the User hasn't allowed sending to the model's service yet (`service`);
  * - "no-model": no model is set up, or it needs a key or a sign-in;
  * - "model-removed": the Note's own model, on this computer, was removed, and the default is in the
- *   cloud: nothing is sent until the User picks a model in the Note or closes the composer's line;
+ *   cloud: nothing is sent automatically; Try again forgets the removed pick and uses `model`
+ *   (the model in Settings), on the same consent path as any other Note;
  * - "no-transcript": the Transcript has no lines;
  * - "added": a voice memo's tidied note had words that weren't said.
  */
@@ -366,7 +367,7 @@ export interface MeetingFillProblem {
   agent?: string;
   /** For "model" from the provider: its error's kind, which the line may word as an Answer's does. */
   error?: ProviderErrorKind;
-  /** With `error`: the model the fill asked. */
+  /** For "model" (with `error`): the model the fill asked. For "model-removed": the model in Settings that Try again uses. */
   model?: ChatModelChoice;
 }
 

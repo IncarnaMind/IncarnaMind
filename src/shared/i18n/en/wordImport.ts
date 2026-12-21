@@ -1,5 +1,6 @@
 export const messages = {
-  "wordImport.addOriginal": "Also add the original to the Library, so Answers can cite it",
+  "wordImport.addOriginal":
+    "Also add the original to the Library, so checks and your AI can cite it",
   "wordImport.addToLibrary": "Add to Library",
   "wordImport.asDocument": "Add as a Document instead",
   "wordImport.cancel": "Cancel",
@@ -31,7 +32,8 @@ export const messages = {
   "wordImport.keptChange.paragraphMark": "paragraph marks ({count})",
   "wordImport.keptChange.row": "table rows ({count})",
   "wordImport.newerDraft": "A newer draft of “{name}”? Keep both as versions",
-  "wordImport.notAdded": "“{name}” couldn’t be added to the Library, so Answers can’t cite it.",
+  "wordImport.notAdded":
+    "“{name}” couldn’t be added to the Library, so checks and your AI can’t cite it.",
   "wordImport.openOriginal": "Open the original",
   "wordImport.others": "It has changes or comments by {names}.",
   "wordImport.othersMore": "{count} more",
@@ -56,7 +58,8 @@ export const messages = {
   "wordImport.report.kept": "Kept as is: {list}.",
   "wordImport.report.keptChanges": "Changes kept as they are, to accept or reject in Word: {list}.",
   "wordImport.someoneElse": "Someone else’s",
-  "wordImport.someoneElse.note": "The assistant then asks before writing or sending anything.",
+  "wordImport.someoneElse.note":
+    "Marks these words as someone else’s rather than your own writing.",
   "wordImport.title": "Import a Word file",
   "wordImport.whose": "Whose document is this?",
 } as const satisfies Record<string, string>;

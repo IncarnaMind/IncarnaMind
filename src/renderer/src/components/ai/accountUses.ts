@@ -3,7 +3,6 @@ import type {
   ChatProvider,
   CheckDecisionStatus,
   EmbeddingProvider,
-  ModelRoles,
   RerankSettings,
   TranscriptionRoute,
   TranscriptionServiceStatus,
@@ -11,24 +10,9 @@ import type {
 import { DECISION_HOST_ENTRIES } from "../../../../core/providers/catalog/decisions";
 
 /** A job an account or key does today, in the order a row lists them. */
-export type AccountJob =
-  | "answers"
-  | "quick"
-  | "checks"
-  | "images"
-  | "transcription"
-  | "search"
-  | "rerank";
+export type AccountJob = "answers" | "checks" | "transcription" | "search" | "rerank";
 
-const ORDER: readonly AccountJob[] = [
-  "answers",
-  "quick",
-  "checks",
-  "images",
-  "transcription",
-  "search",
-  "rerank",
-];
+const ORDER: readonly AccountJob[] = ["answers", "checks", "transcription", "search", "rerank"];
 
 /** One row of Accounts and keys: a saved provider, a key kept for one job, or the built-in models. */
 export type AccountRowKey =
@@ -61,7 +45,6 @@ const accountRow = (
 export function accountUses({
   providers,
   chatModel,
-  roles,
   checkDecision,
   transcriptionRoute,
   services,
@@ -70,7 +53,6 @@ export function accountUses({
 }: {
   providers: readonly ChatProvider[];
   chatModel: ChatModelChoice | null;
-  roles: ModelRoles | null;
   /** The decision model for checks, as Checking sentences shows it; null with none to show. */
   checkDecision: CheckDecisionStatus | null;
   transcriptionRoute: TranscriptionRoute | null;
@@ -100,8 +82,6 @@ export function accountUses({
   };
 
   add(saved(chatModel), "answers");
-  add(saved(roles?.quickTasks), "quick");
-  add(saved(roles?.images), "images");
 
   if (checkDecision?.reads) {
     const host = DECISION_HOST_ENTRIES[checkDecision.model.host];

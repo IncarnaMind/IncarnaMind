@@ -1,7 +1,7 @@
 import type { messages as english } from "../en/privacy";
 
 export const messages = {
-  "privacy.aiUse.body": "记录 AI 的写入、回答、搜索和核对。",
+  "privacy.aiUse.body": "记录 AI 的写入、编辑、搜索和核对。",
   "privacy.aiUse.clear": "清除记录",
   "privacy.aiUse.cleared": "已清除 AI 使用记录。",
   "privacy.aiUse.entries": "共 {count} 条",
@@ -12,7 +12,7 @@ export const messages = {
   "privacy.changeAnyTime": "你可以随时在“设置”的“隐私”中更改。",
   "privacy.crashReports.body": "开启前不会发送，也绝不含你的文字。",
   "privacy.crashReports.body.details":
-    "报告包含错误内容、出错的代码位置和时间、应用版本、操作系统及其版本、电脑的芯片类型和型号系列、处理器数量和内存大小，以及 IncarnaMind 运行所用的 Electron、Chrome 和 Node 版本。文件路径、文档文本、笔记、问题和回答都会先移除，也不会保存 IP 地址。",
+    "报告包含错误内容、出错的代码位置和时间、应用版本、操作系统及其版本、电脑的芯片类型和型号系列、处理器数量和内存大小，以及 IncarnaMind 运行所用的 Electron、Chrome 和 Node 版本。文件路径、文档文本、笔记和对话都会先移除，也不会保存 IP 地址。",
   "privacy.crashReports.title": "崩溃报告",
   "privacy.crashReports.toggle": "发送崩溃报告",
   "privacy.flows.allow": "允许",
@@ -47,8 +47,8 @@ export const messages = {
   "privacy.runtimeFolder":
     "Microsoft 的模型运行库在这台电脑上的一个文件夹里保存了使用数据，早期版本的 IncarnaMind 可能也写入过。可以放心删除。",
   "privacy.screen.body": "只在本机读取你选择的窗口。",
-  "privacy.screen.sendsPicture": "问题需要看图时，还可能发送一张画面。",
-  "privacy.screen.sendsText": "你提问时，屏幕文字可能发给所选模型。",
+  "privacy.screen.sendsPicture": "通话中针对画面提问时，还可能发送一张截图。",
+  "privacy.screen.sendsText": "通话助手可能将屏幕文字发给所选模型。",
   "privacy.screen.stop": "停止会议录音后，截取的画面和识别出的文字会被删除。",
   "privacy.screen.title": "共享屏幕",
 
@@ -56,12 +56,12 @@ export const messages = {
   "privacy.tabs.privacy": "隐私",
   "privacy.traffic.chatgpt-sign-in": "使用 ChatGPT 登录",
   "privacy.traffic.chatgpt-sign-in.tip":
-    "通过 OpenAI 登录、续期和退出登录，读取 OpenAI 的签名密钥和订阅可用的模型。提问属于上面的对话数据流。",
+    "通过 OpenAI 登录、续期和退出登录，读取 OpenAI 的签名密钥和订阅可用的模型。请求走上面的数据流。",
   "privacy.traffic.claude-sign-in": "使用 Claude 账号登录",
-  "privacy.traffic.claude-sign-in.tip": "通过 Anthropic 登录并续期。提问属于上面的对话数据流。",
+  "privacy.traffic.claude-sign-in.tip": "通过 Anthropic 登录并续期。请求走上面的数据流。",
   "privacy.traffic.copilot-sign-in": "用 GitHub 登录 Copilot",
   "privacy.traffic.copilot-sign-in.tip":
-    "通过 GitHub 登录并续期，读取你的账号名称和订阅可用的模型。提问属于上面的对话数据流。",
+    "通过 GitHub 登录并续期，读取你的账号名称和订阅可用的模型。请求走上面的数据流。",
   "privacy.traffic.embedding-model": "下载搜索模型",
   "privacy.traffic.embedding-model.tip": "内置搜索模型只下载一次，在第一次有文档需要它时下载。",
   "privacy.traffic.intro": "这些服务不会收到你的任何内容。",
@@ -93,7 +93,7 @@ export const messages = {
   "privacy.traffic.update-check.toggle": "自动检查更新",
   "privacy.traffic.usage-data": "使用数据",
   "privacy.traffic.usage-data.tip":
-    "匿名事件，仅在开启时发送：用了哪些功能、在哪里卡住，并带上随机的安装 ID。绝不包括你的文档、文档名、问题、回答或输入内容。",
+    "匿名事件，仅在开启时发送：用了哪些功能、在哪里卡住，并带上随机的安装 ID。绝不包括你的文档、文档名、笔记或输入内容。",
   "privacy.usageData.details": "所有事件和字段",
   "privacy.usageData.localMode": "已关闭：已开启“所有内容都留在这台电脑上”。",
   "privacy.usageData.resetDone": "已重置：之后的事件会带上新的 ID。",

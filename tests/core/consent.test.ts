@@ -111,7 +111,7 @@ describe("Choosing a service is the consent (ADR-0022)", () => {
     ]);
   });
 
-  test("a User who allowed Chat before its line named the Document names, another Mind and the live Transcript is asked once more, for those alone", async () => {
+  test("a User who allowed Meetings and call help before its line named the Document names, live Transcript and pictures is asked once more, for those alone", async () => {
     const dataDir = await createTempDataFolder();
     const { core, models } = await startWithModel(dataDir);
     await core.saveChatProvider(OPENAI);
@@ -132,14 +132,7 @@ describe("Choosing a service is the consent (ADR-0022)", () => {
       }),
     );
     const first = await askAndWaitForConsent(core);
-    expect(first.request.newKinds).toEqual([
-      "document-names",
-      "other-minds",
-      "note-catalogue",
-      "live-transcript",
-      "pictures",
-      "analysis-results",
-    ]);
+    expect(first.request.newKinds).toEqual(["document-names", "live-transcript", "pictures"]);
     await core.respondToConsent(first.request.requestId, true);
     expect(await first.result).toMatchObject({ modelId: "gpt-5.4-mini" });
 

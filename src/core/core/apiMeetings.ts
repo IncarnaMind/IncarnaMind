@@ -80,6 +80,7 @@ export function apiMeetings(
     meetingOffers,
     meetings,
     noteTimeOf,
+    retryMeetingFill,
     quickNoteDrafts,
     recordsOrPaused,
     screens,
@@ -112,7 +113,7 @@ export function apiMeetings(
       return meetings.get(meeting.id);
     },
     stopMeetingNotes: async (meetingId) => meetingFill.stop(meetings.get(meetingId).id),
-    fillMeetingNotes: async (meetingId) => meetingFill.retry(meetings.get(meetingId).id),
+    fillMeetingNotes: async (meetingId) => retryMeetingFill(meetings.get(meetingId).id),
     undoMeetingFill: async (meetingId) => meetingFill.undo(meetings.get(meetingId).id),
     followMeetingFillUndo: async (input) => {
       const invalid = () => new InvalidInputError({ key: "error.meeting.fillUndo" });

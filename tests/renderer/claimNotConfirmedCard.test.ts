@@ -192,7 +192,6 @@ async function card(language: string, sentence: string, unsupported: Why) {
         onFix: noop,
         onFindSources: noop,
         onSearchWeb: noop,
-        onTurnOnWebSearch: noop,
         onRemove: noop,
         onCut: noop,
         onCutSentence: noop,
