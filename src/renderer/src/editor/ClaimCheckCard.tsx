@@ -169,6 +169,7 @@ import {
   partTone,
   partVerdictText,
   QuoteSource,
+  QuoteTarget,
   showsEveryQuote,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
@@ -2469,7 +2470,9 @@ export function ClaimCard({
         onOpen={openEvidence}
       />
     ) : (
-      <>
+      <QuoteTarget
+        opens={Boolean(citedQuote?.quote && openEvidence && evidence && !property && !library)}
+      >
         {citedQuote?.quote && (
           <figure className="citation-card-quote">
             <figcaption className="sr-only">{t("citation.quote")}</figcaption>
@@ -2551,7 +2554,7 @@ export function ClaimCard({
             )}
           </QuoteSource>
         )}
-      </>
+      </QuoteTarget>
     );
   const quoteGroupsShown = foldedLine ? (
     <FoldedQuotes groups={named} mark={mark} onShow={() => setQuotesFolded(false)} />

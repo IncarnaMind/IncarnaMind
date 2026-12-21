@@ -218,12 +218,19 @@ for (const [language, width] of [
       );
 
       await window.getByTestId("plus-menu").click();
-      const sidebarItems = await window
-        .getByTestId("plus-menu-items")
+      const sidebarMenu = window.getByTestId("plus-menu-items");
+      const sidebarItems = await sidebarMenu.getByRole("menuitem").allTextContents();
+      const sidebarIds = await sidebarMenu
         .getByRole("menuitem")
-        .allTextContents();
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid")));
       await window.keyboard.press("Escape");
-      expect(sidebarItems).toHaveLength(6);
+      expect(sidebarItems).toHaveLength(7);
+      expect(sidebarIds.indexOf("plus-link-folder")).toBe(
+        sidebarIds.indexOf("plus-add-documents") + 1,
+      );
+      expect(sidebarItems[sidebarIds.indexOf("plus-link-folder")]).toContain(
+        t("sidebar.plus.linkFolder"),
+      );
       const trigger = window.getByTestId("home-new-menu");
       await expect(trigger).toHaveAccessibleName(t("home.newMind.more"));
       const items = window.getByTestId("home-plus-menu-items").getByRole("menuitem");
@@ -246,6 +253,9 @@ for (const [language, width] of [
       await window.keyboard.press("Enter");
       await expect(window.getByTestId("home-plus-new-mind")).toBeFocused();
       await window.keyboard.press("ArrowDown");
+      await expect(window.getByTestId("home-plus-add-documents")).toBeFocused();
+      await window.keyboard.press("ArrowDown");
+      await expect(window.getByTestId("home-plus-link-folder")).toBeFocused();
       await window.keyboard.press("ArrowDown");
       await expect(window.getByTestId("home-plus-new-folder")).toBeFocused();
       await window.keyboard.press("Enter");

@@ -15,6 +15,7 @@ import {
   newMind,
   openCardMenu,
   pointAndClick,
+  pointAt,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -682,6 +683,19 @@ for (const [language, width] of [
     const quoted = await ringRoom(card.getByTestId("claim-part-citation"));
     expect(quoted?.shown).toBe(true);
     expect(quoted?.room, `a part's quote, nearest "${quoted?.nearest}"`).toBeGreaterThan(0);
+    const partSource = card.getByTestId("claim-part-source");
+    const accentColor = await tokenColor(window, "--color-accent");
+    await expect
+      .poll(() => partSource.evaluate((el) => getComputedStyle(el).color))
+      .toBe(accentColor);
+    await pointAt(window, card.getByTestId("claim-part-citation"));
+    await expect
+      .poll(() => partSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
+    await pointAt(window, partSource);
+    await expect
+      .poll(() => partSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
     await close();
     const problem = { fontSize: "14px", color: await tokenColor(window, "--color-ink") };
     const quiet = { fontSize: "12px", color: await tokenColor(window, "--color-ink-meta") };
@@ -707,14 +721,45 @@ for (const [language, width] of [
       await close();
     }
 
-    // A ✓ of one quote, not in parts: no button, and Open the page first under its ⋯.
+    // A ✓ of one quote, not in parts: no button, Open the page first under its ⋯, and the source
+    // line under the clickable quote reads in the link colour, underlines when hovering either the
+    // quote or the source line, and opens the source on click (#4933).
     await open(words.single);
     await expect(card.locator(".citation-card-actions button")).toHaveCount(0);
+    const linkColor = await tokenColor(window, "--color-accent");
+    const quoteSource = card.getByTestId("claim-source");
+    const quotePlace = card.locator(".claim-source-place-text");
+    const quoteButton = card.getByTestId("claim-open-quote");
+    await expect
+      .poll(() => quoteSource.evaluate((el) => getComputedStyle(el).color))
+      .toBe(linkColor);
+    await expect
+      .poll(() => quotePlace.evaluate((el) => getComputedStyle(el).color))
+      .toBe(linkColor);
+    await window.mouse.move(0, 0);
+    await expect
+      .poll(() => quoteSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toBe("none");
+    await pointAt(window, quoteButton);
+    await expect
+      .poll(() => quoteSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
+    await expect
+      .poll(() => quotePlace.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
+    await pointAt(window, quoteSource);
+    await expect
+      .poll(() => quoteSource.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
+    await expect
+      .poll(() => quotePlace.evaluate((el) => getComputedStyle(el).textDecorationLine))
+      .toContain("underline");
     const menu = await openCardMenu(window, card);
     await expect(menu.getByRole("menuitem").first()).toHaveAttribute("data-testid", "claim-open");
     await window.keyboard.press("Escape");
     await expect(menu).toBeHidden();
-    await close();
+    await pointAndClick(window, quoteSource);
+    await expect(window.getByTestId("viewer")).toBeVisible();
     await app.close();
   });
 }

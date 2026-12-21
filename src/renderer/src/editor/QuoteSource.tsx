@@ -12,6 +12,11 @@ import { MetaLine } from "../components/MetaLine";
 import { useLanguage, useT } from "../i18n";
 import { useKeptInsideOf } from "../turnWall";
 
+/** Wraps a clickable quote and its source line as one press target (#4933). */
+export function QuoteTarget({ opens, children }: { opens: boolean; children: ReactNode }) {
+  return opens ? <div className="claim-quote-target">{children}</div> : children;
+}
+
 /**
  * A quote's Location line (#3715): who said it where the Document knows its speakers, the
  * Document, which gives way first, then the place, which is never cut, and `children` right after
@@ -70,8 +75,11 @@ export function QuoteSource({
             {name}
           </span>,
           (place || children) && (
-            <span key="place" className="claim-source-place">
-              {place}
+            <span
+              key="place"
+              className={`claim-source-place${place ? " claim-source-place--text" : ""}`}
+            >
+              {place && <span className="claim-source-place-text">{place}</span>}
               {children}
             </span>
           ),

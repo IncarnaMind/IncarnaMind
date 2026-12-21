@@ -38,9 +38,9 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
-import { QuoteSource } from "./QuoteSource";
+import { QuoteSource, QuoteTarget } from "./QuoteSource";
 
-export { QuoteSource };
+export { QuoteSource, QuoteTarget };
 
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
@@ -354,7 +354,7 @@ export function PartQuote({
           )}
         </>
       ) : (
-        <>
+        <QuoteTarget opens={Boolean(citation.quote && !part.restsOnPassage && citation.documentId)}>
           {citation.quote &&
             !part.restsOnPassage &&
             (citation.documentId ? (
@@ -385,7 +385,7 @@ export function PartQuote({
           >
             {citing}
           </QuoteSource>
-        </>
+        </QuoteTarget>
       )}
       {!ownNow && <SignOffLine now={signOff} />}
       {target && (
