@@ -36,7 +36,6 @@ import { renderRecordHtml } from "./html";
 import { modelLabel, translatorFor } from "./labels";
 import { type CitationItem, type RecordCiteItem, readRecord, type SentenceItem } from "./read";
 import { collectDocumentRefs, type DocumentRefs } from "./recordRefs";
-import { applyWalledTextGate, type WalledDocumentText } from "./walledTextGate";
 import {
   createWallGate,
   gateFigureScheduleRow,
@@ -82,12 +81,6 @@ export interface CheckRecordDependencies {
   keptInside?(mindId: string, documentId: string): string | null;
   /** Whether any kept-inside Folder exists outside this Mind (even if currently empty) (#4050). */
   hasWall?(mindId: string): boolean;
-  /** Name and text of Documents kept inside a Folder outside this Mind, for text-leak gating (#4837). */
-  walledDocumentTexts?(mindId: string): readonly WalledDocumentText[];
-  /** Name and text of a single open Document, loaded lazily only when a walled shingle hits (#4837). */
-  documentText?(documentId: string): WalledDocumentText | null;
-  /** Whether any live Document in `candidateIds` holds `phrase` in the FTS5 index (#4837). */
-  anyDocumentHoldsPhrase?(phrase: string, candidateIds: ReadonlySet<string>): boolean;
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {
@@ -192,7 +185,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
               })
             : "";
       }
-      const readQuote = deps.readableQuoteReader?.() ?? deps.readableQuote;
       const record = readRecord({
         fragment,
         language,
@@ -202,8 +194,11 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         title: resolvedTitle,
         t,
         model: (providerId, modelId, agent) => describeModel(providers, providerId, modelId, agent),
-        readQuote: (attributes) =>
-          attributes.quote ? (readQuote(attributes) ?? readableQuoteText(attributes.quote)) : null,
+        readQuote: (() => {
+          const read = deps.readableQuoteReader?.() ?? deps.readableQuote;
+          return (attributes: Partial<CitationAttributes>) =>
+            attributes.quote ? (read(attributes) ?? readableQuoteText(attributes.quote)) : null;
+        })(),
         personId: deps.personId(),
         reach,
         libraryVersion: resolvedLibraryVersion,
@@ -211,7 +206,6 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ...(hasWall !== undefined && { hasWall }),
         gate: loadedGate,
       });
-      applyWalledTextGate(record.sentences, loadedGate, mind.id, fragment.doc, deps);
       const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
       const gatedUnread: UnreadFile[] = [];
       let unnamed = 0;

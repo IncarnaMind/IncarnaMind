@@ -19,7 +19,7 @@ import { CLAIM_CHECK_MARK, type ClaimCheckAttributes, MIND_CONTENT_FIELD } from 
 import { resolveReportResultCites } from "../../src/core/agents/reportCheckInputs";
 import { classifyReportEvidence } from "../../src/core/agents/reportCiteOutcome";
 import { separateReplacedFromEvidence } from "../../src/core/answers/checks/outsideReplaced";
-import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
+import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
@@ -872,11 +872,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(dupCsv).not.toContain("ANNEX-W-SECRET-847");
       expect(printed.at(-1)?.body ?? "").not.toContain("ANNEX-W-SECRET-847");
 
-      // Known-read check (Check button / Note conversation):
-      // (a) Even with a known read list omitting Annex W, an explanation repeating ANNEX-W-SECRET-847
-      //     is still withheld by the walled-text gate (#4837).
-      // (b) A clean explanation that does not repeat walled words stays visible under empty or
-      //     unrelated kept-inside Folders.
+      // Known-read check (Check button / Note conversation): empty or unrelated kept-inside Folders hide nothing.
       await core.createLibraryGroup({ name: "Empty Vault", description: "", keepInside: true });
       const hrVault = await core.createLibraryGroup({
         name: "HR Vault",
@@ -886,43 +882,12 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       await core.assignDocumentGroup(unrelatedDoc.id, hrVault.id);
       const client = await connectToMind(core, created.mindId);
       try {
-        const marks = markedSentences(client.blocks);
-        const reqs = marks.map((m) => m.check.request);
+        const reqs = markedSentences(client.blocks).map((m) => m.check.request);
         const req = reqs[0] ?? "";
         recordCheckRead(client.doc, req, [amendDoc.id, oldDoc.id], new Set(reqs));
         await client.settled();
       } finally {
         client.doc.destroy();
-      }
-      const leakedKnownOut = await createSourceFolder();
-      await core.setOutputLocation(leakedKnownOut);
-      expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
-      const leakedKnownCsv = readFileSync(
-        join(leakedKnownOut, "Check record – Annex W Probe.csv"),
-        "utf8",
-      );
-      expect(leakedKnownCsv).not.toContain("ANNEX-W-SECRET-847");
-      expect(printed.at(-1)?.body ?? "").not.toContain("ANNEX-W-SECRET-847");
-
-      const cleanSupReason = "June 2026 amendment supersedes the 2025 estimate.";
-      const cleanClient = await connectToMind(core, created.mindId);
-      try {
-        cleanClient.doc.transact(() => {
-          for (const m of markedSentences(cleanClient.blocks)) {
-            if (m.check.text === sSup) {
-              markSentence(m.element, m.from, m.to, {
-                ...m.check,
-                says: cleanSupReason,
-                ...(m.check.parts && {
-                  parts: m.check.parts.map((p) => ({ ...p, says: cleanSupReason })),
-                }),
-              });
-            }
-          }
-        });
-        await cleanClient.settled();
-      } finally {
-        cleanClient.doc.destroy();
       }
       await core.setOutputLocation(out);
       expect((await core.saveCheckRecord(created.mindId)).status).toBe("saved");
@@ -931,7 +896,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       );
       expect(
         knownRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup)?.["What it says"],
-      ).toBe(cleanSupReason);
+      ).toBe(supReason);
       expect(
         knownRows.some(
           (r) =>
@@ -941,7 +906,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
             r.Document?.includes("2025-Estimate"),
         ),
       ).toBe(true);
-      expect(printed.at(-1)?.body ?? "").toContain(cleanSupReason);
+      expect(printed.at(-1)?.body ?? "").toContain(supReason);
 
       // Item 6: Supporting Document kept inside Secret, replaced Document open.
       await core.assignDocumentGroup(amendDoc.id, secret.id);
@@ -961,7 +926,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(walledSupSentence?.Quote).toBe("");
       expect(walledSupSentence?.["What it says"]).toBe("");
       expect(walledSupCsv).not.toContain("June-2026-Amendment");
-      expect(walledSupCsv).not.toContain(cleanSupReason);
+      expect(walledSupCsv).not.toContain(supReason);
 
       // Item 5: Restore supporting Document open, remove walls, delete replaced Document -> Supported & explanation stay.
       await core.assignDocumentGroup(amendDoc.id, harbour.id);
@@ -983,7 +948,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       );
       const deletedSentence = deletedRows.find((r) => r.Kind === "Sentence" && r.Sentence === sSup);
       expect(deletedSentence?.Result).toBe("Supported");
-      expect(deletedSentence?.["What it says"]).toBe(cleanSupReason);
+      expect(deletedSentence?.["What it says"]).toBe(supReason);
       const deletedReplaced = deletedRows.find(
         (r) => r.Kind === "Passage" && r.Sentence === sSup && r.Result === "Replaced",
       );
@@ -1240,8 +1205,65 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       inspectEn.destroy();
       expect(enMarks.map((m) => m.check.text)).toEqual([sOutOfScope, sSameDoc]);
 
+      // English plural: two sentences with out-of-scope replaced quotes get the plural line.
+      const createdEnPlural = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback EN Plural",
+            folderId: harbour.id,
+            markdown: [
+              sOutOfScope,
+              "Berth 4 upgrade funding stands at £2.8 million under the amendment.",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      const taskEnPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: createdEnPlural.mindId },
+        }),
+      );
+      const enPlural = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        next: string | null;
+      }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: createdEnPlural.mindId,
+            task: taskEnPlural.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Second out-of-scope replaced Document.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(enPlural.marked).toBe(2);
+      expect(enPlural.unconfirmed).toEqual([]);
+      expect(enPlural.unreported).toEqual([]);
+      expect(enPlural.next).toContain(
+        "Replaced quotes for sentences 1, 2 weren’t kept because their Documents are outside this note’s Search scope. Nothing more is needed for them.",
+      );
+
       // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording,
-      // and out-of-scope replaced quote reports the Chinese scope-drop line without asking to retry.
+      // and out-of-scope replaced quotes report both singular and plural Chinese scope-drop lines.
       await core.updateSettings({ user: { language: "zh-CN" } });
       const createdZh = structured<{ mindId: string }>(
         await agent.callTool({
@@ -1296,6 +1318,63 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(zhReport.how).toContain("第 1 句未标记，因为所给引用不在记录中");
       expect(zhReport.next).toContain(
         "第 1 句的旧版引文未保留，因为该文档在这篇笔记的搜索范围之外。这句无需再做什么。",
+      );
+
+      // Simplified Chinese plural: two sentences with out-of-scope replaced quotes get the plural line.
+      const createdZhPlural = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback ZH Plural",
+            folderId: harbour.id,
+            markdown: [
+              sOutOfScope,
+              "Berth 4 upgrade funding stands at £2.8 million under the amendment.",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      const taskZhPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: createdZhPlural.mindId },
+        }),
+      );
+      const zhPlural = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        next: string | null;
+      }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: createdZhPlural.mindId,
+            task: taskZhPlural.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Second out-of-scope replaced Document.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(zhPlural.marked).toBe(2);
+      expect(zhPlural.unconfirmed).toEqual([]);
+      expect(zhPlural.unreported).toEqual([]);
+      expect(zhPlural.next).toContain(
+        "第 1、2 句的旧版引文未保留，因为这些文档在这篇笔记的搜索范围之外。这些句子无需再做什么。",
       );
     } finally {
       await agent.close();

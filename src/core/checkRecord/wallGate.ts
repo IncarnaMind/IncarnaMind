@@ -6,6 +6,7 @@
  */
 
 import type * as Y from "yjs";
+import { checkReadOf } from "../../shared/checkRead";
 import { liveDocumentOf } from "../../shared/citations";
 import { partCitations, restsOnPassage } from "../../shared/claimParts";
 import { partQuotes } from "../../shared/claimReason";
@@ -21,7 +22,6 @@ import type {
   FigureScheduleRow,
   RecordCiteResult,
 } from "../api";
-import { cachedOutsideForRequest } from "./outsideWall";
 
 /**
  * Fixed `not-checked` reasons that involve no Document or Passage reading and carry no detail
@@ -96,7 +96,6 @@ export interface WallGate {
    * Document, or is limited to some, so one deleted since may have been out of its reach (#4080).
    */
   readonly hidesUnknownReads: boolean;
-  readonly restrictedReach: boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -188,16 +187,7 @@ export function createWallGate(sources: WallGateSources): WallGate {
   };
 
   const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
-  const restrictedReach = sources.reach != null;
-  return {
-    hasWall,
-    seesAllDocuments,
-    hidesUnknownReads,
-    restrictedReach,
-    keptInside,
-    checkId,
-    checkCitation,
-  };
+  return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
 }
 
 export function addRef(
@@ -392,13 +382,14 @@ export function evaluateSentenceMarkWall(
 ): SentenceMarkWall {
   const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
   const reportedOutside = isReportedOutside(check);
-  const outside =
-    reportedOutside && !fixedNoReading ? cachedOutsideForRequest(doc, check.request, gate) : null;
-  const outsideReadRefs = outside?.blockedRefs ?? [];
+  const reportedReadIds =
+    reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
+  const outsideReadRefs: ExtraReadRef[] =
+    reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
   const hidden = gate.hidesUnknownReads;
-  const outsideUnknown = outside?.outsideUnknown ?? false;
-  const unproven =
-    hidden && (outsideUnknown || (check.fromAnswer !== undefined && !check.readBeyondEvidence));
+  const outsideUnproven = reportedOutside && !fixedNoReading && reportedReadIds === null && hidden;
+  const fromAnswerUnproven = hidden && check.fromAnswer !== undefined && !check.readBeyondEvidence;
+  const unproven = outsideUnproven || fromAnswerUnproven;
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
   const markExtraRefs: ExtraReadRef[] = [
     ...(check.parts ?? []).flatMap((part) => extraReadRefs(part)),
@@ -414,7 +405,14 @@ export function evaluateSentenceMarkWall(
     markWall.hasOutsideReach ||
     markWall.hasGoneUnderWall ||
     unproven;
-  return { solePart, unproven, checkLevelExtraRefs, markExtraRefs, ...markWall, withholdReason };
+  return {
+    solePart,
+    unproven,
+    checkLevelExtraRefs,
+    markExtraRefs,
+    ...markWall,
+    withholdReason,
+  };
 }
 
 export function gateRecordCite(
@@ -422,15 +420,23 @@ export function gateRecordCite(
   gate: WallGate,
   documents: readonly SourceDocument[],
 ): GatedRecordCite {
-  const citeId = cite.documentId && !isLibraryDocumentId(cite.documentId) ? cite.documentId : null;
+  const citeId =
+    typeof cite.documentId === "string" &&
+    cite.documentId !== "" &&
+    !isLibraryDocumentId(cite.documentId)
+      ? cite.documentId
+      : null;
   const citeOutcome = citeId !== null ? gate.checkId(citeId) : null;
   const walledFolder = citeOutcome?.walledFolder ?? null;
   const withheld = citeOutcome !== null && isWallBlocked(citeOutcome);
   const candidates = (cite.candidates ?? [])
-    .filter((c) => isLibraryDocumentId(c.id) || !isWallBlocked(gate.checkId(c.id)))
-    .map((c) => ({
-      id: c.id,
-      name: liveDocumentOf({ documentId: c.id }, documents)?.name ?? c.name,
+    .filter((candidate) => {
+      if (isLibraryDocumentId(candidate.id)) return true;
+      return !isWallBlocked(gate.checkId(candidate.id));
+    })
+    .map((candidate) => ({
+      id: candidate.id,
+      name: liveDocumentOf({ documentId: candidate.id }, documents)?.name ?? candidate.name,
     }));
   return { walledFolder, withheld, candidates };
 }
@@ -493,25 +499,29 @@ export function gateFigureScheduleRow(
   t: Translate,
 ): RecordFigureRow {
   const candidates: { citation: Partial<CitationAttributes> }[] = [];
-  const push = (...list: (Partial<CitationAttributes> | null | undefined)[]) => {
-    for (const citation of list) if (citation) candidates.push({ citation });
+  const push = (citation: Partial<CitationAttributes> | null | undefined) => {
+    if (citation) candidates.push({ citation });
   };
-  push(row.source, row.sourceInput?.citation, row.sourceInput?.unitStatement?.citation);
+  push(row.source);
+  push(row.sourceInput?.citation);
+  push(row.sourceInput?.unitStatement?.citation);
   for (const input of row.calculated?.figure.inputs ?? []) {
-    push(input.citation, input.unitStatement?.citation);
+    push(input.citation);
+    push(input.unitStatement?.citation);
   }
   const workbook = row.calculated?.figure.workbook;
   if (workbook) {
-    push(
-      workbook.cell.input?.citation,
-      workbook.cell.input?.unitStatement?.citation,
-      workbook.text?.citation,
-    );
+    push(workbook.cell.input?.citation);
+    push(workbook.cell.input?.unitStatement?.citation);
+    push(workbook.text?.citation);
   }
   for (const proof of row.sourceFooting ?? []) {
-    for (const input of proof.inputs) push(input.citation, input.unitStatement?.citation);
+    for (const input of proof.inputs) {
+      push(input.citation);
+      push(input.unitStatement?.citation);
+    }
   }
-  push(...(row.analysisRecord?.citations ?? []));
+  for (const citation of row.analysisRecord?.citations ?? []) push(citation);
 
   const wall = evaluateWall(candidates, gate);
   const blocked =

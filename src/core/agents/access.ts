@@ -6566,7 +6566,6 @@ export function createAgentAccess(
                   narrowCheck.narrowOf(grant),
                   grant?.reportedModel?.() ?? null,
                   allDocumentsOfGrant(grant),
-                  grant === undefined,
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.

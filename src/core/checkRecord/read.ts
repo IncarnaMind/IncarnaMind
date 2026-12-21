@@ -205,8 +205,6 @@ export type SentenceItem = RecordItemFields & {
   readDocumentIds?: readonly string[];
   /** True when the mark's own read set is unknown (older outside-AI or older fromAnswer mark, #4050). */
   readSetUnknown?: true;
-  /** The mark's `request` key, for shared read/reach sets beside the Blocks (#4837). */
-  request?: string;
 };
 
 /**
@@ -874,7 +872,6 @@ export function readRecord(sources: RecordSources): {
       ...(walledReason && { walledReason: true as const }),
       ...(readSet.documentIds.length > 0 && { readDocumentIds: readSet.documentIds }),
       ...(readSet.unknown && { readSetUnknown: true as const }),
-      ...(check.request && { request: check.request }),
       row,
       toCite: canShowToCite
         ? {
@@ -904,7 +901,11 @@ export function readRecord(sources: RecordSources): {
             : checked,
     });
     for (const cite of check.recordCites ?? []) {
-      const gc = gateRecordCite(cite, gate, documents);
+      const {
+        walledFolder: citeWalled,
+        withheld: citeWithheld,
+        candidates: visibleCandidates,
+      } = gateRecordCite(cite, gate, documents);
       recordCites.push({
         kind: "record-cite",
         sentence: recordSentence(sentence),
@@ -913,16 +914,16 @@ export function readRecord(sources: RecordSources): {
         to: cite.to ?? null,
         outcome: cite.outcome,
         origin,
-        evidence: gc.withheld
-          ? gc.walledFolder !== null && sources.reach == null
-            ? withheldDocument(gc.walledFolder, sources.t)
+        evidence: citeWithheld
+          ? citeWalled !== null && sources.reach == null
+            ? withheldDocument(citeWalled, sources.t)
             : null
           : recordCiteDocumentOf(cite, sources),
-        covered: gc.withheld ? null : (cite.covered ?? null),
-        uncovered: gc.withheld ? null : (cite.uncovered ?? null),
-        candidates: gc.candidates,
+        covered: citeWithheld ? null : (cite.covered ?? null),
+        uncovered: citeWithheld ? null : (cite.uncovered ?? null),
+        candidates: visibleCandidates,
         nearby:
-          gc.withheld || !cite.nearby
+          citeWithheld || !cite.nearby
             ? null
             : {
                 location: citedLocation(cite.nearby, sources.t, documents),
