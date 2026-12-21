@@ -15,6 +15,7 @@ import {
 } from "../src/core/api";
 import {
   acceptPlainTextKeys,
+  clickEndOf,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -568,8 +569,7 @@ test("first Write notes and all three refill ways keep User table, picture, code
     await expect(editor.getByTestId("document-chip")).toHaveCount(1);
 
     // 3. Slash menu refill.
-    await editor.locator(":scope > p[data-id], :scope > ul").last().click();
-    await window.keyboard.press("End");
+    await clickEndOf(window, editor.locator(":scope > p[data-id], :scope > ul li p").last());
     await window.keyboard.press("Enter");
     await window.keyboard.press("Enter");
     await window.keyboard.type("/fixture-second");

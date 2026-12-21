@@ -593,6 +593,12 @@ export async function seedCitedNoteFromOutside(
       await expect(acceptAll).toBeVisible({ timeout: 15_000 });
       await acceptAll.click();
       await expect(acceptAll).toHaveCount(0, { timeout: 15_000 });
+    } else if (proposed.status === "applied") {
+      const dismiss = window.getByTestId("applied-card-dismiss").first();
+      if (await dismiss.isVisible({ timeout: 2_000 }).catch(() => false)) {
+        await dismiss.click();
+        await expect(dismiss).toHaveCount(0, { timeout: 10_000 });
+      }
     }
     await window.evaluate(
       () =>

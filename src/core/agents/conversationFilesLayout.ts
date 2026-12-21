@@ -306,12 +306,3 @@ export async function collectSyncDocuments<
   }
   return { documents, unreadyDocuments };
 }
-
-export function createCoreSliceYielder(budgetMs = 8): () => Promise<void> {
-  let sliceStart = Date.now();
-  return async () => {
-    if (Date.now() - sliceStart < budgetMs) return;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    sliceStart = Date.now();
-  };
-}

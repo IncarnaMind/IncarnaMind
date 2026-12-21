@@ -6,11 +6,11 @@ import type {
 } from "../../core/api";
 import { citationState, citedSpeakers, quoteStanding } from "../../shared/citations";
 import { citationLocation, formatLocation } from "../../shared/locations";
-import { showCitedInTranscript } from "./components/meetings/MeetingFoot";
 import { type CitedSource, useComposer } from "./composer";
 import { core } from "./core";
 import { translateNow } from "./i18n";
 import { currentTabOf } from "./layoutSlice";
+import { showCitedInTranscript } from "./meetingSheet";
 import { closeOldConversationIf, useOldConversationSheet } from "./oldConversationSheet";
 import { type AppState, useAppStore, type ViewerTarget } from "./store";
 

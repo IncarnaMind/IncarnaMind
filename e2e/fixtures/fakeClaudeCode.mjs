@@ -1236,7 +1236,9 @@ async function run(message) {
       return;
     }
     if (mode === "search-default") {
-      const docs = laidOutFiles(process.cwd()).map((each) => each.name);
+      const files = laidOutFiles(process.cwd());
+      const matched = files.filter((each) => /beacon/i.test(each.text));
+      const docs = (matched.length > 0 ? matched : files).map((each) => each.name);
       await agent.close();
       say({
         type: "result",
