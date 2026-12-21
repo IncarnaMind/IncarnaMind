@@ -414,7 +414,8 @@ export function createHandOver(deps: HandOverDeps) {
 
   /**
    * Waits until the Document holds `contentHash`, its text read: true, or why it couldn't be. A
-   * read that failed after the hand-over is this version's, and ends the wait at once.
+   * read that failed after the hand-over is this version's, and ends the wait at once. Throws once
+   * the core closes: reading has stopped, so the version would never come.
    */
   async function versionRead(
     documentId: string,
@@ -424,6 +425,7 @@ export function createHandOver(deps: HandOverDeps) {
     const until = Date.parse(deps.now()) + READ_WAIT_MS;
     let read = false;
     for (;;) {
+      if (deps.signal.aborted) throw new Error("Closed.");
       const document = deps.document(documentId);
       if (document.contentHash === contentHash) return true;
       if (document.status === "queued" || document.status === "extracting") read = true;
