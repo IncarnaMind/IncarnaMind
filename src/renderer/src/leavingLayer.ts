@@ -1,10 +1,13 @@
 /**
  * Top-layer closed ShadowRoot where leaving motion copies fade (`./motion.ts`).
  *
- * Pre-warms and caches per-stylesheet `CSSStyleSheet` copies asynchronously
- * (`CSSStyleSheet.prototype.replace`) during idle so the first user click that
- * unmounts a fading element never serializes and `replaceSync`-parses the
- * entire app stylesheet inside `requestAnimationFrame` (#1741).
+ * Pre-warms and caches per-stylesheet `CSSStyleSheet` copies one sheet per idle
+ * callback so no single idle task holds every stylesheet parse (Chromium parses
+ * synchronously inside `replace()` and `replaceSync()`, with only `@import`
+ * async) and the first user click that unmounts a fading element does zero
+ * stylesheet parsing inside `requestAnimationFrame` (#1741, #4824).
+ *
+ * Each window keeps the copied stylesheets from the first mount that can leave.
  */
 
 interface CachedSheet {
@@ -25,6 +28,7 @@ let overrideSheet: CSSStyleSheet | null = null;
 let copiedSheets = new WeakMap<CSSStyleSheet, CachedSheet>();
 let warming: Promise<void> | null = null;
 let warmScheduled = false;
+let resetGeneration = 0;
 
 function ensureLayerHost(): LayerState {
   if (layer?.host.isConnected) return layer;
@@ -111,7 +115,7 @@ function copySheetSync(source: CSSStyleSheet): CSSStyleSheet | null {
   return copy;
 }
 
-async function copySheetAsync(source: CSSStyleSheet): Promise<CSSStyleSheet | null> {
+async function copySheetAsync(source: CSSStyleSheet, gen: number): Promise<CSSStyleSheet | null> {
   const existing = cachedCopyFor(source);
   if (existing) return existing;
   const read = readSheetRules(source);
@@ -122,43 +126,84 @@ async function copySheetAsync(source: CSSStyleSheet): Promise<CSSStyleSheet | nu
   } else {
     copy.replaceSync(read.css);
   }
+  if (gen !== resetGeneration) return null;
+  // If a synchronous leave already cached this sheet while we waited, keep that copy so
+  // `adoptIfChanged` stays a no-op and fading elements do not churn styles (#4824).
+  const interleaved = cachedCopyFor(source);
+  if (interleaved) return interleaved;
   copiedSheets.set(source, { copy, ruleCount: read.ruleCount });
   return copy;
+}
+
+function firstUncachedSheet(): CSSStyleSheet | null {
+  for (const source of Array.from(document.styleSheets)) {
+    const count = sheetRuleCount(source);
+    if (count === null) continue;
+    const cached = copiedSheets.get(source);
+    if (!cached || cached.ruleCount !== count) return source;
+  }
+  return null;
+}
+
+function adoptCurrentSheets(state: LayerState): void {
+  const copies: CSSStyleSheet[] = [];
+  for (const source of Array.from(document.styleSheets)) {
+    const copy = copySheetSync(source);
+    if (copy) copies.push(copy);
+  }
+  copies.push(getOverrideSheet());
+  adoptIfChanged(state, copies);
+}
+
+function waitForIdleTurn(timeout = 100): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === "function") {
+      requestIdleCallback(() => resolve(), { timeout });
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
 }
 
 function needsWarming(): boolean {
   if (typeof document === "undefined" || !document.body) return false;
   if (typeof CSSStyleSheet === "undefined") return false;
   if (!layer?.host.isConnected) return true;
-  const sources = Array.from(document.styleSheets);
-  let readable = 0;
-  for (const source of sources) {
-    const count = sheetRuleCount(source);
-    if (count === null) continue;
-    readable++;
-    const cached = copiedSheets.get(source);
-    if (!cached || cached.ruleCount !== count) return true;
+  if (firstUncachedSheet() !== null) return true;
+  const current: CSSStyleSheet[] = [];
+  for (const source of Array.from(document.styleSheets)) {
+    const copy = cachedCopyFor(source);
+    if (copy) current.push(copy);
   }
-  return layer.adopted.length !== readable + 1;
+  current.push(getOverrideSheet());
+  return !sameSheets(layer.adopted, current);
 }
 
 /**
- * Pre-warms the leaving layer's ShadowRoot and asynchronously parses any uncached
- * `document.styleSheets` into per-sheet cached `CSSStyleSheet` copies.
+ * Pre-warms the leaving layer's ShadowRoot, parsing one uncached stylesheet per
+ * idle callback and re-reading `document.styleSheets` before adopting so a sheet
+ * added or rewritten during warm-up is never dropped (#4824).
  */
 export async function warmLeavingLayer(): Promise<void> {
   if (!needsWarming()) return;
   if (warming) return warming;
+  const gen = resetGeneration;
   const work = (async () => {
     const state = ensureLayerHost();
-    const sources = Array.from(document.styleSheets);
-    const copies: CSSStyleSheet[] = [];
-    for (const source of sources) {
-      const copy = await copySheetAsync(source);
-      if (copy) copies.push(copy);
+    for (;;) {
+      if (gen !== resetGeneration || !state.host.isConnected) return;
+      const next = firstUncachedSheet();
+      if (next !== null) {
+        await copySheetAsync(next, gen);
+        if (gen !== resetGeneration || !state.host.isConnected) return;
+        if (firstUncachedSheet() !== null) {
+          await waitForIdleTurn();
+        }
+        continue;
+      }
+      adoptCurrentSheets(state);
+      return;
     }
-    copies.push(getOverrideSheet());
-    adoptIfChanged(state, copies);
   })();
   warming = work;
   try {
@@ -172,7 +217,7 @@ export async function warmLeavingLayer(): Promise<void> {
 
 /** Schedules `warmLeavingLayer` during idle time when any stylesheet is uncached. */
 export function scheduleWarmLeavingLayer(): void {
-  if (warmScheduled || !needsWarming()) return;
+  if (warmScheduled || warming || !needsWarming()) return;
   warmScheduled = true;
   const run = () => {
     warmScheduled = false;
@@ -192,14 +237,7 @@ export function scheduleWarmLeavingLayer(): void {
  */
 export function leavingLayer(): ShadowRoot {
   const state = ensureLayerHost();
-  const sources = Array.from(document.styleSheets);
-  const copies: CSSStyleSheet[] = [];
-  for (const source of sources) {
-    const copy = copySheetSync(source);
-    if (copy) copies.push(copy);
-  }
-  copies.push(getOverrideSheet());
-  adoptIfChanged(state, copies);
+  adoptCurrentSheets(state);
   if (state.host.matches(":popover-open")) state.host.hidePopover();
   state.host.showPopover();
   return state.root;
@@ -216,6 +254,7 @@ export function leavingLayerChildren(): Element[] {
 }
 
 export function resetLeavingLayerForTests(): void {
+  resetGeneration += 1;
   layer?.host.remove();
   layer = null;
   overrideSheet = null;
