@@ -728,6 +728,16 @@ async function runFullJourney(
         height,
         captureBothWidths,
       );
+      // Turn Citation numbers back off through the Style menu so later steps and stills stay unchanged.
+      const restoreMenu = await openPageMenu(window);
+      await pointAndClick(window, restoreMenu.getByTestId("page-style"));
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "true");
+      await pointAndClick(window, citationNumbersChoice);
+      press(3);
+      await expect(citationNumbersChoice).toHaveAttribute("aria-checked", "false");
+      await window.keyboard.press("Escape");
+      if (await restoreMenu.isVisible()) await window.keyboard.press("Escape");
+      await expect(restoreMenu).toBeHidden();
     },
   );
 

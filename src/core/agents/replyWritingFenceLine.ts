@@ -2,6 +2,8 @@
  * Per-line state and character helpers for CommonMark code-fence and list tracking (#4392, #4840).
  */
 
+import { freshHtmlLine, type HtmlLineState, startHtmlLine } from "./replyWritingHtmlBlock";
+
 export interface Fence {
   readonly char: "`" | "~";
   readonly len: number;
@@ -21,6 +23,8 @@ export type LinePhase =
   | "atx-hash"
   | "fence-run"
   | "fence-after"
+  | "blockquote-space"
+  | "blockquote-body"
   | "text"
   | "invalid";
 
@@ -37,6 +41,7 @@ export interface LineState {
   atxHashes: number;
   isAtxHeading: boolean;
   isBlockquote: boolean;
+  blockquoteIndent: number;
   pushedList: boolean;
   indentedCode: boolean;
   runChar: "`" | "~";
@@ -48,6 +53,8 @@ export interface LineState {
   setextChar: "=" | "-" | null;
   setextCount: number;
   setextSpacesOnly: boolean;
+  html: HtmlLineState;
+  htmlIndent: number;
 }
 
 export const freshLine = (): LineState => ({
@@ -63,6 +70,7 @@ export const freshLine = (): LineState => ({
   atxHashes: 0,
   isAtxHeading: false,
   isBlockquote: false,
+  blockquoteIndent: 0,
   pushedList: false,
   indentedCode: false,
   runChar: "`",
@@ -74,6 +82,8 @@ export const freshLine = (): LineState => ({
   setextChar: null,
   setextCount: 0,
   setextSpacesOnly: false,
+  html: freshHtmlLine(),
+  htmlIndent: 0,
 });
 
 export const isDigit = (ch: string): boolean => ch >= "0" && ch <= "9";
@@ -125,7 +135,16 @@ export function startBlockOnLine(
     line.phase = "atx-hash";
     return;
   }
-  if (inBlockRange && ch === ">") line.isBlockquote = true;
+  if (inBlockRange && ch === ">") {
+    line.isBlockquote = true;
+    line.blockquoteIndent = atCol;
+    line.phase = "blockquote-space";
+    return;
+  }
+  if (inBlockRange && ch === "<") {
+    line.htmlIndent = atCol;
+    startHtmlLine(line.html);
+  }
   line.phase = "text";
 }
 
@@ -151,4 +170,62 @@ export function isEmptyListItemLine(line: LineState): boolean {
       (line.markerKind === "bullet" || line.markerKind === "ordered-delim")) ||
     line.phase === "list-space"
   );
+}
+
+export function stepAtxOrFencePhase(line: LineState, ch: string, fence: Fence | null): boolean {
+  if (line.phase === "atx-hash") {
+    if (ch === "#" && line.atxHashes < 6) {
+      line.atxHashes += 1;
+      return true;
+    }
+    if (ch === " " || ch === "\t") line.isAtxHeading = true;
+    line.phase = "text";
+    return true;
+  }
+  if (line.phase === "fence-after") {
+    if (fence !== null) {
+      if (ch !== " " && ch !== "\t") line.phase = "invalid";
+    } else if (line.runChar === "`" && ch === "`") {
+      line.infoHasBacktick = true;
+    }
+    return true;
+  }
+  if (line.phase === "fence-run") {
+    if (ch === line.runChar) {
+      line.runLen += 1;
+      return true;
+    }
+    if (line.runLen < 3) {
+      line.phase = fence !== null ? "invalid" : "text";
+      return true;
+    }
+    line.phase = "fence-after";
+    return stepAtxOrFencePhase(line, ch, fence);
+  }
+  return false;
+}
+
+export function stepListMarkerChar(line: LineState, ch: string): void {
+  if (line.markerKind === "ordered") {
+    if (isDigit(ch) && line.markerDigits < 9) {
+      line.markerDigits += 1;
+      line.orderedNumber = line.orderedNumber * 10 + (ch.charCodeAt(0) - 48);
+      line.markerWidth += 1;
+      return;
+    }
+    if (ch === "." || ch === ")") {
+      line.markerKind = "ordered-delim";
+      line.markerWidth += 1;
+      return;
+    }
+    line.phase = "text";
+    return;
+  }
+  if (ch === " " || ch === "\t") {
+    line.listMarkerCol = line.markerIndent + line.markerWidth;
+    line.spaceAfterMarker = ch === "\t" ? tabWidth(line.listMarkerCol) : 1;
+    line.phase = "list-space";
+    return;
+  }
+  line.phase = "text";
 }

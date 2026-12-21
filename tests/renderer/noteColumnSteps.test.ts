@@ -9,6 +9,7 @@ import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { NoteQuestion, NoteStep, NoteTurn, NoteTurnChange } from "../../src/core/api";
+import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const page = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -120,6 +121,17 @@ const {
     className: string;
   }) => unknown;
 } = await import(noteColumnPath);
+
+const stepRowsPath = "../../src/renderer/src/components/noteAsk/StepRows.tsx";
+const {
+  stepText,
+}: {
+  stepText: (
+    step: NoteStep,
+    t: (key: MessageKey, params?: MessageParams) => string,
+    going: boolean,
+  ) => string;
+} = await import(stepRowsPath);
 
 const MIND_ID = "mind-harbour";
 const PAIRING_ID = "pairing-claude";
@@ -2890,5 +2902,15 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       "Budget.xlsx, Schedule.pdf",
     );
     expect(items.map((el) => el.textContent).join(" ")).not.toContain("raw");
+
+    // Plain-text label from stepText (StepRows.tsx) uses noteReadText for persisted readBatch steps.
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate("en", key, params);
+    const batchStep = singleTurn.steps?.[0];
+    expect(batchStep).toBeDefined();
+    if (batchStep) {
+      expect(stepText(batchStep, t, false)).toBe("Read “Harbour” · 3 Documents");
+      expect(stepText(batchStep, t, true)).toBe("Reading “Harbour” · 3 Documents");
+    }
   });
 });
