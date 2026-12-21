@@ -1,4 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
+import { resolveChangeEnd, TOP_ENDED_AT, type ToldVersionEntry } from "./namedNotePlaces";
 import { InvalidNoteWrite, invalidNoteWrite } from "./noteWriteRefusal";
 import type { NamedChange, NamedNote } from "./proposals";
 
@@ -92,4 +93,50 @@ export function throwIfOutOfRange(
       "paragraph",
     );
   }
+}
+
+/** Resolves an opening bare `¶+` add against the conversation's last call (#4033, #4852). */
+export function resolveBareAdd(input: {
+  note: NamedNote;
+  effective: ToldVersionEntry;
+  now: ReadonlyMap<string, number>;
+  waitingStillPending: boolean;
+  waitingRejected: boolean;
+  waitingAccepted: boolean;
+  t: Say;
+}): {
+  goesOn: number | undefined;
+  placedAtEndFromRead: boolean;
+  placedAfterAccepted: string | null;
+} {
+  const { note, effective, now, waitingStillPending, waitingRejected, waitingAccepted, t } = input;
+  const noteTitled = note.paragraphs[0]?.name === "¶0";
+  if (effective.act === "waiting") {
+    if (waitingStillPending) throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
+    if (waitingRejected) throw invalidNoteWrite(t, "declined", "agents.propose.bareAddDeclined");
+    if (!waitingAccepted) throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddChanged");
+    const ended = effective.waitingEnd ? resolveChangeEnd(effective.waitingEnd, note) : null;
+    const resolvedEnd = ended === null ? undefined : ended === TOP_ENDED_AT ? 0 : now.get(ended);
+    if (resolvedEnd === undefined) {
+      throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddAcceptedUnknown");
+    }
+    return {
+      goesOn: resolvedEnd,
+      placedAtEndFromRead: false,
+      placedAfterAccepted: resolvedEnd === 0 ? (noteTitled ? "¶0" : "top") : `¶${resolvedEnd}`,
+    };
+  }
+  if (effective.act === "read" || effective.act === "given") {
+    return { goesOn: undefined, placedAtEndFromRead: true, placedAfterAccepted: null };
+  }
+  const resolvedEnd =
+    effective.endedAt === undefined
+      ? undefined
+      : effective.endedAt === TOP_ENDED_AT
+        ? 0
+        : now.get(effective.endedAt);
+  if (resolvedEnd === undefined) {
+    throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddUnknown");
+  }
+  return { goesOn: resolvedEnd, placedAtEndFromRead: false, placedAfterAccepted: null };
 }

@@ -75,8 +75,8 @@ import {
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
 import { type Cell, headerRow } from "./documents/formats/grid";
+import { footTableAxis, horizontalSpans } from "./figureScheduleFooting";
 import {
-  figuresAt,
   headersAbove,
   inheritedColumnRoles,
   ownerOf,
@@ -605,35 +605,23 @@ function tableFooting(
       return roles;
     };
     const width = grid[0]?.length ?? 0;
+    const spans = horizontalSpans(layout.places.get(tableId)?.element, grid.length, width);
+    const placeOf = (occurrence: FigureOccurrence | undefined) =>
+      occurrence?.locator.kind === "text"
+        ? layout.places.get(occurrence.locator.from.blockId)
+        : undefined;
     const run = (axis: Axis, fixed: number) => {
-      const entries: FootingEntry[] = [];
-      const count = axis === "row" ? grid.length : width;
-      for (let position = 0; position < count; position++) {
-        const row = axis === "row" ? position : fixed;
-        const column = axis === "row" ? fixed : position;
-        const slot = grid[row]?.[column];
-        if (!slot || slot.header || slot.continued) continue;
-        const values = figuresAt(occurrences, tableId, row, column);
-        if (axis === "column" && column === 0 && values.length === 0) continue;
-        const occurrence = values.length === 1 ? values[0] : undefined;
-        const label = axis === "row" ? (grid[row]?.[0]?.text ?? "") : labelAbove(row, column);
-        const id = occurrence?.id ?? JSON.stringify(["cell", tableId, row, column]);
-        const figure = occurrence
-          ? footedReading(occurrence.reading, findings.get(occurrence.id)?.reading)
-          : null;
-        const place =
-          occurrence?.locator.kind === "text"
-            ? layout.places.get(occurrence.locator.from.blockId)
-            : undefined;
-        entries.push({
-          id,
-          label:
-            !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
-          figure,
-          role: roleOf(place, axis, inherited, column),
-        });
-      }
-      for (const footing of figureFooting(entries)) {
+      for (const footing of footTableAxis({
+        tableId,
+        grid,
+        spans,
+        occurrences,
+        axis,
+        fixed,
+        labelAbove,
+        readingOf: (o) => footedReading(o.reading, findings.get(o.id)?.reading),
+        roleOf: (o, column) => roleOf(placeOf(o), axis, inherited, column),
+      })) {
         if (!findings.has(footing.id)) continue;
         found.set(footing.id, [...(found.get(footing.id) ?? []), { ...footing, axis }]);
       }

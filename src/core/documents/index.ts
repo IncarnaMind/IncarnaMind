@@ -2204,6 +2204,29 @@ export function createDocuments(options: DocumentsOptions) {
     const list = JSON.stringify(ids);
     db.transaction(() => {
       purgeStagedBeforeRemove(db, list, textCopies.forget);
+      const liveIds = db
+        .all<{ id: string }>(
+          `SELECT id FROM documents
+           WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+          [list],
+        )
+        .map((row) => row.id);
+      if (liveIds.length > 0) {
+        const ms = Date.parse(at);
+        if (Number.isFinite(ms)) {
+          // Rows already superseded at `at` must not share the Document's `deleted_at`, or
+          // `restore` and `purgeText` would resurrect them beside the live rows (#1741).
+          const earlier = new Date(ms - 1).toISOString();
+          const liveList = JSON.stringify(liveIds);
+          for (const table of ["passages", "document_pages"]) {
+            db.run(
+              `UPDATE ${table} SET deleted_at = ?
+               WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at = ?`,
+              [earlier, liveList, at],
+            );
+          }
+        }
+      }
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,

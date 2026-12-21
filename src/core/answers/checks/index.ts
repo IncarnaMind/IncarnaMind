@@ -1347,7 +1347,7 @@ export function createChecks(given: ChecksOptions) {
           content,
           input,
           scope,
-          unread: options.unread(check.wanted),
+          unread: options.unread(check.wanted, mindId),
           signal,
           select: (blocks) => selectedSentences(blocks, stretches),
           ownerOf: (blocks) => (input.part ? partOwner(blocks, input.part) : null),
@@ -1372,7 +1372,7 @@ export function createChecks(given: ChecksOptions) {
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
     const startedAt = options.now().toISOString();
-    const unread = options.unread(check.wanted);
+    const unread = options.unread(check.wanted, mindId);
     let { waiting } = read;
     const queued = content.edit(mindId, (blocks: Y.XmlFragment) => {
       const again = selectedSentences(blocks, stretches);
@@ -1923,14 +1923,13 @@ export function createChecks(given: ChecksOptions) {
     },
     finalizeUnkeptOutside: (mindId: string, share?: CheckShare, runKey?: string) =>
       withScopeMind(mindId, () => judgedOutside.finalizeUnkept(mindId, share, runKey)),
-    clearOutsideRun: (runKey: string) => judgedOutside.clearRun(runKey),
-    giveBackOutside: (task: string, share: CheckShare, redoIds?: ReadonlySet<string>) =>
-      judgedOutside.giveBack(task, share, redoIds),
+    clearOutsideRun: judgedOutside.clearRun,
+    giveBackOutside: judgedOutside.giveBack,
     referenceQuestions: judgedOutside.referenceQuestions,
     trimOutside: (mindId: string, task: string, share: CheckShare, kept: number) =>
       judgedOutside.trim(task, share, mindId, kept),
-    keepTaskOnlyOutside: (mindId: string, task: string, ns: readonly number[]) =>
-      judgedOutside.keepOnly(mindId, task, ns),
+    keepTaskOnlyOutside: judgedOutside.keepOnly,
+    onlyCheckOutside: judgedOutside.onlyCheck,
     markTooLongOutside: (...args: Parameters<typeof judgedOutside.markTooLong>) =>
       withScopeMind(args[0], () => judgedOutside.markTooLong(...args)),
     progressOutside: (mindId: string, share: CheckShare) => judgedOutside.progress(mindId, share),
