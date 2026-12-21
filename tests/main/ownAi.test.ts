@@ -971,13 +971,14 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         mcpServers: { incarnamind: { type: "stdio", ...SERVER, alwaysLoad: true } },
       });
       expect(args.join(" ")).not.toContain(SERVER.env.INCARNAMIND_AGENT_TOKEN);
-      expect(options.cwd).toBe(join(conversations, KEY));
+      const realConversations = await realpath(conversations);
+      expect(options.cwd).toBe(join(realConversations, KEY));
 
       await ask(conversations, true);
       const [, again, againOptions] = launch.mock.calls.at(-1) ?? [];
       expect(again).toEqual(expect.arrayContaining(["--resume", SESSION]));
       expect(again).not.toContain("--session-id");
-      expect(againOptions.cwd).toBe(join(conversations, KEY));
+      expect(againOptions.cwd).toBe(join(realConversations, KEY));
     } finally {
       await rm(conversations, { recursive: true, force: true });
     }

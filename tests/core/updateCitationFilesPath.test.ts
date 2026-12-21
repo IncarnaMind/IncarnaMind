@@ -8,8 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { resolveOwnAiPrompt } from "../../src/core/adapters";
 import { CITATION_NODE, CLAIM_CHECK_MARK, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { decideProposals } from "../../src/shared/proposals";
 import { startAgentsCore } from "../helpers/agents";
 import {

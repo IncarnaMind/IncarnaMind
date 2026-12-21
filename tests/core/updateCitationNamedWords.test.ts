@@ -8,8 +8,8 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test } from "vitest";
 import type * as Y from "yjs";
-import { resolveOwnAiPrompt } from "../../src/core/adapters";
 import { CITATION_NODE } from "../../src/core/api";
+import { resolveOwnAiPrompt } from "../../src/core/ownAiPrompt";
 import { whyItWaits } from "../../src/shared/askedChanges";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
 import { decideProposals, pendingProposals } from "../../src/shared/proposals";

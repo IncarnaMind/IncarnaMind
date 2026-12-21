@@ -19,6 +19,7 @@ import {
   setWindowSize,
   writeNote,
 } from "../app";
+import { checkAndCiteInNote } from "../ownAiStandIn";
 import {
   buildTwoHundredParagraphs,
   writeFactCorpus,
@@ -282,13 +283,21 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
         });
       }
 
-      // N1: Question answered with Citations from page 17 of PDF + jump to page 17
+      // N1: Question answered on the files path, checked via reply Check -> jump to page 17 of PDF
       await setScenario({
         key: `n1-${lang}`,
         mode: "question-cited",
         lang,
         docIds: [pdfDocId],
         quoteMatch: "4,820",
+        truth: [
+          {
+            match: "4,820",
+            verdict: "supported",
+            sourceQuote: lang === "zh" ? "4,820 次集装箱吊装" : "4,820 container lifts",
+            explanation: lang === "zh" ? "第 17 页记录了该数字。" : "Page 17 records this figure.",
+          },
+        ],
       });
       const t0 = Date.now();
       const beforeN1 = (await turnsOf(window, mindId)).length;
@@ -306,25 +315,51 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
       const panel = group.getByTestId("note-ask-panel");
       await expect(panel).toBeVisible();
       const citedTurn = panel.getByTestId("note-column-turn").last();
-      const chip = citedTurn.locator('[data-testid="citation-chip"][data-check="found"]').first();
-      await expect(chip).toBeVisible();
+      // On the files path, a new reply cites nothing; pressing Check verifies it against the PDF
+      // so the User can open page 17 directly from the checked reply's source card (#4392).
+      await expect(citedTurn.getByTestId("citation-chip")).toHaveCount(0);
+      const replyCheckBtn = citedTurn.getByTestId("reply-check").getByTestId("note-check").last();
+      await expect(replyCheckBtn).toBeVisible();
+      await pointAndClick(window, replyCheckBtn);
+      await expect(replyCheckBtn).toHaveAttribute("data-state", "checked", { timeout: 30_000 });
 
       if (lang === "en") {
         await captureStateMatrix(app, window, {
           name: "n1-cited-reply",
           caseId: "N1",
-          state:
-            "Upward conversation panel with verified Citation chip and Check/Put-in-note actions",
+          state: "Upward conversation panel with checked reply and Check/Put-in-note actions",
           notes:
-            "Compare upward panel spacing, reply typography, citation chip contrast, and controls against reference.",
+            "Compare upward panel spacing, reply typography, check badge contrast, and controls against reference.",
           restore: { width: 1600, height: 950, lang: uiLang, theme: "light" },
         });
       }
 
-      // Jump from Citation chip to page 17 in both 1600 px and 1100 px windows
+      // Jump from the checked reply's source card to page 17 in both 1600 px and 1100 px windows
       for (const width of [1600, 1100]) {
         await setWindowSize(app, window, width, width === 1600 ? 950 : 800);
-        await pointAndClick(window, chip);
+        if ((await panel.count()) === 0) {
+          await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
+          await expect(panel).toBeVisible();
+        }
+        const checkBtnNow = panel
+          .getByTestId("note-column-turn")
+          .last()
+          .getByTestId("reply-check")
+          .getByTestId("note-check")
+          .last();
+        await pointAndClick(window, checkBtnNow);
+        const replyCard = window.getByTestId("reply-check-card");
+        await expect(replyCard).toBeVisible();
+        await pointAndClick(
+          window,
+          replyCard
+            .getByTestId("reply-health-supported")
+            .or(replyCard.getByTestId("reply-health-notYetCited"))
+            .first(),
+        );
+        const claimCard = window.getByTestId("claim-card");
+        await expect(claimCard).toBeVisible();
+        await pointAndClick(window, claimCard.getByTestId("claim-open-quote"));
         await expect(window.getByTestId("pdf-page-number")).toHaveValue("17", { timeout: 15_000 });
         await expect(window.getByTestId("pdf-page-count")).toContainText("24");
         await pointAndClick(
@@ -336,17 +371,13 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
             .first(),
         );
         await expect(window.locator('[data-testid="tab-group"]')).toHaveCount(1);
-        if ((await panel.count()) === 0) {
-          await pointAndClick(window, group.getByTestId("note-ask-handle-toggle"));
-          await expect(panel).toBeVisible();
-        }
       }
 
       // Confirm plain question changed nothing in the Note
       const fpAfterQ = await readSavedNoteFingerprint(window, mindId);
       expect(fpAfterQ.blocks.length).toBe(0);
 
-      // N2: Three-point summary written into empty Note
+      // N2: Three-point summary written into empty Note, then cited via Check on the files path
       await setScenario({
         key: `n2-${lang}`,
         mode: "three-point-summary",
@@ -362,12 +393,20 @@ test("N1 & N2: question with Citations + jump to PDF page 17, then 3-point summa
           : "Write a three-point summary of the three hub documents directly into this Note with Citations.",
       );
       await waitTurnSettled(window, mindId, beforeN2);
+      const afterWriteN2 = await readSavedNoteFingerprint(window, mindId);
+      const n2Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n2-${lang}`);
+      assertNoteMatchesExpected(afterWriteN2, n2Expected.blocks);
+
+      await checkAndCiteInNote(
+        window,
+        lang === "zh" ? "核对这篇笔记。" : "Check this Note against my Documents.",
+      );
       const n2TotalMs = Date.now() - t2;
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      const n2Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n2-${lang}`);
-      assertNoteMatchesExpected(beforeRestart, n2Expected.blocks);
+      expect(beforeRestart.blocks).toEqual(afterWriteN2.blocks);
       expect(beforeRestart.citations.length).toBe(3);
+      expect(beforeRestart.citations.every((c) => c.check === "found")).toBe(true);
 
       const mem = await measureMemory(app);
       recordMetric(`N1_N2_${lang}`, {
@@ -454,6 +493,16 @@ test("N3: 3,000-word report with 25-row table and 100 Citations written into Not
         .toBe(true);
 
       await waitTurnSettled(window, mindId, beforeTurns, 120_000);
+      const afterWriteN3 = await readSavedNoteFingerprint(window, mindId);
+      const n3Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n3-${lang}`);
+      assertNoteMatchesExpected(afterWriteN3, n3Expected.blocks, n3Expected.tableCells);
+
+      // Cite all 100 sourced facts via Check on the files path before measuring layout, memory & restart (#4392)
+      await checkAndCiteInNote(
+        window,
+        lang === "zh" ? "核对这篇笔记。" : "Check this Note against my Documents.",
+        { timeout: 120_000 },
+      );
       const totalMs = Date.now() - t0;
       const frames = await stopFrameProbe(window);
       const mem = await measureMemory(app);
@@ -464,14 +513,15 @@ test("N3: 3,000-word report with 25-row table and 100 Citations written into Not
       await setWindowSize(app, window, 1600, 950);
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      const n3Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n3-${lang}`);
-      assertNoteMatchesExpected(beforeRestart, n3Expected.blocks, n3Expected.tableCells);
+      expect(beforeRestart.blocks).toEqual(afterWriteN3.blocks);
+      expect(beforeRestart.tableCells).toEqual(afterWriteN3.tableCells);
       if (lang === "en") {
         expect(beforeRestart.wordCount).toBeGreaterThanOrEqual(3000);
       } else {
         expect(beforeRestart.fullText.length).toBeGreaterThanOrEqual(6000);
       }
       expect(beforeRestart.citations.length).toBe(100);
+      expect(beforeRestart.citations.every((c) => c.check === "found")).toBe(true);
 
       recordMetric(`N3_${lang}`, {
         firstDraftMs,
@@ -1601,13 +1651,23 @@ test("N12: Ten long Transcripts as Documents (indexing, summary across all 10 wi
           : "Summarize all ten interview transcripts into this Note with Citations.",
       );
       await waitTurnSettled(window, mindId, before, 90_000);
+      const afterWriteN12 = await readSavedNoteFingerprint(window, mindId);
+      const n12Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n12-${lang}`);
+      assertNoteMatchesExpected(afterWriteN12, n12Expected.blocks);
+
+      await checkAndCiteInNote(
+        window,
+        lang === "zh" ? "核对这篇笔记。" : "Check this Note against my Documents.",
+        { timeout: 90_000 },
+      );
       const runMs = Date.now() - tRun;
       const mem = await measureMemory(app);
 
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
-      const n12Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n12-${lang}`);
-      assertNoteMatchesExpected(beforeRestart, n12Expected.blocks);
+      expect(beforeRestart.blocks).toEqual(afterWriteN12.blocks);
       expect(beforeRestart.citations.length).toBe(10);
+      expect(new Set(beforeRestart.citations.map((c) => c.documentId)).size).toBe(10);
+      expect(beforeRestart.citations.every((c) => c.check === "found")).toBe(true);
 
       recordMetric(`N12_scripted_${lang}`, {
         indexMs,

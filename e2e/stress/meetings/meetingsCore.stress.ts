@@ -10,6 +10,7 @@ import { translate } from "../../../src/shared/i18n";
 import { openFromAllByKey } from "../../all";
 import {
   acceptPlainTextKeys,
+  checkCard,
   closeSettings,
   coreOf,
   dismissChatSetup,
@@ -663,7 +664,7 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       animations: "disabled",
     });
 
-    // 4. Press "Write notes" -> Note fills with Citations AND automatic Check runs on User's own AI!
+    // 4. Press "Write notes" -> Note fills, automatic Check runs on User's own AI, and Add all lands the Transcript Citations (#4392).
     const tWrite0 = Date.now();
     await pointAndClick(window, writeNotesBtn);
     await expect(writeNotesBtn).toHaveCount(0);
@@ -671,11 +672,17 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       timeout: 90_000,
     });
     const editor = window.getByTestId("mind-editor");
+    const checkBtn = noteCheck(window);
+    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
+    const card = await checkCard(window);
+    const addAll = card.getByTestId("found-passages-add");
+    await expect(addAll).toBeVisible({ timeout: 30_000 });
+    await pointAndClick(window, addAll);
+    await expect(card.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
+    await window.keyboard.press("Escape");
     await expect
       .poll(() => editor.getByTestId("citation").count(), { timeout: 30_000 })
       .toBeGreaterThanOrEqual(6);
-    const checkBtn = noteCheck(window);
-    await expect(checkBtn).toHaveAttribute("data-state", "checked", { timeout: 90_000 });
     const writeAndCheckMs = Date.now() - tWrite0;
     const citationCount = await editor.getByTestId("citation").count();
     await window.screenshot({
@@ -814,6 +821,12 @@ test("M7-own-ai: whole meeting on User's own AI alone (Call Help, AI Quick Summa
       });
       await expect(agentLine).toHaveCount(0);
       await expect(noteCheck(w3)).toHaveAttribute("data-state", "checked", { timeout: 60_000 });
+      const memoCard = await checkCard(w3);
+      const memoAddAll = memoCard.getByTestId("found-passages-add");
+      await expect(memoAddAll).toBeVisible({ timeout: 30_000 });
+      await pointAndClick(w3, memoAddAll);
+      await expect(memoCard.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
+      await w3.keyboard.press("Escape");
       expect(await w3.getByTestId("mind-editor").getByTestId("citation").count()).toBeGreaterThan(
         0,
       );
