@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ensureModelCatalog } from "../../core/providers/catalog";
 import { isViewerBesideNote } from "../../shared/sidebarFold";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
@@ -25,7 +26,6 @@ import { PictureViewer } from "./components/PictureViewer";
 import { ChatGptWelcomeDialog } from "./components/providers/ChatGptSignIn";
 import { RequestedDialogs } from "./components/RequestedDialogs";
 import { ResizeRod } from "./components/ResizeRod";
-import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
@@ -57,6 +57,24 @@ const CARD_GAP = 8;
 const SIDEBAR = { min: 165, max: 480 };
 /** What the card keeps beside the sidebar (and an assistant docked beside it), at least. */
 const CARD_MIN = 300;
+type SettingsDialogComponent = typeof import("./components/SettingsDialog").SettingsDialog;
+let loadedSettingsDialog: SettingsDialogComponent | null = null;
+let loadingSettingsDialog: Promise<SettingsDialogComponent> | null = null;
+function loadSettingsDialog(): Promise<SettingsDialogComponent> {
+  if (loadedSettingsDialog) return Promise.resolve(loadedSettingsDialog);
+  loadingSettingsDialog ??= Promise.all([
+    import("./components/SettingsDialog"),
+    ensureModelCatalog(),
+  ])
+    .then(([module]) => {
+      loadedSettingsDialog = module.SettingsDialog;
+      return loadedSettingsDialog;
+    })
+    .finally(() => {
+      loadingSettingsDialog = null;
+    });
+  return loadingSettingsDialog;
+}
 
 function useWindowTitle(): void {
   const t = useT();
@@ -162,6 +180,20 @@ export function Workspace() {
       : null;
   const windowWidth = useWindowWidth();
   const openSettings = useAppStore((state) => state.openSettings);
+  const settingsOpen = useAppStore((state) => state.settingsOpen);
+  const [SettingsComponent, setSettingsComponent] = useState<SettingsDialogComponent | null>(
+    () => loadedSettingsDialog,
+  );
+  useEffect(() => {
+    if (!settingsOpen || SettingsComponent) return;
+    let cancelled = false;
+    void loadSettingsDialog().then((component) => {
+      if (!cancelled) setSettingsComponent(() => component);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [settingsOpen, SettingsComponent]);
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
   const merged = useGroupsMerged();
@@ -279,7 +311,7 @@ export function Workspace() {
             aria-hidden="true"
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
-          <SettingsDialog />
+          {SettingsComponent && <SettingsComponent />}
           <RequestedDialogs />
           <InfoPanel />
           <OldConversationSheet />

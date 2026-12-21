@@ -4,8 +4,7 @@
  * tagged line of JSON. The log keeps a message's first line, so it keeps the sentence alone.
  */
 import { type ErrorWording, isRecord, TranslatableError } from "../core/errors";
-import { en } from "./i18n/en";
-import type { MessageKey } from "./i18n/types";
+import { isMessageKey } from "./i18n";
 
 const TAG = "\n⁣wording:";
 const PATH_TAG = "\n⁣path:";
@@ -76,5 +75,3 @@ export function wordingOf(json: string): ErrorWording | null {
   }
   return { key: value.key, values };
 }
-
-const isMessageKey = (key: string): key is MessageKey => Object.hasOwn(en, key);
