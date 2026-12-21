@@ -1536,11 +1536,52 @@ describe("making a Folder", () => {
     resolveChanged(withOther);
     await moving;
 
-    const library = useAppStore.getState().library;
-    expect(library?.groups.some((group) => group.id === "other")).toBe(true);
-    expect(
-      library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
-    ).toEqual(["a"]);
+    await vi.waitFor(() => {
+      const library = useAppStore.getState().library;
+      expect(library?.groups.some((group) => group.id === "other")).toBe(true);
+      expect(
+        library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+      ).toEqual(["a"]);
+    });
+  });
+
+  test("a failing library refresh after a committed move still returns the move and records Undo (#1741)", async () => {
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    let resolveChanged!: (value: typeof before) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.reject(new Error("Library read failed."));
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const change = await useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(before);
+
+    expect(change).not.toBeNull();
+    expect(top()).toBe(change);
+    await vi.waitFor(() =>
+      expect(
+        useNotices.getState().errors.some((e) => e.message.includes("Library read failed")),
+      ).toBe(true),
+    );
+    for (const notice of [...useNotices.getState().errors]) {
+      useNotices.getState().dismissError(notice.id);
+    }
   });
 
   test("a Folder the core can't make is a problem in place, with no step to undo", async () => {

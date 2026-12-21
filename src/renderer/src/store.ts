@@ -645,15 +645,16 @@ export const useAppStore = create<AppState>()((set, get) => {
     const dropped = libraryRefresh.invalidate();
     documentUpdates.flush();
     set((state) => movedLocally(state, items, folderId));
-    try {
-      const done = await core.moveToFolder({ ...itemsOf(items), folderId });
-      if (dropped) await get().refreshLibrary();
-      return done;
-    } catch (error) {
+    const done = await core.moveToFolder({ ...itemsOf(items), folderId }).catch(async (error) => {
       set({ minds: await core.listMinds() });
       await get().refreshLibrary();
       throw error;
-    }
+    });
+    if (dropped)
+      void get()
+        .refreshLibrary()
+        .catch((error) => get().reportError(error));
+    return done;
   };
   /** Runs an action, reporting a failure instead of throwing. */
   const attempt = async (action: () => Promise<unknown>) => {
