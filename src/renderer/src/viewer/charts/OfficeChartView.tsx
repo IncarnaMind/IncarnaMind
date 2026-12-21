@@ -10,11 +10,6 @@ const TITLE = 18.6;
 const GRID = "#D9D9D9";
 const AXIS = "#BFBFBF";
 
-const plain = (value: number) => {
-  const rounded = Math.round(value * 1e6) / 1e6;
-  return Math.abs(rounded) >= 1000 ? rounded.toLocaleString("en-US") : String(rounded);
-};
-
 function labelFormatFor(chart: ChartData, series: ChartSeries, at: number): string | null {
   if (series.pointFormats !== undefined) return series.pointFormats[at] ?? null;
   if (series.labelFormat !== undefined) return series.labelFormat;
@@ -26,7 +21,7 @@ function chartStyle(chart: ChartData): ChartStyle {
   const colour = chart.textColour ?? "#595959";
   const date1904 = chart.date1904 === true;
   const formatWith = (value: number, code: string | null) =>
-    code ? displayNumber(value, code, { date1904 }).text : plain(value);
+    displayNumber(value, code ?? "General", { date1904, generalWidth: 11 }).text;
   return {
     size,
     colour,

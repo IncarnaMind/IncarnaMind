@@ -1,6 +1,7 @@
 /**
- * DrawingML chart XML, cache, colour and axis helpers shared by `officeChart.ts` and
- * `officeChartSeries.ts`. Pure.
+ * DrawingML chart XML, cache, colour, format-priority and axis helpers shared by `officeChart.ts`
+ * and `officeChartSeries.ts`. Reads direct chart/series/cache children rather than deep
+ * descendant walks so adversarial deeply-nested elements stay linear. Pure.
  */
 import {
   type ColourContext,
@@ -13,23 +14,79 @@ import {
 import { isDateFormat, serialToIso } from "./numbers";
 import {
   type CachedEntries,
-  type ChartAxisScale,
-  type ChartData,
-  type ChartSeries,
   type ChartSourceRange,
   type ChartValueResolver,
   MAX_CHART_POINTS,
   MAX_FORMULA_LENGTH,
   MAX_SLIDE_POINTS,
 } from "./officeChartTypes";
-import { child, descendants, local, parseXml, textOf, type XmlElement } from "./xml";
+import { child, elements, local, parseXml, textOf, type XmlElement } from "./xml";
+
+export const isGeneralFormat = (code: string | null | undefined): boolean =>
+  code !== null && code !== undefined && /^general$/i.test(code.trim());
+
+/**
+ * Picks a label's number format in Excel's order: the label's own, the cell's own, the point's
+ * saved one, the series' saved one, then the axis' one. Explicit "General" at any step ends the
+ * search and returns "General" rather than falling through to a later format.
+ */
+export function pickLabelFormat(steps: {
+  label?: string | null;
+  cell?: string | null;
+  pointSaved?: string | null;
+  seriesSaved?: string | null;
+  axis?: string | null;
+}): string | null {
+  for (const candidate of [
+    steps.label,
+    steps.cell,
+    steps.pointSaved,
+    steps.seriesSaved,
+    steps.axis,
+  ]) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return isGeneralFormat(trimmed) ? "General" : trimmed;
+  }
+  return null;
+}
+
+export function directChartGroups(plot: XmlElement): XmlElement[] {
+  return elements(plot).filter((each) => /Chart$/.test(local(each.name)));
+}
+
+export function directSeries(group: XmlElement): XmlElement[] {
+  return elements(group).filter((each) => local(each.name) === "ser");
+}
+
+function refOrSelf(element: XmlElement): XmlElement {
+  return (
+    child(element, "numRef") ??
+    child(element, "strRef") ??
+    child(element, "multiLvlStrRef") ??
+    element
+  );
+}
+
+function cacheOf(element: XmlElement | undefined): XmlElement | undefined {
+  if (!element) return undefined;
+  const holder = refOrSelf(element);
+  return (
+    child(holder, "numCache") ??
+    child(holder, "strCache") ??
+    child(holder, "multiLvlStrCache") ??
+    child(holder, "numLit") ??
+    child(holder, "strLit")
+  );
+}
 
 export function textStyle(
   holder: XmlElement | undefined,
   context: ColourContext,
 ): { size: number | null; colour: string | null } {
   const txPr = holder && child(holder, "txPr");
-  const run = txPr ? descendants(txPr, "defRPr")[0] : undefined;
+  const p = txPr && child(txPr, "p");
+  const pPr = p && child(p, "pPr");
+  const run = pPr && child(pPr, "defRPr");
   const size = run?.attrs.sz !== undefined ? (Number(run.attrs.sz) / 100) * PX_PER_PT : null;
   return {
     size: size !== null && Number.isFinite(size) ? size : null,
@@ -43,11 +100,13 @@ export function lineColour(holder: XmlElement | undefined, context: ColourContex
   return ln ? containerColour(fillElement(ln), context) : null;
 }
 
+/** Explicit unlinked `<c:numFmt formatCode="..."/>`; preserves "General" as a format. */
 export function ownFormat(holder: XmlElement | undefined): string | null {
   const format = holder && child(holder, "numFmt");
   if (!format || format.attrs.sourceLinked === "1") return null;
-  const code = format.attrs.formatCode ?? "";
-  return code && code !== "General" ? code : null;
+  const code = (format.attrs.formatCode ?? "").trim();
+  if (!code) return null;
+  return isGeneralFormat(code) ? "General" : code;
 }
 
 const ACCENTS = ["accent1", "accent2", "accent3", "accent4", "accent5", "accent6"];
@@ -64,20 +123,22 @@ export function cachedEntries(
   element: XmlElement | undefined,
   maxPoints = MAX_SLIDE_POINTS,
 ): CachedEntries {
-  if (!element) return { values: [], present: [], formats: [] };
-  const count = numberAttr(descendants(element, "ptCount")[0], "val", 0);
+  const cache = cacheOf(element);
+  if (!cache) return { values: [], present: [], formats: [] };
+  const count = numberAttr(child(cache, "ptCount"), "val", 0);
   const length = Math.min(Math.max(0, count), maxPoints + 1);
   const values: string[] = Array.from({ length }, () => "");
   const present: boolean[] = Array.from({ length }, () => false);
   const formats: (string | null)[] = Array.from({ length }, () => null);
-  const level = descendants(element, "lvl")[0] ?? element;
-  for (const point of descendants(level, "pt")) {
+  const level = child(cache, "lvl") ?? cache;
+  for (const point of elements(level)) {
+    if (local(point.name) !== "pt") continue;
     const index = numberAttr(point, "idx", values.length);
     if (index < 0 || index > maxPoints) continue;
     values[index] = textOf(child(point, "v") ?? point);
     present[index] = true;
     const fmt = point.attrs.formatCode?.trim();
-    if (fmt && fmt !== "General") formats[index] = fmt;
+    if (fmt) formats[index] = isGeneralFormat(fmt) ? "General" : fmt;
   }
   return { values, present, formats };
 }
@@ -88,13 +149,13 @@ export function cached(element: XmlElement | undefined, maxPoints = MAX_SLIDE_PO
 
 export function completeCachedNumbers(
   entries: CachedEntries,
-  expected: number,
+  expected: number | null,
 ): (number | null)[] | null {
-  if (expected <= 0 || expected > MAX_CHART_POINTS || entries.values.length !== expected) {
-    return null;
-  }
+  const len = entries.values.length;
+  if (len <= 0 || len > MAX_CHART_POINTS) return null;
+  if (expected !== null && len !== expected) return null;
   const out: (number | null)[] = [];
-  for (let i = 0; i < expected; i++) {
+  for (let i = 0; i < len; i++) {
     if (!entries.present[i]) return null;
     const raw = entries.values[i] ?? "";
     const num = Number(raw);
@@ -104,32 +165,43 @@ export function completeCachedNumbers(
   return out;
 }
 
-export function completeCachedStrings(entries: CachedEntries, expected: number): string[] | null {
-  if (expected <= 0 || expected > MAX_CHART_POINTS || entries.values.length !== expected) {
-    return null;
-  }
-  for (let i = 0; i < expected; i++) if (!entries.present[i]) return null;
+export function completeCachedStrings(
+  entries: CachedEntries,
+  expected: number | null,
+): string[] | null {
+  const len = entries.values.length;
+  if (len <= 0 || len > MAX_CHART_POINTS) return null;
+  if (expected !== null && len !== expected) return null;
+  for (let i = 0; i < len; i++) if (!entries.present[i]) return null;
   return entries.values;
 }
 
 export function cachedFormat(element: XmlElement | undefined): string | null {
-  if (!element) return null;
-  const code = descendants(element, "formatCode")[0];
+  const cache = cacheOf(element);
+  const code = cache && child(cache, "formatCode");
   const text = code ? textOf(code).trim() : "";
-  return text && text !== "General" ? text : null;
+  if (!text) return null;
+  return isGeneralFormat(text) ? "General" : text;
 }
 
 export function richText(element: XmlElement | undefined): string {
   if (!element) return "";
-  return descendants(element, "p")
-    .map((paragraph) => descendants(paragraph, "t").map(textOf).join(""))
+  const rich = child(element, "rich") ?? element;
+  return elements(rich)
+    .filter((each) => local(each.name) === "p")
+    .map((paragraph) =>
+      elements(paragraph)
+        .filter((each) => local(each.name) === "r" || local(each.name) === "fld")
+        .map((run) => textOf(child(run, "t") ?? ""))
+        .join(""),
+    )
     .join(" ")
     .trim();
 }
 
 export function formulaIn(element: XmlElement | undefined): string | null {
   if (!element) return null;
-  const f = descendants(element, "f")[0];
+  const f = child(refOrSelf(element), "f");
   const text = f ? textOf(f).trim() : "";
   return text === "" ? null : text;
 }
@@ -140,19 +212,21 @@ export function firstSourceRange(
 ): ChartSourceRange | null {
   if (!resolver) return null;
   let combined: ChartSourceRange | null = null;
-  for (const ser of descendants(plot, "ser")) {
-    for (const tag of ["val", "yVal", "cat", "xVal"] as const) {
-      const formula = formulaIn(child(ser, tag));
-      if (!formula || formula.length > MAX_FORMULA_LENGTH) continue;
-      const range = resolver.sourceRangeOf(formula);
-      if (!range) continue;
-      if (!combined) {
-        combined = { ...range };
-      } else if (combined.sheet === range.sheet) {
-        combined.top = Math.min(combined.top, range.top);
-        combined.bottom = Math.max(combined.bottom, range.bottom);
-        combined.left = Math.min(combined.left, range.left);
-        combined.right = Math.max(combined.right, range.right);
+  for (const group of directChartGroups(plot)) {
+    for (const ser of directSeries(group)) {
+      for (const tag of ["val", "yVal", "cat", "xVal"] as const) {
+        const formula = formulaIn(child(ser, tag));
+        if (!formula || formula.length > MAX_FORMULA_LENGTH) continue;
+        const range = resolver.sourceRangeOf(formula);
+        if (!range) continue;
+        if (!combined) {
+          combined = { ...range };
+        } else if (combined.sheet === range.sheet) {
+          combined.top = Math.min(combined.top, range.top);
+          combined.bottom = Math.max(combined.bottom, range.bottom);
+          combined.left = Math.min(combined.left, range.left);
+          combined.right = Math.max(combined.right, range.right);
+        }
       }
     }
   }
@@ -171,30 +245,8 @@ export function chartTitleOf(chart: XmlElement, resolver?: ChartValueResolver): 
     const resolved = resolver.resolveText(formula);
     if (resolved) return resolved;
   }
-  const str = cached(tx)[0]?.trim();
+  const str = (cached(tx)[0] ?? textOf(child(tx, "v") ?? "")).trim();
   return str || null;
-}
-
-export function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | undefined {
-  const scaling = axis && child(axis, "scaling");
-  if (!scaling) return undefined;
-  const minRaw = child(scaling, "min")?.attrs.val;
-  const maxRaw = child(scaling, "max")?.attrs.val;
-  const logRaw = child(scaling, "logBase")?.attrs.val;
-  const reversed = child(scaling, "orientation")?.attrs.val === "maxMin";
-  const min = minRaw !== undefined && Number.isFinite(Number(minRaw)) ? Number(minRaw) : undefined;
-  const max = maxRaw !== undefined && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
-  const logBase =
-    logRaw !== undefined && Number.isFinite(Number(logRaw)) ? Number(logRaw) : undefined;
-  if (min === undefined && max === undefined && !reversed && logBase === undefined) {
-    return undefined;
-  }
-  return {
-    ...(min !== undefined && { min }),
-    ...(max !== undefined && { max }),
-    ...(reversed && { reversed: true }),
-    ...(logBase !== undefined && { logBase }),
-  };
 }
 
 export function formatCachedCategories(
@@ -217,38 +269,6 @@ export function defaultTextColour(context: ColourContext): string {
   return css({ r: mix(text.r, back.r), g: mix(text.g, back.g), b: mix(text.b, back.b), a: 1 });
 }
 
-export function validateValueAxis(
-  axis: ChartAxisScale | undefined,
-  grouping: ChartData["grouping"],
-  series: readonly ChartSeries[],
-  strict: boolean,
-): { scale: ChartAxisScale | undefined; invalid: boolean } {
-  let valueAxis = axis;
-  if (valueAxis?.logBase !== undefined) {
-    const invalidLog =
-      valueAxis.logBase <= 1 ||
-      grouping === "stacked" ||
-      grouping === "percentStacked" ||
-      (valueAxis.min !== undefined && valueAxis.min <= 0) ||
-      series.some((s) => s.values.some((v) => v !== null && v <= 0));
-    if (invalidLog) {
-      if (strict) return { scale: undefined, invalid: true };
-      const { logBase: _drop, ...rest } = valueAxis;
-      valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
-    }
-  }
-  if (
-    valueAxis?.min !== undefined &&
-    valueAxis?.max !== undefined &&
-    valueAxis.min >= valueAxis.max
-  ) {
-    if (strict) return { scale: undefined, invalid: true };
-    const { min: _min, max: _max, ...rest } = valueAxis;
-    valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
-  }
-  return { scale: valueAxis, invalid: false };
-}
-
 export function chartKindName(group: XmlElement | undefined): string | null {
   return group
     ? local(group.name)
@@ -257,22 +277,25 @@ export function chartKindName(group: XmlElement | undefined): string | null {
     : null;
 }
 
-/** A chart's text for its labelled box: title, then each series with its values. */
+/** A chart's text for its labelled box: title, then each direct shown series with its values. */
 export function chartLines(xml: string): string[] {
   const root = parseXml(xml);
+  const chart = child(root, "chart");
+  if (!chart) return [];
   const lines: string[] = [];
-  for (const title of descendants(root, "title")) {
-    const text = descendants(title, "t").map(textOf).join("");
-    if (text) lines.push(text);
-  }
-  for (const series of descendants(root, "ser")) {
-    const name = descendants(child(series, "tx") ?? series, "v")[0];
-    const categories = child(series, "cat");
-    const values = child(series, "val") ?? child(series, "yVal");
-    const labels = categories ? descendants(categories, "v").map(textOf) : [];
-    const numbers = values ? descendants(values, "v").map(textOf) : [];
-    const pairs = numbers.map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number));
-    lines.push([name ? textOf(name) : "", pairs.join(", ")].filter(Boolean).join(" — "));
+  const title = chartTitleOf(chart);
+  if (title) lines.push(title);
+  const plot = child(chart, "plotArea");
+  if (!plot) return lines;
+  for (const group of directChartGroups(plot)) {
+    for (const series of directSeries(group)) {
+      const tx = child(series, "tx");
+      const name = tx ? (cached(tx)[0] ?? textOf(child(tx, "v") ?? "")).trim() : "";
+      const labels = cached(child(series, "cat"));
+      const numbers = cached(child(series, "val") ?? child(series, "yVal"));
+      const pairs = numbers.map((number, at) => (labels[at] ? `${labels[at]}: ${number}` : number));
+      lines.push([name, pairs.join(", ")].filter(Boolean).join(" — "));
+    }
   }
   return lines.filter(Boolean);
 }

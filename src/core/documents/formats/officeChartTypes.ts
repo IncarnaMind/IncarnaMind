@@ -84,7 +84,7 @@ export interface ChartSourceRange {
 export type ResolvedCategories =
   | { status: "ok"; labels: string[]; range: ChartSourceRange | null }
   | { status: "unreadable" | "too-many-points"; range: ChartSourceRange | null }
-  | { status: "past-limit"; expectedCount: number; range: ChartSourceRange | null };
+  | { status: "past-limit"; expectedCount: number | null; range: ChartSourceRange | null };
 
 export type ResolvedValues =
   | {
@@ -97,7 +97,7 @@ export type ResolvedValues =
   | { status: "unreadable" | "too-many-points"; range: ChartSourceRange | null }
   | {
       status: "past-limit";
-      expectedCount: number;
+      expectedCount: number | null;
       range: ChartSourceRange | null;
       orientation?: "rows" | "columns";
     };

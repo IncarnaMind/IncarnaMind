@@ -26,11 +26,13 @@ import {
   cachedFormat,
   completeCachedNumbers,
   completeCachedStrings,
+  directSeries,
   formatCachedCategories,
   formulaIn,
   ownFormat,
+  pickLabelFormat,
 } from "./officeChartXml";
-import { child, descendants, elements, local, textOf, type XmlElement } from "./xml";
+import { child, elements, local, textOf, type XmlElement } from "./xml";
 
 export type ReadSeriesOutcome =
   | {
@@ -39,7 +41,7 @@ export type ReadSeriesOutcome =
       categories: string[];
       totalPoints: number;
       sourceRange: ChartSourceRange | null;
-      firstAxisFormat: string | null;
+      axisFormat: string | null;
     }
   | {
       kind: "error";
@@ -53,20 +55,36 @@ function seriesLabelFormatOf(ser: XmlElement, group: XmlElement): string | null 
   return ownFormat(child(group, "dLbls"));
 }
 
-/** Reads every `<c:ser>` of `group`, resolving live workbook cells or falling back to caches. */
+function pointLabelFormatsOf(ser: XmlElement): Map<number, string> {
+  const out = new Map<number, string>();
+  const serDLbls = child(ser, "dLbls");
+  if (!serDLbls) return out;
+  for (const item of elements(serDLbls)) {
+    if (local(item.name) !== "dLbl") continue;
+    const at = numberAttr(child(item, "idx"), "val", -1);
+    const fmt = ownFormat(item);
+    if (at >= 0 && fmt !== null) out.set(at, fmt);
+  }
+  return out;
+}
+
+/** Reads every direct `<c:ser>` of `group`, resolving live workbook cells or falling back to caches. */
 export function readChartSeries(input: {
   group: XmlElement;
   kind: ChartData["kind"];
+  grouping: ChartData["grouping"];
   round: boolean;
   plotVisOnly: boolean;
   date1904: boolean;
   context: ColourContext;
   resolver: ChartValueResolver | undefined;
   initialSource: ChartSourceRange | null;
+  axisOwnFormat: string | null;
+  axisSourceLinked: boolean;
 }): ReadSeriesOutcome {
-  const { group, kind, round, plotVisOnly, date1904, context, resolver } = input;
+  const { group, kind, grouping, round, plotVisOnly, date1904, context, resolver } = input;
   const isWorkbook = resolver !== undefined;
-  const allSeries = elements(group).filter((each) => local(each.name) === "ser");
+  const allSeries = directSeries(group);
   const groupNoMarkers = kind === "line" && child(group, "marker")?.attrs.val === "0";
   const maxPoints = isWorkbook ? MAX_CHART_POINTS : MAX_SLIDE_POINTS;
   const varyAttribute = child(group, "varyColors")?.attrs.val;
@@ -78,8 +96,18 @@ export function readChartSeries(input: {
   let sourceRange: ChartSourceRange | null = input.initialSource;
   let firstAxisFormat: string | null = null;
   let hasFirstAxisFormat = false;
-  const series: ChartSeries[] = [];
   let totalPoints = 0;
+
+  interface PendingSeries {
+    ser: XmlElement;
+    index: number;
+    name: string;
+    values: (number | null)[];
+    cellFormats: (string | null)[] | null;
+    valFormats: (string | null)[];
+    seriesCacheFmt: string | null;
+  }
+  const pending: PendingSeries[] = [];
 
   for (const [index, ser] of allSeries.entries()) {
     const tx = child(ser, "tx");
@@ -90,7 +118,7 @@ export function readChartSeries(input: {
         return { kind: "error", reason: "no-data", sourceRange: null };
       }
       const fromCell = txFormula && resolver ? resolver.resolveText(txFormula) : null;
-      name = fromCell ?? (cached(tx, maxPoints)[0] ?? textOf(descendants(tx, "v")[0] ?? tx)).trim();
+      name = fromCell ?? (cached(tx, maxPoints)[0] ?? textOf(child(tx, "v") ?? "")).trim();
     }
     const val = child(ser, "val");
     const valFormula = formulaIn(val);
@@ -190,13 +218,43 @@ export function readChartSeries(input: {
         ? (cellFormats[0] ?? null)
         : (valCache.formats[0] ?? seriesCacheFmt);
     }
+    pending.push({
+      ser,
+      index,
+      name,
+      values,
+      cellFormats,
+      valFormats: valCache.formats,
+      seriesCacheFmt,
+    });
+  }
+
+  const axisFormat =
+    input.axisOwnFormat ??
+    (grouping !== "percentStacked" && input.axisSourceLinked ? firstAxisFormat : null);
+  const labelAxisFallback = grouping === "percentStacked" ? null : axisFormat;
+
+  const series: ChartSeries[] = pending.map((entry) => {
+    const { ser, index, name, values, cellFormats, valFormats, seriesCacheFmt } = entry;
     const ownSeriesFmt = seriesLabelFormatOf(ser, group);
-    const pointFormats = values.map(
-      (_, at) =>
-        ownSeriesFmt ?? cellFormats?.[at] ?? valCache.formats[at] ?? seriesCacheFmt ?? null,
+    const pointLabelFmts = pointLabelFormatsOf(ser);
+    const pointFormats = values.map((_, at) =>
+      pickLabelFormat({
+        label: pointLabelFmts.get(at) ?? ownSeriesFmt,
+        cell: cellFormats?.[at],
+        pointSaved: valFormats[at],
+        seriesSaved: seriesCacheFmt,
+        axis: labelAxisFallback,
+      }),
     );
     const uniformFormat = pointFormats.every((fmt) => fmt === pointFormats[0]);
-    const seriesLabelFormat = pointFormats[0] ?? ownSeriesFmt ?? seriesCacheFmt ?? null;
+    const seriesLabelFormat =
+      pointFormats[0] ??
+      pickLabelFormat({
+        label: ownSeriesFmt,
+        seriesSaved: seriesCacheFmt,
+        axis: labelAxisFallback,
+      });
 
     const order = numberAttr(child(ser, "idx"), "val", index);
     const fill = readFill(fillElement(child(ser, "spPr")), context);
@@ -224,7 +282,7 @@ export function readChartSeries(input: {
     const markerSymbol = markerEl ? child(markerEl, "symbol")?.attrs.val : undefined;
     const hideMarkers =
       kind === "line" && (markerSymbol !== undefined ? markerSymbol === "none" : groupNoMarkers);
-    series.push({
+    return {
       name,
       values,
       colour,
@@ -232,8 +290,8 @@ export function readChartSeries(input: {
       labelFormat: seriesLabelFormat,
       ...(!uniformFormat && { pointFormats }),
       ...(hideMarkers && { markers: false }),
-    });
-  }
+    };
+  });
 
-  return { kind: "ok", series, categories, totalPoints, sourceRange, firstAxisFormat };
+  return { kind: "ok", series, categories, totalPoints, sourceRange, axisFormat };
 }

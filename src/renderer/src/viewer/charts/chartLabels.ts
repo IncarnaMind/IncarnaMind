@@ -16,8 +16,12 @@ const UPPER_LATIN = /^[A-Z]$/;
 
 /** Clearance kept between skipped dense labels. */
 const SKIP_GAP = 8;
-/** Minimum gap so two adjacent un-skipped labels never visibly touch. */
-const TOUCH_GAP = 2;
+/** Labels count as touching when their gap drops below half a pixel. */
+const TOUCH_GAP = 0.5;
+/** Gap kept when trimming two labels that would otherwise touch. */
+const TRIM_GAP = 2;
+/** Gap between horizontal bar category text (`x = plot.left - 6`) and the axis line. */
+const BAR_LABEL_PAD = 6;
 
 /** Fallback advance width for one character when no canvas 2D context is available. */
 export function charWidth(char: string, size: number): number {
@@ -66,12 +70,52 @@ export function fitLabel(
 export interface CategoryLabelPlan {
   step: number;
   maxWidth: number;
+  maxWidthFor?: (at: number) => number;
+}
+
+function adjacentLabelsTouch(widths: readonly number[], step: number, bandSize: number): boolean {
+  const stride = step * bandSize;
+  for (let i = 0; i + step < widths.length; i += step) {
+    const needed = ((widths[i] ?? 0) + (widths[i + step] ?? 0)) / 2 + TOUCH_GAP;
+    if (needed > stride + 0.01) return true;
+  }
+  return false;
+}
+
+function verticalMaxWidthFor(
+  widths: readonly number[],
+  step: number,
+  bandSize: number,
+  size: number,
+  bounds?: { plotLeft: number; areaLeft: number; areaRight: number; reversed: boolean },
+): (at: number) => number {
+  const stride = step * bandSize;
+  const count = widths.length;
+  return (at: number) => {
+    const w = widths[at] ?? 0;
+    let limit = Number.POSITIVE_INFINITY;
+    const prev = at - step;
+    if (prev >= 0 && (w + (widths[prev] ?? 0)) / 2 + TOUCH_GAP > stride + 0.01) {
+      limit = Math.min(limit, Math.max(size * 1.5, stride - TRIM_GAP));
+    }
+    const next = at + step;
+    if (next < count && (w + (widths[next] ?? 0)) / 2 + TOUCH_GAP > stride + 0.01) {
+      limit = Math.min(limit, Math.max(size * 1.5, stride - TRIM_GAP));
+    }
+    if (bounds) {
+      const idx = bounds.reversed ? count - 1 - at : at;
+      const center = bounds.plotLeft + (idx + 0.5) * bandSize;
+      const edgeRoom = 2 * Math.min(center - bounds.areaLeft, bounds.areaRight - center);
+      if (w > edgeRoom + 0.01) limit = Math.min(limit, Math.max(size * 1.5, edgeRoom));
+    }
+    return limit;
+  };
 }
 
 /**
  * Picks the category-label skip interval (`step`) and per-label width budget so drawn labels
- * never touch: honours explicit `tickLblSkip`, leaves labels whole whenever no two adjacent
- * labels would touch, auto-skips on dense axes, and shortens only when a slot still touches.
+ * are cut ONLY when they would actually touch their neighbour or leave the chart, in both
+ * vertical and horizontal bar directions.
  */
 export function planCategoryLabels(
   categories: readonly string[],
@@ -81,6 +125,12 @@ export function planCategoryLabels(
   categoryLabelWidth: number,
   size: number,
   explicitSkip?: number,
+  verticalBounds?: {
+    plotLeft: number;
+    areaLeft: number;
+    areaRight: number;
+    reversed: boolean;
+  },
 ): CategoryLabelPlan {
   const count = categories.length;
   if (count === 0) return { step: 1, maxWidth: categoryLabelWidth };
@@ -92,36 +142,31 @@ export function planCategoryLabels(
         : bandSize < minHeight
           ? Math.max(1, Math.ceil(minHeight / Math.max(bandSize, 0.1)))
           : 1;
-    return { step, maxWidth: Math.max(size * 2, categoryLabelWidth - SKIP_GAP) };
+    // The horizontal label ends at `plot.left - 6` (`area.left + categoryLabelWidth - 6`), so
+    // only labels wider than `categoryLabelWidth - BAR_LABEL_PAD` would leave the chart edge.
+    return { step, maxWidth: Math.max(size * 2, categoryLabelWidth - BAR_LABEL_PAD) };
   }
 
   const widths = categories.map((label) => chartTextWidth(label, size));
   const maxNatural = Math.max(0, ...widths);
+  const planFor = (step: number): CategoryLabelPlan => ({
+    step,
+    maxWidth: adjacentLabelsTouch(widths, step, bandSize)
+      ? Math.max(size * 1.5, step * bandSize - TRIM_GAP)
+      : Number.POSITIVE_INFINITY,
+    maxWidthFor: verticalMaxWidthFor(widths, step, bandSize, size, verticalBounds),
+  });
   if (explicitSkip !== undefined && explicitSkip >= 1) {
-    return {
-      step: explicitSkip,
-      maxWidth: Math.max(size * 1.5, explicitSkip * bandSize - SKIP_GAP),
-    };
+    return planFor(explicitSkip);
   }
-  let touches = false;
-  for (let i = 0; i < count - 1; i++) {
-    const needed = ((widths[i] ?? 0) + (widths[i + 1] ?? 0)) / 2 + TOUCH_GAP;
-    if (needed > bandSize + 0.01) {
-      touches = true;
-      break;
-    }
-  }
-  if (!touches) {
-    return { step: 1, maxWidth: Number.POSITIVE_INFINITY };
+  if (!adjacentLabelsTouch(widths, 1, bandSize)) {
+    return planFor(1);
   }
   const dense = count > 10 || bandSize < size * 3.5;
   if (!dense) {
-    return { step: 1, maxWidth: Math.max(size * 1.5, bandSize - 4) };
+    return planFor(1);
   }
   const targetWidth = Math.min(maxNatural, Math.max(size * 4, plotSpan / 3));
   const step = Math.max(1, Math.ceil((targetWidth + SKIP_GAP) / Math.max(bandSize, 0.1)));
-  return {
-    step,
-    maxWidth: Math.max(size * 1.5, step * bandSize - SKIP_GAP),
-  };
+  return planFor(step);
 }

@@ -15,19 +15,16 @@ import { cellIndex } from "./sheetLayout";
 import {
   classifyWorkbookCell,
   createWorkbookCellIndex,
+  formatCodeAt,
+  isColHidden,
+  isRowHidden,
   visibleRowColCounts,
   type WorkbookCellIndex,
   type WorkedCellMap,
   type WorkedSheetCells,
   workedCellMapFromUnits,
 } from "./xlsxChartCells";
-import {
-  formatCodeAt,
-  isColHidden,
-  isRowHidden,
-  type ParsedArea,
-  parseFormulaAreas,
-} from "./xlsxChartRef";
+import { type ParsedArea, parseFormulaAreas } from "./xlsxChartRef";
 import type { ZipArchive } from "./zip";
 
 export {
@@ -53,10 +50,17 @@ export function createWorkbookChartResolver(
   cellIndexArg?: WorkbookCellIndex,
 ): ChartValueResolver {
   const index = cellIndexArg ?? createWorkbookCellIndex(workbook);
-  const { sheetMap, cellMaps } = index;
+  const { sheetMap, cellMaps, nameIndex } = index;
   const date1904 = workbook.facts?.date1904 === true;
   const sheetOf = (name: string | null): Sheet | undefined =>
     name !== null ? sheetMap.get(name.toLowerCase()) : workbook.sheets[0];
+
+  const reachesPastUnread = (areas: readonly ParsedArea[]): boolean =>
+    areas.some((area) => {
+      const sheet = sheetOf(area.sheet);
+      if (!sheet) return false;
+      return Boolean((area.wholeColumn || area.wholeRow) && index.damagedOrCut.has(sheet));
+    });
 
   const iterArea = (
     areas: readonly ParsedArea[],
@@ -66,13 +70,18 @@ export function createWorkbookChartResolver(
     for (const area of areas) {
       const sheet = sheetOf(area.sheet);
       if (!sheet) return null;
-      const { rows, cols } = visibleRowColCounts(sheet, area, plotVisOnly);
+      const checkRows = plotVisOnly && (index.hiddenRowsSorted.get(sheet)?.length ?? 0) > 0;
+      const checkCols = plotVisOnly && (index.hiddenColsSorted.get(sheet)?.length ?? 0) > 0;
+      const { rows, cols } =
+        checkRows || checkCols
+          ? visibleRowColCounts(index, sheet, area, true)
+          : { rows: area.bottom - area.top + 1, cols: area.right - area.left + 1 };
       if (coords.length + rows * cols > MAX_CHART_POINTS) return "too-many-points";
       if (rows === 0 || cols === 0) continue;
       for (let row = area.top; row <= area.bottom; row++) {
-        if (plotVisOnly && isRowHidden(sheet, row)) continue;
+        if (checkRows && isRowHidden(sheet, row)) continue;
         for (let col = area.left; col <= area.right; col++) {
-          if (plotVisOnly && isColHidden(sheet, col)) continue;
+          if (checkCols && isColHidden(sheet, col)) continue;
           coords.push({ sheet, row, col });
         }
       }
@@ -89,7 +98,7 @@ export function createWorkbookChartResolver(
     for (const area of areas) {
       const sheet = sheetOf(area.sheet);
       if (!sheet) return null;
-      const counts = visibleRowColCounts(sheet, area, plotVisOnly);
+      const counts = visibleRowColCounts(index, sheet, area, plotVisOnly);
       if (counts.rows === 0 || counts.cols === 0) continue;
       const multiLevel = counts.rows > 1 && counts.cols > 1;
       const useLastRow =
@@ -120,8 +129,19 @@ export function createWorkbookChartResolver(
   const orientationOf = (areas: readonly ParsedArea[]): "rows" | "columns" | undefined => {
     const first = areas[0];
     if (!first) return undefined;
-    const rowSpan = Math.max(...areas.map((a) => a.bottom)) - Math.min(...areas.map((a) => a.top));
-    const colSpan = Math.max(...areas.map((a) => a.right)) - Math.min(...areas.map((a) => a.left));
+    let minTop = first.top;
+    let maxBottom = first.bottom;
+    let minLeft = first.left;
+    let maxRight = first.right;
+    for (let i = 1; i < areas.length; i++) {
+      const area = areas[i] as ParsedArea;
+      if (area.top < minTop) minTop = area.top;
+      if (area.bottom > maxBottom) maxBottom = area.bottom;
+      if (area.left < minLeft) minLeft = area.left;
+      if (area.right > maxRight) maxRight = area.right;
+    }
+    const rowSpan = maxBottom - minTop;
+    const colSpan = maxRight - minLeft;
     if (rowSpan > 0 && colSpan === 0) return "rows";
     if (colSpan > 0 && rowSpan === 0) return "columns";
     return undefined;
@@ -132,15 +152,22 @@ export function createWorkbookChartResolver(
     if (!first) return null;
     const sheet = sheetOf(first.sheet);
     if (!sheet) return null;
-    const sameSheet = areas.filter((a) => sheetOf(a.sheet) === sheet);
-    return {
-      sheet: sheet.name,
-      top: Math.min(...sameSheet.map((a) => a.top)),
-      bottom: Math.max(...sameSheet.map((a) => a.bottom)),
-      left: Math.min(...sameSheet.map((a) => a.left)),
-      right: Math.max(...sameSheet.map((a) => a.right)),
-    };
+    let top = first.top;
+    let bottom = first.bottom;
+    let left = first.left;
+    let right = first.right;
+    for (let i = 1; i < areas.length; i++) {
+      const area = areas[i] as ParsedArea;
+      if (sheetOf(area.sheet) !== sheet) continue;
+      if (area.top < top) top = area.top;
+      if (area.bottom > bottom) bottom = area.bottom;
+      if (area.left < left) left = area.left;
+      if (area.right > right) right = area.right;
+    }
+    return { sheet: sheet.name, top, bottom, left, right };
   };
+
+  const sourceRangeCache = new Map<string, ChartSourceRange | null>();
 
   const displayAt = (sheet: Sheet, row: number, col: number): string => {
     const at = cellIndex(row, col);
@@ -154,11 +181,14 @@ export function createWorkbookChartResolver(
   return {
     date1904,
     sourceRangeOf(formula) {
-      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
-      return parsed.kind === "areas" ? boundsOf(parsed.areas) : null;
+      if (sourceRangeCache.has(formula)) return sourceRangeCache.get(formula) ?? null;
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap, nameIndex);
+      const result = parsed.kind === "areas" ? boundsOf(parsed.areas) : null;
+      sourceRangeCache.set(formula, result);
+      return result;
     },
     resolveText(formula) {
-      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap, nameIndex);
       if (parsed.kind !== "areas") return null;
       const coords = iterArea(parsed.areas, false);
       if (!coords || coords === "too-many-points" || coords.length === 0) return null;
@@ -172,10 +202,14 @@ export function createWorkbookChartResolver(
       return text || null;
     },
     resolveCategories(formula, plotVisOnly, orientation) {
-      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap, nameIndex);
       if (parsed.kind === "too-long") return { status: "unreadable", range: null };
+      if (parsed.kind === "too-many-points") return { status: "too-many-points", range: null };
       if (parsed.kind !== "areas") return null;
       const range = boundsOf(parsed.areas);
+      if (reachesPastUnread(parsed.areas)) {
+        return { status: "past-limit", expectedCount: null, range };
+      }
       const coords = iterCategoryArea(parsed.areas, plotVisOnly, orientation);
       if (coords === "too-many-points") return { status: "too-many-points", range };
       if (!coords) return null;
@@ -194,11 +228,15 @@ export function createWorkbookChartResolver(
       return { status: "ok", labels, range };
     },
     resolveValues(formula, plotVisOnly) {
-      const parsed = parseFormulaAreas(formula, workbook, sheetMap);
+      const parsed = parseFormulaAreas(formula, workbook, sheetMap, nameIndex);
       if (parsed.kind === "too-long") return { status: "unreadable", range: null };
+      if (parsed.kind === "too-many-points") return { status: "too-many-points", range: null };
       if (parsed.kind !== "areas") return null;
       const range = boundsOf(parsed.areas);
       const orientation = orientationOf(parsed.areas);
+      if (reachesPastUnread(parsed.areas)) {
+        return { status: "past-limit", expectedCount: null, range, orientation };
+      }
       const coords = iterArea(parsed.areas, plotVisOnly);
       if (coords === "too-many-points") return { status: "too-many-points", range };
       if (!coords) return null;

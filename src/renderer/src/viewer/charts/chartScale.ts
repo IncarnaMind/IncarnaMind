@@ -1,18 +1,52 @@
+import { isDateFormat, splitSections } from "../../../../core/documents/formats/numbers";
 import type { ChartAxisScale } from "../../../../core/documents/formats/officeChart";
 
-/** "Nice" steps for a chart's value axis from `min` to `max`: round numbers, as Office picks them. */
+/**
+ * Smallest step that can be written accurately in `format` (e.g. `1` for `0`, `0.01` for `0%`,
+ * `0.1` for `0.0`, `1000` for `#,##0,`). Returns `0` for General, dates, scientific or fractions.
+ */
+export function minExactStepForFormat(
+  format: string | null | undefined,
+  percentStacked = false,
+): number {
+  const raw = format?.trim();
+  if (!raw || /^(general|@)$/i.test(raw)) return 0;
+  if (isDateFormat(raw)) return 0;
+  const first = (splitSections(raw)[0] ?? raw)
+    .replace(/"[^"]*"/g, "")
+    .replace(/\\./g, "")
+    .replace(/\[[^\]]*\]/g, "");
+  if (/[eE][+-]|[/]/.test(first)) return 0;
+  const digitMatch = first.match(/[0#?.,]+/);
+  if (!digitMatch) return 0;
+  const pattern = digitMatch[0];
+  const dot = pattern.indexOf(".");
+  const intPart = dot < 0 ? pattern : pattern.slice(0, dot);
+  const decPart = dot < 0 ? "" : pattern.slice(dot + 1);
+  const places = (decPart.match(/[0#?]/g) ?? []).length;
+  let scale = 0;
+  for (let i = intPart.length - 1; i >= 0 && intPart[i] === ","; i--) scale++;
+  const afterDigits = first.slice((digitMatch.index ?? 0) + pattern.length);
+  for (let i = 0; i < afterDigits.length && afterDigits[i] === ","; i++) scale++;
+  const percents = (first.match(/%/g) ?? []).length;
+  if (percentStacked && percents === 0) return 0;
+  return 10 ** (3 * scale - 2 * percents - places);
+}
+
+/** "Nice" steps for a chart's value axis: 1, 2 or 5 times a power of ten (no 2.5 halves). */
 export function niceScale(
   min: number,
   max: number,
   steps = 5,
+  minStep = 0,
 ): { min: number; max: number; step: number } {
   if (max === min) {
-    if (max === 0) return { min: 0, max: 1, step: 0.2 };
-    return max > 0 ? niceScale(0, max, steps) : niceScale(min, 0, steps);
+    if (max === 0) return { min: 0, max: Math.max(1, minStep), step: Math.max(0.2, minStep) };
+    return max > 0 ? niceScale(0, max, steps, minStep) : niceScale(min, 0, steps, minStep);
   }
-  const raw = (max - min) / steps;
+  const raw = Math.max((max - min) / steps, minStep);
   const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 2.5, 5, 10].find((each) => each * magnitude >= raw) ?? 10) * magnitude;
+  const step = ([1, 2, 5, 10].find((each) => each * magnitude >= raw - 1e-12) ?? 10) * magnitude;
   return { min: Math.floor(min / step) * step, max: Math.ceil(max / step) * step, step };
 }
 
@@ -23,11 +57,13 @@ export interface AxisTicks {
   logBase?: number;
 }
 
-/** Value-axis bounds and ticks, honouring explicit min/max or log scale when the file sets them (#2079). */
+/** Value-axis bounds and ticks, honouring explicit min/max, log scale and axis format precision. */
 export function axisScaleFor(
   lowest: number,
   highest: number,
   explicit?: ChartAxisScale,
+  axisFormat?: string | null,
+  percentStacked = false,
 ): AxisTicks {
   const base = explicit?.logBase;
   if (base !== undefined && base > 1) {
@@ -48,18 +84,28 @@ export function axisScaleFor(
     return { min, max, ticks, logBase: base };
   }
 
-  const auto = niceScale(lowest, highest);
+  const minStep = minExactStepForFormat(axisFormat, percentStacked);
+  const auto = niceScale(lowest, highest, 5, minStep);
   const min = explicit?.min ?? auto.min;
   const max = explicit?.max ?? auto.max;
-  const effectiveMax = max > min ? max : min + 1;
+  const effectiveMax = max > min ? max : min + Math.max(1, minStep);
   const step =
     explicit?.min !== undefined || explicit?.max !== undefined
-      ? niceScale(min, effectiveMax).step
+      ? niceScale(min, effectiveMax, 5, minStep).step
       : auto.step;
   const ticks: number[] = [];
-  for (let value = min; value <= effectiveMax + step / 2 && ticks.length < 24; value += step) {
-    ticks.push(value);
+  for (let i = 0; i < 24; i++) {
+    const raw = min + i * step;
+    if (raw > effectiveMax + step / 2) break;
+    const clean = Math.abs(raw) < step * 1e-9 ? 0 : Number(raw.toPrecision(12));
+    ticks.push(clean);
   }
   if (ticks.length === 0) ticks.push(min, effectiveMax);
   return { min, max: effectiveMax, ticks };
 }
+
+/** Formats a 0..1 fraction as a percent tick label when a 100%-stacked chart has no axis format. */
+export const formatPercentFraction = (value: number): string => {
+  const pct = Math.round(value * 100 * 1e6) / 1e6;
+  return `${Math.abs(pct) >= 1000 ? pct.toLocaleString("en-US") : pct}%`;
+};

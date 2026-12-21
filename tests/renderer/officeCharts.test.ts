@@ -1111,3 +1111,200 @@ describe("OfficeChartView and SheetChartDrawing", () => {
     }
   });
 });
+
+describe("Review round 3: General formatting, 1/2/5 axis steps, measured slide labels, and Guard 4", () => {
+  test("Rule 1: General shows scientific small numbers (4.1e-7) and mixed per-point formats", () => {
+    const labSvg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories: ["s1", "s2", "s3"],
+          series: [
+            {
+              name: "Conc",
+              values: [4.1e-7, 2.2e-7, 9.8e-8],
+              colour: "#4472C4",
+              pointColours: [null, null, null],
+              labelFormat: "General",
+            },
+          ],
+          dataLabels: true,
+          labelFormat: "General",
+          axisFormat: "General",
+        }),
+        width: 520,
+        height: 300,
+      }),
+    );
+    const labTexts = parseTexts(labSvg).map((t) => t.text);
+    expect(labTexts).toContain("4.1e-7");
+    expect(labTexts).toContain("2.2e-7");
+    expect(labTexts).toContain("9.8e-8");
+    expect(labTexts).toContain("1e-7");
+    expect(labTexts).toContain("5e-7");
+
+    const mixedSvg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories: ["Units", "Rate", "Share", "Orders"],
+          series: [
+            {
+              name: "S0",
+              values: [1200, 0.45, 0.5, 900],
+              colour: "#4472C4",
+              pointColours: [null, null, null, null],
+              labelFormat: "#,##0",
+              pointFormats: ["#,##0", "General", "General", "#,##0"],
+            },
+          ],
+          dataLabels: true,
+          labelFormat: "#,##0",
+          axisFormat: "#,##0",
+        }),
+        width: 520,
+        height: 300,
+      }),
+    );
+    const mixedTexts = parseTexts(mixedSvg).map((t) => t.text);
+    expect(mixedTexts).toContain("1,200");
+    expect(mixedTexts).toContain("0.45");
+    expect(mixedTexts).toContain("0.5");
+    expect(mixedTexts).toContain("900");
+  });
+
+  test("Rule 2: axis steps use 1, 2 or 5 times 10^k (never 2.5) and step up if format cannot write the step", () => {
+    expect(axisScaleFor(0, 12, undefined, "0").ticks).toEqual([0, 5, 10, 15]);
+    expect(axisScaleFor(0, 0.118, undefined, "0%").ticks).toEqual([0, 0.05, 0.1, 0.15]);
+    expect(axisScaleFor(0, 2, undefined, "0").ticks).toEqual([0, 1, 2]);
+    expect(axisScaleFor(0, 0.02, undefined, "0%").ticks).toEqual([0, 0.01, 0.02]);
+    // Slide chart without format also avoids 2.5 steps.
+    expect(axisScaleFor(0, 12).ticks).toEqual([0, 5, 10, 15]);
+  });
+
+  test("Rule 4: .0% keeps decimals, horizontal 14pt bar names and 12-month column names stay uncut when room exists", () => {
+    const pctSvg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories: ["Q1", "Q2", "Q3", "Q4"],
+          series: [
+            {
+              name: "Series 1",
+              values: [0.045, 0.125, 0.4, 0.995],
+              colour: "#4472C4",
+              pointColours: [null, null, null, null],
+              labelFormat: ".0%",
+            },
+          ],
+          dataLabels: true,
+          labelFormat: ".0%",
+          axisFormat: ".0%",
+        }),
+        width: 538,
+        height: 346,
+      }),
+    );
+    const pctTexts = parseTexts(pctSvg).map((t) => t.text);
+    expect(pctTexts).toContain("4.5%");
+    expect(pctTexts).toContain("12.5%");
+    expect(pctTexts).toContain("40.0%");
+    expect(pctTexts).toContain("99.5%");
+
+    const barNames = [
+      "Customer acquisition cost",
+      "Net revenue retention",
+      "Gross margin percentage",
+      "Monthly active users",
+    ];
+    const barSvg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "bar",
+          title: null,
+          categories: barNames,
+          series: [
+            {
+              name: "Series 1",
+              values: [10, 20, 15, 25],
+              colour: "#4472C4",
+              pointColours: [null, null, null, null],
+            },
+          ],
+          textSize: (1400 / 100) * (96 / 72),
+        }),
+        width: 538,
+        height: 346,
+      }),
+    );
+    const barTexts = parseTexts(barSvg).map((t) => t.text);
+    for (const name of barNames) expect(barTexts).toContain(name);
+    expect(barTexts.some((t) => t.includes("…"))).toBe(false);
+
+    const months = [
+      "Jan-24",
+      "Feb-24",
+      "Mar-24",
+      "Apr-24",
+      "May-24",
+      "Jun-24",
+      "Jul-24",
+      "Aug-24",
+      "Sep-24",
+      "Oct-24",
+      "Nov-24",
+      "Dec-24",
+    ];
+    const monthSvg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories: months,
+          categoryLabelSkip: 1,
+          series: [
+            {
+              name: "Series 1",
+              values: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
+              colour: "#4472C4",
+              pointColours: months.map(() => null),
+            },
+          ],
+        }),
+        width: 538,
+        height: 346,
+      }),
+    );
+    const monthTexts = parseTexts(monthSvg).map((t) => t.text);
+    for (const month of months) expect(monthTexts).toContain(month);
+    expect(monthTexts.some((t) => t.includes("…"))).toBe(false);
+  });
+
+  test("Guard 4: OfficeChartView uses per-point formats so 3.5 in 0.0 renders 3.5 rather than 4", () => {
+    const svg = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          title: null,
+          categories: ["Price", "Units"],
+          series: [
+            {
+              name: "Metrics",
+              values: [3.5, 4],
+              colour: "#4472C4",
+              pointColours: [null, null],
+              labelFormat: "0",
+              pointFormats: ["0.0", "0"],
+            },
+          ],
+          dataLabels: true,
+          labelFormat: "0",
+          axisFormat: "0",
+        }),
+        width: 480,
+        height: 280,
+      }),
+    );
+    const texts = parseTexts(svg).map((t) => t.text);
+    expect(texts).toContain("3.5");
+    expect(texts).toContain("4");
+  });
+});

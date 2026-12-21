@@ -25,15 +25,16 @@ import {
   chartLines,
   chartTitleOf,
   defaultTextColour,
+  directChartGroups,
+  directSeries,
   firstSourceRange,
   formulaIn,
   lineColour,
   ownFormat,
-  readAxisScale,
+  pickLabelFormat,
   textStyle,
-  validateValueAxis,
 } from "./officeChartXml";
-import { child, descendants, elements, local, parseXml, type XmlElement } from "./xml";
+import { child, elements, local, parseXml, type XmlElement } from "./xml";
 
 export {
   type ChartAxisScale,
@@ -45,6 +46,7 @@ export {
   type ChartValueResolver,
   chartLines,
   MAX_CHART_POINTS,
+  pickLabelFormat,
   type ReadChartOptions,
 };
 
@@ -68,6 +70,60 @@ const unsupported = (
   source: ChartSourceRange | null,
 ): ChartReadResult => ({ kind: "unsupported", title, chartType, reason, source });
 
+function readAxisScale(axis: XmlElement | undefined): ChartAxisScale | undefined {
+  const scaling = axis && child(axis, "scaling");
+  if (!scaling) return undefined;
+  const minRaw = child(scaling, "min")?.attrs.val;
+  const maxRaw = child(scaling, "max")?.attrs.val;
+  const logRaw = child(scaling, "logBase")?.attrs.val;
+  const reversed = child(scaling, "orientation")?.attrs.val === "maxMin";
+  const min = minRaw !== undefined && Number.isFinite(Number(minRaw)) ? Number(minRaw) : undefined;
+  const max = maxRaw !== undefined && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
+  const logBase =
+    logRaw !== undefined && Number.isFinite(Number(logRaw)) ? Number(logRaw) : undefined;
+  if (min === undefined && max === undefined && !reversed && logBase === undefined) {
+    return undefined;
+  }
+  return {
+    ...(min !== undefined && { min }),
+    ...(max !== undefined && { max }),
+    ...(reversed && { reversed: true }),
+    ...(logBase !== undefined && { logBase }),
+  };
+}
+
+function validateValueAxis(
+  axis: ChartAxisScale | undefined,
+  grouping: ChartData["grouping"],
+  series: readonly ChartSeries[],
+  strict: boolean,
+): { scale: ChartAxisScale | undefined; invalid: boolean } {
+  let valueAxis = axis;
+  if (valueAxis?.logBase !== undefined) {
+    const invalidLog =
+      valueAxis.logBase <= 1 ||
+      grouping === "stacked" ||
+      grouping === "percentStacked" ||
+      (valueAxis.min !== undefined && valueAxis.min <= 0) ||
+      series.some((s) => s.values.some((v) => v !== null && v <= 0));
+    if (invalidLog) {
+      if (strict) return { scale: undefined, invalid: true };
+      const { logBase: _drop, ...rest } = valueAxis;
+      valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
+    }
+  }
+  if (
+    valueAxis?.min !== undefined &&
+    valueAxis?.max !== undefined &&
+    valueAxis.min >= valueAxis.max
+  ) {
+    if (strict) return { scale: undefined, invalid: true };
+    const { min: _min, max: _max, ...rest } = valueAxis;
+    valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
+  }
+  return { scale: valueAxis, invalid: false };
+}
+
 /** Reads a DrawingML chart part, returning either drawable `ChartData` or a structured fallback. */
 export function readChartWithFallback(
   xml: string,
@@ -81,7 +137,7 @@ export function readChartWithFallback(
   if (!chart || !plot) return unsupported(null, null, "no-data", null);
 
   const isWorkbook = resolver !== undefined;
-  const chartGroups = elements(plot).filter((each) => /Chart$/.test(local(each.name)));
+  const chartGroups = directChartGroups(plot);
   const firstType = chartKindName(chartGroups[0]);
   const titleFormula = formulaIn(child(child(chart, "title") ?? chart, "tx"));
   if (isWorkbook && titleFormula && titleFormula.length > MAX_FORMULA_LENGTH) {
@@ -121,20 +177,32 @@ export function readChartWithFallback(
     ? resolver.date1904 === true
     : chartDate1904 === "1" || chartDate1904 === "true";
 
+  const axisIds = elements(group)
+    .filter((each) => local(each.name) === "axId")
+    .map((each) => each.attrs.val);
+  const valueAxisEl =
+    valAxes.find((each) => axisIds.includes(child(each, "axId")?.attrs.val ?? "")) ?? valAxes[0];
+  const valueFormat = valueAxisEl ? child(valueAxisEl, "numFmt") : undefined;
+  const axisSourceLinked =
+    valueFormat === undefined ? resolver !== undefined : valueFormat.attrs.sourceLinked === "1";
+
   const read = readChartSeries({
     group,
     kind,
+    grouping,
     round,
     plotVisOnly,
     date1904,
     context,
     resolver,
     initialSource: sourceFallback,
+    axisOwnFormat: ownFormat(valueAxisEl),
+    axisSourceLinked,
   });
   if (read.kind === "error") {
     return unsupported(explicitTitle, kind, read.reason, read.sourceRange);
   }
-  const { series, totalPoints, sourceRange, firstAxisFormat } = read;
+  const { series, totalPoints, sourceRange, axisFormat } = read;
   let categories = read.categories;
 
   if (isWorkbook && kind === "doughnut" && series.length > 1) {
@@ -161,11 +229,6 @@ export function readChartWithFallback(
     title = series[0]?.name || null;
   }
 
-  const axisIds = elements(group)
-    .filter((each) => local(each.name) === "axId")
-    .map((each) => each.attrs.val);
-  const valueAxisEl =
-    valAxes.find((each) => axisIds.includes(child(each, "axId")?.attrs.val ?? "")) ?? valAxes[0];
   const catAxes = elements(plot).filter(
     (each) => local(each.name) === "catAx" || local(each.name) === "dateAx",
   );
@@ -185,20 +248,19 @@ export function readChartWithFallback(
   const pos = legendEl ? (child(legendEl, "legendPos")?.attrs.val ?? "r") : null;
   const legend: ChartData["legend"] =
     pos === "b" ? "bottom" : pos === "t" ? "top" : pos === "l" ? "left" : pos ? "right" : null;
-  const labelEls = descendants(group, "dLbls");
+  const directSer = directSeries(group);
+  const labelEls = [child(group, "dLbls"), ...directSer.map((ser) => child(ser, "dLbls"))].filter(
+    (each): each is XmlElement => each !== undefined,
+  );
   const showVal = labelEls.some((each) => child(each, "showVal")?.attrs.val === "1");
   const showPercent = labelEls.some((each) => child(each, "showPercent")?.attrs.val === "1");
   const gridlines = valueAxisEl ? child(valueAxisEl, "majorGridlines") !== undefined : false;
   const axisText = textStyle(valueAxisEl, context);
   const categoryText = textStyle(categoryAxisEl, context);
   const labelHolder =
-    descendants(group, "ser")
-      .map((ser) => child(ser, "dLbls"))
-      .find((each) => each !== undefined) ?? child(group, "dLbls");
+    directSer.map((ser) => child(ser, "dLbls")).find((each) => each !== undefined) ??
+    child(group, "dLbls");
   const labelText = textStyle(labelHolder, context);
-  const valueFormat = valueAxisEl ? child(valueAxisEl, "numFmt") : undefined;
-  const axisSourceLinked =
-    valueFormat === undefined ? resolver !== undefined : valueFormat.attrs.sourceLinked === "1";
 
   return {
     kind: "chart",
@@ -219,10 +281,13 @@ export function readChartWithFallback(
       labelColour: labelText.colour,
       gridColour: lineColour(valueAxisEl && child(valueAxisEl, "majorGridlines"), context),
       axisColour: lineColour(categoryAxisEl, context),
-      labelFormat: series[0]?.labelFormat ?? ownFormat(labelHolder) ?? firstAxisFormat,
-      axisFormat:
-        ownFormat(valueAxisEl) ??
-        (grouping !== "percentStacked" && axisSourceLinked ? firstAxisFormat : null),
+      labelFormat:
+        series[0]?.labelFormat ??
+        pickLabelFormat({
+          label: ownFormat(labelHolder),
+          axis: grouping === "percentStacked" ? null : axisFormat,
+        }),
+      axisFormat,
       ...(isWorkbook && { dispBlanksAs }),
       ...(isWorkbook && round && { absRoundSlices: true }),
       ...(valueAxis !== undefined && { valueAxis }),

@@ -1,12 +1,10 @@
 /**
  * Parses Excel chart formulas (quoted/Chinese/apostrophe sheet names, multi-area unions,
  * whole-column/row ranges, and workbook/sheet defined names). External workbook references,
- * URLs and over-long formulas are rejected without opening anything. Pure.
+ * URLs and over-long formulas are rejected linearly without opening anything. Pure.
  */
 import { parseCellRef } from "../../../shared/units";
-import { cellName } from "../../workbooks/parse";
 import type { Sheet, Workbook } from "./grid";
-import { cellIndex } from "./sheetLayout";
 
 /** Excel's own maximum formula length; longer formulas are refused before parsing (#2079). */
 export const MAX_CHART_FORMULA_LENGTH = 8_192;
@@ -17,15 +15,30 @@ export interface ParsedArea {
   left: number;
   bottom: number;
   right: number;
+  wholeColumn?: true;
+  wholeRow?: true;
+}
+
+export interface DefinedNameEntry {
+  readonly name: string;
+  readonly sheet: string | null;
+  readonly refersTo: string;
+}
+
+/** O(1) lookup tables and memoized expansions built once per workbook so large name tables stay linear. */
+export interface DefinedNameIndex {
+  readonly workbook: ReadonlyMap<string, DefinedNameEntry>;
+  readonly bySheet: ReadonlyMap<string, ReadonlyMap<string, DefinedNameEntry>>;
+  readonly any: ReadonlyMap<string, DefinedNameEntry>;
+  readonly cache: Map<string, FormulaAreasResult>;
 }
 
 export type FormulaAreasResult =
   | { kind: "areas"; areas: ParsedArea[] }
   | { kind: "too-long" }
+  | { kind: "too-many-points" }
   | { kind: "unresolved" };
 
-const EXTERNAL_URL = /(?:^|[!,'(])(?:https?:|file:|\\\\)/i;
-const EXTERNAL_BOOK = /(?:^|[!,'(])\[(?!0\]!)[^\]]*\]/;
 const WORKBOOK_NAME_PREFIX = /^\[0\]!(.+)$/;
 const QUOTED_SHEET_PREFIX = /^'((?:[^']|'')+)'!(.+)$/;
 const PLAIN_SHEET_PREFIX = /^([^!']+)!(.+)$/;
@@ -38,8 +51,58 @@ function colLettersToIndex(letters: string): number | null {
   return col >= 1 && col <= 16_384 ? col - 1 : null;
 }
 
+const isBoundary = (text: string, at: number): boolean => {
+  if (at === 0) return true;
+  const prev = text[at - 1];
+  return prev === "!" || prev === "," || prev === "'" || prev === "(";
+};
+
+/** Linear-time check for external URLs or external workbook `[...]` references (zero backtracking). */
 function isExternalFormula(text: string): boolean {
-  return EXTERNAL_URL.test(text) || EXTERNAL_BOOK.test(text);
+  const lower = text.toLowerCase();
+  const lastClose = text.lastIndexOf("]");
+  for (let i = 0; i < text.length; i++) {
+    if (!isBoundary(text, i)) continue;
+    const ch = lower[i];
+    if (
+      (ch === "h" && (lower.startsWith("http:", i) || lower.startsWith("https:", i))) ||
+      (ch === "f" && lower.startsWith("file:", i)) ||
+      (ch === "\\" && text[i + 1] === "\\")
+    ) {
+      return true;
+    }
+    if (ch === "[" && lastClose > i) {
+      if (text.startsWith("[0]!", i)) {
+        i += 3;
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Builds O(1) lookup maps for workbook- and sheet-scoped defined names. */
+export function buildDefinedNameIndex(workbook: Workbook): DefinedNameIndex {
+  const wb = new Map<string, DefinedNameEntry>();
+  const bySheet = new Map<string, Map<string, DefinedNameEntry>>();
+  const any = new Map<string, DefinedNameEntry>();
+  for (const entry of workbook.facts?.names ?? []) {
+    const key = entry.name.toLowerCase();
+    if (!any.has(key)) any.set(key, entry);
+    if (entry.sheet === null) {
+      if (!wb.has(key)) wb.set(key, entry);
+    } else {
+      const sheetKey = entry.sheet.toLowerCase();
+      let bucket = bySheet.get(sheetKey);
+      if (!bucket) {
+        bucket = new Map();
+        bySheet.set(sheetKey, bucket);
+      }
+      if (!bucket.has(key)) bucket.set(key, entry);
+    }
+  }
+  return { workbook: wb, bySheet, any, cache: new Map() };
 }
 
 /** Strips balanced outer parentheses and splits top-level union commas in one linear pass. */
@@ -47,6 +110,7 @@ export function splitUnion(expr: string): string[] {
   const trimmed = expr.trim();
   const len = trimmed.length;
   if (len === 0) return [];
+  if (!trimmed.includes("(") && !trimmed.includes(",")) return [trimmed];
   const match = new Int32Array(len);
   match.fill(-1);
   const stack: number[] = [];
@@ -96,7 +160,6 @@ export function splitUnion(expr: string): string[] {
 }
 
 function parseSingleArea(part: string, sheetMap: ReadonlyMap<string, Sheet>): ParsedArea | null {
-  if (isExternalFormula(part)) return null;
   let sheet: string | null = null;
   let ref = part.trim();
   const quoted = QUOTED_SHEET_PREFIX.exec(ref);
@@ -123,6 +186,7 @@ function parseSingleArea(part: string, sheetMap: ReadonlyMap<string, Sheet>): Pa
       bottom: Math.max(1, targetSheet.rowCount),
       left: Math.min(a, b),
       right: Math.max(a, b),
+      wholeColumn: true,
     };
   }
   const rowRange = ROW_ONLY_RANGE.exec(ref);
@@ -136,6 +200,7 @@ function parseSingleArea(part: string, sheetMap: ReadonlyMap<string, Sheet>): Pa
       bottom: Math.max(a, b),
       left: 0,
       right: Math.max(0, targetSheet.columnCount - 1),
+      wholeRow: true,
     };
   }
   const [startRaw, endRaw] = ref.split(":");
@@ -151,20 +216,11 @@ function parseSingleArea(part: string, sheetMap: ReadonlyMap<string, Sheet>): Pa
   };
 }
 
-/**
- * Looks up a defined name written as `[0]!Name` (workbook-wide), `Sheet!Name` / `'My Data'!Name`
- * (sheet's own name first, else workbook-wide), or bare `Name` (workbook-wide first).
- */
-function lookupDefinedName(
-  part: string,
-  workbook: Workbook,
-): { name: string; sheet: string | null; refersTo: string } | undefined {
-  const names = workbook.facts?.names;
-  if (!names || names.length === 0) return undefined;
+function lookupDefinedName(part: string, names: DefinedNameIndex): DefinedNameEntry | undefined {
+  if (names.any.size === 0) return undefined;
   const wbPrefix = WORKBOOK_NAME_PREFIX.exec(part);
   if (wbPrefix) {
-    const target = (wbPrefix[1] ?? "").trim().toLowerCase();
-    return names.find((entry) => entry.sheet === null && entry.name.toLowerCase() === target);
+    return names.workbook.get((wbPrefix[1] ?? "").trim().toLowerCase());
   }
   let sheet: string | null = null;
   let name = part.trim();
@@ -181,73 +237,81 @@ function lookupDefinedName(
   }
   const lower = name.toLowerCase();
   if (sheet !== null) {
-    return (
-      names.find(
-        (entry) => entry.sheet?.toLowerCase() === sheet && entry.name.toLowerCase() === lower,
-      ) ?? names.find((entry) => entry.sheet === null && entry.name.toLowerCase() === lower)
-    );
+    return names.bySheet.get(sheet)?.get(lower) ?? names.workbook.get(lower);
   }
-  return (
-    names.find((entry) => entry.sheet === null && entry.name.toLowerCase() === lower) ??
-    names.find((entry) => entry.name.toLowerCase() === lower)
-  );
+  return names.workbook.get(lower) ?? names.any.get(lower);
 }
 
 export function parseFormulaAreas(
   formula: string,
   workbook: Workbook,
   sheetMap: ReadonlyMap<string, Sheet>,
+  nameIndex?: DefinedNameIndex,
   seen = new Set<string>(),
+  maxAreas = 50_000,
 ): FormulaAreasResult {
   if (formula.length > MAX_CHART_FORMULA_LENGTH) return { kind: "too-long" };
   const cleaned = formula.trim().replace(/^=/, "").trim();
   if (!cleaned || isExternalFormula(cleaned)) return { kind: "unresolved" };
+  const names = nameIndex ?? buildDefinedNameIndex(workbook);
+  const topLevel = seen.size === 0;
+  if (topLevel) {
+    const cached = names.cache.get(cleaned);
+    if (cached) return cached;
+  }
   const parts = splitUnion(cleaned);
   if (parts.length === 0) return { kind: "unresolved" };
   const areas: ParsedArea[] = [];
+  let result: FormulaAreasResult = { kind: "areas", areas };
   for (const part of parts) {
     const area = parseSingleArea(part, sheetMap);
     if (area) {
       areas.push(area);
+      if (areas.length > maxAreas) {
+        result = { kind: "too-many-points" };
+        break;
+      }
       continue;
     }
-    const named = lookupDefinedName(part, workbook);
-    if (!named) return { kind: "unresolved" };
+    const named = lookupDefinedName(part, names);
+    if (!named) {
+      result = { kind: "unresolved" };
+      break;
+    }
     const canonical = `${named.sheet?.toLowerCase() ?? ""}!${named.name.toLowerCase()}`;
-    if (seen.has(canonical)) return { kind: "unresolved" };
-    seen.add(canonical);
-    const expanded = parseFormulaAreas(named.refersTo, workbook, sheetMap, seen);
-    if (expanded.kind !== "areas") return expanded;
-    areas.push(...expanded.areas);
+    if (seen.has(canonical)) {
+      result = { kind: "unresolved" };
+      break;
+    }
+    const cachedName = names.cache.get(`#name:${canonical}`);
+    let expanded: FormulaAreasResult;
+    if (cachedName) {
+      expanded = cachedName;
+    } else {
+      seen.add(canonical);
+      expanded = parseFormulaAreas(
+        named.refersTo,
+        workbook,
+        sheetMap,
+        names,
+        seen,
+        maxAreas - areas.length,
+      );
+      seen.delete(canonical);
+      if (expanded.kind !== "too-many-points" || areas.length === 0) {
+        names.cache.set(`#name:${canonical}`, expanded);
+      }
+    }
+    if (expanded.kind !== "areas") {
+      result = expanded;
+      break;
+    }
+    if (areas.length + expanded.areas.length > maxAreas) {
+      result = { kind: "too-many-points" };
+      break;
+    }
+    for (const item of expanded.areas) areas.push(item);
   }
-  return { kind: "areas", areas };
-}
-
-export function isRowHidden(sheet: Sheet, row: number): boolean {
-  return (
-    sheet.hiddenRows?.has(row) === true ||
-    sheet.filteredRows?.has(row) === true ||
-    sheet.layout?.rows.get(row)?.hidden === true
-  );
-}
-
-export function isColHidden(sheet: Sheet, col: number): boolean {
-  return sheet.layout?.columns.get(col)?.hidden === true;
-}
-
-export function formatCodeAt(
-  sheet: Sheet,
-  workbook: Workbook,
-  row: number,
-  col: number,
-): string | null {
-  const at = cellIndex(row, col);
-  const styleIdx =
-    sheet.layout?.styles.get(at) ??
-    sheet.layout?.rows.get(row)?.style ??
-    sheet.layout?.columns.get(col)?.style;
-  const code =
-    (styleIdx !== undefined ? workbook.layout?.styles[styleIdx]?.numberFormat?.code : undefined) ??
-    sheet.formats?.get(cellName(row, col));
-  return code && !/^general$/i.test(code.trim()) ? code : null;
+  if (topLevel) names.cache.set(cleaned, result);
+  return result;
 }

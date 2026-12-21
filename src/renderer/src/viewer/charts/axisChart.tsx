@@ -1,7 +1,7 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
 import type { ChartData, ChartSeries } from "../../../../core/documents/formats/officeChart";
 import { chartTextWidth, fitLabel, planCategoryLabels } from "./chartLabels";
-import { axisScaleFor } from "./chartScale";
+import { axisScaleFor, formatPercentFraction } from "./chartScale";
 
 /** How a chart's text and lines look: the file's own sizes, colours and number formats, else Office's. */
 export interface ChartStyle {
@@ -21,11 +21,6 @@ export interface ChartArea {
   right: number;
   bottom: number;
 }
-
-const formatPercentFraction = (value: number) => {
-  const pct = Math.round(value * 100 * 1e6) / 1e6;
-  return `${Math.abs(pct) >= 1000 ? pct.toLocaleString("en-US") : pct}%`;
-};
 
 export function axisChart(
   chart: ChartData,
@@ -73,7 +68,7 @@ export function axisChart(
     }
   }
   if (!Number.isFinite(lowest)) lowest = 0;
-  const scale = axisScaleFor(lowest, highest, chart.valueAxis);
+  const scale = axisScaleFor(lowest, highest, chart.valueAxis, chart.axisFormat, percent);
   const ticks = scale.ticks;
   const tickLabels = ticks.map((value) =>
     percent
@@ -85,7 +80,8 @@ export function axisChart(
 
   const valueLabelWidth =
     Math.max(...tickLabels.map((label) => chartTextWidth(label, style.size))) + 8;
-  const maxHorizontalCategoryWidth = Math.max(48, (area.right - area.left) * 0.38);
+  const totalWidth = area.right - area.left;
+  const maxHorizontalCategoryWidth = Math.max(48, totalWidth - Math.min(96, totalWidth * 0.35) - 4);
   const categoryLabelWidth = Math.min(
     maxHorizontalCategoryWidth,
     Math.max(...chart.categories.map((label) => chartTextWidth(label, style.size))) + 8,
@@ -205,11 +201,15 @@ export function axisChart(
     categoryLabelWidth,
     style.size,
     chart.categoryLabelSkip,
+    horizontal
+      ? undefined
+      : { plotLeft: plot.left, areaLeft: area.left, areaRight: area.right, reversed: catReversed },
   );
   for (let at = 0; at < count; at += labelPlan.step) {
     const label = chart.categories[at] ?? "";
     const middle = bandStart(at) + bandSize / 2;
-    const shown = fitLabel(label, labelPlan.maxWidth, style.size);
+    const budget = labelPlan.maxWidthFor ? labelPlan.maxWidthFor(at) : labelPlan.maxWidth;
+    const shown = fitLabel(label, budget, style.size);
     push(
       horizontal ? (
         <text

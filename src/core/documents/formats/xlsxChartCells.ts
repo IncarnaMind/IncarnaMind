@@ -1,14 +1,15 @@
 /**
  * Cell indexing and single-answer classification for Excel workbook charts (#2079):
  * number, text, blank, #N/A, or unknown (unsaved formula not worked out, or row past the limit).
- * Pure.
+ * Precomputes O(1) name maps and sorted hidden-row arrays once per workbook so large files stay
+ * linear. Pure.
  */
 import { parseCellRef, type TextUnit } from "../../../shared/units";
 import { cellName } from "../../workbooks/parse";
 import type { Cell, Sheet, Workbook } from "./grid";
 import { isDateFormat, isoDateToSerial } from "./numbers";
 import { cellIndex } from "./sheetLayout";
-import { formatCodeAt, type ParsedArea } from "./xlsxChartRef";
+import { buildDefinedNameIndex, type DefinedNameIndex, type ParsedArea } from "./xlsxChartRef";
 
 export interface WorkedSheetCells {
   readonly cells: ReadonlyMap<number, string>;
@@ -18,11 +19,15 @@ export interface WorkedSheetCells {
 
 export type WorkedCellMap = ReadonlyMap<string, WorkedSheetCells>;
 
-/** Prebuilt per-workbook cell lookup shared across all charts and worked-value refreshes (#2079). */
+/** Prebuilt per-workbook cell, name and hidden-row lookup shared across all charts (#2079). */
 export interface WorkbookCellIndex {
   readonly sheetMap: ReadonlyMap<string, Sheet>;
   readonly cellMaps: ReadonlyMap<Sheet, ReadonlyMap<number, Cell>>;
   readonly cutFrom: ReadonlyMap<Sheet, number>;
+  readonly damagedOrCut: ReadonlySet<Sheet>;
+  readonly nameIndex: DefinedNameIndex;
+  readonly hiddenRowsSorted: ReadonlyMap<Sheet, readonly number[]>;
+  readonly hiddenColsSorted: ReadonlyMap<Sheet, readonly number[]>;
 }
 
 export type CellOutcome =
@@ -65,30 +70,111 @@ export function workedCellMapFromUnits(units: readonly Pick<TextUnit, "label">[]
   return bySheet;
 }
 
-/** Indexes every sheet's cells once per workbook so sheets with many charts don't re-scan cells. */
+function collectHiddenRows(sheet: Sheet): number[] {
+  const set = new Set<number>();
+  for (const r of sheet.hiddenRows ?? []) set.add(r);
+  for (const r of sheet.filteredRows ?? []) set.add(r);
+  for (const [r, layout] of sheet.layout?.rows ?? []) if (layout.hidden) set.add(r);
+  return [...set].sort((a, b) => a - b);
+}
+
+function collectHiddenCols(sheet: Sheet): number[] {
+  const cols: number[] = [];
+  for (const [c, layout] of sheet.layout?.columns ?? []) if (layout.hidden) cols.push(c);
+  return cols.sort((a, b) => a - b);
+}
+
+function countInSortedRange(sorted: readonly number[], lo: number, hi: number): number {
+  if (sorted.length === 0 || hi < lo) return 0;
+  let l = 0;
+  let r = sorted.length;
+  while (l < r) {
+    const mid = (l + r) >>> 1;
+    if ((sorted[mid] as number) < lo) l = mid + 1;
+    else r = mid;
+  }
+  const start = l;
+  l = start;
+  r = sorted.length;
+  while (l < r) {
+    const mid = (l + r) >>> 1;
+    if ((sorted[mid] as number) <= hi) l = mid + 1;
+    else r = mid;
+  }
+  return l - start;
+}
+
+/** Indexes every sheet's cells, defined names and hidden rows once per workbook. */
 export function createWorkbookCellIndex(workbook: Workbook): WorkbookCellIndex {
   const sheetMap = new Map<string, Sheet>();
   const cellMaps = new Map<Sheet, Map<number, Cell>>();
   const cutFrom = new Map<Sheet, number>();
+  const damagedOrCut = new Set<Sheet>();
+  const hiddenRowsSorted = new Map<Sheet, number[]>();
+  const hiddenColsSorted = new Map<Sheet, number[]>();
   for (const sheet of workbook.sheets) {
     sheetMap.set(sheet.name.toLowerCase(), sheet);
     const map = new Map<number, Cell>();
     for (const cell of sheet.cells) map.set(cellIndex(cell.row, cell.column), cell);
     cellMaps.set(sheet, map);
+    hiddenRowsSorted.set(sheet, collectHiddenRows(sheet));
+    hiddenColsSorted.set(sheet, collectHiddenCols(sheet));
+    if (workbook.stringsCut) damagedOrCut.add(sheet);
   }
   const setCut = (name: string, from: number) => {
     const sheet = sheetMap.get(name.toLowerCase());
     if (!sheet) return;
+    damagedOrCut.add(sheet);
     const prev = cutFrom.get(sheet);
     cutFrom.set(sheet, prev === undefined ? from : Math.min(prev, from));
   };
-  for (const entry of workbook.facts?.cut ?? workbook.rowsCut) setCut(entry.sheet, entry.from);
+  for (const entry of workbook.facts?.cut ?? []) setCut(entry.sheet, entry.from);
+  for (const entry of workbook.rowsCut) setCut(entry.sheet, entry.from);
   for (const name of workbook.sheetsNotRead) setCut(name, 1);
-  return { sheetMap, cellMaps, cutFrom };
+  for (const name of workbook.damagedSheets ?? []) {
+    const sheet = sheetMap.get(name.toLowerCase());
+    if (sheet) setCut(name, sheet.rowCount + 1);
+  }
+  return {
+    sheetMap,
+    cellMaps,
+    cutFrom,
+    damagedOrCut,
+    nameIndex: buildDefinedNameIndex(workbook),
+    hiddenRowsSorted,
+    hiddenColsSorted,
+  };
 }
 
-/** Counts visible rows and columns in `area` without iterating all cells (O(hidden) for huge ranges). */
+export function isRowHidden(sheet: Sheet, row: number): boolean {
+  return (
+    sheet.hiddenRows?.has(row) === true ||
+    sheet.filteredRows?.has(row) === true ||
+    sheet.layout?.rows.get(row)?.hidden === true
+  );
+}
+
+export function isColHidden(sheet: Sheet, col: number): boolean {
+  return sheet.layout?.columns.get(col)?.hidden === true;
+}
+
+/** Cell's own number format; returns "General" when no custom format is set so it ends format fallback. */
+export function formatCodeAt(sheet: Sheet, workbook: Workbook, row: number, col: number): string {
+  const at = cellIndex(row, col);
+  const styleIdx =
+    sheet.layout?.styles.get(at) ??
+    sheet.layout?.rows.get(row)?.style ??
+    sheet.layout?.columns.get(col)?.style;
+  const code =
+    (styleIdx !== undefined ? workbook.layout?.styles[styleIdx]?.numberFormat?.code : undefined) ??
+    sheet.formats?.get(cellName(row, col));
+  const trimmed = code?.trim();
+  return trimmed && !/^general$/i.test(trimmed) ? trimmed : "General";
+}
+
+/** Counts visible rows and columns in `area` in O(log H) using precomputed hidden-row arrays. */
 export function visibleRowColCounts(
+  index: WorkbookCellIndex,
   sheet: Sheet,
   area: ParsedArea,
   plotVisOnly: boolean,
@@ -96,19 +182,18 @@ export function visibleRowColCounts(
   const totalRows = area.bottom - area.top + 1;
   const totalCols = area.right - area.left + 1;
   if (!plotVisOnly) return { rows: totalRows, cols: totalCols };
-  const hiddenRows = new Set<number>();
-  for (const r of sheet.hiddenRows ?? []) if (r >= area.top && r <= area.bottom) hiddenRows.add(r);
-  for (const r of sheet.filteredRows ?? [])
-    if (r >= area.top && r <= area.bottom) hiddenRows.add(r);
-  for (const [r, layout] of sheet.layout?.rows ?? []) {
-    if (layout.hidden && r >= area.top && r <= area.bottom) hiddenRows.add(r);
-  }
-  let hiddenCols = 0;
-  for (const [c, layout] of sheet.layout?.columns ?? []) {
-    if (layout.hidden && c >= area.left && c <= area.right) hiddenCols++;
-  }
+  const hiddenRows = countInSortedRange(
+    index.hiddenRowsSorted.get(sheet) ?? [],
+    area.top,
+    area.bottom,
+  );
+  const hiddenCols = countInSortedRange(
+    index.hiddenColsSorted.get(sheet) ?? [],
+    area.left,
+    area.right,
+  );
   return {
-    rows: Math.max(0, totalRows - hiddenRows.size),
+    rows: Math.max(0, totalRows - hiddenRows),
     cols: Math.max(0, totalCols - hiddenCols),
   };
 }
@@ -157,7 +242,7 @@ export function classifyWorkbookCell(
     const trimmed = workedText.trim();
     if (/^#N\/A$/i.test(trimmed)) return { kind: "na" };
     const cellFormat = formatCodeAt(sheet, workbook, row, col);
-    if (cellFormat && isDateFormat(cellFormat)) {
+    if (isDateFormat(cellFormat)) {
       const serial = isoDateToSerial(trimmed, date1904);
       if (serial !== null) return { kind: "number", value: serial };
     }
