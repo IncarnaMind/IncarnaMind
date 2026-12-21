@@ -26,6 +26,7 @@ export function TranscriptPlayerBar({ owner }: { owner: string }) {
       aria-label={t("transcript.player")}
       data-testid="transcript-player"
       data-playing={playing || undefined}
+      data-page-foot=""
       data-quote-skip=""
       className="transcript-player"
       onKeyDown={(event) => {

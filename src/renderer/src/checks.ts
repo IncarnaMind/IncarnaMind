@@ -16,7 +16,6 @@ import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAction,
   type ClaimCheckPart,
-  type ClaimPartSpan,
   type NoteCheckRunningEvent,
   type ProviderError,
   type RunningNoteCheck,
@@ -39,6 +38,7 @@ import {
 import { asOneStep } from "./editor/editorUndo";
 import { selectionForEdit } from "./editor/editSelection";
 import {
+  type CheckSentencesOptions,
   checkAgainRanges,
   checkRestorer,
   followClaimCard,
@@ -358,12 +358,8 @@ export async function checkSentences(
     allDocuments = false,
     part,
     followPlace,
-  }: {
-    ranges?: readonly { from: number; to: number }[];
-    allDocuments?: boolean;
-    part?: { id: string; span: ClaimPartSpan };
-    followPlace?: string;
-  } = {},
+    quietIfNotReady = false,
+  }: CheckSentencesOptions = {},
 ): Promise<void> {
   // An older version's mark says "find-support", or names a Document read whole: each is Check
   // against Documents now.
@@ -437,6 +433,8 @@ export async function checkSentences(
       changeIds: waiting.changeIds,
       count: waiting.sentences.length,
     });
+  } else if (result.kind === "not-ready" && quietIfNotReady) {
+    stopFollowing(false);
   } else if (
     result.kind !== "checked" &&
     result.kind !== "cancelled" &&
@@ -501,11 +499,13 @@ export function checkAgain(
   claim: ShownClaim,
   allDocuments = claim.check.scope.widened,
   followPlace?: string,
+  options?: { quietIfNotReady?: boolean },
 ): Promise<void> {
   return checkSentences(editor, mindId, doc, claim.check.action, {
     ranges: checkAgainRanges(editor, claim),
     allDocuments,
     ...(followPlace && { followPlace }),
+    ...(options?.quietIfNotReady && { quietIfNotReady: true }),
   });
 }
 

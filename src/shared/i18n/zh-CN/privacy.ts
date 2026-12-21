@@ -5,7 +5,8 @@ export const messages = {
   "privacy.aiUse.clear": "清除记录",
   "privacy.aiUse.cleared": "已清除 AI 使用记录。",
   "privacy.aiUse.entries": "共 {count} 条",
-  "privacy.aiUse.private":
+  "privacy.aiUse.private": "留在这台电脑上：不会发送任何一条记录。",
+  "privacy.aiUse.private.usageData":
     "留在这台电脑上：不会发送任何一条记录。开启使用数据后，每周发送核对次数。",
   "privacy.aiUse.title": "AI 使用记录",
   "privacy.changeAnyTime": "你可以随时在“设置”的“隐私”中更改。",

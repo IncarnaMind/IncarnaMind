@@ -64,13 +64,20 @@ export function setupScope(ctx: Stage6) {
   const foldersOnDisk = (folderIds: readonly string[]) => {
     const all = folders.list();
     if (all.length === 0) return [];
-    const named = all.filter((folder) => folderIds.includes(folder.id));
-    const filed = documents.folderIdsOf(
-      folderIds
-        .filter((id) => !named.some((folder) => folder.id === id))
-        .flatMap((id) => late.library.treeDocumentIds(id)),
+    const named = new Set(all.filter((folder) => folderIds.includes(folder.id)).map((f) => f.id));
+    const bound = new Set(
+      late.library
+        .folders()
+        .flatMap((folder) =>
+          folderIds.includes(folder.id) && folder.boundFolderId ? [folder.boundFolderId] : [],
+        ),
     );
-    return [...named, ...all.filter((folder) => filed.has(folder.id))];
+    const filed = documents.folderIdsOf(
+      folderIds.filter((id) => !named.has(id)).flatMap((id) => late.library.treeDocumentIds(id)),
+    );
+    return all.filter(
+      (folder) => named.has(folder.id) || bound.has(folder.id) || filed.has(folder.id),
+    );
   };
   const unreadIn = (wanted: SearchScope | null): UnreadFile[] => {
     const inScope = scopeDocuments(wanted);

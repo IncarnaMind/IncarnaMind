@@ -300,7 +300,9 @@ test("Remove key on the chosen service's row sends meetings back to this compute
   expect((await bridge(window)).route).toBe("local");
 
   const meetings = (await showSettingsPage(window, "meetings")).getByTestId("meetings-settings");
-  await expect(meetings.getByTestId("meetings-route-line")).toHaveText("Private and free");
+  await expect(meetings.getByTestId("meetings-route-line")).toHaveText(
+    "On this computer · Private and free",
+  );
 });
 
 test("Change key edits the key in place; in Local mode it keeps the key without checking it, says nothing was sent, and the picker sets nothing up", async () => {

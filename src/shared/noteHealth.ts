@@ -84,6 +84,8 @@ export interface NoteHealth {
   checkable: number;
   supported: number;
   checkedAt: string | null;
+  /** Newest check time in the Note's record, including checked sentences edited since (#4853). */
+  lastCheckedAt?: string | null;
   unexamined: number[];
   /** Sentences an outside AI wrote or left unreported (#3862) that still wait in `toCheck`. */
   unchecked: number[];
@@ -151,6 +153,7 @@ export const emptyHealth = (): NoteHealth => ({
   checkable: 0,
   supported: 0,
   checkedAt: null,
+  lastCheckedAt: null,
   unexamined: [],
   unchecked: [],
   skipped: 0,
@@ -173,14 +176,14 @@ export function countSentence(
   unexamined: ReadonlySet<string> = new Set(),
   unchecked: ReadonlySet<string> = new Set(),
 ): void {
-  const checkedAt = (at: string) => {
-    if (
-      at !== "" &&
-      !Number.isNaN(Date.parse(at)) &&
-      (health.checkedAt === null || Date.parse(at) > Date.parse(health.checkedAt))
-    )
+  const recordCheckedTime = (at: string, covered: boolean) => {
+    if (at === "" || Number.isNaN(Date.parse(at))) return;
+    if (health.lastCheckedAt == null || Date.parse(at) > Date.parse(health.lastCheckedAt))
+      health.lastCheckedAt = at;
+    if (covered && (health.checkedAt === null || Date.parse(at) > Date.parse(health.checkedAt)))
       health.checkedAt = at;
   };
+  const checkedAt = (at: string) => recordCheckedTime(at, true);
   const missing: number[] = [];
   for (const citation of citations) {
     const { check } = citation;
@@ -227,6 +230,7 @@ export function countSentence(
         health.notRecalculated.push(from);
     } else if (state.why === "recheck") {
       health.recheck.push(from);
+      if (claim && RAN.has(claim.check.state)) recordCheckedTime(claim.check.checkedAt, false);
       // An edit marks a check that ran and would still hold with its own words; one that never
       // ran, or whose Document changed since, stays Not checked in the headline (#2313).
       if (

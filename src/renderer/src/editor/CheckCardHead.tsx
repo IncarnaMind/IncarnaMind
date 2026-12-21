@@ -54,6 +54,12 @@ export function CheckCardHead({
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
   const { words, aside } = cardHeadWords(stage, t, language);
   const line = lineOf(stage, against, checkedBy, t, format);
+  const changed =
+    stage.kind === "partly-checked" && stage.edited > 0 && stage.edited < stage.sentences
+      ? t(stage.edited === 1 ? "checks.head.changed.one" : "checks.head.changed", {
+          count: format(stage.edited),
+        })
+      : null;
   return (
     <div ref={top} className="check-card-top" data-testid="check-card-top">
       <div className="check-card-head" data-testid="check-card-head" data-stage={stage.kind}>
@@ -69,6 +75,11 @@ export function CheckCardHead({
           </span>
         )}
       </div>
+      {changed !== null && (
+        <p data-testid="check-card-changed" className="check-card-note">
+          {changed}
+        </p>
+      )}
       {stage.kind === "checking" && stage.total > 0 && (
         <div className="check-card-bar" aria-hidden="true">
           <span style={{ width: `${(Math.min(stage.done, stage.total) / stage.total) * 100}%` }} />
@@ -130,6 +141,17 @@ function lineOf(
           {scope}
         </>
       ),
+    };
+  }
+  if (stage.kind === "partly-checked" && stage.edited > 0 && stage.edited === stage.sentences) {
+    const changed = t(stage.edited === 1 ? "checks.head.changed.one" : "checks.head.changed", {
+      count: format(stage.edited),
+    });
+    return {
+      row: "toCheck",
+      count: stage.edited,
+      words: changed,
+      shown: <Counted text={changed} count={format(stage.edited)} />,
     };
   }
   if (stage.kind !== "clean") return null;

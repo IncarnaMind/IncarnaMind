@@ -210,6 +210,7 @@ export const messages = {
   "viewer.slide.notes": "Speaker notes",
   "viewer.slide.picture": "Picture",
   "viewer.slide.untitled": "Untitled slide",
+  "viewer.textEmpty": "This file is empty.",
   "viewer.textLoadFailed": "This file couldn’t be opened.",
   "viewer.textTooLarge": "This file is too large to open here.",
   "viewer.textUnreadable": "This file can’t be read as text.",

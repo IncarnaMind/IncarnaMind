@@ -120,6 +120,7 @@ const CONSENT_FACTS = [
   "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
+  "privacy.aiUse.private.usageData",
   "privacy.usageData.tester",
   "providers.secrets.plainText.accept",
   "providers.secrets.plainText.body",

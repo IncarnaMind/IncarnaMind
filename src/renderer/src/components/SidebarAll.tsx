@@ -22,7 +22,7 @@ export function SidebarAll() {
         data-testid="sidebar-all"
         aria-current={shown ? "page" : undefined}
         onClick={(event) =>
-          useAppStore.getState().openLibrary(undefined, { side: event.metaKey || event.ctrlKey })
+          useAppStore.getState().openLibrary("all", { side: event.metaKey || event.ctrlKey })
         }
         className={rowButtonClass}
       >

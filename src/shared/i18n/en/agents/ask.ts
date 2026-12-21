@@ -22,6 +22,7 @@ export const messages = {
   "agents.ask.deckEdit.targetShape": "slide {slide}, shapeId {shapeId}",
   "agents.ask.deckEdit.targetSlide": "slide {slide}",
   "agents.ask.fixAll": "Ask {agent} to fix {count}",
+  "agents.ask.fixAll.items": "Ask {agent} to fix {count}",
   "agents.ask.fixAllCommand": "Ask your AI to fix every flagged sentence",
   "agents.ask.fixCommand": "Ask your AI to fix this sentence",
   // A check card's fix, as the User would type it in the Note's input (#3896).

@@ -188,6 +188,23 @@ test("Check against Documents with no AI model set up leaves the line that says 
   expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
 });
 
+// protects=#4853: an automatic post-correction recheck with no AI connected stays quiet instead of raising a problem that pops open the Check card; fails_when=quietIfNotReady still writes a not-ready problem to the store
+test("quietIfNotReady leaves no problem when no AI is connected", async () => {
+  asked.length = 0;
+  checks.dismissCheckProblem("mind-1");
+  noModelNext = true;
+  const claim = {
+    from: 1,
+    to: 2,
+    check: { action: "check-against-documents", scope: { widened: false } },
+  } as unknown as ShownClaim;
+  await checks.checkAgain(editor, "mind-1", new Y.Doc(), claim, undefined, undefined, {
+    quietIfNotReady: true,
+  });
+  expect(checks.useChecks.getState().problems["mind-1"]).toBeUndefined();
+  expect(checks.useChecks.getState().running["mind-1"]).toBeUndefined();
+});
+
 test("checks exposes no acceptAndCheck path: waiting changes are decided in the Note first", () => {
   expect("acceptAndCheck" in checks).toBe(false);
 });

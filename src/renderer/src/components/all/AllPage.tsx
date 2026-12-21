@@ -17,6 +17,7 @@ import {
 } from "../../allItems";
 import { useUnboundLinked } from "../../allLinked";
 import { withSubfolders } from "../../allPlaces";
+import { allUnreadScope, filterUnreadFiles } from "../../allUnread";
 import { showAllOf, useAllView } from "../../allView";
 import { useFindSources } from "../../findSources";
 import { useMindSnippets } from "../../home";
@@ -113,7 +114,6 @@ export function AllPage() {
   const now = useNow();
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const findingSources = useFindSources((state) => state.open);
-  const unread = useUnreadFiles(null);
   const unbound = useUnboundLinked();
   const disk = useAppStore((state) => state.folders);
 
@@ -166,6 +166,23 @@ export function AllPage() {
       opened,
       language,
     ],
+  );
+  const unreadScope = useMemo(
+    () => allUnreadScope(view.folderIds, within, groups, unbound, items),
+    [view.folderIds, within, groups, unbound, items],
+  );
+  const rawUnread = useUnreadFiles(unreadScope);
+  const unread = useMemo(
+    () =>
+      filterUnreadFiles(rawUnread, {
+        shown,
+        batchIds: view.batchIds,
+        filter: view.filter,
+        folderIds: view.folderIds,
+        kinds: view.kinds,
+        search: view.search,
+      }),
+    [rawUnread, shown, view.batchIds, view.filter, view.folderIds, view.kinds, view.search],
   );
   const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];

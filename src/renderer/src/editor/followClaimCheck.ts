@@ -160,3 +160,12 @@ export function restoreCheckAt(
   tr.setMeta("addToHistory", false);
   editor.view.dispatch(tr);
 }
+
+export interface CheckSentencesOptions {
+  ranges?: readonly { from: number; to: number }[];
+  allDocuments?: boolean;
+  part?: { id: string; span: { start: number; end: number } };
+  followPlace?: string;
+  /** Automatic rechecks after an edit stay quiet when no AI is connected (#4853). */
+  quietIfNotReady?: boolean;
+}

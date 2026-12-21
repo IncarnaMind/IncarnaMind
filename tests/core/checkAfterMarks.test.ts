@@ -1706,7 +1706,12 @@ describe("Check integrity after marks (#3961)", () => {
       health,
       problem: false,
     });
-    expect(stage).toEqual({ kind: "not-checked", sentences: 1, inRow: true });
+    expect(stage).toEqual({
+      kind: "partly-checked",
+      at: health.checkedAt,
+      edited: 0,
+      sentences: 1,
+    });
     expect(rowShownAt(stage, "toCheck")).toBe(true);
   });
 
