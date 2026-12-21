@@ -79,20 +79,46 @@ describe("Voices joined by voiceprint after the engine's clustering (#138)", () 
     expect(joined.get(2)).not.toBe(joined.get(0));
   });
 
-  test("a voice with almost none of the speech joins the voice most like it", () => {
+  test("a stray voice joins a kept voice only when its voiceprint meets the match floor, and otherwise stays unmapped", () => {
     const joined = joinedVoices(
       new Map([
-        [0, { print: print(1, 0, 0), seconds: 100, soloSeconds: 80 }],
-        [1, { print: print(0, 1, 0), seconds: 100, soloSeconds: 80 }],
-        [2, { print: print(0.1, 0.25, 0.96), seconds: 1, soloSeconds: 1 }],
+        [0, { print: print(1, 0, 0, 0), seconds: 100, soloSeconds: 80 }],
+        [1, { print: print(0, 1, 0, 0), seconds: 100, soloSeconds: 80 }],
+        // Stray with enough voiceprint support (>= 0.3) joins voice 1.
+        [2, { print: print(0.1, 0.35, 0.93, 0), seconds: 1, soloSeconds: 1 }],
+        // Stray with weak voiceprint support (< 0.3) stays unidentified instead of forcing a match.
+        [3, { print: print(0.1, 0.2, 0, 0.97), seconds: 1, soloSeconds: 0.8 }],
       ]),
     );
     expect(joined.get(2)).toBe(joined.get(1));
+    expect(joined.get(3)).toBeUndefined();
     expect(new Set(joined.values()).size).toBe(2);
   });
 
-  // protects=solid speakers are joined only when their voiceprints meet samePerson, rough fragments (< 5 s solo) attach to the nearest solid without pulling solid prints together or bridging distinct speakers, a speaker with plenty of solo speech stays distinct even if its individual turns are short, and a zero-solo overlap artifact is absorbed as stray even in a short recording (#138); fails_when=rough fragments bridge two solid speakers, a speaker with >= 5 s solo speech merges below samePerson, a short rough fragment stays apart from its speaker, or a zero-solo overlap fragment stays its own speaker; no_claim=the likeness threshold's best value, which eval/speakers measures.
-  test("solid speakers resist bridging by rough fragments, rough fragments attach, and zero-solo artifacts absorb", () => {
+  test("a short clip under 1 s solo cannot invent a third speaker, while a brief distinct speaker with >= 1 s solo can", () => {
+    const shortClip = joinedVoices(
+      new Map([
+        [0, { print: print(1, 0, 0), seconds: 14, soloSeconds: 13 }],
+        [1, { print: print(0, 1, 0), seconds: 7, soloSeconds: 7 }],
+        [2, { print: print(0.2, 0, 0.98), seconds: 0.9, soloSeconds: 0.9 }],
+      ]),
+    );
+    expect(shortClip.get(2)).toBeUndefined();
+    expect(new Set(shortClip.values()).size).toBe(2);
+
+    const briefThird = joinedVoices(
+      new Map([
+        [0, { print: print(1, 0, 0), seconds: 14, soloSeconds: 13 }],
+        [1, { print: print(0, 1, 0), seconds: 7, soloSeconds: 7 }],
+        [2, { print: print(0, 0.15, 0.988), seconds: 1.2, soloSeconds: 1.2 }],
+      ]),
+    );
+    expect(briefThird.get(2)).toBeDefined();
+    expect(new Set(briefThird.values()).size).toBe(3);
+  });
+
+  // protects=solid speakers are joined only when their voiceprints meet samePerson, rough fragments (< 5 s solo) attach to the nearest solid without pulling solid prints together or bridging distinct speakers, a speaker with plenty of solo speech stays distinct even if its individual turns are short, and a zero-solo overlap artifact never stays its own speaker (#138, #3708); fails_when=rough fragments bridge two solid speakers, a speaker with >= 5 s solo speech merges below samePerson, a short rough fragment stays apart from its speaker, or a zero-solo overlap fragment stays its own speaker; no_claim=the likeness threshold's best value, which eval/speakers measures.
+  test("solid speakers resist bridging by rough fragments, rough fragments attach, and zero-solo artifacts do not become speakers", () => {
     const joined = joinedVoices(
       new Map([
         [0, { print: print(1, 0, 0, 0), seconds: 60, soloSeconds: 40 }],
@@ -103,14 +129,14 @@ describe("Voices joined by voiceprint after the engine's clustering (#138)", () 
         [3, { print: print(0.45, 0, 0.893, 0), seconds: 25, soloSeconds: 12 }],
         // Short rough fragment of speaker 0 attaches at cosine 0.45.
         [4, { print: print(0.45, 0, 0, 0.893), seconds: 2, soloSeconds: 1.5 }],
-        // Zero-solo overlap artifact (> 2% of a short recording if alone) is absorbed.
+        // Zero-solo overlap artifact with weak cosine stays unmapped instead of inventing a speaker.
         [5, { print: print(0.2, 0.1, 0, 0.975), seconds: 5, soloSeconds: 0 }],
       ]),
     );
     expect(joined.get(1)).not.toBe(joined.get(0));
     expect(joined.get(3)).not.toBe(joined.get(0));
     expect(joined.get(4)).toBe(joined.get(0));
-    expect(joined.get(5)).toBe(joined.get(0));
+    expect(joined.get(5)).toBeUndefined();
     expect(new Set(joined.values()).size).toBe(3);
   });
 });
@@ -174,6 +200,32 @@ describe("Cue-span refinement slides CAM++ across Transcript spans (#138)", () =
     expect(refined).toEqual([
       { startMs: 0, endMs: 10_000, voice: 0 },
       { startMs: 10_000, endMs: 20_000, voice: 1 },
+    ]);
+  });
+
+  test("leaves an uncovered short span unidentified when no speaker profile meets MIN_PROFILE_MATCH, while attributing one that does", () => {
+    const base = [
+      { startMs: 0, endMs: 10_000, voice: 0 },
+      { startMs: 10_000, endMs: 20_000, voice: 1 },
+    ];
+    const spans = [
+      { startMs: 0, endMs: 10_000 },
+      { startMs: 10_000, endMs: 20_000 },
+      // Uncovered short span with weak similarity (0.15 < 0.30): must stay uncovered.
+      { startMs: 21_000, endMs: 21_500 },
+      // Uncovered short span with clear similarity (0.60 >= 0.30): gets voice 0.
+      { startMs: 22_000, endMs: 22_700 },
+    ];
+    const refined = refineTurnsWithSpans(base, prints, spans, (startMs, endMs) => {
+      const mid = (startMs + endMs) / 2;
+      if (mid >= 21_000 && mid <= 21_500) return print(0.15, 0.05, 0.987);
+      if (mid >= 22_000 && mid <= 22_700) return print(0.6, 0.05, 0.798);
+      return mid < 10_000 ? print(1, 0, 0) : print(0, 1, 0);
+    });
+    expect(refined).toEqual([
+      { startMs: 0, endMs: 10_000, voice: 0 },
+      { startMs: 10_000, endMs: 20_000, voice: 1 },
+      { startMs: 22_000, endMs: 22_700, voice: 0 },
     ]);
   });
 

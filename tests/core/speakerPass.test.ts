@@ -72,9 +72,15 @@ describe("The labels the speaker pass gives (#138)", () => {
     ]);
   });
 
-  // protects=after the pass numbers the voices, no line keeps the label they replaced: a line no voice overlaps takes the nearest voice, in a call and in a room; fails_when=a line stays "Them" beside "Speaker 1, 2…", or "Speaker ?" after a room's pass, or takes a voice farther away; no_claim=whether the nearest voice is the right person, which eval/speakers measures.
-  test("a line no voice overlaps takes the nearest voice, so none is left with the old label", () => {
-    const call = [line(0, "Me"), line(2000, "Them"), line(4000, "Them"), line(9000, "Them")];
+  // protects=a line no voice overlaps keeps the source or unknown label instead of silently taking a neighboring speaker's label (#3708); fails_when=an uncovered cue in a room takes a nearby Speaker n or an uncovered cue in a call takes a nearby Speaker n instead of staying "Speaker ?" or "Them".
+  test("a line no voice overlaps keeps the source or unknown label instead of taking a neighboring speaker", () => {
+    const call = [
+      line(0, "Me"),
+      line(2000, "Them"),
+      line(4000, "Them"),
+      line(9000, "Them"),
+      line(14_000, "Speaker 3"),
+    ];
     const turns = [
       { startMs: 1900, endMs: 4100, voice: 5 },
       { startMs: 4100, endMs: 6100, voice: 2 },
@@ -84,7 +90,8 @@ describe("The labels the speaker pass gives (#138)", () => {
       "Me",
       "Speaker 1",
       "Speaker 2",
-      "Speaker 1",
+      "Them",
+      "Them",
     ]);
     const room = [line(0, "Speaker ?"), line(2000, "Speaker ?"), line(7000, "Speaker ?")];
     expect(
@@ -96,7 +103,7 @@ describe("The labels the speaker pass gives (#138)", () => {
         ],
         false,
       )?.map((cue) => cue.speaker),
-    ).toEqual(["Speaker 1", "Speaker 2", "Speaker 2"]);
+    ).toEqual(["Speaker 1", "Speaker 2", "Speaker ?"]);
   });
 
   // protects=a pass that heard too little of the lines' speech changes nothing, so a broken or empty result never relabels a Transcript; fails_when=the lines are relabelled from a voice covering a fraction of them; no_claim=the threshold's best value, which #85's set tunes.
