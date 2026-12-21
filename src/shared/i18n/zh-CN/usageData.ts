@@ -13,9 +13,9 @@ export const messages = {
 
   "usageData.card.title": "帮助改进 IncarnaMind？",
   "usageData.card.what": "会发送什么",
-  "usageData.example.answer": "一次核对用了 6 秒，核对了 3 个引用，每处都找到了引文",
+  "usageData.example.answer": "通话助手用 6 秒给出回复，有 3 处引用，每处都找到了引文",
   "usageData.example.documents": "添加了 2 个文档：一个 PDF 和一个 Word 文件",
   "usageData.example.ownAiCheck":
     "Claude Code 用 15 到 60 秒核对了 6 到 20 句：6 到 20 句有依据，1 到 5 句与文档矛盾",
-  "usageData.example.question": "用 Anthropic 的云端模型运行了一次核对",
+  "usageData.example.question": "用 Anthropic 的云端模型使用了一次通话助手",
 } satisfies Record<keyof typeof english, string>;

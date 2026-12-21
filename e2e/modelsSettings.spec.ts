@@ -214,7 +214,7 @@ test("a key provider's page: where its data goes, its key with Test, and each mo
         const cost = flash.getByTestId("provider-model-cost");
         await expect(cost).toHaveText(zh ? /^约 ¥\d+\.\d+$/ : /^About ¥\d+\.\d+$/);
         await expect(page.getByTestId("provider-cost-head")).toHaveText(
-          zh ? "每 100 次调用的预估费用 · 价格 ↗" : "Est. cost per 100 calls · Pricing ↗",
+          zh ? "每 100 次请求的预估费用 · 价格 ↗" : "Est. cost per 100 requests · Pricing ↗",
         );
         // Where the estimate comes from shows in the app's tip on the keyboard's focus too (#1257).
         await expectEstimateTip(

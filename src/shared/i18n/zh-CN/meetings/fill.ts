@@ -26,8 +26,7 @@ export const messages = {
   "meetings.fill.problem.localMode":
     "已开启“所有内容都留在这台电脑上”，而这篇笔记用的模型不在这台电脑上",
   "meetings.fill.problem.model": "模型未能补全笔记",
-  "meetings.fill.problem.modelRemoved":
-    "这篇笔记的模型已移除。在“设置 › AI”中选择其他模型，然后重试",
+  "meetings.fill.problem.modelRemoved": "这篇笔记的模型已移除。重试会改用 {model}",
   "meetings.fill.problem.noModel": "请先连接你的 AI",
   "meetings.fill.problem.noTranscript": "转写稿里没有内容",
   "meetings.fill.problem.notAllowed": "尚未允许将转写内容发送给 {service}",

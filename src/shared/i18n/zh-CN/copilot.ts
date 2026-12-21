@@ -14,7 +14,7 @@ export const messages = {
   "copilot.notice.sends.details":
     "你的核对、修改、通话助手内容、当前笔记和文档中的相关段落，会通过你的账号发送给 GitHub。",
   "copilot.notice.title": "使用你的 Copilot 订阅",
-  "copilot.notice.usage": "模型调用会计入你的 Copilot 订阅用量限额。",
+  "copilot.notice.usage": "模型请求会计入你的 Copilot 订阅用量限额。",
   "copilot.plan.business": "Copilot Business",
   "copilot.plan.enterprise": "Copilot Enterprise",
   "copilot.plan.free": "Copilot Free",
@@ -43,7 +43,7 @@ export const messages = {
   "copilot.signOut": "退出登录",
   "copilot.signedIn.own": "已登录 GitHub：{account}",
   "copilot.signedIn.ownNoName": "已登录 GitHub",
-  "copilot.signedIn.usage": "模型调用会计入订阅的用量限额。",
+  "copilot.signedIn.usage": "模型请求会计入订阅的用量限额。",
   "copilot.use": "用于核对、编辑和会议",
   "copilot.wayBack.signIn": "用 GitHub 登录",
 } satisfies Record<keyof typeof english, string>;

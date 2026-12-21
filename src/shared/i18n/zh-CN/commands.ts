@@ -151,7 +151,7 @@ export const messages = {
   "commands.running.window": "正在运行“{command}”…",
   "commands.setting.exportFormat": "导出格式",
   "commands.setting.meetingSystemAudio": "同时录制电脑的声音",
-  "commands.setting.model": "主 AI 模型",
+  "commands.setting.model": "核对、编辑和会议所用的模型",
   "commands.setting.newNoteFont": "新建笔记的字体",
   "commands.setting.newNoteTextSize": "新建笔记的字号",
   "commands.value.and": "、",

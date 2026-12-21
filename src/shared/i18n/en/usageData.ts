@@ -13,9 +13,9 @@ export const messages = {
 
   "usageData.card.title": "Help improve IncarnaMind?",
   "usageData.card.what": "What’s sent",
-  "usageData.example.answer": "A check took 6 seconds and checked 3 Citations, each quote found",
+  "usageData.example.answer": "Call help answered in 6 seconds with 3 Citations, each quote found",
   "usageData.example.documents": "2 Documents were added: a PDF and a Word file",
   "usageData.example.ownAiCheck":
     "Claude Code checked 6–20 sentences in 15–60 seconds: 6–20 supported, 1–5 contradicted",
-  "usageData.example.question": "A check ran with a cloud model from Anthropic",
+  "usageData.example.question": "Call help was asked with a cloud model from Anthropic",
 } as const satisfies Record<string, string>;

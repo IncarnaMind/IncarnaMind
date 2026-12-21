@@ -152,7 +152,7 @@ export const messages = {
   "commands.running.window": "Running “{command}”…",
   "commands.setting.exportFormat": "Export format",
   "commands.setting.meetingSystemAudio": "Record the computer’s sound too",
-  "commands.setting.model": "Main AI model",
+  "commands.setting.model": "Model for checks, edits and meetings",
   "commands.setting.newNoteFont": "Font for new notes",
   "commands.setting.newNoteTextSize": "Text size for new notes",
   "commands.value.and": ", ",

@@ -12,7 +12,7 @@ export const messages = {
   "copilot.notice.sends.details":
     "Your checks, edits, meeting help, the note you’re in and passages from your Documents go to GitHub under your account.",
   "copilot.notice.title": "Use your Copilot plan",
-  "copilot.notice.usage": "Model calls count toward your Copilot plan’s usage limits.",
+  "copilot.notice.usage": "Model requests count toward your Copilot plan’s usage limits.",
   "copilot.plan.business": "Copilot Business",
   "copilot.plan.enterprise": "Copilot Enterprise",
   "copilot.plan.free": "Copilot Free",
@@ -43,7 +43,7 @@ export const messages = {
   "copilot.signOut": "Sign out",
   "copilot.signedIn.own": "Signed in to GitHub as {account}",
   "copilot.signedIn.ownNoName": "Signed in to GitHub",
-  "copilot.signedIn.usage": "Model calls count toward your plan’s usage limits.",
+  "copilot.signedIn.usage": "Model requests count toward your plan’s usage limits.",
   "copilot.use": "Use for checks, edits and meetings",
   "copilot.wayBack.signIn": "Sign in with GitHub",
 } as const satisfies Record<string, string>;
