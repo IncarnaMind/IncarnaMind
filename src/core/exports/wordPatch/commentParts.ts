@@ -139,7 +139,18 @@ export class DocumentCommentsExtended {
       were.set(key, entry);
       if (!known.has(key)) kept.push(entry);
     }
-    const merged = [...entries, ...kept];
+    // A Note flattens reply chains under the thread's root, so keep an existing reply's original
+    // Word parent link (and done state, which only roots edit here) instead of rewriting it (#4812).
+    const resolved = entries.map((entry) => {
+      const before = were.get(entry.paraId.toUpperCase());
+      if (!before || entry.parentParaId === null) return entry;
+      return {
+        paraId: before.paraId,
+        parentParaId: before.parentParaId ?? entry.parentParaId,
+        done: before.done,
+      };
+    });
+    const merged = [...resolved, ...kept];
     const same =
       merged.length === were.size &&
       merged.every((entry) => {

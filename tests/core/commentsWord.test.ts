@@ -13,6 +13,9 @@ import { describe, expect, test } from "vitest";
 import { convertToPdf, findLibreOffice } from "../../eval/word/libreoffice";
 import type { Core } from "../../src/core";
 import { MIND_COMMENTS_FIELD } from "../../src/core/api";
+import { readWordComments } from "../../src/core/documents/formats/docxComments";
+import { ExtractionError } from "../../src/core/documents/formats/errors";
+import { MAX_PART_BYTES, openPackage } from "../../src/core/documents/formats/zip";
 import { mindCommentsOf } from "../../src/shared/mindComments";
 import { wordFileOf, wordImportProgressOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -22,7 +25,12 @@ import { editMind, readMind, writeMind } from "../helpers/minds";
 import { commented, paragraph, run, type WordFileInput, wordFile } from "../helpers/word";
 
 const W15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+const W16CID = "http://schemas.microsoft.com/office/word/2016/wordml/cid";
+const W16CEX = "http://schemas.microsoft.com/office/word/2018/wordml/cex";
 const EXTENDED_REL = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
+const IDS_REL = "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds";
+const EXTENSIBLE_REL =
+  "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible";
 const DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 
 const ROOT_PARA = "1A2B3C4D";
@@ -925,11 +933,14 @@ describe("comments in Word, in and out (#328)", () => {
     expect(check1.extEntries).toEqual([
       { paraId: "10000000", parentParaId: null, done: "1" },
       { paraId: "2A3B4C5D", parentParaId: "10000000", done: "0" },
-      { paraId: "2A3B4C5E", parentParaId: "10000000", done: "0" },
+      { paraId: "2A3B4C5E", parentParaId: "2a3b4c5d", done: "0" },
       { paraId: "3C4D5E6F", parentParaId: null, done: "0" },
       { paraId: "3C4D5E70", parentParaId: "3C4D5E6F", done: "0" },
       { paraId: "4D5E6F70", parentParaId: null, done: "0" },
     ]);
+    expect(check1.extXml).toBe(
+      unzip(fixtureBytes).get("word/commentsExtended.xml")?.toString("utf8"),
+    );
     const reimported1 = await importFile(core, Buffer.from(untouched.data));
     expect(summarize(reimported1.client)).toEqual(expectedInitial);
 
@@ -1195,6 +1206,277 @@ describe("comments in Word, in and out (#328)", () => {
     expect(threads).toHaveLength(1);
     expect(threads[0]?.text).toBe("");
     expect(threads[0]?.replies.map((r) => r.text)).toEqual(["Follow-up note."]);
+    core.close();
+  });
+
+  test("a damaged, malformed, or over-part-limit Word 365 timestamp sidecar is skipped while archive size limits stay in force (#4812)", async () => {
+    const corruptZipEntryPayload = (zip: Buffer, entryName: string): Buffer => {
+      const copy = Buffer.from(zip);
+      const nameBytes = Buffer.from(entryName, "utf8");
+      for (let at = 0; at + 30 + nameBytes.length <= copy.length; at++) {
+        if (copy.readUInt32LE(at) !== 0x04034b50) continue;
+        const nameLen = copy.readUInt16LE(at + 26);
+        const extraLen = copy.readUInt16LE(at + 28);
+        if (nameLen !== nameBytes.length) continue;
+        if (!copy.subarray(at + 30, at + 30 + nameLen).equals(nameBytes)) continue;
+        const compSize = copy.readUInt32LE(at + 18);
+        const dataStart = at + 30 + nameLen + extraLen;
+        for (let i = 0; i < compSize; i++) {
+          copy[dataStart + i] = (copy[dataStart + i] ?? 0) ^ 0xff;
+        }
+        return copy;
+      }
+      throw new Error(`Entry ${entryName} not found in zip.`);
+    };
+
+    const makeDocx = (idsData: string | Buffer, extensibleData: string | Buffer) => {
+      const words = run("Quarterly revenue.");
+      const range =
+        `<w:commentRangeStart w:id="0"/>${words}<w:commentRangeEnd w:id="0"/>` +
+        '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>';
+      const comments =
+        `<w:comment w:id="0" w:author="Dana Kim" w:date="2026-09-15T14:20:00">` +
+        `<w:p w14:paraId="${ROOT_PARA}"><w:r><w:annotationRef/></w:r>${run("Check Q3.")}</w:p>` +
+        "</w:comment>";
+      return wordFile({
+        body: paragraph(range),
+        comments,
+        rels:
+          `<Relationship Id="rIdIds" Type="${IDS_REL}" Target="commentsIds.xml"/>` +
+          `<Relationship Id="rIdExtensible" Type="${EXTENSIBLE_REL}" Target="commentsExtensible.xml"/>`,
+        parts: [
+          { name: "word/commentsIds.xml", data: idsData },
+          { name: "word/commentsExtensible.xml", data: extensibleData },
+        ],
+      });
+    };
+
+    const validIds =
+      `${DECLARATION}<w16cid:commentsIds xmlns:w16cid="${W16CID}">` +
+      `<w16cid:commentId w16cid:paraId="${ROOT_PARA}" w16cid:durableId="11111111"/>` +
+      "</w16cid:commentsIds>";
+    const validExtensible =
+      `${DECLARATION}<w16cex:commentsExtensible xmlns:w16cex="${W16CEX}">` +
+      '<w16cex:commentExtensible w16cex:durableId="11111111" w16cex:dateUtc="2026-09-15T12:20:00Z"/>' +
+      "</w16cex:commentsExtensible>";
+
+    const cases: { name: string; bytes: Buffer }[] = [
+      {
+        name: "malformed XML in commentsExtensible.xml",
+        bytes: makeDocx(validIds, `${DECLARATION}<w16cex:commentsExtensible broken`),
+      },
+      {
+        name: "corrupt deflate stream in commentsIds.xml",
+        bytes: corruptZipEntryPayload(makeDocx(validIds, validExtensible), "word/commentsIds.xml"),
+      },
+      {
+        name: "oversized commentsExtensible.xml over MAX_PART_BYTES",
+        bytes: makeDocx(validIds, Buffer.alloc(MAX_PART_BYTES + 1024, 0x20)),
+      },
+    ];
+
+    const core = startCore(await createTempDataFolder());
+    for (const item of cases) {
+      const folder = await createTempDataFolder();
+      const filePath = join(folder, "damaged-sidecar.docx");
+      writeFileSync(filePath, item.bytes);
+
+      const preview = await core.checkWordFile(filePath);
+      expect(preview.refusal, item.name).toBeNull();
+      expect(preview.comments, item.name).toBe(1);
+
+      const { mindId, client } = await importFile(core, item.bytes);
+      const threads = mindCommentsOf(client.doc);
+      expect(threads, item.name).toHaveLength(1);
+      expect(threads[0]?.text, item.name).toBe("Check Q3.");
+      // Keeps the main part's w:date when the optional UTC sidecar cannot be read.
+      expect(threads[0]?.createdAt, item.name).toBe("2026-09-15T14:20:00.000Z");
+
+      const exported = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+      const outComments = (await openPackage(exported.data).readText("word/comments.xml")) ?? "";
+      checkWellFormed(outComments);
+      expect(outComments, item.name).toContain("Check Q3.");
+    }
+
+    // Archive-wide inflated-size limit errors (not PartTooLargeError) must still be re-thrown.
+    await expect(
+      readWordComments(
+        async (suffix) => {
+          if (suffix === "/commentsIds") {
+            throw new ExtractionError("too-large", "Archive inflated past 1024 MB.");
+          }
+          return undefined;
+        },
+        () => "",
+      ),
+    ).rejects.toThrow(ExtractionError);
+
+    core.close();
+  });
+
+  test("a long reply chain imports in linear time with all replies attached to the root (#4812)", async () => {
+    const replyCount = 2_500;
+    const hexId = (n: number) => (0x10000000 + n).toString(16).toUpperCase().padStart(8, "0");
+    const commentXmls: string[] = [];
+    const extXmls: string[] = [];
+    // Place replies in reverse order (deepest child first) so an unmemoized walk does O(N^2) work.
+    for (let i = replyCount; i >= 0; i--) {
+      const paraId = hexId(i);
+      commentXmls.push(
+        `<w:comment w:id="${i}" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z">` +
+          `<w:p w14:paraId="${paraId}"><w:r><w:annotationRef/></w:r>${run(`Msg ${i}`)}</w:p>` +
+          "</w:comment>",
+      );
+      if (i === 0) {
+        extXmls.push(`<w15:commentEx w15:paraId="${paraId}" w15:done="0"/>`);
+      } else {
+        extXmls.push(
+          `<w15:commentEx w15:paraId="${paraId}" w15:paraIdParent="${hexId(i - 1)}" w15:done="0"/>`,
+        );
+      }
+    }
+    // Also add a 2-node parent cycle to confirm cyclic links stay top-level without looping.
+    const cycleA = hexId(replyCount + 1);
+    const cycleB = hexId(replyCount + 2);
+    commentXmls.push(
+      `<w:comment w:id="${replyCount + 1}" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:p w14:paraId="${cycleA}"><w:r><w:annotationRef/></w:r>${run("Cycle A")}</w:p></w:comment>`,
+      `<w:comment w:id="${replyCount + 2}" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:p w14:paraId="${cycleB}"><w:r><w:annotationRef/></w:r>${run("Cycle B")}</w:p></w:comment>`,
+    );
+    extXmls.push(
+      `<w15:commentEx w15:paraId="${cycleA}" w15:paraIdParent="${cycleB}" w15:done="0"/>`,
+      `<w15:commentEx w15:paraId="${cycleB}" w15:paraIdParent="${cycleA}" w15:done="0"/>`,
+    );
+    const range =
+      `<w:commentRangeStart w:id="0"/>${run("Long thread.")}<w:commentRangeEnd w:id="0"/>` +
+      '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>';
+    const source = wordFile({
+      body: paragraph(range),
+      comments: commentXmls.join(""),
+      rels: `<Relationship Id="rIdCommentsExtended" Type="${EXTENDED_REL}" Target="commentsExtended.xml"/>`,
+      parts: [
+        {
+          name: "word/commentsExtended.xml",
+          data: `${DECLARATION}<w15:commentsEx xmlns:w15="${W15}">${extXmls.join("")}</w15:commentsEx>`,
+        },
+      ],
+    });
+
+    const core = startCore(await createTempDataFolder());
+    const { client } = await importFile(core, source);
+    const threads = mindCommentsOf(client.doc);
+    const root = threads.find((t) => t.text === "Msg 0");
+    expect(root).toBeDefined();
+    expect(root?.replies).toHaveLength(replyCount);
+    expect(root?.replies[0]?.text).toBe(`Msg ${replyCount}`);
+    expect(root?.replies.at(-1)?.text).toBe("Msg 1");
+    expect(threads.some((t) => t.text === "Cycle A")).toBe(true);
+    expect(threads.some((t) => t.text === "Cycle B")).toBe(true);
+    core.close();
+  });
+
+  test("an unedited export keeps Word's reply-to-reply links byte-for-byte unchanged, and edits keep existing reply links (#4812)", async () => {
+    const words = run("Harbour figures.");
+    const range =
+      '<w:commentRangeStart w:id="0"/><w:commentRangeStart w:id="1"/><w:commentRangeStart w:id="2"/>' +
+      words +
+      '<w:commentRangeEnd w:id="0"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>' +
+      '<w:commentRangeEnd w:id="1"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="1"/></w:r>' +
+      '<w:commentRangeEnd w:id="2"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="2"/></w:r>';
+    const comments = [
+      `<w:comment w:id="0" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:p w14:paraId="10000000"><w:r><w:annotationRef/></w:r>${run("Root.")}</w:p></w:comment>`,
+      `<w:comment w:id="1" w:author="Luis Ortega" w:date="2026-10-02T10:00:00Z"><w:p w14:paraId="2A3B4C5D"><w:r><w:annotationRef/></w:r>${run("Reply 1.")}</w:p></w:comment>`,
+      `<w:comment w:id="2" w:author="Dana Kim" w:date="2026-10-02T11:00:00Z"><w:p w14:paraId="2A3B4C5E"><w:r><w:annotationRef/></w:r>${run("Reply to reply 1.")}</w:p></w:comment>`,
+    ].join("");
+    const extendedXml =
+      `${DECLARATION}<w15:commentsEx xmlns:w15="${W15}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w15">` +
+      '<w15:commentEx w15:paraId="10000000" w15:done="0"/>' +
+      '<w15:commentEx w15:paraId="2A3B4C5D" w15:paraIdParent="10000000" w15:done="0"/>' +
+      '<w15:commentEx w15:paraId="2A3B4C5E" w15:paraIdParent="2A3B4C5D" w15:done="0"/>' +
+      "</w15:commentsEx>";
+    const source = wordFile({
+      body: paragraph(range),
+      comments,
+      rels: `<Relationship Id="rIdCommentsExtended" Type="${EXTENDED_REL}" Target="commentsExtended.xml"/>`,
+      parts: [{ name: "word/commentsExtended.xml", data: extendedXml }],
+    });
+
+    const core = startCore(await createTempDataFolder());
+    const { mindId, client } = await importFile(core, source);
+
+    // 1. Unedited export must leave commentsExtended.xml (and every part in the package) byte-for-byte identical.
+    const untouched = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    const before = unzip(source);
+    const after = unzip(untouched.data);
+    expect([...after.keys()].sort()).toEqual([...before.keys()].sort());
+    for (const [name, data] of before) {
+      expect(after.get(name)?.equals(data), name).toBe(true);
+    }
+    expect(after.get("word/commentsExtended.xml")?.toString("utf8")).toBe(extendedXml);
+
+    // 2. Resolving the thread updates w15:done on the root while keeping 2A3B4C5E linked to 2A3B4C5D.
+    const map = client.doc.getMap(MIND_COMMENTS_FIELD);
+    const thread = mindCommentsOf(client.doc)[0];
+    if (!thread) throw new Error("Expected imported thread");
+    map.set(thread.id, {
+      ...(map.get(thread.id) as Record<string, unknown>),
+      resolvedAt: "2026-10-03T09:00:00Z",
+    });
+    await client.settled();
+
+    const edited = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    const editedExt = unzip(edited.data).get("word/commentsExtended.xml")?.toString("utf8") ?? "";
+    checkWellFormed(editedExt);
+    expect(editedExt).toContain('w15:paraId="10000000" w15:done="1"');
+    expect(editedExt).toContain('w15:paraId="2A3B4C5E" w15:paraIdParent="2A3B4C5D"');
+    core.close();
+  });
+
+  test("an unusable UTC date in commentsExtensible.xml falls back to the usable local Word date instead of import time (#4812)", async () => {
+    const range =
+      `<w:commentRangeStart w:id="0"/>${run("First.")}<w:commentRangeEnd w:id="0"/>` +
+      '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>' +
+      `<w:commentRangeStart w:id="1"/>${run(" Second.")}<w:commentRangeEnd w:id="1"/>` +
+      '<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="1"/></w:r>';
+    const comments = [
+      `<w:comment w:id="0" w:author="Dana Kim" w:date="2026-09-15T14:20:00"><w:p w14:paraId="${ROOT_PARA}"><w:r><w:annotationRef/></w:r>${run("Broken UTC.")}</w:p></w:comment>`,
+      `<w:comment w:id="1" w:author="Luis Ortega" w:date="2026-09-16T08:30:00"><w:p w14:paraId="${OPEN_PARA}"><w:r><w:annotationRef/></w:r>${run("Good UTC.")}</w:p></w:comment>`,
+    ].join("");
+    const idsXml =
+      `${DECLARATION}<w16cid:commentsIds xmlns:w16cid="${W16CID}">` +
+      `<w16cid:commentId w16cid:paraId="${ROOT_PARA}" w16cid:durableId="11111111"/>` +
+      `<w16cid:commentId w16cid:paraId="${OPEN_PARA}" w16cid:durableId="22222222"/>` +
+      "</w16cid:commentsIds>";
+    const extensibleXml =
+      `${DECLARATION}<w16cex:commentsExtensible xmlns:w16cex="${W16CEX}">` +
+      '<w16cex:commentExtensible w16cex:durableId="11111111" w16cex:dateUtc="not-a-valid-date"/>' +
+      '<w16cex:commentExtensible w16cex:durableId="22222222" w16cex:dateUtc="2026-09-16T06:30:00Z"/>' +
+      "</w16cex:commentsExtensible>";
+    const extendedXml =
+      `${DECLARATION}<w15:commentsEx xmlns:w15="${W15}">` +
+      `<w15:commentEx w15:paraId="${ROOT_PARA}" w15:done="1"/>` +
+      `<w15:commentEx w15:paraId="${OPEN_PARA}" w15:done="0"/>` +
+      "</w15:commentsEx>";
+    const source = wordFile({
+      body: paragraph(range),
+      comments,
+      rels:
+        `<Relationship Id="rIdCommentsExtended" Type="${EXTENDED_REL}" Target="commentsExtended.xml"/>` +
+        `<Relationship Id="rIdIds" Type="${IDS_REL}" Target="commentsIds.xml"/>` +
+        `<Relationship Id="rIdExtensible" Type="${EXTENSIBLE_REL}" Target="commentsExtensible.xml"/>`,
+      parts: [
+        { name: "word/commentsExtended.xml", data: extendedXml },
+        { name: "word/commentsIds.xml", data: idsXml },
+        { name: "word/commentsExtensible.xml", data: extensibleXml },
+      ],
+    });
+
+    const core = startCore(await createTempDataFolder());
+    const { client } = await importFile(core, source);
+    const threads = mindCommentsOf(client.doc);
+    expect(threads).toHaveLength(2);
+    expect(threads[0]?.createdAt).toBe("2026-09-15T14:20:00.000Z");
+    expect(threads[0]?.resolvedAt).toBe("2026-09-15T14:20:00.000Z");
+    expect(threads[1]?.createdAt).toBe("2026-09-16T06:30:00.000Z");
     core.close();
   });
 });
