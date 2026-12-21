@@ -2,40 +2,36 @@ import { type Editor, Extension, wrappingInputRule } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode, type ResolvedPos } from "@tiptap/pm/model";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { isInTable } from "@tiptap/pm/tables";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { DecorationSet } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
-  DEEPEST_LEVEL,
-  isNumberingScheme,
-  itemLevel,
-  type NumberingScheme,
-  nextNumbers,
-  numberingMarker,
-  startingNumbers,
-} from "../../../shared/numbering";
+  CUSTOM_NUMBERING_ATTRIBUTE,
+  parseCustomListNumbering,
+  sameCustomNumbering,
+} from "../../../shared/customNumbering";
+import { DEEPEST_LEVEL, isNumberingScheme, type NumberingScheme } from "../../../shared/numbering";
 import { asOneStep, undoStackOf } from "./editorUndo";
+import {
+  CONTINUES_ATTRIBUTE,
+  customNumberingOf,
+  drawnMarkers,
+  listParent,
+  markers,
+  NUMBERING_ATTRIBUTE,
+  START_LEVEL_ATTRIBUTE,
+  schemeOf,
+  setMarkerMeasure,
+  startLevelOf,
+} from "./numberingMarkers";
 
-/**
- * A numbered list's scheme (#1419; DESIGN.md › Lists › Numbering styles), the level its outermost
- * list starts at, and whether it goes on from the list before. All three are optional, so a Mind
- * saved before reads as a "1. a. i." list from level 0, starting again.
- */
-export const NUMBERING_ATTRIBUTE = "numbering";
-export const START_LEVEL_ATTRIBUTE = "startLevel";
-export const CONTINUES_ATTRIBUTE = "continues";
-
-/** In px: the marker room a level keeps, a wide marker's step, and the room between a marker and its text. */
-const MARKER_ROOM = 24;
-const WIDE_STEP = 12;
-const MARKER_GAP = 8;
-
-export const schemeOf = (list: ProseMirrorNode): NumberingScheme => {
-  const scheme = list.attrs[NUMBERING_ATTRIBUTE];
-  return isNumberingScheme(scheme) ? scheme : "default";
-};
-export const startLevelOf = (list: ProseMirrorNode): number => {
-  const level = Number(list.attrs[START_LEVEL_ATTRIBUTE]);
-  return Number.isInteger(level) && level > 0 ? level : 0;
+export {
+  CONTINUES_ATTRIBUTE,
+  customNumberingOf,
+  drawnMarkers,
+  NUMBERING_ATTRIBUTE,
+  START_LEVEL_ATTRIBUTE,
+  schemeOf,
+  startLevelOf,
 };
 
 const KEY = new PluginKey<DecorationSet>("numbering");
@@ -62,143 +58,8 @@ export const NUMBERING_OPEN = "numbering-open";
 export const requestNumbering = (editor: Editor): boolean =>
   editor.view.dom.dispatchEvent(new CustomEvent(NUMBERING_OPEN));
 
-let measure: ((text: string) => number) | null = null;
-const markerWidth = (text: string) => measure?.(text) ?? 0;
-
 const isList = (node: ProseMirrorNode) =>
   node.type.name === "orderedList" || node.type.name === "bulletList";
-
-function markers(doc: ProseMirrorNode): DecorationSet {
-  return DecorationSet.create(doc, markerDecorations(doc));
-}
-
-/** Each numbered item's marker, by the position of its first paragraph, in order. */
-export function drawnMarkers(doc: ProseMirrorNode): { pos: number; marker: string }[] {
-  return markerDecorations(doc).flatMap((decoration) => {
-    const marker: unknown = decoration.spec.marker;
-    return typeof marker === "string" ? [{ pos: decoration.from, marker }] : [];
-  });
-}
-
-function markerDecorations(doc: ProseMirrorNode): Decoration[] {
-  const decorations: Decoration[] = [];
-  // The numbers each parent's closest earlier numbered list ended with (#2334).
-  const ended = new Map<ProseMirrorNode, number[]>();
-  /** Draws `list`, and returns the numbers its last item is drawn with. */
-  const draw = (
-    list: ProseMirrorNode,
-    at: number,
-    depth: number,
-    outer: { scheme: NumberingScheme; startLevel: number },
-    outerNumbers: readonly number[],
-    before: readonly number[] | null,
-  ): readonly number[] => {
-    const level = itemLevel(depth, outer.startLevel);
-    const ordered = list.type.name === "orderedList";
-    let numbers = outerNumbers;
-    if (ordered) {
-      const start = Number(list.attrs.start);
-      numbers = startingNumbers({
-        start: Number.isInteger(start) && start > 0 ? start : 1,
-        level,
-        from: before ?? outerNumbers,
-        continues: before !== null,
-      });
-    }
-    // Each item with the marker its number gives it, and the numbers as they stand at it for a list under it.
-    const each: {
-      item: ProseMirrorNode;
-      itemAt: number;
-      first: ProseMirrorNode | null;
-      marker: string | null;
-      numbers: number[];
-    }[] = [];
-    list.forEach((item, offset) => {
-      if (ordered) numbers = nextNumbers(numbers, level);
-      const first = item.firstChild;
-      const marker =
-        ordered && first?.isTextblock ? numberingMarker(outer.scheme, level, numbers) : null;
-      each.push({ item, itemAt: at + 1 + offset, first, marker, numbers: [...numbers] });
-    });
-    // One room for the whole list, as wide as its widest marker ("10.", "(iv)"), so every item's
-    // text starts at one edge and a short marker gets more space after it, as in Word.
-    const widest = Math.max(0, ...each.map((one) => (one.marker ? markerWidth(one.marker) : 0)));
-    const over = widest + MARKER_GAP - MARKER_ROOM;
-    const extra = over > 0 ? WIDE_STEP * Math.ceil(over / WIDE_STEP) : 0;
-    for (const { item, itemAt, first, marker, numbers: at } of each) {
-      if (marker !== null && first !== null) {
-        decorations.push(
-          Decoration.node(
-            itemAt + 1,
-            itemAt + 1 + first.nodeSize,
-            { "data-marker": marker },
-            { marker },
-          ),
-        );
-        if (extra > 0) {
-          decorations.push(
-            Decoration.node(itemAt, itemAt + item.nodeSize, {
-              style: `--marker-room: ${extra}px`,
-            }),
-          );
-        }
-      }
-      // Document order: the item's own marker first, then the lists under it.
-      item.forEach((child, childOffset) => {
-        const childAt = itemAt + 1 + childOffset;
-        if (child.type.name === "orderedList") {
-          draw(child, childAt, depth + 1, outer, at, null);
-        } else if (child.type.name === "bulletList" || child.type.name === "taskList") {
-          drawNested(child, childAt);
-        }
-      });
-    }
-    return numbers;
-  };
-  // A numbered list under a bullet or a to-do starts a numbered list of its own (#1419).
-  const drawNested = (list: ProseMirrorNode, at: number) => {
-    list.forEach((item, itemOffset) => {
-      const itemAt = at + 1 + itemOffset;
-      item.forEach((child, childOffset) => {
-        const childAt = itemAt + 1 + childOffset;
-        if (child.type.name === "orderedList") {
-          draw(
-            child,
-            childAt,
-            0,
-            { scheme: schemeOf(child), startLevel: startLevelOf(child) },
-            [],
-            null,
-          );
-        } else if (child.type.name === "bulletList" || child.type.name === "taskList") {
-          drawNested(child, childAt);
-        }
-      });
-    });
-  };
-  doc.descendants((node, pos, parent) => {
-    if (node.type.name === "bulletList" || node.type.name === "taskList") return true;
-    if (node.type.name !== "orderedList") return true;
-    const nested = parent?.type.name === "listItem" || parent?.type.name === "taskItem";
-    if (nested && listParent(doc, pos) === "orderedList") return false;
-    const before =
-      node.attrs[CONTINUES_ATTRIBUTE] === true && parent ? (ended.get(parent) ?? null) : null;
-    const outer = { scheme: schemeOf(node), startLevel: startLevelOf(node) };
-    const numbers = draw(node, pos, 0, outer, [], before);
-    if (!nested && parent) ended.set(parent, [...numbers]);
-    return false;
-  });
-  return decorations;
-}
-
-const listParent = (doc: ProseMirrorNode, pos: number): string | null => {
-  const $pos = doc.resolve(pos);
-  for (let depth = $pos.depth; depth > 0; depth--) {
-    const name = $pos.node(depth).type.name;
-    if (name === "orderedList" || name === "bulletList" || name === "taskList") return name;
-  }
-  return null;
-};
 
 /**
  * The first markers that begin a list when typed at the start of an empty line, as Word's
@@ -269,6 +130,15 @@ export const Numbering = Extension.create<object, NumberingStorage>({
             parseHTML: (element: HTMLElement) => element.hasAttribute("data-continues") || null,
             renderHTML: (attributes: Record<string, unknown>) =>
               attributes[CONTINUES_ATTRIBUTE] === true ? { "data-continues": "" } : {},
+          },
+          [CUSTOM_NUMBERING_ATTRIBUTE]: {
+            default: null,
+            parseHTML: (element: HTMLElement) =>
+              parseCustomListNumbering(element.getAttribute("data-custom-numbering")),
+            renderHTML: (attributes: Record<string, unknown>) => {
+              const custom = parseCustomListNumbering(attributes[CUSTOM_NUMBERING_ATTRIBUTE]);
+              return custom ? { "data-custom-numbering": JSON.stringify(custom) } : {};
+            },
           },
         },
       },
@@ -391,11 +261,11 @@ export const Numbering = Extension.create<object, NumberingStorage>({
         view: (view) => {
           const canvas = document.createElement("canvas").getContext("2d");
           let font = "";
-          measure = (text) => {
+          setMarkerMeasure((text) => {
             if (!canvas) return 0;
             if (canvas.font !== font) canvas.font = font;
             return canvas.measureText(text).width;
-          };
+          });
           // Drawn again once the page's font is known, as markers are measured in it.
           if (typeof requestAnimationFrame !== "function") return {};
           const frame = requestAnimationFrame(() => {
@@ -439,7 +309,10 @@ const setListAttributes = (editor: Editor, attributes: Record<string, unknown>):
 export function setNumbering(editor: Editor, scheme: NumberingScheme): boolean {
   return asOneStep(editor, () => {
     if (!numberedListAt(editor)) editor.chain().focus().toggleOrderedList().run();
-    return setListAttributes(editor, { [NUMBERING_ATTRIBUTE]: scheme });
+    return setListAttributes(editor, {
+      [NUMBERING_ATTRIBUTE]: scheme,
+      [CUSTOM_NUMBERING_ATTRIBUTE]: null,
+    });
   });
 }
 
@@ -599,7 +472,13 @@ export function raiseFromStartLevel(editor: Editor): boolean {
   const nested = after.length
     ? [
         list.type.create(
-          { ...list.attrs, start: 1, [START_LEVEL_ATTRIBUTE]: null, [CONTINUES_ATTRIBUTE]: null },
+          {
+            ...list.attrs,
+            start: 1,
+            [START_LEVEL_ATTRIBUTE]: null,
+            [CONTINUES_ATTRIBUTE]: null,
+            [CUSTOM_NUMBERING_ATTRIBUTE]: null,
+          },
           Fragment.fromArray(after),
         ),
       ]
@@ -629,7 +508,8 @@ export function raiseFromStartLevel(editor: Editor): boolean {
   const joins =
     next?.type === list.type &&
     startLevelOf(next) === level - 1 &&
-    schemeOf(next) === schemeOf(list);
+    schemeOf(next) === schemeOf(list) &&
+    sameCustomNumbering(customNumberingOf(next), customNumberingOf(list));
   const joined = lists.at(-1);
   if (joins && next && joined) {
     const continues =

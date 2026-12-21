@@ -5,6 +5,7 @@
  * so a Citation is the same footnote, and a list the same Word list, whichever
  * export made it.
  */
+import type { CustomListNumbering } from "../../../shared/customNumbering";
 import type { NumberingScheme } from "../../../shared/numbering";
 import { readStyleTable, type WordStyleTable } from "../../documents/formats/wordStyleTable";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
@@ -265,17 +266,27 @@ export class DocumentNumbering {
   }
 
   /** A new list: its numId, its items at Word level `level` and drawn from `from` of its scheme. Each numbered one starts at `start`. */
-  list(kind: ListKind, level: number, start: number, from?: number): number {
-    // A list that starts deeper gets a definition of its own, as in a new document (#1419).
-    const alone = kind !== "bullet" && level > 0;
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number {
+    // A list that starts deeper or carries custom Word levels gets a definition of its own.
+    const alone = kind !== "bullet" && (level > 0 || custom !== undefined);
     let definition = alone ? undefined : this.own.get(kind);
     if (definition === undefined) {
       definition = this.nextDefinition++;
       if (!alone) this.own.set(kind, definition);
-      this.definitions.push(listDefinition(definition, kind, level - (from ?? level)));
+      this.definitions.push(
+        listDefinition(definition, kind, level - (from ?? level), custom?.levels),
+      );
     }
     const numId = this.nextInstance++;
-    this.instances.push(listInstance(numId, definition, { kind, level, start }));
+    this.instances.push(
+      listInstance(numId, definition, { kind, level, start, ...(custom && { custom }) }),
+    );
     this.added.set(numId, definition);
     return numId;
   }
@@ -496,8 +507,14 @@ export class PatchTarget implements DocxTarget {
     return { id: this.relationships.add(RELATIONSHIP_TYPES.image, `media/${name}`), name };
   }
 
-  list(kind: ListKind, level: number, start: number, from?: number): number {
-    return this.numbering.list(kind, level, start, from);
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number {
+    return this.numbering.list(kind, level, start, from, custom);
   }
 
   restart(numId: number, scheme: NumberingScheme, level: number, start: number): number {

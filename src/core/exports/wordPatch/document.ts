@@ -67,7 +67,8 @@ import {
   trackBlocks,
 } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
-import { type Counterpart, counterpartsOf, type ListPlace } from "./mind";
+import { type ListPlace, sameList } from "./lists";
+import { type Counterpart, counterpartsOf } from "./mind";
 import {
   alignTokens,
   asCharacters,
@@ -362,7 +363,7 @@ export class DocumentPatch {
     const comment = tokens.some((token) =>
       token.marks.comments.some((id) => this.input.review.renewsComment(id)),
     );
-    if (!sentence && !comment) return;
+    if (!sentence && !comment && !this.input.bookmarkOf(counterpart.node)) return;
     for (let at: XmlElement | undefined = based.element; at; at = this.parents.get(at))
       this.forced.add(at);
   }
@@ -1123,6 +1124,7 @@ export class DocumentPatch {
       list.depth,
       start,
       list.level,
+      list.numbered?.custom,
     );
     this.lists.set(list.list, numId);
     if (outerNode) this.lists.set(outerNode, numId);
@@ -1662,14 +1664,6 @@ function resolvedMark(pPr: string, was: Pendings, now: Pendings): string {
  * level. A list that names no start level, as in a Note imported before lists kept theirs, starts
  * where the file's does.
  */
-const sameList = (now: ListPlace | null, was: ListPlace | null): boolean =>
-  (now === null && was === null) ||
-  (now !== null &&
-    was !== null &&
-    now.ordered === was.ordered &&
-    now.nesting === was.nesting &&
-    (now.startLevel === null || now.startLevel === (was.startLevel ?? 0)));
-
 const isHeaderRow = (row: NodeJSON) =>
   (row.content ?? []).length > 0 &&
   (row.content ?? []).every((cell) => cell.type === "tableHeader");

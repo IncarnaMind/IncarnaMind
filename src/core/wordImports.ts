@@ -359,14 +359,14 @@ export function createWordImports(options: WordImportsOptions) {
     });
 
   /**
-   * Every live package of these bytes was the same file: once one is linked to its Document, all
-   * of them leave that Document out of their checks, a copy made before the link included.
+   * Links a Word Note's original Document to that package and its copies only, never to separate
+   * imports of the same bytes in another Folder (#1037).
    */
-  const linkSourceDocument = (sha256: string, documentId: string) => {
+  const linkSourceDocument = (rootPackageId: string, documentId: string) => {
     db.run(
       `UPDATE word_packages SET source_document_id = ?, updated_at = ?
-       WHERE sha256 = ? AND deleted_at IS NULL AND source_document_id IS NULL`,
-      [documentId, options.now(), sha256],
+       WHERE (id = ? OR copied_from_package_id = ?) AND deleted_at IS NULL AND source_document_id IS NULL`,
+      [documentId, options.now(), rootPackageId, rootPackageId],
     );
   };
 
@@ -484,7 +484,6 @@ export function createWordImports(options: WordImportsOptions) {
               at,
             ],
           );
-          if (documentId !== null) linkSourceDocument(sha256, documentId);
           return made;
         });
       } catch (error) {
@@ -551,8 +550,8 @@ export function createWordImports(options: WordImportsOptions) {
     /** See `CoreApi.addWordOriginal`. */
     async addOriginal(mindId: string, input: unknown): Promise<boolean> {
       const path = parsePath(input);
-      const row = db.get<{ id: string; sha256: string }>(
-        "SELECT id, sha256 FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
+      const row = db.get<{ id: string; copied_from_package_id: string | null }>(
+        "SELECT id, copied_from_package_id FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
         [mindId],
       );
       if (!row) throw new InvalidInputError({ key: "error.mind.notFromWord" });
@@ -566,7 +565,7 @@ export function createWordImports(options: WordImportsOptions) {
         "UPDATE word_packages SET document_id = ?, source_document_id = ?, updated_at = ? WHERE id = ?",
         [documentId, documentId, options.now(), row.id],
       );
-      linkSourceDocument(row.sha256, documentId);
+      linkSourceDocument(row.copied_from_package_id ?? row.id, documentId);
       content.edit(mindId, (blocks) => {
         if (blocks.doc) linkWordFileDocument(blocks.doc, documentId);
       });
@@ -683,38 +682,12 @@ export function createWordImports(options: WordImportsOptions) {
      * Document link: the Document's "imported as" stays the Mind the file was imported as.
      */
     copyPackage(sourceMindId: string, copyMindId: string): void {
-      const row = db.get<{
-        sha256: string;
-        file_name: string;
-        size: number;
-        document_id: string | null;
-        source_document_id: string | null;
-        look_version: number | null;
-        completed_at: string | null;
-      }>(
-        `SELECT sha256, file_name, size, document_id, source_document_id, look_version,
-           completed_at FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL`,
-        [sourceMindId],
-      );
-      if (!row) return;
       const at = options.now();
       db.run(
-        `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id,
-           source_document_id, look_version, completed_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          copyMindId,
-          row.sha256,
-          row.file_name,
-          row.size,
-          null,
-          row.source_document_id ?? row.document_id,
-          row.look_version,
-          row.completed_at,
-          at,
-          at,
-        ],
+        `INSERT INTO word_packages (id, mind_id, sha256, file_name, size, document_id, source_document_id, copied_from_package_id, look_version, completed_at, created_at, updated_at)
+         SELECT ?, ?, sha256, file_name, size, NULL, COALESCE(source_document_id, document_id), COALESCE(copied_from_package_id, id), look_version, completed_at, ?, ?
+         FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL`,
+        [randomUUID(), copyMindId, at, at, sourceMindId],
       );
     },
 

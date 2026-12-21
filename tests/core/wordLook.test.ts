@@ -20,6 +20,7 @@ import {
 } from "../../src/core";
 import { WORD_LOOK_VERSION } from "../../src/core/documents/formats/docxLook";
 import { WORD_PACKAGES_FOLDER } from "../../src/core/wordImports";
+import { wordLookCss } from "../../src/renderer/src/editor/wordLookCss";
 import { WORD_LOOK_TYPES } from "../../src/renderer/src/editor/wordSchema";
 import { pendingProposals } from "../../src/shared/proposals";
 import {
@@ -238,7 +239,7 @@ describe("a Mind imported from Word keeps its look", () => {
     expect(look.runs[lookOf(0)?.run ?? ""]).toEqual({ bold: true });
     expect(look.runs[plain ?? ""]).toEqual({});
     expect(marked(1)).toEqual([null]);
-    expect(lookOf(1)).toBeNull();
+    expect(lookOf(1)).toEqual({});
     expect(look.runs[lookOf(2)?.run ?? ""]).toEqual({ size: 16 });
   });
 
@@ -272,6 +273,58 @@ describe("a Mind imported from Word keeps its look", () => {
     expect(runsOf(1)).toEqual([{ shade: "FFF2CC" }]);
     expect(paragraphRun(1)).toBeUndefined();
   });
+
+  // protects=a 9 pt numbered list whose runs carry a white shade still sets the paragraph's size and line spacing from the file while keeping the run shade, and exports byte-equal when unchanged (#1037); fails_when=the shaded runs are skipped by mainRunLook so the paragraph gets no size/look and falls back to the app's 17px/28px.
+  test.each([
+    { lang: "en", text: "First shaded clause at nine point." },
+    { lang: "zh", text: "第一条 九磅白底编号条款。" },
+  ])(
+    "a 9 pt white-shaded numbered list keeps the file's size, line spacing and run shade (%s) (#1037)",
+    async ({ text }) => {
+      const styles =
+        '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>' +
+        '<w:style w:type="paragraph" w:styleId="TightList"><w:name w:val="Tight List"/><w:basedOn w:val="Normal"/>' +
+        '<w:pPr><w:spacing w:line="240" w:lineRule="exact" w:after="0"/></w:pPr></w:style>';
+      const numXml =
+        '<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>' +
+        '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>';
+      const shadedItem =
+        `<w:p><w:pPr><w:pStyle w:val="TightList"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>` +
+        `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/><w:sz w:val="18"/><w:szCs w:val="18"/><w:shd w:val="clear" w:fill="FFFFFF"/></w:rPr>` +
+        `<w:t>${text}</w:t></w:r></w:p>`;
+      const bytes = wordFile({ body: shadedItem, styles, numbering: numXml });
+      const { core, mindId, client, look } = await imported(bytes);
+      const blocks = readMind(client);
+      let itemParagraph: { lookKey: string | null; runKey: string | null } | null = null;
+      blocks.descendants((node) => {
+        if (node.type.name === "paragraph" && node.textContent === text) {
+          const firstText = node.firstChild;
+          const runMark = firstText?.marks.find((m) => m.type.name === WORD_RUN_MARK);
+          itemParagraph = {
+            lookKey: (node.attrs[WORD_LOOK_ATTRIBUTE] as string | null) ?? null,
+            runKey: typeof runMark?.attrs.k === "string" ? runMark.attrs.k : null,
+          };
+        }
+      });
+      const found = itemParagraph as { lookKey: string | null; runKey: string | null } | null;
+      if (!found) throw new Error("List item paragraph not found.");
+      const paraLook = found.lookKey ? look.paragraphs[found.lookKey] : null;
+      expect(paraLook?.line).toEqual({ rule: "exact", value: 12 });
+      const paraRun = paraLook?.run ? look.runs[paraLook.run] : null;
+      expect(paraRun).toMatchObject({ size: 9, font: "Arial" });
+      expect(paraRun?.shade).toBeUndefined();
+      const textRun = found.runKey ? look.runs[found.runKey] : null;
+      expect(textRun).toMatchObject({ size: 9, font: "Arial", shade: "FFFFFF" });
+
+      const css = wordLookCss(mindId, look);
+      expect(css).toContain("font-size: calc(var(--word-pt) * 9)");
+      expect(css).toContain("line-height: calc(var(--word-pt) * 12)");
+      expect(css).toContain("background-color: #FFFFFF");
+
+      const exported = await core.exportMind(mindId, { format: "docx" });
+      expect(unzip(exported.data)).toEqual(unzip(bytes));
+    },
+  );
 
   test("the theme's East Asian face is the one for the file's language, Simplified Chinese's when it says none", async () => {
     const eastAsiaOf = async (bytes: Buffer) => {

@@ -686,4 +686,55 @@ describe("A Mind saved before numbering schemes", () => {
     ]);
     expect(Y.encodeStateVector(client.doc)).toEqual(saved);
   });
+
+  // protects=a Word-imported custom list draws its custom Word markers (including multi-level labels) and switches cleanly when the User picks a preset scheme from the Numbering menu (#1037); fails_when=customNumbering stays stuck after setNumbering or draws default "1.".
+  test("draws custom Word list labels and clears them when switching to a preset scheme (#1037)", async () => {
+    const client = await boundToNewMind();
+    const editor = boundEditor(client);
+    editor.commands.setContent({
+      type: "doc",
+      content: [
+        {
+          type: "orderedList",
+          attrs: {
+            customNumbering: {
+              levels: [
+                { format: "chineseCountingThousand", text: "第%1条" },
+                { format: "chineseCountingThousand", text: "第%1条（%2）" },
+              ],
+            },
+          },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "总则" }] },
+                {
+                  type: "orderedList",
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [
+                        { type: "paragraph", content: [{ type: "text", text: "适用范围" }] },
+                      ],
+                    },
+                    {
+                      type: "listItem",
+                      content: [
+                        { type: "paragraph", content: [{ type: "text", text: "解释规则" }] },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(markers(editor)).toEqual(["第一条", "第一条（一）", "第一条（二）"]);
+
+    setNumbering(editor, "chinese");
+    expect(markers(editor)).toEqual(["一、", "（一）", "（二）"]);
+  });
 });
