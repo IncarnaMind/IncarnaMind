@@ -131,3 +131,37 @@ describe("When a Document that failed is filed, the line follows", () => {
     expect(await keyOf(core)).not.toBe(filed);
   });
 });
+
+describe("When a Folder's bound disk folder or keepInside changes, the key follows (#4884)", () => {
+  // protects=#4884: unreadAskKey changes whenever a Library Folder binds to a disk folder, unbinds, or toggles keepInside; fails_when=unreadAskKey omits boundFolderId or keepInside
+  test("binding, unbinding and toggling keepInside each change unreadAskKey", async () => {
+    const { core } = await harbour(beside);
+    const [linked] = await core.listLinkedFolders();
+    if (!linked) throw new Error("Missing linked folder.");
+    const bound = (await core.getLibrary()).groups.find(
+      (group) => group.boundFolderId === linked.folderId,
+    );
+    if (!bound) throw new Error("Missing bound root Folder.");
+
+    const initialKey = await keyOf(core);
+    await core.updateLibraryGroup(bound.id, {
+      name: bound.name,
+      description: bound.description,
+      keepInside: true,
+    });
+    const walledKey = await keyOf(core);
+    expect(walledKey).not.toBe(initialKey);
+
+    await core.unbindFolder(bound.id, []);
+    const unboundKey = await keyOf(core);
+    expect(unboundKey).not.toBe(walledKey);
+
+    const oldDisk = (await core.listFolders()).find((folder) => folder.relativePath === "Old");
+    if (!oldDisk) throw new Error("Missing Old disk folder.");
+    await core.createBoundFolder(oldDisk.id);
+    const reboundKey = await keyOf(core);
+    expect(reboundKey).not.toBe(unboundKey);
+
+    core.close();
+  });
+});
