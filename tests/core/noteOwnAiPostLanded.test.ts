@@ -439,8 +439,8 @@ describe("User actions while closing turn runs after landed working line (#4213)
       expect(start1).toMatchObject({ kind: "started" });
       await writeLanded.at;
 
-      // Renderer accepts Turn 1's landed write immediately during the closing turn (via applyLanded),
-      // and the User queues "Check this note" while the closing turn is still running.
+      // Accept Turn 1's landed write before the closing turn ends,
+      // and queue "Check this note" while the closing turn is still running.
       const snap = (await core.readMindContents([mindId]))[0];
       if (snap) {
         const update = buildAcceptProposalsUpdate(snap);
