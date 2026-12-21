@@ -3,7 +3,7 @@ import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import type { NoteState } from "../noteState";
-import { type CheckRow, checkRows, healthSummary, type NoteHealth } from "./healthCounts";
+import { type CheckRow, healthSummary, type NoteHealth } from "./healthCounts";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -57,11 +57,7 @@ export function cardStageOf({
   if (state === null) return null;
   if ((!wholeCheck || problem) && state.notChecked > 0) {
     const hadCheckAt = health.checkedAt ?? health.lastCheckedAt ?? null;
-    const hadCheck =
-      hadCheckAt !== null ||
-      health.edited.length > 0 ||
-      checkRows(health).some(({ row }) => row !== "toCheck");
-    if (hadCheck) {
+    if (hadCheckAt !== null || health.edited.length > 0) {
       return {
         kind: "partly-checked",
         at: hadCheckAt,

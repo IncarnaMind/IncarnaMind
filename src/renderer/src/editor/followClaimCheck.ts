@@ -169,3 +169,10 @@ export interface CheckSentencesOptions {
   /** Automatic rechecks after an edit stay quiet when no AI is connected (#4853). */
   quietIfNotReady?: boolean;
 }
+
+/** Whether a post-edit recheck should stay quiet: only when no AI is connected (#4853). */
+export const isQuietNotReady = (
+  result: CheckSentencesResult | { kind: "failed" },
+  quietIfNotReady: boolean,
+): boolean =>
+  quietIfNotReady && result.kind === "not-ready" && result.readiness.reason === "no-provider";

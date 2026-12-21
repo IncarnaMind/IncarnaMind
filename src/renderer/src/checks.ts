@@ -43,6 +43,7 @@ import {
   checkRestorer,
   followClaimCard,
   isNoteCheckBusy,
+  isQuietNotReady,
   reportOwnAiNarrowProblem,
   restoreCheckAt,
   setOwnAiClaimProblem,
@@ -433,13 +434,8 @@ export async function checkSentences(
       changeIds: waiting.changeIds,
       count: waiting.sentences.length,
     });
-  } else if (result.kind === "not-ready" && quietIfNotReady) {
-    stopFollowing(false);
-  } else if (
-    result.kind !== "checked" &&
-    result.kind !== "cancelled" &&
-    result.kind !== "waiting"
-  ) {
+  } else if (isQuietNotReady(result, quietIfNotReady)) stopFollowing(false);
+  else if (result.kind !== "checked" && result.kind !== "cancelled" && result.kind !== "waiting") {
     stopFollowing(true);
     setFor(
       "problems",

@@ -115,6 +115,36 @@ describe("where the card says the Note's check stands", () => {
     });
   });
 
+  // protects=#4853: a Note never checked with a not-found Citation or a kept-inside sentence still says Not checked yet, never Partly checked; fails_when=non-check rows (notFound, uncheckable) make hadCheck true
+  test("never checked with a not-found Citation or kept-inside sentence stays Not checked yet", () => {
+    const withNotFoundCitation = health({
+      checkable: 3,
+      toCheck: [1, 5, 9],
+      notFound: [1],
+      lookNotFound: [1],
+    });
+    const notFoundStage = stageOf(withNotFoundCitation, null);
+    expect(notFoundStage).toEqual({ kind: "not-checked", sentences: 3, inRow: false });
+    if (notFoundStage === null) throw new Error("No stage.");
+    expect(cardHeadWords(notFoundStage, (key) => translate("en", key), "en")).toEqual({
+      words: "Not checked yet",
+      aside: null,
+    });
+
+    const withKeptInside = health({
+      checkable: 3,
+      toCheck: [1, 5, 9],
+      uncheckable: [1],
+    });
+    const keptInsideStage = stageOf(withKeptInside, null);
+    expect(keptInsideStage).toEqual({ kind: "not-checked", sentences: 2, inRow: false });
+    if (keptInsideStage === null) throw new Error("No stage.");
+    expect(cardHeadWords(keptInsideStage, (key) => translate("en", key), "en")).toEqual({
+      words: "Not checked yet",
+      aside: null,
+    });
+  });
+
   // protects=#4853: a check stopped part-way (e.g. cost-cap), or results with no whole check, never say Not checked yet or Checked; they say Partly checked / 部分已核对 with when and keep the waiting row beside the results so far; fails_when=the waiting row goes, or the head says Not checked yet or Checked on a partly checked Note
   test("results so far with sentences waiting: Partly checked with when, and the waiting row stays", () => {
     const partial = health({
