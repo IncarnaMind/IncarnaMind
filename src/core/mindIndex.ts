@@ -19,6 +19,13 @@ import { BLOCK_ID_ATTRIBUTE, type MindTextMatch } from "./api";
 import { keywordText } from "./documents/keywords";
 import { InvalidInputError } from "./errors";
 import type { MindContent } from "./mindContent";
+import {
+  bestMindBlocks,
+  type ClosestMindBlocksResult,
+  headingAboveBlock,
+  mindsWithEveryTerm,
+  searchScopedMindBlocks,
+} from "./mindIndexSearch";
 import { blockText } from "./mindText";
 import type { Database } from "./storage";
 import { excerptOf, searchTerms, termQuery } from "./wordSearch";
@@ -257,56 +264,7 @@ export function createMindIndex(options: {
     }
   };
 
-  /** Each Mind's best Block for an FTS5 query, best Mind first. */
-  const bestBlocks = (match: string, mindIds: readonly string[] | null, limit: number) =>
-    db.all<{ mind_id: string; block_id: string; position: number; text: string }>(
-      // MATERIALIZED: bm25() can only be worked out before the rows are grouped.
-      `WITH scored AS MATERIALIZED (
-         SELECT b.mind_id, b.seq, bm25(mind_blocks_fts) AS score
-         FROM mind_blocks_fts
-         JOIN mind_blocks b ON b.seq = mind_blocks_fts.rowid
-         JOIN minds m ON m.id = b.mind_id
-         WHERE mind_blocks_fts MATCH ? AND b.deleted_at IS NULL AND m.deleted_at IS NULL
-           ${mindIds ? `AND b.mind_id ${IN}` : ""})
-       SELECT b.mind_id, b.block_id, b.position, b.text FROM (
-         SELECT seq, min(score) AS best FROM scored GROUP BY mind_id ORDER BY best LIMIT ?
-       ) top
-       JOIN mind_blocks b ON b.seq = top.seq
-       ORDER BY top.best`,
-      [match, ...(mindIds ? [JSON.stringify(mindIds)] : []), BigInt(limit)],
-    );
-
-  const mindsWith = (term: readonly string[]) =>
-    db
-      .all<{ mind_id: string }>(
-        `SELECT DISTINCT b.mind_id FROM mind_blocks_fts
-         JOIN mind_blocks b ON b.seq = mind_blocks_fts.rowid
-         WHERE mind_blocks_fts MATCH ? AND b.deleted_at IS NULL`,
-        [termQuery(term)],
-      )
-      .map((row) => row.mind_id);
-
-  /** The Minds that hold every term, in any of their Blocks. */
-  const mindsWithEvery = (terms: readonly (readonly string[])[]) => {
-    const [first, ...rest] = terms;
-    let common = first ? mindsWith(first) : [];
-    for (const term of rest) {
-      if (common.length === 0) break;
-      const ids = new Set(mindsWith(term));
-      common = common.filter((id) => ids.has(id));
-    }
-    return common;
-  };
-
-  const headingAbove = (mindId: string, position: number) =>
-    db
-      .get<{ text: string }>(
-        `SELECT text FROM mind_blocks
-         WHERE mind_id = ? AND kind = 'heading' AND position < ? AND deleted_at IS NULL
-         ORDER BY position DESC LIMIT 1`,
-        [mindId, position],
-      )
-      ?.text.split("\n")[0] ?? "";
+  const MAX_SYNC_READ_SCOPED = 20;
 
   return {
     /** Starts the background walk, off the start-up path. */
@@ -333,23 +291,50 @@ export function createMindIndex(options: {
       const terms = searchTerms(query);
       if (terms.length === 0) return [];
       readChanged();
-      const found = bestBlocks(terms.map(termQuery).join(" AND "), null, MAX_MINDS);
+      const found = bestMindBlocks(db, terms.map(termQuery).join(" AND "), null, MAX_MINDS);
       // A Mind holding every word, though in different Blocks, comes after those with one that holds them all.
       if (terms.length > 1 && found.length < MAX_MINDS) {
         const shown = new Set(found.map((row) => row.mind_id));
-        const others = mindsWithEvery(terms).filter((id) => !shown.has(id));
+        const others = mindsWithEveryTerm(db, terms).filter((id) => !shown.has(id));
         if (others.length > 0) {
           const any = terms.map(termQuery).join(" OR ");
-          found.push(...bestBlocks(any, others, MAX_MINDS - found.length));
+          found.push(...bestMindBlocks(db, any, others, MAX_MINDS - found.length));
         }
       }
       return found.map((row) => ({
         mindId: row.mind_id,
         blockId: row.block_id,
-        heading: headingAbove(row.mind_id, row.position),
+        heading: headingAboveBlock(db, row.mind_id, row.position),
         // On one line, so the excerpt's offsets stay those of the text.
         ...excerptOf(row.text.replaceAll("\n", " "), terms),
       }));
+    },
+
+    /** Scoped closest-Block search over `mindIds` for pre-seeding Note requests (#4854). */
+    searchScoped(query: string, mindIds: readonly string[], limit = 10): ClosestMindBlocksResult {
+      if (mindIds.length === 0 || query.trim() === "" || limit <= 0) {
+        return { hits: [], unsearchedMinds: 0 };
+      }
+      readChanged();
+      const missing = db
+        .all<{ id: string }>(
+          `SELECT m.id FROM minds m
+           LEFT JOIN mind_block_reads r ON r.mind_id = m.id AND r.deleted_at IS NULL
+           WHERE m.id ${IN} AND m.deleted_at IS NULL AND m.kind = 'mind' AND (
+             r.updated_at IS NULL OR EXISTS (
+               SELECT 1 FROM mind_updates u
+               WHERE u.mind_id = m.id AND u.deleted_at IS NULL AND u.created_at > r.updated_at))`,
+          [JSON.stringify([...new Set(mindIds)])],
+        )
+        .map((row) => row.id);
+      let unsearchedMinds = 0;
+      for (let i = 0; i < missing.length; i += 1) {
+        const id = missing[i];
+        if (!id) continue;
+        if (i < MAX_SYNC_READ_SCOPED) safely(() => read(id));
+        else unsearchedMinds += 1;
+      }
+      return searchScopedMindBlocks(db, query, mindIds, limit, unsearchedMinds);
     },
 
     /**
