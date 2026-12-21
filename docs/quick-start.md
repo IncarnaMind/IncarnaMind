@@ -16,13 +16,9 @@ If macOS or Windows warns that a test build is not signed yet, or if Linux turns
 
 ## 2. Connect your AI
 
-When IncarnaMind opens for the first time, `Your AI` lists the AI programs already installed on your computer.
+When IncarnaMind opens for the first time, its `Your AI` step lists the AI apps found on your computer. Tick the one you use and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses.
 
-1. Click `Connect` next to your AI program.
-2. Choose what it may read: `All my Documents and notes, and what I add later`, or `Choose Folders`.
-3. Click `Allow and connect`.
-
-You can connect or change AI programs any time in `Settings` › `AI` under `On this computer`. See [Connect your AI](connect-your-ai.md) for every supported program and what a connection allows.
+You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for every supported program and what a connection allows.
 
 ## 3. Add files
 
@@ -37,16 +33,16 @@ IncarnaMind reads and indexes your files on your computer. Nothing is uploaded t
 
 Click `New note` (macOS: ⌘T, Windows and Linux: Ctrl+T).
 
-At the bottom of the note, click the box that says `Ask, or describe a change…`, type a question — or pick a starter such as `Summarize these Documents` — and press `Send`. Your AI reads the shared files and writes its answer into the note with numbered Citations pointing back to the source pages.
+At the bottom of the note, click the box that says `Ask, or describe a change…`, type a question — or pick a starter such as `Summarize these Documents` — and press `Send`. Your AI reads your files and answers there, or writes in the note when you ask it to.
 
 ## 5. Check a sentence and open its source
 
 Click `Check` at the top of the note.
 
-- IncarnaMind checks every Citation's quote word for word on your computer.
-- Your AI checks each sentence's claim against your Documents and marks anything that needs a look.
+- Your AI compares each sentence with your Documents, and a Mark appears beside every one that needs a look.
+- IncarnaMind confirms on your computer, word for word, that each quote is in its Document.
 
-Click any Citation or Mark in the note to read what the check found, then click `Open the page` (or `Open the Document`) to open the source beside your note with the cited passage highlighted.
+Click a sentence's Mark to read why, with the words from your Document. `Open the page` (or `Open the Document`) opens the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
 
 ## Next
 
