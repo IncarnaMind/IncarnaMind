@@ -353,6 +353,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
   }
   if (busy) {
     pending.push(message);
+    if (modeFile !== "") {
+      appendFileSync(
+        `${modeFile}.queued`,
+        `${JSON.stringify(String(message.message?.content ?? ""))}\n`,
+      );
+    }
     return;
   }
   busy = true;
