@@ -38,7 +38,10 @@ function installDom(): {
   const prevHtmlElement = globalThis.HTMLElement;
   const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
 
-  const doc = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
+  const doc = new DOMParser().parseFromString(
+    "<html><head></head><body></body></html>",
+    "text/html",
+  );
   const win = doc.defaultView as unknown as Window & typeof globalThis;
   const fakeSelection = {
     anchorNode: null,
@@ -244,23 +247,30 @@ describe("cold first-Note fast paths (#1741)", () => {
     const env = installDom();
     cleanup = env.restore;
 
+    const warnSpy = vi.spyOn(console, "warn");
     const promise = warmMindEditor({ afterPaint: false });
     expect(env.idleQueue).toHaveLength(1);
     const deadline: IdleDeadline = { didTimeout: false, timeRemaining: () => 50 };
 
-    // Turn 1: Y.Doc warm-up, then yields before schema warm-up.
+    // Turn 1: Y.Doc warm-up, then yields before 2D canvas warm-up.
     env.idleQueue.shift()?.(deadline);
     await Promise.resolve();
     expect(env.idleQueue).toHaveLength(1);
 
-    // Turn 2: schema warm-up, then yields before detached Editor warm-up.
+    // Turn 2: 2D canvas warm-up, then yields before schema warm-up.
     env.idleQueue.shift()?.(deadline);
     await Promise.resolve();
     expect(env.idleQueue).toHaveLength(1);
 
-    // Turn 3: detached Editor + linkify warm-up, leaving document.body untouched.
+    // Turn 3: schema warm-up, then yields before detached Editor warm-up.
+    env.idleQueue.shift()?.(deadline);
+    await Promise.resolve();
+    expect(env.idleQueue).toHaveLength(1);
+
+    // Turn 4: detached Editor + linkify warm-up, leaving document.body untouched.
     env.idleQueue.shift()?.(deadline);
     await promise;
+    expect(warnSpy).not.toHaveBeenCalled();
     expect(env.doc.body.childNodes.length).toBe(0);
 
     // Early abort when a real Note opens mid-warm-up.

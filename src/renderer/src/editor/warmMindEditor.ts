@@ -38,6 +38,10 @@ const WARM_SLICES: readonly (() => void)[] = [
     doc.destroy();
   },
   () => {
+    if (typeof document === "undefined") return;
+    document.createElement("canvas").getContext("2d")?.measureText("a");
+  },
+  () => {
     getSchema(noteExtensions({ uniqueIds: false }));
   },
   () => {

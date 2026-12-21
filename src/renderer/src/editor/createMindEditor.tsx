@@ -175,6 +175,13 @@ const comparisonStopEvent = ({ event }: { event: Event }) => {
   return !undo;
 };
 
+const codeBlockView = ReactNodeViewRenderer(CodeBlockView);
+const questionView = ReactNodeViewRenderer(QuestionView);
+const answerView = ReactNodeViewRenderer(AnswerView);
+const missingNumberView = ReactNodeViewRenderer(MissingNumberView, { as: "span" });
+const documentChipView = ReactNodeViewRenderer(DocumentChipView, { as: "span" });
+const tableOfContentsView = ReactNodeViewRenderer(TableOfContentsView);
+
 const comparisonViews = {
   table: ReactNodeViewRenderer(ComparisonTableView, { stopEvent: comparisonStopEvent }),
   row: ReactNodeViewRenderer(ComparisonRowView, { stopEvent: comparisonStopEvent }),
@@ -246,9 +253,9 @@ export function createMindEditor({
       ...noteExtensions({
         checklistLabel,
         onEditMath: (pos) => host.onEditMath(pos),
-        codeBlockView: ReactNodeViewRenderer(CodeBlockView),
-        questionView: ReactNodeViewRenderer(QuestionView),
-        answerView: ReactNodeViewRenderer(AnswerView),
+        codeBlockView,
+        questionView,
+        answerView,
         citationView,
         underWall: () => {
           const state = useAppStore.getState();
@@ -259,14 +266,14 @@ export function createMindEditor({
           (props) => <CalculatedFigureView {...props} doc={doc} />,
           { as: "span" },
         ),
-        missingNumberView: ReactNodeViewRenderer(MissingNumberView, { as: "span" }),
+        missingNumberView,
         missingNumberWords: missingNumberWordsNow,
         analysisTableView: ReactNodeViewRenderer(
           (props) => <AnalysisTableView {...props} doc={doc} />,
           { as: "span" },
         ),
         footnoteView: footnoteView(() => host.footnoteLabel),
-        documentChipView: ReactNodeViewRenderer(DocumentChipView, { as: "span" }),
+        documentChipView,
         comparisonViews,
         chartView: ReactNodeViewRenderer(
           (props) => <ChartView {...props} doc={doc} />,
@@ -275,7 +282,7 @@ export function createMindEditor({
         wordAtomView,
         wordBlockView,
         pageBreakView,
-        tableOfContentsView: ReactNodeViewRenderer(TableOfContentsView),
+        tableOfContentsView,
         pictureView,
         inlineImageView,
       }),
