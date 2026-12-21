@@ -76,9 +76,12 @@ export function corroborateCandidates(candidates: readonly RawCandidate[]): RawC
   for (const list of groups.values()) {
     const seqs = new Set<number>();
     for (const c of list) {
-      for (let s = c.seq; s <= c.seqTo; s++) seqs.add(s);
+      if (!Number.isSafeInteger(c.seq) || !Number.isSafeInteger(c.seqTo)) continue;
+      const to = Math.min(c.seqTo, c.seq + 50);
+      for (let s = c.seq; s <= to; s++) seqs.add(s);
     }
     for (const c of list) {
+      if (!Number.isSafeInteger(c.seq) || !Number.isSafeInteger(c.seqTo)) continue;
       const hasNeighbor =
         seqs.has(c.seq - 1) ||
         seqs.has(c.seqTo + 1) ||
@@ -98,20 +101,27 @@ export function corroborateCandidates(candidates: readonly RawCandidate[]): RawC
   }
 
   const corroboratedParents = new Set<string>();
-  for (const c of corroborated) {
+  const registerParent = (c: RawCandidate) => {
     const full = `${c.parentPath ? `${c.parentPath}.` : ""}${c.seq}`;
     corroboratedParents.add(`${c.scheme}\0${full}`);
     corroboratedParents.add(`any\0${full}`);
     if (c.scheme === "alpha:1") corroboratedParents.add(`alpha\0${c.numberText}`);
-  }
-  for (const c of candidates) {
-    if (corroborated.has(c) || !c.parentPath) continue;
-    if (
-      corroboratedParents.has(`${c.scheme}\0${c.parentPath}`) ||
-      corroboratedParents.has(`any\0${c.parentPath}`) ||
-      corroboratedParents.has(`alpha\0${c.parentPath}`)
-    ) {
-      corroborated.add(c);
+  };
+  for (const c of corroborated) registerParent(c);
+  let addedParent = true;
+  while (addedParent) {
+    addedParent = false;
+    for (const c of candidates) {
+      if (corroborated.has(c) || !c.parentPath) continue;
+      if (
+        corroboratedParents.has(`${c.scheme}\0${c.parentPath}`) ||
+        corroboratedParents.has(`any\0${c.parentPath}`) ||
+        corroboratedParents.has(`alpha\0${c.parentPath}`)
+      ) {
+        corroborated.add(c);
+        registerParent(c);
+        addedParent = true;
+      }
     }
   }
 
@@ -137,17 +147,25 @@ export function corroborateCandidates(candidates: readonly RawCandidate[]): RawC
     }
   }
 
-  return candidates.filter((c) => {
-    if (c.scheme === "boundary") return true;
-    if (!corroborated.has(c)) return false;
+  const out: RawCandidate[] = [];
+  for (const c of candidates) {
+    if (c.scheme === "boundary") {
+      out.push(c);
+      continue;
+    }
+    if (!corroborated.has(c)) {
+      if (c.boundary && c.explicit) out.push({ ...c, scheme: "boundary", boundary: true });
+      continue;
+    }
     if (
       hasRichHeadings &&
       (c.scheme === "num:1." || c.scheme === "num:1") &&
       (singleIntPages.get(c.scheme)?.size ?? 0) <= 1 &&
       !c.standalone
     ) {
-      return false;
+      continue;
     }
-    return true;
-  });
+    out.push(c);
+  }
+  return out;
 }

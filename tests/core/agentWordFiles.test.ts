@@ -1673,7 +1673,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
 
     // The agent that gave the file's path gets the Word file, its footnote naming the file.
     const saved = structured<Saved>(await save(citer, { mindId }));
-    expect(partsOf(await savedFile(saved)).footnotes).toEqual(["Quay notes, § Quay notes"]);
+    expect(partsOf(await savedFile(saved)).footnotes).toEqual(["Quay notes"]);
   });
 
   // protects=a Note imported from someone's Word file is written into that file, as Export › Word writes it, so the agent's file keeps the file's styles, numbering, header, footer, contents list and cross-reference; and it holds nothing the agent was never given: no comment or the parts naming its people, no tracked change's author but a neutral one in the User's language, no name or words of the file's properties, variables or custom XML, no template or first-page picture, and a field that shows a property is written as what it shows, with no property kept; Export › Word by hand still writes the file's comments and people as it did (#3751); fails_when=the agent's file is a new file without the original's styles or numbering, or any of those names or words is in any of its parts, or Export › Word by hand loses a comment

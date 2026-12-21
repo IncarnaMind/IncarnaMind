@@ -6,7 +6,7 @@
  */
 import type { CitationAttributes, Document, KeptCitationText } from "../core/api";
 import type { Language } from "../core/language";
-import { citationState, citedLocation, citedName, shownDocumentName } from "./citations";
+import { citationState, citedLocationWithoutName, citedName, shownDocumentName } from "./citations";
 import { formatLongDate } from "./dates";
 import { titleWithoutSite } from "./documentNames";
 import { translate } from "./i18n";
@@ -90,7 +90,7 @@ export function sourceParts(
   const t = translator(context.language);
   return {
     name: nameOf(attributes, context, t),
-    location: citedLocation(attributes, t, context.documents),
+    location: citedLocationWithoutName(attributes, t, context.documents),
   };
 }
 
@@ -158,7 +158,7 @@ export function sourcesOf(
       };
       found.set(key, source);
     }
-    const location = citedLocation(attributes, t, context.documents);
+    const location = citedLocationWithoutName(attributes, t, context.documents);
     if (location && !source.locations.includes(location)) source.locations.push(location);
     const fetchedAt = webOf(attributes, context)?.fetchedAt;
     if (fetchedAt) source.fetched.add(fetchedAt);

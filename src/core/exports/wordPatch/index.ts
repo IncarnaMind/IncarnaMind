@@ -419,9 +419,10 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   let text: string;
   let placedWatermark = false;
   let keptFootnotes = new Set<string>();
+  let addedFootnotes = 0;
   try {
     text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
-    ({ text, keptFootnotes } = repairOrphanedNoteRefs(base.text, text, () =>
+    ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(base.text, text, () =>
       target.ids.take("annotation"),
     ));
     if (input.marks) {
@@ -532,7 +533,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     report,
     commented: review.commentedSentences(),
     checkComments: review.checkComments(),
-    footnotes: docxWriter.footnoteCount + keptFootnotes.size,
+    footnotes: docxWriter.footnoteCount + addedFootnotes,
     aiTextMarked: review.hasAiTextMarks(),
   };
 }

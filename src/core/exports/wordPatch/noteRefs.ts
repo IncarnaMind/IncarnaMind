@@ -42,14 +42,19 @@ export function repairOrphanedNoteRefs(
   baseXml: string,
   nextXml: string,
   takeAnnotationId: () => number,
-): { text: string; keptFootnotes: Set<string> } {
+): { text: string; keptFootnotes: Set<string>; addedFootnotes: number } {
   const keptFootnotes = new Set<string>();
+  let addedFootnotes = 0;
   const baseBookmarks = bookmarkedNotesIn(baseXml);
-  if (baseBookmarks.size === 0) return { text: nextXml, keptFootnotes };
+  if (baseBookmarks.size === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
 
   const liveBookmarks = new Set<string>();
   for (const match of nextXml.matchAll(/<w:bookmarkStart\b[^>]*\bw:name="([^"]+)"/g)) {
     if (match[1]) liveBookmarks.add(match[1]);
+  }
+  const existingNoteIds = new Set<string>();
+  for (const match of nextXml.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)) {
+    if (match[1]) existingNoteIds.add(match[1]);
   }
 
   // Group surviving NOTEREF fields whose target bookmark was deleted.
@@ -61,7 +66,7 @@ export function repairOrphanedNoteRefs(
     list.push({ start: match.index, end: match.index + match[0].length, xml: match[0] });
     orphaned.set(target, list);
   }
-  if (orphaned.size === 0) return { text: nextXml, keptFootnotes };
+  if (orphaned.size === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
 
   // Promote the first surviving NOTEREF of each orphaned bookmark.
   const replacements: { start: number; end: number; text: string }[] = [];
@@ -69,6 +74,7 @@ export function repairOrphanedNoteRefs(
     const info = baseBookmarks.get(name);
     const first = fields[0];
     if (!info || !first) continue;
+    if (!keptFootnotes.has(info.noteId) && !existingNoteIds.has(info.noteId)) addedFootnotes++;
     keptFootnotes.add(info.noteId);
     const replacement =
       fields.length > 1 ? bookmarked(takeAnnotationId(), name, info.refXml) : info.refXml;
@@ -90,14 +96,24 @@ export function repairOrphanedNoteRefs(
     if (n !== undefined) bookmarkNumber.set(name, n);
   }
   out = out.replace(COMPLEX_FIELD, (field) => {
+    if (/\bw:fldLock="(?:1|true|on)"/i.test(field)) return field;
     const target = NOTEREF_TARGET.exec(field)?.[1];
     const num = target ? bookmarkNumber.get(target) : undefined;
     if (num === undefined) return field;
     const sep = field.indexOf('fldCharType="separate"');
     if (sep < 0) return field;
-    return (
-      field.slice(0, sep) + field.slice(sep).replace(/(<w:t\b[^>]*>)\d+(<\/w:t>)/, `$1${num}$2`)
-    );
+    let written = false;
+    const refreshed = field
+      .slice(sep)
+      .replace(/(<w:t\b[^>]*>)([^<]*)(<\/w:t>)/g, (full, open: string, text: string, close: string) => {
+        if (!/^\d+$/.test(text.trim())) return full;
+        if (!written) {
+          written = true;
+          return `${open}${num}${close}`;
+        }
+        return `${open}${close}`;
+      });
+    return field.slice(0, sep) + refreshed;
   });
-  return { text: out, keptFootnotes };
+  return { text: out, keptFootnotes, addedFootnotes };
 }

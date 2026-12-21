@@ -28,9 +28,13 @@ const TOC_HEADER = /^(?:table\s+of\s+contents|contents|目录|目\s+录)$/iu;
 const WRAPPED_ENDING =
   /(?:,|—|–|\b(?:and|or|in|of|to|for|with|from|by|at|on|under|per|see|as|the|a|an|that|which|into|through|between|including|disclosed|described|discussed|shown|noted|stated|provided|listed|found|given|outlined|referenced|referred|cited))$/iu;
 
+const EXPLICIT_HEADING_HEADER =
+  /^(?:part|chapter|ch\.|article|art\.|exhibit|schedule|appendix|annex|section|sec\.|clauses?|cl\.|item|note)\s+\d{1,4}$/i;
+
 function normalizeHeader(line: string): string {
-  return line
-    .trim()
+  const trimmed = line.trim();
+  if (EXPLICIT_HEADING_HEADER.test(trimmed)) return trimmed.replace(/\s+/g, " ").toLowerCase();
+  return trimmed
     .replace(/\bpage\s+\d+(?:\s+of\s+\d+)?\b/gi, "page #")
     .replace(/第\s*\d+\s*页/g, "第#页")
     .replace(/^\d{1,4}\s+/, "# ")

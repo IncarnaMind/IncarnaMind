@@ -35,7 +35,7 @@ import {
   parsePageFields,
   parseRequestedPage,
 } from "./sectionLabels";
-import { partStartOf, shownSpeaker } from "./speakers";
+import { partStartOf, shownSpeaker, speakerOf } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
 export { formatSectionHeading, locationForDocument };
@@ -291,6 +291,24 @@ export function formatLocation(
 }
 
 /**
+ * Resolves a Transcript Citation's Location into the split part its quote sits in (#138), so two
+ * Citations into different speakers of one split line never share one footnote (#1381).
+ */
+export function resolveTimeLocation(
+  location: CitationLocation | null,
+  speakers: TranscriptSpeakers | null | undefined,
+  quote?: string | null,
+): CitationLocation | null {
+  if (location?.kind !== "time" || !location.speaker || !speakers) return location;
+  const part = partStartOf(speakers, location.from, location.speaker, quote);
+  if (part === null) return location;
+  const speaker = speakerOf(speakers, part, location.speaker);
+  return part === location.from && speaker === location.speaker
+    ? location
+    : { ...location, from: part, speaker };
+}
+
+/**
  * Who said a Transcript's quote, as `formatLocation` names them before the time; null for a
  * Location that names no one. A check card says it first, then the Document, then the time.
  */
@@ -318,6 +336,13 @@ export function formatLocationWithPdf(location: CitationLocation, t: Translate):
 
 const english: Translate = (key, params) => translate("en", key, params);
 
+/** Drops a PDF page's `section` when comparing whether a Citation stayed on the same page (#1381). */
+export const withoutPageSection = (location: CitationLocation): CitationLocation => {
+  if (location.kind !== "page" || location.section === undefined) return location;
+  const { section: _section, ...rest } = location;
+  return rest;
+};
+
 /** A PDF page by its number in the PDF, which is how a model cites it. */
 export const englishLocation = (location: CitationLocation, wording: SpeakerWording = {}): string =>
   formatLocation(
@@ -328,7 +353,6 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
           to: location.to,
           ...(location.lines ? { lines: location.lines } : {}),
           ...(location.lines && location.printed ? { printed: location.printed } : {}),
-          ...(location.section ? { section: location.section } : {}),
         }
       : location,
     english,

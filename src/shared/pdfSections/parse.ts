@@ -78,6 +78,14 @@ const KEYWORD_SPECS: Readonly<
 const EN_KEYWORD_RE =
   /^(Part|Chapter|Ch\.|Article|Art\.|Exhibit|Schedule|Appendix|Annex|Section|Sec\.|Clauses?|Cl\.|Item|Note)\s+(\d+(?:\.\d+){0,3}[A-Z]?|[IVXLC]{1,7}|[A-Z](?:\.\d+){0,2})(?:\s+(?:to|and|-|–)\s+(\d+(?:\.\d+){0,3}))?(.*)$/i;
 
+const MAX_ORDINAL = 10_000;
+
+function parseBoundedInt(digits: string): number | null {
+  if (digits.length > 5) return null;
+  const n = Number(digits);
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_ORDINAL ? n : null;
+}
+
 function parseNumberOrdinal(
   id: string,
 ): { parentPath: string; seq: number; depthDelta: number } | null {
@@ -85,7 +93,10 @@ function parseNumberOrdinal(
   const parts = clean.split(".");
   if (parts.length === 1) {
     const num = /^(\d+)[A-Z]?$/.exec(clean);
-    if (num?.[1]) return { parentPath: "", seq: Number(num[1]), depthDelta: 0 };
+    if (num?.[1]) {
+      const seq = parseBoundedInt(num[1]);
+      return seq === null ? null : { parentPath: "", seq, depthDelta: 0 };
+    }
     const rom = parseRoman(clean);
     if (rom !== null) return { parentPath: "", seq: rom, depthDelta: 0 };
     if (/^[A-Z]$/.test(clean))
@@ -93,7 +104,7 @@ function parseNumberOrdinal(
     return null;
   }
   const last = parts.at(-1) ?? "";
-  const seq = /^\d+$/.test(last) ? Number(last) : null;
+  const seq = /^\d+$/.test(last) ? parseBoundedInt(last) : null;
   return seq === null
     ? null
     : { parentPath: parts.slice(0, -1).join("."), seq, depthDelta: parts.length - 1 };

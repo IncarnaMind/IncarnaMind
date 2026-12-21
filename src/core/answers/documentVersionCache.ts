@@ -13,7 +13,7 @@ import type { PageText } from "../documents/passages";
 export function* windowsOf(
   text: string,
   overlap: number,
-  windowSize = 40_000,
+  windowSize = 30_000,
 ): Generator<TextRange> {
   const size = Math.max(windowSize, overlap * 2);
   let start = 0;

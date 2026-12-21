@@ -208,7 +208,12 @@ export function useCitationFormattingFor(
 ): void {
   const documents = useAppStore((state) => state.documents);
   /** What was asked last, kept across the effect's runs (Documents change often). */
-  const last = useRef({ asked: "", latest: 0 });
+  const last = useRef<{
+    asked: string;
+    latest: number;
+    formatted: FormattedCitations | null;
+    signatures: string;
+  }>({ asked: "", latest: 0, formatted: null, signatures: "" });
 
   useEffect(() => {
     const progress = last.current;
@@ -223,6 +228,8 @@ export function useCitationFormattingFor(
       if (style === "numbered") {
         if (progress.asked === NUMBERED) return;
         progress.asked = NUMBERED;
+        progress.formatted = null;
+        progress.signatures = "";
         progress.latest++;
         update(mindId, {
           style,
@@ -266,9 +273,17 @@ export function useCitationFormattingFor(
         cluster.works.map((work) => (work.documentId ? (records.get(work.documentId) ?? "-") : "")),
       );
       const key = JSON.stringify([request, cited]);
-      if (key === progress.asked) return;
-      progress.asked = key;
       const signatures = clusters.map((cluster) => cluster.signature);
+      const signatureKey = signatures.join("\u0000");
+      if (key === progress.asked) {
+        if (progress.formatted && signatureKey !== progress.signatures) {
+          progress.signatures = signatureKey;
+          update(mindId, { signatures });
+          syncStyledNoteTexts(editor, progress.formatted, signatures);
+        }
+        return;
+      }
+      progress.asked = key;
       const id = ++progress.latest;
       update(mindId, { style, pending: true });
       core.formatCitations(request).then(
@@ -283,6 +298,8 @@ export function useCitationFormattingFor(
             if (item.citation !== null) ordinary[item.citation] = cluster;
           });
           const next = { ...formatted, clusters: ordinary };
+          progress.formatted = next;
+          progress.signatures = signatureKey;
           update(mindId, {
             style,
             formatted: next,

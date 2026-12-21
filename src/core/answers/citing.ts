@@ -227,9 +227,11 @@ export function createCiting(documents: CitingDocuments): Citing {
     return citationObject(source, range, quote, result, location);
   };
 
-  /** Where the quote is; looked for near a place, that place: the Unit's Location is the same anywhere. */
+  /** Where the quote is; on PDF pages locate the actual quote so section lookup doesn't use the search envelope. */
   const quotePlace = (pages: PageText[], quote: string, matching: Matching) =>
-    matching.near ? [matching.near] : quoteInUnits(pages, quote, matching);
+    matching.near && pages[0]?.kind !== "page"
+      ? [matching.near]
+      : quoteInUnits(pages, quote, matching);
 
   const citationObject = (
     source: CitationSource,

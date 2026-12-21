@@ -7,7 +7,7 @@ import {
   type CitationState,
   changedSinceCited,
   citationState,
-  citedLocation,
+  citedLocationWithoutName,
   citedName,
   citedSpeakers,
   citedTextKept,
@@ -166,9 +166,9 @@ export function citationCard(
     t,
     language,
   );
-  const location = citedLocation(attributes, t, documents);
+  const location = citedLocationWithoutName(attributes, t, documents);
   const placed = location !== null && (state.check === "found" || state.check === "not-found");
-  const spokenLocation = citedLocation(attributes, spoken(t), documents);
+  const spokenLocation = citedLocationWithoutName(attributes, spoken(t), documents);
   const address = documents.find((each) => each.id === state.documentId)?.web?.address ?? null;
   return {
     check: state.check,

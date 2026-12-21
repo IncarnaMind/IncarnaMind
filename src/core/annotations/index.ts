@@ -13,7 +13,12 @@
 import { randomUUID } from "node:crypto";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { translate } from "../../shared/i18n";
-import { formatLocation, parseCitedArea, parseLocation } from "../../shared/locations";
+import {
+  formatLocation,
+  parseCitedArea,
+  parseLocation,
+  withoutPageSection,
+} from "../../shared/locations";
 import { readStoredSpeakers } from "../../shared/speakers";
 import type {
   Annotation,
@@ -937,6 +942,13 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
           const locationText = JSON.stringify(location);
           const anchorText = anchorOf(mark);
           const fileOrder = annotation.order;
+          const parsedRowLocation = parseLocation(row.location);
+          const sameLocation =
+            row.location === locationText ||
+            (row.content_hash === contentHash &&
+              parsedRowLocation !== null &&
+              JSON.stringify(withoutPageSection(parsedRowLocation)) ===
+                JSON.stringify(withoutPageSection(location)));
           const unchanged =
             row.content_hash === contentHash &&
             row.passage_id === passageId &&
@@ -949,7 +961,7 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
             row.file_order === fileOrder &&
             row.page_from === pageFrom &&
             row.page_to === pageTo &&
-            row.location === locationText &&
+            sameLocation &&
             row.check_state === check &&
             row.check_reason === checkReason &&
             row.missing === (missing ? 1 : 0) &&

@@ -33,7 +33,9 @@ import {
   locationForDocument,
   parseLocation,
   readsIn,
+  resolveTimeLocation,
   type Translate,
+  withoutPageSection,
 } from "./locations";
 import { findQuote } from "./quoteMatch";
 import { citationReference } from "./sectionLabels";
@@ -358,7 +360,8 @@ export function quoteStanding(
   // The same Units, but a sheet's rows or a Word section's paragraphs can narrow to
   // another place inside them, which the Citation's own label names.
   if (cited.location && recheck.location) {
-    return englishPrintedLocation(cited.location) === englishPrintedLocation(recheck.location)
+    return englishPrintedLocation(withoutPageSection(cited.location)) ===
+      englishPrintedLocation(withoutPageSection(recheck.location))
       ? "found"
       : "moved";
   }
@@ -648,6 +651,24 @@ export function citedLocation(
   t: Translate,
   documents: readonly LiveDocument[] | null = null,
 ): string | null {
+  const location = citationLocation(attributes);
+  return location
+    ? formatLocation(location, t, {
+        speakers: citedSpeakers(attributes, documents),
+        ...(typeof attributes.quote === "string" && { quote: attributes.quote }),
+      })
+    : null;
+}
+
+/**
+ * Like `citedLocation`, but leaves out a section or sheet whose name matches the Document's own
+ * name so surfaces that print the Document name beside it never repeat `"Name, § Name"` (#1381).
+ */
+export function citedLocationWithoutName(
+  attributes: Partial<CitationAttributes>,
+  t: Translate,
+  documents: readonly LiveDocument[] | null = null,
+): string | null {
   const location = citedLocationFor(attributes, documents);
   return location
     ? formatLocation(location, t, {
@@ -771,7 +792,11 @@ export function citationSubject(
   return {
     documentId: attributes.documentId ?? null,
     contentHash: attributes.contentHash ?? null,
-    location: citationLocation(attributes),
+    location: resolveTimeLocation(
+      citationLocation(attributes),
+      citedSpeakers(attributes, documents),
+      attributes.quote,
+    ),
     unverified: state.check !== "found",
     link: citedAddress(state.documentId, documents),
   };

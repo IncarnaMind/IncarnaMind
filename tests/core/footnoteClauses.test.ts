@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { getSchema, type JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { inspectPackage } from "../../eval/word/corpus";
+import { DATABASE_FILE } from "../../src/core";
 import type { CitationLocation, CitedWork, Document } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
 import { renderPrintHtml } from "../../src/core/exports/printHtml";
@@ -13,10 +15,18 @@ import { clusterCitations } from "../../src/renderer/src/editor/citationClusters
 import { numberFootnotes } from "../../src/renderer/src/editor/citationNumbers";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { styledNotesMap } from "../../src/renderer/src/editor/styledNoteReuse";
-import { citationReference, citationSource, citedLocation } from "../../src/shared/citations";
+import {
+  citationReference,
+  citationSource,
+  citedLocationWithoutName,
+  quoteStanding,
+  whereQuoteStands,
+} from "../../src/shared/citations";
+import { overlapsCitation } from "../../src/shared/citationOverlap";
 import { translate } from "../../src/shared/i18n";
 import {
   englishLocation,
+  englishPrintedLocation,
   formatLocation,
   locationOf,
   parseLocation,
@@ -24,7 +34,8 @@ import {
   quoteInUnits,
   type Translate,
 } from "../../src/shared/locations";
-import { findPdfSection, indexPdfSections } from "../../src/shared/pdfSections";
+import { findPdfSection, indexPdfSections, pdfSectionAt } from "../../src/shared/pdfSections";
+import { withPageChecked } from "../../src/shared/scanConfirmed";
 import { sourceParts, sourcesOf } from "../../src/shared/sources";
 import type { UnitText } from "../../src/shared/units";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
@@ -54,7 +65,8 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
     const bare: CitationLocation = { kind: "page", from: 1, to: 1, section: "4. Confidentiality" };
     expect(formatLocation(bare, tEn)).toBe("§ 4. Confidentiality, p. 1");
     expect(formatLocation(bare, tZh)).toBe("§ 4. Confidentiality，第 1 页");
-    expect(englishLocation(bare)).toBe("§ 4. Confidentiality, p. 1");
+    expect(englishPrintedLocation(bare)).toBe("§ 4. Confidentiality, p. 1");
+    expect(englishLocation(bare)).toBe("p. 1");
 
     expect(formatLocation({ kind: "page", from: 88, to: 88, section: "Note 12" }, tEn)).toBe(
       "Note 12, p. 88",
@@ -130,7 +142,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       where: null,
       text: "Mutual NDA",
     });
-    expect(citedLocation(sameSection, tEn)).toBeNull();
+    expect(citedLocationWithoutName(sameSection, tEn)).toBeNull();
     expect(citationReference(sameSection)).toBe("[Mutual NDA]");
     expect(sourceParts(sameSection, { language: "en", documents: null })).toEqual({
       name: "Mutual NDA",
@@ -144,7 +156,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       check: "found" as const,
     };
     expect(citationSource(samePageSection, tEn, "en").text).toBe("Mutual NDA.pdf, p. 1");
-    expect(citedLocation(samePageSection, tEn)).toBe("p. 1");
+    expect(citedLocationWithoutName(samePageSection, tEn)).toBe("p. 1");
     expect(citationReference(samePageSection)).toBe("[Mutual NDA.pdf, p. 1]");
 
     const withParagraph = {
@@ -157,7 +169,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       },
       check: "found" as const,
     };
-    expect(citedLocation(withParagraph, tEn)).toBe("¶\u00a02");
+    expect(citedLocationWithoutName(withParagraph, tEn)).toBe("¶\u00a02");
   });
 });
 
@@ -200,7 +212,10 @@ describe("three clauses on one PDF page separate everywhere (#1381)", () => {
     expect(c1.location).toEqual({ kind: "page", from: 1, to: 1, section: "1. Definitions" });
     expect(c2.location).toEqual({ kind: "page", from: 1, to: 1, section: "2. Confidentiality" });
     expect(c3.location).toEqual({ kind: "page", from: 1, to: 1, section: "3. Term" });
-    expect(c2.location ? englishLocation(c2.location) : null).toBe("§ 2. Confidentiality, p. 1");
+    expect(c2.location ? englishPrintedLocation(c2.location) : null).toBe(
+      "§ 2. Confidentiality, p. 1",
+    );
+    expect(c2.location ? englishLocation(c2.location) : null).toBe("p. 1");
 
     const mind = await core.createMind({ title: "NDA Summary" });
     const client = await connectToMind(core, mind.id);
@@ -823,5 +838,206 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
     const afterDelete = await core.exportMind(mind.id, { format: "docx" });
     expect(afterDelete.footnotes).toBe(2);
     expect((await inspectPackage(afterDelete.data)).problems).toEqual([]);
+  });
+
+  test("guards against huge ordinals, corroborates multi-level headings, resets on lone schedules, and keeps Section 1..4 page tops", () => {
+    const pageUnit = (page: number, content: string): UnitText => ({
+      page,
+      kind: "page",
+      text: content,
+    });
+    // Huge unsafe ordinal must not hang or loop in corroborateCandidates.
+    const hugeUnits = [
+      pageUnit(1, "Section 9007199254740992 Scope\nBody under an extreme ordinal."),
+      pageUnit(2, "Section 9007199254740993 Term\nBody under another extreme ordinal."),
+    ];
+    const hugeIdx = indexPdfSections(hugeUnits);
+    expect(hugeIdx.entries).toEqual([]);
+
+    // Multi-level parent corroboration: 1. -> 1.1 -> 1.1.1 with 2. corroborating root.
+    const nestedText = [
+      "1. Scope",
+      "General scope prose.",
+      "1.1 Duties",
+      "Duty details.",
+      "1.1.1 Payment",
+      "Payment is due within thirty days.",
+      "2. Term",
+      "Term lasts two years.",
+    ].join("\n");
+    const nestedUnits = [pageUnit(1, nestedText)];
+    const nestedIdx = indexPdfSections(nestedUnits);
+    const payPos = nestedText.indexOf("Payment is due");
+    expect(pdfSectionAt(nestedIdx, 1, payPos)).toBe("1.1.1 Payment");
+
+    // Lone uncorroborated explicit boundary ("Schedule A") resets prior clause instead of bleeding "2. Fees".
+    const schedUnits = [
+      pageUnit(1, "1. Scope\nScope body.\n2. Fees\nFees body."),
+      pageUnit(2, "Schedule A: Services\nService item alpha in the schedule."),
+    ];
+    const schedIdx = indexPdfSections(schedUnits);
+    const schedPos = schedUnits[1]?.text.indexOf("Service item alpha") ?? 0;
+    expect(pdfSectionAt(schedIdx, 2, schedPos)).toBeNull();
+
+    // Four pages starting with "Section 1".."Section 4" must not be collapsed into a running header.
+    const topSectionUnits = [
+      pageUnit(1, "Section 1\nScope\nFirst section body sentence."),
+      pageUnit(2, "Section 2\nFees\nSecond section body sentence."),
+      pageUnit(3, "Section 3\nConfidentiality\nThird section body sentence."),
+      pageUnit(4, "Section 4\nTerm\nFourth section body sentence."),
+    ];
+    const topIdx = indexPdfSections(topSectionUnits);
+    expect(
+      pdfSectionAt(topIdx, 3, topSectionUnits[2]?.text.indexOf("Third section") ?? 0),
+    ).toBe("Section 3 Confidentiality");
+  });
+
+  test("an older Note, highlight and checked claim stored without section never read moved, never duplicate, and write nothing new on open", async () => {
+    const dir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const clock = manualClock();
+    let core = startCore(dir, { now: clock.now });
+    try {
+      const q = "Recipient shall hold all Confidential Information in strict confidence for five years.";
+      const pdfBytes = buildPdf([
+        {
+          lines: [
+            "1. Definitions",
+            "Affiliate means any entity controlling or controlled by a party.",
+            "2. Confidentiality",
+            q,
+            "3. Term",
+            "This agreement remains in force for three years from the effective date.",
+          ],
+        },
+      ]);
+      const pdfPath = await writeSourceFile(sources, "NDA.pdf", Buffer.from(pdfBytes));
+      const [nda] = await addAndProcess(core, [pdfPath]);
+      if (!nda) throw new Error("Expected NDA Document");
+      const fresh = await core.citeSelection({
+        documentId: nda.id,
+        parts: [{ text: q, unit: 1 }],
+      });
+      expect(fresh.location).toEqual({ kind: "page", from: 1, to: 1, section: "2. Confidentiality" });
+
+      // 1. Older Note: Citation and claimCheck mark stored WITHOUT `section`.
+      const oldLocation: CitationLocation = { kind: "page", from: 1, to: 1 };
+      const oldCiteAttrs = {
+        passageId: fresh.passageId,
+        documentId: nda.id,
+        documentName: nda.name,
+        contentHash: fresh.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: oldLocation,
+        quote: fresh.quote,
+        check: "found" as const,
+        checkReason: null,
+      };
+      const mind = await core.createMind({ title: "Older Note" });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [
+        {
+          type: "paragraph",
+          content: [
+            {
+              type: "text",
+              text: "Confidentiality runs for five years.",
+              marks: [
+                {
+                  type: "claimCheck",
+                  attrs: {
+                    state: "supported",
+                    reason: null,
+                    says: "NDA states five years.",
+                    evidence: oldCiteAttrs,
+                  },
+                },
+              ],
+            },
+            { type: "citation", attrs: oldCiteAttrs },
+          ],
+        },
+      ]);
+      await client.settled();
+      const beforeOpen = readMind(client);
+      await core.closeMind(mind.id);
+
+      // Reopen the Note and re-check the Citation: must NOT read "moved" and must write nothing new into the Note.
+      const reopened = await connectToMind(core, mind.id);
+      await reopened.settled();
+      expect(readMind(reopened)).toEqual(beforeOpen);
+
+      const rechecked = await core.recheckCitation({
+        documentId: nda.id,
+        contentHash: fresh.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: oldLocation,
+        quote: fresh.quote,
+        mindId: mind.id,
+      });
+      expect("check" in rechecked ? rechecked.check : null).toBe("found");
+      if ("check" in rechecked) {
+        expect(rechecked.location).toEqual({
+          kind: "page",
+          from: 1,
+          to: 1,
+          section: "2. Confidentiality",
+        });
+        expect(quoteStanding(oldCiteAttrs, rechecked)).toBe("found");
+        expect(whereQuoteStands(oldCiteAttrs, rechecked)).toEqual({
+          standing: "found",
+          location: null,
+        });
+      }
+
+      // Overlap and scan confirmation treat old (no section) and new (with section) as the same place.
+      expect(overlapsCitation(oldCiteAttrs, { ...fresh, documentId: nda.id })).toBe(true);
+      const scanChecked = withPageChecked(
+        {
+          state: "not-checked",
+          reason: "unsure-word",
+          evidence: { ...oldCiteAttrs, check: "cant-check", checkReason: "unsure-word" },
+        },
+        { ...oldCiteAttrs, location: fresh.location, check: "cant-check", checkReason: "unsure-word" },
+      );
+      expect(scanChecked.evidence?.pageChecked).toBe(true);
+
+      // 2. Older highlight stored without `section`: strip `section` from stored DB row, reopen,
+      // and verify it stays a single highlight with unchanged updated_at and no duplicate.
+      const created = await core.createAnnotation({
+        documentId: nda.id,
+        parts: [{ text: q, unit: 1 }],
+        note: "Key term",
+        colour: "yellow",
+      });
+      expect(created.location).toEqual({
+        kind: "page",
+        from: 1,
+        to: 1,
+        section: "2. Confidentiality",
+      });
+      core.close();
+
+      const db = openDatabase(join(dir, DATABASE_FILE));
+      try {
+        db.run("UPDATE document_annotations SET location = ? WHERE id = ?", [
+          JSON.stringify(oldLocation),
+          created.id,
+        ]);
+      } finally {
+        db.close();
+      }
+
+      core = startCore(dir, { now: clock.now });
+      const listed = await core.listAnnotations(nda.id);
+      expect(listed).toHaveLength(1);
+      expect(listed[0]?.id).toBe(created.id);
+      expect(listed[0]?.updatedAt).toBe(created.updatedAt);
+      expect(listed[0]?.location).toEqual(oldLocation);
+    } finally {
+      core.close();
+    }
   });
 });

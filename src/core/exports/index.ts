@@ -14,8 +14,9 @@ import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import {
   citationState,
   citedAddress,
-  citedLocation,
+  citedLocationWithoutName,
   citedName,
+  citedSpeakers,
   liveDocumentOf,
   shownDocumentName,
 } from "../../shared/citations";
@@ -32,7 +33,7 @@ import {
 import { propertyWords } from "../../shared/fileProperties";
 import { translate } from "../../shared/i18n";
 import { factWords, sourceWords, versionsWithLibrary } from "../../shared/libraryFacts";
-import { citationLocation, type Translate } from "../../shared/locations";
+import { citationLocation, resolveTimeLocation, type Translate } from "../../shared/locations";
 import { mindCommentsOf } from "../../shared/mindComments";
 import { mindScopeOf } from "../../shared/mindScope";
 import { missingNumberWords } from "../../shared/missingNumbers";
@@ -333,7 +334,15 @@ export function createExports(deps: ExportsDependencies) {
             contentHash: null,
           };
         }
-        return defaultCitedWork(attributes);
+        const work = defaultCitedWork(attributes);
+        return {
+          ...work,
+          location: resolveTimeLocation(
+            work.location,
+            citedSpeakers(cited, documents),
+            typeof cited.quote === "string" ? cited.quote : null,
+          ),
+        };
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
@@ -1365,7 +1374,7 @@ export function footnoteOf(
       t,
       language,
     ) || t("export.unnamedDocument");
-  const location = citedLocation(attributes, t, documents);
+  const location = citedLocationWithoutName(attributes, t, documents);
   const web = documents.find((each) => each.id === state.documentId)?.web;
   if (!web) {
     return {
