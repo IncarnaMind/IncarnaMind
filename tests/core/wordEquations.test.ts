@@ -295,7 +295,7 @@ describe("Word equations import and export (#1037)", () => {
       } catch {
         continue;
       }
-      const raw = await pkg.zip.readText(pkg.part);
+      const raw = (await pkg.zip.readText(pkg.part)) ?? "";
       const root = parseXml(raw);
       const paras = descendants(root, "m:oMathPara");
       const insidePara = new Set(paras.flatMap((p) => descendants(p, "m:oMath")));
@@ -350,14 +350,7 @@ describe("Word equations import and export (#1037)", () => {
         paragraph(`${run("Duplicate para ")}${RICH_INLINE_OMML}`),
         `<w:p><w:pPr><w:jc w:val="right"/></w:pPr><m:oMathPara>${RICH_INLINE_OMML}</m:oMathPara></w:p>`,
       ].join(""),
-      relationships: [
-        {
-          id: "rIdLink1",
-          type: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
-          target: "https://example.com",
-          external: true,
-        },
-      ],
+      rels: '<Relationship Id="rIdLink1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/>',
     });
 
     const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
@@ -457,10 +450,12 @@ describe("Word equations import and export (#1037)", () => {
       origin: "own",
     });
     const doc = readMind(client).toJSON();
-    const fn = doc.content?.[0]?.content?.find((n) => n.type === FOOTNOTE_NODE);
+    const fn = doc.content?.[0]?.content?.find((n: JSONContent) => n.type === FOOTNOTE_NODE);
     expect(fn).toBeDefined();
     expect(
-      fn?.content?.some((n) => n.type === WORD_ATOM_NODE && n.attrs?.kind === "equation"),
+      fn?.content?.some(
+        (n: JSONContent) => n.type === WORD_ATOM_NODE && n.attrs?.kind === "equation",
+      ),
     ).toBe(true);
 
     // Edit words in the footnote and verify the edit exports while keeping the original equation.

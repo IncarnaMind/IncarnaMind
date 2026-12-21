@@ -346,7 +346,11 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
       origin: "own",
     });
 
-    const named = namedNote(client.blocks, { citation: () => null });
+    const named = namedNote(client.blocks, {
+      citation: () => null,
+      waiting: "waiting",
+      busy: "busy",
+    });
     const target = named.paragraphs[0];
     expect(target?.text).toContain("$E=m{c}^{2}$");
 
@@ -364,9 +368,9 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
       {
         request: "req-eq-1",
         made: {
-          kind: "agent",
+          source: "outside-agent",
           agent: "TestAgent",
-          label: "Rewrite equation",
+          pairingId: "pair-1",
           createdAt: "2026-12-21T00:00:00.000Z",
         },
         cited: () => null,
@@ -380,11 +384,11 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
 
     const p0 = readMind(client).toJSON().content?.[0];
     const maths = (p0?.content ?? [])
-      .filter((n) => n.type === "inlineMath")
-      .map((n) => n.attrs?.latex);
+      .filter((n: JSONContent) => n.type === "inlineMath")
+      .map((n: JSONContent) => n.attrs?.latex);
     const plain = (p0?.content ?? [])
-      .filter((n) => n.type === "text")
-      .map((n) => n.text ?? "")
+      .filter((n: JSONContent) => n.type === "text")
+      .map((n: JSONContent) => n.text ?? "")
       .join("");
     expect(maths).toContain("E=mc^{2}");
     expect(maths).toContain("a^2+b^2=c^2");
@@ -466,14 +470,14 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
     // Mark moved-down b7 (now at index 8) with a waiting proposal delete.
     client.doc.transact(() => {
       recordProposalRequest(client.doc, "req-wait", {
-        kind: "agent",
+        source: "outside-agent",
         agent: "TestAgent",
-        label: "Remove eq",
+        pairingId: "pair-1",
         createdAt: "2026-12-21T00:00:00.000Z",
       });
       const yB7 = client.blocks.get(8);
       if (yB7 instanceof Y.XmlElement) {
-        yB7.setAttribute(PROPOSAL_ATTRIBUTE, {
+        (yB7 as unknown as Y.XmlElement<Record<string, object>>).setAttribute(PROPOSAL_ATTRIBUTE, {
           id: "prop-1",
           request: "req-wait",
           kind: "delete",
@@ -496,8 +500,8 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
     expect(xml).toContain('<w:commentRangeStart w:id="1"/>');
     expect(xml).toContain('w:val="Heading1"');
     expect(xml).toContain('w:numId w:val="1"');
-    // Waiting delete proposal on display equation exports as IncarnaMind's tracked deletion.
-    expect(xml).toMatch(/<w:del[^>]*w:author="IncarnaMind"[^>]*>[\s\S]*?<m:oMathPara>/);
+    // Waiting delete proposal on display equation exports as the agent's tracked deletion.
+    expect(xml).toMatch(/<w:del[^>]*w:author="TestAgent"[^>]*>[\s\S]*?<m:oMathPara>/);
     // Moved display equation is tracked as moved (deleted at old place, inserted at new place).
     expect(xml).toMatch(/<w:ins[^>]*><m:oMathPara><m:oMath><m:r><m:t>b=<\/m:t>/);
     // AI authorship comment covers only the AI paragraph, not the unedited display equations before it.
