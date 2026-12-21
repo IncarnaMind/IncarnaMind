@@ -1,5 +1,6 @@
 export const messages = {
   "ownAsk.announce": "{agent} asks: {title}. {value}. Answers: {answers}. Shift+Tab to answer.",
+  "ownAsk.announce.our": "{heading}. {value}. Answers: {answers}. Shift+Tab to answer.",
   "ownAsk.answer.deny": "Deny",
   "ownAsk.answer.once": "Allow once",
   "ownAsk.answers": "Reply to {agent}",
@@ -102,7 +103,6 @@ export const messages = {
   "ownAsk.facts.tool": "{tool} on {server}, set up in {agent}",
   // The card's second line: only what the ask itself names (#3942).
   "ownAsk.facts.uses": "uses {paths}",
-  "ownAsk.failed.our": "Asked to {what}",
   "ownAsk.first":
     "You can see {agent}’s own tool activity here. IncarnaMind can’t limit or undo those actions.",
   "ownAsk.here.folder": "this conversation’s folder",
@@ -189,6 +189,8 @@ export const messages = {
   "ownAsk.our.read_mind.named": "read “{target}”",
   "ownAsk.our.read_mind.this": "read this note",
   "ownAsk.our.read_passages": "read your Documents",
+  "ownAsk.our.read_passages.more.one": "read “{target}” and 1 more",
+  "ownAsk.our.read_passages.more.other": "read “{target}” and {count} more",
   "ownAsk.our.read_passages.named": "read “{target}”",
   "ownAsk.our.read_request": "read your request",
   "ownAsk.our.report_check": "save check results",

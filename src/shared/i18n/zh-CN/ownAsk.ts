@@ -2,6 +2,7 @@ import type { messages as english } from "../en/ownAsk";
 
 export const messages = {
   "ownAsk.announce": "{agent} 请求：{title}。{value}。可选：{answers}。按 Shift+Tab 作答。",
+  "ownAsk.announce.our": "{heading}。{value}。可选：{answers}。按 Shift+Tab 作答。",
   "ownAsk.answer.deny": "拒绝",
   "ownAsk.answer.once": "允许一次",
   "ownAsk.answers": "回复 {agent}",
@@ -102,7 +103,6 @@ export const messages = {
   "ownAsk.facts.query": "地址带有查询参数",
   "ownAsk.facts.tool": "{server}的{tool}（在 {agent} 中设置）",
   "ownAsk.facts.uses": "使用{paths}",
-  "ownAsk.failed.our": "请求{what}",
   "ownAsk.first": "你可以查看 {agent} 自行调用工具的步骤，IncarnaMind 无法限制或撤销这些操作。",
   "ownAsk.here.folder": "这个对话的文件夹",
   "ownAsk.hideChange": "隐藏改动",
@@ -178,6 +178,8 @@ export const messages = {
   "ownAsk.our.read_mind.named": "读“{target}”",
   "ownAsk.our.read_mind.this": "读这篇笔记",
   "ownAsk.our.read_passages": "读你的文档",
+  "ownAsk.our.read_passages.more.one": "读“{target}”和另外 1 个文档",
+  "ownAsk.our.read_passages.more.other": "读“{target}”和另外 {count} 个文档",
   "ownAsk.our.read_passages.named": "读“{target}”",
   "ownAsk.our.read_request": "读你的请求",
   "ownAsk.our.report_check": "保存核对结果",

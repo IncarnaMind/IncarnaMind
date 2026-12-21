@@ -2929,7 +2929,7 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
               tool: "propose_changes",
               mindId: MIND_ID,
               thisNote: true,
-              target: "Budget note",
+              target: "Harbour notes",
             },
           },
           by: "once",
@@ -2960,6 +2960,6 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(
       container.querySelector('[data-testid="own-step"]')?.textContent,
       "other note in front",
-    ).toBe("Asked to change “Budget note” · allowed once");
+    ).toBe("Asked to change “Harbour notes” · allowed once");
   });
 });

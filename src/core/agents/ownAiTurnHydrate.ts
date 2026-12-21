@@ -14,6 +14,7 @@ import type { Database } from "../storage";
 import { extractCitationTokens } from "./inlineCitations";
 import * as noteAskPayload from "./noteAskPayload";
 import * as noteAskPurpose from "./noteAskPurpose";
+import { hydrateClosedOurTool } from "./ourToolAskTarget";
 import { hydrateNoteChangeCard, refreshReadingNames } from "./ownAiTurnHydrateParts";
 import { parseNoteChanges } from "./ownAiTurnPersist";
 import { parseTurnSteps } from "./persistedSteps";
@@ -97,17 +98,20 @@ export function hydrateTurnRows(
     kind: NoteAction["kind"];
     value: string;
     server: string | null;
+    our_tool: string | null;
   }>(
-    `SELECT q.turn_id, q.kind, q.value, q.server FROM own_ai_questions q
+    `SELECT q.turn_id, q.kind, q.value, q.server, q.our_tool FROM own_ai_questions q
      WHERE q.turn_id IN (${turnIds.map(() => "?").join(", ")})
        AND q.answer = 'closed' AND q.deleted_at IS NULL
      ORDER BY q.created_at, q.rowid`,
     turnIds,
   )) {
+    const ourTool = hydrateClosedOurTool(each.our_tool, statusOf);
     const action: NoteAction = {
       kind: each.kind,
       value: each.value,
       ...(each.server !== null && { server: each.server }),
+      ...(ourTool !== undefined && { ourTool }),
     };
     closed.set(each.turn_id, [...(closed.get(each.turn_id) ?? []), action]);
   }

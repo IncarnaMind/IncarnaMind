@@ -812,13 +812,262 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
       );
     }
 
-    // Non-ourTool steps keep main's wording when failed.
+    // Non-ourTool steps that were allowed and then failed also use neutral wording (#4862).
     const failedFileWrite: Step = {
       kind: "own",
-      action: { kind: "write", value: "notes.txt" },
+      action: { kind: "write", value: "report.docx" },
       by: "once",
       failed: true,
     };
-    expect(await renderStep(failedFileWrite, "en")).toBe("Wrote notes.txt · allowed once");
+    expect(await renderStep(failedFileWrite, "en")).toBe(
+      "Asked to write report.docx · allowed once",
+    );
+    expect(await renderStep(failedFileWrite, "zh-CN")).toBe("请求写入 report.docx · 已允许一次");
+
+    const failedFileChange: Step = {
+      kind: "own",
+      action: { kind: "change", value: "notes.md" },
+      by: "once",
+      failed: true,
+    };
+    expect(await renderStep(failedFileChange, "en")).toBe(
+      "Asked to change notes.md · allowed once",
+    );
+    expect(await renderStep(failedFileChange, "zh-CN")).toBe("请求修改 notes.md · 已允许一次");
+
+    const failedCommand: Step = {
+      kind: "own",
+      action: { kind: "command", value: "python3 totals.py", description: "Verify totals" },
+      by: "once",
+      failed: true,
+    };
+    expect(await renderStep(failedCommand, "en")).toBe(
+      "Couldn’t finish: Verify totals · allowed once",
+    );
+    expect(await renderStep(failedCommand, "zh-CN")).toBe("未能完成：Verify totals · 已允许一次");
+  });
+
+  // protects=#4862 items 1, 4, 5, 6: multi-Document read ask cards name the first and how many more (EN/ZH), screen-reader announce matches card heading instead of "Changing ...", update_canvas steps say "Changing a page" while running and after allowed, and renaming a note updates an open ask card live; fails_when=any of these regressions occurs
+  it("handles multi-Document reads, heading-matched announce, update_canvas step wording, and live note renames (#4862)", async () => {
+    const { QuestionCard, useAnnounce } = await import(
+      "../../src/renderer/src/components/noteAsk/OwnAsk"
+    );
+    const { StepLine } = await import("../../src/renderer/src/components/noteAsk/StepRows");
+    const { FrontMindContext } = await import(
+      "../../src/renderer/src/components/noteAsk/OwnStepText"
+    );
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    type Step = Parameters<typeof StepLine>[0]["step"];
+
+    // 1. Multi-Document read_passages ask card in EN and zh-CN.
+    const multiDocQuestion = (more: number): NoteQuestion => ({
+      id: `q-multi-${more}`,
+      action: {
+        kind: "tool",
+        value: "read_passages",
+        server: SERVER,
+        ourTool: { tool: "read_passages", target: "Lease", more },
+      },
+      answers: ["once", "deny"],
+      suggested: [],
+      forRequest: [],
+    });
+    for (const [language, more, expected] of [
+      ["en", 1, "Qwen Code wants to read “Lease” and 1 more"],
+      ["en", 2, "Qwen Code wants to read “Lease” and 2 more"],
+      ["zh-CN", 1, "Qwen Code 想读“Lease”和另外 1 个文档"],
+      ["zh-CN", 2, "Qwen Code 想读“Lease”和另外 2 个文档"],
+    ] as const) {
+      useAppStore.setState({ settings: { language }, minds: [] } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(QuestionCard, {
+            conversationId: "conv-1",
+            agent: "Qwen Code",
+            mindId: "m-front",
+            question: multiDocQuestion(more),
+          }),
+        );
+      });
+      expect(container.querySelector(".own-ask-headline")?.textContent).toBe(expected);
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+    }
+
+    // 4. Screen-reader announcement says what the card's heading says, not "Changing “Alpha”".
+    const editAlpha: NoteQuestion = {
+      id: "q-alpha",
+      action: {
+        kind: "tool",
+        value: "propose_changes",
+        server: SERVER,
+        ourTool: { tool: "propose_changes", mindId: "m-alpha", target: "Alpha" },
+      },
+      answers: ["once", "deny"],
+      suggested: [],
+      forRequest: [],
+    };
+    let heardEn = "";
+    let heardZh = "";
+    function AnnounceProbe({ q, onHeard }: { q: NoteQuestion; onHeard: (s: string) => void }) {
+      onHeard(useAnnounce(q, "Qwen Code", "m-front"));
+      return null;
+    }
+    for (const language of ["en", "zh-CN"] as const) {
+      useAppStore.setState({ settings: { language }, minds: [] } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(AnnounceProbe, {
+            q: editAlpha,
+            onHeard: (s) => {
+              if (language === "en") heardEn = s;
+              else heardZh = s;
+            },
+          }),
+        );
+      });
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+    }
+    expect(heardEn).toContain("Qwen Code wants to change “Alpha”.");
+    expect(heardEn).not.toContain("Changing “Alpha”");
+    expect(heardZh).toContain("Qwen Code 想修改“Alpha”。");
+    expect(heardZh).not.toContain("正在修改");
+
+    // 5. update_canvas step says "Changing a page" / "正在修改页面" while running and after allowed.
+    const renderStep = async (step: Step, going: boolean, language: "en" | "zh-CN") => {
+      useAppStore.setState({ settings: { language }, minds: [] } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(
+            FrontMindContext.Provider,
+            { value: "m-front" },
+            createElement(StepLine, { step, going }),
+          ),
+        );
+      });
+      const text = container.textContent ?? "";
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+      return text;
+    };
+    const updateCanvasRunning: Step = {
+      kind: "own",
+      action: {
+        kind: "tool",
+        value: "update_canvas",
+        server: SERVER,
+        ourTool: { tool: "update_canvas" },
+      },
+      by: "once",
+      going: true,
+    };
+    const updateCanvasDone: Step = {
+      kind: "own",
+      action: {
+        kind: "tool",
+        value: "update_canvas",
+        server: SERVER,
+        ourTool: { tool: "update_canvas" },
+      },
+      by: "once",
+    };
+    const updateCanvasCallGoing: Step = {
+      kind: "call",
+      tool: "update_canvas",
+      summary: "",
+      going: true,
+    };
+    const updateCanvasCallDone: Step = {
+      kind: "call",
+      tool: "update_canvas",
+      summary: "",
+      done: true,
+    };
+    expect(await renderStep(updateCanvasRunning, true, "en")).toBe(
+      "Changing a page · allowed once",
+    );
+    expect(await renderStep(updateCanvasRunning, true, "zh-CN")).toBe("正在修改页面 · 已允许一次");
+    expect(await renderStep(updateCanvasDone, false, "en")).toBe("Changed a page · allowed once");
+    expect(await renderStep(updateCanvasDone, false, "zh-CN")).toBe("修改了页面 · 已允许一次");
+    expect(await renderStep(updateCanvasCallGoing, true, "en")).toBe("Changing a page");
+    expect(await renderStep(updateCanvasCallDone, false, "en")).toBe("Changed a page");
+
+    // 6. Renaming a note while its ask card is open updates the heading immediately (named and untitled).
+    useAppStore.setState({
+      settings: { language: "en" },
+      minds: [
+        { id: "m-alpha", title: "Alpha" },
+        { id: "m-untitled", title: "" },
+      ],
+    } as never);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(QuestionCard, {
+          conversationId: "conv-1",
+          agent: "Qwen Code",
+          mindId: "m-front",
+          question: editAlpha,
+        }),
+      );
+    });
+    expect(container.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change “Alpha”",
+    );
+    await act(async () => {
+      useAppStore.setState({
+        minds: [
+          { id: "m-alpha", title: "Beta" },
+          { id: "m-untitled", title: "Named now" },
+        ],
+      } as never);
+    });
+    expect(container.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change “Beta”",
+    );
+    await act(async () => {
+      root?.render(
+        createElement(QuestionCard, {
+          conversationId: "conv-1",
+          agent: "Qwen Code",
+          mindId: "m-front",
+          question: {
+            ...editAlpha,
+            id: "q-untitled",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: SERVER,
+              ourTool: { tool: "propose_changes", mindId: "m-untitled" },
+            },
+          },
+        }),
+      );
+    });
+    expect(container.querySelector(".own-ask-headline")?.textContent).toBe(
+      "Qwen Code wants to change “Named now”",
+    );
+    await act(() => root?.unmount());
+    root = null;
+    container.remove();
+    container = null;
   });
 });

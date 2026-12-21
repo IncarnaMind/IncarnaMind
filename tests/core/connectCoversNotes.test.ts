@@ -9,11 +9,16 @@ import { enrichOurToolAction } from "../../src/core/agents/ourToolAskTarget";
 import { createConsent } from "../../src/core/consent";
 import { createEventHub } from "../../src/core/events";
 import { openDatabase } from "../../src/core/storage";
-import { agentsAdapter, asOlderHostedConnection, buildAgentShim } from "../helpers/agents";
+import {
+  agentsAdapter,
+  asOlderHostedConnection,
+  buildAgentShim,
+  connectModernAgent,
+} from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
-function fakeRunner() {
+function fakeRunner(onRun?: OwnAiRunner["run"]) {
   const runs: { client: OwnAiClient; prompt: string }[] = [];
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code" || client === "antigravity",
@@ -22,6 +27,7 @@ function fakeRunner() {
     status: async () => ({ kind: "ready" }),
     run: async (request) => {
       runs.push({ client: request.client, prompt: request.prompt });
+      if (onRun) return onRun(request);
       return { kind: "finished", reply: `Answered by ${request.client}.` };
     },
     purge: async () => true,
@@ -29,14 +35,14 @@ function fakeRunner() {
   return { adapter, runs };
 }
 
-async function createEnv() {
+async function createEnv(onRun?: OwnAiRunner["run"]) {
   const dataDir = await createTempDataFolder();
   const home = await createTempDataFolder();
   const applications = await createTempDataFolder();
   const commands = await createTempDataFolder();
   const tempDir = await createTempDataFolder();
   const shim = await buildAgentShim();
-  const run = fakeRunner();
+  const run = fakeRunner(onRun);
 
   const adapter = await agentsAdapter(dataDir);
   const start = () =>
@@ -92,6 +98,7 @@ async function createEnv() {
     note,
     otherNote,
     run,
+    turns,
     consents,
     waitEnded,
   };
@@ -180,7 +187,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       expect(denied.kind).not.toBe("started");
       expect(env.run.runs).toHaveLength(0);
 
-      // Reconnecting the same AI is a new choice and re-accepts hosted-agents.
+      // Setting up outside access for a program whose notes use was revoked/unticked leaves notes unticked (#4862).
       const again = await env.core.setUpAgent({
         client: "antigravity",
         folderIds: [ALL_SHARED_ID],
@@ -190,6 +197,13 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       const afterReconnect = await env.core.listDataFlows();
       expect(
         afterReconnect.find(
+          ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
+        ),
+      ).toMatchObject({ consent: "not-asked", takenBack: true });
+      // Explicitly ticking it back on for notes re-accepts hosted-agents.
+      await env.core.setOwnAiProgram("antigravity", true);
+      expect(
+        (await env.core.listDataFlows()).find(
           ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
         )?.consent,
       ).toBe("accepted");
@@ -742,6 +756,259 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       } finally {
         db.close();
       }
+    }
+  });
+
+  // protects=#4862 item 1: enrichOurToolAction resolves read_passages with multiple documentIds into target + more count, deduplicating ids and skipping unreachable ones; fails_when=multi-Document asks drop all but one or ignore documentIds
+  it("resolves multi-Document read_passages inputs to the first name plus how many more (#4862)", () => {
+    const ctx = {
+      currentMindId: "m-1",
+      titleOf: () => "",
+      documentNameOf: (id: string) => ({ "d-1": "Alpha", "d-2": "Beta", "d-3": "Gamma" })[id] ?? "",
+    };
+    expect(
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "read_passages",
+          server: "incarnamind_note",
+          input: [{ name: "documentIds", value: JSON.stringify(["d-1", "d-2", "d-3"]) }],
+          ourTool: { tool: "read_passages" },
+        },
+        ctx,
+      ).ourTool,
+    ).toEqual({ tool: "read_passages", target: "Alpha", more: 2 });
+
+    expect(
+      enrichOurToolAction(
+        {
+          kind: "tool",
+          value: "read_passages",
+          server: "incarnamind_note",
+          input: [
+            { name: "documentIds", value: JSON.stringify(["d-1", "d-1", "d-2", "d-missing"]) },
+          ],
+          ourTool: { tool: "read_passages" },
+        },
+        ctx,
+      ).ourTool,
+    ).toEqual({ tool: "read_passages", target: "Alpha", more: 1 });
+  });
+
+  // protects=#4862 item 3: setting up outside access for a program the person unticked for notes leaves it unticked while enabling outside access; fails_when=setUpAgent silently re-ticks hosted-agents
+  it("leaves a program unticked for notes when setting up outside access after unticking it (#4862)", async () => {
+    const env = await createEnv();
+    try {
+      await env.core.setAgentsEnabled(true);
+      await env.core.setOwnAiProgram("qwen-code", true);
+      await env.core.setOwnAiProgram("qwen-code", false);
+      const { pairing } = await env.core.setUpAgent({
+        client: "qwen-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const settings = await env.core.getAgents();
+      expect(settings.hostedEnabled).not.toContain("qwen-code");
+      const flows = await env.core.listDataFlows();
+      const serviceId = `agent:${pairing.id}`;
+      expect(
+        flows.find(({ flow }) => flow.id === "agents" && flow.service.id === serviceId)?.consent,
+      ).toBe("accepted");
+      expect(
+        flows.find(({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId),
+      ).toMatchObject({ consent: "not-asked", takenBack: true });
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4862 items 7, 10, 11: open question preserves ourTool across restart, pre-ask progress step keeps another note's name through ask and bare completion, and an app-refused ourTool call marks its own step failed even if the program reports done; fails_when=our_tool is lost on restart, ownStep drops enriched target, or Gemini-style done overwrites refusal
+  it("preserves ourTool across restart, keeps other-note names on shared preview+ask path, and lets app refusal override program done (#4862)", async () => {
+    const releases: (() => void)[] = [];
+    let mode: "restart" | "preview-and-refusal" = "restart";
+    let targetOtherId = "";
+
+    const env = await createEnv(async (request) => {
+      if (mode === "restart") {
+        // Leave an ask open when the core closes.
+        void request.own
+          ?.ask(
+            {
+              step: "ask-open-1",
+              action: {
+                kind: "tool",
+                value: "propose_changes",
+                server: "incarnamind_note",
+                input: [{ name: "mindId", value: targetOtherId }],
+                ourTool: { tool: "propose_changes" },
+              },
+              suggested: [],
+            },
+            request.signal,
+          )
+          .catch(() => undefined);
+        await new Promise<void>((resolve) => {
+          releases.push(resolve);
+          request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "finished", reply: "" };
+      }
+
+      // Shared ACP path: preview step arrives BEFORE ask, then bare completion arrives after MCP refusal.
+      request.progress?.({
+        kind: "own",
+        id: "call-other",
+        preview: true,
+        state: "going",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          ourTool: { tool: "propose_changes" },
+        },
+      });
+      const answer = await request.own?.ask(
+        {
+          step: "call-other",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            input: [{ name: "mindId", value: targetOtherId }],
+            ourTool: { tool: "propose_changes" },
+          },
+          suggested: [],
+        },
+        request.signal,
+      );
+      expect(answer).toBe("once");
+
+      // Simulate MCP server refusing propose_changes, followed by program (like Gemini CLI) reporting state: "done".
+      const mcp = await connectModernAgent(request.server);
+      try {
+        await mcp.callTool({
+          name: "propose_changes",
+          arguments: { mindId: targetOtherId, changes: [{ paragraph: "¶0+", text: "Hi" }] },
+        });
+      } finally {
+        await mcp.close();
+      }
+
+      // Program reports the refused MCP call as completed ("done") with bare action (no input).
+      request.progress?.({
+        kind: "own",
+        id: "call-other",
+        state: "done",
+        action: {
+          kind: "tool",
+          value: "propose_changes",
+          server: "incarnamind_note",
+          ourTool: { tool: "propose_changes" },
+        },
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    try {
+      targetOtherId = env.otherNote.id;
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "gemini-cli",
+        folderIds: [ALL_SHARED_ID],
+        propose: false,
+      });
+
+      // Part A (#4862 item 7): leave ask open across restart -> closed question keeps ourTool.
+      const started1 = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Edit private memo",
+        pairingId: pairing.id,
+      });
+      expect(started1.kind).toBe("started");
+      if (started1.kind !== "started") throw new Error("expected started");
+      await expect
+        .poll(
+          () => env.turns.some((t) => t.turnId === started1.turnId && t.questions.length === 1),
+          { timeout: 5_000 },
+        )
+        .toBe(true);
+      // Close without answering the question (simulating app close) and reopen.
+      env.core.close();
+      for (const release of releases) release();
+
+      const reopened = env.start();
+      try {
+        const turns = await reopened.noteConversation(started1.conversationId);
+        expect(turns).toHaveLength(1);
+        expect(turns[0]?.closed).toHaveLength(1);
+        expect(turns[0]?.closed[0]?.ourTool).toEqual({
+          tool: "propose_changes",
+          mindId: env.otherNote.id,
+          target: "Private memo",
+        });
+
+        // Part B (#4862 items 10 & 11): preview before ask + app refusal overridden by Gemini-style done.
+        mode = "preview-and-refusal";
+        const reopenedTurns: NoteTurnEvent[] = [];
+        reopened.on("agents.noteTurn", (event) => reopenedTurns.push(event));
+        const started2 = await reopened.askInNote({
+          mindId: env.note.id,
+          words: "Edit private memo again",
+          pairingId: pairing.id,
+        });
+        expect(started2.kind).toBe("started");
+        if (started2.kind !== "started") throw new Error("expected started");
+        await expect
+          .poll(
+            () =>
+              reopenedTurns.find((t) => t.turnId === started2.turnId && t.questions.length === 1)
+                ?.questions[0]?.id,
+            { timeout: 5_000 },
+          )
+          .toBeTruthy();
+        const qId = reopenedTurns.find(
+          (t) => t.turnId === started2.turnId && t.questions.length === 1,
+        )?.questions[0]?.id;
+        if (!qId) throw new Error("missing question id");
+        await reopened.answerInNote(started2.conversationId, qId, "once");
+        await expect
+          .poll(
+            () => reopenedTurns.some((t) => t.turnId === started2.turnId && t.state !== "working"),
+            { timeout: 5_000 },
+          )
+          .toBe(true);
+        const ended = reopenedTurns.find(
+          (t) => t.turnId === started2.turnId && t.state !== "working",
+        );
+        const own = ended?.steps.find((s) => s.kind === "own");
+        expect(own?.kind).toBe("own");
+        if (own?.kind === "own") {
+          expect(own.action.ourTool).toEqual({
+            tool: "propose_changes",
+            mindId: env.otherNote.id,
+            target: "Private memo",
+          });
+          expect(own.failed).toBe(true);
+        }
+        // Also persists ourTool across reload!
+        const persisted = await reopened.noteConversation(started2.conversationId);
+        const persistedOwn = persisted
+          .find((t) => t.id === started2.turnId)
+          ?.steps?.find((s) => s.kind === "own");
+        expect(persistedOwn?.kind).toBe("own");
+        if (persistedOwn?.kind === "own") {
+          expect(persistedOwn.action.ourTool).toEqual({
+            tool: "propose_changes",
+            mindId: env.otherNote.id,
+            target: "Private memo",
+          });
+          expect(persistedOwn.failed).toBe(true);
+        }
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      env.core.close();
     }
   });
 });
