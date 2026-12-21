@@ -403,7 +403,6 @@ export class Review {
   readonly extended: ExtendedComment[] = [];
   /** Comments this writer can't keep: their words were never written, all of them deleted (#328). */
   readonly lostComments: MindComment[] = [];
-  private nextParaId = 0x10000000;
   private readonly addedComments = new Set<string>();
 
   constructor(
@@ -417,24 +416,19 @@ export class Review {
     this.mindComments = mindComments;
     this.intoWordFile = choices.intoWordFile === true;
     for (const root of mindComments) {
-      this.placeComment(root.id, root.word);
-      for (const reply of root.replies) this.placeComment(reply.id, reply.word);
-      this.extended.push(
-        ...(this.commentParaIds.has(root.id)
-          ? [
-              {
-                paraId: this.commentParaIds.get(root.id) as string,
-                parentParaId: null,
-                done: root.resolvedAt !== null,
-              },
-            ]
-          : []),
-        ...root.replies.flatMap((reply) => {
-          const paraId = this.commentParaIds.get(reply.id);
-          const parent = this.commentParaIds.get(root.id);
-          return paraId && parent ? [{ paraId, parentParaId: parent, done: false }] : [];
-        }),
-      );
+      this.ids.reserveParaId(root.word?.paraId);
+      for (const reply of root.replies) this.ids.reserveParaId(reply.word?.paraId);
+    }
+    const has = (msg: Pick<MindComment, "text" | "word">) =>
+      (this.intoWordFile && msg.word !== undefined) || msg.text.trim() !== "";
+    for (const root of mindComments.filter((each) => has(each) || each.replies.some(has))) {
+      const rootId = this.placeComment(root);
+      if (rootId)
+        this.extended.push({ paraId: rootId, parentParaId: null, done: root.resolvedAt !== null });
+      for (const reply of root.replies.filter(has)) {
+        const paraId = this.placeComment(reply);
+        if (paraId && rootId) this.extended.push({ paraId, parentParaId: rootId, done: false });
+      }
     }
     this.comments.push(...this.userComments());
   }
@@ -461,14 +455,16 @@ export class Review {
   }
 
   /** Gives a comment the id its XML uses: the file's own for one it holds, a new one for a new comment. */
-  private placeComment(id: string, word: { id: number; paraId: string | null } | undefined): void {
+  private placeComment({ id, word }: Pick<MindComment, "id" | "word">): string | null {
     if (word && this.intoWordFile) {
       this.commentWordIds.set(id, word.id);
       if (word.paraId) this.commentParaIds.set(id, word.paraId);
-      return;
+      return word.paraId;
     }
     this.commentWordIds.set(id, this.ids.take("annotation"));
-    this.commentParaIds.set(id, (this.nextParaId++).toString(16).toUpperCase());
+    const paraId = this.ids.takeParaId();
+    this.commentParaIds.set(id, paraId);
+    return paraId;
   }
 
   /** Whether the writer adds this comment to the file, rather than keeping the file's own (#328). */
@@ -493,7 +489,6 @@ export class Review {
       const messages = [root, ...root.replies];
       for (const message of messages) {
         if (this.intoWordFile && message.word) continue;
-        if (message.text.trim() === "") continue;
         const id = this.commentWordIds.get(message.id);
         const paraId = this.commentParaIds.get(message.id);
         if (id === undefined || !paraId) continue;
@@ -502,7 +497,7 @@ export class Review {
             id,
             message.author ?? this.choices.authorName,
             message.createdAt || this.choices.now,
-            message.text,
+            message.text.trim() === "" ? "" : message.text,
             this.styles(),
             paraId,
           ),

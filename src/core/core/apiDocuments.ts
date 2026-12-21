@@ -80,6 +80,14 @@ export function apiDocuments(
       // take a turn's page across it, or never get its own (#2243).
       const into = typeof folderId === "string" ? walledFolderId(folderId) : null;
       let made = false;
+      let filed = false;
+      // Judged at the filing (#2250): a page this save only joined another's goes nowhere its
+      // Folder moved to a wall meanwhile, and the User's own page goes where that wall now is.
+      const fileInto = (documentId: string) => {
+        if (typeof folderId !== "string") return;
+        const current = walledFolderId(folderId);
+        if (made || current === into) filed = fileWithin(documentId, current, folderId) !== null;
+      };
       const result = await webPages.save(
         input,
         () => {
@@ -88,14 +96,9 @@ export function apiDocuments(
         undefined,
         "user",
         { key: wallKey(into) },
+        fileInto,
       );
-      let filed = false;
-      if (result.outcome === "saved" && !result.existing && typeof folderId === "string") {
-        // Judged at the filing (#2250): a page this save only joined another's goes nowhere its
-        // Folder moved to a wall meanwhile, and the User's own page goes where that wall now is.
-        const now = walledFolderId(folderId);
-        if (made || now === into) filed = fileWithin(result.document.id, now, folderId) !== null;
-      }
+      if (result.outcome === "saved" && !result.existing && !made) fileInto(result.document.id);
       const notFiled =
         result.outcome === "saved" && !result.existing && typeof folderId === "string" && !filed;
       const added: Pick<AddDocumentsResult, "documents" | "skipped"> =
@@ -139,19 +142,20 @@ export function apiDocuments(
         `${safeFileName(title, "Pasted text")}.md`,
         new TextEncoder().encode(text),
       );
-      const { documents: added } = await documents.add([join(folder, name)]);
+      const { documents: added } = await documents.add([join(folder, name)], (documentId) => {
+        // Judged again at the filing (#2250): a Folder that gained a wall between the paste and the
+        // Save, or while it was written, takes the paste by the wall it has now.
+        let atFiling: string | null = null;
+        try {
+          atFiling = turnWall(place);
+        } catch (error) {
+          // Deleted while it was written: nothing more is filed, and the text stays saved.
+          if (!(error instanceof NotFoundError)) throw error;
+        }
+        fileWithin(documentId, atFiling, null);
+      });
       const saved = added[0];
       if (!saved) throw new InvalidInputError("The text couldn't be saved.");
-      // Judged again at the filing (#2250): a Folder that gained a wall between the paste and the
-      // Save, or while it was written, takes the paste by the wall it has now.
-      let atFiling: string | null = null;
-      try {
-        atFiling = turnWall(place);
-      } catch (error) {
-        // Deleted while it was written: nothing more is filed, and the text stays saved.
-        if (!(error instanceof NotFoundError)) throw error;
-      }
-      fileWithin(saved.id, atFiling, null);
       return saved;
     },
     listDocuments: async (options) => {

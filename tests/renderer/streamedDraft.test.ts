@@ -1724,4 +1724,51 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
       "Code `a[:1]` and `[:1.2ka] + x` stay.",
     );
   });
+
+  // protects=StreamedDraft toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is active so styles.css needs no :has() on the editor frame (#1741); fails_when=data-streamed-draft is missing while streaming or sticks after drop/destroy
+  it("toggles data-streamed-draft on .mind-editor and .mind-editor-frame while a draft widget is mounted (#1741)", () => {
+    const frame = document.createElement("div");
+    frame.className = "mind-editor-frame";
+    const host = document.createElement("div");
+    frame.appendChild(host);
+    document.body.appendChild(frame);
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Intro." }] },
+    ]);
+    const editor = new Editor({
+      element: host,
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        StreamedDraft.configure({ mindId: "mind-attr", doc }),
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+    onTestFinished(() => {
+      if (!editor.isDestroyed) editor.destroy();
+      frame.remove();
+    });
+
+    expect(editor.view.dom.dataset.streamedDraft).toBeUndefined();
+    expect(frame.dataset.streamedDraft).toBeUndefined();
+
+    emit({
+      kind: "delta",
+      draftId: "c1:attr",
+      conversationId: "c1",
+      mindId: "mind-attr",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Draft line." }],
+    });
+    expect(editor.view.dom.dataset.streamedDraft).toBe("true");
+    expect(frame.dataset.streamedDraft).toBe("true");
+
+    emit({
+      kind: "clear",
+      draftId: "c1:attr",
+      mindId: "mind-attr",
+    });
+    expect(editor.view.dom.dataset.streamedDraft).toBeUndefined();
+    expect(frame.dataset.streamedDraft).toBeUndefined();
+  });
 });

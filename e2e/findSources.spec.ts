@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { type SourceServices, startSourceServices } from "../tests/helpers/sourceServices";
-import { documentInAll } from "./all";
+import { documentInAll, watchFolderAnnouncements } from "./all";
 import {
   acceptPlainTextKeys,
   addDocuments,
@@ -156,6 +156,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
       await window.screenshot({ path: join(SCREENSHOTS, "find-sources-en-1280.png") });
 
     // An open-access paper: downloaded and added as a Document, in the Folder.
+    const announcements = await watchFolderAnnouncements(window);
     const addPaper = nature.getByTestId("find-sources-add");
     await expect(addPaper).toHaveText("Add");
     await addPaper.hover();
@@ -196,6 +197,7 @@ test("+ → More → Find sources… asks each provider once, then adds an open-
     await expect(page.getByTestId("find-sources-added")).toHaveText("Added to “Thesis” · Open");
     await expect(page.getByTestId("find-sources-get-pdf")).toHaveCount(0);
     await expect(documentInAll(window, "CHOPOFF")).toBeVisible();
+    await announcements.assertFolderFirst("Thesis", 2);
 
     // Asked once: another search asks nothing more. Esc closes the panel.
     await panel.getByTestId("find-sources-query").fill("base editing");
