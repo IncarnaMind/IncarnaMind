@@ -4219,6 +4219,7 @@ export function createDocuments(options: DocumentsOptions) {
      * each start, for a quit that cut it short.
      */
     async dropPurged(refused: readonly string[] = []): Promise<void> {
+      if (closed) return;
       // By place, not by path: a Document added from a data folder reached through a link has
       // the path with links resolved, an old one the path as the app was given it.
       const places = db
@@ -4556,6 +4557,8 @@ export function createDocuments(options: DocumentsOptions) {
       processor.hold(held);
       embedding.hold(held);
     },
+
+    closing: (): Promise<void> | null => library.closing(),
 
     close(): void {
       closed = true;

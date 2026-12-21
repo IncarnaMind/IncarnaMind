@@ -7,7 +7,7 @@
 import type { MarkJSON } from "../../../shared/blockJson";
 import { targetHash } from "../../../shared/proposals";
 import { sorted } from "../../../shared/wordFiles";
-import { defined } from "../../../shared/wordLook";
+import { defined, isParagraphSafeRun, paragraphSafeRun } from "../../../shared/wordLook";
 import {
   type ParagraphFormat,
   SUBSCRIPT_MARK,
@@ -33,7 +33,7 @@ import { child, descendants, elements, local, onOff, parseXml, type XmlElement }
  * from 7 it has the document grid, whether the text is East Asian, and the
  * looks of a table of contents' lines.
  */
-export const WORD_LOOK_VERSION = 7;
+export const WORD_LOOK_VERSION = 8;
 
 /** The first version that read table styles' conditional formatting. */
 export const CONDITIONAL_FORMATTING_VERSION = 3;
@@ -1085,7 +1085,7 @@ export class LookReader {
     };
     const context = this.paragraph(paragraph, table);
     const run = this.run(undefined, context, 0).key;
-    const key = this.paragraphKey(context, run && this.canBeParagraphRun(run) ? run : null);
+    const key = this.paragraphKey(context, run ? this.paragraphRun(run) : null);
     this.nextLooks.set(id, key);
     return key;
   }
@@ -1100,15 +1100,13 @@ export class LookReader {
 
   /** Drawn on a paragraph, these would cover all its text, not only the text that has them. */
   canBeParagraphRun(key: string): boolean {
-    const look = this.runs.entries[key];
-    return !(
-      look?.underline ||
-      look?.strike ||
-      look?.doubleStrike ||
-      look?.highlight ||
-      look?.shade ||
-      look?.vertical
-    );
+    return isParagraphSafeRun(this.runs.entries[key]);
+  }
+
+  /** The paragraph-safe part of a run's look (font, size, colour, spacing), or null if none. */
+  paragraphRun(key: string): string | null {
+    const entry = this.runs.entries[key];
+    return !entry ? null : isParagraphSafeRun(entry) ? key : this.runs.key(paragraphSafeRun(entry));
   }
 
   /** For text with no look in a paragraph whose `run` has one. */

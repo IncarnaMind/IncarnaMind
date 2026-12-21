@@ -179,31 +179,42 @@ export function createKeptDecks(options: { db: Database; dataDir: string; now():
      * under way now is never touched, on a disk whose file times are coarse too. A link in the
      * folder is never followed.
      */
-    async dropGone(exists: (documentId: string) => boolean, before?: number): Promise<void> {
+    async dropGone(
+      exists: (documentId: string) => boolean,
+      before?: number,
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (signal?.aborted) return;
       const documents = db.all<{ document_id: string }>(
         "SELECT DISTINCT document_id FROM deck_kept WHERE deleted_at IS NULL",
       );
       const root = join(dataDir, KEPT_DECKS_FOLDER);
       for (const { document_id: documentId } of documents) {
+        if (signal?.aborted) return;
         if (exists(documentId)) continue;
-        for (const each of of(documentId)) await forget(each);
+        for (const each of of(documentId)) {
+          if (signal?.aborted) return;
+          await forget(each);
+        }
         await rm(join(root, documentId), { recursive: true, force: true });
       }
-      if (before === undefined) return;
+      if (before === undefined || signal?.aborted) return;
       const named = new Set(
         db
           .all<{ file: string }>("SELECT file FROM deck_kept WHERE deleted_at IS NULL")
           .map((row) => join(dataDir, row.file)),
       );
       for (const folder of await readdir(root).catch(() => [] as string[])) {
+        if (signal?.aborted) return;
         const at = join(root, folder);
         const info = await lstat(at).catch(() => null);
-        if (!info?.isDirectory()) continue;
+        if (signal?.aborted || !info?.isDirectory()) continue;
         if (!exists(folder)) {
           await rm(at, { recursive: true, force: true });
           continue;
         }
         for (const name of await readdir(at).catch(() => [] as string[])) {
+          if (signal?.aborted) return;
           const file = join(at, name);
           const stat = await lstat(file).catch(() => null);
           if (!stat?.isFile() || named.has(file) || stat.mtimeMs >= before - SWEEP_MARGIN_MS)

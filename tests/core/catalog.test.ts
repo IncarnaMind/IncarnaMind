@@ -134,6 +134,37 @@ describe("The provider catalog", () => {
     }
   });
 
+  // protects=every default role named in providers.ts and presets.ts exists in every region's generated model list and is not deprecated (#4903); fails_when=a catalog refresh withdraws or deprecates a provider's default model.
+  test("every default named in providers.ts and presets.ts is in the model list and none is deprecated", () => {
+    const problems: string[] = [];
+    for (const provider of CATALOG_PROVIDERS) {
+      if (provider.id === "ollama") continue;
+      const roles = Object.entries(provider.roles);
+      if (roles.length === 0) continue;
+      const kind = kindOfCatalogId(provider.id);
+      const sets =
+        provider.endpoints.length > 0
+          ? [
+              ...new Set(
+                provider.endpoints.map((ep) => modelsProviderOfKind(kind, ep.id, provider.id)),
+              ),
+            ]
+          : [provider.id];
+      for (const set of sets) {
+        const byId = new Map(catalogModels(set).map((model) => [model.id, model]));
+        for (const [role, modelId] of roles) {
+          if (!modelId) continue;
+          const found = byId.get(modelId);
+          if (!found) problems.push(`${set} ${role}: ${modelId} (missing)`);
+          else if (found.status === "deprecated") {
+            problems.push(`${set} ${role}: ${modelId} (deprecated)`);
+          }
+        }
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   test("a hosted provider offers every role: a capable, cheaper Answers model, its strongest one click away, a cheap quick-tasks model and one that reads images", () => {
     for (const provider of CATALOG_PROVIDERS.filter(
       (each) => each.endpoints.length > 0 && !isPreset(each),
@@ -248,7 +279,7 @@ describe("The provider catalog", () => {
       ["openrouter", "anthropic/claude-haiku-5.5", global],
       ["openrouter", "~anthropic/claude-haiku-latest", global],
       ["venice", "claude-haiku-5-5", global],
-      ["bedrock", "anthropic.claude-haiku-5-5", global],
+      ["bedrock", "anthropic.claude-haiku-5-5", regional],
       ["bedrock", "global.anthropic.claude-haiku-5-5", global],
       ["bedrock", "us.anthropic.claude-haiku-5-5", regional],
       ["bedrock", "eu.anthropic.claude-haiku-5-5", regional],
@@ -279,7 +310,11 @@ describe("The provider catalog", () => {
       ["xai", "grok-4.3", [{ above: 199_999, input: 2.5, output: 5, cacheRead: 0.4 }]],
       ["xai", "grok-4.7", [{ above: 199_999, input: 4, output: 12, cacheRead: 1 }]],
       ["qwen", "qwen3.7-plus", [{ above: 256_000, input: 6, output: 24, cacheRead: 1.2 }]],
-      ["qwen/intl", "qwen3.7-plus", [{ above: 256_000, input: 1.2, output: 4.8, cacheRead: 0.24 }]],
+      [
+        "qwen/intl",
+        "qwen3.7-plus",
+        [{ above: 256_000, input: 0.826, output: 3.301, cacheRead: 0.166 }],
+      ],
       [
         "qwen",
         "qwen3.7-flash",
@@ -317,7 +352,7 @@ describe("The provider catalog", () => {
       ["qwen", "qwen3.8-flash"],
       ["qwen", "qwen3.8-max"],
       ["qwen/intl", "qwen3.8-flash"],
-      ["kimi", "kimi-k2.6"],
+      ["kimi", "kimi-k3.1-pro"],
       ["glm", "glm-5.3"],
       ["glm", "glm-5.3-flash"],
       ["deepseek", "deepseek-flash"],
@@ -330,7 +365,7 @@ describe("The provider catalog", () => {
 
   test("a model is found by its id, or a dated snapshot by the id without its date; nothing else is guessed from a name", () => {
     expect(catalogModel("openai", "gpt-6.1-sol")?.name).toBe("GPT-6.1 Sol");
-    expect(catalogModel("openai", "gpt-5-2025-08-07")?.id).toBe("gpt-5");
+    expect(catalogModel("openai", "gpt-5.4-2026-03-05")?.id).toBe("gpt-5.4");
     expect(catalogModel("anthropic", "claude-haiku-4-5-20251001")?.id).toBe(
       "claude-haiku-4-5-20251001",
     );
@@ -351,7 +386,7 @@ describe("The provider catalog", () => {
       "deepseek-v4-pro",
     ]);
     expect(catalogModels("deepseek").find((model) => model.id === "deepseek-flash")?.name).toBe(
-      "DeepSeek V4.1 Flash",
+      "DeepSeek V4.1 Flash 1214",
     );
   });
 
@@ -366,7 +401,7 @@ describe("The provider catalog", () => {
     ["deepseek", "deepseek-v4-pro", true],
     ["openrouter", "deepseek/deepseek-chat", true],
     ["qwen", "qwen3.8-flash", true],
-    ["kimi", "kimi-k2.6", true],
+    ["kimi", "kimi-k3.1-pro", true],
     ["openai", "gpt-4", false],
     ["siliconflow", "deepseek-ai/DeepSeek-OCR", false],
     ["siliconflow", "deepseek-ai/DeepSeek-V4", false],
@@ -461,13 +496,13 @@ describe("The provider catalog", () => {
     ["anthropic", "claude-2.1", false],
     ["openai", "gpt-5.5", true],
     ["openai", "gpt-4o-mini", true],
-    ["openai", "o4-mini", true],
+    ["openai", "gpt-6-luna", true],
     ["openai", "o3-mini", false],
-    ["openai", "gpt-3.5-turbo", false],
+    ["deepseek", "deepseek-v4-pro", false],
     ["openai", "gpt-7-preview", false],
     ["chatgpt", "gpt-6-sol", true],
     ["google", "gemini-3.8-flash", true],
-    ["google", "gemini-pro-latest", false],
+    ["glm", "glm-5.3", false],
     ["openai-compatible", "qwen-vl-max", false],
     ["ollama", "llava", false],
   ])("%s %s reads images by the catalog: %s", (kind, modelId, reads) => {
@@ -594,18 +629,18 @@ describe("What is known of a model", () => {
       facts: { context: 1_000_000, maxInput: 991_808, maxOutput: 65_536 },
       window: { tokens: 1_000_000, outputTokens: 32_000, maxInput: 991_808 },
     });
-    expect(of("openrouter", "stepfun/step-3.7-flash")).toEqual({
-      facts: { context: 262_144, maxInput: 256_000, maxOutput: 230_400 },
-      window: { tokens: 262_144, outputTokens: 32_000, maxInput: 256_000 },
+    expect(of("qwen", "MiniMax-M2.5")).toEqual({
+      facts: { context: 204_800, maxInput: 196_608, maxOutput: 32_768 },
+      window: { tokens: 204_800, outputTokens: 32_000, maxInput: 196_608 },
     });
-    expect(of("openai", "gpt-5.3-codex-spark")).toEqual({
-      facts: { context: 128_000, maxInput: 100_000, maxOutput: 32_000 },
-      window: { tokens: 128_000, outputTokens: 32_000, maxInput: 100_000 },
+    expect(of("openai", "gpt-5.4-mini")).toEqual({
+      facts: { context: 400_000, maxInput: 272_000, maxOutput: 128_000 },
+      window: { tokens: 400_000, outputTokens: 128_000, maxInput: 272_000 },
     });
     // A small window: half of it, as before.
-    expect(of("openai", "gpt-4")).toEqual({
-      facts: { context: 8_192, maxInput: undefined, maxOutput: 8_192 },
-      window: { tokens: 8_192, outputTokens: 4_096 },
+    expect(of("cohere", "command-a-translate-08-2025")).toEqual({
+      facts: { context: 8_000, maxInput: undefined, maxOutput: 8_000 },
+      window: { tokens: 8_000, outputTokens: 4_000 },
     });
   });
 });
@@ -762,9 +797,9 @@ describe("The providers of #178", () => {
     };
     expect(answers("deepseek")).toEqual(["deepseek-flash", "CNY", 2, 8]);
     expect(answers("qwen")).toEqual(["qwen3.7-plus", "CNY", 2, 8]);
-    expect(answers("qwen", "qwen/intl")).toEqual(["qwen3.7-plus", "USD", 0.4, 1.6]);
-    expect(answers("kimi")).toEqual(["kimi-k2.6", "CNY", 6.5, 27]);
-    expect(answers("kimi", "kimi/intl")).toEqual(["kimi-k2.6", "USD", 0.95, 4]);
+    expect(answers("qwen", "qwen/intl")).toEqual(["qwen3.7-plus", "USD", 0.276, 1.101]);
+    expect(answers("kimi")).toEqual(["kimi-k3.1-pro", "CNY", 13, 68]);
+    expect(answers("kimi", "kimi/intl")).toEqual(["kimi-k3.1-pro", "USD", 2, 10]);
     expect(answers("glm")).toEqual(["glm-5.3-flash", "CNY", 0.8, 2.8]);
     expect(answers("glm", "glm/intl")).toEqual(["glm-5.3-flash", "USD", 0.15, 0.5]);
     expect(answers("siliconflow")).toEqual(["deepseek-ai/DeepSeek-V4-Flash", "CNY", 3, 9]);
@@ -773,7 +808,7 @@ describe("The providers of #178", () => {
     expect(catalogProvider("kimi")?.roles.strongest).toBe("kimi-k3");
     expect(catalogProvider("glm")?.roles.quickTasks).toBe("glm-4.7-flash");
     // The corrections: Kimi fixes its sampling, GLM and DeepSeek take JSON mode only.
-    expect(catalogModel("kimi", "kimi-k2.6")?.temperature).toBe(false);
+    expect(catalogModel("kimi", "kimi-k3.1-pro")?.temperature).toBe(false);
     expect(catalogModel("glm", "glm-5.3")?.structuredOutput).toBe("json_object");
     expect(catalogModel("deepseek", "deepseek-flash")?.structuredOutput).toBe("json_object");
   });

@@ -27,6 +27,7 @@ import {
 } from "./conversationFilesPlan";
 import type { ConversationFilesRegistry } from "./conversationFilesRegistry";
 import { entryLeft, leftReach } from "./conversationFilesTakenAway";
+import type { FilesWork } from "./conversationFilesWork";
 
 export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
@@ -40,6 +41,8 @@ export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   afterLayout?(conversationId: string): Promise<void>;
   /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
   closing?: AbortSignal;
+  /** Tracks layouts and clears from their start so `core.close()` waits for them (#1741). */
+  filesWork?: FilesWork;
   /** Conversations with a request running now. */
   activeConversationIds?(): ReadonlySet<string>;
   log?: Logger;
@@ -275,7 +278,7 @@ export function createConversationLayOut(
         }
         // A clear since it was asked for may have run before anything was written, so this
         // removes what it wrote, as it does once it is no longer allowed.
-        if (!isStale() && !refused()) {
+        if (!isStale() && !refused() && !closing()) {
           const laidBindings = bindingsWithEarlier(nextBindings, bindings.merged, synced.kept);
           kept.keep(conversationId, laidBindings, bindings.reserved);
           plans.set(conversationId, {
@@ -296,6 +299,7 @@ export function createConversationLayOut(
           });
           await deps.afterLayout?.(conversationId);
         }
+        if (closing()) return null;
         if (isStale() || refused()) {
           plans.delete(conversationId);
           await removeQuietly(conversationId, "agents.conversationFiles.clearUnpublishedFailed");
@@ -307,7 +311,7 @@ export function createConversationLayOut(
       }
       throw new Error("Mirrored library layout did not settle on a folder.");
     } catch (error) {
-      if (request.superseded()) return null;
+      if (request.superseded() || closing()) return null;
       plans.delete(conversationId);
       warmed.delete(conversationId);
       kept.forget(conversationId);

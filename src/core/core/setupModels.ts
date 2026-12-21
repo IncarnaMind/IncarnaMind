@@ -1,7 +1,7 @@
 import type * as Y from "yjs";
 import { decisionsOn, proposalRequestOf } from "../../shared/proposals";
 import { silentLogger } from "../activityLog";
-import { createFilesClosing } from "../agents/conversationFilesWork";
+import { createFilesClosing, createFilesWork } from "../agents/conversationFilesWork";
 import { addCitedUnit, type CitedUnits, figureCitations } from "../answers/citedVersions";
 import {
   CONTENT_SCHEMA_VERSION,
@@ -55,6 +55,8 @@ export function setupModels(ctx: Stage2) {
   const lifetime = new AbortController();
   bind({ lifetime });
   const filesClosing = createFilesClosing(adapters.conversationFilesStore);
+  const closingWork = createFilesWork();
+  const startupWork = createFilesWork();
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -271,8 +273,10 @@ export function setupModels(ctx: Stage2) {
     checkpoints,
     embedding,
     embeddingModel,
+    closingWork,
     filesClosing,
     lifetime,
+    startupWork,
     missingFigureRecord,
     modelCopies,
     modelRuntimeFolder,
