@@ -51,6 +51,7 @@ import type { CanvasToolDeps } from "../canvases";
 import type { AgentCitations } from "../citations";
 import type { FileCiting } from "../citedFiles";
 import type { HandedFileToolDeps } from "../handedFiles";
+import type { OwnChangesAccess } from "../ownChanges";
 import type { PassageCiteRegistry } from "../passageCites";
 import type { InPartsDeps } from "../reportFileQuoteResolver";
 import type { AgentRequests } from "../requests";
@@ -62,7 +63,10 @@ import type { CheckRuns } from "./checkTypes";
 import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
-export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
+export interface AgentAccessDeps
+  extends Partial<ReferenceQuestionsApi>,
+    OwnChangesAccess,
+    revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
   /**
@@ -216,20 +220,6 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   mindReadOnly?: (mindId: string) => boolean;
   /** Changes a Mind's Blocks in one Yjs transaction, stored and sent to its open windows. */
   editMind<T>(mindId: string, change: (blocks: Y.XmlFragment) => T): T;
-  /**
-   * `editMind` for a change that applies at once in a Note the agent wrote (#3371): one step the
-   * User's Undo takes back, by `step`; null when it changed nothing.
-   */
-  editOwnMind<T>(
-    mindId: string,
-    change: (blocks: Y.XmlFragment) => T,
-  ): { value: T; step: string | null };
-  /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
-  typedInRemoved?(mindId: string): boolean;
-  /** Non-consuming check of `typedInRemoved` for preloaded Note preparation (#4852). */
-  peekTypedInRemoved?(mindId: string): boolean;
-  /** Restores the `typedInRemoved` notice when a delivered request that carried it fails or stops (#4852). */
-  restoreTypedInRemoved?(mindId: string): void;
   /** Saves a Checkpoint of a Mind as it is, just before an agent's change applies there. */
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */

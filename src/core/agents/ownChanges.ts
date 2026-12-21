@@ -32,6 +32,24 @@ interface NoteSteps {
   undone: Step[];
 }
 
+/** What an agent's write to a Note needs of its own changes. */
+export interface OwnChangesAccess {
+  /**
+   * `editMind` for a change that applies at once in a Note the agent wrote (#3371): one step the
+   * User's Undo takes back, by `step`; null when it changed nothing.
+   */
+  editOwnMind<T>(
+    mindId: string,
+    change: (blocks: Y.XmlFragment) => T,
+  ): { value: T; step: string | null };
+  /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
+  typedInRemoved?(mindId: string): boolean;
+  /** Non-consuming check of `typedInRemoved` for preloaded Note preparation (#4852). */
+  peekTypedInRemoved?(mindId: string): boolean;
+  /** Restores the `typedInRemoved` notice when a delivered request that carried it fails or stops (#4852). */
+  restoreTypedInRemoved?(mindId: string): void;
+}
+
 /** The most steps a Note keeps: each listens to every change of its Note while it is kept. */
 const MAX_STEPS = 50;
 
