@@ -1479,4 +1479,97 @@ describe("comments in Word, in and out (#328)", () => {
     expect(threads[1]?.createdAt).toBe("2026-09-16T06:30:00.000Z");
     core.close();
   });
+
+  test("patch-exporting a reply added to a Word thread with a reply-to-reply places its range end and reference after the thread's last ones (#4812)", async () => {
+    const words = run("Harbour figures.");
+    const range =
+      '<w:commentRangeStart w:id="0"/><w:commentRangeStart w:id="1"/><w:commentRangeStart w:id="2"/>' +
+      words +
+      '<w:commentRangeEnd w:id="0"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>' +
+      '<w:commentRangeEnd w:id="1"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="1"/></w:r>' +
+      '<w:commentRangeEnd w:id="2"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="2"/></w:r>';
+    const comments = [
+      `<w:comment w:id="0" w:author="Dana Kim" w:date="2026-10-02T09:00:00Z"><w:p w14:paraId="10000000"><w:r><w:annotationRef/></w:r>${run("Root.")}</w:p></w:comment>`,
+      `<w:comment w:id="1" w:author="Luis Ortega" w:date="2026-10-02T10:00:00Z"><w:p w14:paraId="2A3B4C5D"><w:r><w:annotationRef/></w:r>${run("Reply 1.")}</w:p></w:comment>`,
+      `<w:comment w:id="2" w:author="Dana Kim" w:date="2026-10-02T11:00:00Z"><w:p w14:paraId="2A3B4C5E"><w:r><w:annotationRef/></w:r>${run("Reply to reply 1.")}</w:p></w:comment>`,
+    ].join("");
+    const extendedXml =
+      `${DECLARATION}<w15:commentsEx xmlns:w15="${W15}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w15">` +
+      '<w15:commentEx w15:paraId="10000000" w15:done="0"/>' +
+      '<w15:commentEx w15:paraId="2A3B4C5D" w15:paraIdParent="10000000" w15:done="0"/>' +
+      '<w15:commentEx w15:paraId="2A3B4C5E" w15:paraIdParent="2A3B4C5D" w15:done="0"/>' +
+      "</w15:commentsEx>";
+    const source = wordFile({
+      body: paragraph(range),
+      comments,
+      rels: `<Relationship Id="rIdCommentsExtended" Type="${EXTENDED_REL}" Target="commentsExtended.xml"/>`,
+      parts: [{ name: "word/commentsExtended.xml", data: extendedXml }],
+    });
+
+    const core = startCore(await createTempDataFolder());
+    const { mindId, client } = await importFile(core, source);
+    const map = client.doc.getMap(MIND_COMMENTS_FIELD);
+    const thread = mindCommentsOf(client.doc)[0];
+    if (!thread) throw new Error("Expected imported thread");
+    map.set(thread.id, {
+      ...(map.get(thread.id) as Record<string, unknown>),
+      replies: [
+        ...thread.replies,
+        {
+          id: "added-reply-1",
+          author: null,
+          createdAt: "2026-10-03T09:00:00Z",
+          text: "Added in the Note.",
+        },
+        {
+          id: "added-reply-2",
+          author: null,
+          createdAt: "2026-10-03T09:05:00Z",
+          text: "Second reply in the Note.",
+        },
+      ],
+    });
+    await client.settled();
+
+    const exported = await core.exportMind(mindId, {
+      format: "docx",
+      trackChanges: true,
+      includeMyComments: true,
+    });
+    const files = unzip(exported.data);
+    const docXml = files.get("word/document.xml")?.toString("utf8") ?? "";
+    const commentsXml = files.get("word/comments.xml")?.toString("utf8") ?? "";
+    const extXml = files.get("word/commentsExtended.xml")?.toString("utf8") ?? "";
+    checkWellFormed(docXml);
+    checkWellFormed(commentsXml);
+    checkWellFormed(extXml);
+
+    const idByText = (needle: string) =>
+      [...commentsXml.matchAll(/<w:comment w:id="(\d+)"[^>]*>([\s\S]*?)<\/w:comment>/g)].find(
+        (each) => (each[2] ?? "").includes(needle),
+      )?.[1];
+    const reply1Id = idByText("Added in the Note.");
+    const reply2Id = idByText("Second reply in the Note.");
+    if (!reply1Id || !reply2Id) throw new Error("Added replies missing from comments.xml");
+
+    const starts = [...docXml.matchAll(/<w:commentRangeStart w:id="(\d+)"\/>/g)].map((m) => m[1]);
+    const ends = [...docXml.matchAll(/<w:commentRangeEnd w:id="(\d+)"\/>/g)].map((m) => m[1]);
+    const refs = [...docXml.matchAll(/<w:commentReference w:id="(\d+)"\/>/g)].map((m) => m[1]);
+    expect(starts).toEqual(["0", "1", "2", reply1Id, reply2Id]);
+    expect(ends).toEqual(["0", "1", "2", reply1Id, reply2Id]);
+    expect(refs).toEqual(["0", "1", "2", reply1Id, reply2Id]);
+
+    // Specifically, the new reply's range end must come after the last existing comment's reference.
+    const lastExistingRef = docXml.indexOf('<w:commentReference w:id="2"/>');
+    const firstNewEnd = docXml.indexOf(`<w:commentRangeEnd w:id="${reply1Id}"/>`);
+    const firstNewRef = docXml.indexOf(`<w:commentReference w:id="${reply1Id}"/>`);
+    expect(lastExistingRef).toBeGreaterThan(-1);
+    expect(firstNewEnd).toBeGreaterThan(lastExistingRef);
+    expect(firstNewRef).toBeGreaterThan(firstNewEnd);
+
+    // Existing reply-to-reply link stays intact while both new replies link to the root.
+    expect(extXml).toContain('w15:paraId="2A3B4C5E" w15:paraIdParent="2A3B4C5D"');
+    expect([...extXml.matchAll(/w15:paraIdParent="10000000"/g)]).toHaveLength(3);
+    core.close();
+  });
 });

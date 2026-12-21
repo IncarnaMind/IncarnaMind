@@ -3,9 +3,19 @@
  * `commentsExtended.xml`, preserving existing XML when nothing changed and keeping
  * `xmlns:w14`, `xmlns:mc`, and `mc:Ignorable` valid for Word when patching.
  */
-import { elements } from "../../documents/formats/xml";
+import type { MindComment } from "../../api";
+import { elements, parseXml, type XmlElement } from "../../documents/formats/xml";
 import type { PackageWriter, PartRelationships, PartText } from "../packagePatch/package";
-import { appendInside, applySplices, scopeOf, selfClosing, startOf } from "../packagePatch/text";
+import {
+  appendInside,
+  applySplices,
+  endOf,
+  type Splice,
+  scopeOf,
+  selfClosing,
+  sliceOf,
+  startOf,
+} from "../packagePatch/text";
 import {
   COMMENTS_CONTENT_TYPE,
   COMMENTS_EXTENDED_CONTENT_TYPE,
@@ -83,6 +93,21 @@ export class DocumentComments {
     this.pkg.add(this.name, commentsPart(comments));
     this.relationships.add(COMMENTS_RELATIONSHIP, relativeTo(this.document, this.name));
     await this.pkg.addContentType(this.name, COMMENTS_CONTENT_TYPE);
+  }
+
+  /**
+   * Moves each added reply's `commentRangeEnd` and `commentReference` run after its thread's
+   * existing ones in `document.xml` so Word displays the reply inside the thread (#4812).
+   */
+  placeReplies(
+    documentXml: string,
+    threads: readonly MindComment[],
+    review: {
+      addsComment(id: string): boolean;
+      readonly commentWordIds: ReadonlyMap<string, number>;
+    },
+  ): string {
+    return placeAddedReplyEnds(documentXml, threads, review);
   }
 }
 
@@ -168,4 +193,100 @@ export class DocumentCommentsExtended {
     this.relationships.add(COMMENTS_EXTENDED_RELATIONSHIP, relativeTo(this.document, this.name));
     await this.pkg.addContentType(this.name, COMMENTS_EXTENDED_CONTENT_TYPE);
   }
+}
+
+/**
+ * Word shows a reply added to an existing comment thread inside that thread only when its
+ * `commentRangeEnd` and `commentReference` run follow every existing end and reference of
+ * that thread in `document.xml` (#4812). Patching emits a new reply's end right after its
+ * text run, ahead of the file's untouched end/reference children; move each added reply's
+ * end and reference run to right after the last one belonging to its thread.
+ */
+function placeAddedReplyEnds(
+  documentXml: string,
+  threads: readonly MindComment[],
+  review: {
+    addsComment(id: string): boolean;
+    readonly commentWordIds: ReadonlyMap<string, number>;
+  },
+): string {
+  const pending: { existingIds: Set<string>; replyIds: string[] }[] = [];
+  for (const root of threads) {
+    const existingIds = new Set<string>();
+    for (const msg of [root, ...root.replies]) {
+      if (msg.word !== undefined && !review.addsComment(msg.id)) {
+        existingIds.add(String(msg.word.id));
+      }
+    }
+    if (existingIds.size === 0) continue;
+    const replyIds: string[] = [];
+    for (const reply of root.replies) {
+      if (!review.addsComment(reply.id)) continue;
+      const wordId = review.commentWordIds.get(reply.id);
+      if (wordId !== undefined) replyIds.push(String(wordId));
+    }
+    if (replyIds.length > 0) pending.push({ existingIds, replyIds });
+  }
+  if (pending.length === 0) return documentXml;
+
+  const root = parseXml(documentXml);
+  const parents = new Map<XmlElement, XmlElement>();
+  const rangeEndById = new Map<string, XmlElement>();
+  const refRunById = new Map<string, XmlElement>();
+  const lastMarkerEnd = new Map<string, number>();
+
+  const recordEnd = (id: string, end: number) => {
+    const prev = lastMarkerEnd.get(id);
+    if (prev === undefined || end > prev) lastMarkerEnd.set(id, end);
+  };
+
+  const visit = (node: XmlElement) => {
+    for (const child of elements(node)) {
+      parents.set(child, node);
+      if (child.name === "w:commentRangeEnd") {
+        const id = child.attrs["w:id"];
+        if (id !== undefined) {
+          rangeEndById.set(id, child);
+          recordEnd(id, endOf(child));
+        }
+      } else if (child.name === "w:commentReference") {
+        const id = child.attrs["w:id"];
+        if (id !== undefined) {
+          const run = node.name === "w:r" ? node : child;
+          const soleRefRun =
+            run.name === "w:r" &&
+            elements(run).every((each) => each.name === "w:rPr" || each === child);
+          if (soleRefRun) refRunById.set(id, run);
+          const anchor = parents.get(run)?.name === "w:del" ? (parents.get(run) ?? run) : run;
+          recordEnd(id, endOf(anchor));
+        }
+      }
+      visit(child);
+    }
+  };
+  visit(root);
+
+  const splices: Splice[] = [];
+  for (const { existingIds, replyIds } of pending) {
+    let afterThread = -1;
+    for (const id of existingIds) {
+      const end = lastMarkerEnd.get(id);
+      if (end !== undefined && end > afterThread) afterThread = end;
+    }
+    if (afterThread < 0) continue;
+    for (const replyId of replyIds) {
+      const rangeEnd = rangeEndById.get(replyId);
+      const refRun = refRunById.get(replyId);
+      if (!rangeEnd || !refRun || endOf(refRun) >= afterThread) continue;
+      const moved = sliceOf(documentXml, rangeEnd) + sliceOf(documentXml, refRun);
+      if (endOf(rangeEnd) === startOf(refRun)) {
+        splices.push({ from: startOf(rangeEnd), to: endOf(refRun), text: "" });
+      } else {
+        splices.push({ from: startOf(rangeEnd), to: endOf(rangeEnd), text: "" });
+        splices.push({ from: startOf(refRun), to: endOf(refRun), text: "" });
+      }
+      splices.push({ from: afterThread, to: afterThread, text: moved });
+    }
+  }
+  return splices.length > 0 ? applySplices(documentXml, splices) : documentXml;
 }
