@@ -6725,7 +6725,9 @@ test("zoom focus preservation (EN & ZH), single screen-reader title announcement
       await zoomAt(1);
       const before = (await outcomesOf(window, mindId)).length;
       const card = await ask(window, "ask-command", "Count the late crossings");
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
       const more = card.getByTestId("own-ask-covers-more");
+      await expect(more).toBeVisible();
       await more.focus();
       expect([language, "100%", await focusedId(window)]).toEqual([
         language,

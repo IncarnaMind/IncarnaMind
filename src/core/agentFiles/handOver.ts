@@ -363,14 +363,25 @@ export function createHandOver(deps: HandOverDeps) {
   const cardUnreads = new Map<string, string>();
   const unreadTracker = createUnreadTracker(deps);
   // The turn starts with the start, called now: it reads the tables before the core can close, and
-  // every hand-over and hand edit waits for it.
-  let queue: Promise<unknown> = start().catch((error: unknown) =>
-    deps.log.error("handedFile.startUp.failed", {
-      message: error instanceof Error ? error.message : String(error),
-    }),
-  );
+  // every hand-over and hand edit waits for it. Only a cut-short take-back touches the database
+  // after yielding; ordinary start-up cleanup finishes on disk only and doesn't hold db.close().
+  let dbTurns = 0;
+  let startPending = true;
+  const finishDbTurn = () => {
+    dbTurns -= 1;
+  };
+  let queue: Promise<unknown> = start()
+    .catch((error: unknown) =>
+      deps.log.error("handedFile.startUp.failed", {
+        message: error instanceof Error ? error.message : String(error),
+      }),
+    )
+    .finally(() => {
+      startPending = false;
+    });
   const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = queue.then(run);
+    dbTurns += 1;
+    const next = queue.then(run).finally(finishDbTurn);
     queue = next.catch(() => undefined);
     return next;
   };
@@ -403,7 +414,8 @@ export function createHandOver(deps: HandOverDeps) {
 
   /**
    * Waits until the Document holds `contentHash`, its text read: true, or why it couldn't be. A
-   * read that failed after the hand-over is this version's, and ends the wait at once.
+   * read that failed after the hand-over is this version's, and ends the wait at once. Throws once
+   * the core closes: reading has stopped, so the version would never come.
    */
   async function versionRead(
     documentId: string,
@@ -413,6 +425,7 @@ export function createHandOver(deps: HandOverDeps) {
     const until = Date.parse(deps.now()) + READ_WAIT_MS;
     let read = false;
     for (;;) {
+      if (deps.signal.aborted) throw new Error("Closed.");
       const document = deps.document(documentId);
       if (document.contentHash === contentHash) return true;
       if (document.status === "queued" || document.status === "extracting") read = true;
@@ -468,7 +481,7 @@ export function createHandOver(deps: HandOverDeps) {
         const version = store.ofMind(mindId)?.version;
         if (version) {
           store.setChecked(version.id, deps.now());
-          deps.notesChanged();
+          if (!deps.signal.aborted) deps.notesChanged();
         }
       }
     });
@@ -731,7 +744,7 @@ export function createHandOver(deps: HandOverDeps) {
         deps.discard({ documentIds: [], mindIds: [], copies: made.copies }),
       );
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
   }
 
   /**
@@ -760,9 +773,10 @@ export function createHandOver(deps: HandOverDeps) {
       return Promise.reject(error);
     }
     if (cut.length === 0) return deps.startUp([]);
-    return finishTakeBacks(cut).then((keep) =>
-      deps.signal.aborted ? undefined : deps.startUp(keep),
-    );
+    dbTurns += 1;
+    return finishTakeBacks(cut)
+      .then((keep) => (deps.signal.aborted ? undefined : deps.startUp(keep)))
+      .finally(finishDbTurn);
   }
 
   /**
@@ -1186,7 +1200,7 @@ export function createHandOver(deps: HandOverDeps) {
       deps.nameMind(before.mindId, as);
       takes.checked.renamed = { mindId: before.mindId, title: named, as };
     }
-    deps.notesChanged();
+    if (!deps.signal.aborted) deps.notesChanged();
 
     // A line the version before had too, checked with the same context, keeps that result while it
     // still stands (#3412): only what changed, or what its Documents changed under, is checked again.
@@ -1371,6 +1385,17 @@ export function createHandOver(deps: HandOverDeps) {
           if (signal && onAbort) signal.removeEventListener("abort", onAbort);
         }
       }
+      if (deps.signal.aborted || signal?.aborted) {
+        return {
+          status: "not-checked",
+          why: null,
+          cardWhy: null,
+          supported: 0,
+          needLook: 0,
+          claims: [],
+          formulas: null,
+        };
+      }
       const marks = deps.marks(mindId, reach);
       const formulas = marks.formulas;
       if ((run && run.outcome === null) || marks.checking > 0) {
@@ -1422,6 +1447,12 @@ export function createHandOver(deps: HandOverDeps) {
         formulas,
       };
     },
+
+    /** Settles once any in-flight database-using hand-over or take-back turn has finished (#1741). */
+    closing: (): Promise<void> | null => (dbTurns === 0 ? null : queue.then(() => undefined)),
+
+    /** Settles once the start-up disk cleanup has finished (#1741). */
+    settling: (): Promise<void> | null => (startPending ? queue.then(() => undefined) : null),
 
     /** The item a check's Note is of, its version, and every version, for the window. */
     ofMind: store.ofMind,

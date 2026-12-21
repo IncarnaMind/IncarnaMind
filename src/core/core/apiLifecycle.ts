@@ -47,14 +47,17 @@ export function apiLifecycle(
     citationStyles,
     citedIn,
     citedPages,
+    closingWork,
     consent,
     content,
     db,
+    decksBeingWritten,
     documents,
     edits,
     embeddingModel,
     events,
     filesClosing,
+    handOver,
     keepUnsentLine,
     layouts,
     leftEmptyNotes,
@@ -75,6 +78,7 @@ export function apiLifecycle(
     retention,
     skills,
     speakerModel,
+    startupWork,
     stopTrackingUsage,
     suggestions,
     textRecognitionModel,
@@ -84,6 +88,7 @@ export function apiLifecycle(
     wordConversions,
     wordImports,
   } = ctx;
+  let closing: Promise<void> | null = null;
   return {
     getAgentLaunch: (pairingId) => agents.launch(pairingId),
     listAgentActivity: async (pairingId) => agents.activity(pairingId),
@@ -121,12 +126,12 @@ export function apiLifecycle(
     citedPageImage: (citation) => citedPages.image(citation),
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
-      if (lifetime.signal.aborted) return;
+      if (closing) return closing;
       // As if each tab closed, before anything below stops (#1337).
       leftEmptyNotes.quitting();
       lifetime.abort();
       // First, so no layout reads a Document after the database below has closed.
-      filesClosing.close();
+      const filesDone = filesClosing.closingFiles();
       checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.
@@ -140,18 +145,20 @@ export function apiLifecycle(
       // Notes being filled in are left as they were: the next start says so.
       meetingFill.close();
       // Outside agents can't reach the core while it closes.
-      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
-      void agents.close().catch((error: unknown) => console.error(error));
+      const warmDone = ownAiConversations
+        .closeWarm()
+        .catch((error: unknown) => console.error(error));
+      const agentsDone = agents.close().catch((error: unknown) => console.error(error));
       // First, so stopping the Answers below starts no background work.
       citedPages.close();
       background.close();
       // An import goes on from where it got to at the next start.
       wordImports.close();
-      void chatGpt.cancelSignIn();
+      const signInDone = chatGpt.cancelSignIn().catch(() => undefined);
       // Answers being written keep what they have, marked "stopped"; Tool calls waiting for
       // the User's approval are denied, and Skill scripts running are stopped.
       answers.stopAll();
-      void publicFetcher.close().catch((error: unknown) => console.error(error));
+      const fetcherDone = publicFetcher.close().catch((error: unknown) => console.error(error));
       suggestions.stop();
       edits.stopAll();
       checks.stopAll();
@@ -178,11 +185,40 @@ export function apiLifecycle(
       content.closeAll();
       unsaved.quit();
       // The Word import screen's temporary .docx copies go with the app.
-      for (const folder of wordConversions.values()) {
-        void rm(folder, { recursive: true, force: true }).catch(() => undefined);
-      }
+      const conversionDirs = [...wordConversions.values()];
       wordConversions.clear();
-      db.close();
+      const dbPending: Promise<unknown>[] = [];
+      if (filesDone) dbPending.push(filesDone);
+      if (decksBeingWritten.size > 0) dbPending.push(Promise.allSettled([...decksBeingWritten]));
+      const docsDone = documents.closing();
+      if (docsDone) dbPending.push(docsDone);
+      const handOverDone = handOver.closing();
+      if (handOverDone) dbPending.push(handOverDone);
+      const workDone = closingWork.settled();
+      if (workDone) dbPending.push(workDone);
+      const otherPending: Promise<unknown>[] = [warmDone, agentsDone, signInDone, fetcherDone];
+      const startupDone = startupWork.settled();
+      if (startupDone) otherPending.push(startupDone);
+      const handOverSettling = handOver.settling();
+      if (handOverSettling) otherPending.push(handOverSettling);
+      for (const folder of conversionDirs) {
+        otherPending.push(rm(folder, { recursive: true, force: true }).catch(() => undefined));
+      }
+      if (dbPending.length === 0) {
+        db.close();
+        closing = Promise.allSettled(otherPending).then(() => undefined);
+      } else {
+        closing = (async () => {
+          await Promise.allSettled(dbPending);
+          const lateFiles = filesClosing.closingFiles();
+          if (lateFiles) await lateFiles.catch(() => undefined);
+          const lateWork = closingWork.settled();
+          if (lateWork) await lateWork.catch(() => undefined);
+          db.close();
+          await Promise.allSettled(otherPending);
+        })();
+      }
+      return closing;
     },
   };
 }

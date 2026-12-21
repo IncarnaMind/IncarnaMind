@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { withUserName } from "../../src/core/meetings/userName";
+import { shownWithUserName, withUserName } from "../../src/core/meetings/userName";
 import type { NodeJSON } from "../../src/shared/blockJson";
 
 const text = (value: string, ...marks: string[]): NodeJSON => ({
@@ -44,4 +44,88 @@ test.each([
     `${spaced}${sends}`,
   ]);
   expect(leftovers).toBe(2);
+});
+
+// protects=#4864: shownWithUserName replaces only double-brace forms (leaving single-brace formulas untouched), trims unfinished trailing double-brace tokens while growing, spaces Latin names next to Chinese, and falls back to me/我 when the name was cleared
+test("shownWithUserName and cleared-name fallback", () => {
+  expect(shownWithUserName("The rate is $x_{me}$ and {{me}} sends it.", "Dana", false)).toBe(
+    "The rate is $x_{me}$ and Dana sends it.",
+  );
+  expect(shownWithUserName("$$\nm_{me} = 9.1\n$$", "Dana", false)).toBe("$$\nm_{me} = 9.1\n$$");
+  expect(shownWithUserName("**{{me}}**会发", "Dana", false)).toBe("**Dana** 会发");
+  expect(shownWithUserName("- Robin asks {{m", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("- Robin asks {{me}", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("- Robin asks {", "Dana", true)).toBe("- Robin asks ");
+  expect(shownWithUserName("The rate is $x_{m", "Dana", true)).toBe("The rate is $x_{m");
+  expect(shownWithUserName("{{me}} will send it. 由{{me}}负责。", "", false)).toBe(
+    "me will send it. 由我负责。",
+  );
+  expect(shownWithUserName("{{me}} stays", null, false)).toBe("{{me}} stays");
+
+  const cleared = withUserName(
+    [paragraph(text("{{me}} will send it.")), paragraph(text("由{{me}}负责，{{me}}会发。"))],
+    "",
+  );
+  expect(
+    cleared.nodes.map((node) => (node.content ?? []).map((each) => each.text).join("")),
+  ).toEqual(["me will send it.", "由我负责，我会发。"]);
+});
+
+// protects=#4864: Chinese names take no space next to Western punctuation or emphasis marks (* _ ~), Latin names place spaces outside matching emphasis marks, and raw Markdown skips closed code spans, fences, formulas and link addresses
+test("Chinese and Latin spacing, exactOnly, preserve, and raw Markdown skips", () => {
+  expect(shownWithUserName("{{me}}'s draft", "林安", false)).toBe("林安's draft");
+  expect(shownWithUserName("Owner: {{me}}.", "林安", false)).toBe("Owner: 林安.");
+  expect(shownWithUserName("({{me}})", "林安", false)).toBe("(林安)");
+  expect(shownWithUserName("**{{me}}**：负责报价", "林安", false)).toBe("**林安**：负责报价");
+  expect(shownWithUserName("由**{{me}}**负责", "林安", false)).toBe("由**林安**负责");
+  expect(shownWithUserName("{{me}}**负责**", "Dana", false)).toBe("Dana **负责**");
+  expect(shownWithUserName("{{me}} **负责**", "Dana", false)).toBe("Dana **负责**");
+  expect(shownWithUserName("由**{{me}}**负责", "Dana", false)).toBe("由 **Dana** 负责");
+
+  const zhNodes = withUserName(
+    [
+      paragraph(text("{{me}}'s draft")),
+      paragraph(text("Owner: {{me}}.")),
+      paragraph(text("({{me}})")),
+      paragraph(text("{{me}}", "bold"), text("：负责报价")),
+      paragraph(text("由"), text("{{me}}", "bold"), text("负责")),
+    ],
+    "林安",
+  );
+  expect(
+    zhNodes.nodes.map((node) => (node.content ?? []).map((each) => each.text).join("")),
+  ).toEqual(["林安's draft", "Owner: 林安.", "(林安)", "林安：负责报价", "由林安负责"]);
+
+  const rawMd = [
+    "Code `{{me}}`, inline $x + {{me}} + 1$, link [{{me}}'s doc](https://example.com/{{me}}), auto <https://example.com/{{me}}>.",
+    "```ts",
+    "const x = '{{me}}';",
+    "```",
+    "$$",
+    "{{me}} = 1",
+    "$$",
+  ].join("\n");
+  expect(shownWithUserName(rawMd, "Dana", false)).toBe(
+    [
+      "Code `{{me}}`, inline $x + {{me}} + 1$, link [Dana's doc](https://example.com/{{me}}), auto <https://example.com/{{me}}>.",
+      "```ts",
+      "const x = '{{me}}';",
+      "```",
+      "$$",
+      "{{me}} = 1",
+      "$$",
+    ].join("\n"),
+  );
+
+  expect(
+    shownWithUserName("{{me}}, {{ me }}, {me}, {user}, {{user}}, {{用户}}", "Dana", false, {
+      exactOnly: true,
+    }),
+  ).toBe("Dana, Dana, {me}, {user}, {{user}}, {{用户}}");
+
+  expect(
+    shownWithUserName("Dear {{user}}, welcome to {{me}}.", "Dana", false, {
+      preserve: new Set(["{{user}}", "{{me}}"]),
+    }),
+  ).toBe("Dear {{user}}, welcome to {{me}}.");
 });

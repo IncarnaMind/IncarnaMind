@@ -64,8 +64,13 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
     walledDocuments,
     walledFolderId,
   } = ctx;
+  let lastLanguage = settings.get().language;
+  const languageNow = () => {
+    if (!ctx.lifetime.signal.aborted) lastLanguage = settings.get().language;
+    return lastLanguage;
+  };
   return {
-    say: (key, params) => translate(settings.get().language, key, params),
+    say: (key, params) => translate(languageNow(), key, params),
     folders: () =>
       library.folders().map((folder) => ({
         id: folder.id,
