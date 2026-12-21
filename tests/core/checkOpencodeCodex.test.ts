@@ -892,4 +892,133 @@ describe("public-interface Check on OpenCode and Codex", () => {
       ctx.core.close();
     }
   }, 30_000);
+
+  // protects=a custom Codex provider with command-backed [model_providers.<id>.auth] is treated as ready when requires_openai_auth !== true, passes auth through unchanged into the 0o600 temp CODEX_HOME/config.toml (zero secrets in argv, temp home cleaned up), and fails closed with settings-invalid before preflight/exec when auth cannot be serialized safely (#4110); fails_when=auth is dropped, secrets leak to argv, or an unserializable auth block starts preflight or exec
+  it("passes Codex command-backed provider auth via 0o600 temp CODEX_HOME/config.toml and fails closed on invalid auth (#4110)", async () => {
+    const cmdSecret = "secret-auth-arg-4110";
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({
+        model: "corp-fast",
+        model_provider: "my.corp",
+        model_providers: {
+          "my.corp": {
+            name: "My Corp",
+            base_url: "https://api.corp.test/v1",
+            wire_api: "responses",
+            auth: {
+              command: "/usr/local/bin/corp-token",
+              args: ["--token-secret", cmdSecret],
+              timeout_ms: 5000,
+              refresh_interval_ms: 60000,
+              cwd: "/var/run/corp",
+              env: { CORP_PROFILE: "prod" },
+              optional_unset: null,
+            },
+          },
+        },
+      }),
+    );
+    await writeFile(codexModeFile, "signed-out");
+    const ctx = await setupCore("codex");
+    try {
+      const start = await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id);
+      expect(start).toMatchObject({ kind: "started", pairing: { id: ctx.pairing.id } });
+      await vi.waitFor(() => expect(ctx.noteEnds).toHaveLength(1), { timeout: 15_000 });
+      expect(ctx.noteEnds[0]).toMatchObject({ outcome: "landed", problem: null });
+
+      const codexSpawns = capturedSpawns.filter(
+        (s) => s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+      );
+      expect(codexSpawns.length).toBeGreaterThanOrEqual(2);
+      for (const spawn of codexSpawns) {
+        const joined = spawn.args.join(" ");
+        expect(joined).not.toContain(cmdSecret);
+        expect(joined).not.toContain("/usr/local/bin/corp-token");
+        expect(spawn.configToml).toContain('[model_providers."my.corp"]');
+        expect(spawn.configToml).toContain('[model_providers."my.corp".auth]');
+        expect(spawn.configToml).toContain('command = "/usr/local/bin/corp-token"');
+        expect(spawn.configToml).toContain(`args = ["--token-secret", "${cmdSecret}"]`);
+        expect(spawn.configToml).toContain("timeout_ms = 5000");
+        expect(spawn.configToml).toContain("refresh_interval_ms = 60000");
+        expect(spawn.configToml).toContain('cwd = "/var/run/corp"');
+        expect(spawn.configToml).toContain('env = { CORP_PROFILE = "prod" }');
+        expect(spawn.configToml).not.toContain("optional_unset");
+        if (process.platform !== "win32") expect(spawn.configTomlMode).toBe(0o600);
+      }
+      const execHome = codexSpawns.find((s) => s.args[0] === "exec")?.env.CODEX_HOME ?? "";
+      expect(execHome).toMatch(/codex-home$/);
+      expect(existsSync(execHome)).toBe(false);
+
+      // Invalid or unserializable auth blocks fail closed as settings-invalid before preflight or exec.
+      for (const [label, badAuth] of [
+        ["non-object", "not-a-table"],
+        ["empty table", {}],
+        ["null in array", { command: "/usr/local/bin/corp-token", args: ["--ok", null] }],
+        ["null in nested table", { command: "/usr/local/bin/corp-token", env: { TOKEN: null } }],
+      ] as const) {
+        for (const mode of ["signed-out", "check"] as const) {
+          capturedSpawns = [];
+          await writeFile(
+            join(bin, "user-config.json"),
+            JSON.stringify({
+              model: "corp-fast",
+              model_provider: "my.corp",
+              model_providers: {
+                "my.corp": {
+                  name: "My Corp",
+                  base_url: "https://api.corp.test/v1",
+                  requires_openai_auth: false,
+                  auth: badAuth,
+                },
+              },
+            }),
+          );
+          await writeFile(codexModeFile, mode);
+          expect(
+            await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id),
+            `${label} (${mode})`,
+          ).toMatchObject({
+            kind: "problem",
+            pairing: { id: ctx.pairing.id },
+            problem: "settings-invalid",
+          });
+          expect(
+            capturedSpawns.some(
+              (s) =>
+                s.args[0] === "exec" || (s.args[0] === "debug" && s.args[1] === "prompt-input"),
+            ),
+            `${label} (${mode})`,
+          ).toBe(false);
+        }
+      }
+
+      // requires_openai_auth: true is never treated as ready from an auth block alone.
+      capturedSpawns = [];
+      await writeFile(
+        join(bin, "user-config.json"),
+        JSON.stringify({
+          model: "corp-fast",
+          model_provider: "my.corp",
+          model_providers: {
+            "my.corp": {
+              name: "My Corp",
+              base_url: "https://api.corp.test/v1",
+              requires_openai_auth: true,
+              auth: { command: "/usr/local/bin/corp-token" },
+            },
+          },
+        }),
+      );
+      await writeFile(codexModeFile, "signed-out");
+      expect(await ctx.core.checkWithOwnAi(ctx.mindId, ctx.pairing.id)).toMatchObject({
+        kind: "problem",
+        pairing: { id: ctx.pairing.id },
+        problem: "settings-invalid",
+      });
+      expect(capturedSpawns.some((s) => s.args[0] === "exec")).toBe(false);
+    } finally {
+      ctx.core.close();
+    }
+  }, 30_000);
 });
