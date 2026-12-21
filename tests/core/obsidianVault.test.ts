@@ -355,7 +355,11 @@ describe("Obsidian vaults (#576)", () => {
     const foundCite = (
       citeRes as {
         structuredContent?: {
-          citations?: { check: string; quote: string; units: { from: number; to: number } | null }[];
+          citations?: {
+            check: string;
+            quote: string;
+            units: { from: number; to: number } | null;
+          }[];
         };
       }
     ).structuredContent?.citations?.[0];
