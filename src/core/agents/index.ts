@@ -648,10 +648,21 @@ export function createAgents(options: AgentsOptions) {
    * The User confirmed what the agent may read and where that goes before this is called, and, for
    * an agent that can hold a Note's conversation, that IncarnaMind may run it on this computer.
    */
-  const chooseFlows = (pairing: { id: string; name: string }, client: string | null) => {
+  const chooseFlows = (
+    pairing: { id: string; name: string },
+    client: string | null,
+    keepUntickedForNotes = false,
+  ) => {
     const service = serviceOf(pairing);
+    const includeHosted =
+      HOSTED_CLIENTS.includes(client ?? "") &&
+      !(
+        keepUntickedForNotes &&
+        tickedOnly.has(pairing.id) &&
+        options.consent.takenBack("hosted-agents", service)
+      );
     return options.consent.choose(
-      HOSTED_CLIENTS.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
+      includeHosted ? ["agents", "hosted-agents"] : ["agents"],
       service,
     );
   };
@@ -1521,7 +1532,7 @@ export function createAgents(options: AgentsOptions) {
       const token = stored ?? (await renewToken(pairing.id));
       const reach = { folderIds: pairing.folderIds, propose: pairing.propose };
       writeReach(pairing.id, folderIds, propose);
-      const consents = chooseFlows(pairing, pairing.client);
+      const consents = chooseFlows(pairing, pairing.client, true);
       changed();
       const before: ConnectedBefore = { ...reach, renewed: stored === null, consents };
       return { pairing: requirePairing(pairing.id), launch: launchFor(token), before };

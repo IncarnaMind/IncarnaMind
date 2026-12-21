@@ -11,6 +11,7 @@ import {
   type NoteStep,
 } from "../api";
 import { isRecord } from "../errors";
+import { parseOurTool } from "./ourToolAskTarget";
 
 const KNOWN_TOOLS = new Set<string>(AGENT_TOOLS);
 const OWN_ANSWERED = new Set<string>([
@@ -147,6 +148,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
       if (isOwnToolDescriptionRead(step.action)) continue;
       const size = parseActionSize(step.action.size);
       const library = parseActionLibrary(step.action.library);
+      const ourTool = step.action.kind === "tool" ? parseOurTool(step.action.ourTool) : undefined;
       const by = step.by !== undefined && OWN_ANSWERED.has(step.by) ? step.by : undefined;
       const durationMs = parseDurationMs(step.durationMs);
       out.push({
@@ -156,6 +158,7 @@ export function persistedStepsOf(steps: readonly NoteStep[], stoppedTurn = false
           value: "",
           ...(size !== undefined && { size }),
           ...(library !== undefined && { library }),
+          ...(ourTool !== undefined && { ourTool }),
         },
         ...(by !== undefined && { by }),
         ...(step.failed === true && { failed: true as const }),
@@ -217,6 +220,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
         const actionKind = each.action.kind as NoteAction["kind"];
         const size = parseActionSize(each.action.size);
         const library = parseActionLibrary(each.action.library);
+        const ourTool = actionKind === "tool" ? parseOurTool(each.action.ourTool) : undefined;
         const by =
           typeof each.by === "string" && OWN_ANSWERED.has(each.by)
             ? (each.by as NoteAnswered)
@@ -229,6 +233,7 @@ export function parseTurnSteps(raw: string | null | undefined): NoteStep[] {
             value: "",
             ...(size !== undefined && { size }),
             ...(library !== undefined && { library }),
+            ...(ourTool !== undefined && { ourTool }),
           },
           ...(by !== undefined && { by }),
           ...(each.failed === true && { failed: true as const }),

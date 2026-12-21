@@ -81,8 +81,9 @@ export async function checkTheMind(window: Page, script: DemoScript): Promise<vo
   const ask = window.getByTestId("mind-check-check");
   const stop = window.getByTestId("note-check-stop");
   const mark = window.getByTestId("claim-mark").first();
-  await expect(ask.or(stop).or(mark).first()).toBeVisible({ timeout: 60_000 });
-  if (await ask.isVisible()) await ask.click();
+  // A finished check's mark is there but hidden until its sentence is hovered.
+  await expect(ask.or(stop).or(mark).first()).toBeAttached({ timeout: 60_000 });
+  if ((await ask.count()) > 0) await ask.click();
   await expect(stop).toHaveCount(0, { timeout: 240_000 });
   await expect(mark).toBeAttached({ timeout: 60_000 });
   await window.keyboard.press("Escape");

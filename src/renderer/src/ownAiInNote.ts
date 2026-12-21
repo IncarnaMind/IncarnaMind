@@ -950,7 +950,7 @@ export async function askInNote(
     missingProgram.clearAfterSend(mindId);
     if (start.pairing.id !== agent?.id) void preloadAgentsToAsk(mindId);
     if (useNoteColumns.getState().activeByPairing[start.pairing.id] !== start.conversationId) {
-      selectConversation(start.pairing.id, start.conversationId);
+      selectConversation(start.pairing.id, start.conversationId, mindId);
     }
     if (!useNoteAsks.getState().endedByTurn[start.turnId]) {
       askedHere.add(start.turnId);
@@ -1058,7 +1058,7 @@ export async function askInNote(
       putPending(pendingKey, null);
     }
   }
-  selectConversation(start.pairing.id, start.conversationId);
+  selectConversation(start.pairing.id, start.conversationId, mindId);
   if (!alreadyEnded) {
     askedHere.add(start.turnId);
     sentHere.set(start.turnId, recordedAsked);
