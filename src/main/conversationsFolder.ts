@@ -153,6 +153,8 @@ export function realFolder(root: string): string {
   return root;
 }
 
+export { canonicalFolder } from "./canonicalFolder";
+
 const codeOf = (error: unknown) =>
   error instanceof Error && "code" in error ? String(error.code) : "unknown";
 

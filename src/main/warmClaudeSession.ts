@@ -13,8 +13,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
+import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import {
   MAX_LINE_BYTES,
   object,
@@ -349,10 +349,7 @@ export function createWarmClaudePool(
       prompted = true;
       attachModeListener(stdin);
       promptsWritten += 1;
-      writeLine(
-        stdin,
-        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
-      );
+      writeLine(stdin, claudeUserMessage(deliverTurnPrompt(request, "Claude Code")));
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };
 
@@ -370,10 +367,7 @@ export function createWarmClaudePool(
       prompted = true;
       attachModeListener(stdin);
       promptsWritten += 1;
-      writeLine(
-        stdin,
-        claudeUserMessage(request.deliverPrompt ? request.deliverPrompt() : request.prompt),
-      );
+      writeLine(stdin, claudeUserMessage(deliverTurnPrompt(request, "Claude Code")));
       for (const each of held.splice(0)) send(each.id, each.prompt);
     };
 

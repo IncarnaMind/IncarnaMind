@@ -7,11 +7,12 @@
  * config files or child-session hooks.
  */
 import { spawn as spawnNode } from "node:child_process";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiProgress } from "../../src/core/adapters";
+import { InvalidInputError } from "../../src/core/errors";
 import {
   type AcpConversationRun,
   type AcpProgram,
@@ -119,6 +120,7 @@ rl.on("line", (line) => {
       },
     });
     globalThis.__servers = servers;
+    globalThis.__sessionCwd = msg.params?.cwd ?? null;
     return;
   }
   if (msg.method === "session/set_config_option") {
@@ -205,6 +207,20 @@ rl.on("line", (line) => {
   if (msg.method === "session/prompt") {
     const firstServer = globalThis.__servers?.[0]?.name ?? "none";
     const text = msg.params?.prompt?.[0]?.text ?? "";
+    if (text === "echo-cwd") {
+      send({
+        method: "session/update",
+        params: {
+          sessionId: msg.params.sessionId,
+          update: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "cwd=" + String(globalThis.__sessionCwd ?? "") },
+          },
+        },
+      });
+      send({ id: msg.id, result: { stopReason: "end_turn" } });
+      return;
+    }
     if (text === "rate-limit") {
       send({ id: msg.id, error: { code: -32000, message: "429 Too Many Requests" } });
       return;
@@ -337,7 +353,7 @@ rl.on("line", (line) => {
 
 let dir: string;
 let scriptPath: string;
-let starts: { args: string[]; env: Record<string, string> }[];
+let starts: { args: string[]; cwd?: string; env: Record<string, string> }[];
 
 const baseProgram = (extraEnv: Record<string, string> = {}): AcpProgram<AcpConversationRun> => ({
   agent: "GenericAcp",
@@ -384,7 +400,7 @@ beforeEach(async () => {
       args: string[],
       options: { cwd?: string; env?: Record<string, string> },
     ) => {
-      starts.push({ args, env: options.env ?? {} });
+      starts.push({ args, cwd: options.cwd, env: options.env ?? {} });
       const child = spawnNode(process.execPath, [scriptPath, ...args], {
         cwd: options.cwd,
         env: { ...process.env, ...options.env },
@@ -1304,5 +1320,117 @@ describe("general ACP adapter (#4049)", () => {
     });
     expect(JSON.stringify(end)).not.toContain("LEAKED-OLD-QUOTE");
     expect(JSON.stringify(steps)).not.toContain("LEAKED-OLD-QUOTE");
+  });
+
+  // protects=when deliverPrompt throws at initial or queued delivery in acpAdapter, it falls back to deliverPrompt.plain instead of rejecting or sending stale preloaded prompt text (#4253); fails_when=a throwing deliverPrompt rejects the run or leaks the preloaded fallback prompt
+  it("falls back to deliverPrompt.plain when initial or queued deliverPrompt throws (#4253)", async () => {
+    let sendMeanwhile:
+      | ((id: string, prompt: string | (() => string) | { (): string; plain: string }) => void)
+      | null = null;
+    const initialDeliver = Object.assign(
+      () => {
+        throw new Error("initial refusal at delivery");
+      },
+      { plain: "hold-until-permission" },
+    );
+    const queuedDeliver = Object.assign(
+      () => {
+        throw new Error("queued refusal at delivery");
+      },
+      { plain: "plain-queued-followup" },
+    );
+
+    const end = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: dir,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "LEAKED-INITIAL-PRELOAD",
+      deliverPrompt: initialDeliver,
+      session: null,
+      kept: async () => {},
+      own: {
+        meanwhile: (send) => {
+          sendMeanwhile = send;
+        },
+        ask: async () => {
+          sendMeanwhile?.("queued-throwing", queuedDeliver);
+          return "once";
+        },
+      },
+      progress: () => {},
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(end).toEqual({
+      kind: "finished",
+      reply: "via=new server=incarnamind_note reply=plain-queued-followup",
+    });
+    expect(JSON.stringify(end)).not.toContain("LEAKED-INITIAL-PRELOAD");
+  });
+
+  // protects=a request refused as the program is about to take it, as one quoting a Document shared no longer, fails the run and sends nothing (#822, #4253); fails_when=the request built before the refusal goes in its place, which the program would answer
+  it("sends nothing when the request itself is refused at delivery (#822)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const end = await runAcpConversation(GENERIC_PROGRAM, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: "a quote shared no longer",
+        deliverPrompt: Object.assign(
+          () => {
+            throw new InvalidInputError({
+              key: "error.noteAsk.documentNotShared",
+              values: { agent: "OpenCode" },
+            });
+          },
+          { plain: "a quote shared no longer" },
+        ),
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: () => {},
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "failed", reason: "other" });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  // protects=acpAdapter resolves a symlinked conversation folder to its canonical realpath for both child process spawn cwd and ACP session/new cwd (#4253); fails_when=the symlink path leaks into spawn or session/new
+  it("resolves a symlinked cwd to its canonical realpath for spawn and session/new (#4253)", async () => {
+    const realWork = join(dir, "real-conversations");
+    const linkWork = join(dir, "link-conversations");
+    await mkdir(realWork, { recursive: true });
+    await symlink(realWork, linkWork);
+    const expected = await realpath(realWork);
+
+    const end = await runAcpConversation(GENERIC_PROGRAM, {
+      path: "generic-acp",
+      cwd: linkWork,
+      server: { command: "node", args: ["server.js"], env: {} },
+      instructions: "Use tools.",
+      prompt: "echo-cwd",
+      session: null,
+      kept: async () => {},
+      own: { ask: async () => "deny" },
+      progress: () => {},
+      signal: new AbortController().signal,
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(starts[0]?.cwd).toBe(expected);
+    expect(end).toEqual({
+      kind: "finished",
+      reply: `cwd=${expected}`,
+    });
   });
 });

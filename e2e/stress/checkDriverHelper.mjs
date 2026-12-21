@@ -54,7 +54,8 @@ const statesNothing = (text) => {
 function linesWithHandles(passages, preferredRefs) {
   const map = new Map();
   for (const passage of Array.isArray(passages) ? passages : []) {
-    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage);
+    const key = passage?.ref ?? passage?.passageId;
+    if (key && typeof passage.text === "string") map.set(key, passage);
   }
   const ordered =
     Array.isArray(preferredRefs) && preferredRefs.length > 0
@@ -446,14 +447,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     while (readCfg().mode === "wait") await sleep(80);
   }
 
-  let mindId =
+  const mindId =
     prompt.match(/mindId:\s*([^\s)]+)/i)?.[1] ??
     prompt.match(/mindId["':\s]+([^\s"`.,;)]+)/i)?.[1] ??
     "";
-  if (!mindId) {
-    const listed = await callTool("list_minds", {});
-    mindId = listed?.minds?.[0]?.id ?? "";
-  }
   if (!mindId) {
     finish("No Note found to check.");
     return;
