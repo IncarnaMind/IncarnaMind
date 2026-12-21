@@ -1,10 +1,19 @@
 /**
- * Retired built-in-model audit case split from e2e/audit/speed.audit.ts (#4256).
+ * UI audit B2b: typing, stepping through Review, accepting all, and undoing
+ * with 500 changes waiting in the Note through the current User's own AI
+ * proposal flow (#93, #1741).
  */
 import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
-import type { CoreBridge } from "../../src/core/api";
 import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  installOwnAiDriverShim,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
+import {
+  busy,
   cdp,
   cdpMetrics,
   click,
@@ -20,6 +29,32 @@ import {
   tempDir,
 } from "./harness";
 
+const WORDS = [
+  "high",
+  "strong",
+  "wet",
+  "cold",
+  "late",
+  "calm",
+  "deep",
+  "grey",
+  "loud",
+  "slow",
+] as const;
+
+const PARAGRAPH_COUNT = 500;
+const TARGET_CHANGES = PARAGRAPH_COUNT;
+
+function paragraphBefore(index: number): string {
+  const word = WORDS[index % WORDS.length] ?? "high";
+  return `S${index}: old tide ${word}.`;
+}
+
+function paragraphAfter(index: number): string {
+  const word = WORDS[(index + 1) % WORDS.length] ?? "strong";
+  return `S${index}: new wave ${word}!`;
+}
+
 async function typeFor(window: Page, chars: number) {
   const text =
     "The harbour survey confirmed that spring tides reach their highest mark two days after the new moon. ";
@@ -29,84 +64,64 @@ async function typeFor(window: Page, chars: number) {
   }
 }
 
-function busy(
-  a: Record<string, number> | null,
-  b: Record<string, number> | null,
-): Record<string, number> | null {
-  if (!a || !b) return null;
-  const diff = (k: string) => Math.round(((b[k] ?? 0) - (a[k] ?? 0)) * 1000);
-  return {
-    scriptMs: diff("ScriptDuration"),
-    layoutMs: diff("LayoutDuration"),
-    recalcStyleMs: diff("RecalcStyleDuration"),
-    taskMs: diff("TaskDuration"),
-    layouts: Math.round((b.LayoutCount ?? 0) - (a.LayoutCount ?? 0)),
-    recalcs: Math.round((b.RecalcStyleCount ?? 0) - (a.RecalcStyleCount ?? 0)),
-    jsHeapMb: Math.round((b.JSHeapUsedSize ?? 0) / 1024 / 1024),
-  };
-}
-
-// Shorten applies at once now, so no changes wait for `changes-foot-position` to count (#2926).
-test.fixme("B2b typing with 500 changes from Edit with AI waiting in the Mind (#93)", async () => {
+test("B2b typing and review with 500 changes waiting in the Note (#93, #1741)", async () => {
   test.setTimeout(10 * 60_000);
   const dataDir = tempDir("data");
-  const app = await launch(dataDir, { fakeChat: true, readyTestId: "plus-menu" });
+  const binDir = tempDir("bin");
+  const scenarioDir = tempDir("scenario");
+  const shim = await installOwnAiDriverShim(binDir);
+  const app = await launch(dataDir, {
+    ownAi: shim,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    readyTestId: "plus-menu",
+  });
   const { window } = app;
   try {
     await sealShell(app.app);
-    await window.evaluate(async () => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await bridge.saveChatProvider({ kind: "ollama", modelId: "fake-model" });
-    });
+    await assertNoBuiltInChatModel(window);
+    await connectOwnAiStandIn(window);
     await click(window, window.getByTestId("plus-menu"));
     await click(window, window.getByTestId("plus-new-mind"));
-    await click(window, window.getByTestId("mind-editor"));
-    await window.getByTestId("mind-editor").evaluate((dom) => {
-      const { view } = (dom as unknown as { editor: Editor }).editor;
-      const words = [
-        "high",
-        "strong",
-        "wet",
-        "cold",
-        "late",
-        "calm",
-        "deep",
-        "grey",
-        "loud",
-        "slow",
-      ];
-      let html = "";
-      for (let n = 0; n < 50; n++) {
-        html += `<p>${words.map((word, i) => `At site ${n} mark ${i} the tide was very ${word}`).join(", ")}.</p>`;
-      }
-      view.pasteHTML(html);
+    const editor = window.getByTestId("mind-editor");
+    await click(window, editor.locator("h1"));
+    await window.keyboard.type("Harbour tide survey");
+    await window.keyboard.press("Enter");
+    await editor.evaluate(
+      (dom, paragraphs) => {
+        const { view } = (dom as unknown as { editor: Editor }).editor;
+        view.pasteHTML(paragraphs.map((text) => `<p>${text}</p>`).join(""));
+      },
+      Array.from({ length: PARAGRAPH_COUNT }, (_, n) => paragraphBefore(n)),
+    );
+    await expect(editor.locator(":scope > p")).toHaveCount(PARAGRAPH_COUNT, { timeout: 15_000 });
+
+    // Propose 500 paragraph changes (>50% of the Note's words rewritten in one turn, so all
+    // 500 changes wait in Review with the changes foot bar visible).
+    const changes = Array.from({ length: PARAGRAPH_COUNT }, (_, idx) => ({
+      paragraph: `¶${idx + 1}`,
+      text: paragraphAfter(idx),
+    }));
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes,
     });
-    const paragraphs = window.getByTestId("mind-editor").locator(":scope > p");
-    for (const [first, end, count] of [
-      [0, 24, 250],
-      [25, 49, 500],
-    ] as const) {
-      await paragraphs
-        .nth(first)
-        .evaluate((element) => element.scrollIntoView({ block: "center" }));
-      await click(window, paragraphs.nth(first), { x: 1, y: 12 });
-      await paragraphs.nth(end).evaluate((element) => element.scrollIntoView({ block: "center" }));
-      const box = await paragraphs.nth(end).boundingBox();
-      await window.keyboard.down("Shift");
-      await click(window, paragraphs.nth(end), {
-        x: (box?.width ?? 2) - 2,
-        y: (box?.height ?? 24) - 12,
-      });
-      await window.keyboard.up("Shift");
-      await click(window, window.getByTestId("selection-action-shorten"));
-      await expect(window.getByTestId("changes-foot-position")).toContainText(`of ${count}`, {
-        timeout: 60_000,
-      });
-    }
+    await askNoteOwnAi(window, "Rewrite all 500 survey paragraphs with the updated gauge wording");
+
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 60_000 });
+    await expect(window.getByTestId("changes-foot-position")).toHaveText(
+      new RegExp(`(of |\\/)${TARGET_CHANGES}$`),
+      { timeout: 60_000 },
+    );
+    const inlineDeletes = await editor.locator("del.proposal-delete").count();
+    const inlineInserts = await editor.locator("ins.proposal-insert").count();
+    const footPosition = (await window.getByTestId("changes-foot-position").textContent()) ?? "";
+    expect(inlineInserts).toBeGreaterThanOrEqual(TARGET_CHANGES);
+
     const session = await cdp(window);
     await installKeyLatency(window);
 
-    const middle = window.getByTestId("mind-editor").locator(":scope > p").nth(25);
+    // Type in the middle of the Note while all 500 changes are drawn and waiting.
+    const middle = editor.locator(":scope > p").nth(Math.floor(PARAGRAPH_COUNT / 2));
     await middle.evaluate((element) => element.scrollIntoView({ block: "center" }));
     await click(window, middle, { x: 20 });
     await window.keyboard.press("End");
@@ -116,18 +131,39 @@ test.fixme("B2b typing with 500 changes from Edit with AI waiting in the Mind (#
     await typeFor(window, 160);
     const frames = await stopFrames();
     record("speed.typing.proposals500", {
+      changeCount: inlineInserts,
+      inlineDeletes,
+      footPosition,
       ...(await takeKeyLatency(window)),
       frames,
       mainThread: busy(m0, await cdpMetrics(session)),
     });
     await shot(window, "B11-proposals-500");
 
-    const started = Date.now();
+    // Step through Review in the changes foot bar.
+    const beforeStep = (await window.getByTestId("changes-foot-position").textContent()) ?? "";
+    const stepStarted = Date.now();
+    await click(window, window.getByTestId("changes-foot-next"));
+    await expect(window.getByTestId("changes-foot-position")).not.toHaveText(beforeStep, {
+      timeout: 15_000,
+    });
+    record("speed.proposals500.reviewStepMs", Date.now() - stepStarted);
+
+    // Accept all waiting changes, then Undo to verify the restore path under the same load.
+    const acceptStarted = Date.now();
     await click(window, window.getByTestId("proposals-accept-all"));
-    await expect(window.getByTestId("proposals-bar")).toHaveCount(0, { timeout: 30_000 });
-    record("speed.proposals500.acceptAllMs", Date.now() - started);
+    await expect(window.getByTestId("changes-foot-bar")).toHaveCount(0, { timeout: 30_000 });
+    record("speed.proposals500.acceptAllMs", Date.now() - acceptStarted);
+
+    const undoStarted = Date.now();
+    await click(window, editor);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(window.getByTestId("changes-foot-bar")).toBeVisible({ timeout: 30_000 });
+    record("speed.proposals500.undoMs", Date.now() - undoStarted);
   } finally {
     await close(app);
     removeDir(dataDir);
+    removeDir(binDir);
+    removeDir(scenarioDir);
   }
 });

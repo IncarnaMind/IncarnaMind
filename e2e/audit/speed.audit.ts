@@ -564,6 +564,12 @@ test("B1 startup: cold (fresh data folder) and warm, 3× each", async () => {
     warmFcpMedian: pick(warm, "toFirstContentfulPaintMs"),
     warmInteractiveMedian: pick(warm, "toInteractiveMs"),
     warmAnswerShownMedian: pick(warm, "answerShownMs"),
+    readiness: {
+      coldReadyTestId: "plus-menu",
+      warmReadyTestId: "mind-editor",
+      restoreContract:
+        "Restores the front Note and its verified Citations directly on relaunch (#3819, #3937)",
+    },
   });
   removeDir(dataDir);
   removeDir(root);
@@ -819,6 +825,7 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, and a warm start", 
     const dialog = window.getByTestId("link-folder-dialog");
     const previewStarted = Date.now();
     await expect(dialog.getByTestId("link-folder-files")).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByTestId("link-folder-files")).toContainText("2,000");
     const previewMs = Date.now() - previewStarted;
     await shot(window, "B20-link-2000-dialog");
     const stopLag = await startMainLag(app.app);
@@ -827,6 +834,9 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, and a warm start", 
     const stopFrames = await startFrames(window);
     const linkStarted = Date.now();
     await click(window, dialog.getByTestId("link-folder-confirm"));
+    // Linking opens All on the newly linked folder (#763); return to the Note tab as a person does.
+    await expect(window.getByTestId("all-page")).toBeVisible({ timeout: 30_000 });
+    await click(window, window.getByTestId("mind-tab").first());
     await click(window, window.getByTestId("mind-editor"));
     await typeFor(window, 120);
     const typingWhileIndexing = await takeKeyLatency(window);
@@ -889,7 +899,8 @@ test("B3 2,000 Documents: linking, the sidebar, the Library, and a warm start", 
     );
     record("speed.memory.after2000", await memory(app.app));
 
-    // Typing in the Mind with 2,000 Documents in the sidebar, after indexing.
+    // Typing in the Mind with 2,000 Documents in the Library, after indexing.
+    await click(window, window.getByTestId("mind-tab").first());
     await click(window, window.getByTestId("mind-editor"));
     await window.keyboard.press("End");
     await takeKeyLatency(window);
