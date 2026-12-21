@@ -21,11 +21,11 @@ import {
 } from "./conversationFilesPagedText";
 import type { ConversationFileEntry } from "./conversationFilesPlan";
 import type { HeldLayout } from "./conversationFilesPublish";
-import { taggedData } from "./preloadedRequest";
+import { CLOSEST_PLACES_DATA_TAG, taggedData } from "./preloadedRequest";
 
+export { CLOSEST_PLACES_DATA_TAG };
 export const MAX_CLOSEST_PLACES = 5;
 export const MAX_PLACE_EXCERPT_CHARS = 240;
-export const CLOSEST_PLACES_DATA_TAG = "closest-places-data";
 
 const CANDIDATE_FETCH_LIMIT = 15;
 

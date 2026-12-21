@@ -240,50 +240,47 @@ export function setupOwnAiChecks(ctx: Stage33) {
     folderDocuments: (pairingId, folderIds, mindId) =>
       agents.folderDocuments(pairingId, folderIds, mindId, { hosted: true }),
   });
-  const { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs } =
-    createCoreConversationFiles({
-      adapters,
-      db,
-      agents,
-      mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
-      resolveScope,
-      documentWalls: () => wall.walledByDocument(),
-      askScope: resolveAskScope,
-      library,
-      documents,
-      liveTranscripts: () =>
-        snapshotLiveMeetingTranscripts({
-          meetings: meetings.list(),
-          minds: minds.list(),
-          docById: new Map(documents.rows().map((row) => [row.id, row])),
-          transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
-          confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
-          linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
-          speakersOf: (documentId) => documents.speakersOf(documentId),
-          formatUnits: formatDocumentUnitsText,
-        }),
-      minds,
-      mindMarkdown: agentMarkdown,
-      activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
-      mayHoldFiles: (pairingId) =>
-        !embedding.localOnly() &&
-        agents
-          .settings()
-          .pairings.some(
-            (p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p)),
-          ),
-      onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
-      lifetime: lifetime.signal,
-      filesClosing: filesClosing.signal,
-      filesWork: filesClosing.flows,
-      events,
-    });
+  const files = createCoreConversationFiles({
+    adapters,
+    db,
+    agents,
+    mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+    resolveScope,
+    documentWalls: () => wall.walledByDocument(),
+    askScope: resolveAskScope,
+    library,
+    documents,
+    mindIndex: ctx.mindIndex,
+    liveTranscripts: () =>
+      snapshotLiveMeetingTranscripts({
+        meetings: meetings.list(),
+        minds: minds.list(),
+        docById: new Map(documents.rows().map((row) => [row.id, row])),
+        transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
+        confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
+        linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
+        speakersOf: (documentId) => documents.speakersOf(documentId),
+        formatUnits: formatDocumentUnitsText,
+      }),
+    minds,
+    mindMarkdown: agentMarkdown,
+    activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
+    mayHoldFiles: (pairingId) =>
+      !embedding.localOnly() &&
+      agents
+        .settings()
+        .pairings.some((p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p))),
+    onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
+    lifetime: lifetime.signal,
+    filesClosing: filesClosing.signal,
+    filesWork: filesClosing.flows,
+    events,
+  });
   return {
     allowDocumentQuote,
     allowFixQuote,
     checkItems,
-    conversationFiles,
-    conversationFilesClear,
+    ...files,
     everInstalledOwnAi,
     fixQuoteVerifiable,
     hosted,
@@ -293,9 +290,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     isTickedOnlyOwnAi,
     noModelForChecks,
     noteCheckShares,
-    nowMs,
     ownAiChecks,
-    reportClearLeftBehind,
     resolveAskScope,
     withWholeTableRelease,
   };

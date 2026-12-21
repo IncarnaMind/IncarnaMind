@@ -783,9 +783,20 @@ describe("closestPlaces (#4854)", () => {
         });
 
       for (const withVectors of [false, true]) {
-        expect((await run("hello", withVectors)).hits).toEqual([]);
-        expect((await run("make this shorter", withVectors)).hits).toEqual([]);
-        expect((await run("继续", withVectors)).hits).toEqual([]);
+        for (const nonDoc of [
+          "hello",
+          "你好",
+          "make this shorter",
+          "写短一点",
+          "continue",
+          "继续",
+          "add two sentences at the end",
+          "在结尾加两句话",
+          "rewrite this as six points",
+          "改写成六点",
+        ]) {
+          expect((await run(nonDoc, withVectors)).hits, nonDoc).toEqual([]);
+        }
         const real = await run("palladium catalyst warranty", withVectors);
         expect(real.hits[0]?.documentId).toBe("doc-0");
       }
@@ -799,12 +810,42 @@ describe("closestPlaces (#4854)", () => {
       const peakHits = [{ seq: 99, score: 0.85 }, ...flatHits];
       expect(filterCloseVectorHits(peakHits).map((h) => h.seq)).toEqual([99]);
 
-      // Keyword closeness unit boundary check.
+      // Keyword closeness unit boundary check (corpusRows=100 => maxIdf≈4.195).
       expect(isKeywordHitClose({ matchedTerms: 0, bm25Score: -5, corpusRows: 100 })).toBe(false);
-      expect(isKeywordHitClose({ matchedTerms: 1, bm25Score: -1.1, corpusRows: 100 })).toBe(false);
-      expect(isKeywordHitClose({ matchedTerms: 1, bm25Score: -2.2, corpusRows: 100 })).toBe(true);
-      expect(isKeywordHitClose({ matchedTerms: 2, bm25Score: -0.9, corpusRows: 100 })).toBe(true);
-      expect(isKeywordHitClose({ matchedTerms: 1, bm25Score: -0.28, corpusRows: 2 })).toBe(true);
+      expect(isKeywordHitClose({ matchedTerms: 1, bm25Score: -9.05, corpusRows: 100 })).toBe(false);
+      // 2/2 common terms ("make this shorter"): norm = 4.7/4.195 = 1.12 < 1.40 -> false.
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 2, bm25Score: -4.7, corpusRows: 100 }),
+      ).toBe(false);
+      // 2/4 partial overlap ("add two sentences at the end"): norm = 6.7/4.195 = 1.60 < 1.75 -> false.
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 4, bm25Score: -6.7, corpusRows: 100 }),
+      ).toBe(false);
+      // 2/3 specific terms: norm = 6.2/4.195 = 1.48 >= 1.40 -> true.
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 3, bm25Score: -6.2, corpusRows: 100 }),
+      ).toBe(true);
+      // 2/5 very rare terms: norm = 8.0/4.195 = 1.91 >= 1.75 -> true.
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 5, bm25Score: -8.0, corpusRows: 100 }),
+      ).toBe(true);
+      // Single-Document corpus where topic words collapse IDF: high coverage still passes.
+      expect(
+        isKeywordHitClose({
+          matchedTerms: 4,
+          queryTermCount: 5,
+          bm25Score: -0.01,
+          corpusRows: 20,
+          scopedDocuments: 1,
+        }),
+      ).toBe(true);
+      // Tiny corpus (< 5 rows): 2/4 fails, 2/2 passes.
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 4, bm25Score: -0.5, corpusRows: 3 }),
+      ).toBe(false);
+      expect(
+        isKeywordHitClose({ matchedTerms: 2, queryTermCount: 2, bm25Score: -0.5, corpusRows: 2 }),
+      ).toBe(true);
     } finally {
       db.close();
     }
@@ -952,31 +993,34 @@ describe("closestPlaces (#4854)", () => {
       const foundLine = copy.split("\n").findIndex((l) => l.includes("Neodymium magnet")) + 1;
       expect(foundLine).toBe(7);
 
-      // Common chatter returns 0 places even across 2,000 Documents containing 'make' and '继续'.
+      // All 5 required non-document/edit queries in EN & ZH return 0 places across 2,000 Documents.
       const chatterStart = performance.now();
-      const chatter = await searchClosestPassages({
-        db,
-        query: "make this shorter",
-        documentIds: allIds,
-        limit: 5,
-        modelId: "none",
-        searchScope: (docIds, sources) => readCache.searchScope(docIds, sources),
-        localQueryVector: async () => null,
-        searchVectors: () => [],
-      });
-      const zhChatter = await searchClosestPassages({
-        db,
-        query: "继续",
-        documentIds: allIds,
-        limit: 5,
-        modelId: "none",
-        searchScope: (docIds, sources) => readCache.searchScope(docIds, sources),
-        localQueryVector: async () => null,
-        searchVectors: () => [],
-      });
+      const nonDocQueries = [
+        "hello",
+        "你好",
+        "make this shorter",
+        "写短一点",
+        "continue",
+        "继续",
+        "add two sentences at the end",
+        "在结尾加两句话",
+        "rewrite this as six points",
+        "改写成六点",
+      ];
+      for (const q of nonDocQueries) {
+        const res = await searchClosestPassages({
+          db,
+          query: q,
+          documentIds: allIds,
+          limit: 5,
+          modelId: "none",
+          searchScope: (docIds, sources) => readCache.searchScope(docIds, sources),
+          localQueryVector: async () => null,
+          searchVectors: () => [],
+        });
+        expect(res.hits, q).toEqual([]);
+      }
       const chatterMs = performance.now() - chatterStart;
-      expect(chatter.hits).toEqual([]);
-      expect(zhChatter.hits).toEqual([]);
       expect(chatterMs).toBeLessThan(2000);
 
       // Confirm local-only guard skips cloud embedder completely.
@@ -998,7 +1042,7 @@ describe("closestPlaces (#4854)", () => {
       expect(cloudRes.hits[0]?.documentId).toBe(`d-${targetIndex}`);
 
       console.info(
-        `[closestPlaces 2000-doc benchmark] hit=${elapsedMs.toFixed(1)}ms chatter(2x)=${chatterMs.toFixed(1)}ms`,
+        `[closestPlaces 2000-doc benchmark] hit=${elapsedMs.toFixed(1)}ms chatter(10x)=${chatterMs.toFixed(1)}ms`,
       );
     } finally {
       db.close();

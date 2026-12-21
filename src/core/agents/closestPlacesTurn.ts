@@ -4,7 +4,7 @@
  * still running when the program is ready, and logs only duration and counts (never query text).
  */
 import type { Logger } from "../adapters";
-import type { NoteRequestPurpose } from "../api";
+import type { NoteRequestPurpose, SearchScope } from "../api";
 import {
   type ClosestPlacesResolveDeps,
   type ClosestPlacesResult,
@@ -26,6 +26,21 @@ export interface ClosestPlacesEligibility {
   readonly wholeNoteCheck?: boolean;
   readonly reach: ConversationReachSnapshot;
   readonly mindId: string;
+}
+
+export interface ClosestPlacesTurnRequest {
+  readonly conversationId: string;
+  readonly pairingId: string;
+  readonly mindId: string;
+  readonly query: string;
+  readonly scope?: SearchScope;
+  readonly allDocuments?: boolean;
+  readonly purpose?: NoteRequestPurpose;
+  readonly quote: string;
+  readonly hasSelection?: boolean;
+  readonly hasNarrowCheck?: boolean;
+  readonly hasQuoteCheck?: boolean;
+  readonly wholeNoteCheck?: boolean;
 }
 
 /**
@@ -62,7 +77,7 @@ const NOOP_HANDLE: ClosestPlacesTurnHandle = {
 
 /**
  * Starts the local scoped search immediately without awaiting it, resolving lines synchronously
- * once both the search and file layout have completed. Never logs query or Document text.
+ * against the live layout and reach at preview/delivery time. Never logs query or Document text.
  */
 export function startClosestPlacesForTurn(
   input: ClosestPlacesEligibility & {
@@ -86,7 +101,6 @@ export function startClosestPlacesForTurn(
   let layoutDone = false;
   let logged = false;
   let snapshot: ClosestSearchSnapshot | null = null;
-  let resolved: ClosestPlacesResult | null | undefined;
 
   const logOnce = (fields: Record<string, number | boolean | string>) => {
     if (logged) return;
@@ -94,14 +108,14 @@ export function startClosestPlacesForTurn(
     deps.log?.info("agents.closestPlaces.done", fields);
   };
 
+  // Always validate against the current saved layout, live reach, and live document hashes/note
+  // text so a file that changed or left reach before prompt delivery is updated or omitted (#4854).
   const resolveNow = (): ClosestPlacesResult | null => {
     if (cancelled || !layoutDone || snapshot === null) return null;
-    if (resolved !== undefined) return resolved;
     const saved = deps.savedLayout();
     const liveReach = deps.reachNow?.() ?? input.reach;
     const result = resolveClosestPlaces(snapshot, saved, liveReach, deps, limit);
-    resolved = result.places.length > 0 ? result : null;
-    return resolved;
+    return result.places.length > 0 ? result : null;
   };
 
   void Promise.resolve()
@@ -115,7 +129,6 @@ export function startClosestPlacesForTurn(
       (result) => {
         if (cancelled || delivered) return;
         snapshot = result;
-        if (layoutDone) resolveNow();
       },
       (error: unknown) => {
         if (cancelled) return;
@@ -133,7 +146,6 @@ export function startClosestPlacesForTurn(
   return {
     layoutReady() {
       layoutDone = true;
-      if (snapshot !== null && !cancelled && !delivered) resolveNow();
     },
 
     peekIfReady() {
@@ -164,5 +176,51 @@ export function startClosestPlacesForTurn(
     cancel() {
       cancelled = true;
     },
+  };
+}
+
+/** Wires `startClosestPlacesForTurn` onto `createCoreConversationFilesHooks` (#4854). */
+export function createClosestPlacesStarter(
+  deps: ClosestPlacesSearchDeps &
+    ClosestPlacesResolveDeps & {
+      reach(
+        pairingId: string,
+        mindId: string,
+        scope?: SearchScope,
+        allDocuments?: boolean,
+      ): ConversationReachSnapshot;
+      savedLayout(conversationId: string): HeldLayout | undefined;
+      log?: Logger;
+    },
+) {
+  return (request: ClosestPlacesTurnRequest): ClosestPlacesTurnHandle => {
+    const reachAt = () =>
+      deps.reach(request.pairingId, request.mindId, request.scope, request.allDocuments);
+    return startClosestPlacesForTurn(
+      {
+        query: request.query,
+        mindId: request.mindId,
+        reach: reachAt(),
+        purpose: request.purpose,
+        quote: request.quote,
+        hasSelection: request.hasSelection,
+        hasNarrowCheck: request.hasNarrowCheck,
+        hasQuoteCheck: request.hasQuoteCheck,
+        wholeNoteCheck: request.wholeNoteCheck,
+      },
+      {
+        searchDocuments: deps.searchDocuments,
+        ...(deps.searchNotes && { searchNotes: deps.searchNotes }),
+        ...(deps.nowMs && { nowMs: deps.nowMs }),
+        readUnits: deps.readUnits,
+        ...(deps.speakersOf && { speakersOf: deps.speakersOf }),
+        ...(deps.readFallbackPassages && { readFallbackPassages: deps.readFallbackPassages }),
+        ...(deps.currentDocumentHash && { currentDocumentHash: deps.currentDocumentHash }),
+        readNoteText: deps.readNoteText,
+        savedLayout: () => deps.savedLayout(request.conversationId),
+        reachNow: reachAt,
+        ...(deps.log && { log: deps.log }),
+      },
+    );
   };
 }

@@ -7,7 +7,8 @@
  * score-based closeness rule so rank order alone never surfaces unrelated Passages.
  */
 import type { Database } from "../storage";
-import { keywordQuery, keywordTerms, keywordText } from "./keywords";
+import { countMatchedTerms, filterCloseVectorHits, isKeywordHitClose } from "./closestCloseness";
+import { keywordQuery, keywordTerms } from "./keywords";
 import {
   DOCUMENT_NAME_WEIGHT,
   distinctPassages,
@@ -18,17 +19,7 @@ import {
 import { passageCatalog } from "./searchCatalog";
 import type { VectorHit } from "./vectors";
 
-/** Minimum -bm25 magnitude for a single matched term once the index holds enough rows for IDF. */
-export const MIN_SINGLE_TERM_BM25 = 1.8;
-/** Below this row count, FTS5's IDF cannot reach `MIN_SINGLE_TERM_BM25` even for unique terms. */
-export const MIN_IDF_CORPUS_ROWS = 5;
-/** Minimum cosine similarity for a local vector hit on wide-spread embedding spaces. */
-export const MIN_VECTOR_SCORE = 0.35;
-/** Background floor above which cosine scores sit in a narrow cone (e.g. multilingual-e5-small). */
-export const NARROW_CONE_BACKGROUND = 0.6;
-/** Minimum cosine similarity and margin above background for narrow-cone embedding spaces. */
-export const NARROW_CONE_MIN_SCORE = 0.78;
-export const NARROW_CONE_MIN_MARGIN = 0.04;
+export * from "./closestCloseness";
 
 const KEYWORD_CANDIDATE_POOL = HYBRID_CANDIDATES * 2;
 
@@ -49,53 +40,6 @@ export interface ClosestPassageHit {
 export interface ClosestPassagesResult {
   readonly hits: readonly ClosestPassageHit[];
   readonly unsearchedDocuments: number;
-}
-
-/** Counts how many distinct query terms appear as exact tokens/phrases in `indexedText`. */
-export function countMatchedTerms(terms: readonly string[], ...texts: readonly string[]): number {
-  if (terms.length === 0) return 0;
-  const haystacks = texts.filter((each) => each !== "").map((each) => ` ${keywordText(each)} `);
-  if (haystacks.length === 0) return 0;
-  let matched = 0;
-  for (const term of terms) {
-    const needle = ` ${term} `;
-    if (haystacks.some((haystack) => haystack.includes(needle))) matched += 1;
-  }
-  return matched;
-}
-
-/**
- * Whether an FTS5 keyword hit is genuinely close rather than a casual hit on one common word.
- *
- * - Two or more distinct non-stopword query terms matching in the Passage (or its Document name)
- *   always counts as close.
- * - A single matched term counts as close when `-bm25 >= MIN_SINGLE_TERM_BM25` (specific/rare or
- *   repeated), or when the index has fewer than `MIN_IDF_CORPUS_ROWS` rows so IDF is small.
- */
-export function isKeywordHitClose(input: {
-  readonly matchedTerms: number;
-  readonly bm25Score: number;
-  readonly corpusRows: number;
-}): boolean {
-  if (input.matchedTerms <= 0) return false;
-  if (input.matchedTerms >= 2) return true;
-  if (input.corpusRows < MIN_IDF_CORPUS_ROWS) return input.bm25Score < 0;
-  return -input.bm25Score >= MIN_SINGLE_TERM_BM25;
-}
-
-/**
- * Keeps only local vector hits that stand meaningfully close to the query rather than taking the
- * top K of rank order regardless of similarity.
- */
-export function filterCloseVectorHits(hits: readonly VectorHit[]): VectorHit[] {
-  if (hits.length === 0) return [];
-  const background = hits.length >= 10 ? (hits[hits.length - 1]?.score ?? 0) : 0;
-  const narrowCone = hits.length >= 10 && background >= NARROW_CONE_BACKGROUND;
-  return hits.filter((hit) =>
-    narrowCone
-      ? hit.score >= NARROW_CONE_MIN_SCORE && hit.score - background >= NARROW_CONE_MIN_MARGIN
-      : hit.score >= MIN_VECTOR_SCORE,
-  );
 }
 
 interface ScopedKeywordHit {
@@ -284,7 +228,14 @@ export async function searchClosestPassages(deps: {
     if (!row) return false;
     const matchedTerms = countMatchedTerms(terms, row.text, row.document_name);
     const corpusRows = hit.textScore !== null ? totalPassages : totalDocs;
-    return isKeywordHitClose({ matchedTerms, bm25Score: hit.score, corpusRows });
+    const bm25Score = hit.textScore !== null ? hit.score : (hit.nameScore ?? hit.score);
+    return isKeywordHitClose({
+      matchedTerms,
+      queryTermCount: terms.length,
+      bm25Score,
+      corpusRows,
+      scopedDocuments: scope.length,
+    });
   });
 
   const rawVector = vector ? deps.searchVectors(vector, HYBRID_CANDIDATES, scope) : [];
@@ -327,4 +278,47 @@ export async function searchClosestPassages(deps: {
     });
   }
   return { hits, unsearchedDocuments };
+}
+
+/** Factory used by `createDocuments` for local scoped closest-Passage search (#4854). */
+export function createClosestPassages(ctx: {
+  readonly db: Database;
+  readonly searchScope: (
+    documentIds: readonly string[] | undefined,
+    sources: boolean,
+  ) => string[] | undefined;
+  readonly vectors: {
+    search(query: Float32Array, limit: number, documentIds?: readonly string[]): VectorHit[];
+  };
+  readonly queryVector: (
+    text: string,
+    mode: "hybrid",
+    silent: boolean,
+  ) => Promise<Float32Array | null>;
+  readonly state: () => {
+    readonly model: { readonly id: string; isLocal?(): boolean };
+    readonly closed: boolean;
+  };
+}) {
+  return (
+    query: string,
+    documentIds: readonly string[],
+    limit = 12,
+  ): Promise<ClosestPassagesResult> => {
+    const { model } = ctx.state();
+    return searchClosestPassages({
+      db: ctx.db,
+      query,
+      documentIds,
+      limit,
+      modelId: model.id,
+      searchScope: ctx.searchScope,
+      localQueryVector: async (text) => {
+        if (model.isLocal?.() === false || ctx.state().closed) return null;
+        const vec = await ctx.queryVector(text, "hybrid", true);
+        return ctx.state().closed ? null : vec;
+      },
+      searchVectors: (vector, count, scope) => ctx.vectors.search(vector, count, scope),
+    });
+  };
 }

@@ -238,6 +238,7 @@ export function conversationFilesPromptOf(
   scope: AgentNoteSearchScope | null,
   options?: ConversationFilesPromptOptions,
   preloadedNote?: PreloadedNotePrompt,
+  preloadedClosestPlaces?: readonly string[],
 ): string {
   const dir = options?.libraryDir ?? CONVERSATION_LIBRARY_DIR;
   const unavailable = options?.filesUnavailable === true;
@@ -283,6 +284,9 @@ export function conversationFilesPromptOf(
       : preloadedNoteLines(preloadedNote)),
     ...filesMeetingLines(meeting, dir),
     ...(unavailable ? [] : filesScopeLines(scope, dir)),
+    ...(unavailable || quote !== "" || wholeNoteCheck || preloadedCheckTask !== undefined
+      ? []
+      : (preloadedClosestPlaces ?? [])),
     ...(checkAsItLands
       ? [
           "The following instructions apply to checking what you write as it lands.",

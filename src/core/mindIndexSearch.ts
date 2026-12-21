@@ -137,7 +137,15 @@ export function searchScopedMindBlocks(
   const hits: ClosestMindBlockHit[] = [];
   for (const row of rows) {
     const matchedTerms = countMatchedTerms(terms, row.text, row.title);
-    if (!isKeywordHitClose({ matchedTerms, bm25Score: row.score, corpusRows: totalBlocks })) {
+    if (
+      !isKeywordHitClose({
+        matchedTerms,
+        queryTermCount: terms.length,
+        bm25Score: row.score,
+        corpusRows: totalBlocks,
+        scopedDocuments: scopedIds.length,
+      })
+    ) {
       continue;
     }
     hits.push({

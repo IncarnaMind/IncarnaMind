@@ -95,7 +95,7 @@ import {
   purgeStagedBeforeRemove,
   readStoredPages,
 } from "./chunkedRecord";
-import { type ClosestPassagesResult, searchClosestPassages } from "./closestSearch";
+import { createClosestPassages } from "./closestSearch";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
@@ -4423,26 +4423,13 @@ export function createDocuments(options: DocumentsOptions) {
       return passagesBySeq(db, fuseRankings(lists, limit, keywordOnly));
     },
 
-    /** Local scoped closest Passages for pre-seeding Note requests (#4854): never sends off-device. */
-    closestPassages(
-      query: string,
-      documentIds: readonly string[],
-      limit = 12,
-    ): Promise<ClosestPassagesResult> {
-      return searchClosestPassages({
-        db,
-        query,
-        documentIds,
-        limit,
-        modelId: model.id,
-        searchScope,
-        localQueryVector: (text) =>
-          model.isLocal?.() === false
-            ? Promise.resolve(null)
-            : whileOpen(() => closed, queryVector(text, "hybrid", true)),
-        searchVectors: (vector, count, scope) => vectors.search(vector, count, scope),
-      });
-    },
+    closestPassages: createClosestPassages({
+      db,
+      searchScope,
+      vectors,
+      queryVector,
+      state: () => ({ model, closed }),
+    }),
 
     batesHolders,
 

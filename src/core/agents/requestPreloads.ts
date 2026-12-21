@@ -2,24 +2,29 @@ import type { OwnAiDeliverPrompt } from "../adapters";
 import { formatAcpFirstPrompt } from "./acpFirstPrompt";
 import { requestBytesFor } from "./hostResultLimits";
 
-/** Which of what was prepared for a Note's request goes into it (#4213, #4341, #4852). */
+/** Which of what was prepared for a Note's request goes into it (#4213, #4341, #4852, #4854). */
 export interface RequestPreloads {
   readonly note: boolean;
   readonly transcript: boolean;
   readonly offer: boolean;
+  readonly places?: boolean;
 }
 
-export const NO_PRELOADS: RequestPreloads = { note: false, transcript: false, offer: false };
+export const NO_PRELOADS: RequestPreloads = {
+  note: false,
+  transcript: false,
+  offer: false,
+};
 
 const utf8 = new TextEncoder();
 
 /**
- * What of a request's prepared Note text, Transcript and check offer goes to `client`: all of it,
- * unless the request as the program is first sent it, its instructions wrapped in, would reach or
- * exceed `requestBytesFor` (it must stay strictly under that limit). Drops Note text before
- * dropping a Transcript or check offer so a Transcript is never lost for Note text, then falls
- * back to the check offer or Note text alone so nothing goes in part (#4341, #4852). `requestWith`
- * only builds the request.
+ * What of a request's prepared Note text, Transcript, check offer and closest places goes to
+ * `client`: all of it, unless the request as the program is first sent it, its instructions
+ * wrapped in, would reach or exceed `requestBytesFor` (it must stay strictly under that limit).
+ * Drops closest places first, then Note text before Transcript or check offer, then falls back to
+ * the check offer, Note text, or closest places alone so nothing goes in part (#4341, #4852,
+ * #4854). `requestWith` only builds the request.
  */
 export function preloadsThatFit(
   client: string,
@@ -28,27 +33,46 @@ export function preloadsThatFit(
   requestWith: (preloads: RequestPreloads) => string,
 ): RequestPreloads {
   const most = requestBytesFor(client);
-  if (most === undefined || (!prepared.note && !prepared.transcript && !prepared.offer)) {
+  const hasPlaces = prepared.places === true;
+  if (
+    most === undefined ||
+    (!prepared.note && !prepared.transcript && !prepared.offer && !hasPlaces)
+  ) {
     return prepared;
   }
+  const withPlaces = (
+    base: { note: boolean; transcript: boolean; offer: boolean },
+    places: boolean,
+  ): RequestPreloads => (prepared.places === undefined ? base : { ...base, places });
   const fits = (preloads: RequestPreloads) =>
     utf8.encode(formatAcpFirstPrompt(instructions, requestWith(preloads))).length < most;
   if (fits(prepared)) return prepared;
   const candidates: RequestPreloads[] = [
+    ...(hasPlaces && (prepared.note || prepared.transcript || prepared.offer)
+      ? [
+          withPlaces(
+            { note: prepared.note, transcript: prepared.transcript, offer: prepared.offer },
+            false,
+          ),
+        ]
+      : []),
     ...(prepared.note && (prepared.transcript || prepared.offer)
-      ? [{ note: false, transcript: prepared.transcript, offer: prepared.offer }]
+      ? [withPlaces({ note: false, transcript: prepared.transcript, offer: prepared.offer }, false)]
       : []),
     ...(prepared.transcript && prepared.offer
-      ? [{ note: false, transcript: false, offer: true }]
+      ? [withPlaces({ note: false, transcript: false, offer: true }, false)]
       : []),
     ...(prepared.note && (prepared.transcript || prepared.offer)
-      ? [{ note: true, transcript: false, offer: false }]
+      ? [withPlaces({ note: true, transcript: false, offer: false }, false)]
+      : []),
+    ...(hasPlaces && (prepared.note || prepared.transcript || prepared.offer)
+      ? [withPlaces({ note: false, transcript: false, offer: false }, true)]
       : []),
   ];
   for (const candidate of candidates) {
     if (fits(candidate)) return candidate;
   }
-  return NO_PRELOADS;
+  return withPlaces({ note: false, transcript: false, offer: false }, false);
 }
 
 /**

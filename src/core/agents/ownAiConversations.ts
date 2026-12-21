@@ -62,6 +62,13 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
+import { formatClosestPlacesLines } from "./closestPlaces";
+import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
+import {
+  deliverClosestPlacesLines,
+  settleClosestPlaces,
+  startTurnClosestPlaces,
+} from "./closestPlacesWiring";
 import * as convFiles from "./conversationFilesTurn";
 import { waitOrAbort } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
@@ -1773,8 +1780,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       notePromptDisclosures(conversation.id, meeting);
       return {
         note,
-        build: (checkTask: string | undefined, deliveredNote: PreloadedNotePrompt | undefined) =>
-          convFiles.conversationPrompt(
+        places: entry.closestTurn,
+        build: (
+          checkTask: string | undefined,
+          deliveredNote: PreloadedNotePrompt | undefined,
+          places: ReturnType<ClosestPlacesTurnHandle["peekIfReady"]>,
+        ) => {
+          const promptOpts = convFiles.sentFilesPromptOpts(
+            options,
+            conversation.id,
+            entry,
+            pairing.id,
+            mindId,
+          );
+          return convFiles.conversationPrompt(
             options.conversationFiles,
             options.titleOf(mindId),
             mindId,
@@ -1788,10 +1807,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             sealed,
             checkTask,
             s.searchScope,
-            convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
+            promptOpts,
             isCheck,
             deliveredNote,
-          ),
+            places ? formatClosestPlacesLines(places, promptOpts.libraryDir) : undefined,
+          );
+        },
       };
     };
     const filesHooks = options.conversationFiles;
@@ -3635,6 +3656,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let preloadedNote: PreloadedNotePrompt | undefined;
+    let closestTurn: ClosestPlacesTurnHandle | undefined;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
@@ -3668,6 +3690,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
+      const placesReady = Boolean(closestTurn?.peekIfReady());
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
@@ -3675,6 +3698,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           grant.deliverPreloadedMeetingTranscript,
           record === true,
           current ?? latest,
+        );
+        const promptOpts = convFiles.withExamplesLine(
+          turnFiles.opts(),
+          options,
+          pairing.id,
+          mindId,
         );
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
@@ -3692,18 +3721,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
+          promptOpts,
           turn.purpose?.kind === "check",
           preloads.note
             ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
             : undefined,
+          deliverClosestPlacesLines(closestTurn, preloads.places, record, promptOpts.libraryDir),
         );
-        return { meeting, prompt };
+        return { meeting, prompt, placesUsed: Boolean(preloads.places) };
       };
       const ready = {
         note: !!preloadedNote,
         transcript: !!preloadedMeetingTranscript,
         offer: !!preloadedCheckTask,
+        places: placesReady,
       };
       const sent = fittingRequest(
         client,
@@ -3713,17 +3744,30 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         recordDelivery,
         only,
       );
+      if (recordDelivery) settleClosestPlaces(closestTurn, placesReady, sent.placesUsed);
       notePromptDisclosures(conversation.id, sent.meeting);
       return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
-      if (signal.aborted) {
+      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      closestTurn?.cancel();
+      closestTurn = startTurnClosestPlaces(filesHooks, {
+        ...turn,
+        conversationId: conversation.id,
+        pairingId: pairing.id,
+        mindId,
+        allDocuments: convFiles.isAllDocumentsTurn(turn),
+        sealedCheck,
+        noteEmpty: options.noteEmpty?.(mindId) ?? false,
+      });
+      const aborted = () => {
+        closestTurn?.cancel();
         return { kind: "failed" as const, reason: "other" as const };
-      }
+      };
       if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
         resolvedMeetingTemplate =
           (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
-        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+        if (signal.aborted) return aborted();
       }
       if (!transcriptPreloadAttempted) {
         transcriptPreloadAttempted = true;
@@ -3733,10 +3777,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           () => options.liveMeeting?.(mindId, true) ?? null,
           grant.prepareMeetingTranscript,
         );
-        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+        if (signal.aborted) return aborted();
       }
       await turnFiles.prepare(turn, latest);
-      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      if (signal.aborted) return aborted();
+      if (turnFiles.opts().filesUnavailable) {
+        closestTurn?.cancel();
+        closestTurn = undefined;
+      } else closestTurn?.layoutReady();
       if (
         !checkPreloadAttempted &&
         !sealedCheck &&
@@ -3811,6 +3859,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           })
         : null;
       if (initialPrompt && !initialPrompt.ok) {
+        closestTurn?.cancel();
         stopToolsWatch?.();
         return {
           kind: "failed" as const,
@@ -3839,7 +3888,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 turn.quoteCheck !== undefined ||
                 preloadedCheckTask !== undefined ||
                 preloadedMeetingTranscript !== undefined ||
-                preloadedNote !== undefined) && {
+                preloadedNote !== undefined ||
+                closestTurn !== undefined) && {
                 deliverPrompt: deliveryOf((record, only) => promptForTurn(resume, record, only)),
               }),
               onProgramVersion: (reported) =>
@@ -3916,6 +3966,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
+              closestTurn?.cancel();
               staleModelController = null;
               stopToolsWatch?.();
               turnFiles.end();

@@ -5,6 +5,7 @@ import type { Document, Mind, SearchScope, TranscriptSpeakers } from "../api";
 import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
+import { type ClosestPlacesCoreDeps, wireClosestPlaces } from "./closestPlacesWiring";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
@@ -52,62 +53,67 @@ const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
-export function createCoreConversationFilesHooks(deps: {
-  adapters: {
-    conversationFilesStore?: ConversationFilesAdapter;
-    log?: Logger;
-  };
-  db: Database;
-  agents: {
-    conversationReach(
+export function createCoreConversationFilesHooks(
+  deps: ClosestPlacesCoreDeps & {
+    adapters: {
+      conversationFilesStore?: ConversationFilesAdapter;
+      log?: Logger;
+    };
+    db: Database;
+    agents: {
+      conversationReach(
+        pairingId: string,
+        mindId: string,
+        options?: ConversationReachOptions,
+      ): ConversationReachSnapshot;
+      recordFileRead(pairingId: string, documentId: string, name: string): void;
+    };
+    mindScope(mindId: string): SearchScope | null;
+    resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
+    documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
+    askScope(
       pairingId: string,
       mindId: string,
-      options?: ConversationReachOptions,
-    ): ConversationReachSnapshot;
-    recordFileRead(pairingId: string, documentId: string, name: string): void;
-  };
-  mindScope(mindId: string): SearchScope | null;
-  resolveScope(scope: SearchScope, mindId: string): readonly string[] | null;
-  documentWalls?(): Readonly<Record<string, { wallId: string; byUser: boolean }>>;
-  askScope(
-    pairingId: string,
-    mindId: string,
-    explicitScope?: SearchScope,
-  ): { documentIds: readonly string[]; explicit: boolean } | null;
-  library: { folders(): readonly ConversationFileFolderMeta[] };
-  documents: {
-    list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
-    rows(): readonly Pick<
-      ConversationFileSourceDoc,
-      "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
-    >[];
-    readUnits(documentId: string): { units: readonly UnitText[] };
-    readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
-    speakersOf?(documentId: string): TranscriptSpeakers | null;
-    passagesCovering(
-      documentId: string,
-      from: number | null,
-      to: number | null,
-    ): readonly { page?: number | null; text: string }[];
-    unreadPartial?(
-      documentIds?: readonly string[],
-    ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
-  };
-  liveTranscripts?(): readonly LiveMeetingTranscript[];
-  minds: { list(): readonly Mind[] };
-  mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
-  nowMs?: () => number;
-  activeConversationIds?: () => ReadonlySet<string>;
-  /** Whether a program may hold copies now: consent given and Local mode off. */
-  mayHoldFiles?: (pairingId: string) => boolean;
-  /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
-  onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
-  lifetime?: AbortSignal;
-  /** Aborted once the files start closing, before the core does (#1741). */
-  filesClosing?: AbortSignal;
-  /** The core's removals followed from their start, which a quit waits for (#1741). */
-  filesWork?: FilesWork;
-}): ConversationFilesTurnHooks & {
+      explicitScope?: SearchScope,
+    ): { documentIds: readonly string[]; explicit: boolean } | null;
+    library: { folders(): readonly ConversationFileFolderMeta[] };
+    documents: {
+      list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
+      rows(): readonly Pick<
+        ConversationFileSourceDoc,
+        "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
+      >[];
+      readUnits(documentId: string): { units: readonly UnitText[] };
+      readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
+      speakersOf?(documentId: string): TranscriptSpeakers | null;
+      passagesCovering(
+        documentId: string,
+        from: number | null,
+        to: number | null,
+      ): readonly { page?: number | null; text: string }[];
+      unreadPartial?(
+        documentIds?: readonly string[],
+      ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
+    };
+    liveTranscripts?(): readonly LiveMeetingTranscript[];
+    minds: { list(): readonly Mind[] };
+    mindMarkdown(
+      mindId: string,
+      footnote: (attributes: Record<string, unknown>) => Footnote,
+    ): string;
+    nowMs?: () => number;
+    activeConversationIds?: () => ReadonlySet<string>;
+    /** Whether a program may hold copies now: consent given and Local mode off. */
+    mayHoldFiles?: (pairingId: string) => boolean;
+    /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
+    onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
+    lifetime?: AbortSignal;
+    /** Aborted once the files start closing, before the core does (#1741). */
+    filesClosing?: AbortSignal;
+    /** The core's removals followed from their start, which a quit waits for (#1741). */
+    filesWork?: FilesWork;
+  },
+): ConversationFilesTurnHooks & {
   forgetPlan(conversationId: string): void;
   reachWatch: ConversationFilesReachWatch | null;
 } {
@@ -214,8 +220,10 @@ export function createCoreConversationFilesHooks(deps: {
     sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   if (sync && store && !deps.lifetime?.aborted)
     void removeTypedOnlyAtStart(store, deps.db, sync, deps.adapters.log);
+  const startClosestPlaces = wireClosestPlaces(deps, sync, syncDeps);
   return {
     reachWatch,
+    ...(startClosestPlaces && { startClosestPlaces }),
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
       if (!sync) return null;
       await reachWatch?.ready(conversationId);
