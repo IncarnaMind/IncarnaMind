@@ -239,3 +239,11 @@ export function syncItemsOf(
     })),
   ];
 }
+
+/** Paths laid out under `before` that `after` no longer keeps. */
+export function gonePathsOf(before: ConversationFilePlan, after: ConversationFilePlan): string[] {
+  const kept = new Set([...after.entries, ...after.listings].map((each) => each.relPath));
+  return [...before.entries, ...before.listings]
+    .map((each) => each.relPath)
+    .filter((relPath) => !kept.has(relPath));
+}

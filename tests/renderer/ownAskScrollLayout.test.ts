@@ -6,9 +6,12 @@ import type { NoteAction, NoteQuestion } from "../../src/core/api";
 import { ANSWERS_WAIT_MS } from "../../src/renderer/src/components/noteAsk/answersWait";
 import {
   bodyTextLines,
+  floorPx,
   planBodyLayout,
   sentenceLinesInBody,
   targetSpanInBody,
+  upwardRoomOf,
+  verticalBorderOf,
 } from "../../src/renderer/src/components/noteAsk/ownAskBodyLayout";
 
 /*
@@ -888,4 +891,70 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       expect(bodyEl.style.maxHeight).toBe("");
     },
   );
+
+  // protects=fractional-zoom card border and upward room calculations stay invariant across body height changes so resizing back from a taller window produces the same bodyMax (#3942); fails_when=offsetHeight-clientHeight fluctuates by 1 px or upward room depends on scroller.height + drawn.top rounding
+  test("verticalBorderOf, upwardRoomOf, and floorPx stay invariant across height changes at 1.5x zoom", () => {
+    const card = document.createElement("div");
+    let oh = 1731;
+    let ch = 1729;
+    Object.defineProperty(card, "offsetHeight", { get: () => oh, configurable: true });
+    Object.defineProperty(card, "clientHeight", { get: () => ch, configurable: true });
+    const origStyle = globalThis.getComputedStyle;
+    vi.stubGlobal("getComputedStyle", (el: Element) => {
+      if (el === card) {
+        return { borderTopWidth: "0.666667px", borderBottomWidth: "0.666667px" };
+      }
+      if (el.getAttribute("data-probe") === "drawn") {
+        return { borderTopWidth: "0.666667px" };
+      }
+      return origStyle(el);
+    });
+    try {
+      const borderAtFull = verticalBorderOf(card);
+      oh = 156;
+      ch = 155;
+      const borderAtCapped = verticalBorderOf(card);
+      expect(borderAtFull).toBeCloseTo(1.333334, 5);
+      expect(borderAtCapped).toBe(borderAtFull);
+
+      const note = document.createElement("div");
+      const drawn = document.createElement("div");
+      drawn.setAttribute("data-probe", "drawn");
+      const scroller = document.createElement("div");
+      note.getBoundingClientRect = () =>
+        ({ top: 44, bottom: 260, left: 0, right: 300, width: 300, height: 216 }) as DOMRect;
+      // Short scroller (100px bodyMax) vs tall scroller (111px bodyMax), same fixed bottom edge 234.
+      drawn.getBoundingClientRect = () =>
+        ({
+          top: 54.333333,
+          bottom: 349.333333,
+          left: 0,
+          right: 300,
+          width: 300,
+          height: 295,
+        }) as DOMRect;
+      scroller.getBoundingClientRect = () =>
+        ({ top: 55, bottom: 234, left: 0, right: 300, width: 300, height: 179 }) as DOMRect;
+      const roomWhenShort = upwardRoomOf(note, drawn, scroller);
+
+      drawn.getBoundingClientRect = () =>
+        ({
+          top: 44.333333,
+          bottom: 349.333333,
+          left: 0,
+          right: 300,
+          width: 300,
+          height: 305,
+        }) as DOMRect;
+      scroller.getBoundingClientRect = () =>
+        ({ top: 45, bottom: 234, left: 0, right: 300, width: 300, height: 189 }) as DOMRect;
+      const roomWhenTall = upwardRoomOf(note, drawn, scroller);
+      expect(roomWhenShort).toBe(roomWhenTall);
+      expect(floorPx(roomWhenShort)).toBe(189);
+      expect(floorPx(167 - 54.666667 - borderAtFull)).toBe(111);
+      expect(floorPx(110.6667)).toBe(110);
+    } finally {
+      vi.stubGlobal("getComputedStyle", origStyle);
+    }
+  });
 });

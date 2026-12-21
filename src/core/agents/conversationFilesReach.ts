@@ -58,8 +58,9 @@ export function computeConversationReach(
       : documentsReadBy(deps, admitted, reached);
     const noteTranscriptList = deps.noteTranscripts();
     const transcripts = new Set(noteTranscriptList.map((each) => each.documentId));
+    const liveDocs = deps.liveDocuments();
     let notSharedCount = 0;
-    for (const doc of deps.liveDocuments()) {
+    for (const doc of liveDocs) {
       if (deps.citedOutside(doc.id) || transcripts.has(doc.id)) continue;
       if (!readableAll.has(doc.id)) notSharedCount += 1;
     }
@@ -72,7 +73,8 @@ export function computeConversationReach(
         scopeNotice: null,
       };
     }
-    const currentMind = deps.minds().find((each) => each.id === input.mindId) ?? null;
+    const allMinds = deps.minds();
+    const currentMind = allMinds.find((each) => each.id === input.mindId) ?? null;
     const folderId = currentMind?.folderId ?? null;
     const walledFolderId = folderId !== null ? deps.wallOf(folderId) : null;
     const ownTranscriptId =
@@ -83,7 +85,7 @@ export function computeConversationReach(
         ? input.folderHoldsDocument(folderId)
         : (() => {
             const inFolder = new Set(deps.documentsIn(deps.foldersInside(folderId)));
-            return deps.liveDocuments().some((doc) => inFolder.has(doc.id));
+            return liveDocs.some((doc) => inFolder.has(doc.id));
           })());
     const chosen =
       input.explicitScope && hasSearchScope(input.explicitScope)
@@ -130,7 +132,7 @@ export function computeConversationReach(
       const allowedFolders = scoped
         ? new Set(effectiveScope.folderIds.flatMap((id) => deps.foldersInside(id)))
         : null;
-      for (const mind of deps.minds()) {
+      for (const mind of allMinds) {
         if (mind.id === input.mindId) continue;
         if (!pairingReaches(deps, admitted, mind, reached)) continue;
         if (

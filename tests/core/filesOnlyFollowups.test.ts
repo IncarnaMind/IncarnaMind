@@ -19,6 +19,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { conversationFilesInstructionsOf } from "../../src/core/agents/conversationFilesPrompt";
+import { createConversationFilesReachWatch } from "../../src/core/agents/conversationFilesReachWatch";
+import { hydrateTurnRows, type TurnRow } from "../../src/core/agents/ownAiTurnHydrate";
 import { createReplyWritingController } from "../../src/core/agents/replyWriting";
 import { createReplyMarkerParser } from "../../src/core/agents/replyWritingMarker";
 import {
@@ -38,6 +40,7 @@ import {
 } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
 import { migration as migration0200 } from "../../src/core/storage/migrations/0200-renew-note-conversations-for-files-only";
+import { createWorkWall } from "../../src/core/workWall";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createStreamedPart } from "../../src/main/streamedPartText";
 import { createIncrementalReplyParser } from "../../src/shared/incrementalReplyBlocks";
@@ -773,5 +776,212 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
       .join("");
     expect(prose).toContain("<<note ¶0+>>");
     expect(prose).toContain("<<note ¶end+>>");
+  });
+
+  // protects=hydrating a turn only reads that turn's own question rows and citation tokens without scanning unrelated history (#4392); fails_when=hydrateTurnRows queries other turns or calls citationsOf for uncited turns
+  it("hydrating a turn reads only that turn's own rows and skips citation hydration when uncited", () => {
+    const questionQueries: string[][] = [];
+    const citationCalls: { pairingId: string; tokens: readonly string[] }[] = [];
+    const fakeDb = {
+      all: (sql: string, params: readonly unknown[] = []) => {
+        if (sql.includes("own_ai_questions")) questionQueries.push(params.map(String));
+        return [];
+      },
+    };
+    const makeRow = (id: string, reply: string, replyCitations = "[]"): TurnRow => ({
+      id,
+      conversation_id: "conv-1",
+      mind_id: "mind-1",
+      mind_title: "Notes",
+      request: "Ask",
+      selection: "",
+      reply,
+      reply_citations: replyCitations,
+      check_doc: null,
+      outcome: "landed",
+      problem: null,
+      problem_detail: null,
+      result_meta: null,
+      seen_at: null,
+      mode: null,
+      purpose: null,
+      request_payload: null,
+      model: null,
+      changed_count: 0,
+      note_changes: "[]",
+      ended_at_ask: 0,
+      steps: "[]",
+      worked_ms: 10,
+      reading: null,
+      created_at: "2026-12-20T00:00:00.000Z",
+      updated_at: "2026-12-20T00:00:00.000Z",
+    });
+    const deps = {
+      db: fakeDb as never,
+      log: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+      maxWords: 1000,
+      noteStatus: () => (_id: string, fallback: string) => ({ title: fallback, deleted: false }),
+      citationsOf: (pairingId: string, tokens: readonly string[]) => {
+        citationCalls.push({ pairingId, tokens });
+        return [];
+      },
+      agentName: () => "Claude Code",
+      heldTurnIds: () => [],
+      activeQuestions: () => [],
+      parseReplyCitations: (raw: string) => JSON.parse(raw) as NoteCitation[],
+      parseProblemDetail: () => ({}),
+      toCheckDoc: () => null,
+    };
+    const pairings = new Map([["conv-1", "pair-1"]]);
+
+    // Uncited turn: queries only its own id and never invokes citationsOf.
+    hydrateTurnRows(deps, [makeRow("turn-plain", "Done.")], pairings);
+    expect(questionQueries).toEqual([["turn-plain"]]);
+    expect(citationCalls).toHaveLength(0);
+
+    // Single cited turn from a longer conversation: reads only that turn's id and own token.
+    questionQueries.length = 0;
+    hydrateTurnRows(deps, [makeRow("turn-cited", "See [cite:abcd1234].")], pairings);
+    expect(questionQueries).toEqual([["turn-cited"]]);
+    expect(citationCalls).toEqual([{ pairingId: "pair-1", tokens: ["abcd1234"] }]);
+  });
+
+  // protects=rapid reach-narrowing events coalesce idle conversation sweeps and skip eager document/note scans when plans are empty (#4392); fails_when=each changed() stacks a full sequential sweep across all idle conversations
+  it("coalesces rapid idle reach-watch passes and skips eager source reads for empty plans", async () => {
+    const convIds = Array.from({ length: 10 }, (_, i) => `conv-${i}`);
+    const firstGate = gate();
+    let inLaneCalls = 0;
+    let documentsReads = 0;
+    let mindsReads = 0;
+    const emptyPlan = {
+      entries: [],
+      listings: [],
+      indexText: "",
+      narrowed: () => emptyPlan,
+      renderIndex: () => "",
+    };
+    const savedById = new Map(
+      convIds.map((id) => [
+        id,
+        {
+          pairingId: "pair-1",
+          mindId: `mind-${id}`,
+          plan: emptyPlan,
+          libraryDir: `/tmp/${id}`,
+          usedAt: 1,
+        },
+      ]),
+    );
+    const watch = createConversationFilesReachWatch({
+      settleMs: 0,
+      sync: {
+        plannedIds: () => convIds,
+        inFlightIds: () => [],
+        byUse: (ids: readonly string[]) => [...ids],
+        inUse: () => false,
+        saved: (id: string) => savedById.get(id),
+        changedMeanwhile: () => {},
+        removalWaits: () => () => {},
+        inLane: async (_id: string, fn: () => Promise<void>) => {
+          inLaneCalls += 1;
+          if (inLaneCalls === 1) {
+            firstGate.reached();
+            await firstGate.shut;
+          }
+          await fn();
+        },
+        inSlot: async <T>(fn: () => Promise<T>) => fn(),
+        replacePlan: () => {},
+        clear: async () => {},
+        clearInTurn: async () => {},
+        cancelAsked: () => {},
+        prepare: async () => ({}) as never,
+        readDocumentText: () => "",
+      } as never,
+      source: {
+        documents: () => {
+          documentsReads += 1;
+          return [];
+        },
+        minds: () => {
+          mindsReads += 1;
+          return [];
+        },
+        store: {} as never,
+        readNoteText: () => "",
+      } as never,
+      agents: {
+        conversationReach: () => ({
+          documentIds: new Set<string>(),
+          mindIds: new Set<string>(),
+          folderIds: new Set<string>(),
+          notSharedCount: 0,
+          nothingShared: false,
+          ownNoteReachable: true,
+        }),
+      },
+    });
+
+    // Trigger initial sweep and pause on the first idle conversation.
+    watch.changed();
+    await firstGate.at;
+    // Fire 15 more change batches while the first sweep is in flight.
+    for (let i = 0; i < 15; i += 1) {
+      watch.changed();
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    firstGate.open();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    watch.close();
+
+    // At most 2 full sweeps (initial + 1 coalesced pass), never 16 x 10 = 160.
+    expect(inLaneCalls).toBeLessThanOrEqual(20);
+    expect(documentsReads).toBe(0);
+    expect(mindsReads).toBe(0);
+  });
+
+  // protects=workWall short-circuits hasWallOutside without per-Note DB queries when no walled folder exists (#4392); fails_when=listing Notes calls folderOfNote for every untitled Note even with zero walled folders
+  it("workWall skips per-Note folder lookups when no walled folder exists", () => {
+    let folders: { id: string; name: string; keepInside: boolean }[] = [
+      { id: "f-open", name: "Open", keepInside: false },
+    ];
+    let folderOfNoteCalls = 0;
+    const wall = createWorkWall({
+      library: () => ({
+        folders: () => folders,
+        wallOf: (folderId) => folders.find((f) => f.id === folderId && f.keepInside)?.id ?? null,
+        wallsOf: () => new Map(),
+        treeDocumentIds: () => [],
+        allTreeDocumentIds: () => [],
+        assign: () => {},
+      }),
+      documents: { ids: () => [], getMany: () => [] },
+      linkedFolders: { subtree: () => [] },
+      ownFiles: { writtenFrom: () => [] },
+      folderOfNote: (mindId) => {
+        folderOfNoteCalls += 1;
+        return mindId === "inside" ? "f-wall" : "f-open";
+      },
+      folderOfTurn: () => null,
+      unscopedDocuments: () => null,
+      readableNote: () => true,
+      askedQuestion: () => null,
+    });
+
+    expect(wall.hasAnyWall()).toBe(false);
+    for (let i = 0; i < 50; i += 1) {
+      expect(wall.hasWallOutside(`note-${i}`)).toBe(false);
+    }
+    expect(folderOfNoteCalls).toBe(0);
+
+    // Once a walled folder exists, hasWallOutside still checks Notes accurately.
+    folders = [
+      { id: "f-open", name: "Open", keepInside: false },
+      { id: "f-wall", name: "Secret", keepInside: true },
+    ];
+    expect(wall.hasAnyWall()).toBe(true);
+    expect(wall.hasWallOutside("inside")).toBe(false);
+    expect(wall.hasWallOutside("outside")).toBe(true);
+    expect(folderOfNoteCalls).toBe(2);
   });
 });

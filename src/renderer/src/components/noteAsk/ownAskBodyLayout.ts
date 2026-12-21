@@ -7,6 +7,41 @@
 /** Height of the top and bottom fades on `.own-ask-body-frame` (styles.css). */
 export const BODY_FADE = 24;
 
+/** Sets a style property on `element` only when it changes: it is set again on every scroll. */
+export function setStyle(element: HTMLElement, name: string, value: string) {
+  if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+}
+
+/** Floors a CSS pixel measure with tolerance for fractional-zoom float noise (e.g. 110.999999). */
+export const floorPx = (value: number): number => Math.floor(value + 1e-3);
+
+/**
+ * Total vertical border width of `element`, read from computed styles so it stays constant across
+ * height changes at fractional zoom (where `offsetHeight - clientHeight` fluctuates by 1 px).
+ */
+export function verticalBorderOf(element: HTMLElement): number {
+  const style = getComputedStyle(element);
+  const css =
+    (Number.parseFloat(style.borderTopWidth) || 0) +
+    (Number.parseFloat(style.borderBottomWidth) || 0);
+  return css > 0 ? css : (element.offsetHeight || 0) - (element.clientHeight || 0);
+}
+
+/**
+ * Vertical room an upward-opening ask scroller can grow into above its fixed bottom edge, measured
+ * from `scroller.bottom` and `drawn`'s top border so it does not shift by a subpixel as `scroller`
+ * changes height at fractional zoom (#3942).
+ */
+export function upwardRoomOf(note: HTMLElement, drawn: HTMLElement, scroller: HTMLElement): number {
+  const drawnBorderTop = Number.parseFloat(getComputedStyle(drawn).borderTopWidth) || 0;
+  const scrollerRect = scroller.getBoundingClientRect();
+  const drawnRect = drawn.getBoundingClientRect();
+  const noteRect = note.getBoundingClientRect();
+  const gap = scrollerRect.top - drawnRect.top;
+  const topInset = gap > drawnBorderTop + 1 ? gap : drawnBorderTop;
+  return scrollerRect.bottom - topInset - noteRect.top;
+}
+
 /** Vertical span of drawn text, in viewport or scroll-content coordinates. */
 export interface Drawn {
   top: number;
