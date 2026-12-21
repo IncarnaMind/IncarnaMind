@@ -55,6 +55,7 @@ export function apiFilesAgents(
     agents,
     checks,
     claudeCodeInstall,
+    closingWork,
     dataFlowsChanged,
     documents,
     events,
@@ -119,7 +120,7 @@ export function apiFilesAgents(
       await adapters.shell.openPath(path);
     },
     getAgents: async () => agents.settings(),
-    setAgentsEnabled: (enabled) => agents.setEnabled(enabled),
+    setAgentsEnabled: (enabled) => closingWork.track(agents.setEnabled(enabled)),
     ...createOwnProgramHandlers({
       runner: adapters.ownAi,
       settings,
