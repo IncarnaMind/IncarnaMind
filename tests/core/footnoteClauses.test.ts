@@ -5,24 +5,24 @@ import { describe, expect, test } from "vitest";
 import { inspectPackage } from "../../eval/word/corpus";
 import { DATABASE_FILE } from "../../src/core";
 import type { CitationLocation, CitedWork, Document } from "../../src/core/api";
-import { openDatabase } from "../../src/core/storage";
 import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
 import { renderPrintHtml } from "../../src/core/exports/printHtml";
 import { numberCitations } from "../../src/core/exports/sourcePack";
 import { type Block, type Footnote, type Inline, NO_MARKS } from "../../src/core/mindText";
+import { openDatabase } from "../../src/core/storage";
 import { clusterCitations } from "../../src/renderer/src/editor/citationClusters";
 import { numberFootnotes } from "../../src/renderer/src/editor/citationNumbers";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { styledNotesMap } from "../../src/renderer/src/editor/styledNoteReuse";
+import { overlapsCitation } from "../../src/shared/citationOverlap";
 import {
   citationReference,
   citationSource,
-  citedLocationWithoutName,
+  citedLocation,
   quoteStanding,
   whereQuoteStands,
 } from "../../src/shared/citations";
-import { overlapsCitation } from "../../src/shared/citationOverlap";
 import { translate } from "../../src/shared/i18n";
 import {
   englishLocation,
@@ -142,7 +142,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       where: null,
       text: "Mutual NDA",
     });
-    expect(citedLocationWithoutName(sameSection, tEn)).toBeNull();
+    expect(citedLocation(sameSection, tEn, null, true)).toBeNull();
     expect(citationReference(sameSection)).toBe("[Mutual NDA]");
     expect(sourceParts(sameSection, { language: "en", documents: null })).toEqual({
       name: "Mutual NDA",
@@ -156,7 +156,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       check: "found" as const,
     };
     expect(citationSource(samePageSection, tEn, "en").text).toBe("Mutual NDA.pdf, p. 1");
-    expect(citedLocationWithoutName(samePageSection, tEn)).toBe("p. 1");
+    expect(citedLocation(samePageSection, tEn, null, true)).toBe("p. 1");
     expect(citationReference(samePageSection)).toBe("[Mutual NDA.pdf, p. 1]");
 
     const withParagraph = {
@@ -169,7 +169,7 @@ describe("PDF clause and section formatting and deduplication (#1381)", () => {
       },
       check: "found" as const,
     };
-    expect(citedLocationWithoutName(withParagraph, tEn)).toBe("¶\u00a02");
+    expect(citedLocation(withParagraph, tEn, null, true)).toBe("¶\u00a02");
   });
 });
 
@@ -887,9 +887,9 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
       pageUnit(4, "Section 4\nTerm\nFourth section body sentence."),
     ];
     const topIdx = indexPdfSections(topSectionUnits);
-    expect(
-      pdfSectionAt(topIdx, 3, topSectionUnits[2]?.text.indexOf("Third section") ?? 0),
-    ).toBe("Section 3 Confidentiality");
+    expect(pdfSectionAt(topIdx, 3, topSectionUnits[2]?.text.indexOf("Third section") ?? 0)).toBe(
+      "Section 3 Confidentiality",
+    );
   });
 
   test("an older Note, highlight and checked claim stored without section never read moved, never duplicate, and write nothing new on open", async () => {
@@ -898,7 +898,8 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
     const clock = manualClock();
     let core = startCore(dir, { now: clock.now });
     try {
-      const q = "Recipient shall hold all Confidential Information in strict confidence for five years.";
+      const q =
+        "Recipient shall hold all Confidential Information in strict confidence for five years.";
       const pdfBytes = buildPdf([
         {
           lines: [
@@ -918,7 +919,12 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
         documentId: nda.id,
         parts: [{ text: q, unit: 1 }],
       });
-      expect(fresh.location).toEqual({ kind: "page", from: 1, to: 1, section: "2. Confidentiality" });
+      expect(fresh.location).toEqual({
+        kind: "page",
+        from: 1,
+        to: 1,
+        section: "2. Confidentiality",
+      });
 
       // 1. Older Note: Citation and claimCheck mark stored WITHOUT `section`.
       const oldLocation: CitationLocation = { kind: "page", from: 1, to: 1 };
@@ -996,11 +1002,32 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
       expect(overlapsCitation(oldCiteAttrs, { ...fresh, documentId: nda.id })).toBe(true);
       const scanChecked = withPageChecked(
         {
+          id: "check-1",
+          request: "req-1",
+          action: "check-against-documents",
           state: "not-checked",
           reason: "unsure-word",
+          detail: null,
+          providerId: null,
+          modelId: null,
+          text: "Confidentiality runs for five years.",
           evidence: { ...oldCiteAttrs, check: "cant-check", checkReason: "unsure-word" },
+          says: null,
+          unsupported: null,
+          calculation: null,
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: null, widened: false },
+          versions: [],
+          excluded: [],
+          checkedAt: clock.now().toISOString(),
         },
-        { ...oldCiteAttrs, location: fresh.location, check: "cant-check", checkReason: "unsure-word" },
+        {
+          ...oldCiteAttrs,
+          location: fresh.location,
+          check: "cant-check",
+          checkReason: "unsure-word",
+        },
       );
       expect(scanChecked.evidence?.pageChecked).toBe(true);
 

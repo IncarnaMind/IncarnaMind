@@ -14,9 +14,8 @@ import type { ResolvedCitationStyle } from "../../shared/citationStyles";
 import {
   citationState,
   citedAddress,
-  citedLocationWithoutName,
+  citedLocation,
   citedName,
-  citedSpeakers,
   liveDocumentOf,
   shownDocumentName,
 } from "../../shared/citations";
@@ -33,7 +32,7 @@ import {
 import { propertyWords } from "../../shared/fileProperties";
 import { translate } from "../../shared/i18n";
 import { factWords, sourceWords, versionsWithLibrary } from "../../shared/libraryFacts";
-import { citationLocation, resolveTimeLocation, type Translate } from "../../shared/locations";
+import { citationLocation, type Translate } from "../../shared/locations";
 import { mindCommentsOf } from "../../shared/mindComments";
 import { mindScopeOf } from "../../shared/mindScope";
 import { missingNumberWords } from "../../shared/missingNumbers";
@@ -89,7 +88,6 @@ import type { Language } from "../language";
 import {
   type Block,
   countQuestions,
-  citedWork as defaultCitedWork,
   type FailedCheck,
   type FailedSentence,
   type Footnote,
@@ -107,7 +105,7 @@ import { addSources, listCitations, styleCitations, withFigureNotes } from "./ci
 import { gatedFigureText, withheldFootnoteText } from "./figures";
 import { exportLabels } from "./labels";
 import { picturesBeside } from "./markdown";
-import { encodeMarkdownExport } from "./markdownFootnotes";
+import { encodeMarkdownExport, resolvedCitedWork } from "./markdownFootnotes";
 import { piecesOf } from "./pieces";
 import { printedPdf } from "./printedPdf";
 import { failedSentences, type ParsedExportOptions } from "./sentenceChecks";
@@ -334,15 +332,7 @@ export function createExports(deps: ExportsDependencies) {
             contentHash: null,
           };
         }
-        const work = defaultCitedWork(attributes);
-        return {
-          ...work,
-          location: resolveTimeLocation(
-            work.location,
-            citedSpeakers(cited, documents),
-            typeof cited.quote === "string" ? cited.quote : null,
-          ),
-        };
+        return resolvedCitedWork(attributes, documents);
       },
       ...(!gate.seesAllDocuments && {
         withheldFootnote: (element) => withheldFootnoteText(element, wallFigureWriting),
@@ -1374,7 +1364,7 @@ export function footnoteOf(
       t,
       language,
     ) || t("export.unnamedDocument");
-  const location = citedLocationWithoutName(attributes, t, documents);
+  const location = citedLocation(attributes, t, documents, true);
   const web = documents.find((each) => each.id === state.documentId)?.web;
   if (!web) {
     return {

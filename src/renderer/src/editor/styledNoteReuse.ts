@@ -5,9 +5,21 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
-import type { CitationAttributes, FormattedCitations, StyledRun } from "../../../core/api";
-import { type CitationLive, citationSubject, footnoteSubjectKey } from "../../../shared/citations";
+import type {
+  CitationAttributes,
+  CitationLocation,
+  FormattedCitations,
+  StyledRun,
+} from "../../../core/api";
+import {
+  type CitationLive,
+  citationSubject,
+  footnoteSubjectKey,
+  type LiveDocument,
+  shownDocumentName,
+} from "../../../shared/citations";
 import type { FootnoteNumbering } from "../../../shared/footnoteNumbers";
+import { citationLocation, locationForDocument } from "../../../shared/locations";
 import { type CitationCluster, citationClusters } from "./citationClusters";
 import { citationLiveOf, setStyledNoteTexts } from "./citationNumbers";
 
@@ -84,6 +96,51 @@ export function syncStyledNoteTexts(
       )
     : new Map<string, StyledNoteInfo>();
   setStyledNoteTexts(editor.view, notes);
+}
+
+/** Location shown on a Citation card, stripping a section or sheet duplicating the Document name. */
+export const cardLocation = (
+  attributes: Partial<CitationAttributes>,
+  documents: readonly LiveDocument[] | null = null,
+): CitationLocation | null =>
+  locationForDocument(citationLocation(attributes), shownDocumentName(attributes, documents));
+
+export interface FormatSyncProgress {
+  asked: string;
+  latest: number;
+  formatted: FormattedCitations | null;
+  signatures: string;
+}
+
+export const initialFormatProgress = (): FormatSyncProgress => ({
+  asked: "",
+  latest: 0,
+  formatted: null,
+  signatures: "",
+});
+
+export function recordFormattedSync(
+  progress: FormatSyncProgress,
+  editor: Editor,
+  formatted: FormattedCitations | null,
+  signatures: readonly string[],
+): void {
+  progress.formatted = formatted;
+  progress.signatures = signatures.join("\u0000");
+  syncStyledNoteTexts(editor, formatted, signatures);
+}
+
+export function resyncMovedClusters(
+  progress: FormatSyncProgress,
+  editor: Editor,
+  signatures: readonly string[],
+  onUpdate: () => void,
+): void {
+  const signatureKey = signatures.join("\u0000");
+  if (!progress.formatted || signatureKey === progress.signatures) return;
+  progress.signatures = signatureKey;
+  onUpdate();
+  syncStyledNoteTexts(editor, progress.formatted, signatures);
 }
 
 export class NoteStyleNumbers {

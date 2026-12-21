@@ -33,7 +33,12 @@ import {
 import { isPaperOrBook } from "../../shared/references";
 import { core } from "./core";
 import { citationClusters, formattingClusters } from "./editor/citationClusters";
-import { noteOfCitation, syncStyledNoteTexts } from "./editor/styledNoteReuse";
+import {
+  initialFormatProgress,
+  noteOfCitation,
+  recordFormattedSync,
+  resyncMovedClusters,
+} from "./editor/styledNoteReuse";
 
 export { noteOfCitation };
 
@@ -208,12 +213,7 @@ export function useCitationFormattingFor(
 ): void {
   const documents = useAppStore((state) => state.documents);
   /** What was asked last, kept across the effect's runs (Documents change often). */
-  const last = useRef<{
-    asked: string;
-    latest: number;
-    formatted: FormattedCitations | null;
-    signatures: string;
-  }>({ asked: "", latest: 0, formatted: null, signatures: "" });
+  const last = useRef(initialFormatProgress());
 
   useEffect(() => {
     const progress = last.current;
@@ -228,8 +228,6 @@ export function useCitationFormattingFor(
       if (style === "numbered") {
         if (progress.asked === NUMBERED) return;
         progress.asked = NUMBERED;
-        progress.formatted = null;
-        progress.signatures = "";
         progress.latest++;
         update(mindId, {
           style,
@@ -239,7 +237,7 @@ export function useCitationFormattingFor(
           pending: false,
           problem: null,
         });
-        syncStyledNoteTexts(editor, null, []);
+        recordFormattedSync(progress, editor, null, []);
         return;
       }
       const clusters = citationClusters(editor.state);
@@ -274,13 +272,10 @@ export function useCitationFormattingFor(
       );
       const key = JSON.stringify([request, cited]);
       const signatures = clusters.map((cluster) => cluster.signature);
-      const signatureKey = signatures.join("\u0000");
       if (key === progress.asked) {
-        if (progress.formatted && signatureKey !== progress.signatures) {
-          progress.signatures = signatureKey;
-          update(mindId, { signatures });
-          syncStyledNoteTexts(editor, progress.formatted, signatures);
-        }
+        resyncMovedClusters(progress, editor, signatures, () =>
+          update(mindId, { style, signatures }),
+        );
         return;
       }
       progress.asked = key;
@@ -298,8 +293,6 @@ export function useCitationFormattingFor(
             if (item.citation !== null) ordinary[item.citation] = cluster;
           });
           const next = { ...formatted, clusters: ordinary };
-          progress.formatted = next;
-          progress.signatures = signatureKey;
           update(mindId, {
             style,
             formatted: next,
@@ -308,7 +301,7 @@ export function useCitationFormattingFor(
             pending: false,
             problem: null,
           });
-          syncStyledNoteTexts(editor, next, signatures);
+          recordFormattedSync(progress, editor, next, signatures);
         },
         (error: unknown) => {
           if (id !== progress.latest) return;

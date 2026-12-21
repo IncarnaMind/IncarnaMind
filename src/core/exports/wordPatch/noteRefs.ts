@@ -105,14 +105,17 @@ export function repairOrphanedNoteRefs(
     let written = false;
     const refreshed = field
       .slice(sep)
-      .replace(/(<w:t\b[^>]*>)([^<]*)(<\/w:t>)/g, (full, open: string, text: string, close: string) => {
-        if (!/^\d+$/.test(text.trim())) return full;
-        if (!written) {
-          written = true;
-          return `${open}${num}${close}`;
-        }
-        return `${open}${close}`;
-      });
+      .replace(
+        /(<w:t\b[^>]*>)([^<]*)(<\/w:t>)/g,
+        (full, open: string, text: string, close: string) => {
+          if (!/^\d+$/.test(text.trim())) return full;
+          if (!written) {
+            written = true;
+            return `${open}${num}${close}`;
+          }
+          return `${open}${close}`;
+        },
+      );
     return field.slice(0, sep) + refreshed;
   });
   return { text: out, keptFootnotes, addedFootnotes };

@@ -38,9 +38,8 @@ import {
   withoutPageSection,
 } from "./locations";
 import { findQuote } from "./quoteMatch";
-import { citationReference } from "./sectionLabels";
 
-export { citationReference };
+export { citationReference } from "./sectionLabels";
 
 const CITATION_CHECKS: readonly CitationCheck[] = [
   "checking",
@@ -636,40 +635,15 @@ export const screenKept = (screen: string, screens: readonly string[]): boolean 
  * "Revenue, rows 12–14", "§ 2.1 Sensitivity", "lines 120–134"); null for a
  * whole TXT or Markdown file cited before Locations.
  */
-export function citedLocationFor(
-  attributes: Partial<CitationAttributes>,
-  documents: readonly LiveDocument[] | null = null,
-): CitationLocation | null {
-  return locationForDocument(
-    citationLocation(attributes),
-    shownDocumentName(attributes, documents),
-  );
-}
-
 export function citedLocation(
   attributes: Partial<CitationAttributes>,
   t: Translate,
   documents: readonly LiveDocument[] | null = null,
+  omitDocumentName = false,
 ): string | null {
-  const location = citationLocation(attributes);
-  return location
-    ? formatLocation(location, t, {
-        speakers: citedSpeakers(attributes, documents),
-        ...(typeof attributes.quote === "string" && { quote: attributes.quote }),
-      })
-    : null;
-}
-
-/**
- * Like `citedLocation`, but leaves out a section or sheet whose name matches the Document's own
- * name so surfaces that print the Document name beside it never repeat `"Name, § Name"` (#1381).
- */
-export function citedLocationWithoutName(
-  attributes: Partial<CitationAttributes>,
-  t: Translate,
-  documents: readonly LiveDocument[] | null = null,
-): string | null {
-  const location = citedLocationFor(attributes, documents);
+  const location = omitDocumentName
+    ? locationForDocument(citationLocation(attributes), shownDocumentName(attributes, documents))
+    : citationLocation(attributes);
   return location
     ? formatLocation(location, t, {
         speakers: citedSpeakers(attributes, documents),

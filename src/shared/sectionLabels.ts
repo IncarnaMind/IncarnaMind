@@ -4,7 +4,13 @@
  * the Document's own name ("Name, § Name") is stripped.
  */
 import type { CitationAttributes, CitationLocation } from "../core/api";
-import { citationLocation, englishPrintedLocation, type Translate } from "./locations";
+import {
+  citationLocation,
+  englishPrintedLocation,
+  parseLocation,
+  type Translate,
+  withoutPageSection,
+} from "./locations";
 import { isPrintedName } from "./units";
 
 const isCount = (value: unknown): value is number =>
@@ -162,4 +168,20 @@ export function locationForDocument(
     return rest;
   }
   return location;
+}
+
+/** Whether a stored annotation location matches `location` on the same version, ignoring a newly gained PDF `section`. */
+export function sameStoredPageLocation(
+  stored: string | null,
+  location: CitationLocation,
+  sameVersion: boolean,
+): boolean {
+  const locationText = JSON.stringify(location);
+  if (stored === locationText) return true;
+  if (!sameVersion) return false;
+  const parsed = parseLocation(stored);
+  return (
+    parsed !== null &&
+    JSON.stringify(withoutPageSection(parsed)) === JSON.stringify(withoutPageSection(location))
+  );
 }

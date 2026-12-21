@@ -34,11 +34,12 @@ import {
   locationForDocument,
   parsePageFields,
   parseRequestedPage,
+  sameStoredPageLocation,
 } from "./sectionLabels";
 import { partStartOf, shownSpeaker, speakerOf } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
-export { formatSectionHeading, locationForDocument };
+export { formatSectionHeading, locationForDocument, sameStoredPageLocation };
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
