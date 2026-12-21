@@ -658,7 +658,7 @@ export function createLibrary(options: LibraryOptions) {
         hashed.size,
         file.mtimeMs,
         nextVault,
-        !newVersion && vaultChanged,
+        vaultChanged && (!newVersion || nextVault === null),
         now(),
       );
     }

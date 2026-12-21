@@ -188,8 +188,10 @@ function readDefinitions(
   let fence: string | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as Line;
-    if (fence === null && vault && line.text.trim() === "%%") {
-      const close = lines.findIndex((other, atLine) => atLine > i && other.text.trim() === "%%");
+    if (fence === null && vault && indentOf(line.text) < 4 && line.text.trim() === "%%") {
+      const close = lines.findIndex(
+        (other, atLine) => atLine > i && indentOf(other.text) < 4 && other.text.trim() === "%%",
+      );
       if (close > i) {
         i = close;
         continue;
@@ -325,9 +327,14 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
       continue;
     }
 
-    if (context.vault && !noCommentClose && text.trim() === "%%") {
+    if (context.vault && !noCommentClose && indentOf(text) < 4 && text.trim() === "%%") {
       let close = index + 1;
-      while (close < lines.length && lineAt(close).text.trim() !== "%%") close++;
+      while (
+        close < lines.length &&
+        (indentOf(lineAt(close).text) >= 4 || lineAt(close).text.trim() !== "%%")
+      ) {
+        close++;
+      }
       if (close < lines.length) {
         blocks.push({ kind: "vaultCommentBlock", start: line.start, end: lineAt(close).end });
         index = close + 1;

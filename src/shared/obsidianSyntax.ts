@@ -133,7 +133,7 @@ export function parseVaultTarget(source: string, start: number, end: number, emb
   const inside = source.slice(start, end);
   if (inside.trim() === "" || inside.includes("\n") || inside.includes("[")) return null;
   const pipe = inside.indexOf("|");
-  const rawDest = pipe >= 0 ? inside.slice(0, pipe) : inside;
+  const rawDest = pipe >= 0 ? inside.slice(0, pipe).replace(/\\$/, "") : inside;
   const rawAlias = pipe >= 0 ? inside.slice(pipe + 1) : null;
   const hash = rawDest.indexOf("#");
   const target = (hash >= 0 ? rawDest.slice(0, hash) : rawDest).trim();

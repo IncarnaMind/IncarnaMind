@@ -159,16 +159,14 @@ export function updateUnchangedKnownRow(
   nextVault: string | null,
   flags: { placeChanged: boolean; onlineOnly: boolean; at: string },
 ): boolean {
-  const vaultChanged =
-    row.kind === "markdown" && !flags.onlineOnly && (row.vault_root ?? null) !== nextVault;
+  const vaultChanged = row.kind === "markdown" && (row.vault_root ?? null) !== nextVault;
   if (!flags.placeChanged && !vaultChanged && row.file_status === "available") return false;
-  const storedRoot = flags.onlineOnly ? row.vault_root : nextVault;
   db.transaction(() => {
     db.run(
       `UPDATE documents SET ${PLACE_COLUMNS}, vault_root = ?, file_status = 'available', updated_at = ? WHERE id = ?`,
-      [...placeValues(place), storedRoot, flags.at, row.id],
+      [...placeValues(place), nextVault, flags.at, row.id],
     );
-    if (vaultChanged) syncVaultAliases(db, row.id, row.name, row.content_hash, storedRoot);
+    if (vaultChanged) syncVaultAliases(db, row.id, row.name, row.content_hash, nextVault);
   });
   return true;
 }
@@ -190,7 +188,9 @@ export function updateRecheckedKnownRow(
        ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, vault_root = ?, updated_at = ? WHERE id = ?`,
     [size, mtimeMs, ...placeValues(place), ...identityValues(identity), vaultRoot, at, current.id],
   );
-  if (syncAliases) syncVaultAliases(db, current.id, current.name, current.content_hash, vaultRoot);
+  if (syncAliases) {
+    syncVaultAliases(db, current.id, current.name, current.content_hash, vaultRoot);
+  }
 }
 
 /** Relocates a moved Document row and refreshes vault aliases when unchanged (`relocate`, #576). */
@@ -220,7 +220,11 @@ export function relocateKnownRow(
       row.id,
     ],
   );
-  if (!seen.newVersion && row.kind === "markdown" && (row.vault_root ?? null) !== vaultRoot) {
+  if (
+    row.kind === "markdown" &&
+    (row.vault_root ?? null) !== vaultRoot &&
+    (!seen.newVersion || vaultRoot === null)
+  ) {
     syncVaultAliases(db, row.id, name, row.content_hash, vaultRoot);
   }
 }

@@ -56,11 +56,9 @@ export function useReadableQuote(
 ): string {
   const { documentId, contentHash, pageFrom, pageTo, quote } = attributes ?? {};
   const doc = useAppStore((state) => state.documents.find((each) => each.id === documentId));
-  const alone = readableQuoteText(quote ?? "", {
-    markdown: doc?.kind === "markdown",
-    vault: doc?.obsidianVault === true,
-  });
-  const [read, setRead] = useState<{ quote: string; text: string } | null>(null);
+  const vault = doc?.obsidianVault === true;
+  const alone = readableQuoteText(quote ?? "", { markdown: doc?.kind === "markdown", vault });
+  const [read, setRead] = useState<{ quote: string; vault: boolean; text: string } | null>(null);
   useEffect(() => {
     if (!documentId || !quote) return;
     let current = true;
@@ -74,7 +72,7 @@ export function useReadableQuote(
       })
       .then(
         (text) => {
-          if (current && text) setRead({ quote, text });
+          if (current && text) setRead({ quote, vault, text });
         },
         // A card that can't read the Document's text shows the quote as it can read it alone.
         (error: unknown) => console.error(error),
@@ -82,8 +80,8 @@ export function useReadableQuote(
     return () => {
       current = false;
     };
-  }, [documentId, contentHash, pageFrom, pageTo, quote]);
-  return read !== null && read.quote === quote ? read.text : alone;
+  }, [documentId, contentHash, pageFrom, pageTo, quote, vault]);
+  return read !== null && read.quote === quote && read.vault === vault ? read.text : alone;
 }
 
 /** "Text read from a scan", with how many of the quote's words may be misread. */

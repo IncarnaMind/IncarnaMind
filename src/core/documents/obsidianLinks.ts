@@ -169,8 +169,10 @@ export function createVaultLinkResolver(db: Database) {
         return unresolved();
       }
       const rows = db.all<{ id: string; kind: string; relative_path: string | null; path: string }>(
-        "SELECT id, kind, relative_path, path FROM documents WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'",
-        [doc.linked_folder_id],
+        `SELECT id, kind, relative_path, path FROM documents
+         WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'
+           AND (kind <> 'markdown' OR vault_root = ?)`,
+        [doc.linked_folder_id, doc.vault_root],
       );
       const candidates: Candidate[] = [];
       for (const row of rows) {
