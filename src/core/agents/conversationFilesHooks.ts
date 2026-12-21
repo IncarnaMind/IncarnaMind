@@ -24,7 +24,7 @@ import {
   createConversationFilesReachWatch,
 } from "./conversationFilesReachWatch";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
-import { removeTypedOnlyAtStart } from "./conversationFilesRestart";
+import { conversationScopeKey, removeTypedOnlyAtStart } from "./conversationFilesRestart";
 import {
   type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
@@ -32,9 +32,6 @@ import {
 } from "./conversationFilesSync";
 import { unitsUnlessDeleted } from "./conversationFilesTakenAway";
 import type { FilesWork } from "./conversationFilesWork";
-
-const canonicalScopeKey = (scope: SearchScope): string =>
-  `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
 export function createCoreConversationFilesHooks(
@@ -105,25 +102,11 @@ export function createCoreConversationFilesHooks(
   forgetPlan(conversationId: string): void;
   reachWatch: ConversationFilesReachWatch | null;
 } {
-  const hasScope = (s: SearchScope) =>
-    s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
   const folderByDocument = () => readFolderByDocument(deps.db);
-  const scopeKey = (
-    pairingId: string,
-    mindId: string,
-    explicitScope?: SearchScope,
-    allDocuments?: boolean,
-  ): string => {
-    if (allDocuments === true) return "widened:all";
-    if (explicitScope && hasScope(explicitScope)) {
-      return `explicit:${canonicalScopeKey(explicitScope)}`;
-    }
-    const chosen = deps.mindScope(mindId);
-    if (chosen !== null) return `saved:${canonicalScopeKey(chosen)}`;
-    const effective = deps.askScope(pairingId, mindId);
-    if (!effective) return "default:all";
-    const folderId = deps.minds.list().find((m) => m.id === mindId)?.folderId ?? "";
-    return `default:scoped:${folderId}`;
+  const scopeDeps = {
+    mindScope: deps.mindScope,
+    askScope: deps.askScope,
+    mindFolderId: (id: string) => deps.minds.list().find((m) => m.id === id)?.folderId ?? "",
   };
   const store = deps.adapters.conversationFilesStore;
   const maxTotalBytes = store?.bounds?.maxTotalBytes ?? CONVERSATION_FILES_MAX_TOTAL_BYTES;
@@ -186,7 +169,7 @@ export function createCoreConversationFilesHooks(
         nowMs: deps.nowMs,
         ...(deps.activeConversationIds && { activeConversationIds: deps.activeConversationIds }),
         afterLayout: async (conversationId) => {
-          if (!store.evict || deps.lifetime?.aborted) return;
+          if (!store.evict || deps.lifetime?.aborted || deps.filesClosing?.aborted) return;
           try {
             await store.evict({
               nowMs: deps.nowMs?.() ?? Date.now(),
@@ -205,14 +188,24 @@ export function createCoreConversationFilesHooks(
           }
         },
         closing: deps.filesClosing ?? deps.lifetime,
+        filesWork: deps.filesWork,
         log: deps.adapters.log,
       }
     : null;
   sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
   const reachWatch =
     sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
-  if (sync && store && !deps.lifetime?.aborted)
-    void removeTypedOnlyAtStart(store, deps.db, sync, deps.adapters.log);
+  if (sync && store && !deps.lifetime?.aborted) {
+    deps.filesWork?.track(
+      removeTypedOnlyAtStart(
+        store,
+        deps.db,
+        sync,
+        deps.adapters.log,
+        deps.filesClosing ?? deps.lifetime,
+      ),
+    );
+  }
   const readNoteCopy = (mindId: string): NoteMarkdownCopy =>
     deps.mindMarkdownCopy
       ? deps.mindMarkdownCopy(mindId, () => ({ source: "", unverified: false }))
@@ -244,7 +237,8 @@ export function createCoreConversationFilesHooks(
     documentText: (conversationId, documentId, contentHash) =>
       sync?.documentText(conversationId, documentId, contentHash) ?? null,
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
-    scopeKey,
+    scopeKey: (pairingId, mindId, explicitScope, allDocuments) =>
+      conversationScopeKey(scopeDeps, pairingId, mindId, explicitScope, allDocuments),
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
     clearMany: (conversationIds, inUse) =>
       sync ? sync.clearMany(conversationIds, inUse) : Promise.resolve(),

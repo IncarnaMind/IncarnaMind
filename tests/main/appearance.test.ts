@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
@@ -26,9 +26,8 @@ beforeEach(async () => {
   electron.nativeTheme.themeSource = "system";
 });
 afterEach(async () => {
-  core?.close();
+  await core?.close();
   core = undefined;
-  await rm(dataDir, { recursive: true, force: true });
 });
 
 const kept = async () => JSON.parse(await readFile(join(dataDir, "appearance.json"), "utf8"));

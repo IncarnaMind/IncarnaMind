@@ -90,7 +90,7 @@ describe("A provider's model list", () => {
         "computer-use-preview",
         "davinci-002",
         "gpt-3.5-turbo-instruct",
-        "gpt-4-turbo",
+        "gpt-4o",
         "gpt-6-astra",
         "gpt-6-luna",
         "gpt-6-sol",
@@ -123,7 +123,7 @@ describe("A provider's model list", () => {
       why: "cannot-answer",
       reason: "computer-use",
     });
-    expect(why("gpt-4-turbo")).toEqual({ id: "gpt-4-turbo", why: "older" });
+    expect(why("gpt-4o")).toEqual({ id: "gpt-4o", why: "older" });
     expect(why("gpt-6.2-sol-preview")).toEqual({ id: "gpt-6.2-sol-preview", why: "unknown" });
     expect(group?.other).toHaveLength(10);
     expect(group?.added).toEqual([]);
@@ -131,7 +131,7 @@ describe("A provider's model list", () => {
     // Older and unknown ones can be added, and taken out again; the order of the list doesn't move.
     await core.setChatModelInMenu({
       providerId: provider.id,
-      modelId: "gpt-4-turbo",
+      modelId: "gpt-4o",
       inMenu: true,
     });
     const [after] = await core.listChatModels();
@@ -140,18 +140,18 @@ describe("A provider's model list", () => {
       "gpt-6-luna",
       "gpt-6-astra",
       "gpt-6.1-sol",
-      "gpt-4-turbo",
+      "gpt-4o",
     ]);
-    expect(after?.added).toEqual(["gpt-4-turbo"]);
+    expect(after?.added).toEqual(["gpt-4o"]);
     expect(after?.other.map((each) => each.id)).toEqual(group?.other.map((each) => each.id));
 
     await core.setChatModelInMenu({
       providerId: provider.id,
-      modelId: "gpt-4-turbo",
+      modelId: "gpt-4o",
       inMenu: false,
     });
     const [removed] = await core.listChatModels();
-    expect(removed?.models).not.toContain("gpt-4-turbo");
+    expect(removed?.models).not.toContain("gpt-4o");
     expect(removed?.added).toEqual([]);
 
     // One that can't answer Questions here can't be added.
@@ -314,6 +314,7 @@ describe("The key form's Model list (#890)", () => {
     listing([
       "claude-fable-5",
       "claude-fable-5-1",
+      "claude-fable-5-2",
       "claude-haiku-4-5-20251001",
       "claude-haiku-5-5",
       "claude-opus-4-5-20251101",

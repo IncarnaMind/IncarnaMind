@@ -763,7 +763,7 @@ export function createAgents(options: AgentsOptions) {
 
   /** Keeps a call for the activity list, and lets the list's oldest go. */
   const record = (activity: Omit<AgentActivity, "id" | "at" | "request">, requestId?: string) => {
-    if (!findPairing(activity.pairingId)) return;
+    if (closed || !findPairing(activity.pairingId)) return;
     const at = options.now();
     const id = randomUUID();
     db.transaction(() => {

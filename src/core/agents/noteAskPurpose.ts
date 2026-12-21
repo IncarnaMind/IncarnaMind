@@ -27,6 +27,8 @@ export type NoteRequestPurpose =
       kind: "meeting-notes";
       /** Optional meeting template id when filling notes with a template (#4270). */
       templateId?: string | null;
+      /** True once this request told the AI the `USER_TOKEN` placeholder (#4864). */
+      namesUser?: true;
     }
   | {
       kind: "update-citation";
@@ -136,7 +138,12 @@ export function parseStoredNoteRequestPurpose(
 ): NoteRequestPurpose | undefined {
   if (!raw) return undefined;
   try {
-    return parseNoteRequestPurpose(JSON.parse(raw));
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    const purpose = parseNoteRequestPurpose(parsed);
+    if (purpose?.kind === "meeting-notes" && parsed?.namesUser === true) {
+      return { ...purpose, namesUser: true };
+    }
+    return purpose;
   } catch {
     return undefined;
   }
@@ -146,6 +153,44 @@ export const isMeetingNotesPurpose = (
   purpose: NoteRequestPurpose | undefined,
 ): purpose is Extract<NoteRequestPurpose, { kind: "meeting-notes" }> =>
   purpose?.kind === "meeting-notes";
+
+/** Whether this request tells the AI `USER_TOKEN` for the User (#4864). */
+export const meetingTellsUserName = (
+  purpose: NoteRequestPurpose | undefined,
+  meeting: { stopped?: boolean; documentId?: string | null; kind?: string } | null,
+  authorName: string | null | undefined,
+): boolean =>
+  isMeetingNotesPurpose(purpose) &&
+  Boolean(meeting?.stopped && meeting.documentId && meeting.kind !== "memo") &&
+  (authorName?.trim() ?? "") !== "";
+
+/** Whether any turn in `conversationId` told the AI the `USER_TOKEN` placeholder (#4864). */
+export function conversationNamesUser(
+  db: { all<T>(sql: string, params?: readonly unknown[]): T[] },
+  conversationId: string,
+): boolean {
+  const rows = db.all<{ purpose: string }>(
+    "SELECT purpose FROM own_ai_turns WHERE conversation_id = ? AND purpose IS NOT NULL AND deleted_at IS NULL",
+    [conversationId],
+  );
+  return rows.some((row) => {
+    const purpose = parseStoredNoteRequestPurpose(row.purpose);
+    return isMeetingNotesPurpose(purpose) && purpose.namesUser === true;
+  });
+}
+
+/** Marks a `meeting-notes` turn's stored `purpose` once its prompt tells the AI `USER_TOKEN` (#4864). */
+export function markTurnNamesUser(
+  db: { run(sql: string, params?: readonly unknown[]): unknown },
+  turnId: string,
+  purpose: NoteRequestPurpose | undefined,
+): void {
+  if (!isMeetingNotesPurpose(purpose) || purpose.namesUser === true) return;
+  db.run("UPDATE own_ai_turns SET purpose = ? WHERE id = ?", [
+    serializeNoteRequestPurpose({ ...purpose, namesUser: true }),
+    turnId,
+  ]);
+}
 
 export interface MeetingNotesTurnEndInfo {
   mindId: string;

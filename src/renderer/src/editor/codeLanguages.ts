@@ -1,19 +1,7 @@
-import bash from "highlight.js/lib/languages/bash";
-import cpp from "highlight.js/lib/languages/cpp";
-import css from "highlight.js/lib/languages/css";
-import go from "highlight.js/lib/languages/go";
-import java from "highlight.js/lib/languages/java";
-import javascript from "highlight.js/lib/languages/javascript";
-import json from "highlight.js/lib/languages/json";
-import markdown from "highlight.js/lib/languages/markdown";
-import python from "highlight.js/lib/languages/python";
-import r from "highlight.js/lib/languages/r";
-import rust from "highlight.js/lib/languages/rust";
-import sql from "highlight.js/lib/languages/sql";
-import typescript from "highlight.js/lib/languages/typescript";
-import xml from "highlight.js/lib/languages/xml";
-import yaml from "highlight.js/lib/languages/yaml";
-import { createLowlight } from "lowlight";
+import { useEffect, useSyncExternalStore } from "react";
+import type { CodeHighlighter } from "./codeLanguageGrammars";
+
+export type { CodeHighlighter };
 
 /**
  * The languages code blocks highlight, by highlight.js name, with the name the
@@ -38,20 +26,38 @@ export const CODE_LANGUAGES = {
   yaml: "YAML",
 } as const;
 
-export const lowlight = createLowlight({
-  bash,
-  cpp,
-  css,
-  go,
-  java,
-  javascript,
-  json,
-  markdown,
-  python,
-  r,
-  rust,
-  sql,
-  typescript,
-  xml,
-  yaml,
-});
+let loaded: CodeHighlighter | null = null;
+let inflight: Promise<CodeHighlighter> | null = null;
+const listeners = new Set<() => void>();
+
+export function getCodeHighlighter(): CodeHighlighter | null {
+  return loaded;
+}
+
+export function subscribeCodeHighlighter(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/** Loads lowlight and the 15 highlight.js grammars on first code block (#2006). */
+export function loadCodeHighlighter(): Promise<CodeHighlighter> {
+  if (loaded) return Promise.resolve(loaded);
+  inflight ??= import("./codeLanguageGrammars")
+    .then((module) => {
+      loaded = module.lowlight;
+      for (const listener of listeners) listener();
+      return loaded;
+    })
+    .finally(() => {
+      inflight = null;
+    });
+  return inflight;
+}
+
+export function useCodeHighlighter(language: string | undefined): CodeHighlighter | null {
+  const lowlight = useSyncExternalStore(subscribeCodeHighlighter, getCodeHighlighter);
+  useEffect(() => {
+    if (language && !lowlight) void loadCodeHighlighter();
+  }, [language, lowlight]);
+  return lowlight;
+}

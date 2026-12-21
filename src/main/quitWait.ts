@@ -7,6 +7,7 @@ export interface QuitWaitCore {
   writingDecks(): Promise<void> | null;
   closingFiles(): Promise<void> | null;
   markFilesUnfinished(): Promise<void>;
+  close?(): Promise<void>;
 }
 
 const delay = (ms: number) =>
@@ -27,8 +28,17 @@ export function createQuitWait(
   let waiting: Promise<void> | null = null;
   let over = false;
   let quitting = false;
+  let coreClosed = false;
+  let coreClosing = false;
+  let deadline: number | null = null;
   /** Set once an update restart or a failed update's exit waits: it quits, not `will-quit`. */
   let exitOwned = false;
+
+  const remaining = (): number => {
+    const now = Date.now();
+    if (deadline === null) deadline = now + limitMs;
+    return Math.max(0, deadline - now);
+  };
 
   const wait = (): Promise<void> | null => {
     if (over) return null;
@@ -39,12 +49,13 @@ export function createQuitWait(
       over = true;
       return null;
     }
+    const left = remaining();
     waiting = (async () => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const timedOut = await Promise.race([
         Promise.allSettled(work).then(() => false),
         new Promise<boolean>((done) => {
-          timer = setTimeout(() => done(true), limitMs);
+          timer = setTimeout(() => done(true), left);
         }),
       ]);
       clearTimeout(timer);
@@ -79,6 +90,50 @@ export function createQuitWait(
             if (!exitOwned) quit();
           }, 0),
         );
+      }
+      return true;
+    },
+    /**
+     * Holds `will-quit` while `core.close()` finishes waiting for short teardown work (#1741),
+     * sharing `limitMs` with `hold`, unless `skipHold` is set (update install, whose quit macOS
+     * treats as cancelled if held).
+     */
+    holdClose(event: { preventDefault(): void }, quit: () => void, skipHold = false): boolean {
+      const open = core();
+      if (!open?.close || coreClosed) return false;
+      const runClose = (): Promise<void> => {
+        try {
+          return Promise.resolve(open.close?.()).catch((error: unknown) => {
+            log.exception("app.quitCloseFailed", error);
+          });
+        } catch (error: unknown) {
+          log.exception("app.quitCloseFailed", error);
+          return Promise.resolve();
+        }
+      };
+      if (skipHold) {
+        coreClosed = true;
+        void runClose();
+        return false;
+      }
+      event.preventDefault();
+      if (!coreClosing) {
+        coreClosing = true;
+        const left = remaining();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        void Promise.race([
+          runClose().then(() => false),
+          new Promise<boolean>((done) => {
+            timer = setTimeout(() => done(true), left);
+          }),
+        ]).then((timedOut) => {
+          clearTimeout(timer);
+          if (timedOut) log.warn("app.quitCloseTimedOut", { limitMs });
+          coreClosed = true;
+          setTimeout(() => {
+            if (!exitOwned) quit();
+          }, 0);
+        });
       }
       return true;
     },

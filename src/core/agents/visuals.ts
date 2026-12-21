@@ -56,6 +56,7 @@ export function chartUnder(
   tableId: string,
   fence: string,
   language: Language,
+  replaceText?: (text: string) => string,
 ): { chart: NodeJSON } | { refused: ChartRefusal } {
   let asked: unknown;
   try {
@@ -78,13 +79,12 @@ export function chartUnder(
   )
     return { refused: "json" };
   if (!table) return { refused: "noTable" };
-  const drawn = chartOfTable(
-    table,
-    tableId,
-    chartAsked({ kind, title, leaveOut }) ?? { kind: null, title: "" },
-    language,
-    null,
-  );
+  const askedChart = chartAsked({ kind, title, leaveOut }) ?? { kind: null, title: "" };
+  const namedChart =
+    replaceText && askedChart.title !== ""
+      ? { ...askedChart, title: replaceText(askedChart.title) }
+      : askedChart;
+  const drawn = chartOfTable(table, tableId, namedChart, language, null);
   if ("chart" in drawn) return drawn;
   return { refused: drawn.problem === "needsTwo" ? "needsTwo" : "noNumbers" };
 }
@@ -132,7 +132,9 @@ export function placeVisuals(
   held: readonly NamedPicture[],
   visuals: NoteVisuals,
   before: NodeJSON | null = null,
+  replaceText?: (text: string) => string,
 ): { nodes: NodeJSON[]; refused: VisualRefused[] } {
+  const nameText = (text: string) => (replaceText ? replaceText(text) : text);
   const refused: VisualRefused[] = [];
   const line = (left: VisualRefused): NodeJSON => {
     refused.push(left);
@@ -149,14 +151,14 @@ export function placeVisuals(
         kind: "picture",
         why: read.refused,
         item: itemOf(named),
-        name: pictureName(named),
+        name: nameText(pictureName(named)),
       });
     }
     return {
       type: PICTURE_NODE,
       attrs: {
         src: read.src,
-        alt: named.alt || null,
+        alt: nameText(named.alt) || null,
         ...(read.width && read.height && { width: read.width, height: read.height }),
       },
     };
@@ -177,9 +179,9 @@ export function placeVisuals(
             kind: "picture",
             why: "own-line",
             item: itemOf(named),
-            name: pictureName(named),
+            name: nameText(pictureName(named)),
           });
-          return named.alt;
+          return nameText(named.alt);
         }),
       };
     }
@@ -204,6 +206,7 @@ export function placeVisuals(
         tableId,
         fence,
         visuals.language,
+        replaceText,
       );
       if ("refused" in drawn) {
         placed.push(

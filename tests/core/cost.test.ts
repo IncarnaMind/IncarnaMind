@@ -6,7 +6,14 @@ import { describe, expect, test } from "vitest";
 import type { ChatProvider, Core, MonthlyCap, SaveChatProviderInput } from "../../src/core";
 import { createAiSdkChatModel, InvalidInputError } from "../../src/core";
 import { DATABASE_FILE } from "../../src/core/core";
-import { costOf, inCurrency, promptTokensOf, rateAt } from "../../src/core/cost/price";
+import {
+  costOf,
+  inCurrency,
+  priceAt,
+  promptTokensOf,
+  rateAt,
+  typicalAnswerCost,
+} from "../../src/core/cost/price";
 import { catalogFacts } from "../../src/core/providers/catalog";
 import { ollamaCloudPrice } from "../../src/core/providers/catalog/billing";
 import type { Price } from "../../src/core/providers/catalog/types";
@@ -1358,6 +1365,89 @@ describe("Prices", () => {
     // Two sizes are priced: a bare name could be either.
     expect(ollamaCloudPrice("gpt-oss:cloud")).toBeUndefined();
     expect(ollamaCloudPrice("unknown-model:cloud")).toBeUndefined();
+  });
+
+  // protects=Gemini 3.8 Flash uses its $0.75/$3.75 price (with notice) through 2026-12-31 UTC and switches to $1.50/$7.50 (without the stale notice) on 2027-01-01T00:00:00Z in both estimates and billing (#4903); fails_when=the old override reaches a User on or after 1 January 2027, or the new price is billed on 31 December 2026.
+  test("Gemini 3.8 Flash prices switch on 1 January 2027 UTC in estimates and billing", async () => {
+    const price = catalogFacts("google", "gemini-3.8-flash")?.price;
+    if (!price) throw new Error("The catalog has no price for Gemini 3.8 Flash.");
+
+    const dec31 = new Date("2026-12-31T23:59:59.000Z");
+    const jan1 = new Date("2027-01-01T00:00:00.000Z");
+
+    expect(priceAt(price, dec31)).toEqual({
+      currency: "USD",
+      input: 0.75,
+      output: 3.75,
+      cacheRead: 0.075,
+      note: { en: "From 2027-01-01: $1.50 / $7.50", zh: "2027-01-01 起：$1.50 / $7.50" },
+    });
+    expect(priceAt(price, jan1)).toEqual({
+      currency: "USD",
+      input: 1.5,
+      output: 7.5,
+      cacheRead: 0.15,
+    });
+    expect(typicalAnswerCost(price, dec31)).toBeCloseTo(
+      (12_000 * 0.75 + 750 * 3.75) / 1_000_000,
+      12,
+    );
+    expect(typicalAnswerCost(price, jan1)).toBeCloseTo((12_000 * 1.5 + 750 * 7.5) / 1_000_000, 12);
+
+    const folder = await createTempDataFolder();
+    const clock = manualClock("2026-12-31T23:59:00.000Z");
+    const counts = [{ input: 100_000, cached: 20_000, output: 10_000 }];
+    const core = startCore(folder, {
+      createChatModel: () => reportingModel(counts),
+      now: clock.now,
+    });
+    const saved = await core.saveChatProvider({
+      kind: "google",
+      modelId: "gemini-3.8-flash",
+      apiKey: "sk-test",
+    });
+    if (saved.service) await core.allowDataFlow("chat", saved.service.id);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("generativelanguage.googleapis.com")) {
+        return Response.json({
+          models: [
+            {
+              name: "models/gemini-3.8-flash",
+              supportedGenerationMethods: ["generateContent"],
+            },
+          ],
+        });
+      }
+      return originalFetch(input, init);
+    };
+    try {
+      const estimateBefore = (await core.listChatModels())[0]?.about?.["gemini-3.8-flash"]?.cost;
+      expect(estimateBefore).toEqual({
+        kind: "estimate",
+        currency: "USD",
+        amount: expect.closeTo((12_000 * 0.75 + 750 * 3.75) / 1_000_000, 12),
+      });
+      await request(core);
+
+      clock.advance(2 * 60_000); // 2027-01-01T00:01:00.000Z
+      const estimateAfter = (await core.listChatModels())[0]?.about?.["gemini-3.8-flash"]?.cost;
+      expect(estimateAfter).toEqual({
+        kind: "estimate",
+        currency: "USD",
+        amount: expect.closeTo((12_000 * 1.5 + 750 * 7.5) / 1_000_000, 12),
+      });
+      await request(core);
+
+      const settled = rows(folder).map((row) => row.cost);
+      expect(settled).toHaveLength(2);
+      expect(settled[0]).toBeCloseTo((80_000 * 0.75 + 20_000 * 0.075 + 10_000 * 3.75) / 1e6, 12);
+      expect(settled[1]).toBeCloseTo((80_000 * 1.5 + 20_000 * 0.15 + 10_000 * 7.5) / 1e6, 12);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

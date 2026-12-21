@@ -50,8 +50,8 @@ export const PRESETS: readonly CatalogProvider[] = [
     pricingUrl: "https://www.together.ai/pricing",
     request: { openAiCompatible: { includeUsage: true, supportsStructuredOutputs: false } },
     roles: {
-      answers: "deepseek-ai/DeepSeek-V4-Flash-0731",
-      strongest: "deepseek-ai/DeepSeek-V4-Pro-0813",
+      answers: "zai-org/GLM-5.3-Flash",
+      strongest: "zai-org/GLM-5.3",
       quickTasks: "Qwen/Qwen3.5-9B",
     },
     dataUse: {
@@ -63,7 +63,7 @@ export const PRESETS: readonly CatalogProvider[] = [
       url: "https://docs.together.ai/docs/privacy-and-security",
       sources: ["https://docs.together.ai/docs/zero-data-retention"],
     },
-    checked: "2026-10-19",
+    checked: "2026-12-21",
   },
   {
     id: "fireworks",
@@ -175,7 +175,7 @@ export const PRESETS: readonly CatalogProvider[] = [
     docsUrl: "https://docs.venice.ai/overview/getting-started",
     pricingUrl: "https://venice.ai/pricing",
     request: { openAiCompatible: { includeUsage: true, supportsStructuredOutputs: false } },
-    roles: { answers: "deepseek-v4-flash-0731", quickTasks: "qwen3-5-9b" },
+    roles: { answers: "deepseek-v4-1-flash-1214", quickTasks: "qwen-4-35b-a3b" },
     dataUse: {
       training: "unknown",
       summary: {
@@ -184,7 +184,7 @@ export const PRESETS: readonly CatalogProvider[] = [
       },
       url: "https://docs.venice.ai/overview/privacy",
     },
-    checked: "2026-10-18",
+    checked: "2026-12-21",
   },
   {
     id: "bedrock",
@@ -285,7 +285,7 @@ export const PRESETS: readonly CatalogProvider[] = [
     pricingUrl: "https://developers.cloudflare.com/workers-ai/platform/pricing/",
     request: { openAiCompatible: { includeUsage: false, supportsStructuredOutputs: false } },
     roles: {
-      answers: "@cf/zai-org/glm-5.3-flash",
+      answers: "@cf/openai/gpt-oss-120b",
       strongest: "@cf/zai-org/glm-5.3",
       quickTasks: "@cf/zai-org/glm-4.7-flash",
     },
@@ -297,7 +297,7 @@ export const PRESETS: readonly CatalogProvider[] = [
       },
       url: "https://developers.cloudflare.com/workers-ai/platform/data-usage/",
     },
-    checked: "2026-10-19",
+    checked: "2026-12-21",
   },
   {
     id: "lmstudio",

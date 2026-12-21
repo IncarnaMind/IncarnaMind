@@ -45,6 +45,11 @@ export function setupHandOver(ctx: Stage27) {
   const { home } = adapters.paths;
   const agentChanges = createOwnChanges(content, () => crypto.randomUUID());
   // Files outside agents hand over (#3412), each version checked as "Check someone else's file".
+  let lastLanguage = settings.get().language;
+  const languageNow = () => {
+    if (!lifetime.signal.aborted) lastLanguage = settings.get().language;
+    return lastLanguage;
+  };
   const handOver = createHandOver({
     store: handedFiles,
     dataDir,
@@ -163,13 +168,15 @@ export function setupHandOver(ctx: Stage27) {
       };
     },
     nameMind: (mindId, title) => minds.rename(mindId, title),
-    notesChanged: () => mindsChanged(),
+    notesChanged: () => {
+      if (!lifetime.signal.aborted) mindsChanged();
+    },
     marks: (mindId, reach) => {
       const { needLook, ...marks } = late.handedMarks(mindId, reach);
       return { ...marks, needLook: needLook.map(({ checkId: _, ...claim }) => claim) };
     },
-    say: (key, params) => translate(settings.get().language, key, params),
-    language: () => settings.get().language,
+    say: (key, params) => translate(languageNow(), key, params),
+    language: languageNow,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     checksWritten: () => settings.get().user.checkAssistantWrites,
     log: adapters.log ?? silentLogger,
@@ -178,9 +185,11 @@ export function setupHandOver(ctx: Stage27) {
   const documentLive = (documentId: string) =>
     db.get("SELECT 1 AS one FROM documents WHERE id = ? AND purged_at IS NULL", [documentId]) !==
     undefined;
-  keptDecks
-    .dropGone(documentLive, Date.now())
-    .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error));
+  ctx.startupWork.track(
+    keptDecks
+      .dropGone(documentLive, Date.now(), lifetime.signal)
+      .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error)),
+  );
   const deckFiles = {
     ...createNodeDeckFiles({
       detectDataless: adapters.linkedFolders?.detectDatalessFiles ?? platform === "darwin",

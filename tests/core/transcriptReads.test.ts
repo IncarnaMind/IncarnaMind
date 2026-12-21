@@ -338,7 +338,7 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     const { id: documentId } = await before.firstRead(live.id);
     before.record(6 * SECOND);
     await until(before.core, live.id, (transcript) => transcript.lines >= 6);
-    before.core.close();
+    await before.core.close();
 
     // The call waits, paused, for the User; the next start reads what its file holds.
     const after = await recordingCalls(dataDir);
