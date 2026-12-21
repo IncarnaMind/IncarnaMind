@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiProgress } from "../../src/core/adapters";
+import { InvalidInputError } from "../../src/core/errors";
 import {
   type AcpConversationRun,
   type AcpProgram,
@@ -1368,6 +1369,39 @@ describe("general ACP adapter (#4049)", () => {
       reply: "via=new server=incarnamind_note reply=plain-queued-followup",
     });
     expect(JSON.stringify(end)).not.toContain("LEAKED-INITIAL-PRELOAD");
+  });
+
+  // protects=a request refused as the program is about to take it, as one quoting a Document shared no longer, fails the run and sends nothing (#822, #4253); fails_when=the request built before the refusal goes in its place, which the program would answer
+  it("sends nothing when the request itself is refused at delivery (#822)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const end = await runAcpConversation(GENERIC_PROGRAM, {
+        path: "generic-acp",
+        cwd: dir,
+        server: { command: "node", args: ["server.js"], env: {} },
+        instructions: "Use tools.",
+        prompt: "a quote shared no longer",
+        deliverPrompt: Object.assign(
+          () => {
+            throw new InvalidInputError({
+              key: "error.noteAsk.documentNotShared",
+              values: { agent: "OpenCode" },
+            });
+          },
+          { plain: "a quote shared no longer" },
+        ),
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        progress: () => {},
+        signal: new AbortController().signal,
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+      expect(end).toEqual({ kind: "failed", reason: "other" });
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   // protects=acpAdapter resolves a symlinked conversation folder to its canonical realpath for both child process spawn cwd and ACP session/new cwd (#4253); fails_when=the symlink path leaks into spawn or session/new

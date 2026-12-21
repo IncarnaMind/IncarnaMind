@@ -1,4 +1,5 @@
 import type { OwnAiDeliverPrompt } from "../adapters";
+import { InvalidInputError } from "../errors";
 import { formatAcpFirstPrompt } from "./acpFirstPrompt";
 import { requestBytesFor } from "./hostResultLimits";
 import { AgentRefusedError } from "./refusals";
@@ -71,7 +72,8 @@ export function fittingRequest<T extends { readonly prompt: string }>(
 
 /**
  * A run's request built as the program sends it, with what was prepared for it that fits, and the
- * request with none of it, to send if that can't be built (#4253).
+ * request with none of it, to send if that can't be built (#4253). A request refused itself, as one
+ * quoting a Document shared no longer (#822), isn't sent at all: that throws.
  */
 export function deliveryOf(
   promptFor: (record: boolean, only?: RequestPreloads) => string,
@@ -82,6 +84,7 @@ export function deliveryOf(
       try {
         return promptFor(true);
       } catch (error) {
+        if (error instanceof InvalidInputError) throw error;
         if (!(error instanceof AgentRefusedError)) {
           console.warn("Could not deliver turn prompt:", error);
         }

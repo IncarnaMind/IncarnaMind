@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiAsk, OwnAiProgress } from "../../src/core/adapters";
 import { conversationFilesPromptOf } from "../../src/core/agents/conversationFilesPrompt";
 import type { NoteAnswer } from "../../src/core/api";
+import { InvalidInputError } from "../../src/core/errors";
 import { LANGUAGE_NAMES } from "../../src/core/language";
 import { CODEX_CONVERSATION_ONLY_ITEM_TYPES } from "../../src/main/codexAsks";
 import { runCodexConversation } from "../../src/main/codexConversation";
@@ -1866,6 +1867,42 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       expect(delivered).not.toContain("stale transcript secret");
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      warnSpy.mockRestore();
+    }
+  });
+
+  // protects=a request refused as Codex is about to take it, as one quoting a Document shared no longer, sends Codex nothing (#822, #4253); fails_when=the request built before the refusal goes in its place
+  it("sends Codex nothing when the request itself is refused at delivery (#822)", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await expect(
+        runCodexConversation({
+          path: join(bin, "codex"),
+          cwd: bin,
+          server: SERVER,
+          tools: "all",
+          instructions: INSTRUCTIONS,
+          prompt: "Update the sentence from: a quote shared no longer",
+          deliverPrompt: Object.assign(
+            () => {
+              throw new InvalidInputError({
+                key: "error.noteAsk.documentNotShared",
+                values: { agent: "Codex" },
+              });
+            },
+            { plain: "Update the sentence from: a quote shared no longer" },
+          ),
+          thread: null,
+          kept: async () => {},
+          own: { ask: async () => "deny" },
+          signal: new AbortController().signal,
+          maxBytes: 1_000_000,
+          stallMs: 10_000,
+        }),
+      ).rejects.toThrow();
+      expect(await sent("thread/start")).toHaveLength(1);
+      expect(await sent("turn/start")).toEqual([]);
+    } finally {
       warnSpy.mockRestore();
     }
   });
