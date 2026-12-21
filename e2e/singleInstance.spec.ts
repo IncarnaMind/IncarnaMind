@@ -344,9 +344,6 @@ try {
     expect(mapper.signalCode).toBeNull();
     process.kill(mapped.pid, 0);
     expect(existsSync(boxes)).toBe(false);
-    expect(
-      (await logOf(dataDir)).split("\n").filter((line) => line.includes(" storage.walOpen.")),
-    ).toEqual([]);
   } finally {
     try {
       const path = test.info().outputPath("mapped-shm-restart.json");

@@ -32,7 +32,7 @@ export function setupStorage(ctx: Stage0) {
   const { adapters, bind, late } = ctx;
   const { dataDir } = adapters.paths;
   mkdirSync(dataDir, { recursive: true });
-  const db = openDatabase(join(dataDir, DATABASE_FILE), adapters.log);
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
     adapters.log?.info("core.startup.databaseOpened");
     migrate(db);

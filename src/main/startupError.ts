@@ -65,9 +65,9 @@ export function startupDialog(error: unknown, language: Language): StartupDialog
     };
   }
   const message = error instanceof Error ? error.message : String(error);
-  // SQLite's own words for a held file, "disk I/O error" or "database is locked", read as a broken
-  // disk; the hold ends by itself, and the next start opens the same data (#2067). A hold the
-  // migration worker met arrives as the cause of a `DatabaseHeldError`.
+  // SQLite's own words for a held file, "database is locked", read as a broken disk; the hold ends
+  // by itself, and the next start opens the same data. A hold the migration worker met arrives as
+  // the cause of a `DatabaseHeldError`.
   const held =
     heldByAnotherProcess(error) || (error instanceof Error && heldByAnotherProcess(error.cause));
   return {
