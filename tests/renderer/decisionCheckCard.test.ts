@@ -110,6 +110,7 @@ beforeEach(() => {
   Object.defineProperty(document, "styleSheets", { value: [] });
   const window = document.defaultView;
   const lists = new Set([
+    "listConversations",
     "listUserQuestions",
     "listApprovalRequests",
     "listConsentRequests",

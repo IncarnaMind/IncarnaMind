@@ -983,13 +983,33 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       "Outside-Scope.md",
       "# Outside Scope\n\nEarlier note put Berth 4 costs at £2.1 million.\n",
     );
-    const [amendDoc, oldDoc, otherDoc] = await addAndProcess(core, [amendFile, oldFile, otherFile]);
-    if (!amendDoc || !oldDoc || !otherDoc) throw new Error("Missing Documents");
+    const deletedFile = await writeSourceFile(
+      sources,
+      "2024-Archive.md",
+      "# 2024 Archive\n\nThe 2024 archive put Berth 4 costs at £2.0 million.\n",
+    );
+    const notCitedFile = await writeSourceFile(
+      sources,
+      "2023-Draft.md",
+      "# 2023 Draft\n\nThe 2023 draft put Berth 4 costs at £1.8 million.\n",
+    );
+    const [amendDoc, oldDoc, otherDoc, deletedDoc, notCitedDoc] = await addAndProcess(core, [
+      amendFile,
+      oldFile,
+      otherFile,
+      deletedFile,
+      notCitedFile,
+    ]);
+    if (!amendDoc || !oldDoc || !otherDoc || !deletedDoc || !notCitedDoc) {
+      throw new Error("Missing Documents");
+    }
 
     const harbour = await core.createLibraryGroup({ name: "Harbour", description: "" });
     const otherFolder = await core.createLibraryGroup({ name: "Other", description: "" });
     await core.assignDocumentGroup(amendDoc.id, harbour.id);
     await core.assignDocumentGroup(oldDoc.id, harbour.id);
+    await core.assignDocumentGroup(deletedDoc.id, harbour.id);
+    await core.assignDocumentGroup(notCitedDoc.id, harbour.id);
     await core.assignDocumentGroup(otherDoc.id, otherFolder.id);
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
@@ -1004,13 +1024,22 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       const sSameDoc = "Berth 4 upgrade funding stands at £2.8 million.";
       const sBadHandle = "Berth 4 upgrade spending is capped at £2.8 million.";
       const sChangedHandle = "Berth 4 total capital spend is £2.8 million.";
+      const sDeletedReplaced = "Berth 4 phase one spend is £2.8 million.";
+      const sNotFoundReplaced = "Berth 4 approved allocation is £2.8 million.";
       const created = structured<{ mindId: string }>(
         await agent.callTool({
           name: "create_mind",
           arguments: {
             title: "Replaced Feedback",
             folderId: harbour.id,
-            markdown: [sOutOfScope, sSameDoc, sBadHandle, sChangedHandle].join("\n\n"),
+            markdown: [
+              sOutOfScope,
+              sSameDoc,
+              sBadHandle,
+              sChangedHandle,
+              sDeletedReplaced,
+              sNotFoundReplaced,
+            ].join("\n\n"),
           },
         }),
       );
@@ -1032,18 +1061,53 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: { documentId: otherDoc.id, cited: true },
         }),
       );
+      const readDeleted = structured<{ passages: { text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: deletedDoc.id, cited: true },
+        }),
+      );
+      const readNotCited = structured<{ passages: { passageId: string; text: string }[] }>(
+        await agent.callTool({
+          name: "read_passages",
+          arguments: { documentId: notCitedDoc.id, cited: true },
+        }),
+      );
       const amendHandle = extractHandles(readAmend.passages.map((p) => p.text).join("\n")).at(-1);
       const staleOldHandle = extractHandles(readOld.passages.map((p) => p.text).join("\n")).at(-1);
       const otherHandle = extractHandles(readOther.passages.map((p) => p.text).join("\n")).at(-1);
-      if (!amendHandle || !staleOldHandle || !otherHandle) throw new Error("Missing handles");
+      const deletedHandle = extractHandles(readDeleted.passages.map((p) => p.text).join("\n")).at(
+        -1,
+      );
+      const notCitedPassageId = readNotCited.passages[0]?.passageId ?? "";
+      const citedNotCited = structured<{ citations: { cite: string | null }[] }>(
+        await agent.callTool({
+          name: "cite",
+          arguments: {
+            citations: [
+              {
+                passageId: notCitedPassageId,
+                quote: "The 2023 draft put Berth 4 costs at £1.8 million.",
+              },
+            ],
+          },
+        }),
+      );
+      const notFoundToken = citedNotCited.citations[0]?.cite ?? "";
+      if (!amendHandle || !staleOldHandle || !otherHandle || !deletedHandle || !notFoundToken) {
+        throw new Error("Missing handles");
+      }
 
-      // Edit oldDoc on disk and re-process so staleOldHandle becomes a changed-cite.
+      // Edit oldDoc on disk (changed-cite), delete deletedDoc (document-removed), and mark
+      // notCitedDoc notCited (not-found via outcomeFromKeptToken).
       await writeSourceFile(
         sources,
         "2025-Estimate.md",
         "# 2025 Estimate (Revised)\n\nThe revised 2025 estimate put Berth 4 costs at £2.5 million.\n",
       );
       await addAndProcess(core, [oldFile]);
+      await core.deleteDocument(deletedDoc.id);
+      await core.setNotCited(notCitedDoc.id, true);
 
       const taskEn = structured<{ task: string; sentences: { n: number; text: string }[] }>(
         await agent.callTool({
@@ -1093,21 +1157,50 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
                 replaced: [staleOldHandle],
                 explanation: "Changed replaced handle.",
               },
+              {
+                n: 5,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [deletedHandle],
+                explanation: "Deleted replaced Document handle.",
+              },
+              {
+                n: 6,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [notFoundToken],
+                explanation: "Not-found replaced cite.",
+              },
             ],
           },
         }),
       );
-      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 3 (unknownCites)
-      // and 4 (changedCites) stay unmarked and are handed back on the next page (renumbered 1 and 2,
-      // gated by sayAgain so next does not repeat the old sentence numbers).
+      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 3 (unknownCites),
+      // 4 (changedCites), 5 (deleted Document -> unconfirmed), and 6 (not-found -> unconfirmed)
+      // all stay unmarked and are handed back on the next page under sayAgain gating.
       expect(enReport.marked).toBe(2);
-      expect(enReport.unconfirmed).toEqual([]);
+      expect(enReport.unconfirmed).toEqual([5, 6]);
       expect(enReport.unreported).toEqual([3, 4]);
-      expect(enReport.sentences?.map((s) => s.text)).toEqual([sBadHandle, sChangedHandle]);
+      expect(enReport.sentences?.map((s) => s.text)).toEqual([
+        sBadHandle,
+        sChangedHandle,
+        sDeletedReplaced,
+        sNotFoundReplaced,
+      ]);
       expect(enReport.how).toContain("Sentence 1 wasn’t marked because its Citations aren’t known");
       expect(enReport.how).toContain("Sentence 2 wasn’t marked because that passage in");
+      expect(enReport.how).toContain("Sentences 1, 2, 3, 4 come first");
       expect(enReport.next).not.toContain("Sentence 3");
       expect(enReport.next).not.toContain("Sentence 4");
+      expect(enReport.next).not.toContain("Sentence 5");
+      expect(enReport.next).not.toContain("Sentence 6");
+
+      const openedEn = await core.openMind(created.mindId);
+      const inspectEn = new Y.Doc();
+      Y.applyUpdate(inspectEn, openedEn.state);
+      const enMarks = markedSentences(inspectEn.getXmlFragment(MIND_CONTENT_FIELD));
+      inspectEn.destroy();
+      expect(enMarks.map((m) => m.check.text)).toEqual([sOutOfScope, sSameDoc]);
 
       // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording.
       await core.updateSettings({ user: { language: "zh-CN" } });
