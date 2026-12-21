@@ -12,7 +12,6 @@ import { restsOn } from "../../../shared/claimChecks";
 import {
   GRANT_LIBRARY_FACTS,
   isLibraryCitation,
-  isLibraryDocumentId,
   LIBRARY_FACTS,
   versionsWithLibrary,
 } from "../../../shared/libraryFacts";
@@ -106,7 +105,12 @@ import {
 import { outsidePendingMark } from "./outsideMark";
 import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
-import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
+import {
+  pruneOutsideCheckRead,
+  recordOutsideMeta,
+  staleCheckReadRequests,
+  type UnreadInScope,
+} from "./recordOutsideMeta";
 import type { OfferedEntry } from "./referenceEntries";
 import {
   besideReferences,
@@ -1915,9 +1919,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         allDocuments ?? narrow?.allDocuments,
       );
       if (!scope.ok) return scope;
-      const standingReach = standingConnection
-        ? [...new Set([...reach].filter((id) => id !== "" && !isLibraryDocumentId(id)))].sort()
-        : undefined;
+      const standingReach = standingConnection ? [...reach] : undefined;
       const effectiveRunKey = runKey ?? mindId;
       const userLibraryVersion = options.libraryLists
         ? libraryVersion(options.libraryLists(mindId))
@@ -1936,6 +1938,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       const at = options.now().toISOString();
       const request = randomUUID();
       let fileCheck = false;
+      let pruneCheckReadAfter = false;
       const taskSentenceIds = new Set<string>();
       const landedSentenceIds = new Set<string>();
       const taskBlockIds = new Set<string>();
@@ -2574,7 +2577,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           }
 
           if (marked > 0)
-            recordOutsideMeta(
+            pruneCheckReadAfter = recordOutsideMeta(
               blocks,
               request,
               sessionReadIds,
@@ -2676,6 +2679,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           resolvedAfter && resolvedAfter.validSkipKeys.size > 0
             ? new Set([...read.staticKeys(), ...resolvedAfter.validSkipKeys])
             : read.staticKeys();
+        let pruneRequests: Set<string> | null = null;
         const {
           sentences,
           pendingUnmarkedKeys,
@@ -2686,6 +2690,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           remainingUnmarkedBlockIds,
         } = content.read(mindId, (blocks) => {
           const marksAfter = markedSentences(blocks);
+          if (pruneCheckReadAfter) pruneRequests = staleCheckReadRequests(blocks, marksAfter);
           const pendingKeys = new Set<string>();
           const unsettledKeys = new Set<string>();
           const unsettledBlocks = new Set<string>();
@@ -2749,6 +2754,10 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             remainingUnmarkedBlockIds: remainingIds,
           };
         });
+        if (pruneRequests) {
+          const live = pruneRequests;
+          content.edit(mindId, (blocks) => pruneOutsideCheckRead(blocks, live));
+        }
         let settingsReadOnly = false;
         try {
           content.editSettings(mindId, (settings) =>
