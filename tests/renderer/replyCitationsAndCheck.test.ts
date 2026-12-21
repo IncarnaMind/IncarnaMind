@@ -761,7 +761,6 @@ describe("Put it in the Note (#3889)", () => {
       onFix: noop,
       onFindSources: noop,
       onSearchWeb: noop,
-      onTurnOnWebSearch: noop,
       onRemove: noop,
       onCut: noop,
       onCutSentence: noop,

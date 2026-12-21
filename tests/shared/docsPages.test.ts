@@ -82,15 +82,15 @@ const QUOTES: readonly DocQuote[] = [
   { page: "check", key: "citation.badge.checkPage" },
   { page: "check", key: "citation.quotedName" },
   { page: "check", key: "citation.meaning" },
-  {
-    page: "check",
-    key: "evidence.excluded.sameText",
-    params: { en: { name: "Services Agreement.pdf" }, "zh-CN": { name: "技术服务合同.pdf" } },
-  },
   { page: "check", key: "aiStatement.citations.notFound" },
+  { page: "check", key: "ai.jobs.checks" },
   { page: "check", key: "editor.ai.checkAgainstDocuments" },
   { page: "check", key: "mindCheck.command" },
   { page: "check", key: "claim.state.supported" },
+  { page: "check", key: "claim.state.workedOut" },
+  { page: "check", key: "claim.state.own-view" },
+  { page: "check", key: "claim.opinion" },
+  { page: "check", key: "claim.checkAnyway" },
   { page: "check", key: "claim.working.show" },
   { page: "check", key: "claim.state.overstated" },
   { page: "check", key: "claim.state.partly-supported" },
@@ -104,43 +104,17 @@ const QUOTES: readonly DocQuote[] = [
     key: "claim.unsupported.notFound",
     params: { en: { scope: "Leases" }, "zh-CN": { scope: "Leases" } },
   },
-  { page: "check", key: "claim.reason.refused" },
-  { page: "check", key: "claim.reason.malformed" },
-  { page: "check", key: "claim.reason.no-evidence" },
-  {
-    page: "check",
-    key: "claim.reason.timed-out",
-    params: { en: { detail: "180" }, "zh-CN": { detail: "180" } },
-  },
-  { page: "check", key: "claim.reason.rate-limit" },
   { page: "check", key: "claim.state.recordCite" },
-  { page: "check", key: "claim.reason.consent-revoked" },
-  { page: "check", key: "claim.reason.local-mode" },
-  { page: "check", key: "claim.recheck.edited" },
   { page: "check", key: "claim.checkAgain" },
   { page: "check", key: "claim.limit" },
   { page: "check", key: "checks.smallModel" },
   { page: "check", key: "claim.courtDecision.body" },
   { page: "check", key: "health.unexamined.one" },
-  {
-    page: "check",
-    key: "figures.table.recalculated.sum.other",
-    params: {
-      en: { heading: "Amount", count: "40", key: "Region" },
-      "zh-CN": { heading: "Amount", count: "40", key: "Region" },
-    },
-  },
-  {
-    page: "check",
-    key: "figures.table.notRecalculated",
-    params: { en: { heading: "Share" }, "zh-CN": { heading: "Share" } },
-  },
   { page: "check", key: "claim.why.differsFromAnalysis" },
-  { page: "check", key: "claim.reason.analysis" },
-  { page: "check", key: "health.state.notRecalculated.one" },
   { page: "data", key: "embeddingProviders.localOnly.label" },
   { page: "data", key: "meetings.words.title" },
   { page: "data", key: "ai.jobs.checks" },
+  { page: "data", key: "ai.jobs.checkWrites" },
   { page: "quickStart", key: "setupPage.ai.title" },
   { page: "quickStart", key: "setupPage.ai.connect" },
   { page: "quickStart", key: "settings.title" },
@@ -170,6 +144,7 @@ const QUOTES: readonly DocQuote[] = [
   { page: "connectAi", key: "folder.keepInside" },
   { page: "connectAi", key: "agents.pairing.folders" },
   { page: "connectAi", key: "agents.pairing.disconnect" },
+  { page: "connectAi", key: "agents.done.undo" },
   { page: "connectAi", key: "agents.pairing.activity" },
   { page: "connectAi", key: "agents.pairing.repair" },
   { page: "connectAi", key: "agents.settings.disconnectAll" },
@@ -306,7 +281,7 @@ describe("help docs quote the interface", () => {
     }
   });
 
-  test.each(["quickStart", "connectAi", "troubleshooting", "shortcuts"] as const)(
+  test.each(["check", "quickStart", "connectAi", "troubleshooting", "shortcuts"] as const)(
     "the %s page stays under 800 words",
     (page) => {
       const words = PAGES[page].en.trim().split(/\s+/).length;

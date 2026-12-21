@@ -19,7 +19,7 @@
  * - tables with their table style (from tableStyles.xml, or PowerPoint's
  *   default "Medium Style 2 – Accent 1", which files leave out), merged cells
  *   and borders;
- * - charts from their cached values (see ./pptxChart), SmartArt from the
+ * - charts from their cached values (see ./officeChart), SmartArt from the
  *   drawing PowerPoint saves beside it, and an embedded object's picture.
  *
  * Lengths are CSS pixels at 96 dpi; colours are CSS. A slide that can't be
@@ -48,6 +48,7 @@ import {
   type Theme,
 } from "./drawingml";
 import { ExtractionError } from "./errors";
+import { type ChartData, chartLines, readChart } from "./officeChart";
 import {
   mainRootOf,
   OfficePackage,
@@ -56,13 +57,12 @@ import {
   type Relationships,
   relationshipOfType,
 } from "./officePackage";
-import { type ChartData, chartLines, readChart } from "./pptxChart";
 import { sharedShapeIds } from "./pptxShapeIds";
 import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 import { openPackage, type ZipArchive } from "./zip";
 
 export type { Fill, Line, Shadow } from "./drawingml";
-export type { ChartData, ChartSeries } from "./pptxChart";
+export type { ChartData, ChartSeries } from "./officeChart";
 
 /** Where an item is, in its parent's space: the slide's, or its group's. */
 export interface Box {

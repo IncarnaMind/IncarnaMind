@@ -29,21 +29,21 @@ async function screenshot(window: Page, name: string): Promise<void> {
 }
 
 const SENDS_EN = {
-  lead: "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to OpenAI. · Details",
+  lead: "What you check, edit or ask in a call, with the notes and the parts of your Documents it needs, goes to OpenAI. · Details",
   items: [
-    "your Questions, earlier Questions and Answers, the note you’re in or one you name, the names of up to 30 of your most recently changed notes, noting which an Answer wrote, matching passages with their Document names and pages, the names, Folders and Tags of the Documents and notes a Question or a command finds (up to 50), a Meeting’s Transcript, a picture you select in a note to ask about, and the capped reports of Analyses it runs; and, for a quick-tasks model that finds the quotes behind an Answer’s Citations, the Answer and its passages, or that checks what the assistant’s reply says it changed, the reply, the Question it answers and the record of what its Tools did",
-    "each sentence you check, with its paragraph, the lines of the note above it that say what it is about (the headings it is under and its section so far, up to about 2,000 characters, never text you excluded) and its figures, and for a figure an Answer worked out, how it was worked out: its label, formula and inputs with their quotes and Document names (for a workbook’s figure, the cells and formulas it was worked out through), or an Analysis’s label and unit, the columns and rows it read and the heading above it; the passages it’s checked against with their Document names, pages or locations and which of a workbook’s rows hold values its formulas worked out; for a figure a check you start works out again over a sheet or a CSV file, the capped report of the code that worked it out (the file’s name and size, the figures and table rows it gave, what it printed, its warnings and errors); for a sentence about your Library itself, which a check you start, or the one on what the assistant writes, counts on this computer from IncarnaMind’s own lists, only the numbers its code gives, never the lists; every sentence of a note or file you check whole, to find its claims; the claims of a document you verify, once more with their numbers and pages, to write what it concludes; the heading above a sentence the assistant wrote; and after a new version of a Document, the cited sentences of the notes in its Folder, without how their figures were worked out",
+    "for call help, meeting notes and meeting briefs: the meeting note’s text, earlier call-help replies, matching passages with their Document names and pages, the names, Folders and Tags of up to 50 searchable Documents, a Meeting’s Transcript, and, for a visual question during a meeting, one frame of the window you choose to share",
+    "each sentence you check, with its paragraph, the lines of the note above it that say what it is about (the headings it is under and its section so far, up to about 2,000 characters, never text you excluded) and its figures, and for a worked-out figure, how it was worked out: its label, formula and inputs with their quotes and Document names (for a workbook’s figure, the cells and formulas it was worked out through), or an Analysis’s label and unit, the columns and rows it read and the heading above it; the passages it’s checked against with their Document names, pages or locations and which of a workbook’s rows hold values its formulas worked out; for a figure a check you start works out again over a sheet or a CSV file, the capped report of the code that worked it out (the file’s name and size, the figures and table rows it gave, what it printed, its warnings and errors); for a sentence about your Library itself, which a check you start, or the one on what your own AI writes, counts on this computer from IncarnaMind’s own lists, only the numbers its code gives, never the lists; every sentence of a note or file you check whole, to find its claims; the claims of a document you verify, once more with their numbers and pages, to write what it concludes; the heading above a sentence your own AI wrote; and after a new version of a Document, the cited sentences of the notes in its Folder, without how their figures were worked out",
     "the paragraph you pause on and up to 8 matching passages, each with its Document name and location, for writing suggestions",
-    "the text you ask the assistant to change, the paragraphs it is in and, when the change rewrites or removes cited text, that Citation’s quote",
+    "the text you ask Edit with AI to change, the paragraphs it is in and, when the change rewrites or removes cited text, that Citation’s quote",
   ],
 };
 const SENDS_ZH = {
-  lead: "你提问、修改或核对的内容，连同所需的笔记和文档内容，会发送给 OpenAI。 · 详情",
+  lead: "你核对、编辑或在通话中提问的内容，连同所需的笔记和文档内容，会发送给 OpenAI。 · 详情",
   items: [
-    "你的问题、此前的问答、当前笔记或你指定的笔记、最近修改的最多 30 篇笔记的名称（标出由回答写成的）、匹配的段落及其文档名称和页码、问题或命令找到的文档和笔记（最多 50 个）的名称、文件夹和标签、会议的转写稿、你在笔记中选中提问的图片，以及回答运行的数据分析报告（有上限）；快速任务模型为回答中的引用找出对应引文时，该回答及其段落；核对助手的回答中说做了的改动时，该回答、它回答的问题，以及工具实际做了什么的记录",
-    "你核对的每一句话及其所在段落、笔记中它上方说明它在讲什么的内容（所属的标题和本节前文，最多约 2,000 个字符，不含已排除的内容）和数字；句中由回答算出的数字的算法：标签、公式及其输入的引文和文档名称（工作簿中的数字为其经过的单元格和公式），或数据分析的标签和单位、读取的列和行以及上方的标题；以及用于核对的段落、其文档名称、页码或位置和工作簿中哪些行的数值由公式算出；你发起的核对根据表格或 CSV 文件重算数字时，重算代码的报告（有上限）：文件名称和大小、算出的数字和表格行、打印的结果、警告和错误；句子讲的是资料库本身时，你发起的核对和对助手所写句子的核对会在这台电脑上按 IncarnaMind 自己的清单来数，只发送代码数出的数字，不发送清单；整篇核对笔记或文件时，其中每一句话（用于找出说法）；核对别人的文件时，找出的说法再带着编号和页码发送一次（用于写出文件的结论）；助手所写句子上方的标题；文档有新版本后，所在文件夹中笔记里带引用的句子（不含其中数字的算法）",
+    "用于通话助手、会议笔记和会前简报：会议笔记正文、此前的通话助手回复、匹配的段落及其文档名称和页码、最多 50 个可搜索文档的名称、文件夹和标签、会议转写稿，以及会议中针对画面提问时所选窗口的一张截图",
+    "你核对的每一句话及其所在段落、笔记中它上方说明它在讲什么的内容（所属的标题和本节前文，最多约 2,000 个字符，不含已排除的内容）和数字；句中算出的数字的算法：标签、公式及其输入的引文和文档名称（工作簿中的数字为其经过的单元格和公式），或数据分析的标签和单位、读取的列和行以及上方的标题；以及用于核对的段落、其文档名称、页码或位置和工作簿中哪些行的数值由公式算出；你发起的核对根据表格或 CSV 文件重算数字时，重算代码的报告（有上限）：文件名称和大小、算出的数字和表格行、打印的结果、警告和错误；句子讲的是资料库本身时，你发起的核对和对你的 AI 所写句子的核对会在这台电脑上按 IncarnaMind 自己的清单来数，只发送代码数出的数字，不发送清单；整篇核对笔记或文件时，其中每一句话（用于找出说法）；核对别人的文件时，找出的说法再带着编号和页码发送一次（用于写出文件的结论）；你的 AI 所写句子上方的标题；文档有新版本后，所在文件夹中笔记里带引用的句子（不含其中数字的算法）",
     "写作建议时你停下的那一段，以及最多 8 个匹配的段落（含文档名称和位置）",
-    "你让助手修改的文字及其所在段落；修改会改写或删除带引用的文字时，还有该引用的引文",
+    "你让“用 AI 编辑”修改的文字及其所在段落；修改会改写或删除带引用的文字时，还有该引用的引文",
   ],
 };
 
@@ -127,9 +127,7 @@ test("Settings › AI says in one line what a saved ChatGPT plan sends, with the
   const plan = settings.getByTestId("chatgpt-settings");
   await expect(plan).toContainText("No key needed. Counts toward your plan’s limits.");
   const sends = plan.getByTestId("provider-sends");
-  await expect(sends.locator("p")).toHaveText(
-    "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to OpenAI. · Details",
-  );
+  await expect(sends.locator("p")).toHaveText(SENDS_EN.lead);
   await sends.getByTestId("provider-sends-details").click();
   await expect(sends.getByRole("listitem")).toHaveText(SENDS_EN.items);
   await plan.scrollIntoViewIfNeeded();

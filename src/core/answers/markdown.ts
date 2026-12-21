@@ -567,7 +567,14 @@ function closingBackticks(source: string, from: number, length: number): number 
   return -1;
 }
 
-/** A closing `$`: not after whitespace, and not followed by a digit (so "$5 and $10" stays text). */
+/**
+ * A closing `$`: not after whitespace, not followed by a digit (so "$5 and $10" stays text),
+ * never crossing another unescaped `$`, and never reading a currency amount followed by prose
+ * words (such as "$5 and x$") as a formula.
+ */
+const CURRENCY_PROSE =
+  /^\d[\d,.]*(?:[kmbKMB]|\/[A-Za-z]+)?\s+(?:to|or|and|for|per|each|versus|vs)\b/i;
+
 export function closingDollar(source: string, from: number): number {
   for (let index = from; index < source.length; index++) {
     const char = source[index];
@@ -576,14 +583,12 @@ export function closingDollar(source: string, from: number): number {
       continue;
     }
     if (char === "\n" && source[index + 1] === "\n") return -1;
-    if (
-      char === "$" &&
-      index > from &&
-      !isWhitespace(source[index - 1]) &&
-      !/\d/.test(source[index + 1] ?? "")
-    ) {
-      return index;
+    if (char !== "$") continue;
+    if (index <= from || isWhitespace(source[index - 1]) || /\d/.test(source[index + 1] ?? "")) {
+      return -1;
     }
+    const body = source.slice(from, index);
+    return CURRENCY_PROSE.test(body) && !/[\\=+<>^_*×÷±≤≥≠≈]/.test(body) ? -1 : index;
   }
   return -1;
 }

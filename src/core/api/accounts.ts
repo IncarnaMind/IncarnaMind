@@ -168,16 +168,12 @@ export interface ModelAbout {
   cost: ModelCost | null;
 }
 
-/** The quick-tasks and image models as `UserSettings` leaves them to be worked out, worked out now. */
+/** Models derived automatically from the main model. */
 export interface ModelRoles {
-  /** Null with no Answers model. */
-  quickTasks: ChatModelChoice | null;
-  /** Null when no model reads images. */
-  images: ChatModelChoice | null;
   /**
    * The quick model call help may be set to answer on (`UserSettings.callHelpModel`), for the
-   * model a new Note answers on: its provider's own, where that provider's is offered. Null where
-   * none is: no Answers model, a model on this computer, or a provider not offered yet.
+   * model a new Note uses: its provider's own, where that provider's is offered. Null where
+   * none is: no model set up, a model on this computer, or a provider not offered yet.
    */
   callHelp: ChatModelChoice | null;
 }

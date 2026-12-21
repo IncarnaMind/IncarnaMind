@@ -120,6 +120,7 @@ const WORDS = {
  */
 export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?: object }) {
   const t = useT();
+  const names = useModelNames();
   const place = useTabPlace();
   const step = useFillStep(meeting.id, editor);
   const problem = useMeetings((state) => state.problems[meeting.id]);
@@ -188,7 +189,11 @@ export function MeetingFillLine({ meeting, editor }: { meeting: Meeting; editor?
         : problem?.kind === "no-model" && problem.agent
           ? "meetings.fill.problem.agentUnreached"
           : REASONS[problem?.kind ?? "model"],
-      { service: problem?.service ?? "", agent: problem?.agent ?? "" },
+      {
+        service: problem?.service ?? "",
+        agent: problem?.agent ?? "",
+        model: problem?.model ? names(problem.model.modelId, problem.model.providerId).name : "",
+      },
     );
 
   // A provider's sentence is one of its own, so it gets a frame of its own (#3099).

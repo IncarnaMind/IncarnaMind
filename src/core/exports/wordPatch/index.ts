@@ -178,7 +178,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     if (!source || !element) return null;
     const fits =
       (node.type === "table" && element.name === "w:tbl") ||
-      ((node.type === "paragraph" || node.type === "heading") && element.name === "w:p");
+      (element.name === "w:p" && ["paragraph", "heading", "blockMath"].includes(node.type));
     return fits ? source.n : null;
   };
   const importedByPlace = nodesByPlace(base.structure);

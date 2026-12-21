@@ -107,6 +107,7 @@ import {
   type Step,
   splitWords,
 } from "./diff";
+import { inlineFormulaClose, selectionFormulas } from "./inlineFormula";
 import { keptComments, withoutProposals } from "./newWordMarks";
 import {
   CITING,
@@ -1245,7 +1246,8 @@ function placeTokensBeforeTheStop(
  * The new text's paragraphs as tokens. A marker "[n]" is Citation n of the
  * selection, with `fresh` attributes when its check came out differently
  * now, and "[^n]" is its footnote n; a marker for none it had is left out.
- * A formula the selection had is kept; another stays text. When the
+ * A formula the selection had is kept; new `$…$` formulas are parsed unless the
+ * selection has plain "$" text or spans a marker. When the
  * selection was shown with its Blocks' markers, each paragraph's marker is
  * read off as its kind, and the escapes of text that looks like one are
  * taken off. A table is one paragraph of kind "table". `named`: the passage
@@ -1261,13 +1263,7 @@ function newParagraphs(
   placeCitations = false,
 ): NewParagraph[] {
   const alreadyAfterStop = placeCitations ? citationsAlreadyAfterStop(selection) : null;
-  const formulas = new Set(
-    selection.segments.flatMap((segment) =>
-      segment.tokens.flatMap((token) =>
-        token.node?.name === MATH ? [stringOf(token.node.attributes.latex)] : [],
-      ),
-    ),
-  );
+  const { formulas, ownDollars } = selectionFormulas(selection.segments);
   // Written with an id of its own; which one is the selection's Citation is settled once the
   // changes are written (`settleCitedIds`).
   const citationNode = (n: number): NewToken | null => {
@@ -1337,10 +1333,9 @@ function newParagraphs(
       at = match.index + match[0].length;
       const [, footnote, citation, missing, figure] = match;
       if (match[0] === "$") {
-        const nl = paragraph.indexOf("\n", at);
-        const close = formulas.size > 0 ? paragraph.indexOf("$", at) : -1;
-        const formula = close > at && (nl === -1 || close < nl) ? paragraph.slice(at, close) : null;
-        if (formula !== null && formulas.has(formula)) {
+        const close = inlineFormulaClose(paragraph, at, formulas, ownDollars);
+        if (close > at) {
+          const formula = paragraph.slice(at, close);
           tokens.push({
             key: keyOf.math(formula),
             node: { name: MATH, attributes: { latex: formula } },

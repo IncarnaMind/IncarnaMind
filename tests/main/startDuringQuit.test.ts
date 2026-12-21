@@ -10,7 +10,7 @@ import {
 describe("a failed update after the quit guard committed", () => {
   test.each(["problem", "relaunch", "closeCore"])(
     "%s failing still makes the fresh-start attempt and exits the old core",
-    (fails) => {
+    async (fails) => {
       const calls: string[] = [];
       const run = (name: string) => {
         calls.push(name);
@@ -20,16 +20,48 @@ describe("a failed update after the quit guard committed", () => {
         relaunch: () => run("relaunch"),
         exit: () => run("exit"),
       };
-      expect(() =>
-        restartAfterFailedUpdate(
-          app,
-          () => run("problem"),
-          () => run("closeCore"),
+      await expect(
+        Promise.resolve().then(() =>
+          restartAfterFailedUpdate(
+            app,
+            () => run("problem"),
+            () => run("closeCore"),
+          ),
         ),
-      ).toThrow(fails);
+      ).rejects.toThrow(fails);
       expect(calls).toEqual(["problem", "relaunch", "closeCore", "exit"]);
     },
   );
+
+  test("waits for an async closeCore to settle before exiting", async () => {
+    const calls: string[] = [];
+    let releaseClose: (() => void) | undefined;
+    const closePromise = new Promise<void>((resolve) => {
+      releaseClose = () => {
+        calls.push("closeCore:done");
+        resolve();
+      };
+    });
+    const app = {
+      relaunch: () => calls.push("relaunch"),
+      exit: () => calls.push("exit"),
+    };
+    const running = Promise.resolve().then(() =>
+      restartAfterFailedUpdate(
+        app,
+        () => calls.push("problem"),
+        () => {
+          calls.push("closeCore:start");
+          return closePromise;
+        },
+      ),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toEqual(["problem", "relaunch", "closeCore:start"]);
+    releaseClose?.();
+    await running;
+    expect(calls).toEqual(["problem", "relaunch", "closeCore:start", "closeCore:done", "exit"]);
+  });
 });
 
 const quitEvent = () => ({

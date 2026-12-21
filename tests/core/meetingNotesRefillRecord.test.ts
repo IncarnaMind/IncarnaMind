@@ -7,7 +7,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiCheckEnd } from "../../src/core/api";
-import { decideProposals } from "../../src/shared/proposals";
+import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim } from "../helpers/agents";
 import {
   acceptAsTheWindow,
@@ -33,9 +33,7 @@ function acceptIn(core: MeetingCore, mindId: string, reading: string): Promise<v
       .toArray()
       .find((each) => each instanceof Y.XmlElement && textOf(each.toString()).includes(reading));
     const ids = new Set(
-      [...(block?.toString() ?? "").matchAll(/<proposal\w+--\w+ id="([^"]+)"/g)].map(
-        (each) => each[1],
-      ),
+      block instanceof Y.XmlElement ? pendingProposals(block).map((proposal) => proposal.id) : [],
     );
     if (ids.size === 0) throw new Error(`No change waits in “${reading}”.`);
     decideProposals(blocks, (proposal) => ids.has(proposal.id), "accept");

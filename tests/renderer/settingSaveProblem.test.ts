@@ -355,7 +355,6 @@ describe("Settings save failures show in place (#2008)", () => {
         null,
         createElement(RoleSelect, {
           id: "answers-model",
-          job: "chatModel",
           providers: [{ id: "p1", name: "Anthropic", kind: "anthropic", service: null } as never],
           groups: [
             {
@@ -365,7 +364,6 @@ describe("Settings save failures show in place (#2008)", () => {
               about: {},
             } as never,
           ],
-          roles: null,
           onSave: save,
         }),
         createElement(SettingSaveProblem, { failed, setting: "Answers" }),

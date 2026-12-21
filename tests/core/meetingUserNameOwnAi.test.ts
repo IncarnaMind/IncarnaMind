@@ -6,11 +6,13 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
+import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { MIND_CONTENT_FIELD, type NoteDraftEvent, type NoteTurnEvent } from "../../src/core/api";
 import { USER_TOKEN } from "../../src/core/meetings/userName";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { translate } from "../../src/shared/i18n";
 import { decideProposals } from "../../src/shared/proposals";
+import { replyBlocks } from "../../src/shared/replyBlocks";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { startCore } from "../helpers/core";
@@ -754,7 +756,13 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const draftDeltas = drafts.flatMap((event) =>
         event.kind === "delta" ? event.parts.map((p) => p.textDelta ?? "") : [],
       );
-      expect(draftDeltas.join("")).toContain("A_B* will send A_B*'s draft");
+      const draftNodes = markdownToBlocks(draftDeltas.join(""), { streaming: false });
+      const draftPlain = (nodes: readonly NodeJSON[]): string =>
+        nodes
+          .map((n) => (typeof n.text === "string" ? n.text : draftPlain(n.content ?? [])))
+          .join("");
+      expect(draftPlain(draftNodes)).toContain("A_B* will send A_B*'s draft");
+      expect(hasMark(draftNodes, "italic")).toBe(false);
       for (const delta of draftDeltas) {
         expect(delta).not.toContain("{");
       }
@@ -768,7 +776,9 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const docJson = doc.toJSON() as { content?: NodeJSON[] };
       expect(hasMark(docJson.content ?? [], "italic")).toBe(false);
       expect(boldTextContaining(docJson.content ?? [], "A_B*")).toBe(true);
-      expect(finished.reply).toBe("Updated A_B*'s notes.");
+      const renderedReply = replyBlocks(finished.reply, []);
+      expect(draftPlain(renderedReply)).toBe("Updated A_B*'s notes.");
+      expect(hasMark(renderedReply, "italic")).toBe(false);
     } finally {
       started.core.close();
     }
@@ -972,7 +982,7 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       const afterThird = readMind(await connectToMind(started.core, started.meeting.mindId));
       expect(afterThird.textContent).toContain("Dear {{user}}, welcome to {{me}}.");
       expect(afterThird.textContent).toContain(
-        "Rewritten {{me}}, {{user}}, and {me} in Write notes.",
+        "Rewritten {{me}}, {{user}}, and Dana in Write notes.",
       );
     } finally {
       started.core.close();
@@ -1152,9 +1162,31 @@ describe("own-AI meeting notes use the name in Settings (#4864)", { timeout: 60_
       );
 
       const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
+      const inlineMaths: string[] = [];
+      const collect = (node: {
+        type?: string;
+        attrs?: Record<string, unknown>;
+        content?: unknown[];
+      }) => {
+        if (node.type === "inlineMath" && typeof node.attrs?.latex === "string") {
+          inlineMaths.push(node.attrs.latex);
+        }
+        for (const child of node.content ?? []) {
+          if (child && typeof child === "object") collect(child as typeof node);
+        }
+      };
+      collect(doc.toJSON());
+      expect(inlineMaths).toEqual(["x + {{me}} + 1"]);
+      expect(doc.textContent).toContain("Dana checked `{{me}}`, ");
       expect(doc.textContent).toContain(
-        "Dana checked `{{me}}`, $x + {{me}} + 1$, [Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.",
+        "[Dana's doc](https://example.com/{{me}}), and <https://example.com/{{me}}>.",
       );
+      const copiedMarkdown = Buffer.from(
+        (await started.core.exportMind(started.meeting.mindId, { format: "markdown" })).data,
+      ).toString("utf8");
+      expect(copiedMarkdown).toContain("$x + {{me}} + 1$");
+      expect(copiedMarkdown).toContain("Dana checked");
+      expect(copiedMarkdown).toContain("https://example.com/{{me}}");
     } finally {
       started.core.close();
     }

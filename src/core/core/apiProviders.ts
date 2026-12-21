@@ -33,6 +33,9 @@ export function apiProviders(
   | "getChatReadiness"
   | "listChatModels"
   | "setChatModelInMenu"
+  | "listNoteModelPicks"
+  | "forgetNoteModelPicks"
+  | "restoreNoteModelPicks"
   | "getCostSummary"
   | "estimateRun"
 > {
@@ -51,6 +54,7 @@ export function apiProviders(
     late,
     loggingTest,
     meter,
+    noteModelPicks,
     offeredHelp,
     readinessChanged,
     refusedHelp,
@@ -144,13 +148,14 @@ export function apiProviders(
     testChatConnection: (input) => loggingTest("chat")(chat.test(input)),
     testChatProvider: (providerId) => loggingTest("chat")(chat.testProvider(providerId)),
     getModelRoles: async () => ({
-      quickTasks: chat.quickTasksModel(),
-      images: chat.imageModel(),
       callHelp: offeredHelp(chat.modelInUse(null)),
     }),
     getChatReadiness: () => chat.readiness(),
     listChatModels: () => chat.listModels(),
     setChatModelInMenu: async (input) => chat.setInMenu(input),
+    listNoteModelPicks: () => noteModelPicks.list(),
+    forgetNoteModelPicks: (expected) => noteModelPicks.forget(expected),
+    restoreNoteModelPicks: (picks) => noteModelPicks.restore(picks),
     getCostSummary: async () => meter.summary(),
     estimateRun: async (input) => {
       if (!isRecord(input)) throw new InvalidInputError("estimateRun expects an object.");

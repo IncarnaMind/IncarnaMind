@@ -65,7 +65,6 @@ import { createElement, nodeOf } from "../answers/blocks";
 import {
   closingDollar,
   emphasisOf,
-  escapeEmphasis,
   markdownToBlocks,
   withoutEmphasisEscapes,
 } from "../answers/markdown";
@@ -100,6 +99,7 @@ import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
 import { shownWithUserName, type UserNameOptions, withUserName } from "../meetings/userName";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
+import { selectionFormulas } from "../proposals/inlineFormula";
 import {
   CITING,
   type CitingNodes,
@@ -308,7 +308,11 @@ const MARKER = /\[\^(\d+)\]|\[(\d+)\]|\[=(\d+)\]|\$|\n/g;
  * The markers a rewrite reads as, as Edit with AI's reading finds them in each paragraph and
  * each line's plain words: what would become a Citation or footnote, or read as a figure.
  */
-function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): string[] {
+function markersRead(
+  text: string,
+  formulas: ReadonlySet<string> = new Set(),
+  ownDollars = false,
+): string[] {
   const said = readRemovals(text, true).text;
   const found = (part: string) => {
     const plain = emphasisOf(part)?.plain ?? withoutEmphasisEscapes(part);
@@ -327,6 +331,7 @@ function markersRead(text: string, formulas: ReadonlySet<string> = new Set()): s
           regex.lastIndex = exactClose + 1;
           continue;
         }
+        if (ownDollars) continue;
         const next = plain[at];
         if (next !== undefined && !/\s/.test(next)) {
           const mathClose = closingDollar(plain, at);
@@ -1642,10 +1647,12 @@ function rewriteText(
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
-    const rewriteUserName = options.userName == null ? null : escapeEmphasis(options.userName);
     const plain = (piece: string) => {
       const cleaned = keepRemovedTag(unescapeHandles(unescapeNames(piece)));
-      return shownWithUserName(cleaned, rewriteUserName, false, options.userNameOptions);
+      return shownWithUserName(cleaned, options.userName ?? null, false, {
+        ...options.userNameOptions,
+        format: "emphasis",
+      });
     };
     const words = (part: string, guardWords: (piece: string) => string) => {
       let out = "";
@@ -1678,20 +1685,12 @@ function rewriteText(
   );
   refuseFigureShown(name, selection.figures, written);
   refuseFigureAsWords(name, figuresLeft(selection.figures, sentHandles), selection.text, written);
-  const formulas = new Set(
-    selection.segments.flatMap((segment) =>
-      segment.tokens.flatMap((token) =>
-        token.node?.name === "inlineMath" && typeof token.node.attributes.latex === "string"
-          ? [token.node.attributes.latex]
-          : [],
-      ),
-    ),
-  );
+  const { formulas, ownDollars } = selectionFormulas(selection.segments);
   let rewrite = attempt(inertBeforeNumbers);
-  if (!sameMarkers(markersRead(rewrite.text, formulas), rewrite.placed)) {
+  if (!sameMarkers(markersRead(rewrite.text, formulas, ownDollars), rewrite.placed)) {
     rewrite = attempt(inertBrackets);
   }
-  const read = markersRead(rewrite.text, formulas);
+  const read = markersRead(rewrite.text, formulas, ownDollars);
   if (!rewrite.placed.every((marker) => read.includes(marker))) {
     throw new ChangeRefused("agents.propose.formula", name);
   }

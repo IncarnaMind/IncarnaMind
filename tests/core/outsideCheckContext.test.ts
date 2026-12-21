@@ -19,6 +19,7 @@ import { called, citeOf, mindIdOf, type RunEnd, runner } from "../helpers/ownRun
 interface FramedEntry {
   id: number;
   heading?: string;
+  opening?: string;
   above?: string;
   table?: string;
   headers?: string;
@@ -511,13 +512,13 @@ describe("outside check structural context (#3973)", () => {
           return hit;
         };
 
-        // 1. Pre-heading line ("All amounts below are in thousands.") frames sentences under headings;
+        // 1. Pre-heading line ("All amounts below are in thousands.") sits in `opening`;
         //    "# 2025 Annual Review" matches Note title so it is dropped even though multiple # headings exist;
-        //    left-out "## North Region" is skipped; 3-paragraph lead-in before list is kept intact.
+        //    left-out "## North Region" is skipped; 3-paragraph lead-in before list stays in `above`.
         const incidents = find("Logged 17 safety incidents");
         const incidentsFrame = frameOf(task, incidents);
         expect(incidentsFrame?.heading).toBe("Corvane Terminal");
-        expect(incidentsFrame?.above).toContain("All amounts below are in thousands.");
+        expect(incidentsFrame?.opening).toContain("All amounts below are in thousands.");
         expect(incidentsFrame?.above).toContain("Lead paragraph one names Corvane Harbour.");
         expect(incidentsFrame?.above).toContain(
           "Lead paragraph two covers scheduled sailings only.",
@@ -535,7 +536,7 @@ describe("outside check structural context (#3973)", () => {
         const cell = find("61.9");
         const cellFrame = frameOf(task, cell);
         expect(cellFrame?.heading).toBe("Corvane Terminal");
-        expect(cellFrame?.above).toContain("All amounts below are in thousands.");
+        expect(cellFrame?.opening).toContain("All amounts below are in thousands.");
         expect(cellFrame?.table).toBe("Table 1: Key traffic figures (in thousands)");
         expect(cellFrame?.headers).toBe("| Port | Passengers |");
         expect(cellFrame?.rowLine).toBe("| Corvane | 61.9 |");
@@ -624,7 +625,7 @@ describe("outside check structural context (#3973)", () => {
         const preHeadSentence = preHeadTask.sentences.find((each) => each.text.includes("61.9"));
         const preHeadFrame = frameOf(preHeadTask, preHeadSentence);
         expect(preHeadFrame?.heading).toBe("Corvane Terminal");
-        expect(preHeadFrame?.above).toContain("All figures below are in thousands.");
+        expect(preHeadFrame?.opening).toContain("All figures below are in thousands.");
       } finally {
         await agent.close();
       }

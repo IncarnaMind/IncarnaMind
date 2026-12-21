@@ -4,7 +4,6 @@ export const messages = {
   "palette.empty": "名称和内容中都没有匹配项",
   "palette.empty.actions": "没有匹配的操作",
   "palette.group.actions": "操作",
-  "palette.group.ask": "助手",
   "palette.group.canvases": "页面",
   "palette.group.conversationText": "对话内容",
   "palette.group.conversations": "对话",

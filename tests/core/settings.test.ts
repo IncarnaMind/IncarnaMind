@@ -65,8 +65,6 @@ describe("Settings", () => {
       user: {
         language: "system",
         chatModel: null,
-        quickTasksModel: null,
-        imageModel: null,
         callHelpModel: "answers",
         suggestWhileWriting: false,
         leaveOutOwnFiles: true,
@@ -75,7 +73,6 @@ describe("Settings", () => {
         authorName: null,
         personId: null,
         monthlyCap: null,
-        webSearch: false,
         keepWebPageLook: false,
         citationNumbers: false,
         recentCitationStyles: [],
@@ -213,8 +210,6 @@ describe("Settings", () => {
     expect(settings.user).toEqual({
       language: "zh-CN",
       chatModel: null,
-      quickTasksModel: null,
-      imageModel: null,
       callHelpModel: "answers",
       suggestWhileWriting: false,
       leaveOutOwnFiles: true,
@@ -223,7 +218,6 @@ describe("Settings", () => {
       authorName: null,
       personId: null,
       monthlyCap: null,
-      webSearch: false,
       keepWebPageLook: false,
       citationNumbers: false,
       recentCitationStyles: [],
@@ -605,7 +599,6 @@ describe("Settings", () => {
         authorName: "P. Raman",
         personId: "person-1",
         monthlyCap: { amount: 20, currency: "USD" },
-        webSearch: true,
         keepWebPageLook: true,
         citationNumbers: true,
         newMindStyle: { font: { family: "Georgia" }, size: "large" },
@@ -622,8 +615,6 @@ describe("Settings", () => {
       user: {
         language: "zh-CN",
         chatModel: null,
-        quickTasksModel: null,
-        imageModel: null,
         callHelpModel: "fastest",
         suggestWhileWriting: true,
         leaveOutOwnFiles: false,
@@ -632,7 +623,6 @@ describe("Settings", () => {
         authorName: "P. Raman",
         personId: "person-1",
         monthlyCap: { amount: 20, currency: "USD" },
-        webSearch: true,
         keepWebPageLook: true,
         citationNumbers: true,
         recentCitationStyles: [],
@@ -768,5 +758,96 @@ describe("Settings", () => {
       core.updateSettings({ device: { sidebarWidth: 999 }, ...(patch as object) }),
     ).rejects.toThrow(InvalidInputError);
     expect(await core.getSettings()).toEqual(before);
+  });
+
+  // protects=a data folder from an earlier alpha with quickTasksModel, imageModel, webSearch on and a stored web-search consent opens cleanly with nothing lost, ignores the removed settings, and still lets the web-search permission be taken back (#4891); fails_when=opening throws, the rows are deleted, or the earlier web-search consent disappears before it can be revoked
+  test("earlier alpha settings (quickTasksModel, imageModel, webSearch) and web-search consent open cleanly and stay revocable (#4891)", async () => {
+    const dataDir = await createTempDataFolder();
+    const first = startCore(dataDir);
+    const provider = await first.saveChatProvider({
+      kind: "openai",
+      apiKey: "sk-test",
+      modelId: "gpt-6-luna",
+    });
+    if (!provider.service) throw new Error("OpenAI has a service.");
+    const serviceId = provider.service.id;
+    await first.close();
+
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    const at = new Date().toISOString();
+    const legacyChoice = JSON.stringify({ providerId: provider.id, modelId: "gpt-6-luna" });
+    db.run(
+      "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      [crypto.randomUUID(), "quickTasksModel", legacyChoice, at, at],
+    );
+    db.run(
+      "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      [crypto.randomUUID(), "imageModel", legacyChoice, at, at],
+    );
+    db.run(
+      "INSERT INTO user_settings (id, key, value, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+      [crypto.randomUUID(), "webSearch", "true", at, at],
+    );
+    db.run(
+      `INSERT INTO data_flow_consents
+         (id, flow, service_id, service_name, decision, data_kinds, chosen, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        crypto.randomUUID(),
+        "web-search",
+        serviceId,
+        provider.service.name,
+        "accepted",
+        JSON.stringify(["web-searches"]),
+        0,
+        at,
+        at,
+      ],
+    );
+    db.close();
+
+    const reopened = startCore(dataDir);
+    try {
+      const settings = await reopened.getSettings();
+      expect(settings.user.chatModel).toEqual({ providerId: provider.id, modelId: "gpt-6-luna" });
+      expect(Object.keys(settings.user)).not.toContain("quickTasksModel");
+      expect(Object.keys(settings.user)).not.toContain("imageModel");
+      expect(Object.keys(settings.user)).not.toContain("webSearch");
+
+      const flows = await reopened.listRegisteredDataFlows();
+      const webFlow = flows.find((each) => each.id === "web-search");
+      expect(webFlow?.services).toEqual([
+        expect.objectContaining({
+          consent: "accepted",
+          flow: expect.objectContaining({
+            id: "web-search",
+            service: expect.objectContaining({ id: serviceId }),
+          }),
+        }),
+      ]);
+
+      const revokedAt = await reopened.revokeConsent("web-search", serviceId);
+      expect(revokedAt).not.toBeNull();
+      const after = (await reopened.listRegisteredDataFlows()).find(
+        (each) => each.id === "web-search",
+      );
+      expect(after?.services).toEqual([]);
+    } finally {
+      await reopened.close();
+    }
+
+    // Stored legacy rows remain untouched in SQLite.
+    const checkDb = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const keys = checkDb
+        .all<{ key: string }>(
+          "SELECT key FROM user_settings WHERE key IN ('quickTasksModel', 'imageModel', 'webSearch') AND deleted_at IS NULL",
+        )
+        .map((row) => row.key)
+        .sort();
+      expect(keys).toEqual(["imageModel", "quickTasksModel", "webSearch"]);
+    } finally {
+      checkDb.close();
+    }
   });
 });

@@ -49,10 +49,7 @@ export function modelInUseOf(doc: Y.Doc | null): ChatModelChoice | null {
   );
 }
 
-/** Makes `choice` the Answers default, which new Notes start on (Settings › AI, the chip). */
+/** Makes `choice` the main default model, which new Notes start on (Settings › AI). */
 export function setAnswersModel(choice: ChatModelChoice): Promise<void> {
-  // Quick tasks and reading images go back to following it.
-  return useAppStore
-    .getState()
-    .updateSettings({ user: { chatModel: choice, quickTasksModel: null, imageModel: null } });
+  return useAppStore.getState().updateSettings({ user: { chatModel: choice } });
 }

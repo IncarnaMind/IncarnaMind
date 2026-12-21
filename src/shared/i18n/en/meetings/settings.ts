@@ -1,7 +1,7 @@
 export const messages = {
   "meetings.settings.cantRecord": "This copy of IncarnaMind can’t record audio.",
   "meetings.settings.helpModel": "Model",
-  "meetings.settings.helpModel.answers": "Same as Answers ({model})",
+  "meetings.settings.helpModel.answers": "Same as checks and edits ({model})",
   "meetings.settings.helpModel.fastest": "Fastest ({model})",
   "meetings.settings.helpModel.fastestUnnamed": "Fastest",
   "meetings.settings.helpModel.notOffered":

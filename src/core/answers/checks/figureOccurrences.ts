@@ -50,6 +50,7 @@ import {
   type NoteParagraphs,
   partsFigureContext,
 } from "../calculations";
+import { splitSectionLines } from "./sectionLines";
 import {
   isTableCaption,
   type SelectedSentence,
@@ -629,6 +630,10 @@ const headingWords = perBlockText((heading: Y.XmlElement) => plainText(heading).
 /** A section above a Block: its heading, and its lines that are said of the Block, nearest first. */
 interface SectionAbove {
   heading?: string;
+  /** True for the anchor's own section (list/table lead-ins); false for outer/Note opening lines. */
+  own: boolean;
+  /** Scope key for opening lines ("root" before the first heading, else outer heading id/text). */
+  scope?: string;
   lines: string[];
 }
 
@@ -770,11 +775,16 @@ function sectionsAbove(
   ownLines = true,
 ): SectionAbove[] {
   let chain: Chain;
-  if (block.nodeName === "heading") chain = chainOf(block, read);
+  const isHeading = block.nodeName === "heading";
+  let ownFirst = false;
+  let ownSection = false;
+  if (isHeading) chain = chainOf(block, read);
   else {
     const up = upOf(block, read);
     const lines = ownLines ? up.lines : null;
     const above = up.heading ? chainOf(up.heading, read) : NOTHING_ABOVE;
+    ownSection = up.heading !== null;
+    ownFirst = !ownSection;
     chain = up.heading
       ? { sections: [{ heading: up.heading, lines }, ...above.sections], first: above.first }
       : { sections: [], first: lines };
@@ -789,12 +799,22 @@ function sectionsAbove(
     }
     return kept;
   };
-  const sections = chain.sections.map(({ heading, lines }): SectionAbove => {
+  const sections = chain.sections.map(({ heading, lines }, index): SectionAbove => {
     const text = leftOut(heading) ? "" : headingWords(heading);
-    return { heading: skipTitle !== "" && text === skipTitle ? "" : text, lines: bounded(lines) };
+    const own = ownSection && index === 0;
+    const id = heading.getAttribute("id");
+    const scope = typeof id === "string" && id !== "" ? `h:${id}` : `t:${headingWords(heading)}`;
+    return {
+      heading: skipTitle !== "" && text === skipTitle ? "" : text,
+      own,
+      ...(!own && { scope }),
+      lines: bounded(lines),
+    };
   });
-  // Lines before the first heading open the whole Note.
-  return [...sections, { lines: bounded(chain.first) }];
+  return [
+    ...sections,
+    { own: ownFirst, ...(!ownFirst && { scope: "root" }), lines: bounded(chain.first) },
+  ];
 }
 
 const LISTS = new Set(["bulletList", "orderedList", "taskList"]);
@@ -1028,37 +1048,6 @@ function clipLabel(text: string, max = MAX_OUTSIDE_LABEL): string {
   return max <= 1 ? "…" : `${flat.slice(0, max - 1).trimEnd()}…`;
 }
 
-/** Cuts prose from the end (keeping the trailing characters closest to the sentence), as `sectionsAbove` does (#3973). */
-function clipTail(text: string, max: number): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  if (flat.length <= max) return flat;
-  return max <= 1 ? "…" : `…${flat.slice(-(max - 1)).trimStart()}`;
-}
-
-/**
- * Joins top-down prose framing segments within `max` characters, keeping the nearest (trailing)
- * lines first and cutting from the end when an earlier line exceeds remaining room (#3973).
- */
-function clipAboveLines(parts: readonly string[], max = ABOVE_CHARACTERS): string | undefined {
-  const cleaned = parts.map((each) => each.replace(/\s+/g, " ").trim()).filter(Boolean);
-  if (cleaned.length === 0) return undefined;
-  const kept: string[] = [];
-  let len = 0;
-  for (let i = cleaned.length - 1; i >= 0; i--) {
-    const part = cleaned[i] ?? "";
-    const sep = kept.length > 0 ? 1 : 0;
-    if (len + sep + part.length <= max) {
-      kept.unshift(part);
-      len += sep + part.length;
-    } else {
-      const room = max - len - sep;
-      if (room >= 4) kept.unshift(clipTail(part, room));
-      break;
-    }
-  }
-  return kept.length > 0 ? kept.join("\n") : undefined;
-}
-
 /**
  * Joins top-down heading segments within `max` characters, keeping the innermost (most specific)
  * heading intact first.
@@ -1100,18 +1089,23 @@ export function cellHeadings(
   return { ...(row && { row }), ...(column && { column }) };
 }
 
-/** Deduplicable structural frame shared by sentences under the same heading, lead-in, or table row (#3973). */
+/** Deduplicable structural frame shared by sentences under the same heading, lead-in, or table row (#3973, #4873). */
 export interface SentenceFrame {
   heading?: string;
+  opening?: string;
   above?: string;
   table?: string;
   headers?: string;
   rowLine?: string;
 }
 
-/** Structural context framing a sentence for an outside check (#3973). */
+/** Structural context framing a sentence for an outside check (#3973, #4873). */
 export interface SentenceContext {
   frame?: SentenceFrame;
+  /** Scope keys of opening-line sections included in `frame.opening` ("root" or outer heading id). */
+  openingScopes?: readonly string[];
+  /** `frame.opening` and `frame.above` as one text, which results stored before #4873 were tied to. */
+  mergedAbove?: string;
   row?: string;
   column?: string;
 }
@@ -1125,6 +1119,9 @@ export interface SentenceContext {
  *   at `ABOVE_CHARACTERS` (2,000) as `sectionsAbove` does; another Block's own section's lines
  *   aren't read and take none of it;
  * - table caption (non-heading, not excluded), header row, full current row, and cell row/column.
+ *
+ * Without `includeTable` the element is a line of a file, whose results are tied to all that frames
+ * it: its opening lines stay in `above` (#4873).
  *
  * `read`, when given, keeps what stands above a Block for the next sentence under it: a list's
  * items share their list's.
@@ -1153,28 +1150,21 @@ export function sentenceContext(
       .reverse()
       .map((section) => section.heading ?? ""),
   );
-  const proseLines: string[] = [];
-  for (let i = sections.length - 1; i >= 0; i--) {
-    const section = sections[i];
-    if (!section) continue;
-    for (let j = section.lines.length - 1; j >= 0; j--) {
-      const line = section.lines[j];
-      if (line) proseLines.push(line);
-    }
+  const { opening, above, merged, openingScopes } = splitSectionLines(
+    sections,
+    outerList !== null ? listLeadIns(block, outerList).reverse() : [],
+    ABOVE_CHARACTERS,
+  );
+  if (!includeTable) {
+    return heading || merged
+      ? { frame: { ...(heading && { heading }), ...(merged && { above: merged }) } }
+      : {};
   }
-  if (outerList !== null) {
-    for (const lead of listLeadIns(block, outerList).reverse()) {
-      if (lead) proseLines.push(lead);
-    }
-  }
-  const above = clipAboveLines(proseLines, ABOVE_CHARACTERS);
   const frame: SentenceFrame = {
     ...(heading && { heading }),
+    ...(opening && { opening }),
     ...(above && { above }),
   };
-  if (!includeTable) {
-    return Object.keys(frame).length > 0 ? { frame } : {};
-  }
   const tbl = tableCellParts(element, layouts);
   if (tbl) {
     if (tbl.caption && !tbl.captionLeftOut) frame.table = clipLabel(tbl.caption);
@@ -1187,6 +1177,8 @@ export function sentenceContext(
   const column = cell.column ? clipLabel(cell.column) : undefined;
   return {
     ...(Object.keys(frame).length > 0 && { frame }),
+    ...(openingScopes && { openingScopes }),
+    ...(merged && { mergedAbove: merged }),
     ...(row && { row }),
     ...(column && { column }),
   };
