@@ -660,6 +660,43 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
     expect(measures).toBe(0);
 
     stop();
+
+    // Viewer scrollers (.viewer-backdrop, .viewer-grid-scroll) measure nothing when rows are added, while the Saved line still follows the viewer's foot.
+    const viewerTab = document.createElement("div");
+    const viewerShell = document.createElement("div");
+    const backdrop = document.createElement("div");
+    backdrop.className = "viewer-backdrop";
+    const gridScroll = document.createElement("div");
+    gridScroll.className = "viewer-grid-scroll";
+    const viewerFoot = document.createElement("div");
+    viewerFoot.setAttribute("data-page-foot", "");
+    viewerShell.append(backdrop, gridScroll, viewerFoot);
+    viewerTab.appendChild(viewerShell);
+    container.appendChild(viewerTab);
+
+    let viewerMeasures = 0;
+    const stopViewer = watchPageFeet(viewerTab, () => {
+      viewerMeasures += 1;
+    });
+    expect(viewerMeasures).toBe(1);
+    expect(observed.has(viewerFoot)).toBe(true);
+
+    viewerMeasures = 0;
+    for (let i = 0; i < 20; i += 1) {
+      backdrop.appendChild(document.createElement("div"));
+      gridScroll.appendChild(document.createElement("tr"));
+    }
+    await new Promise((r) => setTimeout(r, 10));
+    expect(viewerMeasures).toBe(0);
+
+    // Viewer foot resize / removal / return still triggers measurement.
+    for (const cb of resizeCbs) cb();
+    expect(viewerMeasures).toBeGreaterThanOrEqual(1);
+    viewerMeasures = 0;
+    viewerFoot.remove();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(viewerMeasures).toBe(1);
+    stopViewer();
   });
 
   // protects=#4863: Settings -> Privacy does not render the "not available" wording while choices are still loading; fails_when=privacy.intro or privacy.aiUse.private appears when choices is null

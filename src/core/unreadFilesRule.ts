@@ -266,9 +266,10 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
     const libDisks = collectDiskFolders(allowedLib, [], libById, ownership.diskById, deps, false);
     const files = unsupported.filter((file) => {
       const matched = deepestMatchedDisk(file, libDisks);
+      const fWalls = ownership.wallsOf(file);
       return (
         matched !== null &&
-        ownership.wallsOf(file).includes(ownWall) &&
+        (fWalls.length === 0 || fWalls.includes(ownWall)) &&
         !ownedByOtherSubfolder(file, matched, allowedLib, ownership)
       );
     });
@@ -314,15 +315,15 @@ export function unreadFilesFor(place: UnreadPlace, deps: UnreadFilesRuleDeps): U
   );
   if (scopeDisks.length === 0) return sortUnread(unreadDocs);
 
+  const namedDisks = namedDisk
+    .map((id) => ownership.diskById.get(id))
+    .filter((disk): disk is DiskFolderMeta => disk !== undefined);
   const files = unsupported.filter((file) => {
     const matched = deepestMatchedDisk(file, scopeDisks);
     if (matched === null) return false;
     const fWalls = ownership.wallsOf(file);
-    if (fWalls.length > 0) {
-      if (!fWalls.some((w) => allowedWalls.has(w))) return false;
-    } else if (ownWall !== null) {
-      return false;
-    }
+    if (fWalls.length > 0 && !fWalls.some((w) => allowedWalls.has(w))) return false;
+    if (namedDisks.some((disk) => isInsideDisk(file, disk))) return true;
     return namedLib.length === 0 || !ownedByOtherSubfolder(file, matched, allowedLib, ownership);
   });
   return sortUnread([...unreadDocs, ...files.map(toUnreadFile)]);

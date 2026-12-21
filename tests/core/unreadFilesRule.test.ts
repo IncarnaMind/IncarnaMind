@@ -604,4 +604,266 @@ describe("end-to-end unreadable files wall protection through core (#4866, #4863
 
     core.close();
   });
+
+  // protects=#4874 review item 1: a note with a search scope [X, L] where L is an unfiled Linked folder holding top.doc and cafe/odd.doc (with L/cafe bound to plain Folder C) and X is another plain Folder still names odd.doc, matching [L] alone; fails_when=naming X applies library ownership exclusion to files matched via explicitly named disk folder L
+  test("a note scoped to [plain Folder X, unfiled disk folder L] still names unsupported files inside L's plain bound subfolder C", async () => {
+    const libraryDir = await createSourceFolder();
+    await writeSourceFile(libraryDir, "top.doc", "legacy");
+    await writeSourceFile(libraryDir, "cafe/in.md", "# Cafe\n\nCoffee is brewed daily.\n");
+    await writeSourceFile(libraryDir, "cafe/odd.doc", "legacy");
+
+    const dataDir = await createTempDataFolder();
+    const { core } = await transcribingCore(dataDir, {
+      createChatModel: scriptedModels(
+        scriptedModel(
+          (call) =>
+            isCheckRun(call)
+              ? checkReply(call, {
+                  "Coffee is brewed daily.": {
+                    verdict: "supported",
+                    quote: "Coffee is brewed daily",
+                    says: "Cafe confirms it.",
+                  },
+                })
+              : { text: "OK" },
+          {
+            generate: checkGenerate({
+              "Coffee is brewed daily.": {
+                verdict: "supported",
+                quote: "Coffee is brewed daily",
+                says: "Cafe confirms it.",
+              },
+            }),
+          },
+        ),
+      ).createChatModel,
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      await linkAndProcess(core, libraryDir);
+      const [linked] = await core.listLinkedFolders();
+      if (!linked) throw new Error("Missing linked folder");
+      // Unbind L's auto-created root Folder so L is filed in no Folder.
+      const rootFolder = (await core.getLibrary()).groups.find(
+        (g) => g.boundFolderId === linked.folderId,
+      );
+      if (rootFolder) await core.unbindFolder(rootFolder.id, []);
+
+      const diskFolders = await core.listFolders();
+      const cafeDisk = diskFolders.find((f) => f.relativePath === "cafe");
+      if (!cafeDisk) throw new Error("Missing cafe disk folder");
+      await core.createBoundFolder(cafeDisk.id);
+      const plainX = await core.createLibraryGroup({ name: "Plain X", description: "" });
+
+      const note = await core.createMind({ title: "Loose Note", folderId: null });
+      const client = await connectToMind(core, note.id);
+      const blockId = randomUUID();
+      const sentence = "Coffee is brewed daily.";
+      writeMind(client, [
+        { type: "paragraph", attrs: { id: blockId }, content: [{ type: "text", text: sentence }] },
+      ]);
+      setMindScope(client.doc, {
+        folderIds: [plainX.id, linked.folderId],
+        tagIds: [],
+        documentIds: [],
+      });
+      await client.settled();
+
+      await core.checkSentences({
+        requestId: randomUUID(),
+        mindId: note.id,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: sentence.length },
+        allDocuments: false,
+      });
+      await client.settled();
+      const names = checkUnreadOf(client.doc, [
+        ...client.doc.getMap(MIND_CHECK_UNREAD_FIELD).keys(),
+      ]).map((f) => f.name);
+      expect(names).toContain("top.doc");
+      expect(names).toContain("odd.doc");
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=#4874 review item 2 & pin 4: a note inside kept-inside Folder K holding a hand-filed Document in unfiled L/case still names sibling odd.doc (with no scope and with scope [K], both keepInside on and off), and dropping mindId at check calls would break this; fails_when=ownWall rejects unowned sibling files or mindId is dropped at check call sites
+  test("a note in kept-inside Folder K holding a hand-filed Document from unfiled L/case names odd.doc with no scope and with scope [K] for keepInside on and off", async () => {
+    const libraryDir = await createSourceFolder();
+    await writeSourceFile(libraryDir, "case/in.md", "# Case\n\nThe hearing is in June.\n");
+    await writeSourceFile(libraryDir, "case/odd.doc", "legacy");
+
+    const plans: Record<string, Plan> = {
+      "The hearing is in June.": {
+        verdict: "supported",
+        quote: "The hearing is in June",
+        says: "Case confirms June.",
+      },
+    };
+    const dataDir = await createTempDataFolder();
+    const { core } = await transcribingCore(dataDir, {
+      createChatModel: scriptedModels(
+        scriptedModel((call) => (isCheckRun(call) ? checkReply(call, plans) : { text: "OK" }), {
+          generate: checkGenerate(plans),
+        }),
+      ).createChatModel,
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      await linkAndProcess(core, libraryDir);
+      const [linked] = await core.listLinkedFolders();
+      if (!linked) throw new Error("Missing linked folder");
+      // Turn off L's own filing so L/case has no bound Folder.
+      const rootFolder = (await core.getLibrary()).groups.find(
+        (g) => g.boundFolderId === linked.folderId,
+      );
+      if (rootFolder) await core.unbindFolder(rootFolder.id, []);
+
+      const folderK = await core.createLibraryGroup({ name: "Case K", description: "" });
+      const inDoc = (await core.listDocuments()).find((d) => d.name === "in");
+      if (!inDoc) throw new Error("Missing in.md");
+      await core.assignDocumentGroup(inDoc.id, folderK.id);
+
+      const note = await core.createMind({ title: "Note in K", folderId: folderK.id });
+      const client = await connectToMind(core, note.id);
+      const blockId = randomUUID();
+      const sentence = "The hearing is in June.";
+      writeMind(client, [
+        { type: "paragraph", attrs: { id: blockId }, content: [{ type: "text", text: sentence }] },
+      ]);
+      await client.settled();
+
+      for (const keepInside of [true, false]) {
+        await core.updateLibraryGroup(folderK.id, {
+          name: folderK.name,
+          description: folderK.description,
+          keepInside,
+        });
+
+        // 1. No scope (folder's default / allDocuments: true inside K).
+        setMindScope(client.doc, null);
+        await client.settled();
+        const reqNoScope = randomUUID();
+        await core.checkSentences({
+          requestId: reqNoScope,
+          mindId: note.id,
+          action: "check-against-documents",
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: sentence.length },
+          allDocuments: true,
+        });
+        await client.settled();
+        expect(
+          checkUnreadOf(client.doc, [reqNoScope]).map((f) => f.name),
+          `keepInside=${keepInside} no scope`,
+        ).toContain("odd.doc");
+
+        // 2. Explicit scope [K].
+        setMindScope(client.doc, folderScope(folderK.id));
+        await client.settled();
+        const reqScoped = randomUUID();
+        await core.checkSentences({
+          requestId: reqScoped,
+          mindId: note.id,
+          action: "check-against-documents",
+          from: { blockId, offset: 0 },
+          to: { blockId, offset: sentence.length },
+          allDocuments: false,
+        });
+        await client.settled();
+        expect(
+          checkUnreadOf(client.doc, [reqScoped]).map((f) => f.name),
+          `keepInside=${keepInside} scope [K]`,
+        ).toContain("odd.doc");
+      }
+    } finally {
+      core.close();
+    }
+  });
+
+  // protects=#4874 review pin 4: a check's unread() call must pass mindId so a note inside a kept-inside Folder with a document-scoped search still names its own walled unreadable Document; fails_when=mindId is dropped at check call sites (checks/index.ts, mindCheck.ts, etc.)
+  test("a check on a note in a kept-inside Folder with a document scope passes mindId and names its walled unreadable Document", async () => {
+    const libraryDir = await createSourceFolder();
+    await writeSourceFile(libraryDir, "Secret.md", "# Secret\n\nSecret tides fact.\n");
+    await writeSourceFile(libraryDir, "wall-locked.pdf", lockedPdf(["Hidden"], "pass"));
+
+    const plans: Record<string, Plan> = {
+      "Secret tides fact.": {
+        verdict: "supported",
+        quote: "Secret tides fact",
+        says: "Secret confirms it.",
+      },
+    };
+    const dataDir = await createTempDataFolder();
+    const { core } = await transcribingCore(dataDir, {
+      createChatModel: scriptedModels(
+        scriptedModel((call) => (isCheckRun(call) ? checkReply(call, plans) : { text: "OK" }), {
+          generate: checkGenerate(plans),
+        }),
+      ).createChatModel,
+    });
+    try {
+      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      await linkAndProcess(core, libraryDir);
+      const [linked] = await core.listLinkedFolders();
+      if (!linked) throw new Error("Missing linked folder");
+      const rootFolder = (await core.getLibrary()).groups.find(
+        (g) => g.boundFolderId === linked.folderId,
+      );
+      if (!rootFolder) throw new Error("Missing root folder");
+      await core.updateLibraryGroup(rootFolder.id, {
+        name: rootFolder.name,
+        description: rootFolder.description,
+        keepInside: true,
+      });
+
+      const docs = await core.listDocuments();
+      const secretDoc = docs.find((d) => d.name === "Secret");
+      const lockedDoc = docs.find((d) => d.name === "wall-locked");
+      if (!secretDoc || !lockedDoc) throw new Error("Missing documents");
+
+      const note = await core.createMind({
+        title: "Walled Doc Scope Note",
+        folderId: rootFolder.id,
+      });
+      const client = await connectToMind(core, note.id);
+      const blockId = randomUUID();
+      const sentence = "Secret tides fact.";
+      writeMind(client, [
+        { type: "paragraph", attrs: { id: blockId }, content: [{ type: "text", text: sentence }] },
+      ]);
+      setMindScope(client.doc, {
+        folderIds: [],
+        tagIds: [],
+        documentIds: [secretDoc.id, lockedDoc.id],
+      });
+      await client.settled();
+
+      const reqSentence = randomUUID();
+      await core.checkSentences({
+        requestId: reqSentence,
+        mindId: note.id,
+        action: "check-against-documents",
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: sentence.length },
+        allDocuments: false,
+      });
+      await client.settled();
+      expect(checkUnreadOf(client.doc, [reqSentence]).map((f) => f.name)).toContain(
+        "wall-locked.pdf",
+      );
+
+      const reqWhole = randomUUID();
+      await core.checkMind({
+        requestId: reqWhole,
+        mindId: note.id,
+        mode: "all",
+      });
+      await client.settled();
+      expect(checkUnreadOf(client.doc, [reqWhole]).map((f) => f.name)).toContain("wall-locked.pdf");
+    } finally {
+      core.close();
+    }
+  });
 });

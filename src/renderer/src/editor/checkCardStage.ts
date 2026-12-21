@@ -77,7 +77,7 @@ export function cardStageOf({
     }
     return { kind: "not-checked", sentences: waiting.size, inRow: false };
   }
-  // When the newest check ended, as Home and the Saved line say it.
+  // Newest check time across standing and edited sentences (#4863).
   const at = newestCheckAt(health);
   return allSupported(health, state, problem)
     ? { kind: "clean", at, sentences: health.supported }

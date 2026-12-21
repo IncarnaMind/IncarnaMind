@@ -5,7 +5,7 @@ export const PAGE_FOOT_SELECTOR = "[data-page-foot], [data-deck-ask-foot]";
 
 /** Content subtrees where typing and list edits happen: never observed for foot changes (#4863). */
 const SKIP_SUBTREE_SELECTOR =
-  ".mind-scroller, .ProseMirror, [contenteditable], .review-slot, [data-testid='all-page']";
+  ".mind-scroller, .ProseMirror, [contenteditable], .review-slot, [data-testid='all-page'], .viewer-backdrop, .viewer-grid-scroll";
 
 const visibleFootOverlap = (
   foot: HTMLElement,
