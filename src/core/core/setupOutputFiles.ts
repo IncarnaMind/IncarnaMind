@@ -14,7 +14,7 @@ import type { HandedFileAsked } from "../agents/ask";
 import { withTabFences } from "../agents/tabs";
 import { textTitleOf, wordItemOf } from "../agents/wordFiles";
 import { type ExportFile, NOT_IN_A_FOLDER_ID, NOTE_TAB_NODE } from "../api";
-import { createWallGate, withheldDocumentLabel } from "../checkRecord/wallGate";
+import { createWallGate, isWallBlocked, withheldDocumentLabel } from "../checkRecord/wallGate";
 import { NotFoundError } from "../errors";
 import { createExports, ExportChangedError } from "../exports";
 import { createAgentWordFiles } from "../exports/agentWordFiles";
@@ -109,6 +109,14 @@ export function setupOutputFiles(ctx: Stage13) {
           footnote,
           ...(wallWriting && {
             withheldFootnote: (element) => withheldFootnoteText(element, wallWriting),
+            withheldDocumentChip: (element) => {
+              const docId = element.getAttribute("documentId");
+              const res =
+                typeof docId === "string" && docId !== "" ? wallWriting.gate.checkId(docId) : null;
+              return res && isWallBlocked(res)
+                ? wallWriting.withheldLabel(res.walledFolder ?? "")
+                : null;
+            },
           }),
           trimBeforeCitation: true,
           ...(withRanges && { blockIds: true }),
@@ -119,7 +127,7 @@ export function setupOutputFiles(ctx: Stage13) {
         title: resolvedTitle,
       };
     });
-    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting) : blocks;
+    const safeBlocks = wallWriting ? withholdWalledTextFigures(blocks, wallWriting, true) : blocks;
     // Each tab starts as the agent writes one (#3414), and the title is in the first tab.
     const parts = withTabFences(safeBlocks, (n) =>
       translate(language, "noteTabs.defaultTitle", { n }),
@@ -143,7 +151,11 @@ export function setupOutputFiles(ctx: Stage13) {
     footnote: (attributes: Record<string, unknown>) => Footnote,
   ) => {
     const rendered = renderAgentMarkdown(mindId, footnote, true);
-    return { text: rendered.text, blockRanges: rendered.blockRanges ?? new Map() };
+    return {
+      text: rendered.text,
+      blockRanges: rendered.blockRanges ?? new Map(),
+      headings: rendered.headings ?? [],
+    };
   };
   const agentWordFiles = createAgentWordFiles({
     mind: (mindId) => minds.get(mindId),

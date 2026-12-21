@@ -125,6 +125,8 @@ export function createSentHanding<E extends SentRequest>(deps: {
   prepare(entry: E): SentPrepared;
   deliverCheck(): DeliverCheck | undefined;
   deliverNote?(): ((record?: boolean, turnId?: string) => PreloadedNoteDelivery | null) | undefined;
+  /** Rolls back any preloaded Note recorded for a queued turn taken back before being taken. */
+  cancelNote?(turnId: string): void;
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;
@@ -247,6 +249,7 @@ export function createSentHanding<E extends SentRequest>(deps: {
       }
       deps.sent.splice(deps.sent.indexOf(entry), 1);
       entry.closestTurn?.cancel();
+      deps.cancelNote?.(turnId);
       told();
       return recorded;
     },

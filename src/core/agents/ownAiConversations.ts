@@ -1841,6 +1841,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       deliverNote: () => grant.deliverPreloadedNote,
+      cancelNote: (id) => grant.settlePreloadedNote?.(false, id),
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
@@ -2282,6 +2283,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       newest?: string,
       incomplete = false,
     ) => {
+      grant.settlePreloadedNote?.(outcome.state === "landed", of.turnId);
       const trim = outcome.state !== "landed" || incomplete;
       const finalReply = shown(reply, trim);
       const finalNewest = newest !== undefined ? shown(newest, trim).trim() : undefined;
@@ -2411,7 +2413,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             () => (signal.aborted ? before.written.trim() : ""),
           );
           close(before, outcome, reply, false, undefined, true);
-          grant.settlePreloadedNote?.(outcome.state === "landed", before.turnId);
         };
         if (finishingBefore) {
           trackPendingTurnEnd(
@@ -4145,7 +4146,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             cleanlyLanded,
           ),
       );
-      grant.settlePreloadedNote?.(outcome.state === "landed");
       close(
         finishedTurn,
         outcome,
@@ -4153,12 +4153,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,
         finalEnd.kind === "finished" ? finalEnd.newest : undefined,
       );
-    } else {
-      grant.settlePreloadedNote?.(false);
-      if ((neverTaken || next.length > 0 || heldCleared) && lastEnd && !options.lifetime.aborted) {
-        tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
-      }
+    } else if (
+      (neverTaken || next.length > 0 || heldCleared) &&
+      lastEnd &&
+      !options.lifetime.aborted
+    ) {
+      tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
     }
+    grant.settlePreloadedNote?.(false);
     trace?.close(signal.aborted ? "stopped" : finalEnd.kind, finalEnd);
     handOn(next);
   }
