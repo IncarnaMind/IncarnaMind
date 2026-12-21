@@ -36,6 +36,7 @@ export type OutsidePlannedAction<TLine> = {
       mark: ClaimCheckAttributes;
       fullMark: ClaimCheckAttributes;
       result: ClaimCheckResult;
+      replacedOutsideScope?: boolean;
       workbookItem: { sentenceIndex: number } | undefined;
       givenChangeVal: ReturnType<typeof changeOf>;
       versions: RetainVersion[];

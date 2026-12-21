@@ -6596,6 +6596,7 @@ export function createAgentAccess(
             unknownCites = [],
             changedCites = [],
             changesNotKept,
+            replacedOutsideScope = [],
             explainIn,
             evidenceUnkept,
             left,
@@ -6875,6 +6876,16 @@ export function createAgentAccess(
                   ]
                 : [];
             }),
+            ...(replacedOutsideScope.length > 0
+              ? [
+                  t(
+                    replacedOutsideScope.length === 1
+                      ? "agents.check.replacedOutsideScope.one"
+                      : "agents.check.replacedOutsideScope",
+                    { sentences: unitsOf(replacedOutsideScope.map(String), deps.language()) },
+                  ),
+                ]
+              : []),
           ];
           const lines = linesOf(true);
           if (task === NOTHING_LEFT_TASK && lines.length === 0) {

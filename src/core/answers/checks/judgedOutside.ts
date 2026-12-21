@@ -426,6 +426,8 @@ export interface LandedCheck {
   heldElsewhere?: number[];
   /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
   changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
+  /** Landed supported sentences whose `replaced` quote was dropped as outside the Note's scope (#4837). */
+  replacedOutsideScope?: number[];
   /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
   rowsNotGiven?: string[];
   /** The keys of `rows` that aren't rows without figures, as the agent wrote them (#3986). */
@@ -2096,6 +2098,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
           const changesNotKept: LandedCheck["changesNotKept"] = [];
+          const replacedOutsideScope: number[] = [];
           const rowsNotGiven = new Set<string>();
           const rowsNotListed = new Set<string>();
           const rowsNotAnswered = new Set<string>();
@@ -2417,6 +2420,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               mark,
               fullMark,
               result,
+              ...(resolved.replacedOutsideScope && { replacedOutsideScope: true }),
               workbookItem,
               givenChangeVal,
               versions: retainedEvidenceOf(fullMark),
@@ -2545,6 +2549,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 text: heldTextOf(item.sentence),
               });
             }
+            if (item.replacedOutsideScope) replacedOutsideScope.push(item.each.n);
             if (item.workbookItem)
               deleteCellSkips(item.sentence.blockId, item.workbookItem.sentenceIndex);
             // A line judged as a sentence is no longer left out with its Block (#4244).
@@ -2642,6 +2647,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               unknown,
               ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,
+              ...(replacedOutsideScope.length > 0 && { replacedOutsideScope }),
               rowsNotGiven: [...rowsNotGiven],
               rowsNotListed: [...rowsNotListed],
               rowsNotAnswered: [...rowsNotAnswered],

@@ -186,6 +186,10 @@ export const messages = {
     "Marked with an explanation in Chinese, and the reply is in English: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in English; a quote, title or name can stay as its Document writes it.",
   "agents.check.reportAgain":
     "Some sentences still have no result. Call check_mind_yourself again for those left. A supported or contradicted result needs a Citation from cite, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",
+  "agents.check.replacedOutsideScope":
+    "Replaced quotes for sentences {sentences} weren’t kept because their Documents are outside this note’s Search scope. Nothing more is needed for them.",
+  "agents.check.replacedOutsideScope.one":
+    "A replaced quote for sentence {sentences} wasn’t kept because its Document is outside this note’s Search scope. Nothing more is needed for it.",
   // A check IncarnaMind started hands out the note's sentences a few at a time (#3946).
   "agents.check.reportAgain.shared":
     "Some sentences of task {task} still have no result: hand them to report_check again with task {task}. A supported or contradicted result needs a Citation from cite or from its passage, a run_analysis result of this check, or a working whose numbers stand in their quotes and whose expression gives its figure, that IncarnaMind can confirm, and none from the User’s own working file.",

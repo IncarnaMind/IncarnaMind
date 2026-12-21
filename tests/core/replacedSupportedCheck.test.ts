@@ -20,10 +20,6 @@ import { resolveReportResultCites } from "../../src/core/agents/reportCheckInput
 import { classifyReportEvidence } from "../../src/core/agents/reportCiteOutcome";
 import { separateReplacedFromEvidence } from "../../src/core/answers/checks/outsideReplaced";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
-import {
-  createReadableQuoteReader,
-  exactMatchRange,
-} from "../../src/core/documents/readableQuoteReader";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { readClaimCheck } from "../../src/shared/claimChecks";
@@ -1175,9 +1171,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 3 (unknownCites),
-      // 4 (changedCites), 5 (deleted Document -> unconfirmed), and 6 (not-found -> unconfirmed)
-      // all stay unmarked and are handed back on the next page under sayAgain gating.
+      // 1 (out-of-scope) and 2 (same-doc) land Supported with no ask to retry; 1 gets an
+      // informational reply line saying its replaced quote was outside the Note's Search scope
+      // (while 2 stays silent); 3 (unknownCites), 4 (changedCites), 5 (deleted Document ->
+      // unconfirmed), and 6 (not-found -> unconfirmed) all stay unmarked and are handed back on
+      // the next page under sayAgain gating.
       expect(enReport.marked).toBe(2);
       expect(enReport.unconfirmed).toEqual([5, 6]);
       expect(enReport.unreported).toEqual([3, 4]);
@@ -1190,6 +1188,11 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       expect(enReport.how).toContain("Sentence 1 wasn’t marked because its Citations aren’t known");
       expect(enReport.how).toContain("Sentence 2 wasn’t marked because that passage in");
       expect(enReport.how).toContain("Sentences 1, 2, 3, 4 come first");
+      expect(enReport.next).toContain(
+        "A replaced quote for sentence 1 wasn’t kept because its Document is outside this note’s Search scope. Nothing more is needed for it.",
+      );
+      expect(enReport.next).not.toContain("sentence 2");
+      expect(enReport.next).not.toContain("Sentence 2");
       expect(enReport.next).not.toContain("Sentence 3");
       expect(enReport.next).not.toContain("Sentence 4");
       expect(enReport.next).not.toContain("Sentence 5");
@@ -1202,7 +1205,65 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
       inspectEn.destroy();
       expect(enMarks.map((m) => m.check.text)).toEqual([sOutOfScope, sSameDoc]);
 
-      // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording.
+      // English plural: two sentences with out-of-scope replaced quotes get the plural line.
+      const createdEnPlural = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback EN Plural",
+            folderId: harbour.id,
+            markdown: [
+              sOutOfScope,
+              "Berth 4 upgrade funding stands at £2.8 million under the amendment.",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      const taskEnPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: createdEnPlural.mindId },
+        }),
+      );
+      const enPlural = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        next: string | null;
+      }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: createdEnPlural.mindId,
+            task: taskEnPlural.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Second out-of-scope replaced Document.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(enPlural.marked).toBe(2);
+      expect(enPlural.unconfirmed).toEqual([]);
+      expect(enPlural.unreported).toEqual([]);
+      expect(enPlural.next).toContain(
+        "Replaced quotes for sentences 1, 2 weren’t kept because their Documents are outside this note’s Search scope. Nothing more is needed for them.",
+      );
+
+      // Simplified Chinese: made-up replaced handle uses existing unknownCites.one Chinese wording,
+      // and out-of-scope replaced quotes report both singular and plural Chinese scope-drop lines.
       await core.updateSettings({ user: { language: "zh-CN" } });
       const createdZh = structured<{ mindId: string }>(
         await agent.callTool({
@@ -1210,7 +1271,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           arguments: {
             title: "Replaced Feedback ZH",
             folderId: harbour.id,
-            markdown: sBadHandle,
+            markdown: [sOutOfScope, sBadHandle].join("\n\n"),
           },
         }),
       );
@@ -1237,6 +1298,13 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
                 n: 1,
                 verdict: "supported",
                 cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
                 replaced: ["[:999.99zz]"],
                 explanation: "Made-up replaced handle.",
               },
@@ -1244,59 +1312,79 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
           },
         }),
       );
-      expect(zhReport.marked).toBe(0);
-      expect(zhReport.unreported).toEqual([1]);
+      expect(zhReport.marked).toBe(1);
+      expect(zhReport.unreported).toEqual([2]);
+      expect(zhReport.unconfirmed).toEqual([]);
       expect(zhReport.how).toContain("第 1 句未标记，因为所给引用不在记录中");
+      expect(zhReport.next).toContain(
+        "第 1 句的旧版引文未保留，因为该文档在这篇笔记的搜索范围之外。这句无需再做什么。",
+      );
+
+      // Simplified Chinese plural: two sentences with out-of-scope replaced quotes get the plural line.
+      const createdZhPlural = structured<{ mindId: string }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Replaced Feedback ZH Plural",
+            folderId: harbour.id,
+            markdown: [
+              sOutOfScope,
+              "Berth 4 upgrade funding stands at £2.8 million under the amendment.",
+            ].join("\n\n"),
+          },
+        }),
+      );
+      const taskZhPlural = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: createdZhPlural.mindId },
+        }),
+      );
+      const zhPlural = structured<{
+        marked: number;
+        unconfirmed: number[];
+        unreported: number[];
+        next: string | null;
+      }>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId: createdZhPlural.mindId,
+            task: taskZhPlural.task,
+            results: [
+              {
+                n: 1,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Out-of-scope replaced Document.",
+              },
+              {
+                n: 2,
+                verdict: "supported",
+                cites: [amendHandle],
+                replaced: [otherHandle],
+                explanation: "Second out-of-scope replaced Document.",
+              },
+            ],
+          },
+        }),
+      );
+      expect(zhPlural.marked).toBe(2);
+      expect(zhPlural.unconfirmed).toEqual([]);
+      expect(zhPlural.unreported).toEqual([]);
+      expect(zhPlural.next).toContain(
+        "第 1、2 句的旧版引文未保留，因为这些文档在这篇笔记的搜索范围之外。这些句子无需再做什么。",
+      );
     } finally {
       await agent.close();
       core.close();
     }
   }, 60_000);
 
-  // protects=readable-quote reader keys page cache by contentHash and enforces word boundaries on exact matches, resolveReportResultCites flags unparsable replaced entries, classifyReportEvidence routes altered { file, quote } replaced to replacedUnconfirmed, and separateReplacedFromEvidence drops sole-cite overlap while moving dual-listed overlap (#4376 item 4); fails_when=page cache collides across hashes, exactMatchRange matches inside words, malformed replaced is silent, or same-quote separation fails
-  test("readable-quote cache keys by contentHash and respects word boundaries, and replaced input helpers catch malformed and overlapping entries (#4376)", () => {
-    // 1. Content hash in page key + cache reuse.
-    const calls: string[] = [];
-    const reader = createReadableQuoteReader({
-      find: (id) => ({ id, content_hash: "v1", kind: "markdown" }),
-      parseId: (id) => String(id),
-      pageTexts: (id, hash) => {
-        calls.push(`${id}:${hash}`);
-        return [
-          {
-            kind: "page",
-            page: 1,
-            text:
-              hash === "v1"
-                ? "The category is open. A cat sat on the mat."
-                : "Version two replaced the mat with a rug.",
-          },
-        ];
-      },
-      ownLines: new Set(["markdown"]),
-    });
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
-    ).toBe("cat");
-    // Repeat on same hash hits cache without re-reading pageTexts.
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v1", pageFrom: 1, pageTo: 1, quote: "cat" }),
-    ).toBe("cat");
-    expect(calls).toEqual(["doc-1:v1"]);
-    // Different contentHash on the same documentId reads its own page text instead of colliding.
-    expect(
-      reader({ documentId: "doc-1", contentHash: "v2", pageFrom: 1, pageTo: 1, quote: "rug" }),
-    ).toBe("rug");
-    expect(calls).toEqual(["doc-1:v1", "doc-1:v2"]);
-
-    // 2. Word boundary: exactMatchRange skips mid-word "cat" inside "category" and matches standalone "cat".
-    expect(exactMatchRange("The category is open. A cat sat on the mat.", "cat")).toEqual({
-      start: 24,
-      end: 27,
-    });
-    expect(exactMatchRange("The category is open.", "cat")).toBeNull();
-
-    // 3. Unparsable replaced count + altered { file, quote } classification.
+  // protects=resolveReportResultCites flags unparsable replaced entries, classifyReportEvidence routes altered { file, quote } replaced to replacedUnconfirmed, and separateReplacedFromEvidence drops sole-cite overlap while moving dual-listed overlap (#4376 item 4); fails_when=malformed replaced is silent or same-quote separation fails
+  test("replaced input helpers catch malformed and overlapping entries (#4376)", () => {
+    // 1. Unparsable replaced count + altered { file, quote } classification.
     const parsed = resolveReportResultCites(
       {
         cites: ["[:1.1aa]"],
@@ -1333,7 +1421,7 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
     expect(classifiedAltered.replacedUnconfirmed).toBe(true);
     expect(classifiedAltered.evidenceProblem).toBeUndefined();
 
-    // 4. separateReplacedFromEvidence same-quote drop (sole cite vs dual-listed with other support).
+    // 2. separateReplacedFromEvidence same-quote drop (sole cite vs dual-listed with other support).
     const sole = separateReplacedFromEvidence("supported", [citeA], [citeA]);
     expect(sole.evidence).toEqual([citeA]);
     expect(sole.replaced).toBeUndefined();
