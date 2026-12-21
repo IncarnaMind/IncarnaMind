@@ -1,3 +1,4 @@
+import { open } from "node:fs/promises";
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
@@ -175,6 +176,35 @@ export const emptyRequest = (): PassRequest => ({
   folders: new Set(),
   paths: new Set(),
 });
+
+/** Whether a file can be opened for reading, without reading any of it. */
+export async function canOpen(path: string): Promise<boolean> {
+  try {
+    const handle = await open(path, "r");
+    await handle.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Reports every Linked folder touched by a completed pass so vault link caches invalidate (#576). */
+export function notifyTouchedLinkedFolders<T extends { id: string }>(
+  taken: PassRequest,
+  linked: T[],
+  ownerOf: (path: string, rows: T[]) => T | undefined,
+  notify?: (linkedFolderId: string) => void,
+): void {
+  if (!notify) return;
+  const seen = new Set<string>(taken.all ? linked.map((row) => row.id) : taken.folders);
+  if (!taken.all) {
+    for (const path of taken.paths) {
+      const owner = ownerOf(path, linked);
+      if (owner) seen.add(owner.id);
+    }
+  }
+  for (const id of seen) notify(id);
+}
 
 /** Where a Document's file belongs (`documents.source_kind`). */
 export type SourceKind = "linked-folder" | "data-folder" | "file";

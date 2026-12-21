@@ -87,6 +87,7 @@ export interface CoreLate {
   meetings: ReturnType<typeof createMeetings>;
   noteCallOf: (mindId: string) => { live: boolean; transcript: string | null } | null;
   noteReadAgain: ((mindId: string) => void) | undefined;
+  citedVersionMindChanged: ((mindId: string) => void) | undefined;
   ownAiChecks: ReturnType<typeof createOwnAiChecks>;
   ownAiConversations: OwnAiConversations;
   ownAiRunsOn: (mindId: string) => Promise<AgentPairing | null>;

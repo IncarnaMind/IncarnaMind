@@ -15,6 +15,7 @@ import {
   eachCitation,
   isCited,
 } from "../answers/citedVersions";
+import { createCitedVersionsIndex } from "../answers/citedVersionsIndex";
 import { createBackgroundQueue } from "../backgroundQueue";
 import { type CitedPages, createCitedPages } from "../citedPages";
 import { createDocuments } from "../documents";
@@ -32,6 +33,7 @@ export function setupDocuments(ctx: Stage3) {
     adapters,
     batches,
     bind,
+    content,
     conversations,
     dataDir,
     db,
@@ -64,7 +66,17 @@ export function setupDocuments(ctx: Stage3) {
   /** Set once created, so a failure after it can close it. */
   let createdDocuments: ReturnType<typeof createDocuments> | undefined;
   /** The Transcripts module's, once it is made: they are made after the Documents. */
-  bind({ readsTimedByWriter: (_path: string): boolean => false });
+  const citedVersionsIndex = createCitedVersionsIndex({
+    db,
+    content,
+    eachCitingMind,
+    conversations,
+    log: adapters.log,
+  });
+  bind({
+    readsTimedByWriter: (_path: string): boolean => false,
+    citedVersionMindChanged: (mindId) => citedVersionsIndex.mindChanged(mindId),
+  });
   try {
     documents = createdDocuments = createDocuments({
       db,
@@ -127,6 +139,8 @@ export function setupDocuments(ctx: Stage3) {
       onReady: () => late.prepareRerank(),
       // Citations live in Minds, anywhere: in Answers, or copied into Notes; and in
       // conversations. Features other than Citations retain what they need too.
+      isVersionCited: (documentId, contentHash) =>
+        citedVersionsIndex.isCited(documentId, contentHash),
       citedUnits: (documentIds) => {
         const wanted = new Set(documentIds);
         const cited: CitedUnits[] = [];

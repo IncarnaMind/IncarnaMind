@@ -186,6 +186,12 @@ test("Obsidian vault in English at 1100 px: properties, links, embeds, callouts,
       "title: [unclosed",
     );
     await expect(viewer).toContainText("Visible paragraph after broken properties.");
+    await snap(window, "obsidian-en-1100-light-broken");
+    if (SCREENSHOTS) {
+      await setAppearance(window, "dark");
+      await snap(window, "obsidian-en-1100-dark-broken");
+      await setAppearance(window, "light");
+    }
 
     // Front-matter-only note shows Properties cleanly, never "This file is empty".
     await openDocumentFromAll(window, "Properties Only");
@@ -232,6 +238,8 @@ test("Obsidian vault in Chinese (zh-CN) at 1100 px: 属性, Chinese links, headi
       viewer.getByTestId("obsidian-wikilink").filter({ hasText: "不存在的笔记" }),
     ).toHaveCount(0);
 
+    await snap(window, "obsidian-zh-1100-light-folded");
+
     await toggle.click();
     const list = window.getByTestId("obsidian-properties-list");
     await expect(list).toContainText("负责人");
@@ -242,6 +250,11 @@ test("Obsidian vault in Chinese (zh-CN) at 1100 px: 属性, Chinese links, headi
     if (SCREENSHOTS) {
       await setAppearance(window, "dark");
       await snap(window, "obsidian-zh-1100-dark-open");
+      await setWindowSize(app, window, 1600, 960);
+      await snap(window, "obsidian-zh-1600-dark-open");
+      await setAppearance(window, "light");
+      await snap(window, "obsidian-zh-1600-light-open");
+      await setWindowSize(app, window, 1100, 820);
     }
 
     // Click Chinese heading link: opens 参考资料 at 预算评估.

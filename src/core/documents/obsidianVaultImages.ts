@@ -1,6 +1,6 @@
 import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join } from "node:path";
-import { InvalidInputError, NotFoundError } from "../errors";
+import { NotFoundError } from "../errors";
 import type { Database } from "../storage";
 import { isInside, openFile, pathIn } from "./files";
 
@@ -120,6 +120,44 @@ export async function scanVaultImages(vaultAbsRoot: string): Promise<ScannedVaul
   return found;
 }
 
+export interface VaultLinkCacheEntry<T> {
+  realLinkedRoot: string;
+  realVaultRoot: string;
+  docs: T;
+  images: T | null;
+}
+
+/**
+ * Keeps a vault's resolved Document and image indexes in memory across opens until a file in
+ * that Linked folder is added, moved, removed or reconciled (#576).
+ */
+export interface VaultLinkCache<T = unknown> {
+  get(linkedFolderId: string, vaultRoot: string): VaultLinkCacheEntry<T> | undefined;
+  set(linkedFolderId: string, vaultRoot: string, entry: VaultLinkCacheEntry<T>): void;
+  invalidateFolder(linkedFolderId: string): void;
+  clear(): void;
+}
+
+export function createVaultLinkCache<T = unknown>(): VaultLinkCache<T> {
+  const entries = new Map<string, VaultLinkCacheEntry<T>>();
+  const keyOf = (linkedFolderId: string, vaultRoot: string) => `${linkedFolderId}\0${vaultRoot}`;
+  return {
+    get: (linkedFolderId, vaultRoot) => entries.get(keyOf(linkedFolderId, vaultRoot)),
+    set: (linkedFolderId, vaultRoot, entry) => {
+      entries.set(keyOf(linkedFolderId, vaultRoot), entry);
+    },
+    invalidateFolder(linkedFolderId) {
+      const prefix = `${linkedFolderId}\0`;
+      for (const key of entries.keys()) {
+        if (key.startsWith(prefix)) entries.delete(key);
+      }
+    },
+    clear() {
+      entries.clear();
+    },
+  };
+}
+
 /**
  * Opens an embedded image inside an Obsidian vault by its path relative to the vault root,
  * rejecting anything outside the vault or Linked folder, non-images, and files over MAX_IMAGE_BYTES.
@@ -130,7 +168,7 @@ export async function openVaultImage(
   vaultRelPath: string,
 ): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
   if (row.vault_root === null || row.linked_folder_id === null) {
-    throw new NotFoundError("There is no such picture in the vault.");
+    throw new NotFoundError({ key: "error.document.noSuchPicture" });
   }
   const parts = vaultRelPath.split(/[\\/]/);
   if (
@@ -139,15 +177,15 @@ export async function openVaultImage(
     isAbsolute(vaultRelPath) ||
     parts.includes("..")
   ) {
-    throw new InvalidInputError("Invalid vault image path.");
+    throw new NotFoundError({ key: "error.document.noSuchPicture" });
   }
   const type = IMAGE_TYPES[extname(vaultRelPath).slice(1).toLowerCase()];
-  if (!type) throw new NotFoundError("Not an image.");
+  if (!type) throw new NotFoundError({ key: "error.document.noSuchPicture" });
   const linked = db.get<{ path: string }>(
     "SELECT path FROM linked_folders WHERE id = ? AND deleted_at IS NULL",
     [row.linked_folder_id],
   );
-  if (!linked) throw new NotFoundError("Linked folder not found.");
+  if (!linked) throw new NotFoundError({ key: "error.document.noSuchPicture" });
   const vaultAbsRoot = row.vault_root === "" ? linked.path : pathIn(linked.path, row.vault_root);
   const [realLinkedRoot, realVaultRoot] = await Promise.all([
     realpath(linked.path),
@@ -159,10 +197,26 @@ export async function openVaultImage(
     !isInside(realVaultRoot, target) ||
     !isInside(realLinkedRoot, target)
   ) {
-    throw new NotFoundError("Only pictures inside the vault are shown.");
+    throw new NotFoundError({ key: "error.document.noSuchPicture" });
   }
   const info = await stat(target);
-  if (!info.isFile() || info.size > MAX_IMAGE_BYTES)
-    throw new NotFoundError("Not a picture to show.");
+  if (!info.isFile() || info.size > MAX_IMAGE_BYTES) {
+    throw new NotFoundError({ key: "error.document.noSuchPicture" });
+  }
   return { ...(await openFile(target)), type };
+}
+
+/** Opens either a `vault:` image or a beside-file image for a Markdown Document (#576). */
+export async function openDocumentPicture(
+  db: Database,
+  row: { kind: string; path: string; vault_root: string | null; linked_folder_id: string | null },
+  path: string,
+): Promise<{ stream: ReadableStream<Uint8Array>; size: number; type: string }> {
+  try {
+    return row.kind === "markdown" && path.startsWith("vault:")
+      ? await openVaultImage(db, row, path.slice(6))
+      : await openImageBeside(row.path, path);
+  } catch (error) {
+    throw new NotFoundError({ key: "error.document.noSuchPicture" }, { cause: error });
+  }
 }

@@ -2,6 +2,9 @@ import { CORE_SCHEMA, load } from "js-yaml";
 
 /** Largest YAML front matter block parsed, in UTF-16 code units; larger blocks stay broken YAML. */
 export const MAX_FRONT_MATTER_SIZE = 64 * 1024;
+/** Maximum total values counted while walking parsed YAML (including through aliases). */
+export const MAX_FRONT_MATTER_VALUES = 2_000;
+const MAX_FRONT_MATTER_DEPTH = 64;
 
 export type ObsidianPropertyScalar =
   | { kind: "text"; value: string }
@@ -39,6 +42,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+/** Walks `value` through YAML aliases without memoizing; returns false once budget or depth runs out. */
+function withinValueBudget(value: unknown, budget: { left: number }, depth = 0): boolean {
+  if (--budget.left < 0 || depth > MAX_FRONT_MATTER_DEPTH) return false;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!withinValueBudget(item, budget, depth + 1)) return false;
+    }
+    return true;
+  }
+  if (typeof value === "object" && value !== null) {
+    for (const entry of Object.values(value)) {
+      if (!withinValueBudget(entry, budget, depth + 1)) return false;
+    }
+  }
+  return true;
 }
 
 function toScalar(value: unknown): ObsidianPropertyScalar {
@@ -147,7 +167,7 @@ export function extractObsidianFrontMatter(source: string): ExtractedFrontMatter
   if (parsed === null || parsed === undefined) {
     return { properties: { kind: "none" }, aliases: [], bodyStart };
   }
-  if (!isPlainObject(parsed)) {
+  if (!isPlainObject(parsed) || !withinValueBudget(parsed, { left: MAX_FRONT_MATTER_VALUES })) {
     return { properties: { kind: "broken", raw }, aliases: [], bodyStart };
   }
 

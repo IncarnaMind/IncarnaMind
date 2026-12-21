@@ -37,7 +37,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { realpathSync, type Stats } from "node:fs";
-import { lstat, open, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import type {
   DocumentKind,
@@ -75,6 +75,7 @@ import {
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
 import {
+  canOpen,
   closeInSize,
   emptyRequest,
   FORGET_FILE_IDENTITY,
@@ -84,6 +85,7 @@ import {
   identityValues,
   isRacilyClean,
   isRecoveredFromFailure,
+  notifyTouchedLinkedFolders,
   type PassRequest,
   PLACE_COLUMNS,
   type Place,
@@ -186,6 +188,8 @@ export interface LibraryHooks {
   paused(linkedFolderId: string, paused: boolean): void;
   foldersChanged(): void;
   linkedFoldersChanged(list: LinkedFolder[]): void;
+  /** Files inside this Linked folder changed, were added, moved, removed or reconciled (#576). */
+  vaultChanged?(linkedFolderId: string): void;
   /** Asks iCloud Drive to download the file an ".icloud" stub stands for. Optional. */
   downloadStub?: (path: string) => Promise<void>;
   reportError(error: unknown): void;
@@ -233,17 +237,6 @@ async function entryAt(path: string): Promise<Stats | null> {
     return await lstat(path);
   } catch {
     return null;
-  }
-}
-
-/** Whether a file can be opened for reading, without reading any of it. */
-async function canOpen(path: string): Promise<boolean> {
-  try {
-    const handle = await open(path, "r");
-    await handle.close();
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -491,6 +484,7 @@ export function createLibrary(options: LibraryOptions) {
     passRunning = true;
     try {
       await runPass(taken);
+      notifyTouchedLinkedFolders(taken, liveFolders(), ownerOf, options.hooks.vaultChanged);
     } finally {
       passRunning = false;
     }
@@ -518,6 +512,7 @@ export function createLibrary(options: LibraryOptions) {
     inAppsFolder,
     onUnreadable: unreadableLog.log,
     onReadable: unreadableLog.clear,
+    onFolderChanged: (id) => options.hooks.vaultChanged?.(id),
     request,
   });
   const startWatcher = folderWatchers.start;

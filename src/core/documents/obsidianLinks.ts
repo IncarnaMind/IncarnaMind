@@ -3,10 +3,12 @@ import type { DocumentKind, ResolvedVaultLink, VaultLinkRequest } from "../api";
 import type { Database } from "../storage";
 import { parentOf, pathIn } from "./files";
 import {
+  createVaultLinkCache,
   foldVaultPath,
   isInsideRealRoots,
   isVaultImageExt,
   scanVaultImages,
+  type VaultLinkCache,
 } from "./obsidianVaultImages";
 
 const URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
@@ -164,6 +166,7 @@ export async function resolveVaultLinksForDocument(
   db: Database,
   documentId: string,
   requests: readonly VaultLinkRequest[],
+  cache?: VaultLinkCache<VaultIndex>,
 ): Promise<ResolvedVaultLink[]> {
   if (requests.length === 0) return [];
   const doc = db.get<{
@@ -192,50 +195,53 @@ export async function resolveVaultLinksForDocument(
   if (!linked) return requests.map(() => ({ kind: "unresolved" }));
 
   const vaultAbsRoot = doc.vault_root === "" ? linked.path : pathIn(linked.path, doc.vault_root);
-  let realLinkedRoot: string;
-  let realVaultRoot: string;
-  try {
-    [realLinkedRoot, realVaultRoot] = await Promise.all([
-      realpath(linked.path),
-      realpath(vaultAbsRoot),
-    ]);
-  } catch {
-    return requests.map(() => ({ kind: "unresolved" }));
-  }
-
   const sourceRel = relInsideVault(doc.vault_root, doc.relative_path);
   if (sourceRel === null) return requests.map(() => ({ kind: "unresolved" }));
   const sourceDir = parentOf(sourceRel);
 
-  const rows = db.all<{ id: string; kind: string; relative_path: string | null; path: string }>(
-    `SELECT id, kind, relative_path, path FROM documents
-     WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'`,
-    [doc.linked_folder_id],
-  );
-  const candidates: Candidate[] = [];
-  for (const row of rows) {
-    if (row.relative_path === null) continue;
-    const rel = relInsideVault(doc.vault_root, row.relative_path);
-    if (rel === null) continue;
-    candidates.push({
-      id: row.id,
-      kind: row.kind as DocumentKind,
-      relInVault: rel,
-      foldedRel: foldVaultPath(rel),
-      absPath: row.path,
-      depth: depthOf(rel),
-    });
+  let entry = cache?.get(doc.linked_folder_id, doc.vault_root);
+  if (!entry) {
+    let realLinkedRoot: string;
+    let realVaultRoot: string;
+    try {
+      [realLinkedRoot, realVaultRoot] = await Promise.all([
+        realpath(linked.path),
+        realpath(vaultAbsRoot),
+      ]);
+    } catch {
+      return requests.map(() => ({ kind: "unresolved" }));
+    }
+    const rows = db.all<{ id: string; kind: string; relative_path: string | null; path: string }>(
+      `SELECT id, kind, relative_path, path FROM documents
+       WHERE linked_folder_id = ? AND deleted_at IS NULL AND file_status <> 'missing'`,
+      [doc.linked_folder_id],
+    );
+    const candidates: Candidate[] = [];
+    for (const row of rows) {
+      if (row.relative_path === null) continue;
+      const rel = relInsideVault(doc.vault_root, row.relative_path);
+      if (rel === null) continue;
+      candidates.push({
+        id: row.id,
+        kind: row.kind as DocumentKind,
+        relInVault: rel,
+        foldedRel: foldVaultPath(rel),
+        absPath: row.path,
+        depth: depthOf(rel),
+      });
+    }
+    entry = { realLinkedRoot, realVaultRoot, docs: new VaultIndex(candidates), images: null };
+    cache?.set(doc.linked_folder_id, doc.vault_root, entry);
   }
-  const docIndex = new VaultIndex(candidates);
-  let imageIndex: VaultIndex | null = null;
-  const getImageIndex = async (): Promise<VaultIndex> => {
-    if (!imageIndex) {
+  const { realLinkedRoot, realVaultRoot, docs: docIndex } = entry;
+  const loadImages = async (force = false): Promise<VaultIndex> => {
+    if (!entry.images || force) {
       const scanned = await scanVaultImages(vaultAbsRoot);
-      imageIndex = new VaultIndex(
+      entry.images = new VaultIndex(
         scanned.map((img) => ({ id: null, kind: "image-file" as const, ...img })),
       );
     }
-    return imageIndex;
+    return entry.images;
   };
 
   const results: ResolvedVaultLink[] = [];
@@ -254,15 +260,22 @@ export async function resolveVaultLinksForDocument(
       continue;
     }
     if (req.embed && isVaultImageExt(target)) {
-      const match =
-        docIndex.resolve(sourceDir, target, false) ??
-        (await getImageIndex()).resolve(sourceDir, target, false);
+      const fromDocs = docIndex.resolve(sourceDir, target, false);
+      let match = fromDocs ?? (await loadImages()).resolve(sourceDir, target, false);
       if (!match) {
         results.push({ kind: "image-missing" });
         continue;
       }
-      const safe = await isInsideRealRoots(match.absPath, realVaultRoot, realLinkedRoot);
-      results.push(safe ? { kind: "image", vaultPath: match.relInVault } : { kind: "unresolved" });
+      let safe = await isInsideRealRoots(match.absPath, realVaultRoot, realLinkedRoot);
+      if (!safe && !fromDocs && cache) {
+        match = (await loadImages(true)).resolve(sourceDir, target, false);
+        safe = match
+          ? await isInsideRealRoots(match.absPath, realVaultRoot, realLinkedRoot)
+          : false;
+      }
+      results.push(
+        safe && match ? { kind: "image", vaultPath: match.relInVault } : { kind: "unresolved" },
+      );
       continue;
     }
     const match = docIndex.resolve(sourceDir, target, true);
@@ -278,4 +291,17 @@ export async function resolveVaultLinksForDocument(
     );
   }
   return results;
+}
+
+/** Stateful Obsidian vault link resolver backed by an in-memory per-vault cache (#576). */
+export function createVaultLinkResolver(db: Database) {
+  const cache = createVaultLinkCache<VaultIndex>();
+  return {
+    resolve: (documentId: string, requests: readonly VaultLinkRequest[]) =>
+      resolveVaultLinksForDocument(db, documentId, requests, cache),
+    invalidateFolder: (linkedFolderId: string | null | undefined) => {
+      if (linkedFolderId) cache.invalidateFolder(linkedFolderId);
+    },
+    clear: () => cache.clear(),
+  };
 }

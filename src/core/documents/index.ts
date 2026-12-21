@@ -108,7 +108,6 @@ import {
   isLegacyCopy,
   nameFromPath,
   openFile,
-  openImageBeside,
   pathIn,
   relativePath,
   type StatIdentity,
@@ -125,9 +124,9 @@ import {
   stillReadingLineOfPages,
   withNoText,
 } from "./notRead";
-import { resolveVaultLinksForDocument } from "./obsidianLinks";
+import { createVaultLinkResolver } from "./obsidianLinks";
 import * as obsidianVault from "./obsidianVault";
-import { openVaultImage } from "./obsidianVaultImages";
+import { openDocumentPicture } from "./obsidianVaultImages";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -575,6 +574,8 @@ export interface DocumentsOptions {
    * Linked folder. None if not given.
    */
   citedUnits?: (documentIds: readonly string[]) => CitedUnits[];
+  /** Fast incremental check for whether `(documentId, contentHash)` is cited anywhere (#576). */
+  isVersionCited?: (documentId: string, contentHash: string) => boolean;
   /**
    * Reads scanned pages (#397). Absent (tests that don't need it): a PDF's
    * scanned pages are left with the little text they have, as before.
@@ -651,6 +652,7 @@ export function createDocuments(options: DocumentsOptions) {
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
   const stillReading = createStillReading(db);
+  const vaultLinks = createVaultLinkResolver(db);
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
   const unreadPages = (row: Pick<DocumentRow, "id" | "content_hash">): number[] =>
@@ -1414,14 +1416,15 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status: "failed", replaced: true };
       }
-      if (!staged) {
+      const swapped =
+        !staged &&
         obsidianVault.retireActivePages(db, job.documentId, result.contentHash, at, {
           sameHash: result.contentHash === row.content_hash,
           kind: row.kind,
           nextPages: result.outcome === "ready" ? result.pages : [],
+          isVersionCited: options.isVersionCited,
           citedUnits: options.citedUnits,
         });
-      }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       textCopies.forget(version);
       let status: DocumentStatus;
@@ -1429,7 +1432,7 @@ export function createDocuments(options: DocumentsOptions) {
         if (!unchanged && !staged) {
           insertPassages(job.documentId, result.contentHash, result.passages);
         }
-        if (!staged) {
+        if (!staged && !swapped) {
           insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         }
         textCopies.record(version, result.pages, result.shingles);
@@ -2166,7 +2169,7 @@ export function createDocuments(options: DocumentsOptions) {
   function keptCitationTexts(): KeptCitationText[] {
     // From the Documents (CROSS JOIN keeps that order): every live one's text isn't scanned.
     const rows = db.all<{ document_id: string; content_hash: string; page: number }>(
-      `SELECT dp.document_id, dp.content_hash, dp.page FROM documents d
+      `SELECT DISTINCT dp.document_id, dp.content_hash, dp.page FROM documents d
        CROSS JOIN document_pages dp ON dp.document_id = d.id
        WHERE d.deleted_at IS NOT NULL AND dp.deleted_at IS NULL
          AND dp.content_hash IS NOT NULL AND dp.page IS NOT NULL
@@ -2261,6 +2264,7 @@ export function createDocuments(options: DocumentsOptions) {
       reading.forget(id);
       wholeTables.drop(id);
     }
+    vaultLinks.clear();
     // Pushed first, so a Citation quoting what is kept never shows "can't check" meanwhile.
     if (keep) options.emitKept?.(keptCitationTexts());
     options.emitRemoved([...ids]);
@@ -2319,19 +2323,25 @@ export function createDocuments(options: DocumentsOptions) {
         if (find(id)?.status === "queued" && !processor.has(id)) process(id);
       },
       announce,
-      added: (id) => options.onFound?.(id),
+      added: (id) => {
+        vaultLinks.invalidateFolder(find(id)?.linked_folder_id);
+        options.onFound?.(id);
+      },
       handedCopyAt: (path) => options.handedCopyAt?.(path) ?? null,
       moved: (ids) => {
         const moved = ids.flatMap((id) => {
           const row = find(id);
+          vaultLinks.invalidateFolder(row?.linked_folder_id);
           return row ? [toDocument(row)] : [];
         });
         if (moved.length > 0) options.emitMoved(moved);
       },
       renamed: (id) => {
         const row = find(id);
+        vaultLinks.invalidateFolder(row?.linked_folder_id);
         if (row) db.transaction(() => indexName(id, row.name, row.aliases));
       },
+      vaultChanged: (linkedFolderId) => vaultLinks.invalidateFolder(linkedFolderId),
       // Unlinked: the Units Citations point to stay, so those Citations can still be checked.
       remove: (ids, at) => removeFromIndex(ids, at, options.citedUnits?.(ids) ?? []),
       paused: (linkedFolderId, paused) => {
@@ -4386,20 +4396,10 @@ export function createDocuments(options: DocumentsOptions) {
       } else if (row.kind !== "markdown") {
         throw new NotFoundError("Only a Markdown Document shows pictures from beside it.");
       }
-      try {
-        return row.kind === "markdown" && path.startsWith("vault:")
-          ? await openVaultImage(db, row, path.slice(6))
-          : await openImageBeside(row.path, path);
-      } catch (error) {
-        throw new NotFoundError("There is no such picture beside the Document.", { cause: error });
-      }
+      return openDocumentPicture(db, row, path);
     },
     resolveVaultLinks: (idInput: unknown, requestsInput: unknown) =>
-      resolveVaultLinksForDocument(
-        db,
-        parseId(idInput),
-        Array.isArray(requestsInput) ? requestsInput : [],
-      ),
+      vaultLinks.resolve(parseId(idInput), Array.isArray(requestsInput) ? requestsInput : []),
 
     async search(query: unknown, searchOptions: unknown): Promise<PassageSearchResult[]> {
       if (typeof query !== "string") throw new InvalidInputError("The search query must be text.");
@@ -4567,6 +4567,7 @@ export function createDocuments(options: DocumentsOptions) {
 
     close(): void {
       closed = true;
+      vaultLinks.clear();
       chunkedRecorder.cancelAll();
       wholeTables.clear();
       for (const resolve of tableReads.values()) {

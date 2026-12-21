@@ -48,6 +48,7 @@ export function setupContent(ctx: Stage1) {
     (mindId, update, cause) => {
       events.emit("mind.update", { mindId, update, ...(cause && { cause }) });
       // Only notes the change; what became of AI text is worked out once the Mind is quiet.
+      late.citedVersionMindChanged?.(mindId);
       aiUse.contentStored(mindId);
       late.checkpoints.edited(mindId);
       mindIndex.contentStored(mindId);
@@ -121,7 +122,7 @@ export function setupContent(ctx: Stage1) {
       else content.peekDeleted(mind.id, look);
     }
   };
-  bind({ noteReadAgain: undefined });
+  bind({ noteReadAgain: undefined, citedVersionMindChanged: undefined });
   const citedIn = createCitedIn(db, content, (notes) =>
     events.emit("citations.changed", { notes }),
   );

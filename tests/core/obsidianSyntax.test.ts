@@ -79,6 +79,23 @@ describe("Obsidian YAML front matter", () => {
     expect(jsParsed.body.trim()).toBe("Safe body.");
   });
 
+  test("rejects nine levels of repeated YAML aliases immediately as broken YAML", () => {
+    const lines = ["---", "a0: &a0 [x, x, x, x, x, x, x, x, x, x]"];
+    for (let i = 1; i <= 9; i++) {
+      const ref = `*a${i - 1}`;
+      lines.push(`a${i}: &a${i} [${Array.from({ length: 10 }, () => ref).join(", ")}]`);
+    }
+    lines.push("---", "", "Safe body after alias bomb.");
+    const started = performance.now();
+    const parsed = parseObsidianNote(lines.join("\n"));
+    const elapsedMs = performance.now() - started;
+
+    expect(parsed.properties.kind).toBe("broken");
+    expect(parsed.aliases).toEqual([]);
+    expect(parsed.body.trim()).toBe("Safe body after alias bomb.");
+    expect(elapsedMs).toBeLessThan(200);
+  });
+
   test("handles a front-matter-only note cleanly", () => {
     const parsed = parseObsidianNote("---\ntitle: Meta Only\naliases: [Meta Alias]\n---\n");
     expect(parsed.properties.kind).toBe("parsed");

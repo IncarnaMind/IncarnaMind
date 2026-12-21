@@ -152,4 +152,35 @@ describe("Obsidian viewer heading and fallback quote helpers", () => {
       );
     }
   });
+
+  test("vaultMembershipKey ignores status/progress updates and other folders, changing only on vault file add/move/remove", () => {
+    const a = vaultDoc({ id: "a", path: "/vault/A.md", linkedFolderId: "lf-1", status: "queued" });
+    const b = vaultDoc({ id: "b", path: "/vault/B.md", linkedFolderId: "lf-1", status: "ready" });
+    const other = vaultDoc({ id: "c", path: "/other/C.md", linkedFolderId: "lf-2" });
+
+    const initial = obsidianViewer.vaultMembershipKey([a, b, other], "a");
+    expect(initial).not.toBe("");
+
+    // Status, progress, and unrelated Linked folders do not change the key.
+    const afterStatus = obsidianViewer.vaultMembershipKey(
+      [
+        { ...a, status: "embedding", progress: 0.5 },
+        { ...b, pageCount: 9 },
+        { ...other, path: "/other/Renamed.md" },
+      ],
+      "a",
+    );
+    expect(afterStatus).toBe(initial);
+
+    // Adding, moving, marking missing, or removing a file in the same Linked folder changes the key.
+    const added = vaultDoc({ id: "d", path: "/vault/D.md", linkedFolderId: "lf-1" });
+    expect(obsidianViewer.vaultMembershipKey([a, b, added, other], "a")).not.toBe(initial);
+    expect(
+      obsidianViewer.vaultMembershipKey([a, { ...b, path: "/vault/sub/B.md" }, other], "a"),
+    ).not.toBe(initial);
+    expect(
+      obsidianViewer.vaultMembershipKey([a, { ...b, fileStatus: "missing" }, other], "a"),
+    ).not.toBe(initial);
+    expect(obsidianViewer.vaultMembershipKey([a, other], "a")).not.toBe(initial);
+  });
 });
