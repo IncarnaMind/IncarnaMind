@@ -32,6 +32,8 @@ export interface NoteActionOurTool {
   thisNote?: true;
   /** Target Note title, Document name, file name, or search query. */
   target?: string;
+  /** Number of additional Documents beyond `target` when reading several Documents (#4862). */
+  more?: number;
 }
 
 /**
