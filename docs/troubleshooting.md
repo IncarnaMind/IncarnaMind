@@ -37,7 +37,7 @@ xattr -dr com.apple.quarantine /Applications/IncarnaMind.app
 - **What to do** depends on the reason shown:
   - `Locked with a password.`: click `Unlock…` and enter the PDF password.
   - `Password-protected. Remove the password and add it again.`: save an unprotected copy and add it again.
-  - `An older Office file: save it as .docx, then add it again.` (or .xlsx / .pptx): save in the modern Office format, or click `Convert with LibreOffice` in `Skipped 1 file`.
+  - `An older Office file: save it as .docx, then add it again.` (or .xlsx / .pptx): save in the modern Office format, or click `Convert with LibreOffice` on the Document (or in `Skipped 1 file` when skipped on add).
   - `Export it as PDF from Pages, then add it` (`Skipped 1 file`) or `Format not read yet (.pages). Convert it to PDF, Word, PowerPoint or Excel.` (linked folder): export first.
   - `A scan with no text that could be recognized (handwriting or a picture, say).`: click `Read with OCR` if OCR has not run yet; pages with only pictures or unreadable handwriting cannot be searched as text.
   - `The file is damaged or couldn’t be opened.`: confirm it opens in another app, then click `Retry`.

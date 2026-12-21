@@ -390,6 +390,16 @@ for (const language of ["en", "zh-CN"] as const) {
 
       await writeFile(damagedPath, buildPdf([{ lines: ["Harbour maintenance schedule."] }]));
       await retry.click();
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async () => {
+              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+              return (await bridge.listDocuments()).find((each) => each.name === "Damaged")?.status;
+            }),
+          { timeout: 30_000 },
+        )
+        .toBe("ready");
       await expect(unread).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await app.close();

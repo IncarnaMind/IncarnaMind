@@ -16,7 +16,7 @@ If macOS or Windows warns that a test build is not signed yet, or if Linux turns
 
 ## 2. Connect your AI
 
-When IncarnaMind opens for the first time, pick what you work on under `What do you work on?` and click `Continue` (or click `Skip`). Next, `Your AI` lists the AI apps found on your computer, already ticked. Leave the one you use ticked and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses. IncarnaMind then opens an example note so you can try it out right away.
+When IncarnaMind opens for the first time, pick what you work on under `What do you work on?` and click `Continue` (or click `Skip`). Next, `Your AI` lists the AI apps found on your computer, with the first one ticked. Make sure the one you use is ticked and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses. IncarnaMind then opens an example note so you can try it out right away.
 
 You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for what a connection allows, and [docs/agents.md](agents.md) for each AI's own setup steps.
 
@@ -42,7 +42,7 @@ Click `Check` at the top of the note.
 - Your AI compares each sentence with your Documents, and a Mark appears beside every one that needs a look.
 - IncarnaMind confirms on your computer, word for word, that each quote is in its Document.
 
-Click a sentence's Mark to read why, with the words from your Document. Click the quoted words in the card (hovering shows `Open the page` or `Open the Document`) to open the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
+Click a sentence's Mark to read why, with the words from your Document. Click the quoted words in the card (or `Open the page` / `Open the Document` when shown) to open the source beside your note with those words highlighted. Where your Documents support a sentence, `Add as Citation` puts a numbered Citation after it.
 
 ## Next
 
