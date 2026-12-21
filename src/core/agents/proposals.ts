@@ -65,7 +65,6 @@ import { createElement, nodeOf } from "../answers/blocks";
 import {
   closingDollar,
   emphasisOf,
-  escapeEmphasis,
   markdownToBlocks,
   withoutEmphasisEscapes,
 } from "../answers/markdown";
@@ -1642,10 +1641,12 @@ function rewriteText(
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
-    const rewriteUserName = options.userName == null ? null : escapeEmphasis(options.userName);
     const plain = (piece: string) => {
       const cleaned = keepRemovedTag(unescapeHandles(unescapeNames(piece)));
-      return shownWithUserName(cleaned, rewriteUserName, false, options.userNameOptions);
+      return shownWithUserName(cleaned, options.userName ?? null, false, {
+        ...options.userNameOptions,
+        format: "emphasis",
+      });
     };
     const words = (part: string, guardWords: (piece: string) => string) => {
       let out = "";

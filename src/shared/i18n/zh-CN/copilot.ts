@@ -9,11 +9,12 @@ export const messages = {
   "copilot.code.waiting": "正在等待你在浏览器中批准…",
   "copilot.experimental": "实验",
   "copilot.notice.experimental": "实验性：GitHub 可能会阻止这种登录。",
-  "copilot.notice.sends": "你提问、修改或核对的内容，连同所需的笔记和文档内容，会发送给 GitHub。",
+  "copilot.notice.sends":
+    "你核对、修改或在通话中提问的内容，连同所需的笔记和文档内容，会发送给 GitHub。",
   "copilot.notice.sends.details":
-    "你的问题、当前笔记和文档中的相关段落，会通过你的账号发送给 GitHub。",
+    "你的核对、修改、通话助手内容、当前笔记和文档中的相关段落，会通过你的账号发送给 GitHub。",
   "copilot.notice.title": "使用你的 Copilot 订阅",
-  "copilot.notice.usage": "回答会计入你的 Copilot 订阅用量限额。",
+  "copilot.notice.usage": "模型请求会计入你的 Copilot 订阅用量限额。",
   "copilot.plan.business": "Copilot Business",
   "copilot.plan.enterprise": "Copilot Enterprise",
   "copilot.plan.free": "Copilot Free",
@@ -42,7 +43,7 @@ export const messages = {
   "copilot.signOut": "退出登录",
   "copilot.signedIn.own": "已登录 GitHub：{account}",
   "copilot.signedIn.ownNoName": "已登录 GitHub",
-  "copilot.signedIn.usage": "回答会计入订阅的用量限额。",
-  "copilot.use": "用于提问",
+  "copilot.signedIn.usage": "模型请求会计入订阅的用量限额。",
+  "copilot.use": "用于核对、编辑和会议",
   "copilot.wayBack.signIn": "用 GitHub 登录",
 } satisfies Record<keyof typeof english, string>;

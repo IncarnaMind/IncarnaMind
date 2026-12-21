@@ -48,3 +48,12 @@ export function documentTitle(property: string | null, firstUnit: string | null)
   }
   return null;
 }
+
+// A file named "2306.10683v1" says nothing of what is in it: the model gets its title too. A
+// title taken from a first line that is a sentence, as a text file's is, says no more than a search.
+export const withTitle = (name: string, title: string | null) => {
+  const shown = title?.replace(/\s+/g, " ").trim() ?? "";
+  const same = (a: string) => a.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  const heading = shown.length <= 160 && !/[.!?。！？]$/.test(shown);
+  return heading && shown && !same(name).includes(same(shown)) ? `${name} (“${shown}”)` : name;
+};

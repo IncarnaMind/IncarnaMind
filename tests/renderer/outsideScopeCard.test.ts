@@ -154,7 +154,6 @@ async function card(language: string, reason: ClaimCheckFailure, detail: string)
         onFix: noop,
         onFindSources: noop,
         onSearchWeb: noop,
-        onTurnOnWebSearch: noop,
         onRemove: noop,
         onCut: noop,
         onCutSentence: noop,

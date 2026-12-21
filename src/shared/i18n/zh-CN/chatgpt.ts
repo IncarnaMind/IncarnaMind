@@ -51,8 +51,8 @@ export const messages = {
 
   "chatgpt.title": "ChatGPT 订阅",
   "chatgpt.trouble": "登录遇到问题？",
-  "chatgpt.use": "用于提问",
-  "chatgpt.welcome.body": "用 ChatGPT 模型提问，现在会使用你的 ChatGPT 订阅。",
+  "chatgpt.use": "用于核对、编辑和会议",
+  "chatgpt.welcome.body": "核对、编辑和会议现在会使用你的 ChatGPT 订阅。",
   "chatgpt.welcome.ok": "知道了",
   "chatgpt.welcome.title": "你正在使用 ChatGPT 订阅",
 } satisfies Record<keyof typeof english, string>;

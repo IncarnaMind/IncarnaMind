@@ -143,13 +143,13 @@ describe("Cost in words", () => {
   });
 
   test.each([
-    ["en", "USD", 0.004, "About $0.40", "Cost per 100 Answers"],
-    ["zh-CN", "USD", 0.004, "约 $0.40", "每 100 个回答的费用"],
-    ["en", "CNY", 0.0213, "About ¥2.13", "Cost per 100 Answers"],
-    ["zh-CN", "CNY", 0.0213, "约 ¥2.13", "每 100 个回答的费用"],
-    ["en", "CNY", 0.00004, "Under ¥0.01", "Cost per 100 Answers"],
+    ["en", "USD", 0.004, "About $0.40", "Est. cost per 100 requests"],
+    ["zh-CN", "USD", 0.004, "约 $0.40", "每 100 次请求的预估费用"],
+    ["en", "CNY", 0.0213, "About ¥2.13", "Est. cost per 100 requests"],
+    ["zh-CN", "CNY", 0.0213, "约 ¥2.13", "每 100 次请求的预估费用"],
+    ["en", "CNY", 0.00004, "Under ¥0.01", "Est. cost per 100 requests"],
   ] as const)(
-    "a model's page compares its models per 100 Answers (%s, %s)",
+    "a model's page compares its models per 100 requests (%s, %s)",
     (language, currency, perAnswer, line, label) => {
       expect(perHundredAnswers({ amount: perAnswer, currency }, t(language), language)).toBe(line);
       expect(t(language)("models.provider.cost")).toBe(label);

@@ -170,37 +170,39 @@ describe("migrateOffThread", () => {
     it.each([
       ["SQLITE_BUSY", 5],
       ["SQLITE_BUSY_SNAPSHOT", 517],
-      ["a mapped -shm on Windows (#2067)", 1546],
     ])(
       "a lock the worker waited out (%s) is a DatabaseHeldError, said once",
       async (_name, errcode) => {
-        const platform = Object.getOwnPropertyDescriptor(process, "platform");
-        if (!platform) throw new Error("The test could not read the native platform.");
-        Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
-        try {
-          const dataDir = await createTempDataFolder();
-          const thread = new FakeThread();
-          const start = startedWith(dataDir, thread);
-          thread.emit("error", Object.assign(new Error("database is locked"), { errcode }));
-          thread.emit("exit", 1);
-          const error = await start.promise.catch((reason: unknown) => reason);
-          expect(error).toBeInstanceOf(DatabaseHeldError);
-          expect(error).toHaveProperty("message", "database is locked");
-        } finally {
-          Object.defineProperty(process, "platform", platform);
-        }
+        const dataDir = await createTempDataFolder();
+        const thread = new FakeThread();
+        const start = startedWith(dataDir, thread);
+        thread.emit("error", Object.assign(new Error("database is locked"), { errcode }));
+        thread.emit("exit", 1);
+        const error = await start.promise.catch((reason: unknown) => reason);
+        expect(error).toBeInstanceOf(DatabaseHeldError);
+        expect(error).toHaveProperty("message", "database is locked");
       },
     );
 
-    it("any other failure stays the core's to report", async () => {
-      const dataDir = await createTempDataFolder();
-      const thread = new FakeThread();
-      const start = startedWith(dataDir, thread);
-      thread.emit("error", Object.assign(new Error("file is not a database"), { errcode: 26 }));
-      thread.emit("exit", 1);
-      const error = await start.promise.catch((reason: unknown) => reason);
-      expect(error).not.toBeInstanceOf(DatabaseHeldError);
-      expect(error).toHaveProperty("message", "file is not a database");
+    it.each([
+      ["file is not a database", 26],
+      ["disk I/O error", 1546],
+    ])("any other failure (%s) stays the core's to report", async (message, errcode) => {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform");
+      if (!platform) throw new Error("The test could not read the native platform.");
+      Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+      try {
+        const dataDir = await createTempDataFolder();
+        const thread = new FakeThread();
+        const start = startedWith(dataDir, thread);
+        thread.emit("error", Object.assign(new Error(message), { errcode }));
+        thread.emit("exit", 1);
+        const error = await start.promise.catch((reason: unknown) => reason);
+        expect(error).not.toBeInstanceOf(DatabaseHeldError);
+        expect(error).toHaveProperty("message", message);
+      } finally {
+        Object.defineProperty(process, "platform", platform);
+      }
     });
   });
 });

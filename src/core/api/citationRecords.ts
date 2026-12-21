@@ -317,22 +317,10 @@ export interface LeftOutPart {
 /** Settings that belong to the User and will sync across their devices (ADR-0003). */
 export interface UserSettings extends CitationNumbersSetting {
   language: LanguagePreference;
-  /** The default model for Answers, or null before a chat provider is set up. */
+  /** The main model for checks, edits and meetings, or null before a chat provider is set up. */
   chatModel: ChatModelChoice | null;
   /**
-   * The model for the calls that don't write the Answer: an Answer's
-   * search query and its translation. Null: the quick-tasks model of the
-   * Answers model's provider, from the catalog, or the Answers model itself.
-   */
-  quickTasksModel: ChatModelChoice | null;
-  /**
-   * The model that reads a scan's pages when the Answers model can't read
-   * images. Null: the image model of the Answers model's provider,
-   * from the catalog, when it has one.
-   */
-  imageModel: ChatModelChoice | null;
-  /**
-   * The model call help answers on (#2526): "answers", the Answers model itself, by default;
+   * The model call help answers on (#2526): "answers", the main model itself, by default;
    * "fastest", its provider's quick model where one is offered (`ModelRoles.callHelp`).
    */
   callHelpModel: CallHelpModel;
@@ -367,11 +355,6 @@ export interface UserSettings extends CitationNumbersSetting {
   personId: string | null;
   /** The monthly cap on models billed per token: off (null) by default. */
   monthlyCap: MonthlyCap | null;
-  /**
-   * Answers may search the web through their model's provider, saving the
-   * pages they use as Documents (#128): off until the User turns it on.
-   */
-  webSearch: boolean;
   /**
    * Web pages are kept as they look when saved (`WebPageLook`), unless the
    * save says otherwise: off until the User turns it on.

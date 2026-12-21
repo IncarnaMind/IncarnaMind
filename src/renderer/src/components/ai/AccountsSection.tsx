@@ -49,14 +49,11 @@ import { AccountState, type RowState } from "./AccountState";
 import { type AccountJob, type AccountRowKey, accountUses } from "./accountUses";
 import { hostKept, jevKept } from "./keptFromSorting";
 import { isPlan } from "./payers";
-import { useModelRoles } from "./RoleSelect";
 import { jobsOf, type ServiceJob } from "./serviceDirectory";
 
 const JOB_WORDS: Record<AccountJob, MessageKey> = {
   answers: "ai.uses.answers",
-  quick: "ai.uses.quick",
   checks: "ai.uses.checks",
-  images: "ai.uses.images",
   transcription: "ai.uses.transcription",
   search: "ai.uses.search",
   rerank: "ai.uses.rerank",
@@ -176,20 +173,18 @@ export function AccountsSection({
     (state) => state.settings?.device.transcriptionRoute ?? null,
   );
   const embedding = useAppStore((state) => state.embedding);
-  const roles = useModelRoles(groups);
   const uses = useMemo(
     () =>
       accountUses({
         providers,
         chatModel,
-        roles,
         checkDecision,
         transcriptionRoute,
         services,
         embedding: embedding?.provider ?? null,
         rerank,
       }),
-    [providers, chatModel, roles, checkDecision, transcriptionRoute, services, embedding, rerank],
+    [providers, chatModel, checkDecision, transcriptionRoute, services, embedding, rerank],
   );
   const usesOf = (row: AccountRowKey) => uses.get(row) ?? [];
   const line = useUsesLine();

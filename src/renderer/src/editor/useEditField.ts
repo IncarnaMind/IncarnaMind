@@ -11,8 +11,6 @@ import { blockAt } from "./writingPlace";
 export interface EditWithAiField {
   mindId: string;
   send(editor: Editor, instruction: string): void;
-  /** Absent where there is no assistant to hand the request to. */
-  handOff?(editor: Editor, instruction: string): void;
 }
 
 export type EditPhase = "idle" | "working" | "settled";

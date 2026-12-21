@@ -539,7 +539,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("Settings › AI shows the jobs, editable in place, with Quick tasks following Answers", async () => {
+test("Settings › AI shows the active jobs editable in place", async () => {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
@@ -557,13 +557,9 @@ test("Settings › AI shows the jobs, editable in place, with Quick tasks follow
     const settings = await openSettings(window, "ai");
 
     await expect(settings.getByTestId("model-default-chatModel")).toBeVisible();
-    await expect(
-      settings.getByTestId("model-default-quickTasksModel").locator("option:checked"),
-    ).toHaveText(/^Follows Answers/);
-    // The model on this computer doesn't read images: the row says so rather than following it.
-    await expect(
-      settings.getByTestId("model-default-imageModel").locator("option:checked"),
-    ).toHaveText("No model reads images yet");
+    await expect(settings.getByTestId("model-default-quickTasksModel")).toHaveCount(0);
+    await expect(settings.getByTestId("model-default-imageModel")).toHaveCount(0);
+    await expect(settings.getByTestId("web-search-switch")).toHaveCount(0);
 
     // Meeting transcription, changed where it is shown: one line tall, as a field in its row.
     const meetings = settings.getByTestId("meetings-route");

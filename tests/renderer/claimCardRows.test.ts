@@ -226,7 +226,6 @@ async function card(
         onFix: noop,
         onFindSources: noop,
         onSearchWeb: noop,
-        onTurnOnWebSearch: noop,
         onRemove: noop,
         onCut: noop,
         onCutSentence: noop,

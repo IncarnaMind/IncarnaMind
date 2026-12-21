@@ -52,9 +52,7 @@ export type TabNotice =
   | { kind: "maxGroups" }
   | { kind: "noGroup"; group: number; shortcut: string }
   | { kind: "pinned"; item: TabItem }
-  | { kind: "merged" }
-  /** A side dock chosen in a narrow window: it stays at the bottom until the window is wider. */
-  | { kind: "assistantNarrow" };
+  | { kind: "merged" };
 
 export interface LayoutSlice {
   /** Null until loaded. */

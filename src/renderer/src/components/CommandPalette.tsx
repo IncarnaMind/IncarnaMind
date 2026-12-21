@@ -62,7 +62,6 @@ const OWN_TITLES: Record<string, MessageKey> = {
   meetingText: "palette.group.meetingText",
   documentText: "palette.group.documentText",
   conversationText: "palette.group.conversationText",
-  ask: "palette.group.ask",
 };
 
 /** What the core found for one query; `failed` holds why it couldn't search. */

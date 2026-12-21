@@ -31,11 +31,9 @@ const servingTea = () => {};
 async function setUp(
   model: MockLanguageModelV4,
   {
-    webSearch = true,
     allowSearch = true,
     gate,
   }: {
-    webSearch?: boolean;
     allowSearch?: boolean;
     /** Holds every connection web search makes until `open`, and says when the first is asked for. */
     gate?: { open: Promise<void>; reached(): void };
@@ -78,7 +76,6 @@ async function setUp(
     asked.push(`${request.flow.id} ${request.flow.service.name}`);
     void core.respondToConsent(request.requestId, allowSearch);
   });
-  await core.updateSettings({ user: { webSearch } });
   const folder = await core.createLibraryGroup({ name: "Tea", description: "" });
   const mind = await core.createMind({ title: "Tea in Europe", folderId: folder.id });
   const client = await connectToMind(core, mind.id);

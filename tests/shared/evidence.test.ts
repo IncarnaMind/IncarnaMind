@@ -6,8 +6,6 @@ const settings = (leaveOutOwnFiles: boolean): Pick<Settings, "user"> => ({
   user: {
     language: "en",
     chatModel: null,
-    quickTasksModel: null,
-    imageModel: null,
     callHelpModel: "answers",
     suggestWhileWriting: false,
     leaveOutOwnFiles,
@@ -27,7 +25,6 @@ const settings = (leaveOutOwnFiles: boolean): Pick<Settings, "user"> => ({
     authorName: null,
     personId: null,
     monthlyCap: null,
-    webSearch: false,
     keepWebPageLook: false,
     citationNumbers: false,
     recentCitationStyles: [],

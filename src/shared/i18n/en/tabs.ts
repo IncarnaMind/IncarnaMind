@@ -24,7 +24,7 @@ export const messages = {
   "tabs.menu.splitView": "Split view",
   "tabs.menu.unpin": "Unpin",
   "tabs.new": "New note ({shortcut})",
-  "tabs.new.about": "New note: write and ask your Documents ({shortcut})",
+  "tabs.new.about": "New note: write and ask your AI ({shortcut})",
   "tabs.notice.maxGroups": "Three groups fit side by side at most.",
   "tabs.notice.merged": "No room side by side, so groups share one strip. Widen the window.",
   "tabs.notice.noGroup": "There’s no group {n}. {shortcut} splits the shown tab to the right.",
@@ -35,5 +35,5 @@ export const messages = {
   "tabs.resize": "Resize the groups: ← and → move it; double-click makes them equal",
   "tabs.tabMenu": "More for {title}",
   "tabs.unpin": "Unpin {title}",
-  "tabs.writing": "An Answer is being written",
+  "tabs.writing": "AI is working",
 } as const satisfies Record<string, string>;

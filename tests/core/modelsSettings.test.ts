@@ -414,53 +414,17 @@ describe("A provider's Test", () => {
 });
 
 describe("The models for the other jobs", () => {
-  test("follow the Answers model's provider until the User sets their own", async () => {
+  test("callHelp follows the main model's provider when Anthropic offers Haiku", async () => {
     const core = startCore(await createTempDataFolder(), { keychain: createMemoryKeychain() });
-    expect(await core.getModelRoles()).toEqual({ quickTasks: null, images: null, callHelp: null });
+    expect(await core.getModelRoles()).toEqual({ callHelp: null });
     const provider = await core.saveChatProvider({
       kind: "anthropic",
       apiKey: "sk-ant-test",
       modelId: "claude-fable-5-1",
     });
     expect(await core.getModelRoles()).toEqual({
-      quickTasks: { providerId: provider.id, modelId: "claude-haiku-5-5" },
-      images: { providerId: provider.id, modelId: "claude-fable-5-1" },
       callHelp: { providerId: provider.id, modelId: "claude-haiku-5-5" },
     });
-
-    await core.updateSettings({
-      user: { quickTasksModel: { providerId: provider.id, modelId: "claude-sonnet-5-5" } },
-    });
-    expect((await core.getModelRoles()).quickTasks).toEqual({
-      providerId: provider.id,
-      modelId: "claude-sonnet-5-5",
-    });
-  });
-
-  test("go back to Automatic for quick tasks and images when a provider becomes the Answers model", async () => {
-    const core = startCore(await createTempDataFolder(), { keychain: createMemoryKeychain() });
-    const first = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-ant-test",
-      modelId: "claude-haiku-5-5",
-    });
-    await core.updateSettings({
-      user: {
-        quickTasksModel: { providerId: first.id, modelId: "claude-sonnet-5-5" },
-        imageModel: { providerId: first.id, modelId: "claude-fable-5-1" },
-      },
-    });
-
-    const answers = await core.saveChatProvider({
-      kind: "openai",
-      apiKey: "sk-test",
-      modelId: "gpt-6-luna",
-    });
-
-    const { user } = await core.getSettings();
-    expect(user.chatModel).toEqual({ providerId: answers.id, modelId: "gpt-6-luna" });
-    expect(user.quickTasksModel).toBeNull();
-    expect(user.imageModel).toBeNull();
   });
 });
 
@@ -479,7 +443,7 @@ describe("The model menu's list in the background", () => {
 });
 
 describe("Removing a provider", () => {
-  test("puts the quick-tasks and image models it held back to Automatic", async () => {
+  test("keeps the main model when another provider is removed", async () => {
     const core = startCore(await createTempDataFolder(), { keychain: createMemoryKeychain() });
     const answers = await core.saveChatProvider({
       kind: "anthropic",
@@ -492,18 +456,10 @@ describe("Removing a provider", () => {
       modelId: "gpt-6-luna",
       keepDefault: true,
     });
-    await core.updateSettings({
-      user: {
-        quickTasksModel: { providerId: other.id, modelId: "gpt-6-luna" },
-        imageModel: { providerId: other.id, modelId: "gpt-6.1-sol" },
-      },
-    });
 
     await core.deleteChatProvider(other.id);
 
     const { user } = await core.getSettings();
-    expect(user.quickTasksModel).toBeNull();
-    expect(user.imageModel).toBeNull();
     expect(user.chatModel).toEqual({ providerId: answers.id, modelId: "claude-haiku-5-5" });
   });
 

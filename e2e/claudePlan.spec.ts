@@ -25,7 +25,7 @@ import {
  * pastes the code Anthropic's page shows, as they do.
  */
 
-const USAGE = "Answers count toward your Claude Pro, Max or Team limits.";
+const USAGE = "Usage counts toward your Claude Pro, Max or Team limits.";
 
 let dataDir: string;
 let sources: string;
@@ -98,7 +98,7 @@ test("Settings: Cancel keeps nothing; signed in, the row names the account and S
     await expect(usage).toHaveCSS("font-weight", "400");
     await expect(usage).toHaveCSS("color", "rgb(23, 25, 28)");
     await expect(sends.locator("p")).toHaveText(
-      "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to Anthropic. · Details",
+      "What you check, edit or ask in a call, with the notes and the parts of your Documents it needs, goes to Anthropic. · Details",
     );
     await expect(sends).toHaveCSS("font-weight", "400");
     const [usageBox, sendsBox] = await Promise.all([usage.boundingBox(), sends.boundingBox()]);
@@ -239,12 +239,12 @@ test("in Chinese: the saved plan's row says the usage limits first, then what go
     const notice = row.getByTestId("claude-plan-notice");
     const usage = notice.getByTestId("claude-plan-usage");
     const sends = notice.getByTestId("claude-plan-sends");
-    await expect(usage).toHaveText("回答会计入你 Claude Pro、Max 或 Team 订阅的限额。");
+    await expect(usage).toHaveText("用量会计入你 Claude Pro、Max 或 Team 订阅的限额。");
     // The interface is regular (#3766): the notice stands out by its ink, the line after it is grey.
     await expect(usage).toHaveCSS("font-weight", "400");
     await expect(usage).toHaveCSS("color", "rgb(23, 25, 28)");
     await expect(sends.locator("p")).toHaveText(
-      "你提问、修改或核对的内容，连同所需的笔记和文档内容，会发送给 Anthropic。 · 详情",
+      "你核对、编辑或在通话中提问的内容，连同所需的笔记和文档内容，会发送给 Anthropic。 · 详情",
     );
     await expect(row.getByTestId("claude-plan-sign-in")).toHaveText("用 Claude 账号登录");
     await expectInside(row, [usage, sends]);

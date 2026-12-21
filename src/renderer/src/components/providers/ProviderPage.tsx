@@ -53,11 +53,10 @@ import { keyProviderName, providerName, useProviderKey } from "./shared";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-/** `answers`: where Answers went, null for nowhere; left out when they didn't use the provider. */
+/** `answers`: where the main model went, null for nowhere; left out when it didn't use the provider. */
 export interface RemovedProvider {
   provider: string;
   answers?: ChatModelChoice | null;
-  automatic: boolean;
 }
 
 const contextSize = (tokens: number) =>
@@ -194,7 +193,6 @@ export function ProviderPage({
       onRemoved({
         provider: name,
         ...(held(before?.chatModel) && { answers: after.chatModel }),
-        automatic: held(before?.quickTasksModel) || held(before?.imageModel),
       });
     } catch (failure) {
       useAppStore.getState().reportError(failure);

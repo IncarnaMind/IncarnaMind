@@ -13,6 +13,4 @@ export const messages = {
   "web.settings.keepLook": "保留网页原貌",
   "web.settings.localMode": "不可用：已开启“所有内容都留在这台电脑上”。",
   "web.settings.pages.title": "保存的网页",
-  "web.settings.supported": "{model} 通过 {provider} 联网搜索。",
-  "web.settings.unsupported": "{provider} 没有联网搜索，{model} 不会联网。",
 } satisfies Record<keyof typeof english, string>;

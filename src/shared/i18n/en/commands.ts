@@ -40,8 +40,6 @@ export const messages = {
   "commands.ask.keep": "Don’t delete",
   "commands.ask.listen.text": "It starts or changes a recording, so it waits for you.",
   "commands.ask.merge": "Apply",
-  "commands.ask.output.text":
-    "It becomes your Output location, where the assistant saves files without asking.",
   "commands.ask.output.title": "Save new files in “{folder}”?",
   "commands.ask.read": "The assistant read text you didn’t write.",
   "commands.ask.readText": "This Answer read text you didn’t write: {what}.",
@@ -62,9 +60,6 @@ export const messages = {
   "commands.ask.readText.webSearch": "web search results",
   "commands.ask.why.delete": "They go to Recently deleted for {days} days.",
   "commands.ask.why.delete.one": "It goes to Recently deleted for {days} days.",
-  "commands.ask.why.many": "The assistant asks before one answer changes more than {max} things.",
-  "commands.ask.why.many.changed":
-    "This answer has already changed {changed} things; past {max}, it asks first.",
   "commands.ask.why.merge":
     "Their Documents get “{tag}”, and the other Tags go to Recently deleted.",
   "commands.ask.why.merge.groups":
@@ -157,7 +152,7 @@ export const messages = {
   "commands.running.window": "Running “{command}”…",
   "commands.setting.exportFormat": "Export format",
   "commands.setting.meetingSystemAudio": "Record the computer’s sound too",
-  "commands.setting.model": "Model for Answers",
+  "commands.setting.model": "Model for checks, edits and meetings",
   "commands.setting.newNoteFont": "Font for new notes",
   "commands.setting.newNoteTextSize": "Text size for new notes",
   "commands.value.and": ", ",

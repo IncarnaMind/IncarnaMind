@@ -9,7 +9,7 @@ export const messages = {
   "cost.cap.spent": "Spent this month: {spent} on your keys.",
   "cost.cap.spentOf": "Spent this month: {spent} of {cap} on your keys.",
   "cost.cap.tip":
-    "Counts what your keys spend on Answers and writing, quick tasks, reading images and Meeting transcription. Document search and Best results first aren’t counted. Plans keep their own limits.",
+    "Counts what your keys spend on checks, edits, meetings and Meeting transcription. Document search and Best results first aren’t counted. Plans keep their own limits.",
   "cost.cap.title": "Monthly spending cap",
   "cost.cap.unpriced": "{tokens} tokens went to unpriced models, not counted.",
   "cost.estimate.month": "{spent} of {cap} used this month",

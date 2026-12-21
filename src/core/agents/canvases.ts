@@ -14,11 +14,11 @@ import {
   type Canvases,
   CanvasesUnavailableError,
   type CanvasFileRecord,
-  type RefusedFile,
   type StoredCanvas,
 } from "../canvases";
-import { networkReferences } from "../canvases/references";
+import { shownWithUserName, type UserNameOptions } from "../meetings/userName";
 import type { AdmittedPairing } from "./access";
+import { type CanvasRefusal, canvasRefusals } from "./canvasRefusals";
 import { AgentRefusedError, MAX_PATH_CHARS, NotReachedError, text, whole } from "./refusals";
 import { DEFAULT_RESULT_BOUND, fitWhile, type ResultBound } from "./resultBound";
 
@@ -34,17 +34,13 @@ const MB = 1024 * 1024;
 const INLINE_DATA = /data:[\w.+-]+\/[\w.+-]+(?:;[\w=.+-]+)*,[^"'\s)>]*/g;
 const utf8Bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
+export type { CanvasRefusal } from "./canvasRefusals";
+
 export interface CanvasesInput {
   title?: unknown;
   html?: unknown;
   files?: unknown;
   folderId?: unknown;
-}
-
-export interface CanvasRefusal {
-  /** The path of a file named, or an address the HTML loads from. */
-  item: string;
-  reason: string;
 }
 
 export interface AgentCanvasPublished {
@@ -126,6 +122,8 @@ export interface CanvasToolContext {
   ): Promise<{ token: string; citation: CanvasCitation | null }[]>;
   /** The pairing as it is admitted now: what the User grants may change while a call waits. */
   again(): AdmittedPairing;
+  /** Settings name replacement when a conversation names the User without sending the name (#4893). */
+  userName?: () => { name: string | null; options?: UserNameOptions };
 }
 
 const WRITES_LIBRARY: Effect = { action: "write", scope: { kind: "library" } };
@@ -204,33 +202,6 @@ export function createCanvasTools(context: CanvasToolContext) {
     if (!pairing.propose) throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
   };
 
-  const refusals = async (
-    refused: readonly RefusedFile[],
-    html: string | null,
-  ): Promise<CanvasRefusal[]> => [
-    ...refused.map(({ path, why }) => ({
-      item: path,
-      reason: t(`agents.canvas.refused.${why}`, {
-        max:
-          why === "too-large"
-            ? CANVAS_LIMITS.fileBytes / MB
-            : why === "total"
-              ? CANVAS_LIMITS.totalBytes / MB
-              : CANVAS_LIMITS.files,
-      }),
-    })),
-    ...(html === null ? [] : networkReferences(html)).map((address) => ({
-      item: address,
-      reason: t("agents.canvas.refused.network"),
-    })),
-    ...(html === null ? [] : (await import("../canvases/markers")).tokensOutsideText(html)).map(
-      (token) => ({
-        item: `[cite:${token}]`,
-        reason: t("agents.canvas.refused.notInText"),
-      }),
-    ),
-  ];
-
   const unavailable = (error: unknown): never => {
     if (error instanceof CanvasesUnavailableError) {
       throw new AgentRefusedError("failed", t("agents.canvas.unavailable"));
@@ -251,16 +222,27 @@ export function createCanvasTools(context: CanvasToolContext) {
     };
   };
 
+  const nameTitle = (raw: string, who = context.userName?.()) =>
+    shownWithUserName(raw, who?.name ?? null, false, { ...who?.options, format: "plain" });
+
+  const nameHtml = async (raw: string, who = context.userName?.()) =>
+    who?.name != null && (raw.includes("{") || raw.includes("｛"))
+      ? (await import("../canvases/markers")).withCanvasUserName(raw, who.name, who.options)
+      : raw;
+
   return {
     publishCanvas(input: CanvasesInput): Promise<AgentCanvasPublished> {
-      const named = typeof input?.title === "string" ? input.title.trim() : "";
+      const named = nameTitle(typeof input?.title === "string" ? input.title.trim() : "");
       return call("publish_canvas", named, [WRITES_LIBRARY], async (pairing) => {
         mayWrite(pairing);
-        const title = text(input?.title, "title", MAX_TITLE_CHARS);
-        const html = htmlOf(input?.html);
+        const rawTitle = text(input?.title, "title", MAX_TITLE_CHARS);
+        const rawHtml = htmlOf(input?.html);
         const paths = pathsOf(input?.files);
         const folder = context.placeToWriteIn(pairing, input?.folderId);
         withinHourlyLimit(pairing);
+        const nowWho = context.userName?.();
+        const title = nameTitle(rawTitle, nowWho);
+        const html = await nameHtml(rawHtml, nowWho);
         const citations = await citationsOf(pairing, html);
         const { canvas, files, refused } = await deps.canvases
           .publish({
@@ -290,12 +272,12 @@ export function createCanvasTools(context: CanvasToolContext) {
         return {
           result: {
             canvasId: canvas.id,
-            title: canvas.title,
+            title: nowWho?.name != null ? rawTitle : canvas.title,
             folder: folder.name,
             version: canvas.version,
             files: names(files),
             citations: citations.told,
-            refused: await refusals(refused, html),
+            refused: await canvasRefusals(t, refused, html),
           },
           count: 1,
           documentIds: [],
@@ -362,14 +344,17 @@ export function createCanvasTools(context: CanvasToolContext) {
         const canvas = reachedCanvas(pairing, input?.canvasId);
         const basedOn = whole(input?.version, "version", 1, Number.MAX_SAFE_INTEGER, 0);
         if (basedOn === 0) throw new AgentRefusedError("invalid", t("agents.canvas.version"));
-        const title =
+        const rawTitle =
           input?.title === undefined ? undefined : text(input.title, "title", MAX_TITLE_CHARS);
-        const html = input?.html === undefined ? undefined : htmlOf(input.html);
+        const rawHtml = input?.html === undefined ? undefined : htmlOf(input.html);
         const paths = pathsOf(input?.files);
-        if (title === undefined && html === undefined && paths.length === 0) {
+        if (rawTitle === undefined && rawHtml === undefined && paths.length === 0) {
           throw new AgentRefusedError("invalid", t("agents.canvas.nothing"));
         }
         withinHourlyLimit(pairing);
+        const nowWho = context.userName?.();
+        const title = rawTitle === undefined ? undefined : nameTitle(rawTitle, nowWho);
+        const html = rawHtml === undefined ? undefined : await nameHtml(rawHtml, nowWho);
         const citations = html === undefined ? null : await citationsOf(pairing, html);
         const updated = await deps.canvases
           .update(canvas.id, basedOn, {
@@ -402,12 +387,12 @@ export function createCanvasTools(context: CanvasToolContext) {
         return {
           result: {
             canvasId: canvas.id,
-            title: updated.canvas.title,
+            title: nowWho?.name != null && rawTitle !== undefined ? rawTitle : updated.canvas.title,
             folder: folderName(canvas.folderId),
             version: updated.canvas.version,
             files: names(updated.files),
             citations: citations?.told ?? [],
-            refused: await refusals(updated.refused, html ?? null),
+            refused: await canvasRefusals(t, updated.refused, html ?? null),
           },
           count: 1,
           documentIds: [],

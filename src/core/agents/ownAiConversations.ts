@@ -62,6 +62,8 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
+import { formatClosestPlacesLines } from "./closestPlaces";
+import type { ClosestPlacesTurnHandle } from "./closestPlacesTurn";
 import * as convFiles from "./conversationFilesTurn";
 import { waitOrAbort } from "./conversationLease";
 import { createConversationUserName } from "./conversationUserName";
@@ -144,7 +146,14 @@ import type {
 import { createWarmLeases } from "./ownAiConversations/warmLeases";
 import { decideOwnAiPreflight, linkReasonOf, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { insertTurnRow, recordTurnModel } from "./ownAiTurnPersist";
-import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
+import {
+  type ActiveCall,
+  changedNothing,
+  landedIn,
+  readDocCount,
+  type Taken,
+  taking,
+} from "./ownAiTurnState";
 import { checkCameBack, lostConnection } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
@@ -154,7 +163,7 @@ import {
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
 import { deliverNoteForTurn, prepareNoteForTurn } from "./preloadNoteState";
-import { findCaretBlockId, liveCaretWords } from "./preloadNoteWindow";
+import { createLiveCaret } from "./preloadNoteWindow";
 import {
   createReplyWritingController,
   endedTurnOutcome,
@@ -171,6 +180,7 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts } from "./streamedDrafts";
+import { createTurnClosestPlaces } from "./turnClosestPlaces";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 export type { OwnAiLiveMeeting } from "./noteRequestPrompt";
@@ -594,24 +604,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
   });
 
-  const caretBlockOf = (targetMindId: string, caret: string): string | undefined => {
-    if (caret === "" || !options.mindBlocks) return undefined;
-    try {
-      return options.mindBlocks(targetMindId, (blocks) => findCaretBlockId(blocks, caret));
-    } catch {
-      return undefined;
-    }
-  };
-  const liveCaretOf = (targetMindId: string, caret: string, caretBlockId?: string): string => {
-    if (caretBlockId === undefined || !options.mindBlocks) return caret;
-    try {
-      return options.mindBlocks(targetMindId, (blocks) =>
-        liveCaretWords(blocks, caretBlockId, MAX_CARET),
-      );
-    } catch {
-      return "";
-    }
-  };
+  const { caretBlockOf, liveCaretOf } = createLiveCaret(options.mindBlocks);
 
   async function askNow(
     input: NoteRequestInput,
@@ -1750,7 +1743,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       isMeetingNotes: () => front.meetingNotes === true,
     });
     userName.snapshotNote(mindId);
-    const { shown, shownSteps } = userName;
+    const { shown, shownPlain, shownSteps } = userName;
     let current = latest as Taken | null;
     // Sent meanwhile and not yet taken, oldest first, and how the run sends one to its AI; fix
     // requests store their structured `fix` and format strictly at delivery (#4059).
@@ -1793,8 +1786,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       notePromptDisclosures(conversation.id, meeting);
       return {
         note,
-        build: (checkTask: string | undefined, deliveredNote: PreloadedNotePrompt | undefined) =>
-          convFiles.conversationPrompt(
+        places: entry.closestTurn,
+        build: (
+          checkTask: string | undefined,
+          deliveredNote: PreloadedNotePrompt | undefined,
+          places: ReturnType<ClosestPlacesTurnHandle["peekIfReady"]>,
+        ) => {
+          const promptOpts = convFiles.sentFilesPromptOpts(
+            options,
+            conversation.id,
+            entry,
+            pairing.id,
+            mindId,
+          );
+          return convFiles.conversationPrompt(
             options.conversationFiles,
             options.titleOf(mindId),
             mindId,
@@ -1808,13 +1813,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             sealed,
             checkTask,
             s.searchScope,
-            {
-              ...convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
-              ...(entryTellsUserName && { hasUserName: true }),
-            },
+            { ...promptOpts, ...(entryTellsUserName && { hasUserName: true }) },
             isCheck,
             deliveredNote,
-          ),
+            places ? formatClosestPlacesLines(places, promptOpts.libraryDir) : undefined,
+          );
+        },
       };
     };
     const filesHooks = options.conversationFiles;
@@ -1950,10 +1954,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const elapsed = Math.max(0, nowMs - Date.parse(of.startedAt));
       return Math.max(0, elapsed - of.waitedMs - openWait);
     };
-    const runRecordOf = (of: Taken): TurnRunRecord => {
+    const runRecordOf = (of: Taken, trimPartial = false): TurnRunRecord => {
       const { reading, readVersions } = safeFinalizeReading(of);
       return {
-        steps: shownSteps(of.steps, false),
+        steps: shownSteps(of.steps, trimPartial),
         workedMs: workedMsOf(of),
         reading,
         readVersions,
@@ -1987,7 +1991,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         pairingId: pairing.id,
         doing: activeWholeCheck(of) ?? of.doing,
         problem: null,
-        reply: live ? live.reply : shown(of.written, false),
+        reply: live ? live.reply : shown(of.written, rest.state !== "landed"),
         citations: live ? live.citations : [],
         checkDoc: null,
         startedAt: of.startedAt,
@@ -2000,7 +2004,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         renewed: renewed && of.turnId === turnId,
         quiet,
         model: answeredOn,
-        steps: shownSteps(of.steps, rest.state === "working"),
+        steps: shownSteps(of.steps, rest.state !== "landed"),
         documentsFound: of.found.size,
         questions: [...waitingOn.values()].map(questionOf),
         mode,
@@ -2110,15 +2114,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       documentIds?: readonly string[];
     } | null => {
       const one = (summary: string | null) => (summary !== null ? { summary } : null);
-      if (tool === "create_mind") {
-        return one(typeof input.title === "string" ? shown(input.title, true) : null);
-      }
-      if (tool === "hand_over_file" && typeof input.path === "string") {
+      if (tool === "create_mind" || tool === "publish_canvas" || tool === "update_canvas")
+        return one(typeof input.title === "string" ? shownPlain(input.title, true) : null);
+      if (tool === "hand_over_file" && typeof input.path === "string")
         return one(handedTitleOf(input.path) || null);
-      }
-      if (tool === "read_mind" || tool === "propose_changes") {
+      if (tool === "read_mind" || tool === "propose_changes")
         return one(input.mindId === mindId ? options.titleOf(mindId) : null);
-      }
       return null;
     };
     const checkingDoing = (of: Taken): NoteDoing | null => {
@@ -2165,24 +2166,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       });
       return check;
-    };
-    const readDocCount = (of: Taken, previewDocIds?: readonly string[]): number => {
-      let extra = 0;
-      let seen: Set<string> | null = null;
-      const addUnique = (ids: readonly string[] | undefined) => {
-        if (!ids) return;
-        for (const id of ids) {
-          if (of.readDocIds.has(id) || seen?.has(id)) continue;
-          if (!seen) seen = new Set();
-          seen.add(id);
-          extra += 1;
-        }
-      };
-      for (const each of of.activeCalls) {
-        if (each.tool === "read_passages") addUnique(each.documentIds);
-      }
-      addUnique(previewDocIds);
-      return of.readDocIds.size + extra;
     };
     const keepsDoing = (of: Taken) =>
       of.doing?.kind === "background" ||
@@ -2297,9 +2280,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       reply: string,
       endedAtAsk = false,
       newest?: string,
+      incomplete = false,
     ) => {
-      const finalReply = shown(reply, false);
-      const finalNewest = newest !== undefined ? shown(newest, false).trim() : undefined;
+      const trim = outcome.state !== "landed" || incomplete;
+      const finalReply = shown(reply, trim);
+      const finalNewest = newest !== undefined ? shown(newest, trim).trim() : undefined;
       trace?.finish(of.turnId, outcome.state, { ...outcome, reply: finalReply });
       const checkEnds = of.turnChecks.finish(!signal.aborted && !lost, checkRunPrefix);
       if (current === of) current = null;
@@ -2318,14 +2303,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
       const liveTitle = (id: string, fallback: string) => options.titleOf(id) || fallback;
       for (const item of of.made) item.title = liveTitle(item.mindId, item.title);
-      for (const [id, item] of of.waiting) {
+      for (const [id, item] of of.waiting)
         of.waiting.set(id, { ...item, title: liveTitle(id, item.title) });
-      }
       runSteps.settle(of.steps, outcome.state === "failed" ? "failed" : "stopped");
-      const runRecord = runRecordOf(of);
+      const runRecord = runRecordOf(of, trim);
       const told = event(of, {
         ...outcome,
         reply: finalReply,
+        steps: [...runRecord.steps],
         doing: null,
         fresh: fresh && of.turnId === turnId,
         quiet: false,
@@ -2425,7 +2410,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             // Taken while a Stop lets the turn end: what it wrote stays, as at any Stop (#4144).
             () => (signal.aborted ? before.written.trim() : ""),
           );
-          close(before, outcome, reply);
+          close(before, outcome, reply, false, undefined, true);
           grant.settlePreloadedNote?.(outcome.state === "landed", before.turnId);
         };
         if (finishingBefore) {
@@ -3215,7 +3200,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     turn.live.runRecord = () => {
       const of = current ?? latest;
       runSteps.settle(of.steps, "failed");
-      return runRecordOf(of);
+      return runRecordOf(of, true);
     };
     turn.live.landed = () => {
       const snapshot = landedSnapshotOf(
@@ -3223,7 +3208,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mindId,
         (id, fallback) => options.titleOf(id) || fallback,
       );
-      return { ...snapshot, reply: shown(snapshot.reply, false) };
+      return { ...snapshot, reply: shown(snapshot.reply, true) };
     };
     turn.live.usage = () => {
       const of = current ?? latest;
@@ -3689,6 +3674,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
     let preloadedNote: PreloadedNotePrompt | undefined;
+    const closest = createTurnClosestPlaces(filesHooks, conversation.id, pairing.id, mindId);
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
@@ -3722,6 +3708,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         resolvedMeetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
+      const placesReady = closest.ready();
       const requestWith = (preloads: RequestPreloads, record?: boolean) => {
         const meeting = attachDeliveredMeetingTranscript(
           live,
@@ -3731,6 +3718,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           current ?? latest,
         );
         const tellsUserName = userName.tellsInitial(turn.purpose, meeting);
+        const promptOpts = convFiles.withExamplesLine(
+          turnFiles.opts(),
+          options,
+          pairing.id,
+          mindId,
+        );
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
@@ -3747,21 +3740,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
           s.searchScope,
-          {
-            ...convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
-            ...(tellsUserName && { hasUserName: true }),
-          },
+          { ...promptOpts, ...(tellsUserName && { hasUserName: true }) },
           turn.purpose?.kind === "check",
           preloads.note
             ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, turnId)
             : undefined,
+          closest.lines(preloads.places, record, promptOpts.libraryDir),
         );
-        return { meeting, prompt };
+        return { meeting, prompt, placesUsed: Boolean(preloads.places) };
       };
       const ready = {
         note: !!preloadedNote,
         transcript: !!preloadedMeetingTranscript,
         offer: !!preloadedCheckTask,
+        places: placesReady,
       };
       const sent = fittingRequest(
         client,
@@ -3771,17 +3763,21 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         recordDelivery,
         only,
       );
+      if (recordDelivery) closest.settle(placesReady, sent.placesUsed);
       notePromptDisclosures(conversation.id, sent.meeting);
       return sent.prompt;
     };
     const runOnce = async (resume: boolean, sid: string) => {
-      if (signal.aborted) {
+      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      closest.start(turn, sealedCheck, options.noteEmpty?.(mindId) ?? false);
+      const aborted = () => {
+        closest.cancel();
         return { kind: "failed" as const, reason: "other" as const };
-      }
+      };
       if (resolvedMeetingTemplate === undefined && isMeetingNotes) {
         resolvedMeetingTemplate =
           (turn.purpose && (await options.meetingTemplate?.(mindId, turn.purpose))) ?? null;
-        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+        if (signal.aborted) return aborted();
       }
       if (!transcriptPreloadAttempted) {
         transcriptPreloadAttempted = true;
@@ -3791,10 +3787,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           () => options.liveMeeting?.(mindId, true) ?? null,
           grant.prepareMeetingTranscript,
         );
-        if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+        if (signal.aborted) return aborted();
       }
       await turnFiles.prepare(turn, latest);
-      if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
+      if (signal.aborted) return aborted();
+      closest.laidOut(!turnFiles.opts().filesUnavailable);
       if (
         !checkPreloadAttempted &&
         !sealedCheck &&
@@ -3869,6 +3866,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           })
         : null;
       if (initialPrompt && !initialPrompt.ok) {
+        closest.cancel();
         stopToolsWatch?.();
         return {
           kind: "failed" as const,
@@ -3898,7 +3896,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 turn.quoteCheck !== undefined ||
                 preloadedCheckTask !== undefined ||
                 preloadedMeetingTranscript !== undefined ||
-                preloadedNote !== undefined) && {
+                preloadedNote !== undefined ||
+                closest.started()) && {
                 deliverPrompt: deliveryOf((record, only) => promptForTurn(resume, record, only)),
               }),
               onProgramVersion: (reported) =>
@@ -3975,6 +3974,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               return { kind: "failed" as const, reason: "other" as const };
             })
             .finally(() => {
+              closest.cancel();
               staleModelController = null;
               stopToolsWatch?.();
               turnFiles.end();
