@@ -52,6 +52,7 @@ import { useAppStore } from "../store";
 import { useHeld } from "../useHeld";
 import { ExportChange } from "./ExportChange";
 import { CheckLineIcon, CheckStateIcon, CloseLineIcon, ExportLineIcon } from "./icons";
+import { PageFootToast } from "./PageFootToast";
 import { type ProblemAction, ProblemLine } from "./ProblemLine";
 import { WordExportLosses } from "./WordExportLosses";
 
@@ -112,7 +113,7 @@ export function ExportResultLine({ mindId }: { mindId: string }) {
   }, [expired, shown, dismiss]);
   if (!result || expired) return null;
   return (
-    <div className="pointer-events-none absolute inset-x-6 bottom-6 z-10 flex justify-center">
+    <PageFootToast shown={shown}>
       <div
         ref={line}
         data-testid="export-result"
@@ -121,7 +122,7 @@ export function ExportResultLine({ mindId }: { mindId: string }) {
       >
         <ResultBody result={result} line={line} />
       </div>
-    </div>
+    </PageFootToast>
   );
 }
 

@@ -79,7 +79,9 @@ test("with a Soniox key and nothing chosen, the first recording says it transcri
   await expect(route.locator(OFFERED)).toHaveText(["Soniox", "On this computer"]);
   await expect(route).toHaveValue("local");
   const meetings = await showSettingsPage(window, "meetings");
-  await expect(meetings.getByTestId("meetings-route-line")).toHaveText("Private and free");
+  await expect(meetings.getByTestId("meetings-route-line")).toHaveText(
+    "On this computer · Private and free",
+  );
   await shot(window, "settings-meetings-key-en");
   await closeSettings(window);
 
@@ -274,9 +276,9 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     // No key saved: this computer, and its own line, in both languages.
     let settings = await openSettings(window, "meetings");
     let line = settings.getByTestId("meetings-route-line");
-    await expect(line).toHaveText("Private and free");
+    await expect(line).toHaveText("On this computer · Private and free");
     await setLanguage(window, "zh-CN");
-    await expect(line).toHaveText("私密、免费");
+    await expect(line).toHaveText("在这台电脑上 · 私密、免费");
     await setLanguage(window, "en");
     await closeSettings(window);
 
@@ -290,7 +292,7 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     await expect(route.locator(OFFERED)).toHaveText(["Soniox", "On this computer"]);
     await expect(route).toHaveValue("local");
     line = (await showSettingsPage(window, "meetings")).getByTestId("meetings-route-line");
-    await expect(line).toHaveText("Private and free");
+    await expect(line).toHaveText("On this computer · Private and free");
     await shot(window, "route-line-key-saved-en-1600");
     await setWindowSize(app, window, 900, 720);
     await shot(window, "route-line-key-saved-en-900");
@@ -310,7 +312,7 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     await shot(window, "route-line-cloud-en-1600");
     await setLanguage(window, "zh-CN");
     line = await choose("local");
-    await expect(line).toHaveText("私密、免费");
+    await expect(line).toHaveText("在这台电脑上 · 私密、免费");
     await shot(window, "route-line-key-saved-zh-1600");
     await setWindowSize(app, window, 900, 720);
     await shot(window, "route-line-key-saved-zh-900");
@@ -326,11 +328,15 @@ test("Settings › Meetings' line describes the route chosen in Settings › AI:
     await choose("local");
     await (await showSettingsPage(window, "ai")).getByTestId("local-only").check();
     settings = await showSettingsPage(window, "meetings");
-    await expect(settings.getByTestId("meetings-route-line")).toHaveText("Private and free");
+    await expect(settings.getByTestId("meetings-route-line")).toHaveText(
+      "On this computer · Private and free",
+    );
     await shot(window, "route-line-local-mode-en-1600");
     await setWindowSize(app, window, 900, 720);
     await setLanguage(window, "zh-CN");
-    await expect(settings.getByTestId("meetings-route-line")).toHaveText("私密、免费");
+    await expect(settings.getByTestId("meetings-route-line")).toHaveText(
+      "在这台电脑上 · 私密、免费",
+    );
     await shot(window, "route-line-local-mode-zh-900");
   } finally {
     await app.close();

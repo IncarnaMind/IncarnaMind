@@ -24,6 +24,7 @@ export const messages = {
   "agents.ask.deckEdit.targetShape": "第 {slide} 张幻灯片，shapeId {shapeId}",
   "agents.ask.deckEdit.targetSlide": "第 {slide} 张幻灯片",
   "agents.ask.fixAll": "交给{agent}修改这 {count} 句",
+  "agents.ask.fixAll.items": "交给{agent}修改这 {count} 处",
   "agents.ask.fixAllCommand": "让你的 AI 修改所有标出的句子",
   "agents.ask.fixCommand": "让你的 AI 修改这句话",
   "agents.ask.inNote.fix":

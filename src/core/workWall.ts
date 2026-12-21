@@ -11,57 +11,17 @@ import {
 } from "../shared/searchScope";
 import { explicitWalledFolderScope } from "./answers/scopeLine";
 import {
-  type Document,
   type DocumentWall,
   NOT_IN_A_FOLDER_ID,
   type PassageSearchPlace,
   type SearchScope,
   type TurnPlace,
 } from "./api";
-import type { RecordedQuestionPlace } from "./conversations/questionPlace";
-import type { DocumentFilter } from "./documents";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
+import { createUnsupportedFileWalls, type WorkWallOptions } from "./workWallFiles";
 
-export interface WorkWallOptions {
-  /** Read when asked, never kept: the Library is made after the modules that ask about walls. */
-  library: () => {
-    folders(): readonly { id: string; name: string; keepInside: boolean }[];
-    /** The nearest Folder keeping its work inside, from `folderId` up; `deleted` reads one in Recently deleted. */
-    wallOf(folderId: string, deleted?: boolean): string | null;
-    wallsOf(): ReadonlyMap<string, string | null>;
-    treeDocumentIds(folderId: string): string[];
-    allTreeDocumentIds(folderId: string): string[];
-    assign(documentId: string, folderId: string): unknown;
-  };
-  documents: {
-    ids(filter: DocumentFilter): string[];
-    getMany(
-      documentIds: readonly string[],
-    ): (Pick<Document, "status" | "fileStatus"> &
-      Partial<Pick<Document, "failure" | "pageCount">>)[];
-    hasText?(documentIds: readonly string[]): boolean;
-  };
-  linkedFolders: { subtree(folderId: string): string[] };
-  /** The files IncarnaMind wrote from Notes in these Folders. */
-  ownFiles: { writtenFrom(folderIds: readonly string[]): string[] };
-  /** The Folder a Note is in: null in none, and once the Note is deleted. */
-  folderOfNote(mindId: string | null): string | null;
-  /**
-   * The Folder a Question is asked in: its Note's, else its conversation's, null with neither.
-   * Throws `NotFoundError` once that Note or conversation is deleted.
-   */
-  folderOfTurn(place: TurnPlace): string | null;
-  /**
-   * "Every Document" for a search with no Search scope: null when it is all of them. `focusOnly`:
-   * `mindId` is only the Note in focus of a Question in the assistant (#3487).
-   */
-  unscopedDocuments(mindId: string | null, focusOnly?: boolean): string[] | null;
-  /** Whether the User can read a Note now. */
-  readableNote(mindId: string): boolean;
-  /** A recorded Question's Note, Folder and deleted state, by id; null when gone or not a Question. */
-  askedQuestion(questionId: string): RecordedQuestionPlace | null;
-}
+export type { WorkWallOptions };
 
 export type WorkWall = ReturnType<typeof createWorkWall>;
 
@@ -130,6 +90,13 @@ export function createWorkWall(options: WorkWallOptions) {
     if (folderId === null || folderId === NOT_IN_A_FOLDER_ID) return null;
     return library().wallOf(folderId);
   };
+  /** Snapshot lookup for the wall each unsupported file on disk sits behind (#4853). */
+  const unsupportedFileWalls = () =>
+    createUnsupportedFileWalls(
+      library().folders(),
+      () => linkedFolders.list?.(),
+      () => library().wallsOf(),
+    );
   // Behind a wall: filed in it or in a Folder inside it, or a file IncarnaMind wrote from one of
   // its Notes, wherever in its tree that Note is, and wherever the file was indexed again (a
   // Linked folder holding the Output location).
@@ -371,6 +338,7 @@ export function createWorkWall(options: WorkWallOptions) {
     resolveScope,
     folderIdsInScope,
     walledFolderId,
+    unsupportedFileWalls,
     walledDocument,
     walledDocuments,
     walledByDocument,

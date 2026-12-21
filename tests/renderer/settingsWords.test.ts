@@ -81,27 +81,33 @@ const CONSENT_FACTS = [
   "agents.connect.allUnfiled",
   // What it may read and where that goes, in the line the User reads before they allow (#3487),
   // with the Folders all leaves out (#3544), and what a connected agent reads, in those words.
+  "agents.connect.reads",
   "agents.connect.reads.all",
+  "agents.connect.reads.all.write",
+  "agents.connect.reads.scoped",
+  "agents.connect.reads.scoped.write",
   "agents.connect.reads.walled",
+  "agents.connectAll.reads",
   "agents.connectAll.reads.all",
+  "agents.connectAll.reads.all.write",
   "agents.connectAll.reads.walled",
   "agents.pairing.readsAll",
   "agents.connect.backup",
   "agents.connect.body",
   "agents.connectAll.body",
-  // That connecting Claude Code lets IncarnaMind start it for a check, on the User's plan (#3606),
-  // and Codex too, which reads the User's own instructions file in those runs (#3639).
+  // That connecting a note-conversation AI lets it run in a note with its own settings and tools (#4850),
+  // plus genuine program differences (background checks, Codex instructions, OpenCode servers, Qwen).
+  "agents.connect.noteRun",
+  "agents.connect.noteRun.many",
   "agents.connect.background",
+  "agents.connect.background.askCheck",
+  "agents.connect.background.askCheck.many",
   "agents.connect.background.codex",
   "agents.connect.codexInstructions",
   // That OpenCode sends to OpenCode's own servers when no model is set up in it (#3653).
   "agents.connect.opencodeServers",
-  // That Qwen Code and Kimi Code run in the note's conversation (and Qwen under sealed checks; #4049).
+  // That Qwen Code runs under sealed checks when verified (#4049).
   "agents.connect.background.qwen",
-  "agents.connect.background.kimi",
-  "agents.connect.background.antigravity",
-  "agents.connect.background.gemini",
-  "agents.connect.background.goose",
   "agents.connect.background.managedSettings",
   // One-press Claude Code install disclosure, browser sign-in security fact, and plan fallback (#3638).
   "agents.install.disclosure",
@@ -120,6 +126,7 @@ const CONSENT_FACTS = [
   "privacy.meetings.wordsHere",
   // What the AI use record sends while usage data is on (ADR-0014, #1993).
   "privacy.aiUse.private",
+  "privacy.aiUse.private.usageData",
   "privacy.usageData.tester",
   "providers.secrets.plainText.accept",
   "providers.secrets.plainText.body",

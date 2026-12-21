@@ -16,19 +16,34 @@ export const PX_PER_PT = PX_PER_INCH / 72;
 export const TWIPS_PER_PX = 15;
 
 const INCH_REGIONS: ReadonlySet<string> = new Set(["US", "LR", "MM"]);
+const MAX_CACHED_REGIONS = 64;
+const EXPLICIT_REGION = /^[A-Za-z]{2,3}(?:-[A-Za-z]{4})?-([A-Za-z]{2})(?:$|-u-|-t-|-x-)/i;
+const regionCache = new Map<string, string>();
 
 /** Extracts an uppercase ISO 3166 region code from a bare region ("US") or BCP-47 tag ("en-US"). */
 function regionCode(regionOrLocale: string): string {
   const trimmed = regionOrLocale.trim();
   if (!trimmed) return "";
   if (/^[A-Za-z]{2}$/.test(trimmed)) return trimmed.toUpperCase();
-  try {
-    return new Intl.Locale(trimmed.replace(/_/g, "-")).maximize().region?.toUpperCase() ?? "";
-  } catch {
-    const parts = trimmed.split(/[-_]/);
-    const tail = parts[parts.length - 1] ?? "";
-    return /^[A-Za-z]{2}$/.test(tail) ? tail.toUpperCase() : "";
+  const cached = regionCache.get(trimmed);
+  if (cached !== undefined) return cached;
+  const normalized = trimmed.replace(/_/g, "-");
+  const explicit = EXPLICIT_REGION.exec(normalized)?.[1]?.toUpperCase();
+  let resolved: string;
+  if (explicit && explicit !== "ZZ" && explicit !== "BU") {
+    resolved = explicit;
+  } else {
+    try {
+      resolved = new Intl.Locale(normalized).maximize().region?.toUpperCase() ?? "";
+    } catch {
+      const parts = trimmed.split(/[-_]/);
+      const tail = parts[parts.length - 1] ?? "";
+      resolved = /^[A-Za-z]{2}$/.test(tail) ? tail.toUpperCase() : "";
+    }
   }
+  if (regionCache.size >= MAX_CACHED_REGIONS) regionCache.clear();
+  regionCache.set(trimmed, resolved);
+  return resolved;
 }
 
 /** The measurement unit a region uses in Word: inches for US/LR/MM, centimetres elsewhere. */

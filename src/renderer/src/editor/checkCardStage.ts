@@ -3,7 +3,7 @@ import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import type { NoteState } from "../noteState";
-import { type CheckRow, checkRows, healthSummary, type NoteHealth } from "./healthCounts";
+import { type CheckRow, healthSummary, type NoteHealth } from "./healthCounts";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -17,6 +17,7 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 export type CardStage =
   | { kind: "checking"; words: string | null; done: number; total: number }
   | { kind: "not-checked"; sentences: number; inRow: boolean }
+  | { kind: "partly-checked"; at: string | null; edited: number; sentences: number }
   | { kind: "done"; at: string | null }
   | { kind: "clean"; at: string | null; sentences: number };
 
@@ -55,8 +56,16 @@ export function cardStageOf({
   if (health.checking.length > 0) return { kind: "checking", words: null, done: 0, total: 0 };
   if (state === null) return null;
   if ((!wholeCheck || problem) && state.notChecked > 0) {
-    const inRow = checkRows(health).some(({ row }) => row !== "toCheck");
-    return { kind: "not-checked", sentences: state.notChecked, inRow };
+    const hadCheckAt = health.checkedAt ?? health.lastCheckedAt ?? null;
+    if (hadCheckAt !== null || health.edited.length > 0) {
+      return {
+        kind: "partly-checked",
+        at: hadCheckAt,
+        edited: health.edited.length,
+        sentences: state.notChecked,
+      };
+    }
+    return { kind: "not-checked", sentences: state.notChecked, inRow: false };
   }
   // When the newest check ended, as Home and the Saved line say it.
   const at = health.checkedAt;
@@ -94,6 +103,8 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
       return row !== "checking" && row !== "toCheck";
     case "not-checked":
       return row !== "toCheck" || stage.inRow;
+    case "partly-checked":
+      return row !== "toCheck" || stage.edited === 0 || stage.edited < stage.sentences;
     case "done":
       return row !== "toCheck";
     case "clean":
@@ -124,6 +135,15 @@ export function cardHeadWords(
         : { words: stage.words ?? t("checkButton.checking.uncounted"), aside: null };
     case "not-checked":
       return { words: t("checks.head.notChecked"), aside: null };
+    case "partly-checked":
+      return {
+        words: t(
+          stage.edited > 0 && stage.edited === stage.sentences
+            ? "health.state.checked.noTime"
+            : "checks.head.partly",
+        ),
+        aside: when(stage.at),
+      };
     case "done":
       return { words: t("checks.head.done"), aside: when(stage.at) };
     case "clean":

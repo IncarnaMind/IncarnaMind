@@ -126,13 +126,13 @@ export function SetupPage({
   return (
     <div
       data-testid="first-run-setup"
-      className="relative flex h-screen flex-col overflow-y-auto bg-frame"
+      className="relative flex h-screen flex-col overflow-hidden bg-frame"
     >
       {/* The window's top moves it, as the app's band does. */}
       <div aria-hidden="true" className="title-bar absolute inset-x-0 top-0 h-11" />
-      <main className="flex flex-1 flex-col items-center gap-6 px-4 pt-[clamp(3rem,9vh,6.5rem)] pb-10 [@media(max-height:620px)]:gap-3 [@media(max-height:620px)]:pt-12 [@media(max-height:620px)]:pb-2">
-        <p className="flex items-center gap-2.5 text-ui leading-6 text-ink">
-          <img src={appIcon} alt="" className="size-9" />
+      <main className="flex min-h-0 flex-1 flex-col items-center gap-6 px-4 pt-[clamp(3rem,9vh,6.5rem)] pb-10 [@media(max-height:620px)]:gap-2 [@media(max-height:620px)]:pt-11 [@media(max-height:620px)]:pb-2.5">
+        <p className="flex shrink-0 items-center gap-2.5 text-ui leading-6 text-ink">
+          <img src={appIcon} alt="" className="size-9 [@media(max-height:620px)]:size-7" />
           IncarnaMind
         </p>
         <SetupSteps

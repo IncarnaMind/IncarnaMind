@@ -1003,17 +1003,17 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     expect(asked[0]).toBe("codex");
   });
 
-  // protects=connecting Codex agrees to its check alone, as its connect sheet says: the check runs with no dialog, and a request typed at a Note's foot would still ask; fails_when=connecting Codex counts as the consent to kinds its sheet never named
-  it("takes connecting Codex as the consent to its check, and no more", async () => {
+  // protects=connecting Codex covers both Check and Note conversations with nothing held back (#4850); fails_when=connecting Codex leaves hosted-agents incomplete so the first Note question asks again
+  it("takes connecting Codex as full hosted-agents consent with nothing held back (#4850)", async () => {
     const { core, chatgpt } = await written(runner().adapter, { codex: true });
     const hosted = (await core.listDataFlows()).find(
       ({ flow }) =>
         flow.id === "hosted-agents" && flow.service.id === `agent:${chatgpt?.pairing.id}`,
     );
     expect(hosted).toMatchObject({
-      consent: "not-asked",
-      added: ["note-requests", "selection", "own-ai-context"],
+      consent: "accepted",
     });
+    expect(hosted?.added).toBeUndefined();
   });
 });
 
@@ -1065,24 +1065,30 @@ describe("Undo of a second press on Claude Code puts its check's consent back as
     expect(run.runs).toEqual([]);
   });
 
-  it("never asked before the press: taken back after its Undo, so the check keeps the link without asking, until a new press allows it", async () => {
+  it("never asked before the press: still not asked after its Undo, so the next check asks once", async () => {
     const run = runner();
     const started = await written(run.adapter);
     madeBefore(started.dataDir);
     expect(await hosted(started)).toMatchObject({ consent: "not-asked", decidedAt: null });
 
     await pressedAndUndone(started);
-    expect((await hosted(started))?.consent).not.toBe("accepted");
+    const afterUndo = await hosted(started);
+    expect(afterUndo).toMatchObject({ consent: "not-asked", decidedAt: null });
+    expect(afterUndo?.takenBack).toBeUndefined();
     const asked: string[] = [];
-    started.core.on("consent.requested", (request) => asked.push(request.flow.id));
+    const off = started.core.on("consent.requested", (request) => {
+      asked.push(request.flow.id);
+      void started.core.respondToConsent(request.requestId, false);
+    });
     expect(await started.core.checkWithOwnAi(started.mindId)).toEqual({ kind: "link" });
-    expect(asked).toEqual([]);
+    off();
+    expect(asked).toEqual(["hosted-agents"]);
     expect(run.runs).toEqual([]);
 
     await started.core.setUpAgent({ client: "claude-code", folderIds: [started.coast.id] });
     expect((await hosted(started))?.consent).toBe("accepted");
     expect((await started.core.checkWithOwnAi(started.mindId)).kind).toBe("started");
-    expect(asked).toEqual([]);
+    expect(asked).toEqual(["hosted-agents"]);
   });
 
   it("accepted for fewer kinds before the press, as before the check sent more: the same kinds after its Undo", async () => {
@@ -1371,7 +1377,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     });
     expect((await started.ended())?.outcome).toBe("landed");
     expect(receivedWait).toEqual([true]);
-    expect(asked.length).toBeGreaterThan(0);
+    expect(asked).toHaveLength(0);
 
     // Unsupported OpenCode never falls back to a link (OpenCode has no prompt link); it reports check-unsupported.
     status = { kind: "unsupported" };

@@ -122,13 +122,11 @@ test("ACP mode picker (Qwen Code): direct copy, On its own answers shell ask wit
     await setWindowSize(app, window, 1440, 900);
     const mindId = await setupQwenNote(window);
 
-    // 1. First request grants consent and reports Qwen's starting mode ("Asks first").
+    // 1. First request sends with no consent dialog (#4850) and reports Qwen's starting mode ("Asks first").
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "reply", "Say hello");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
 
     const pill = group(window).getByTestId("note-ask-mode-choice");
     await expect(pill).toBeVisible({ timeout: 15_000 });
@@ -248,13 +246,11 @@ test("ACP mode picker (Qwen Code): starting in Qwen's classifier 'auto' mode sho
     await setWindowSize(app, window, 1440, 900);
     const mindId = await setupQwenNote(window);
 
-    // 1. First request starts in Qwen's real default ("auto" classifier) with no pick made.
+    // 1. First request starts in Qwen's real default ("auto" classifier) with no pick made and no consent dialog (#4850).
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "reply", "Say hello");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
 
     // Pill shows Qwen's own mode name ("Auto"), NEVER "On its own".
     const pill = group(window).getByTestId("note-ask-mode-choice");

@@ -3,7 +3,8 @@ export const messages = {
   "privacy.aiUse.clear": "Clear record",
   "privacy.aiUse.cleared": "Cleared the AI use record.",
   "privacy.aiUse.entries": "Entries: {count}",
-  "privacy.aiUse.private":
+  "privacy.aiUse.private": "Stays on this computer: no entry is sent.",
+  "privacy.aiUse.private.usageData":
     "Stays on this computer: no entry is sent. With usage data on, a weekly count of checks is sent.",
   "privacy.aiUse.title": "AI use record",
   "privacy.changeAnyTime": "Change it any time in Settings → Privacy.",

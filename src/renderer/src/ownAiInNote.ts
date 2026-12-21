@@ -443,17 +443,16 @@ function drawHeard(event: NoteTurnEvent): void {
 }
 
 /** The background-runnable connected AI that can read `mindId`, or null. */
-export function useBackgroundAgent(mindId: string): AgentPairing | null {
-  const agents = useNoteAgents(mindId);
-  const preferredId = useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? "");
-  return missingProgram.preferredAgentFor(agents, preferredId);
-}
+export const useBackgroundAgent = (mindId: string): AgentPairing | null =>
+  missingProgram.preferredAgentFor(
+    useNoteAgents(mindId),
+    useNoteColumns((state) => state.selectedPairingByMind[mindId] ?? ""),
+    useNoteColumns((state) => state.activeByPairing),
+    useNoteColumns((state) => state.seeded),
+  );
 
 export const backgroundAgentNow = (mindId: string): AgentPairing | null =>
-  missingProgram.preferredAgentFor(
-    noteAgentsNow(mindId),
-    useNoteColumns.getState().selectedPairingByMind[mindId] ?? "",
-  );
+  missingProgram.activeAgentFor(noteAgentsNow(mindId), mindId, useNoteColumns.getState());
 
 /** The name of the agent the Note's input runs on, or "" when none can run here. */
 export const useNoteAgentName = (mindId: string): string =>
