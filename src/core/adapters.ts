@@ -1892,12 +1892,7 @@ export interface OwnAiModel {
  * The User's own command-line AI, started once for a job the User pressed, with no window and no
  * chat kept (ADR-0032). The desktop app runs Claude Code and Codex (src/main/ownAi.ts).
  */
-export {
-  deliverTurnPrompt,
-  type OwnAiDeliverPrompt,
-  type OwnAiPrompt,
-  resolveOwnAiPrompt,
-} from "./ownAiPrompt";
+export type { OwnAiDeliverPrompt, OwnAiPrompt } from "./ownAiPrompt";
 
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
