@@ -20,7 +20,7 @@ import { gap } from "../../shared/i18n/join";
 import type { HeardWord } from "../../shared/wordTimes";
 import { MEETING_SAMPLE_RATE, type SpeechSegment } from "../adapters";
 import { createLeveler, quietestCut, toFloat } from "./speechAudio";
-import { relativeHeardWords } from "./speechRecovery";
+import { readyStretches, relativeHeardWords } from "./speechRecovery";
 import { cleanSpeech } from "./speechText";
 
 export { createLeveler, quietestCut, toFloat };
@@ -177,8 +177,8 @@ interface Stream {
    */
   work: { atMs: number; ms: number }[];
   liveWork: { atMs: number; ms: number }[];
-  /** Final decodes queued or running, by where they start: how far the stream had got when each was queued. */
-  unfinished: Map<number, number>;
+  /** Final decodes queued or running, by job id: where each starts and how far the stream had got when queued. */
+  unfinished: Map<number, { start: number; queuedAt: number }>;
   finishing: { resolve(): void } | null;
   dropped: boolean;
 }
@@ -243,7 +243,7 @@ export function createSpeechHost(
   /** Everything before this has its final text: the start of the oldest speech not yet decoded. */
   function doneOf(stream: Stream): number {
     let done = stream.received;
-    for (const start of stream.unfinished.keys()) done = Math.min(done, start);
+    for (const { start } of stream.unfinished.values()) done = Math.min(done, start);
     if (stream.speech) done = Math.min(done, stream.speech.start);
     return msOf(done);
   }
@@ -258,7 +258,7 @@ export function createSpeechHost(
   function heardOf(stream: Stream): number {
     if (!Number.isFinite(longest)) return doneOf(stream);
     let heard = stream.received;
-    for (const queuedAt of stream.unfinished.values()) heard = Math.min(heard, queuedAt);
+    for (const { queuedAt } of stream.unfinished.values()) heard = Math.min(heard, queuedAt);
     return msOf(heard);
   }
 
@@ -405,7 +405,7 @@ export function createSpeechHost(
         });
       }
       if (job.final) {
-        stream.unfinished.delete(job.start);
+        stream.unfinished.delete(job.id);
         // The final text drops the partial that has its id, words of later speech included:
         // those still unfinished are reported again.
         stream.drafts.delete(job.id);
@@ -434,8 +434,7 @@ export function createSpeechHost(
         samples.length - at > longest
           ? at + cutOf(samples.subarray(at, at + longest))
           : samples.length;
-      // A piece can start where one still queued does (both at a cut): the older one is owed from earlier.
-      stream.unfinished.set(start + at, stream.unfinished.get(start + at) ?? stream.received);
+      stream.unfinished.set(partId, { start: start + at, queuedAt: stream.received });
       finals.push({
         stream: stream.name,
         id: partId,
@@ -492,7 +491,7 @@ export function createSpeechHost(
    */
   function look(stream: Stream, heard?: Float32Array): void {
     let readMs = 0;
-    for (let found = stream.detector.next(); found; found = stream.detector.next()) {
+    for (const found of readyStretches(stream.detector, stream.cutAt)) {
       const id = stream.speech?.id ?? stream.nextId++;
       const start = Math.max(
         found.start - samplesOf(SPEECH_PAD_MS),

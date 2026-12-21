@@ -503,6 +503,62 @@ describe("Backup-phase speech detection (#4520)", () => {
     expect(emitted?.start).toBeGreaterThanOrEqual(ms(4000));
     expect(emitted?.end).toBe(ms(34_000));
   });
+
+  test("does not drop the trailing part at Stop when a held backup stretch releases after cutSpeech with decoding behind", async () => {
+    const scripts = [
+      // Primary starts at 8.6 s and stays speaking past longestMs (15 s) until Stop at 25 s.
+      [{ start: ms(8600), end: ms(25_000), releaseAt: ms(99_000) }],
+      // Backup catches a short word 8.0..8.2 s and closes at 8.7 s while primary is already speaking,
+      // so it is held until primary flushes at Stop.
+      [{ start: ms(8000) - 171, end: ms(8200) - 171, releaseAt: ms(8700) - 171 }],
+      [],
+    ];
+    let made = 0;
+    const gate = Promise.withResolvers<void>();
+    const decoded: { startMs: number; endMs: number; text: string }[] = [];
+    let calls = 0;
+    const host = createSpeechHost(
+      {
+        detector: () =>
+          withBackupPhases(
+            () => scriptedDetector(scripts[made++] ?? []),
+            BACKUP_PHASES,
+            PAD_SAMPLES,
+            WINDOW,
+          ),
+        recognizer: {
+          decode: async (samples) => {
+            const call = ++calls;
+            // Hold the first cut's decode in flight until Stop has flushed the stream.
+            if (call === 1) await gate.promise;
+            return `part-${call} (${Math.round((samples.length * 1000) / MEETING_SAMPLE_RATE)}ms)`;
+          },
+        },
+        longestMs: 15_000,
+        close: () => {},
+      },
+      {
+        segment: (segment) => {
+          if (segment.final) {
+            decoded.push({ startMs: segment.startMs, endMs: segment.endMs, text: segment.text });
+          }
+        },
+        progress: () => {},
+        failed: () => {},
+      },
+    );
+    const audio = new Float32Array(ms(25_000));
+    for (let at = 0; at < audio.length; at += FRAME) {
+      host.push("mic", audio.subarray(at, at + FRAME));
+    }
+    const finished = host.finish("mic");
+    gate.resolve();
+    await finished;
+    expect(decoded).toHaveLength(2);
+    expect(decoded[0]?.endMs).toBe(decoded[1]?.startMs);
+    expect(decoded[1]?.endMs).toBe(25_000);
+    expect(decoded[1]?.text).toMatch(/2250ms/);
+  });
 });
 
 const EVAL_VAD = join(evalCache(), "models", "silero-vad-v5", "silero_vad_v5.onnx");
