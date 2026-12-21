@@ -54,8 +54,7 @@ const statesNothing = (text) => {
 function linesWithHandles(passages, preferredRefs) {
   const map = new Map();
   for (const passage of Array.isArray(passages) ? passages : []) {
-    const key = passage?.ref ?? passage?.passageId;
-    if (key && typeof passage.text === "string") map.set(key, passage);
+    if (passage?.ref && typeof passage.text === "string") map.set(passage.ref, passage);
   }
   const ordered =
     Array.isArray(preferredRefs) && preferredRefs.length > 0
@@ -556,11 +555,14 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
             query: String(quote).slice(0, 120),
             cited: true,
           });
-          const foundEntries = linesWithHandles(searched?.passages ?? [], []);
-          if (foundEntries.length > 0) entries = [...entries, ...foundEntries];
+          const found = (searched?.passages ?? []).map((each) => ({
+            ...each,
+            ref: each.passageId,
+          }));
+          entries = [...entries, ...linesWithHandles(found, [])];
         }
       }
-      let result = judgeWithEntries(
+      const result = judgeWithEntries(
         sentence,
         entries,
         rule,
@@ -569,7 +571,8 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         includeReplacedInCites,
       );
 
-      // If batch passages didn't match, try one real MCP search (cited: true) for the sentence.
+      // Searches before saying "not found", as a model does, and keeps that answer: judging the
+      // results by shared words would find a source for claims the specs need unfound.
       if (
         !rule &&
         result.verdict === "not found" &&
@@ -581,19 +584,7 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
           : frameText
             ? `${frameText} ${text}`.slice(0, 120)
             : text.slice(0, 120);
-        const searched = await callTool("search", { query, cited: true });
-        const foundEntries = linesWithHandles(searched?.passages ?? [], []);
-        if (foundEntries.length > 0) {
-          entries = [...entries, ...foundEntries];
-          result = judgeWithEntries(
-            sentence,
-            entries,
-            rule,
-            forceJudge,
-            frameText,
-            includeReplacedInCites,
-          );
-        }
+        await callTool("search", { query, cited: true });
       }
       const { missingQuery: _missingQuery, ...reportResult } = result;
       results.push(reportResult);
