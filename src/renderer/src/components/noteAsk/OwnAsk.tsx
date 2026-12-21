@@ -1514,8 +1514,8 @@ function useFit(
       watch();
       measureNow();
     });
-    observer.observe(scroller);
-    observer.observe(element);
+    const under = scroller.closest(".note-ask-box")?.querySelector(".note-ask-under");
+    for (const target of [scroller, element, under]) if (target) observer.observe(target);
     scroller.addEventListener("scroll", scrolled, { passive: true });
     // The upper body and the command's own box scroll too, drawing what they hold.
     element.addEventListener("scroll", scrolled, { capture: true, passive: true });

@@ -1,5 +1,6 @@
 import { translate } from "../../shared/i18n";
 import { silentLogger } from "../activityLog";
+import { addOwnAiReplyCitedUnits } from "../agents/ownAiConversations";
 import { withFileChecks } from "../answers/checks/fileChecks";
 import { addCitedUnits, type CitedUnits } from "../answers/citedVersions";
 import { createRecentlyDeleted } from "../recentlyDeleted";
@@ -128,6 +129,7 @@ export function setupReferences(ctx: Stage16) {
       const cited: CitedUnits[] = [];
       eachCitingMind((fragment) => addCitedUnits(fragment, wanted, cited));
       conversations.addCitedUnits(wanted, cited);
+      addOwnAiReplyCitedUnits(db, wanted, cited, adapters.log);
       retention.addRetainedUnits(wanted, cited);
       documents.purgeText(documentIds, cited);
     },

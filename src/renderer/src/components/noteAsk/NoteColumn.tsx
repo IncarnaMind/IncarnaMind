@@ -539,6 +539,7 @@ function Turn({
         (trail.doing?.kind === "background" ? withoutCitations(trail.doing.reply) : ""))
       : (trail.reply ?? "")
     : turn.reply;
+  const displayCitations = useTrail ? (trail.citations ?? []) : turn.citations;
   const isStreamingReply = state === "working" && displayReply.trim() !== "";
   const showReply =
     isStreamingReply ||
@@ -554,6 +555,7 @@ function Turn({
       mindId={replyMindId}
       pairingId={pairingId || undefined}
       reply={displayReply}
+      citations={displayCitations}
       checkDoc={turn.checkDoc}
       place="reply"
     />
@@ -702,6 +704,7 @@ function Turn({
         >
           <Reply
             text={displayReply}
+            citations={displayCitations}
             mindId={replyMindId}
             turnId={turn.id}
             checkDoc={state === "working" ? null : turn.checkDoc}
@@ -729,7 +732,7 @@ function Turn({
                       setPutting(true);
                       void putReplyInNote(editor, mindId, {
                         text: displayReply,
-                        citations: [],
+                        citations: displayCitations,
                         checkDoc: turn.checkDoc,
                         agent: turn.agent ?? agent ?? null,
                         modelId: turn.model ?? trail?.model ?? null,

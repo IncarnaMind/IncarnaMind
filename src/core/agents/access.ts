@@ -127,6 +127,7 @@ import type {
 import { createCitationAdvice } from "./access/citationAdvice";
 import { createCitationCore } from "./access/citationCore";
 import { createCitationInline, type ResolvedInlineFiles } from "./access/citationInline";
+import { createCitationsNow } from "./access/citationsNow";
 import { createCitationTell } from "./access/citationTell";
 import { createCitationTokens, type PendingAdvice } from "./access/citationTokens";
 import { createAccessCite } from "./access/cite";
@@ -3714,6 +3715,13 @@ export function createAgentAccess(
   const { tailOf, changedBefore, phrasesOf } = readToolsMod;
   const searchMod = createAccessSearch(stage4, callFormatMod, scopeMod, readStateMod);
   const citeMod = createAccessCite(stage4, callFormatMod, scopeMod, citationCoreMod);
+  const citationsNow = createCitationsNow(
+    stage4,
+    callFormatMod,
+    scopeMod,
+    citationCoreMod,
+    citationTokensMod,
+  );
   const draftTargetMod = createDraftTarget(stage4, scopeMod, notePagingMod, noteToldMod);
   const noteReadWriteMod = createNoteReadWrite(
     stage4,
@@ -3781,6 +3789,8 @@ export function createAgentAccess(
     readPassageList: readMany,
 
     cite: citeMod.cite,
+
+    citationsNow,
 
     examplesNotShared: readToolsMod.examplesNotShared,
 

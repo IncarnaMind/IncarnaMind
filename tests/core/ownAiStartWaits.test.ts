@@ -29,6 +29,11 @@ const silent: Script = async (request) => {
 async function setup(scripts: Script[]) {
   const dataDir = await createTempDataFolder();
   const runs: OwnAiRunRequest[] = [];
+  const runWaiters: { count: number; resolve(): void }[] = [];
+  const runEntered = (count: number) =>
+    runs.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => runWaiters.push({ count, resolve }));
   const runner: OwnAiRunner = {
     installed: async () => true,
     status: async () => ({ kind: "ready" }),
@@ -36,6 +41,13 @@ async function setup(scripts: Script[]) {
     purge: async () => true,
     run: async (request) => {
       runs.push(request);
+      for (let i = runWaiters.length - 1; i >= 0; i -= 1) {
+        const waiter = runWaiters[i];
+        if (waiter && runs.length >= waiter.count) {
+          runWaiters.splice(i, 1);
+          waiter.resolve();
+        }
+      }
       const script = scripts[runs.length - 1] ?? silent;
       return script(request);
     },
@@ -63,7 +75,7 @@ async function setup(scripts: Script[]) {
   core.on("agents.noteTurn", (event) => {
     if (event.state !== "working") ends.set(event.turnId, event);
   });
-  return { core, runner, mindId: mind.id, pairingId: pairing.id, runs, ends };
+  return { core, runner, mindId: mind.id, pairingId: pairing.id, runs, runEntered, ends };
 }
 
 async function started(core: Core, input: Parameters<Core["askInNote"]>[0]) {
@@ -89,7 +101,7 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
         conversationId: first.conversationId,
       });
       expect(held.kind).toBe("sent");
-      await vi.waitFor(() => expect(env.runs).toHaveLength(1));
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS - 1_000);
       expect(env.ends.has(first.turnId)).toBe(false);
       await vi.advanceTimersByTimeAsync(1_000);
@@ -134,6 +146,7 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
     ]);
     try {
       const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS * 3);
       expect(env.ends.has(first.turnId)).toBe(false);
       finish.resolve();
@@ -150,6 +163,7 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
     const env = await setup([silent]);
     try {
       const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(1_000);
       await env.core.stopInNote(first.conversationId);
       await vi.waitFor(() => expect(env.ends.get(first.turnId)).toBeDefined());
@@ -176,6 +190,7 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
         words: "And the costs?",
         conversationId: first.conversationId,
       });
+      await env.runEntered(1);
       await vi.advanceTimersByTimeAsync(START_MS - 2);
       await env.core.stopInNote(first.conversationId);
       await vi.advanceTimersByTimeAsync(10);

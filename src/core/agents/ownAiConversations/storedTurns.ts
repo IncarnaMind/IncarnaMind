@@ -8,6 +8,7 @@ import { parseResultMeta } from "../ownAiTurnPersist";
 import { unseenEndedWhere } from "../unseenEnd";
 import { MAX_WORDS, toCheckDoc } from "./constants";
 import { parseProblemDetail } from "./problemDetail";
+import { parseReplyCitations, tokensOfReply } from "./replyCitations";
 import type { Running } from "./runtimeTypes";
 import type { OwnAiConversationsOptions } from "./types";
 
@@ -160,13 +161,33 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
         [turnId],
       );
       if (row === undefined || !replyCheckable(row)) return null;
+      const stored = new Map(
+        parseReplyCitations(row.reply_citations, options.log).map((each) => [each.token, each]),
+      );
+      const tokens = tokensOfReply(row.reply);
+      const live =
+        tokens.length > 0 && options.citationsOf
+          ? options.citationsOf(
+              row.pairing_id,
+              tokens,
+              stored.size > 0 ? stored : undefined,
+              row.mind_id || undefined,
+            )
+          : tokens.flatMap((token) => {
+              const saved = stored.get(token);
+              return saved ? [saved] : [];
+            });
+      const byToken = new Map(live.map((each) => [each.token, each]));
       return {
         turnId: row.id,
         conversationId: row.conversation_id,
         mindId: row.mind_id,
         pairingId: row.pairing_id,
         reply: row.reply,
-        citations: [],
+        citations: tokens.flatMap((token) => {
+          const cited = byToken.get(token);
+          return cited ? [cited] : [];
+        }),
         checkDoc: toCheckDoc(row.check_doc),
       };
     },

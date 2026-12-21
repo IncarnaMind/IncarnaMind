@@ -1,4 +1,4 @@
-import type { AgentToolName } from "../../api";
+import type { AgentToolName, Citation, NoteCitation } from "../../api";
 import type { ConversationRun } from "../askedChecks";
 import type { AgentCanvasText, CanvasesInput } from "../canvases";
 import type { ProposeDeckChangesInput, ReadDeckToolInput } from "../deckEdits";
@@ -31,6 +31,7 @@ import type {
 import type {
   AgentAnalysisInput,
   AgentCanvasTold,
+  AgentCheckedCitation,
   AgentCheckInput,
   AgentCheckResult,
   AgentCiteInput,
@@ -92,6 +93,14 @@ export interface AgentAccess extends AgentPreloadAccess {
   readParts(input: AgentReadInput): Promise<AgentPartResult>;
   cite(input: AgentCiteInput): Promise<AgentCiteResult>;
   checkCitations(input: AgentCheckInput): Promise<AgentCheckResult>;
+  /**
+   * Checks `tokens` on stored older Note replies against live Documents without admitting a call
+   * or minting new tokens (read-only, #3889, #4392).
+   */
+  citationsNow(
+    tokens: readonly string[],
+    stored?: ReadonlyMap<string, NoteCitation>,
+  ): { report: AgentCheckedCitation; citation: Citation | null }[];
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */
   showCitation(input: AgentShowInput): Promise<AgentShown>;
   /** `after`: the last Note a list before named in its `left`, to list the older ones. */

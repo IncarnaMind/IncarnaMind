@@ -83,6 +83,8 @@ export function setupOwnAiConversations(ctx: Stage34) {
     conversationGrant: agents.conversationGrant,
     conversationLease: (pairingId, scope) => agents.conversationLease(pairingId, scope),
     ensureReachable: () => agents.ensureReachable(),
+    citationsOf: (pairingId, tokens, stored, mindId) =>
+      agents.citationsOf(pairingId, tokens, stored, mindId),
     stopReplyChecks: (turnIds) => {
       for (const turnId of turnIds) ownAiChecks.stopReply(turnId);
     },

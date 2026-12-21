@@ -48,6 +48,7 @@ import {
   type ExternalService,
   type HandedFile,
   NOT_IN_A_FOLDER_ID,
+  type NoteCitation,
 } from "../api";
 import type { Consent, ReplacedDecision } from "../consent";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
@@ -831,6 +832,7 @@ export function createAgents(options: AgentsOptions) {
     startedVersion?: string | null,
     deliveryVerified = false,
   ) => partBoundFor(findPairing(pairingId)?.client, started, startedVersion, deliveryVerified);
+  const replyCitations = new Map<string, ReturnType<typeof createAgentAccess>>();
   const accessDeps: AgentAccessDeps = {
     ...options.access,
     admit,
@@ -1824,6 +1826,52 @@ export function createAgents(options: AgentsOptions) {
      */
     conversationLease(pairingId: string, scope: { conversationId: string; mindId: string }) {
       return leaseFor(pairingId, scope);
+    },
+
+    /**
+     * Read-only hydration of stored Citations on older Note replies (#3889, #4392): checks
+     * `tokens` against their live Documents within reach, falling back to `stored` if revoked.
+     */
+    citationsOf(
+      pairingId: string,
+      tokens: readonly string[],
+      stored?: ReadonlyMap<string, NoteCitation>,
+      mindId?: string,
+    ): NoteCitation[] {
+      if (tokens.length === 0) return [];
+      const scoped = mindId !== undefined && accessDeps.exampleNotes().includes(mindId);
+      let access = scoped
+        ? createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId)
+        : replyCitations.get(pairingId);
+      if (!access) {
+        access = createAgentAccess(hostedAccessDeps, pairingId);
+        replyCitations.set(pairingId, access);
+      }
+      let checked: ReturnType<typeof access.citationsNow>;
+      try {
+        checked = access.citationsNow(tokens, stored);
+      } catch (error) {
+        if (!(error instanceof AgentRefusedError)) throw error;
+        if (!scoped) replyCitations.delete(pairingId);
+        if (!stored) return [];
+        return tokens.flatMap((token) => {
+          const saved = stored.get(token);
+          return saved ? [saved] : [];
+        });
+      }
+      return checked.flatMap(({ report, citation }, index) => {
+        const token = tokens[index];
+        return token && citation
+          ? [
+              {
+                token,
+                documentName: report.document ?? citation.documentName ?? "",
+                quote: report.quote ?? citation.quote ?? "",
+                citation,
+              },
+            ]
+          : [];
+      });
     },
 
     /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */

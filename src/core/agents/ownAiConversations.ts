@@ -165,6 +165,11 @@ import { createStreamedDrafts } from "./streamedDrafts";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 export type { OwnAiLiveMeeting } from "./noteRequestPrompt";
+export {
+  addOwnAiReplyCitedUnits,
+  addOwnAiReplyCitedVersions,
+  eachOwnAiReplyCitation,
+} from "./ownAiConversations/replyCitations";
 export type { OwnAiConversationsOptions } from "./ownAiConversations/types";
 
 export function createOwnAiConversations(options: OwnAiConversationsOptions) {

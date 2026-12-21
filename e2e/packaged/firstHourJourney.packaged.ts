@@ -695,12 +695,14 @@ async function runFullJourney(
         frontMind(window).locator('[data-testid="claim-mark"][data-check="unsupported"]'),
       ).toHaveCount(1);
       // Add the Citations Check found so the Note holds live Citations for Step 8's Word footnotes.
+      // Note Citation numbers default to hidden (#4155), so assert attachment rather than chip visibility.
       const addAllCard = await checkCard(window, focusedGroup);
       const addAll = addAllCard.getByTestId("found-passages-add");
       await expect(addAll).toBeVisible({ timeout: 30_000 });
       await pointAndClick(window, addAll);
       press();
-      await expect(frontMind(window).getByTestId("citation").first()).toBeVisible({
+      await expect(addAll).toHaveCount(0, { timeout: 30_000 });
+      await expect(frontMind(window).getByTestId("citation").first()).toBeAttached({
         timeout: 30_000,
       });
       await captureStill(

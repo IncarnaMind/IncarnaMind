@@ -16,8 +16,10 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { conversationFilesInstructionsOf } from "../../src/core/agents/conversationFilesPrompt";
+import { createReplyWritingController } from "../../src/core/agents/replyWriting";
 import { createReplyMarkerParser } from "../../src/core/agents/replyWritingMarker";
 import {
   createStreamedDrafts,
@@ -25,7 +27,9 @@ import {
 } from "../../src/core/agents/streamedDrafts";
 import {
   ALL_SHARED_ID,
+  CITATION_NODE,
   MIND_PROPOSAL_REQUESTS_FIELD,
+  type NoteCitation,
   type NoteDraftAnchor,
   type NoteDraftEvent,
   type NoteRequestStart,
@@ -36,10 +40,12 @@ import { openDatabase } from "../../src/core/storage";
 import { migration as migration0200 } from "../../src/core/storage/migrations/0200-renew-note-conversations-for-files-only";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { createStreamedPart } from "../../src/main/streamedPartText";
+import { createIncrementalReplyParser } from "../../src/shared/incrementalReplyBlocks";
 import { pendingProposals } from "../../src/shared/proposals";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
@@ -598,5 +604,174 @@ describe("#4392 files-only follow-ups (CodeRabbit #4792)", () => {
     expect(unavailable).toContain("propose_changes");
     expect(unavailable).toContain("Edit existing Note text only through IncarnaMind's Tools");
     expect(unavailable).not.toContain("Work with the Note only through");
+  });
+
+  // protects=stored replies from older main conversations keep their Citation chips read-only (#4392); fails_when=hydrating an old reply drops its reply_citations or strips [cite:…] without producing a Citation node
+  it("reads back an old cited own-AI reply stored as on main without losing its Citations", async () => {
+    const env = await setupCore(async () => ({ kind: "finished", reply: "Unused." }));
+    const sources = await createSourceFolder();
+    const quote = "The 07:40 ferry crossing departs from Pier 2.";
+    const [doc] = await addAndProcess(env.core, [
+      await writeSourceFile(sources, "Harbour.md", `${quote}\n`),
+    ]);
+    if (!doc?.contentHash) throw new Error("Expected Harbour.md to process.");
+    await env.core.assignDocumentGroup(doc.id, env.folder.id);
+    const mind = await env.core.createMind({ title: "Old Cited Reply", folderId: env.folder.id });
+    const [passage] = await env.core.findPassages({ text: quote, scope: null, mindId: mind.id });
+    if (!passage) throw new Error("Expected a passage for Harbour.md.");
+
+    const token = "oldtok01";
+    const storedCitation: NoteCitation = {
+      token,
+      documentName: "Harbour.md",
+      quote,
+      citation: {
+        passageId: passage.passageId,
+        documentId: doc.id,
+        documentName: "Harbour.md",
+        contentHash: doc.contentHash,
+        pageFrom: null,
+        pageTo: null,
+        location: null,
+        quote,
+        check: "found",
+        checkReason: null,
+      },
+    };
+    const convId = "conv-old-cited";
+    const turnId = "turn-old-cited";
+    const now = "2026-12-19T00:00:00.000Z";
+    const db = openDatabase(join(env.dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, title, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [convId, mind.id, env.pairing.id, "sess-old-cited", "Old cited chat", now, now],
+      );
+      db.run(
+        `INSERT INTO own_ai_turns (id, conversation_id, mind_id, mind_title, request, reply, reply_citations, outcome, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'landed', ?, ?)`,
+        [
+          turnId,
+          convId,
+          mind.id,
+          "Old Cited Reply",
+          "Where does the 07:40 ferry leave from?",
+          `It departs from Pier 2. [cite:${token}]`,
+          JSON.stringify([storedCitation]),
+          now,
+          now,
+        ],
+      );
+    } finally {
+      db.close();
+    }
+
+    const turns = await env.core.noteConversation(convId);
+    expect(turns).toHaveLength(1);
+    const turn = turns[0];
+    expect(turn?.reply).toBe(`It departs from Pier 2. [cite:${token}]`);
+    expect(turn?.citations).toHaveLength(1);
+    expect(turn?.citations[0]).toMatchObject({
+      token,
+      documentName: "Harbour",
+      quote,
+      citation: { documentId: doc.id, check: "found" },
+    });
+
+    const blocks = createIncrementalReplyParser().update(
+      turn?.reply ?? "",
+      turn?.citations ?? [],
+      false,
+    );
+    const inlineTypes = blocks.flatMap((block) => (block.content ?? []).map((node) => node.type));
+    expect(inlineTypes).toContain(CITATION_NODE);
+  });
+
+  // protects=nested list markers on the same line (e.g. "- - ```") open a fenced code block so quoted markers inside it stay prose (#4392); fails_when=a second list marker after a list marker drops to text phase and misses the opening fence
+  it("recognises a fenced code block after a nested list marker on the same line", () => {
+    const input = ["- - ```", "    <<note ¶0+>>", "    ```", "<<note ¶0+>>", "After nested."].join(
+      "\n",
+    );
+    const parser = createReplyMarkerParser();
+    const events = [...parser.push(input), ...parser.flush()];
+    const opens = events.filter((ev) => ev.kind === "open");
+    expect(opens).toHaveLength(1);
+    const written = events
+      .filter((ev): ev is { kind: "write"; text: string } => ev.kind === "write")
+      .map((ev) => ev.text)
+      .join("");
+    expect(written).toBe("After nested.");
+    const prose = events
+      .filter((ev): ev is { kind: "prose"; text: string } => ev.kind === "prose")
+      .map((ev) => ev.text)
+      .join("");
+    expect(prose).toContain("<<note ¶0+>>");
+  });
+
+  // protects=onSaid returns prose emitted before a marker in the same event instead of swallowing it as consumed (#4392); fails_when=opening a marker clears currentProseSegment and onSaid drops the prose before the marker
+  it("returns prose emitted before a marker in the same onSaid event", () => {
+    const drafts = createStreamedDrafts(() => {});
+    const controller = createReplyWritingController({
+      conversationId: "conv-onsaid",
+      enabled: true,
+      mindId: "mind-onsaid",
+      newCallId: () => "call-1",
+      land: async () => ({ version: "v2" }),
+      drafts,
+      resolveTarget: () => null,
+      t: (key) => key,
+      isStopped: () => false,
+      keepsDoing: () => false,
+      hasActiveOwn: () => false,
+      tellWorking: () => {},
+      onLandError: () => {},
+      unshared: () => false,
+      hasLanded: () => false,
+    });
+    const turn = {
+      written: "",
+      doing: null,
+      activeCalls: [],
+      readOnly: false,
+      keptYours: false,
+      newerVersion: false,
+    };
+    const full = "Here is your draft.\n<<note ¶0+>>\nDraft line.";
+    const res = controller.onSaid(turn, full, full, "part-1");
+    expect(res).toEqual({ kind: "prose", text: "Here is your draft.\n" });
+    controller.discardAll();
+  });
+
+  // protects=a fence opened inside a list item closes at up to listIndent + 3 spaces and ignores deeper indents (#4392); fails_when=closing indent is capped at 3 spaces instead of currentListIndent + 3
+  it("closes a list-indented fence at up to listIndent + 3 spaces and rejects deeper indents", () => {
+    // "1. " sets listIndent = 3, so maxCloseIndent = 6: 7 spaces stays inside fence, 5 spaces closes it.
+    const input = [
+      "1. Item",
+      "",
+      "   ```",
+      "   <<note ¶0+>>",
+      "       ```",
+      "   <<note ¶end+>>",
+      "     ```",
+      "<<note ¶0+>>",
+      "Real note text.",
+    ].join("\n");
+    const parser = createReplyMarkerParser();
+    const events = [...parser.push(input), ...parser.flush()];
+    const opens = events.filter((ev) => ev.kind === "open");
+    expect(opens).toHaveLength(1);
+    expect(opens[0]).toMatchObject({ kind: "open", place: "¶0+" });
+    const written = events
+      .filter((ev): ev is { kind: "write"; text: string } => ev.kind === "write")
+      .map((ev) => ev.text)
+      .join("");
+    expect(written).toBe("Real note text.");
+    const prose = events
+      .filter((ev): ev is { kind: "prose"; text: string } => ev.kind === "prose")
+      .map((ev) => ev.text)
+      .join("");
+    expect(prose).toContain("<<note ¶0+>>");
+    expect(prose).toContain("<<note ¶end+>>");
   });
 });

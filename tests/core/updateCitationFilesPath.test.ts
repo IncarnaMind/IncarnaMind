@@ -244,6 +244,8 @@ describe("Update the sentence on the User's text where Documents are files (#439
   // fails_when=read_mind(named:true) in a Note conversation mints [cite:…] for a Citation with a live passageId, so echoing it back in propose_changes turns the token into literal text and drops the Citation
   test("read_mind(named:true) in a Note conversation renders Citations with a live passageId as [kept:1] and keeps them when echoed back", async () => {
     let seenMarkdown = "";
+    let proposeText = "";
+    let proposeError = false;
     const { adapter } = makeRunner(async (agent, request) => {
       const mindId = promptOf(request).match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const read = structured<{ markdown: string; version: string }>(
@@ -252,7 +254,7 @@ describe("Update the sentence on the User's text where Documents are files (#439
       seenMarkdown = read.markdown;
       const line = read.markdown.split("\n").find((each) => each.includes("07:40")) ?? "";
       const [paragraph = "", ...rest] = line.split(" ");
-      await agent.callTool({
+      const res = await agent.callTool({
         name: "propose_changes",
         arguments: {
           mindId,
@@ -260,6 +262,14 @@ describe("Update the sentence on the User's text where Documents are files (#439
           changes: [{ paragraph, text: rest.join(" ") }],
         },
       });
+      proposeError = res.isError === true;
+      proposeText = Array.isArray(res.content)
+        ? res.content
+            .map((part) =>
+              part && typeof part === "object" && "text" in part ? String(part.text) : "",
+            )
+            .join("\n")
+        : "";
       return { kind: "finished", reply: "No change." };
     });
     const { core } = await startAgentsCore(checkingModel({}), await conversationFilesOn(adapter), {
@@ -335,8 +345,11 @@ describe("Update the sentence on the User's text where Documents are files (#439
     });
     expect(start.kind).toBe("started");
     await expect.poll(() => seenMarkdown !== "", SECONDS).toBe(true);
+    await expect.poll(() => proposeText !== "", SECONDS).toBe(true);
     expect(seenMarkdown).toContain("[kept:1]");
     expect(seenMarkdown).not.toContain("[cite:");
+    expect(proposeError).toBe(true);
+    expect(proposeText).toMatch(/cited sentence’s words didn’t change/i);
     await client.settled();
     const after = shown(client);
     expect(after.text).toBe(OLD);

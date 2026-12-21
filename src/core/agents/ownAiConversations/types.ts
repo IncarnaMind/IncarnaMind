@@ -7,6 +7,7 @@ import type {
   AgentLaunch,
   AgentPairing,
   AskedSentence,
+  NoteCitation,
   NoteDraftEvent,
   NoteRequestPurpose,
   NoteTurnEvent,
@@ -77,6 +78,13 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   conversationFiles?: convFiles.ConversationFilesTurnHooks;
   /** Clearing-only hooks wired so mirrored files are removed on delete, revoke, Local mode, or stop (#4392). */
   conversationFilesClear?: convFiles.ConversationFilesCleaner;
+  /** Read-only hydration of stored Citations on older Note replies (#3889, #4392). */
+  citationsOf?(
+    pairingId: string,
+    tokens: readonly string[],
+    stored?: ReadonlyMap<string, NoteCitation>,
+    mindId?: string,
+  ): NoteCitation[];
   /** Stops running reply checks for deleted turns before/after conversation deletion (#3889). */
   stopReplyChecks?(turnIds: readonly string[]): void;
   /** Releases retained check evidence for deleted reply turns inside the deletion transaction (#3889). */
