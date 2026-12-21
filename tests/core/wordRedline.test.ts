@@ -439,7 +439,7 @@ describe("Word version redline (#1259)", () => {
     }
   });
 
-  test("omits earlierWordVersion and refuses to compare when neither draft 1 package nor stored text remains", async () => {
+  test("omits earlierWordVersion when no database record remains, and reports a localized error when disk file and text are gone", async () => {
     const dataDir = await createTempDataFolder();
     const filesDir = await createTempDataFolder();
     const core = startCore(dataDir);
@@ -458,9 +458,29 @@ describe("Word version redline (#1259)", () => {
         db.close();
       }
 
+      // Listing checks SQLite alone (zero disk I/O), so word_packages still advertises the draft,
+      // and picking the command surfaces the localized error once the missing file is read.
+      const withStaleRow = (await core.listDocuments()).find((each) => each.id === doc.id);
+      expect(withStaleRow?.earlierWordVersion?.contentHash).toBe(draft1Hash);
+      await expect(core.compareWordVersions(doc.id)).rejects.toMatchObject({
+        wording: { key: "error.redline.noEarlierVersion" },
+      });
+
+      // Once retention removes the database package row as well, earlierWordVersion is null.
+      const db2 = openDatabase(join(dataDir, DATABASE_FILE));
+      try {
+        db2.run("DELETE FROM word_packages WHERE document_id = ? AND sha256 = ?", [
+          doc.id,
+          draft1Hash,
+        ]);
+      } finally {
+        db2.close();
+      }
       const listed = (await core.listDocuments()).find((each) => each.id === doc.id);
       expect(listed?.earlierWordVersion).toBeNull();
-      await expect(core.compareWordVersions(doc.id)).rejects.toThrow();
+      await expect(core.compareWordVersions(doc.id)).rejects.toMatchObject({
+        wording: { key: "error.redline.noEarlierVersion" },
+      });
     } finally {
       await core.close();
     }

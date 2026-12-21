@@ -1,4 +1,3 @@
-import { existsSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { HANDED_FOLDER } from "../agentFiles/handOver";
@@ -74,22 +73,14 @@ export interface DocxRowSummary {
 
 const BULK_ALL_THRESHOLD = 500;
 
-function readPackageSet(dataDir: string): ReadonlySet<string> | null {
-  try {
-    return new Set(readdirSync(join(dataDir, WORD_PACKAGES_FOLDER)));
-  } catch {
-    return new Set();
-  }
-}
-
 /**
- * Computes `Document.earlierWordVersion` in bulk for a list of `.docx` Documents without changing
- * version retention: an earlier version is offered only when its Word package or stored text can
- * still be read.
+ * Computes `Document.earlierWordVersion` in bulk from SQLite alone (zero disk I/O while listing
+ * Documents): an earlier version is offered whenever a `word_packages` row, `agent_file_versions`
+ * row, or stored `document_pages` text exists for another hash. Disk files are read only when the
+ * User opens the comparison (#1259).
  */
 export function earlierWordVersionsOfDocuments(
   db: Database,
-  dataDir: string,
   rows: readonly DocxRowSummary[],
 ): Map<string, EarlierWordVersion> {
   const result = new Map<string, EarlierWordVersion>();
@@ -122,28 +113,20 @@ export function earlierWordVersionsOfDocuments(
          GROUP BY document_id, sha256`,
         [idsJson],
       );
-  if (pkgRows.length > 0) {
-    // One directory read replaces per-row stat() calls when listing many Word Documents (#1259).
-    const keptFiles = pkgRows.length > 1 ? readPackageSet(dataDir) : null;
-    for (const row of pkgRows) {
-      if (!SHA256_RE.test(row.sha256)) continue;
-      const present = keptFiles
-        ? keptFiles.has(`${row.sha256}.docx`)
-        : existsSync(join(dataDir, WORD_PACKAGES_FOLDER, `${row.sha256}.docx`));
-      if (present) record(row.document_id, row.sha256, row.at);
-    }
+  for (const row of pkgRows) {
+    if (SHA256_RE.test(row.sha256)) record(row.document_id, row.sha256, row.at);
   }
 
   const handedRows = bulkAll
-    ? db.all<{ document_id: string; content_hash: string; file: string; at: string }>(
-        `SELECT af.document_id, afv.content_hash, afv.file, MIN(afv.created_at) AS at
+    ? db.all<{ document_id: string; content_hash: string; at: string }>(
+        `SELECT af.document_id, afv.content_hash, MIN(afv.created_at) AS at
          FROM agent_files af
          JOIN agent_file_versions afv ON afv.file_id = af.id
          WHERE af.document_id IS NOT NULL AND af.deleted_at IS NULL AND afv.deleted_at IS NULL
          GROUP BY af.document_id, afv.content_hash`,
       )
-    : db.all<{ document_id: string; content_hash: string; file: string; at: string }>(
-        `SELECT af.document_id, afv.content_hash, afv.file, MIN(afv.created_at) AS at
+    : db.all<{ document_id: string; content_hash: string; at: string }>(
+        `SELECT af.document_id, afv.content_hash, MIN(afv.created_at) AS at
          FROM agent_files af
          JOIN agent_file_versions afv ON afv.file_id = af.id
          WHERE af.document_id IN (SELECT value FROM json_each(?))
@@ -151,17 +134,13 @@ export function earlierWordVersionsOfDocuments(
          GROUP BY af.document_id, afv.content_hash`,
         [idsJson],
       );
-  for (const row of handedRows) {
-    if (existsSync(handedFile(dataDir, row.file))) {
-      record(row.document_id, row.content_hash, row.at);
-    }
-  }
+  for (const row of handedRows) record(row.document_id, row.content_hash, row.at);
 
   const pageRows = bulkAll
     ? db.all<{ document_id: string; content_hash: string; at: string }>(
         `SELECT dp.document_id, dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS at
-         FROM document_pages dp
-         JOIN documents d ON d.id = dp.document_id
+         FROM documents d
+         CROSS JOIN document_pages dp ON dp.document_id = d.id
          WHERE d.kind = 'docx' AND d.deleted_at IS NULL AND d.processing_version != 0
            AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL
          GROUP BY dp.document_id, dp.content_hash`,
@@ -189,12 +168,8 @@ export function earlierWordVersionsOfDocuments(
   return result;
 }
 
-export function earlierWordVersionOf(
-  db: Database,
-  dataDir: string,
-  row: DocxRowSummary,
-): EarlierWordVersion | null {
-  return earlierWordVersionsOfDocuments(db, dataDir, [row]).get(row.id) ?? null;
+export function earlierWordVersionOf(db: Database, row: DocxRowSummary): EarlierWordVersion | null {
+  return earlierWordVersionsOfDocuments(db, [row]).get(row.id) ?? null;
 }
 
 async function readPackageBytes(

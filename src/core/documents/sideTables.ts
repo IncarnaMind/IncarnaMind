@@ -184,7 +184,6 @@ export function webPagesOfDocuments(
 /** Loads all five side tables (plus `web_pages` and Word version availability) in bulk. */
 export function loadDocumentSides(
   db: Database,
-  dataDir: string,
   rows: readonly (DocxRowSummary & { kind: string })[],
   allLive: boolean,
 ): DocumentSideTables {
@@ -196,7 +195,7 @@ export function loadDocumentSides(
     references: referencesOfDocuments(db, filterIds),
     foundSources: foundSourcesOfDocuments(db, filterIds),
     importedMinds: importedMindsOfDocuments(db, filterIds),
-    earlierWordVersions: earlierWordVersionsOfDocuments(db, dataDir, docxRows),
+    earlierWordVersions: earlierWordVersionsOfDocuments(db, docxRows),
     handedBy: handedByOfDocuments(db, filterIds),
     webPages: webPagesOfDocuments(db, webIds),
   };

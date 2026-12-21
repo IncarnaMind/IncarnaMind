@@ -736,7 +736,6 @@ export function createDocuments(options: DocumentsOptions) {
 
   const { toDocument, toDocuments } = createDocumentMapper<DocumentRow>({
     db,
-    dataDir,
     log,
     parseUnreadParts,
     readStoredSpeakers,
