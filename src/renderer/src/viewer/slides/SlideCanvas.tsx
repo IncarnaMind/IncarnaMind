@@ -18,8 +18,8 @@ import type {
 } from "../../../../core/documents/formats/pptxDrawing";
 import type { TextRange } from "../../../../shared/quoteMatch";
 import { useT } from "../../i18n";
+import { OfficeChartView } from "../charts/OfficeChartView";
 import { HighlightedText } from "../highlightedText";
-import { ChartView } from "./ChartView";
 import { editedParagraphs, type TextEditing } from "./editedText";
 import { geometryPaths, isLine, isRectangle, textInsets } from "./geometry";
 import { cellPath, childPath, runKey } from "./pieces";
@@ -512,7 +512,7 @@ function ChartFrame({ item }: { item: ChartItem }) {
   return (
     <div style={boxStyle(item.box)}>
       {item.chart ? (
-        <ChartView chart={item.chart} width={item.box.w} height={item.box.h} />
+        <OfficeChartView chart={item.chart} width={item.box.w} height={item.box.h} />
       ) : (
         <figure className="slide-chart-missing">
           <figcaption>{t("viewer.slide.chart")}</figcaption>

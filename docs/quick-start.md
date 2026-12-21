@@ -18,13 +18,13 @@ If macOS or Windows warns that a test build is not signed yet, or if Linux turns
 
 When IncarnaMind opens for the first time, its `Your AI` step lists the AI apps found on your computer. Tick the one you use and click `Connect`. It can then read all your Documents and notes; what you ask and what it reads go to the AI model it uses.
 
-You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for every supported program and what a connection allows.
+You can connect another AI, or let one read only some of your Folders, any time in `Settings` › `AI`. See [Connect your AI](connect-your-ai.md) for what a connection allows, and [docs/agents.md](agents.md) for each AI's own setup steps.
 
 ## 3. Add files
 
 Click `New or add` at the top of the sidebar:
 
-- `Add Documents…` copies or imports PDF, Word, PowerPoint, Excel and text files into your Library.
+- `Add Documents…` indexes PDF, Word, PowerPoint, Excel and text files where they already sit on your computer, without copying them.
 - `Link a folder…` reads a folder on disk where it already sits, without copying it.
 
 IncarnaMind reads and indexes your files on your computer. Nothing is uploaded to an IncarnaMind server.

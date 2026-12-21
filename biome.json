@@ -156,7 +156,7 @@
         "!src/renderer/src/components/providers/ProviderLogo.tsx",
         "!src/renderer/src/components/providers/ChatGptMark.tsx",
         "!src/renderer/src/viewer/slides/SlideCanvas.tsx",
-        "!src/renderer/src/viewer/slides/ChartView.tsx",
+        "!src/renderer/src/viewer/charts/OfficeChartView.tsx",
         "!src/renderer/src/editor/ChartPlot.tsx",
         "!src/renderer/src/editor/citationScan.tsx"
       ],

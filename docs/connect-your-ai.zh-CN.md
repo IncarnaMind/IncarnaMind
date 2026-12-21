@@ -8,8 +8,8 @@ IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记�
 
 打开 `设置` › `AI`（首次使用时为 `你的 AI`）：
 
-- **直接在笔记中提问**（在 `本机已安装` 中打开开关即可）：Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose。应用会自动列出已安装的程序；新安装后点击 `刷新` 即可，也可以通过 `其他程序…` 添加其他兼容的命令行程序。
-- **在 AI 自己的窗口中使用 IncarnaMind**（点击 `连接` → `允许并连接`）：Claude Code、ChatGPT（桌面版和 Codex）、VS Code（GitHub Copilot）、Antigravity、Cline、Kimi Code 和 WorkBuddy 会自动写入配置，写入前会展示改动并保留备份直到你断开连接；Claude（桌面版）和 Cursor 会打开各自的安装提示，点击其中的**安装**即可。
+- **直接在笔记中提问**（在 `本机已安装` 中打开开关即可，不写入配置文件）：Claude Code、Codex、OpenCode、Antigravity、Gemini CLI、Qwen Code、Kimi Code 和 Goose。应用会自动列出已安装的程序；新安装后点击 `刷新` 即可，也可以通过 `其他程序…` 添加其他兼容的命令行程序。
+- **在 AI 自己的窗口中使用 IncarnaMind**（点击 `连接` → `允许并连接`）：Claude Code（~/.claude.json，并在断开前保留备份）、ChatGPT 和 Codex（~/.codex/config.toml）、VS Code（~/.copilot/mcp-config.json）、Antigravity（~/.gemini/config/mcp_config.json）、Cline（~/.cline/data/settings/cline_mcp_settings.json）、Kimi Code（~/.kimi-code/mcp.json）和 WorkBuddy（~/.workbuddy/mcp.json）会在展示改动后把条目写入对应配置文件，其余内容保持原样；支持技能的智能体还会添加一个简短的 incarnamind 技能文件。Claude（桌面版）和 Cursor 会打开各自的安装提示，点击其中的**安装**即可。
 
 其他程序（包括 OpenClaw、Devin Desktop、Kilo Code、Zed、Trae、Qoder、CodeBuddy、MiniMax Code，以及从终端自行接入的 OpenCode、Gemini CLI、Qwen Code、Goose）通过复制一条命令或粘贴配置完成连接。具体配置文件路径、命令与完整工具说明见 [连接智能体技术说明](agents.zh-CN.md)。
 
@@ -34,12 +34,12 @@ IncarnaMind 可以直接连接你电脑上已有的 AI 程序，让你在笔记�
 
 在 `设置` › `隐私` 中开启 `所有内容都留在这台电脑上`，会立即暂停所有已连接的 AI。每项功能具体发送哪些字段，见 [你的数据去向](where-your-data-goes.zh-CN.md)。
 
-## 断开连接
+## 撤销或断开连接
 
-打开 `设置` › `AI`：
+刚连接好由 IncarnaMind 写入配置的程序时，可立即点击 `撤销` 恢复原配置文件并移除技能文件。之后随时可在 `设置` › `AI` 中停止使用：
 
 - 在 `本机已安装` 中关闭开关，即可停止在笔记中使用该程序。
-- 点击外部应用连接旁的 `断开连接`（或 `全部断开…`），会立即吊销密钥并关闭现有连接。
+- 点击外部应用连接旁的 `断开连接`（或 `全部断开…`），会立即吊销密钥、关闭现有连接，并移除 IncarnaMind 写入的配置条目和未修改过的技能文件（在其他应用中自行添加的条目请在对应应用中移除）。
 
 每个外部应用连接旁还提供 `活动`（查看读写记录）和 `修复`（重新写入损坏的配置）。
 
