@@ -13,12 +13,8 @@ export function librarySnapshotState(
 }
 
 /**
- * Coordinates `getLibrary` refreshes against optimistic local moves (#1741):
- * - A newer refresh supersedes an older one, and the older caller waits for the newer refresh to
- *   land before resolving so callers such as `createFolder` never run ahead of a `library.changed`
- *   read.
- * - `invalidate()` advances the ticket when a local move updates the Library optimistically so an
- *   older pre-move snapshot cannot overwrite the move or discard its buffered assignments.
+ * Keeps Library reads ordered against overlapping refreshes and local moves (#1741): callers wait
+ * for any superseding read, and `invalidate()` drops a stale in-flight read and reports whether one was dropped.
  */
 export function createLibraryRefresh(
   read: () => Promise<LibrarySnapshot>,
@@ -28,8 +24,9 @@ export function createLibraryRefresh(
   let active: { ticket: number; done: Promise<void> } | null = null;
 
   return {
-    invalidate(): void {
+    invalidate(): boolean {
       ticket += 1;
+      return active !== null;
     },
 
     async refresh(): Promise<void> {

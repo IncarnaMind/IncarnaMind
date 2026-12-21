@@ -1465,11 +1465,19 @@ describe("making a Folder", () => {
 
   test("an in-flight library refresh started before a move does not wipe the moved Documents' assignments (#1741)", async () => {
     const preMove = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const postMove = {
+      ...snapshot([assignment("a", "n"), assignment("b", "n")]),
+      groups: [...snapshot([]).groups, made],
+    };
     let resolveStale!: (value: typeof preMove) => void;
+    let resolveAfter!: (value: typeof postMove) => void;
+    let calls = 0;
     method("getLibrary").mockImplementation(
       () =>
         new Promise((resolve) => {
-          resolveStale = resolve;
+          calls += 1;
+          if (calls === 1) resolveStale = resolve;
+          else resolveAfter = resolve;
         }),
     );
     useAppStore.setState({ documents: [doc("a"), doc("b")], library: preMove });
@@ -1481,16 +1489,58 @@ describe("making a Folder", () => {
     });
 
     const refresh = useAppStore.getState().refreshLibrary();
-    await useAppStore.getState().moveToFolder({ documentIds: ["a", "b"] }, "n");
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a", "b"] }, "n");
     emit("library.assignments", [assignment("a", "n"), assignment("b", "n")]);
     resolveStale(preMove);
-    await refresh;
+    await Promise.resolve();
+    await Promise.resolve();
 
-    const assigned = useAppStore
+    const duringMove = useAppStore
       .getState()
       .library?.assignments.filter((each) => each.groupId === "n")
       .map((each) => each.documentId);
-    expect(assigned).toEqual(["a", "b"]);
+    expect(duringMove).toEqual(["a", "b"]);
+
+    if (calls >= 2) resolveAfter(postMove);
+    await Promise.all([moving, refresh]);
+  });
+
+  test("a move that drops an in-flight library.changed refresh re-reads so both the new Folder and the moved Document show (#1741)", async () => {
+    const other = { ...made, id: "other", name: "Other" };
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const withOther = { ...snapshot([]), groups: [...before.groups, other] };
+    const withBoth = { ...snapshot([assignment("a", "n")]), groups: [...before.groups, other] };
+    let resolveChanged!: (value: typeof withOther) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.resolve(withBoth);
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(withOther);
+    await moving;
+
+    const library = useAppStore.getState().library;
+    expect(library?.groups.some((group) => group.id === "other")).toBe(true);
+    expect(
+      library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+    ).toEqual(["a"]);
   });
 
   test("a Folder the core can't make is a problem in place, with no step to undo", async () => {

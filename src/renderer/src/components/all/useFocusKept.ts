@@ -12,6 +12,14 @@ export const openerOf = (root: ParentNode | null, key: string) =>
 export function useFocusKept(shown: readonly AllItem[], scroller: HTMLElement | null): void {
   const held = useRef<string | null>(null);
   const before = useRef(shown);
+  const frame = useRef<number | null>(null);
+
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!scroller) return;
@@ -42,8 +50,10 @@ export function useFocusKept(shown: readonly AllItem[], scroller: HTMLElement | 
         .slice(0, at)
         .reverse()
         .find((each) => left.has(each.key));
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
     // Once its line is drawn: the item after a deleted one can be made on the next frame.
-    const frame = requestAnimationFrame(() => {
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null;
       const current = document.activeElement;
       if (current !== null && current !== document.body) return;
       const target = next
@@ -53,6 +63,5 @@ export function useFocusKept(shown: readonly AllItem[], scroller: HTMLElement | 
             ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? null);
       target?.focus();
     });
-    return () => cancelAnimationFrame(frame);
   }, [shown, scroller]);
 }

@@ -260,8 +260,8 @@ describe("useAllKeys focus timing (#1741)", () => {
     expect(document.activeElement).toBe(field);
   });
 
-  // protects=useFocusKept cancels its pending animation frame on re-render or unmount so a stale frame never moves focus later (#1741); fails_when=useFocusKept does not cancelAnimationFrame on cleanup
-  test("useFocusKept cancels its pending animation frame when shown changes again or unmounts", async () => {
+  // protects=deleting an item in All still hands focus to the next item when shown gets a second new array before the frame fires (#1311); fails_when=useFocusKept cancels its pending frame whenever shown updates
+  test("useFocusKept still hands focus to the next item when shown gets a second new array before the frame fires", async () => {
     const { useFocusKept } = await import("../../src/renderer/src/components/all/useFocusKept");
     let setShown!: (next: readonly AllItem[]) => void;
 
@@ -297,14 +297,21 @@ describe("useAllKeys focus timing (#1741)", () => {
     opener?.focus();
     opener?.dispatchEvent(new window.Event("focusin", { bubbles: true }));
     document.body.focus();
+    const remaining = ITEMS.filter((item) => item.key !== "document:doc-1");
     await act(async () => {
-      setShown([]);
+      setShown(remaining);
     });
     expect(queuedRafs.size).toBe(1);
 
+    // Documents update and then the Library read arrives in the same frame, producing a second new array.
     await act(async () => {
-      setShown(ITEMS);
+      setShown(remaining.map((item) => ({ ...item })));
     });
-    expect(queuedRafs.size).toBe(0);
+
+    const pending = [...queuedRafs.values()];
+    queuedRafs.clear();
+    for (const run of pending) run(16);
+
+    expect(document.activeElement?.textContent).toBe("Harbors");
   });
 });

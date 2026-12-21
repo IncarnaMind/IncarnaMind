@@ -642,11 +642,13 @@ export const useAppStore = create<AppState>()((set, get) => {
    * Minds and the Library are read again, as it has them. Returns what it did.
    */
   const move = async (items: MoveItems, folderId: string | null) => {
-    libraryRefresh.invalidate();
+    const dropped = libraryRefresh.invalidate();
     documentUpdates.flush();
     set((state) => movedLocally(state, items, folderId));
     try {
-      return await core.moveToFolder({ ...itemsOf(items), folderId });
+      const done = await core.moveToFolder({ ...itemsOf(items), folderId });
+      if (dropped) await get().refreshLibrary();
+      return done;
     } catch (error) {
       set({ minds: await core.listMinds() });
       await get().refreshLibrary();
