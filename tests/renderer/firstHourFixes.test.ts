@@ -36,6 +36,7 @@ function installDom() {
   const win = dom.defaultView as unknown as Record<string, unknown>;
   win.incarnamind = bridge;
   win.incarnamindFiles = bridge;
+  win.reportError = () => undefined;
   Object.assign(globalThis, {
     window: win,
     document: dom,
@@ -45,6 +46,8 @@ function installDom() {
     Event: win.Event,
     MouseEvent: win.MouseEvent,
     MutationObserver: win.MutationObserver,
+    getComputedStyle:
+      win.getComputedStyle ?? (() => ({ opacity: "1", visibility: "visible", display: "block" })),
     IS_REACT_ACT_ENVIRONMENT: true,
     ResizeObserver: class {
       observe() {}
@@ -729,5 +732,256 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
     expect(container.textContent).not.toContain(translate("en", "privacy.intro"));
     expect(container.textContent).not.toContain(translate("en", "privacy.intro.usageData"));
     expect(container.textContent).not.toContain(translate("en", "privacy.aiUse.private"));
+  });
+
+  // protects=#4884: a descendant inside a Note's foot growing by a class change alone moves the Saved line (PageFootToast) with it while Note edits still trigger zero measurements; fails_when=watchPageFeet misses subtree class changes inside a foot
+  test("a class change inside a Note foot triggers measurement and moves PageFootToast (#4884)", async () => {
+    const { PageFootToast } = await import("../../src/renderer/src/components/PageFootToast");
+
+    let footHeight = 48;
+    const shell = document.createElement("div");
+    shell.getBoundingClientRect = () =>
+      ({ left: 0, right: 1200, top: 0, bottom: 800, width: 1200, height: 800 }) as DOMRect;
+    const col = document.createElement("div");
+    const scroller = document.createElement("div");
+    scroller.className = "mind-scroller";
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    scroller.appendChild(editor);
+    const foot = document.createElement("div");
+    foot.setAttribute("data-page-foot", "");
+    const askBox = document.createElement("div");
+    askBox.className = "note-ask-box";
+    foot.appendChild(askBox);
+    foot.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 1200,
+        top: 800 - footHeight,
+        bottom: 800,
+        width: 1200,
+        height: footHeight,
+      }) as DOMRect;
+    col.append(scroller, foot);
+    container.appendChild(shell);
+
+    const toastR = createRoot(shell);
+    try {
+      act(() => {
+        toastR.render(
+          createElement(PageFootToast, { shown: true }, createElement("span", null, "Saved")),
+        );
+      });
+      shell.insertBefore(col, shell.firstChild);
+      const wrapper = shell.lastElementChild as HTMLElement;
+      wrapper.getBoundingClientRect = () =>
+        ({ left: 500, right: 700, top: 700, bottom: 740, width: 200, height: 40 }) as DOMRect;
+
+      // Re-render to run watchPageFeet with `col` already inside `shell`.
+      act(() => {
+        toastR.render(
+          createElement(PageFootToast, { shown: false }, createElement("span", null, "Saved")),
+        );
+      });
+      act(() => {
+        toastR.render(
+          createElement(PageFootToast, { shown: true }, createElement("span", null, "Saved")),
+        );
+      });
+      expect(wrapper.style.bottom).toBe("60px");
+
+      // Grow the foot solely by toggling a class on its descendant (no ResizeObserver callback).
+      footHeight = 112;
+      await act(async () => {
+        askBox.classList.add("is-expanded");
+        await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(wrapper.style.bottom).toBe("124px");
+    } finally {
+      act(() => {
+        toastR.unmount();
+      });
+    }
+  });
+
+  // protects=#4884: if getPrivacySettings fails and never loads choices, PrivacySettings and AiUseSettings fall back to the unavailable wording rather than staying empty forever; fails_when=choices stays null and omits privacy.aiUse.private and privacy.intro
+  test.each(["en", "zh-CN"] as const)(
+    "PrivacySettings and AiUseSettings show unavailable wording when privacy choices fail to load (%s) (#4884)",
+    async (language) => {
+      await setLanguage(language);
+      const { useAppStore } = await import("../../src/renderer/src/store");
+      const { PrivacySettings } = await import("../../src/renderer/src/components/PrivacySettings");
+
+      useAppStore.setState({ privacy: null });
+      const never = () => new Promise(() => {});
+      bridgeOverrides.listRegisteredDataFlows = never;
+      bridgeOverrides.listNetworkTraffic = never;
+      bridgeOverrides.listTranscriptionServices = never;
+      bridgeOverrides.getPrivacySettings = () => Promise.reject(new Error("privacy read failed"));
+
+      await act(async () => {
+        root?.render(createElement(PrivacySettings));
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(container.textContent).toContain(translate(language, "privacy.intro"));
+      expect(container.textContent).toContain(translate(language, "privacy.aiUse.private"));
+      expect(container.textContent).not.toContain(
+        translate(language, "privacy.aiUse.private.usageData"),
+      );
+    },
+  );
+
+  // protects=#4884: watchPageFeet keeps watching a connected parent after its foot is removed so a returning foot is seen, and drops it once the parent leaves the container even if still connected elsewhere; fails_when=keptParents drops a connected parent early or leaks one moved outside container
+  test("watchPageFeet keeps parents when a foot is removed and drops them when moved outside container (#4884)", async () => {
+    const { watchPageFeet } = await import("../../src/renderer/src/pageFoot");
+    const host = document.createElement("div");
+    const outer = document.createElement("div");
+    const inner = document.createElement("div");
+    const foot = document.createElement("div");
+    foot.setAttribute("data-page-foot", "");
+    inner.appendChild(foot);
+    outer.appendChild(inner);
+    host.appendChild(outer);
+    container.appendChild(host);
+
+    let measures = 0;
+    const stop = watchPageFeet(host, () => {
+      measures += 1;
+    });
+    expect(measures).toBe(1);
+
+    // Removing the foot keeps `inner` watched while it stays inside `host`.
+    measures = 0;
+    foot.remove();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(1);
+
+    // A returning foot inside `inner` is detected immediately.
+    measures = 0;
+    const returned = document.createElement("div");
+    returned.setAttribute("data-page-foot", "");
+    inner.appendChild(returned);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(1);
+
+    // Removing the foot and moving `inner` into document.body (connected, but outside `host`) drops it from keptParents.
+    returned.remove();
+    document.body.appendChild(inner);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(inner.isConnected).toBe(true);
+    expect(host.contains(inner)).toBe(false);
+
+    measures = 0;
+    inner.appendChild(document.createElement("div"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(0);
+
+    inner.remove();
+    stop();
+  });
+
+  // protects=#4884: UndoPill at the window's bottom-left edge stays clear of non-overlapping feet, lifts above overlapping feet, and clamps inside the window's top edge when a foot is taller than the window; fails_when=UndoPill overlaps a bottom-left foot or is pushed off the top edge
+  test("UndoPill at the window's edge clears overlapping feet and clamps when the foot is tall (#4884)", async () => {
+    await setLanguage("en");
+    const { UndoPill } = await import("../../src/renderer/src/components/UndoPill");
+    const { SidebarControlContext } = await import(
+      "../../src/renderer/src/components/SidebarToggle"
+    );
+    const { useUndo } = await import("../../src/renderer/src/undo");
+
+    let cardHeight = 600;
+    let footTop = 540;
+    let footChildLeft = 400;
+    const footChildRight = 900;
+
+    const card = document.createElement("div");
+    card.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 1200,
+        top: 0,
+        bottom: cardHeight,
+        width: 1200,
+        height: cardHeight,
+      }) as DOMRect;
+    const foot = document.createElement("div");
+    foot.setAttribute("data-page-foot", "");
+    foot.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        right: 1200,
+        top: footTop,
+        bottom: cardHeight,
+        width: 1200,
+        height: Math.max(0, cardHeight - footTop),
+      }) as DOMRect;
+    const footInner = document.createElement("div");
+    footInner.getBoundingClientRect = () =>
+      ({
+        left: footChildLeft,
+        right: footChildRight,
+        top: footTop,
+        bottom: cardHeight,
+        width: footChildRight - footChildLeft,
+        height: Math.max(0, cardHeight - footTop),
+      }) as DOMRect;
+    foot.appendChild(footInner);
+    container.appendChild(card);
+
+    const makeLine = (id: number) => ({ id, note: () => "Renamed note" });
+    useUndo.setState({ line: makeLine(77), places: [] });
+
+    const cardRoot = createRoot(card);
+    try {
+      act(() => {
+        cardRoot.render(
+          createElement(
+            SidebarControlContext.Provider,
+            {
+              value: {
+                hidden: true,
+                peeking: false,
+                toggle: () => undefined,
+                takeRefocus: () => false,
+              },
+            },
+            createElement(UndoPill),
+          ),
+        );
+      });
+      card.insertBefore(foot, card.firstChild);
+      const anchor = card.querySelector<HTMLElement>('[data-testid="undo-pill-place"]');
+      if (!anchor) throw new Error("Missing undo-pill-place.");
+      anchor.getBoundingClientRect = () =>
+        ({ left: 8, right: 220, top: 552, bottom: 592, width: 212, height: 40 }) as DOMRect;
+
+      // 1. Foot content [400..900] does not overlap the pill at the left edge [8..220] -> stays at bottom edge.
+      act(() => {
+        useUndo.setState({ line: makeLine(78) });
+      });
+      expect(anchor.style.bottom).toBe("");
+
+      // 2. Foot content reaches into [160..900] -> overlaps pill [8..220] and lifts 60 + 8 = 68px.
+      footChildLeft = 160;
+      act(() => {
+        useUndo.setState({ line: makeLine(79) });
+      });
+      expect(anchor.style.bottom).toBe("68px");
+
+      // 3. Foot taller than the window (700px in a 500px window) -> clamped to 500 - 40 - 8 = 452px.
+      cardHeight = 500;
+      footTop = -200;
+      act(() => {
+        useUndo.setState({ line: makeLine(80) });
+      });
+      expect(anchor.style.bottom).toBe("452px");
+    } finally {
+      act(() => {
+        cardRoot.unmount();
+      });
+      useUndo.setState({ line: null, places: [] });
+    }
   });
 });
