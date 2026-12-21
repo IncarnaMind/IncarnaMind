@@ -243,7 +243,7 @@ describe("IncarnaMind's comments", () => {
     expect(comments).toContain("Quote not found in Tides, p. 1: “Neap tides are the highest.”");
     const [, second] = commented.document.match(/<w:p>[\s\S]*?<\/w:p>/g) ?? [];
     expect(second).toMatch(
-      /<w:commentRangeStart w:id="(\d+)"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="2"\/><\/w:r><w:commentRangeEnd w:id="\1"\/>/,
+      /<w:commentRangeStart w:id="(\d+)"\/><w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:footnoteReference w:id="2"\/><\/w:r><w:bookmarkEnd w:id="\2"\/><w:commentRangeEnd w:id="\1"\/>/,
     );
     expect(plain.files.has("word/comments.xml")).toBe(false);
   });

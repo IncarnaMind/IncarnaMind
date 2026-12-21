@@ -128,14 +128,29 @@ export function zipFingerprint(data: Uint8Array): string {
       throw new Error(`${name.toString("utf8")} isn't deflated as this Node deflates it.`);
     }
 
+    // Random `_im_<16 hex>` Citation bookmark names (#109) keep the same byte length; normalize
+    // after verifying the real entry's CRC and deflation so golden fingerprints stay deterministic.
+    let hashedContent = content;
+    let normalizedCrc: number | null = null;
+    if (name.toString("utf8") === "word/document.xml") {
+      const xml = content.toString("utf8");
+      const normalized = xml.replace(/\b_im_[0-9a-f]{16}\b/g, "_im_0000000000000000");
+      if (normalized !== xml) {
+        hashedContent = Buffer.from(normalized, "utf8");
+        normalizedCrc = crc32(hashedContent) >>> 0;
+      }
+    }
+
     const header = Buffer.from(bytes.subarray(local, local + localLength));
-    header.writeUInt32LE(content.length, 18);
-    hash.update(header).update(content);
+    header.writeUInt32LE(hashedContent.length, 18);
+    if (normalizedCrc !== null) header.writeUInt32LE(normalizedCrc, 14);
+    hash.update(header).update(hashedContent);
     const record = Buffer.from(bytes.subarray(central, central + centralLength));
-    record.writeUInt32LE(content.length, 20);
+    record.writeUInt32LE(hashedContent.length, 20);
     record.writeUInt32LE(canonical, 42);
+    if (normalizedCrc !== null) record.writeUInt32LE(normalizedCrc, 16);
     centrals.push(record);
-    canonical += localLength + content.length;
+    canonical += localLength + hashedContent.length;
     local += localLength + compressed.length;
     central += centralLength;
   }

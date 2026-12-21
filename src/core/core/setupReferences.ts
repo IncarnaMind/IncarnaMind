@@ -112,6 +112,7 @@ export function setupReferences(ctx: Stage16) {
     log: adapters.log ?? silentLogger,
     canConvert: async () =>
       adapters.officeConverter ? await adapters.officeConverter.available() : false,
+    recheckCitation: (input) => ctx.recheckIn(input),
   });
   bind({ wordImports });
   wordImports.resume();

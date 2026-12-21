@@ -145,11 +145,22 @@ async function savedFile(saved: Saved) {
 }
 
 /** Every part but the file's dates: what the words, pictures and footnotes are written as. */
-const bodyParts = (files: Map<string, Buffer>) =>
+const bodyParts = (files: Map<string, Buffer>, stripCitationBookmarks = false) =>
   Object.fromEntries(
     [...files]
       .filter(([name]) => !name.startsWith("docProps/"))
-      .map(([name, bytes]) => [name, bytes.toString("base64")]),
+      .map(([name, bytes]) => {
+        if (!stripCitationBookmarks || name !== "word/document.xml") {
+          return [name, bytes.toString("base64")];
+        }
+        const stripped = bytes
+          .toString("utf8")
+          .replace(
+            /<w:bookmarkStart w:id="(\d+)" w:name="_im_[0-9a-f]{16}"\/>([\s\S]*?)<w:bookmarkEnd w:id="\1"\/>/g,
+            "$2",
+          );
+        return [name, Buffer.from(stripped, "utf8").toString("base64")];
+      }),
   );
 
 /** Export › Word's choices of the User's, without what an agent's file never holds. */
@@ -414,7 +425,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       }),
     );
     const exported = unzip((await core.exportMind(mindId, await agentChoices(core))).data);
-    expect(bodyParts(file.files)).toEqual(bodyParts(exported));
+    expect(bodyParts(file.files)).toEqual(bodyParts(exported, true));
   });
 
   // protects=a Note with headings, a table, a picture, a chart and Citations, all of it the agent's to read, gives the body Export › Word writes, part for part (#3751); fails_when=a heading, a cell, the picture, the chart's drawing or a footnote differs from Export › Word's
@@ -711,7 +722,7 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       }),
     );
     const exported = unzip((await core.exportMind(mindId, await agentChoices(core))).data);
-    expect(bodyParts(file.files)).toEqual(bodyParts(exported));
+    expect(bodyParts(file.files)).toEqual(bodyParts(exported, true));
 
     const which = "只给其中一个：笔记的 mindId，或你的文字 markdown。";
     expect(refusal(await save(agent, { title: "港口简报" }))).toBe(which);

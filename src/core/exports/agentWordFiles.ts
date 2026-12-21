@@ -239,7 +239,7 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
           });
         }
         const mind: Mind = {
-          id: deps.newId(),
+          id: source.kind === "note" ? source.mindId : deps.newId(),
           title: source.title,
           autoTitle: "",
           kind: DEFAULT_MIND_KIND,

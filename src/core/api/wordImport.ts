@@ -241,6 +241,13 @@ export interface WordImportReport {
   footnotes?: number;
   endnotes?: number;
   pageBreaks?: number;
+  /** Citations restored from a Word file IncarnaMind saved (#109); absent when the file held none. */
+  citations?: {
+    restored: number;
+    changed: number;
+    unknown: number;
+    tracked: number;
+  };
 }
 
 /**
