@@ -10,7 +10,7 @@ import type { ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
+import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import { HOSTED_RUN_ENV } from "../shared/agentSocket";
 import { MAX_LINE_BYTES, object, processes, readJsonLines, wholeTree } from "./agentCommand";
 import { backgroundWork } from "./claudeBackgroundWork";
@@ -517,7 +517,7 @@ function readOwnTurn(
             });
           }
           prompted = true;
-          write(stdin, claudeUserMessage(turn.deliverPrompt ? turn.deliverPrompt() : turn.prompt));
+          write(stdin, claudeUserMessage(deliverTurnPrompt(turn, "Claude Code")));
           for (const each of held.splice(0)) send(each.id, each.prompt);
           if (own.modes) {
             stopHearing = own.modes.hear((mode) => {

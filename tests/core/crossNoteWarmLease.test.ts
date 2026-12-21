@@ -1,6 +1,10 @@
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import {
+  retireStaleWarmLeases,
+  type ScopedWarmLease,
+} from "../../src/core/agents/conversationLease";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -203,5 +207,50 @@ describe("Cross-Note warm lease retirement (#4272)", () => {
       hung.resolve();
       h.core.close();
     }
+  });
+
+  // protects=retireStaleWarmLeases calls closeWarm once when multiple stale leases exist for other Notes on the same conversation and zero times when none exist (#4253 item 5); fails_when=closeWarm is called per stale entry or when no stale entries exist
+  test("retireStaleWarmLeases invokes closeWarm once across multiple stale entries and never for zero (#4253)", async () => {
+    const mk = (mindId: string): ScopedWarmLease => ({
+      key: `claude-code:p1:c1:${mindId}`,
+      pairingId: "p1",
+      client: "claude-code",
+      conversationId: "c1",
+      mindId,
+      inUse: false,
+      idleTimer: null,
+    });
+    const pending = new Map<string, Promise<void>>();
+    const closedEntries: string[] = [];
+    const closeWarm = vi.fn(async () => {});
+
+    // Zero stale leases -> closeWarm is not called.
+    const none = retireStaleWarmLeases(
+      [mk("m-target")],
+      pending,
+      { pairingId: "p1", client: "claude-code", conversationId: "c1", mindId: "m-target" },
+      async (e) => {
+        closedEntries.push(e.mindId);
+      },
+      closeWarm,
+    );
+    expect(none).toEqual({ busy: false, retiring: null });
+    expect(closeWarm).toHaveBeenCalledTimes(0);
+    expect(closedEntries).toEqual([]);
+
+    // Two stale leases on other Notes of the same conversation -> both entries closed, closeWarm called once.
+    const two = retireStaleWarmLeases(
+      [mk("m-old-1"), mk("m-old-2"), mk("m-target")],
+      pending,
+      { pairingId: "p1", client: "claude-code", conversationId: "c1", mindId: "m-target" },
+      async (e) => {
+        closedEntries.push(e.mindId);
+      },
+      closeWarm,
+    );
+    expect(two.busy).toBe(false);
+    if (!two.busy) await two.retiring;
+    expect(closedEntries).toEqual(["m-old-1", "m-old-2"]);
+    expect(closeWarm).toHaveBeenCalledTimes(1);
   });
 });

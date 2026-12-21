@@ -69,12 +69,23 @@ function transcriptLinesFromFiles(prompt, targetCount) {
     const path = rel && join(process.cwd(), rel.startsWith(`${dir}/`) ? rel : join(dir, rel));
     if (path && existsSync(path)) text = readFileSync(path, "utf8");
   }
-  return text
-    .split("\n")
-    .map((line) => line.replace(SPEAKER_RE, "").replace(/\s+/g, " ").trim())
-    .filter((quote) => quote.length >= 4 && !quote.startsWith("#") && !quote.startsWith("["))
-    .slice(0, targetCount)
-    .map((quote) => ({ handle: "", quote }));
+  const quotes = [];
+  for (const rawLine of text.split("\n")) {
+    const stripped = rawLine
+      .trim()
+      .replace(/^\[[^\]]+\]\s*/, "")
+      .replace(HANDLE_RE, " ")
+      .replace(SPEAKER_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (stripped.length < 4 || stripped.startsWith("#")) continue;
+    const sentences = splitCleanSentences(stripped);
+    for (const sentence of sentences.length > 0 ? sentences : [stripped]) {
+      quotes.push({ handle: "", quote: sentence });
+      if (quotes.length >= targetCount) return quotes;
+    }
+  }
+  return quotes;
 }
 
 function extractTrailingJson(prompt) {
@@ -375,14 +386,10 @@ export function answerToolFreeMeetingPrompt(prompt, control = {}) {
 
 /** Handles sealed --restricted Note Check turns via check_mind_yourself + report_check. */
 export async function runSealedNoteCheck({ prompt, callTool, finish }) {
-  let mindId =
+  const mindId =
     prompt.match(/mindId["':\s]+([0-9a-f-]{36})/i)?.[1] ??
     prompt.match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1] ??
     "";
-  if (!mindId) {
-    const listed = await callTool("list_minds", {});
-    mindId = listed?.minds?.[0]?.id ?? "";
-  }
   if (!mindId) {
     finish("No Note found to check.");
     return;
@@ -420,48 +427,8 @@ export async function runSealedNoteCheck({ prompt, callTool, finish }) {
   finish(`Checked ${totalMarked} sentence(s) in the Note.`);
 }
 
-async function collectTranscriptHandles(callTool, documentId, targetCount, prompt) {
-  const fromFiles = transcriptLinesFromFiles(prompt, targetCount);
-  if (fromFiles) return fromFiles;
-  const handles = [];
-  const seen = new Set();
-  let from;
-  for (let page = 0; page < 40 && handles.length < targetCount; page++) {
-    const read = await callTool("read_passages", {
-      documentId,
-      cited: true,
-      ...(from !== undefined ? { from } : {}),
-    });
-    const passages = Array.isArray(read?.passages) ? read.passages : [];
-    for (const p of passages) {
-      const text = String(p.text ?? "");
-      for (const rawLine of text.split("\n")) {
-        const matches = [...rawLine.matchAll(HANDLE_RE)];
-        for (let i = 0; i < matches.length; i++) {
-          const m = matches[i];
-          const handle = m[0];
-          if (seen.has(handle)) continue;
-          const start = (m.index ?? 0) + handle.length;
-          const end =
-            i + 1 < matches.length ? (matches[i + 1].index ?? rawLine.length) : rawLine.length;
-          const quote = rawLine
-            .slice(start, end)
-            .replace(SPEAKER_RE, "")
-            .replace(/\s+/g, " ")
-            .trim();
-          if (quote.length < 4) continue;
-          seen.add(handle);
-          handles.push({ handle, quote });
-          if (handles.length >= targetCount) break;
-        }
-        if (handles.length >= targetCount) break;
-      }
-      if (handles.length >= targetCount) break;
-    }
-    if (!read?.next) break;
-    from = read.next;
-  }
-  return handles;
+async function collectTranscriptHandles(targetCount, prompt) {
+  return transcriptLinesFromFiles(prompt, targetCount) ?? [];
 }
 
 /** Extracts template section headings from an own-AI Write notes prompt, if a template was chosen (#4270). */
@@ -512,7 +479,7 @@ function isSubstantiveQuote(quote) {
   return bigrams >= 2;
 }
 
-/** Fills a meeting Note from its saved Transcript Document using real [:P.Sxx] handles. */
+/** Fills a meeting Note from its saved Transcript file on the files path (#4392). */
 export async function runMeetingFill({
   prompt,
   scenario,
@@ -524,20 +491,7 @@ export async function runMeetingFill({
   markStage,
   waitGate,
 }) {
-  let mindId = targetMindId || prompt.match(/mindId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
-  let documentId = scenario.docId || prompt.match(/documentId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
-
-  if (!mindId || !documentId) {
-    const listed = await callTool("list_minds", {});
-    const allMinds = Array.isArray(listed?.folders)
-      ? listed.folders.flatMap((f) => (Array.isArray(f.minds) ? f.minds : []))
-      : [];
-    const target = (mindId ? allMinds.find((m) => m.id === mindId) : allMinds[0]) ?? allMinds[0];
-    if (!mindId) mindId = target?.id ?? "";
-    if (!documentId) {
-      documentId = target?.meeting?.transcript ?? target?.voiceMemo?.transcript ?? "";
-    }
-  }
+  const mindId = targetMindId || prompt.match(/mindId[:\s"']+([0-9a-f-]{36})/i)?.[1] || "";
 
   const explicitTarget =
     scenario.targetCitations !== undefined
@@ -546,15 +500,7 @@ export async function runMeetingFill({
         ? Number(process.env.STRESS_TARGET_CITATIONS)
         : null;
   const targetCitations = explicitTarget ?? 12;
-  const handles =
-    documentId || prompt.includes("<preloaded-transcript-data>")
-      ? await collectTranscriptHandles(
-          callTool,
-          documentId,
-          Math.max(targetCitations * 2, 16),
-          prompt,
-        )
-      : [];
+  const handles = await collectTranscriptHandles(Math.max(targetCitations * 2, 16), prompt);
   const seenQuotes = new Set();
   const uniqueHandles = [];
   for (const h of handles) {
@@ -568,7 +514,9 @@ export async function runMeetingFill({
     uniqueHandles.push(h);
   }
   const substantive = uniqueHandles.filter((h) => isSubstantiveQuote(h.quote));
-  const pool = substantive.length > 0 ? substantive : uniqueHandles;
+  const checkable = substantive.filter((h) => !/[?？]$|^\s*thanks\b/i.test(h.quote.trim()));
+  const pool =
+    checkable.length > 0 ? checkable : substantive.length > 0 ? substantive : uniqueHandles;
 
   const userRequest =
     prompt.match(/the User's request:\s*([^\n]*)/)?.[1] ?? prompt.trim().split("\n").at(-1) ?? "";
