@@ -106,6 +106,8 @@ export interface SearchEmbedder {
    * doesn't embed queries. The rest is the model the User would turn on.
    */
   enabled(): boolean;
+  /** Whether embedding queries stays on this computer (built-in or local server, never cloud). */
+  isLocal?(): boolean;
   /** The model vectors come from: recorded with them. Changes when the User switches. */
   readonly id: string;
   /** How many Passages one `embedPassages` call takes. */
@@ -472,8 +474,13 @@ export function createActiveEmbedding(options: {
     }
   }
 
+  const activeService = () => {
+    const p = stored();
+    return p ? embeddingServiceFor(p.kind, p.baseUrl) : null;
+  };
   const model: SearchEmbedder = {
     enabled,
+    isLocal: () => activeService() === null,
     get id() {
       return current.id;
     },
@@ -486,10 +493,10 @@ export function createActiveEmbedding(options: {
     embedPassages: (documentName, texts) => current.embedPassages(documentName, texts),
     embedQuery: (query, background) => current.embedQuery(query, background),
     notReadyError: () => current.notReadyError(),
-    onReady(listener) {
+    onReady: (listener) => {
       readyListeners.add(listener);
     },
-    onSwitch(listener) {
+    onSwitch: (listener) => {
       switchListeners.add(listener);
     },
   };
@@ -498,8 +505,7 @@ export function createActiveEmbedding(options: {
     id: "embeddings",
     sends: EMBEDDINGS_FLOW_SENDS,
     async services() {
-      const provider = stored();
-      const service = provider && embeddingServiceFor(provider.kind, provider.baseUrl);
+      const service = activeService();
       return service ? [service] : [];
     },
   });
@@ -509,25 +515,15 @@ export function createActiveEmbedding(options: {
 
     /** The provider in use, as the public interface describes it: "off" while embeddings are. */
     async provider(): Promise<EmbeddingProvider> {
-      if (!enabled()) {
-        return {
-          kind: "off",
-          baseUrl: null,
-          modelId: "",
-          hasApiKey: false,
-          dimensions: null,
-          service: null,
-        };
-      }
+      const local = { baseUrl: null, hasApiKey: false, service: null };
+      if (!enabled()) return { kind: "off", modelId: "", dimensions: null, ...local };
       const provider = stored();
       if (!provider) {
         return {
           kind: "built-in",
-          baseUrl: null,
           modelId: builtIn.status().name,
-          hasApiKey: false,
           dimensions: builtIn.dimensions,
-          service: null,
+          ...local,
         };
       }
       return {

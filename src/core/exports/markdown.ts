@@ -30,8 +30,17 @@ import { changedContent, changeEnding, changeSpans } from "../shownChanges";
 import { markRun } from "./citations";
 import type { ExportLabels } from "./labels";
 import { createMarkdownFootnotes, type MarkdownFootnotes } from "./markdownFootnotes";
+import {
+  codeSpan,
+  delimiter,
+  escapeLineStart,
+  type MarkdownBlockRange,
+  notCriticMarkup,
+  renderTopBlocksWithRanges,
+} from "./markdownRanges";
 import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
 
+export type { MarkdownBlockRange };
 export type MarkdownLabels = ExportLabels;
 
 interface Context {
@@ -56,6 +65,7 @@ export interface MarkdownExport {
   text: string;
   pictures: MarkdownPicture[];
   footnotes: number;
+  blockRanges?: ReadonlyMap<string, MarkdownBlockRange>;
 }
 
 export interface MarkdownOptions {
@@ -76,6 +86,8 @@ export interface MarkdownOptions {
    * not what it cites (#335).
    */
   citations?: false;
+  /** Record 1-based inclusive line ranges for top-level Blocks carrying `blockId` (#4854). */
+  blockRanges?: boolean;
 }
 
 export function renderMarkdown(
@@ -99,15 +111,24 @@ export function renderMarkdown(
     options.agent === true,
   );
   const parts: string[] = [];
-  if (title) parts.push(`# ${escapeMarkdownText(title, false)}`);
-  const body = writer.blocks(blocks, { table: false });
+  const titlePart = title ? `# ${escapeMarkdownText(title, false)}` : null;
+  if (titlePart !== null) parts.push(titlePart);
+  const ranged = options.blockRanges
+    ? renderTopBlocksWithRanges(blocks, (each) => writer.renderTopBlock(each), titlePart)
+    : null;
+  const body = ranged ? ranged.body : writer.blocks(blocks, { table: false });
   if (body) parts.push(body);
   if (writer.endnotes.length > 0) {
     parts.push(`# ${escapeMarkdownText(labels.endnotes, false)}`);
     for (const { label, text } of writer.endnotes) parts.push(`<sup>${label}</sup> ${text}`);
   }
   if (footnotes.count() > 0) parts.push(footnotes.render());
-  return { text: `${parts.join("\n\n")}\n`, pictures, footnotes: footnotes.count() };
+  return {
+    text: `${parts.join("\n\n")}\n`,
+    pictures,
+    footnotes: footnotes.count(),
+    ...(ranged && { blockRanges: ranged.blockRanges }),
+  };
 }
 
 /**
@@ -233,6 +254,10 @@ class MarkdownWriter {
     /** See `MarkdownOptions.agent`. */
     private readonly agent = false,
   ) {}
+
+  renderTopBlock(block: Block): string {
+    return this.block(block, { table: false });
+  }
 
   blocks(blocks: readonly Block[], context: Context): string {
     return blocks
@@ -513,7 +538,9 @@ class MarkdownWriter {
         for (const mark of toOpen) out += openingDelimiter(mark);
         open = [...open, ...toOpen];
       }
-      out += item.marks.code ? codeSpan(text, context) : escapeMarkdownText(text, context.table);
+      out += item.marks.code
+        ? codeSpan(text, context.table)
+        : escapeMarkdownText(text, context.table);
     }
     closeFrom(0);
     return out;
@@ -562,20 +589,6 @@ class MarkdownWriter {
   }
 }
 
-/** A column's cell in a table's delimiter row, which says how the column is aligned. */
-function delimiter(align: TableAlign | undefined): string {
-  switch (align) {
-    case "left":
-      return ":---";
-    case "center":
-      return ":---:";
-    case "right":
-      return "---:";
-    default:
-      return "---";
-  }
-}
-
 type OpenMark =
   | { kind: "link"; href: string }
   | { kind: "bold" | "italic" | "strike" | "highlight" };
@@ -611,33 +624,4 @@ function openingDelimiter(mark: OpenMark): string {
 
 function closingDelimiter(mark: OpenMark): string {
   return mark.kind === "link" ? `](${destination(mark.href)})` : openingDelimiter(mark);
-}
-
-/** Text with CriticMarkup's delimiters escaped, so only the writer opens or closes a change or its note. */
-const notCriticMarkup = (text: string) =>
-  text.replace(/\{(?=\+\+|--|>>|~~|==)/g, "\\{").replace(/(\+\+|--|<<|~~|==)\}/g, "$1\\}");
-
-function codeSpan(text: string, context: Context): string {
-  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longest + 1);
-  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
-  const code = context.table ? text.replace(/\|/g, "\\|") : text;
-  return `${fence}${pad}${code}${pad}${fence}`;
-}
-
-/**
- * Escapes what would start a heading, a quote, a list or a thematic break at
- * the start of a line of a paragraph.
- */
-function escapeLineStart(line: string): string {
-  const indent = /^ {0,3}/.exec(line)?.[0] ?? "";
-  const rest = line.slice(indent.length);
-  // "#" headings, ">" quotes, "-" and "+" list items.
-  if (/^(#{1,6}|[+-])([ \t]|$)/.test(rest) || rest.startsWith(">")) return `${indent}\\${rest}`;
-  // A line of "-" or "=" under a paragraph's text makes it a heading, or a thematic break.
-  if (/^(-+|=+)[ \t]*$/.test(rest)) return `${indent}\\${rest}`;
-  // "1." and "1)" ordered list items.
-  const ordered = /^(\d{1,9})[.)]([ \t]|$)/.exec(rest);
-  if (ordered?.[1]) return `${indent}${ordered[1]}\\${rest.slice(ordered[1].length)}`;
-  return line;
 }
