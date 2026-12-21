@@ -65,7 +65,6 @@ import { createElement, nodeOf } from "../answers/blocks";
 import {
   closingDollar,
   emphasisOf,
-  escapeEmphasis,
   markdownToBlocks,
   withoutEmphasisEscapes,
 } from "../answers/markdown";
@@ -829,7 +828,7 @@ export function namedNote(
       ...(added ? { yours: "added" as const } : taken && { yours: "removed" as const }),
       ...takesOf(table),
     });
-    places.push(topOf(table, tops));
+    places.push(tops.get(topElement(table)) ?? 0);
   };
   for (const { element, whole, busy } of namedBlocks(blocks)) {
     const inTable = whole === null ? enclosingTable(element) : null;
@@ -913,7 +912,7 @@ export function namedNote(
     byId.set(blockId, namedParagraph);
     const table = enclosingTable(element);
     if (table) tableFor.set(blockId, table);
-    places.push(topOf(element, tops));
+    places.push(tops.get(topElement(element)) ?? 0);
   }
   const status = (paragraph: NamedParagraph) => {
     if (paragraph.yours || paragraph.held === null) return null;
@@ -1372,15 +1371,12 @@ function tableOf(element: Y.XmlElement): Y.XmlElement | null {
   return top.nodeName === "table" ? top : null;
 }
 
-/** The place among the Note's top-level Blocks of the one an element is in. */
+/** The Note's top-level Block an element is in. */
 function topElement(element: Y.XmlElement): Y.XmlElement {
   let top: Y.XmlElement = element;
   while (top.parent instanceof Y.XmlElement) top = top.parent;
   return top;
 }
-
-const topOf = (element: Y.XmlElement, tops: ReadonlyMap<unknown, number>): number =>
-  tops.get(topElement(element)) ?? 0;
 
 const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
 const EMPTY_WRAPPERS: ReadonlySet<string> = new Set([
@@ -1651,10 +1647,12 @@ function rewriteText(
       placed.push(`[${next}]`);
       return `[${next}]`;
     };
-    const rewriteUserName = options.userName == null ? null : escapeEmphasis(options.userName);
     const plain = (piece: string) => {
       const cleaned = keepRemovedTag(unescapeHandles(unescapeNames(piece)));
-      return shownWithUserName(cleaned, rewriteUserName, false, options.userNameOptions);
+      return shownWithUserName(cleaned, options.userName ?? null, false, {
+        ...options.userNameOptions,
+        format: "emphasis",
+      });
     };
     const words = (part: string, guardWords: (piece: string) => string) => {
       let out = "";

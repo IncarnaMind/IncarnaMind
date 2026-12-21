@@ -1771,4 +1771,60 @@ describe("Short Citation handles in a streamed Note draft (#4153)", () => {
     expect(editor.view.dom.dataset.streamedDraft).toBeUndefined();
     expect(frame.dataset.streamedDraft).toBeUndefined();
   });
+
+  // protects=#4893: a full-text replacement on an existing streamed draft part resets the rendered widget cleanly so earlier words (spacing shifts or mid-stream Settings name changes) update in place without losing words
+  it("replaces an existing draft part in place when an incoming delta carries full text (#4893)", () => {
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Notes" }] },
+    ]);
+    const { host } = mountEditor("mind-replace-text", doc);
+
+    emit({
+      kind: "delta",
+      draftId: "c1:name",
+      conversationId: "c1",
+      mindId: "mind-replace-text",
+      mode: "apply",
+      parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "由**" }],
+    });
+    expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toContain("由");
+
+    emit({
+      kind: "delta",
+      draftId: "c1:name",
+      conversationId: "c1",
+      mindId: "mind-replace-text",
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "end" },
+          remove: false,
+          text: "由 **Dana** 负责草稿",
+        },
+      ],
+    });
+    expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
+      "由 Dana 负责草稿",
+    );
+
+    emit({
+      kind: "delta",
+      draftId: "c1:name",
+      conversationId: "c1",
+      mindId: "mind-replace-text",
+      mode: "apply",
+      parts: [
+        {
+          index: 0,
+          anchor: { kind: "end" },
+          remove: false,
+          text: "由 **Morgan** 负责草稿",
+        },
+      ],
+    });
+    expect(host.querySelector('[data-testid="streamed-draft"]')?.textContent).toBe(
+      "由 Morgan 负责草稿",
+    );
+  });
 });
