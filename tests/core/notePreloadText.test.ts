@@ -4,7 +4,9 @@
  *   propose_changes directly without calling read_mind.
  * - Stale version after User typing is refused without overwriting User text.
  * - Notes over MAX_PRELOADED_NOTE_CHARS send whole paragraphs around the selection or cursor.
- * - Follow-ups send an unchanged one-liner with version when unchanged, or fresh text when changed.
+ * - Follow-ups always carry the Note's current text at delivery (never an "unchanged" shortcut).
+ * - App-given Note text leaves the AI's last-change anchor alone for bare ¶+.
+ * - Byte-limit fitting drops Note text before Transcript on limited programs (Antigravity).
  * - Walled Folders, unshared Folders, mid-delivery reach loss, and failed starts never leak text
  *   or write false read_mind Activity.
  * - Built-in examples are not counted in INDEX.txt as "Documents outside your shared Folders".
@@ -18,6 +20,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { MAX_PRELOADED_NOTE_CHARS, NOTE_DATA_TAG } from "../../src/core/agents/preloadedRequest";
+import { NO_PRELOADS, preloadsThatFit } from "../../src/core/agents/requestPreloads";
 import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createFakeCloud } from "../../src/core/transcription/fakeCloud";
@@ -440,6 +443,8 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     });
     const pSel = prompts[0] ?? "";
     expect(pSel).toContain("around the selection");
+    expect(pSel).toMatch(/¶\d+–¶\d+ of ¶40, version /);
+    expect(pSel).not.toContain("of ¶0–¶40");
     expect(pSel).toContain("read_mind (named) for the rest");
     const dataSel = extractPreloadedNote(pSel);
     expect(dataSel).not.toBeNull();
@@ -451,6 +456,70 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     await resolveChanges(client, "accept");
     expect(paragraphTexts(client)[24]).toBe("Edited target paragraph.");
 
+    // Selecting all 40 paragraphs overflows the 12,000-char window: label omits "around the selection"
+    // and names the actual slice ("¶1–¶… of ¶40").
+    editedTarget = "";
+    const allSelected = Array.from({ length: 40 }, (_, i) => ({
+      blockId: String(readMind(client).child(i).attrs.id ?? ""),
+      before: "",
+      after: "",
+    }));
+    await askAndWait({
+      mindId: mind.id,
+      pairingId: pairing.id,
+      conversationId: null,
+      words: "Tighten everything",
+      quote: "Paragraph 1:",
+      selection: allSelected,
+    });
+    const pAll = prompts[1] ?? "";
+    expect(pAll).not.toContain("around the selection");
+    expect(pAll).toMatch(/Part of this note \(¶\d+–¶\d+ of ¶40, version /);
+
+    // Partial window is never recorded as the whole Note read: editing outside the window is refused.
+    let unreadRefused = false;
+    const hPart = await setupHarness(async (request, delivered) => {
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      if (!preloaded) return { kind: "failed", reason: "other" };
+      const agent = await connectLegacyAgent(request.server);
+      try {
+        const res = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: preloaded.mindId,
+            version: preloaded.version,
+            changes: [{ paragraph: "¶40", text: "Blind edit outside window." }],
+          },
+        })) as { isError?: boolean };
+        unreadRefused = res.isError === true;
+      } finally {
+        await agent.close();
+      }
+      return { kind: "finished", reply: "Refused." };
+    });
+    const partMind = await hPart.core.createMind({
+      title: "Partial Read",
+      folderId: hPart.folder.id,
+    });
+    const cp = await connectToMind(hPart.core, partMind.id);
+    writeMind(
+      cp,
+      Array.from({ length: 40 }, (_, i) =>
+        note(`Section ${i + 1}: ${"word ".repeat(85)}end-${i + 1}.`),
+      ),
+    );
+    await cp.settled();
+    await hPart.askAndWait({
+      mindId: partMind.id,
+      pairingId: hPart.pairing.id,
+      words: "Edit the last paragraph",
+      caret: "Section 1:",
+    });
+    expect(unreadRefused).toBe(true);
+    expect(paragraphTexts(cp)[39]).toContain("Section 40:");
+    await hPart.core.close();
+
     editedTarget = "";
     await askAndWait({
       mindId: mind.id,
@@ -459,7 +528,7 @@ describe("Send the Note's text with a request from it (#4852)", () => {
       words: "Check this section",
       caret: "Paragraph 38:",
     });
-    const pCaret = prompts[1] ?? "";
+    const pCaret = prompts[2] ?? "";
     expect(pCaret).toContain("around the cursor");
     const dataCaret = extractPreloadedNote(pCaret);
     expect(dataCaret?.markdown.length).toBeLessThanOrEqual(MAX_PRELOADED_NOTE_CHARS);
@@ -470,97 +539,519 @@ describe("Send the Note's text with a request from it (#4852)", () => {
     await core.close();
   });
 
-  it("follow-up in the same conversation sends an unchanged one-liner when unchanged and resends text when changed", async () => {
-    let lastVersion = "";
-    let turnIndex = 0;
-    const { core, folder, pairing, prompts, askAndWait } = await setupHarness(
-      async (request, delivered) => {
-        const idx = turnIndex++;
-        const preloaded = extractPreloadedNote(delivered);
-        if (preloaded) lastVersion = preloaded.version;
-        if (idx === 1) {
-          const match = /unchanged since you last saw it \(version ([^)]+)\)/.exec(delivered);
-          expect(match?.[1]).toBe(lastVersion);
-          const agent = await connectLegacyAgent(request.server);
-          try {
-            await agent.callTool({
-              name: "propose_changes",
-              arguments: {
-                mindId: delivered.match(/mindId: ([^)]+)\)/)?.[1] ?? "",
-                version: match?.[1] ?? "",
-                changes: [{ paragraph: "¶1", text: "AI edited on turn 2." }],
-              },
-            });
-          } finally {
-            await agent.close();
-          }
-        }
-        return { kind: "finished", reply: `Reply ${idx}.` };
-      },
-    );
+  it("every follow-up carries current Note text so User words are never overwritten across all five review scenarios", async () => {
+    const firstParagraphOf = (markdown: string, num: number): string => {
+      const re = new RegExp(`^¶${num}\\s+(.*)$`, "m");
+      return re.exec(markdown)?.[1]?.trim() ?? "";
+    };
 
-    const mind = await core.createMind({ title: "Follow-up Note", folderId: folder.id });
+    // 1. Queued/steered request whose earlier turn fails hands on with fresh Note text.
+    let turn1Release: () => void = () => {};
+    let turn1Started: () => void = () => {};
+    const t1StartPromise = new Promise<void>((r) => {
+      turn1Started = r;
+    });
+    const t1Gate = new Promise<void>((r) => {
+      turn1Release = r;
+    });
+    let callCount1 = 0;
+    const h1 = await setupHarness(async (request, delivered) => {
+      callCount1 += 1;
+      if (callCount1 === 1) {
+        request.own?.meanwhile?.(() => {
+          // Steer refused: do not take the queued request; finish turn 1 so it hands on to a new run.
+        });
+        turn1Started();
+        await t1Gate;
+        return { kind: "finished", reply: "Turn 1 finished without taking steer." };
+      }
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      expect(delivered).not.toContain("unchanged since you last saw it");
+      if (!preloaded) return { kind: "failed", reason: "other" };
+      const p1 = firstParagraphOf(preloaded.markdown, 1);
+      const agent = await connectLegacyAgent(request.server);
+      try {
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: preloaded.mindId,
+            version: preloaded.version,
+            changes: [{ paragraph: "¶1", text: `${p1} [reviewed]` }],
+          },
+        });
+      } finally {
+        await agent.close();
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const m1 = await h1.core.createMind({ title: "Steer Requeue", folderId: h1.folder.id });
+    const c1 = await connectToMind(h1.core, m1.id);
+    writeMind(c1, [note("User draft v1.")]);
+    await c1.settled();
+    const s1 = await h1.core.askInNote({
+      mindId: m1.id,
+      pairingId: h1.pairing.id,
+      words: "First request",
+    });
+    expect(s1.kind).toBe("started");
+    await t1StartPromise;
+    writeMind(c1, [note("User kept words v2.")]);
+    await c1.settled();
+    const s2 = await h1.core.askInNote({
+      mindId: m1.id,
+      pairingId: h1.pairing.id,
+      conversationId: s1.kind === "started" ? s1.conversationId : undefined,
+      words: "Tag paragraph 1",
+    });
+    expect(s2.kind).toBe("sent");
+    const s2Done = new Promise<void>((resolve) => {
+      const off = h1.core.on("agents.noteTurn", (e) => {
+        if (s2.kind === "sent" && e.turnId === s2.turnId && e.state === "landed") {
+          off();
+          resolve();
+        }
+      });
+    });
+    if (s1.kind === "started" && s2.kind === "sent") {
+      await h1.core.sendNowInNote(s1.conversationId, s2.turnId);
+    }
+    turn1Release();
+    await s2Done;
+    await resolveChanges(c1, "accept");
+    expect(paragraphTexts(c1)).toEqual(["User kept words v2. [reviewed]"]);
+    await h1.core.close();
+
+    // 2. Delivered turn fails after receiving text, then Turn 3 resumes and still receives full text.
+    let callCount2 = 0;
+    const h2 = await setupHarness(async (request, delivered) => {
+      callCount2 += 1;
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      expect(delivered).not.toContain("unchanged since you last saw it");
+      if (callCount2 === 2) return { kind: "failed", reason: "other" };
+      if (callCount2 === 3 && preloaded) {
+        const p1 = firstParagraphOf(preloaded.markdown, 1);
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1", text: `${p1} (checked)` }],
+            },
+          });
+        } finally {
+          await agent.close();
+        }
+      }
+      return { kind: "finished", reply: `Turn ${callCount2}.` };
+    });
+    const m2 = await h2.core.createMind({ title: "Resume Fail", folderId: h2.folder.id });
+    const c2 = await connectToMind(h2.core, m2.id);
+    writeMind(c2, [note("User's exact wording.")]);
+    await c2.settled();
+    const t2a = await h2.askAndWait({ mindId: m2.id, pairingId: h2.pairing.id, words: "Read" });
+    const t2b = await h2.askAndWait({
+      mindId: m2.id,
+      pairingId: h2.pairing.id,
+      conversationId: t2a.conversationId,
+      words: "Will fail",
+    });
+    expect(t2b.end.state).toBe("failed");
+    await h2.askAndWait({
+      mindId: m2.id,
+      pairingId: h2.pairing.id,
+      conversationId: t2a.conversationId,
+      words: "Try again",
+    });
+    await resolveChanges(c2, "accept");
+    expect(paragraphTexts(c2)).toEqual(["User's exact wording. (checked)"]);
+    await h2.core.close();
+
+    // 3. AI edits ¶1 while User edits ¶2; Turn 2 carries current ¶2 so AI preserves User's ¶2.
+    let c3!: Awaited<ReturnType<typeof connectToMind>>;
+    let callCount3 = 0;
+    const h3 = await setupHarness(async (request, delivered) => {
+      callCount3 += 1;
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      if (!preloaded) return { kind: "failed", reason: "other" };
+      const agent = await connectLegacyAgent(request.server);
+      try {
+        if (callCount3 === 1) {
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1", text: "AI updated first." }],
+            },
+          });
+          await resolveChanges(c3, "accept");
+          writeMind(c3, [note("AI updated first."), note("User rewrote second.")]);
+          await c3.settled();
+        } else {
+          const p2 = firstParagraphOf(preloaded.markdown, 2);
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶2", text: `${p2} — confirmed.` }],
+            },
+          });
+        }
+      } finally {
+        await agent.close();
+      }
+      return { kind: "finished", reply: "Ok." };
+    });
+    const m3 = await h3.core.createMind({ title: "Parallel Edits", folderId: h3.folder.id });
+    c3 = await connectToMind(h3.core, m3.id);
+    writeMind(c3, [note("Original first."), note("Original second.")]);
+    await c3.settled();
+    const t3a = await h3.askAndWait({ mindId: m3.id, pairingId: h3.pairing.id, words: "Edit ¶1" });
+    await h3.askAndWait({
+      mindId: m3.id,
+      pairingId: h3.pairing.id,
+      conversationId: t3a.conversationId,
+      words: "Confirm ¶2",
+    });
+    await resolveChanges(c3, "accept");
+    expect(paragraphTexts(c3)).toEqual(["AI updated first.", "User rewrote second. — confirmed."]);
+    await h3.core.close();
+
+    // 4. 40-paragraph Note: AI edits ¶1, User rejects it, Turn 2 asks about ¶1 and sees User's original ¶1.
+    let callCount4 = 0;
+    const h4 = await setupHarness(async (request, delivered) => {
+      callCount4 += 1;
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      if (!preloaded) return { kind: "failed", reason: "other" };
+      const agent = await connectLegacyAgent(request.server);
+      try {
+        if (callCount4 === 1) {
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1", text: "AI rejected proposal." }],
+            },
+          });
+        } else {
+          const p1 = firstParagraphOf(preloaded.markdown, 1);
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1", text: `${p1} [kept]` }],
+            },
+          });
+        }
+      } finally {
+        await agent.close();
+      }
+      return { kind: "finished", reply: "Ok." };
+    });
+    const m4 = await h4.core.createMind({ title: "Long Reject", folderId: h4.folder.id });
+    const c4 = await connectToMind(h4.core, m4.id);
+    writeMind(
+      c4,
+      Array.from({ length: 40 }, (_, i) =>
+        note(`User paragraph ${i + 1}: ${"word ".repeat(85)}end-${i + 1}.`),
+      ),
+    );
+    await c4.settled();
+    const t4a = await h4.askAndWait({
+      mindId: m4.id,
+      pairingId: h4.pairing.id,
+      words: "Edit ¶1",
+      caret: "User paragraph 1:",
+    });
+    await resolveChanges(c4, "reject");
+    await h4.askAndWait({
+      mindId: m4.id,
+      pairingId: h4.pairing.id,
+      conversationId: t4a.conversationId,
+      words: "Mark ¶1",
+      caret: "User paragraph 1:",
+    });
+    await resolveChanges(c4, "accept");
+    expect(paragraphTexts(c4)[0]).toContain("User paragraph 1:");
+    expect(paragraphTexts(c4)[0]).toContain("[kept]");
+    expect(paragraphTexts(c4)[0]).not.toContain("AI rejected proposal.");
+    await h4.core.close();
+
+    // 5. After compaction / truncated earlier context: Turn 2 still receives full current Note text.
+    let callCount5 = 0;
+    const h5 = await setupHarness(async (request, delivered) => {
+      callCount5 += 1;
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      expect(delivered).not.toContain("unchanged since you last saw it");
+      if (callCount5 === 1) return { kind: "finished", reply: "Compacted.", compacted: true };
+      if (preloaded) {
+        const p1 = firstParagraphOf(preloaded.markdown, 1);
+        const agent = await connectLegacyAgent(request.server);
+        try {
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1", text: `${p1} [after-compact]` }],
+            },
+          });
+        } finally {
+          await agent.close();
+        }
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+    const m5 = await h5.core.createMind({ title: "Compacted", folderId: h5.folder.id });
+    const c5 = await connectToMind(h5.core, m5.id);
+    writeMind(c5, [note("Keep after compaction.")]);
+    await c5.settled();
+    const t5a = await h5.askAndWait({ mindId: m5.id, pairingId: h5.pairing.id, words: "Review" });
+    await h5.askAndWait({
+      mindId: m5.id,
+      pairingId: h5.pairing.id,
+      conversationId: t5a.conversationId,
+      words: "Tag ¶1",
+    });
+    await resolveChanges(c5, "accept");
+    expect(paragraphTexts(c5)).toEqual(["Keep after compaction. [after-compact]"]);
+    await h5.core.close();
+  });
+
+  it("app-given Note text leaves the AI's last-change anchor alone for bare ¶+", async () => {
+    let step = 0;
+    let firstTurnBareAddRefused = false;
+    const { core, folder, pairing, askAndWait } = await setupHarness(async (request, delivered) => {
+      const preloaded = extractPreloadedNote(delivered);
+      expect(preloaded).not.toBeNull();
+      if (!preloaded) return { kind: "failed", reason: "other" };
+      const agent = await connectLegacyAgent(request.server);
+      try {
+        step += 1;
+        if (step === 1) {
+          // Brand-new Note: app-given text is not a call the AI made, so bare ¶+ is refused.
+          const refused = (await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶+", text: "Should fail." }],
+            },
+          })) as { isError?: boolean };
+          firstTurnBareAddRefused = refused.isError === true;
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶1+", text: "Risk one." }],
+            },
+          });
+        } else {
+          // Request 2 also received preloaded Note text, yet bare ¶+ still lands after "Risk one."
+          const res = (await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: preloaded.mindId,
+              version: preloaded.version,
+              changes: [{ paragraph: "¶+", text: "Risk two." }],
+            },
+          })) as { isError?: boolean };
+          expect(res.isError).not.toBe(true);
+        }
+      } finally {
+        await agent.close();
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const mind = await core.createMind({ title: "Risks Plan", folderId: folder.id });
     const client = await connectToMind(core, mind.id);
-    writeMind(client, [note("Initial paragraph.")]);
+    writeMind(client, [note("Risks."), note("Costs."), note("Timeline.")]);
     await client.settled();
 
-    // Turn 1: sends full Note text.
     const t1 = await askAndWait({
       mindId: mind.id,
       pairingId: pairing.id,
-      words: "What does this say?",
+      words: "Add Risk one under Risks",
     });
-    expect(extractPreloadedNote(prompts[0] ?? "")?.markdown).toContain("Initial paragraph.");
-
-    // Turn 2 (unchanged): one-liner with version; AI proposes a change using that version directly.
-    await askAndWait({
-      mindId: mind.id,
-      pairingId: pairing.id,
-      conversationId: t1.conversationId,
-      words: "Now edit paragraph 1",
-    });
-    expect(extractPreloadedNote(prompts[1] ?? "")).toBeNull();
-    expect(prompts[1]).toContain(
-      `This note is unchanged since you last saw it (version ${lastVersion}).`,
-    );
-
-    // Turn 3 (Note now has a waiting Proposal): sends fresh text showing "(changes waiting)".
-    await askAndWait({
-      mindId: mind.id,
-      pairingId: pairing.id,
-      conversationId: t1.conversationId,
-      words: "Any other thoughts?",
-    });
-    const p3 = extractPreloadedNote(prompts[2] ?? "");
-    expect(p3?.markdown).toContain("(changes waiting)");
-
-    // Turn 4 (unchanged again): sends unchanged one-liner with the current version.
-    await askAndWait({
-      mindId: mind.id,
-      pairingId: pairing.id,
-      conversationId: t1.conversationId,
-      words: "One more question",
-    });
-    expect(extractPreloadedNote(prompts[3] ?? "")).toBeNull();
-    expect(prompts[3]).toContain(
-      `This note is unchanged since you last saw it (version ${p3?.version}).`,
-    );
-
-    // Turn 5 (User accepts & edits Note): sends fresh updated Note text.
+    expect(firstTurnBareAddRefused).toBe(true);
     await resolveChanges(client, "accept");
-    writeMind(client, [note("User changed the note.")]);
-    await client.settled();
+    expect(paragraphTexts(client)).toEqual(["Risks.", "Risk one.", "Costs.", "Timeline."]);
+
     await askAndWait({
       mindId: mind.id,
       pairingId: pairing.id,
       conversationId: t1.conversationId,
-      words: "Review my change",
+      words: "Add Risk two right after",
     });
-    const p5 = extractPreloadedNote(prompts[4] ?? "");
-    expect(p5?.markdown).toContain("User changed the note.");
-    expect(p5?.version).not.toBe(p3?.version);
-
+    await resolveChanges(client, "accept");
+    expect(paragraphTexts(client)).toEqual([
+      "Risks.",
+      "Risk one.",
+      "Risk two.",
+      "Costs.",
+      "Timeline.",
+    ]);
     await core.close();
+  });
+
+  it("byte-limit fitting keeps Transcript ahead of Note text on limited programs and preserves all on unlimited ones", () => {
+    const instr = "i".repeat(1_000);
+    const make =
+      (transcriptBytes: number, noteBytes: number, otherBytes: number) =>
+      (preloads: { note: boolean; transcript: boolean; offer: boolean }) =>
+        "x".repeat(
+          otherBytes +
+            (preloads.transcript ? transcriptBytes : 0) +
+            (preloads.note ? noteBytes : 0) +
+            (preloads.offer ? 10_000 : 0),
+        );
+
+    const both = { note: true, transcript: true, offer: false };
+    // Review input 1 (119k Transcript + 36k Note + 6k other) and input 2 (119k Transcript + 12k Note + 30k other).
+    const input1 = make(119_000, 36_000, 6_000);
+    const input2 = make(119_000, 12_000, 30_000);
+
+    // Antigravity (160,000 byte limit): Transcript stays ready-made, Note text drops first.
+    expect(preloadsThatFit("antigravity", instr, both, input1)).toEqual({
+      note: false,
+      transcript: true,
+      offer: false,
+    });
+    expect(preloadsThatFit("antigravity", instr, both, input2)).toEqual({
+      note: false,
+      transcript: true,
+      offer: false,
+    });
+    // When Transcript alone wouldn't fit (main drops Transcript), Note text still goes if it fits.
+    expect(preloadsThatFit("antigravity", instr, both, make(155_000, 12_000, 6_000))).toEqual({
+      note: true,
+      transcript: false,
+      offer: false,
+    });
+    // When even Note alone exceeds the limit, nothing preloads.
+    expect(
+      preloadsThatFit(
+        "antigravity",
+        instr,
+        { note: true, transcript: false, offer: false },
+        make(0, 12_000, 150_000),
+      ),
+    ).toEqual(NO_PRELOADS);
+
+    // Programs without a request byte limit keep both Transcript and Note text.
+    for (const client of ["claude-code", "codex", "opencode"] as const) {
+      expect(preloadsThatFit(client, instr, both, input1)).toEqual(both);
+      expect(preloadsThatFit(client, instr, both, input2)).toEqual(both);
+    }
+  });
+
+  it("refreshes when the Note changes before delivery, records Activity once on repeated deliverPrompt, and passes cursor on mid-run requests", async () => {
+    // 1. Note changed between prepare and deliverPrompt -> delivers fresh text, and double deliverPrompt records Activity once.
+    let mindClient!: Awaited<ReturnType<typeof connectToMind>>;
+    let deliveredFirst = "";
+    let deliveredSecond = "";
+    const hRefresh = await setupHarness(
+      async (request) => {
+        writeMind(mindClient, [note("Updated right before delivery.")]);
+        await mindClient.settled();
+        deliveredFirst = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        deliveredSecond = request.deliverPrompt ? request.deliverPrompt() : request.prompt;
+        return { kind: "finished", reply: "Ok." };
+      },
+      { autoDeliver: false },
+    );
+    const mRefresh = await hRefresh.core.createMind({
+      title: "Fresh",
+      folderId: hRefresh.folder.id,
+    });
+    mindClient = await connectToMind(hRefresh.core, mRefresh.id);
+    writeMind(mindClient, [note("Prepared before change.")]);
+    await mindClient.settled();
+    await hRefresh.askAndWait({
+      mindId: mRefresh.id,
+      pairingId: hRefresh.pairing.id,
+      words: "Edit",
+    });
+    expect(extractPreloadedNote(deliveredFirst)?.markdown).toContain(
+      "Updated right before delivery.",
+    );
+    expect(extractPreloadedNote(deliveredSecond)?.markdown).toContain(
+      "Updated right before delivery.",
+    );
+    expect(
+      (await hRefresh.core.listAgentActivity(hRefresh.pairing.id)).filter(
+        (a) => a.tool === "read_mind",
+      ),
+    ).toHaveLength(1);
+    await hRefresh.core.close();
+
+    // 2. Request sent into a running request carries current Note text windowed around its cursor.
+    let releaseRun!: () => void;
+    let runStarted!: () => void;
+    const startedPromise = new Promise<void>((r) => {
+      runStarted = r;
+    });
+    const runGate = new Promise<void>((r) => {
+      releaseRun = r;
+    });
+    let sentPromptReceived = "";
+    const hMid = await setupHarness(async (request) => {
+      runStarted();
+      request.own?.meanwhile?.((_id, nextPrompt) => {
+        sentPromptReceived = typeof nextPrompt === "function" ? nextPrompt() : nextPrompt;
+        releaseRun();
+      });
+      await runGate;
+      return { kind: "finished", reply: "Done." };
+    });
+    const mLong = await hMid.core.createMind({ title: "MidRun Long", folderId: hMid.folder.id });
+    const cLong = await connectToMind(hMid.core, mLong.id);
+    writeMind(
+      cLong,
+      Array.from({ length: 40 }, (_, i) =>
+        note(`Block ${i + 1}: ${"word ".repeat(85)}tail-${i + 1}.`),
+      ),
+    );
+    await cLong.settled();
+    const first = await hMid.core.askInNote({
+      mindId: mLong.id,
+      pairingId: hMid.pairing.id,
+      words: "Work on opening",
+      caret: "Block 1:",
+    });
+    expect(first.kind).toBe("started");
+    await startedPromise;
+    const second = await hMid.core.askInNote({
+      mindId: mLong.id,
+      pairingId: hMid.pairing.id,
+      conversationId: first.kind === "started" ? first.conversationId : undefined,
+      words: "Also check paragraph 38",
+      caret: "Block 38:",
+    });
+    expect(second.kind).toBe("sent");
+    if (first.kind === "started" && second.kind === "sent") {
+      await hMid.core.sendNowInNote(first.conversationId, second.turnId);
+    }
+    await vi.waitFor(() => expect(sentPromptReceived).not.toBe(""));
+    const midPreload = extractPreloadedNote(sentPromptReceived);
+    expect(midPreload).not.toBeNull();
+    expect(sentPromptReceived).toContain("around the cursor");
+    expect(midPreload?.markdown).toContain("¶38");
+    expect(midPreload?.markdown).toContain("tail-38.");
+    expect(midPreload?.markdown).not.toContain("¶1 ");
+    await hMid.core.close();
   });
 
   it("withholds Note text for walled, unshared, mid-delivery reach loss, and failed starts, and still works when conversation files are unavailable", async () => {

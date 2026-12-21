@@ -752,6 +752,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           words: turnRequest,
           pairing,
           model: queuedModel,
+          ...(caret !== "" && { caret }),
           ...(scope && { scope }),
           ...(fixAsk && { fixAsk: true as const }),
           ...(fixInput !== null && { fix: fixInput }),
@@ -1719,15 +1720,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const empty = options.noteEmpty?.(mindId) ?? false;
       const sealed = isSealedCheckClient(client);
       const isCheck = entry.purpose?.kind === "check";
+      const entryQuote = entry.quote ?? "";
+      const entryCaret = entry.caret ?? "";
       const note = prepareNoteForTurn({
         empty,
-        wholeNoteCheck: convFiles.wholeNoteCheckForTurn(sealed, empty, "", wordsNow, isCheck),
+        wholeNoteCheck: convFiles.wholeNoteCheckForTurn(
+          sealed,
+          empty,
+          entryQuote,
+          wordsNow,
+          isCheck,
+        ),
         hasCheckTask: Boolean(entry.checkTask),
         isCheckPurpose: isCheck,
-        selection: null,
-        quote: "",
-        caret: "",
-        lastSeen: sessions.lastNoteSeen(conversation.id, mindId),
+        selection: entry.selection ?? null,
+        quote: entryQuote,
+        caret: entryCaret,
         prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
       });
       notePromptDisclosures(conversation.id, meeting);
@@ -1739,8 +1747,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             options.titleOf(mindId),
             mindId,
             wordsNow,
-            "",
-            "",
+            entryQuote,
+            entryCaret,
             meeting,
             options.language?.() ?? null,
             options.checksWritten?.() ?? false,
@@ -1774,7 +1782,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       deliverNote: () => grant.deliverPreloadedNote,
-      onNoteSeen: (id, seen) => sessions.noteSeen(conversation.id, id, seen),
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
@@ -2487,9 +2494,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           turnId: first.turnId,
           conversation: conversationById(conversation.id) ?? conversation,
           request: firstWords,
-          quote: "",
-          caret: "",
-          selection: null,
+          quote: first.quote ?? "",
+          caret: first.caret ?? "",
+          selection: first.selection ?? null,
           model: turn.model,
           ...(first.scope && { scope: first.scope }),
           ...(first.fixAsk && { fixAsk: true as const }),
@@ -3084,6 +3091,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         turnId: id,
         words: sentWords,
         mindId: entryMindId,
+        ...(meta.selection !== undefined && { selection: meta.selection }),
+        ...(meta.quote !== undefined && { quote: meta.quote }),
+        ...(meta.caret !== undefined && { caret: meta.caret }),
         ...(meta.scope && { scope: meta.scope }),
         ...(meta.fixAsk && { fixAsk: true as const }),
         ...(meta.fix !== undefined && { fix: meta.fix }),
@@ -3492,7 +3502,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       called: (call) => heardCall(current ?? latest, call),
       noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
-      onNoteSeen: (targetMindId, state) => sessions.noteSeen(conversation.id, targetMindId, state),
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       givenHandles: () => sessions.givenHandles(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
@@ -3645,9 +3654,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
           turn.purpose?.kind === "check",
           preloads.note
-            ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, (id, seen) =>
-                sessions.noteSeen(conversation.id, id, seen),
-              )
+            ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record)
             : undefined,
         );
         return { meeting, prompt };
@@ -3726,7 +3733,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         selection: isCardFollowUp ? null : turn.selection,
         quote: noteQuote,
         caret: turn.caret,
-        lastSeen: resume ? sessions.lastNoteSeen(conversation.id, mindId) : null,
         prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
       });
       const wantModels = !modelsChecked.has(client);

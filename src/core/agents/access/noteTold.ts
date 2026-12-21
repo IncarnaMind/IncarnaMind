@@ -32,6 +32,7 @@ export function createNoteTold(
     settled: Settled,
     update:
       | { act: "read"; readNumbers: readonly number[] | null }
+      | { act: "given"; readNumbers: readonly number[] | null }
       | {
           act: "applied";
           endedAt: string | null;
@@ -57,7 +58,7 @@ export function createNoteTold(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
     const knownInfo =
-      update.act === "read"
+      update.act === "read" || update.act === "given"
         ? mergeReadKnown({
             existing: kept,
             version: note.version,
@@ -66,28 +67,48 @@ export function createNoteTold(
             readNumbers: update.readNumbers,
           })
         : { known: update.known, movedFrom: update.movedFrom };
+    const existing = kept?.told.find((each) => each.version === note.version);
+    const nextTold =
+      update.act === "given" && existing
+        ? (kept?.told ?? []).map((each) =>
+            each.version === note.version
+              ? { ...each, known: knownInfo.known, movedFrom: knownInfo.movedFrom }
+              : each,
+          )
+        : [
+            ...(kept?.told ?? []).filter((each) => each.version !== note.version),
+            {
+              version: note.version,
+              settled: settled.version,
+              kept: settled.kept,
+              blocks,
+              act: update.act,
+              ...(update.act === "applied" &&
+                update.endedAt !== null && { endedAt: update.endedAt }),
+              ...(update.act === "waiting" && {
+                waitingRequest: update.waitingRequest,
+                ...(update.waitingEnd !== null && { waitingEnd: update.waitingEnd }),
+              }),
+              known: knownInfo.known,
+              movedFrom: knownInfo.movedFrom,
+            },
+          ].slice(-MAX_TOLD);
     deps.versions.set(key, {
-      wrote: update.act === "read" ? (kept?.wrote ?? null) : settled.version,
-      wroteRaw: update.act === "read" ? (kept?.wroteRaw ?? null) : update.rawVersion,
-      wroteNeutral: update.act === "read" ? (kept?.wroteNeutral ?? null) : update.neutralSettled,
-      wroteSeq: update.act === "read" ? (kept?.wroteSeq ?? 0) : nextWriteSeq(deps.versions, key),
-      told: [
-        ...(kept?.told ?? []).filter((each) => each.version !== note.version),
-        {
-          version: note.version,
-          settled: settled.version,
-          kept: settled.kept,
-          blocks,
-          act: update.act,
-          ...(update.act === "applied" && update.endedAt !== null && { endedAt: update.endedAt }),
-          ...(update.act === "waiting" && {
-            waitingRequest: update.waitingRequest,
-            ...(update.waitingEnd !== null && { waitingEnd: update.waitingEnd }),
-          }),
-          known: knownInfo.known,
-          movedFrom: knownInfo.movedFrom,
-        },
-      ].slice(-MAX_TOLD),
+      wrote:
+        update.act === "read" || update.act === "given" ? (kept?.wrote ?? null) : settled.version,
+      wroteRaw:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteRaw ?? null)
+          : update.rawVersion,
+      wroteNeutral:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteNeutral ?? null)
+          : update.neutralSettled,
+      wroteSeq:
+        update.act === "read" || update.act === "given"
+          ? (kept?.wroteSeq ?? 0)
+          : nextWriteSeq(deps.versions, key),
+      told: nextTold,
     });
   };
   /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */

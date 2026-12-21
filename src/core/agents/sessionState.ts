@@ -9,7 +9,6 @@
  */
 
 import { createGivenHandles, type GivenHandles } from "./handleRepair";
-import type { NoteSeenState, NoteSeenUpdate } from "./preloadNoteState";
 
 export interface ConversationSession {
   /** True only while every turn of this conversation stayed within IncarnaMind's own Tools in this app lifetime. */
@@ -18,8 +17,6 @@ export interface ConversationSession {
   readonly documentsRead: Set<string>;
   /** The sentence handles given in this conversation in this app lifetime, known or not (#4131). */
   readonly handlesGiven: GivenHandles;
-  /** Last Note version the AI saw in this live session, by mindId (#4852). */
-  readonly notesSeen: Map<string, NoteSeenState>;
 }
 
 export function createConversationSessions() {
@@ -28,7 +25,6 @@ export function createConversationSessions() {
     known,
     documentsRead: new Set(),
     handlesGiven: createGivenHandles(),
-    notesSeen: new Map(),
   });
   return {
     /**
@@ -52,34 +48,11 @@ export function createConversationSessions() {
       const existing = byId.get(conversationId);
       if (existing) {
         existing.known = false;
-        existing.notesSeen.clear();
         return existing;
       }
       const unknown = fresh(false);
       byId.set(conversationId, unknown);
       return unknown;
-    },
-    /** Records the Note version the AI just saw in this live conversation session (#4852). */
-    noteSeen(conversationId: string, mindId: string, update: NoteSeenUpdate): void {
-      const existing = byId.get(conversationId);
-      if (!existing || !mindId) return;
-      if ("appliedFrom" in update) {
-        const prev = existing.notesSeen.get(mindId);
-        if (prev?.whole && prev.version === update.appliedFrom) {
-          existing.notesSeen.set(mindId, { version: update.version, whole: true });
-        }
-        return;
-      }
-      existing.notesSeen.set(
-        mindId,
-        update.whole
-          ? { version: update.version, whole: true }
-          : { version: update.version, whole: false, rangeKey: update.rangeKey },
-      );
-    },
-    /** Returns the last Note version the AI saw in this live conversation session, or null (#4852). */
-    lastNoteSeen(conversationId: string, mindId: string): NoteSeenState | null {
-      return byId.get(conversationId)?.notesSeen.get(mindId) ?? null;
     },
     /** Records non-empty Document ids shown in this conversation's live session. */
     noteRead(conversationId: string, documentIds: readonly string[]): void {

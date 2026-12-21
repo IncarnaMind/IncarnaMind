@@ -3,20 +3,10 @@ import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePla
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
 import type { NamedNote } from "./proposals";
 
-/** Last Note version the AI saw in a live conversation session (#4852). */
-export type NoteSeenState =
-  | { readonly version: string; readonly whole: true }
-  | { readonly version: string; readonly whole: false; readonly rangeKey: string };
-
-export type NoteSeenUpdate =
-  | NoteSeenState
-  | { readonly version: string; readonly whole: false; readonly appliedFrom: string };
-
 export interface PreloadNoteFocus {
   readonly selection?: readonly NoteSelectionBlock[] | null;
   readonly quote?: string;
   readonly caret?: string;
-  readonly lastSeen?: NoteSeenState | null;
   readonly maxChars?: number;
 }
 
@@ -25,7 +15,6 @@ export type NoteWindow =
       readonly kind: "whole";
       readonly markdown: string;
       readonly readNumbers: null;
-      readonly rangeKey: "whole";
     }
   | {
       readonly kind: "window";
@@ -35,7 +24,6 @@ export type NoteWindow =
       readonly total: string;
       readonly around: "selection" | "cursor" | "start";
       readonly readNumbers: readonly number[];
-      readonly rangeKey: string;
     };
 
 const normalizeMatch = (text: string): string => text.replace(/\s+/gu, " ").trim();
@@ -67,7 +55,7 @@ export function windowNamedNote(
   const markdown = note.text;
   if (note.paragraphs.length === 0 || markdown.trim() === "") return null;
   if (markdown.length <= maxChars) {
-    return { kind: "whole", markdown, readNumbers: null, rangeKey: "whole" };
+    return { kind: "whole", markdown, readNumbers: null };
   }
   const units = namedUnitsOf(markdown, pipeTableAt);
   if (units.length === 0) return null;
@@ -121,6 +109,7 @@ export function windowNamedNote(
   if (sliceLen(start, end) > maxChars) {
     end = start;
     if (sliceLen(start, end) > maxChars) return null;
+    around = "start";
   }
 
   let growAfter = true;
@@ -156,9 +145,8 @@ export function windowNamedNote(
     markdown: part,
     from,
     to,
-    total: `${totalFirst}–${totalLast}`,
+    total: totalLast,
     around,
     readNumbers,
-    rangeKey: `${from}–${to}`,
   };
 }

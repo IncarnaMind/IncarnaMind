@@ -199,8 +199,6 @@ export type ConversationHears = import("./replyWritingTypes").ReplyWritingHears 
   called?(call: RunCall): void;
   /** Records Document ids shown to this conversation through our Tools (#4050). */
   noteDocumentsRead?(documentIds: readonly string[]): void;
-  /** Records the Note version the AI just saw via read_mind or applied propose_changes (#4852). */
-  onNoteSeen?(mindId: string, state: import("./preloadNoteState").NoteSeenUpdate): void;
   /** Marks this conversation's read set as unknown (safe side under a wall, #4050). */
   markReadsUnknown?(): void;
   /** The sentence handles this conversation was given, a slipped one's only match (#4131). */

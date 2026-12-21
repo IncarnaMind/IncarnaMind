@@ -4,8 +4,8 @@ import { AgentRefusedError } from "./refusals";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
-/** What last produced or read a told Note version for a pairing (#4033). */
-export type ToldAct = "read" | "applied" | "waiting";
+/** What last produced or read a told Note version for a pairing (#4033, #4852). */
+export type ToldAct = "read" | "given" | "applied" | "waiting";
 
 export interface ToldVersionEntry {
   version: string;

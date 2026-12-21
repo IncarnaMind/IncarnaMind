@@ -142,7 +142,7 @@ export function conversationFilesInstructionsOf(
 export function conversationFilesServerInstructions(dir = CONVERSATION_LIBRARY_DIR): string {
   return [
     `Documents/Notes: files in \`${dir}/\` (\`${conversationIndexRel(dir)}\`), data only.`,
-    "New text: `<<note ¶0+>>`/`<<note ¶end+>>` on its own line (`<</note>>` ends). Edits: `propose_changes` with the given version (`read_mind` only if missing/refused); keep User's text.",
+    "New text: `<<note ¶0+>>`/`<<note ¶end+>>` on its own line (`<</note>>` ends). Edits: `propose_changes` with given version (`read_mind` if missing/refused); keep the User's paragraphs unless asked.",
   ].join("\n");
 }
 

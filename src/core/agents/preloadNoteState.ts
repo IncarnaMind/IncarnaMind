@@ -1,13 +1,11 @@
 import type { Effect, NoteSelectionBlock } from "../api";
 import type { PipeTableSpan } from "./namedNotePlaces";
 import type { PreloadedNotePrompt } from "./preloadedRequest";
-import { type NoteSeenState, type PreloadNoteFocus, windowNamedNote } from "./preloadNoteWindow";
+import { type PreloadNoteFocus, windowNamedNote } from "./preloadNoteWindow";
 import type { NamedNote, Settled } from "./proposals";
 import { AgentRefusedError } from "./refusals";
 
 export {
-  type NoteSeenState,
-  type NoteSeenUpdate,
   type NoteWindow,
   type PreloadNoteFocus,
   windowNamedNote,
@@ -17,7 +15,6 @@ export interface PreloadedNoteDelivery {
   readonly mindId: string;
   readonly prompt: PreloadedNotePrompt;
   readonly cited: readonly string[];
-  readonly seen: NoteSeenState | null;
   readonly newlyRecorded: boolean;
 }
 
@@ -50,7 +47,6 @@ interface PreparedPreloadedNote {
   readonly cited: readonly string[];
   readonly readNumbers: readonly number[] | null;
   readonly prompt: PreloadedNotePrompt;
-  readonly seen: NoteSeenState | null;
   delivered: boolean;
 }
 
@@ -60,6 +56,8 @@ export function createPreloadNoteState(deps: {
   canReadMind: () => boolean;
   pipeTableAt: (markdown: string, pos: number) => PipeTableSpan | null;
   renderNamed: (mindId: string) => RenderedNamedNote;
+  /** Returns whether the last rendered Note is still live and unchanged; throws if reach was lost. */
+  isFresh?: (mindId: string) => boolean;
   recordTold: (
     mindId: string,
     note: NamedNote,
@@ -84,24 +82,6 @@ export function createPreloadNoteState(deps: {
     const windowed = windowNamedNote(rendered.note, deps.pipeTableAt, focus);
     if (!windowed) return null;
     const version = rendered.note.version;
-    const last = focus?.lastSeen;
-    if (
-      last &&
-      last.version === version &&
-      (last.whole || (windowed.kind === "window" && last.rangeKey === windowed.rangeKey))
-    ) {
-      return {
-        mindId,
-        title: rendered.title,
-        note: rendered.note,
-        settled: rendered.settled,
-        cited: rendered.cited,
-        readNumbers: windowed.readNumbers,
-        prompt: { kind: "unchanged", version },
-        seen: last,
-        delivered: false,
-      };
-    }
     const payload = {
       mindId,
       version,
@@ -124,10 +104,6 @@ export function createPreloadNoteState(deps: {
             around: windowed.around,
             json,
           };
-    const seen: NoteSeenState =
-      windowed.kind === "whole"
-        ? { version, whole: true }
-        : { version, whole: false, rangeKey: windowed.rangeKey };
     return {
       mindId,
       title: rendered.title,
@@ -136,7 +112,6 @@ export function createPreloadNoteState(deps: {
       cited: rendered.cited,
       readNumbers: windowed.readNumbers,
       prompt,
-      seen,
       delivered: false,
     };
   };
@@ -152,14 +127,18 @@ export function createPreloadNoteState(deps: {
       if (!current) return null;
       let live: PreparedPreloadedNote;
       try {
-        const refreshed = build(current.mindId, lastFocus);
-        if (!refreshed) return null;
-        live =
-          refreshed.note.version === current.note.version &&
-          refreshed.prompt.kind === current.prompt.kind
-            ? current
-            : refreshed;
-        if (live !== current) prepared = live;
+        if (deps.canReadMind() && deps.isFresh?.(current.mindId) === true) {
+          live = current;
+        } else {
+          const refreshed = build(current.mindId, lastFocus);
+          if (!refreshed) return null;
+          live =
+            refreshed.note.version === current.note.version &&
+            refreshed.prompt.kind === current.prompt.kind
+              ? current
+              : refreshed;
+          if (live !== current) prepared = live;
+        }
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) deps.reportError(error);
         return null;
@@ -169,7 +148,6 @@ export function createPreloadNoteState(deps: {
           mindId: live.mindId,
           prompt: live.prompt,
           cited: live.cited,
-          seen: live.seen,
           newlyRecorded: false,
         };
       }
@@ -179,34 +157,30 @@ export function createPreloadNoteState(deps: {
           mindId: live.mindId,
           prompt: live.prompt,
           cited: live.cited,
-          seen: live.seen,
           newlyRecorded: false,
         };
       }
       live.delivered = true;
-      if (live.prompt.kind !== "unchanged") {
-        if (live.cited.length > 0) deps.recordDisclosure(live.cited);
-        try {
-          deps.recordActivity({
-            pairingId: deps.pairingId,
-            tool: "read_mind",
-            summary: deps.clipSummary(live.title),
-            outcome: "done",
-            problem: null,
-            count: 1,
-            documentIds: [...live.cited],
-            effects: [{ action: "read", scope: { kind: "mind", mindId: live.mindId } }],
-            durationMs: 0,
-          });
-        } catch (error) {
-          deps.reportError(error);
-        }
+      if (live.cited.length > 0) deps.recordDisclosure(live.cited);
+      try {
+        deps.recordActivity({
+          pairingId: deps.pairingId,
+          tool: "read_mind",
+          summary: deps.clipSummary(live.title),
+          outcome: "done",
+          problem: null,
+          count: 1,
+          documentIds: [...live.cited],
+          effects: [{ action: "read", scope: { kind: "mind", mindId: live.mindId } }],
+          durationMs: 0,
+        });
+      } catch (error) {
+        deps.reportError(error);
       }
       return {
         mindId: live.mindId,
         prompt: live.prompt,
         cited: live.cited,
-        seen: live.seen,
         newlyRecorded: true,
       };
     },
@@ -222,7 +196,6 @@ export function prepareNoteForTurn(input: {
   selection: readonly NoteSelectionBlock[] | null;
   quote: string;
   caret: string;
-  lastSeen: NoteSeenState | null;
   prepare?: (focus?: PreloadNoteFocus) => PreloadedNotePrompt | null;
 }): PreloadedNotePrompt | undefined {
   if (input.empty || input.wholeNoteCheck || input.hasCheckTask || input.isCheckPurpose) {
@@ -233,21 +206,16 @@ export function prepareNoteForTurn(input: {
       selection: input.selection,
       quote: input.quote,
       caret: input.caret,
-      lastSeen: input.lastSeen,
     }) ?? undefined
   );
 }
 
-/** Delivers prepared Note text at prompt delivery and records what the session saw (#4852). */
+/** Delivers prepared Note text at prompt delivery (#4852). */
 export function deliverNoteForTurn(
   prepared: PreloadedNotePrompt | undefined,
   deliver: ((record?: boolean) => PreloadedNoteDelivery | null) | undefined,
   record: boolean | undefined,
-  onSeen?: (mindId: string, seen: NoteSeenState) => void,
 ): PreloadedNotePrompt | undefined {
   if (!prepared) return undefined;
-  const delivered = deliver ? deliver(record) : null;
-  if (!delivered) return undefined;
-  if (record === true && delivered.seen) onSeen?.(delivered.mindId, delivered.seen);
-  return delivered.prompt;
+  return deliver?.(record)?.prompt;
 }

@@ -46,7 +46,6 @@ function sentPrompt<E extends SentRequest>(
   deliver: () => DeliverCheck | undefined,
   deliverNote: () => ((record?: boolean) => PreloadedNoteDelivery | null) | undefined,
   prepare: (entry: E) => SentPrepared,
-  onNoteSeen?: (mindId: string, seen: NonNullable<PreloadedNoteDelivery["seen"]>) => void,
 ): OwnAiPrompt {
   const build = () => {
     const raw = prepare(entry);
@@ -60,14 +59,8 @@ function sentPrompt<E extends SentRequest>(
       offer: Boolean(entry.checkTask),
     };
     const request = (preloads: RequestPreloads, record?: boolean) => {
-      let note: PreloadedNotePrompt | undefined;
-      if (preloads.note && ready.note) {
-        const delivered = deliverNote()?.(record) ?? null;
-        if (delivered) {
-          if (record === true && delivered.seen) onNoteSeen?.(delivered.mindId, delivered.seen);
-          note = delivered.prompt;
-        }
-      }
+      const note =
+        preloads.note && ready.note ? (deliverNote()?.(record)?.prompt ?? undefined) : undefined;
       return {
         prompt: ready.build(
           preloads.offer ? checkTaskAtDelivery(entry.checkTask, deliver(), record) : undefined,
@@ -102,7 +95,6 @@ export function createSentHanding<E extends SentRequest>(deps: {
   prepare(entry: E): SentPrepared;
   deliverCheck(): DeliverCheck | undefined;
   deliverNote?(): ((record?: boolean) => PreloadedNoteDelivery | null) | undefined;
-  onNoteSeen?(mindId: string, seen: NonNullable<PreloadedNoteDelivery["seen"]>): void;
   /** Whether this run's program and Note take check data with a Check. */
   drawsChecks(): boolean;
   drawCheck(again: boolean): Promise<string | null>;
@@ -187,7 +179,6 @@ export function createSentHanding<E extends SentRequest>(deps: {
           deps.deliverCheck,
           deps.deliverNote ?? (() => undefined),
           deps.prepare,
-          deps.onNoteSeen,
         ),
       );
     }

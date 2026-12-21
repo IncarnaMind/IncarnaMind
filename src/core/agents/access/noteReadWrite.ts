@@ -1,3 +1,4 @@
+import type * as Y from "yjs";
 import { liveDocumentOf, withShownName } from "../../../shared/citations";
 import { mindName } from "../../../shared/naming";
 import type { Effect } from "../../api";
@@ -56,22 +57,43 @@ export function createNoteReadWrite(
     const cited: string[] = [];
     const own = wrote(pairing, mind.id);
     const naming = namingOf(own, mind.id);
-    const { note, settled } = deps.mindBlocks(mind.id, (blocks) => ({
+    const { note, settled, doc } = deps.mindBlocks(mind.id, (blocks) => ({
       note: namedNote(blocks, namedWords(pairing, inScope, cited, live), naming),
       settled: settledOf(blocks, pairing.id, reachesIn(inScope, live)),
+      doc: blocks.doc,
     }));
     const kept = keptLine(mind.id);
     return {
       mind,
       inScope,
+      live,
       own,
       cited,
       note,
       settled,
+      doc,
       kept,
       title: mind.title || mind.autoTitle || t("mind.untitled"),
     };
   };
+
+  let watch: {
+    mindId: string;
+    doc: Y.Doc;
+    meta: string;
+    dirty: boolean;
+    dispose: () => void;
+  } | null = null;
+
+  const metaOf = (
+    mindId: string,
+    title: string,
+    own: boolean,
+    kept: string | undefined,
+    inScope: Iterable<string>,
+    live: readonly { readonly id: string }[],
+  ) =>
+    `${mindId}\u0000${title}\u0000${own ? 1 : 0}\u0000${kept ?? ""}\u0000${[...inScope].join("\u0000")}\u0001${live.map((d) => d.id).join("\u0000")}`;
 
   const preloadedNote = createPreloadNoteState({
     pairingId,
@@ -81,6 +103,32 @@ export function createNoteReadWrite(
     renderNamed: (mindId) => {
       const pairing = deps.admit(pairingId);
       const rendered = renderNamedNote(pairing, mindId);
+      watch?.dispose();
+      watch = null;
+      if (rendered.doc) {
+        const doc = rendered.doc;
+        const state = {
+          mindId: rendered.mind.id,
+          doc,
+          meta: metaOf(
+            rendered.mind.id,
+            rendered.title,
+            rendered.own,
+            rendered.kept.kept,
+            rendered.inScope,
+            rendered.live,
+          ),
+          dirty: false,
+          dispose: () => {},
+        };
+        const onUpdate = () => {
+          state.dirty = true;
+          doc.off("update", onUpdate);
+        };
+        doc.on("update", onUpdate);
+        state.dispose = () => doc.off("update", onUpdate);
+        watch = state;
+      }
       return {
         mindId: rendered.mind.id,
         title: rendered.title,
@@ -90,9 +138,28 @@ export function createNoteReadWrite(
         ...rendered.kept,
       };
     },
+    isFresh: (mindId) => {
+      if (!watch || watch.mindId !== mindId || watch.dirty) return false;
+      const pairing = deps.admit(pairingId);
+      const mind = checkTargetInScope(pairing, mindId);
+      const inScope = new Set(scopeOf(pairing, undefined));
+      const live = deps.liveDocuments();
+      const title = mind.title || mind.autoTitle || t("mind.untitled");
+      const meta = metaOf(
+        mind.id,
+        title,
+        wrote(pairing, mind.id),
+        keptLine(mind.id).kept,
+        inScope,
+        live,
+      );
+      if (meta !== watch.meta) return false;
+      const currentDoc = deps.mindBlocks(mind.id, (blocks) => blocks.doc);
+      return currentDoc === watch.doc && !watch.dirty;
+    },
     recordTold: (mindId, note, settled, readNumbers) => {
       const pairing = deps.admit(pairingId);
-      told(versionKey(pairing, mindId), note, settled, { act: "read", readNumbers });
+      told(versionKey(pairing, mindId), note, settled, { act: "given", readNumbers });
     },
     recordDisclosure: (documentIds) =>
       recordToolDisclosure(
@@ -168,9 +235,6 @@ export function createNoteReadWrite(
             act: "read",
             readNumbers: wholeRead ? null : namedNumbersIn(result.markdown),
           });
-          if (wholeRead && grant?.kind === "conversation") {
-            grant.onNoteSeen?.(mind.id, { version: note.version, whole: true });
-          }
           return {
             result,
             count: 1,

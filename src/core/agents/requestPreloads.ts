@@ -16,9 +16,10 @@ const utf8 = new TextEncoder();
 /**
  * What of a request's prepared Note text, Transcript and check offer goes to `client`: all of it,
  * unless the request as the program is first sent it, its instructions wrapped in, would reach or
- * exceed `requestBytesFor` (it must stay strictly under that limit). Drops Transcript first, then
- * check offer, then Note text so nothing goes in part and no request goes that the program would
- * cut (#4341, #4852). `requestWith` only builds the request.
+ * exceed `requestBytesFor` (it must stay strictly under that limit). Drops Note text before
+ * dropping a Transcript or check offer so a Transcript is never lost for Note text, then falls
+ * back to the check offer or Note text alone so nothing goes in part (#4341, #4852). `requestWith`
+ * only builds the request.
  */
 export function preloadsThatFit(
   client: string,
@@ -34,14 +35,18 @@ export function preloadsThatFit(
     utf8.encode(formatAcpFirstPrompt(instructions, requestWith(preloads))).length < most;
   if (fits(prepared)) return prepared;
   const candidates: RequestPreloads[] = [
-    { note: prepared.note, transcript: false, offer: prepared.offer },
-    { note: false, transcript: false, offer: prepared.offer },
-    { note: prepared.note, transcript: false, offer: false },
+    ...(prepared.note && (prepared.transcript || prepared.offer)
+      ? [{ note: false, transcript: prepared.transcript, offer: prepared.offer }]
+      : []),
+    ...(prepared.transcript && prepared.offer
+      ? [{ note: false, transcript: false, offer: true }]
+      : []),
+    ...(prepared.note && (prepared.transcript || prepared.offer)
+      ? [{ note: true, transcript: false, offer: false }]
+      : []),
   ];
   for (const candidate of candidates) {
-    if ((candidate.note || candidate.transcript || candidate.offer) && fits(candidate)) {
-      return candidate;
-    }
+    if (fits(candidate)) return candidate;
   }
   return NO_PRELOADS;
 }

@@ -59,6 +59,9 @@ export interface TurnRunRecord {
 export interface SentMeta {
   /** The Note it was asked from, when not the run's own. */
   mindId?: string;
+  selection?: SelectedInBlock[] | null;
+  quote?: string;
+  caret?: string;
   scope?: SearchScope;
   fixAsk?: true;
   fix?: NoteFixRequest;
