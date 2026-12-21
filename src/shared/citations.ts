@@ -781,7 +781,7 @@ function placeOf(
   attributes: Partial<CitationAttributes>,
   t: Translate,
 ): { where: "document" | "transcript" | "in" | "on"; params: Record<string, string> } {
-  const location = citationLocation(attributes);
+  const location = locationForDocument(citationLocation(attributes), attributes.documentName ?? "");
   if (location === null) {
     return { where: "document", params: { document: attributes.documentName ?? "" } };
   }

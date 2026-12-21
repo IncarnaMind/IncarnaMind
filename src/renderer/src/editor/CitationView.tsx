@@ -1218,7 +1218,7 @@ function CitationCard({
   const named =
     scanWhere ??
     (checked || withPdfPage
-      ? where || place
+      ? where || place || attributes.yourNoteAt
         ? name
         : null
       : where
