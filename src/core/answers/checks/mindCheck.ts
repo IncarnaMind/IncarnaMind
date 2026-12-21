@@ -1072,7 +1072,7 @@ export function createMindCheck(options: MindCheckOptions) {
       }
 
       const startedAt = options.now().toISOString();
-      const unread = options.unread(scope.wanted);
+      const unread = options.unread(scope.wanted, mindId);
       const queued = content.edit(mindId, (blocks) => {
         const placement = snapshotOf(blocks);
         const marked = claims.flatMap((claim): QueuedClaim[] => {

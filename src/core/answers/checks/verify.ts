@@ -211,7 +211,7 @@ export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions {
   /** Keeps the text of the evidence the Mind's checks show (#79). */
   retainEvidence(mindId: string): void;
   /** The files `listUnreadFiles` lists for a Search scope; null for every Document. */
-  unread(scope: SearchScope | null): UnreadFile[];
+  unread(scope: SearchScope | null, mindId?: string | null): UnreadFile[];
   /** Runs inside the edit that adds the request's marks: what it keeps goes when no mark names it. */
   recordUnread(blocks: Y.XmlFragment, request: string, files: readonly UnreadFile[]): void;
   /** Marks a request's sentences not checked yet "stopped". */
@@ -437,7 +437,7 @@ export function createVerify(options: VerifyOptions) {
     }
 
     const startedAt = options.now().toISOString();
-    const unread = options.unread(check.wanted);
+    const unread = options.unread(check.wanted, mindId);
     const versions = versionsWithLibrary(
       options.documentVersions(),
       reach === null && options.libraryLists ? libraryVersion(options.libraryLists(mindId)) : null,

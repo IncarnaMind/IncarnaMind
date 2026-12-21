@@ -353,4 +353,42 @@ describe("where the card says the Note's check stands", () => {
     expect(counted.checkable).toBe(0);
     expect(noteStateOf(counted, 0)).toBeNull();
   });
+
+  // protects=#4863: when two sentences were checked at different times and the later one was edited since, the card shows the newest check's time (lastCheckedAt); fails_when=cardStageOf keeps the older checkedAt
+  test("shows the newest check's time when a later-checked sentence was edited since (#4863)", () => {
+    const earlier = "2026-11-02T10:00:00.000Z";
+    const later = "2026-11-02T11:30:00.000Z";
+    const mixed = health({
+      checkable: 2,
+      supported: 1,
+      supportedAt: [1],
+      toCheck: [20],
+      recheck: [20],
+      edited: [20],
+      checkedAt: earlier,
+      lastCheckedAt: later,
+    });
+    const stage = stageOf(mixed, null);
+    expect(stage).toEqual({ kind: "partly-checked", at: later, edited: 1, sentences: 1 });
+  });
+
+  // protects=#4863: a changed sentence whose Citation isn't found is counted in look only (never twice as waiting) and never hides the row for a never-checked sentence; fails_when=edited includes lookClaims positions and hides toCheck row
+  test("a changed sentence whose Citation isn't found is not counted twice and does not hide a never-checked sentence (#4863)", () => {
+    const mixed = health({
+      checkable: 2,
+      lookClaims: [10],
+      lookNotFound: [12],
+      notFound: [12],
+      toCheck: [10, 50],
+      recheck: [10],
+      edited: [10],
+      checkedAt: null,
+      lastCheckedAt: CHECKED_AT,
+    });
+    const stage = stageOf(mixed, null);
+    expect(stage).toEqual({ kind: "partly-checked", at: CHECKED_AT, edited: 0, sentences: 1 });
+    expect(rowShownAt(stage, "toCheck")).toBe(true);
+    if (stage === null) throw new Error("No stage.");
+    expect(cardHeadWords(stage, (key) => translate("en", key), "en").words).toBe("Partly checked");
+  });
 });
