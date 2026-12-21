@@ -141,23 +141,36 @@ export function watchPageFeet(
       // Re-attach only when the watched shell set changes (e.g. a foot/tab mounted or closed).
       const nextAncestors = [...ancestors].filter((el) => el.isConnected);
       const nextFeet = [...feet].filter((el) => el.isConnected);
-      const key = `${nextAncestors.length}:${nextFeet.length}`;
+      const nextAttrAncestors = new Set<Element>(
+        nextAncestors.filter((el) => el === container || keptParents.has(el)),
+      );
+      const key = `${nextAncestors.length}:${nextFeet.length}:${nextAttrAncestors.size}`;
       const needsReattach =
         observedMutateKey === "" ||
         key !== observedMutateKey ||
         nextAncestors.some((el) => !watchedSet.has(el)) ||
-        nextFeet.some((el) => !watchedFeet.has(el));
+        nextFeet.some((el) => !watchedFeet.has(el)) ||
+        [...nextAttrAncestors].some((el) => !watchedAttrAncestors.has(el));
       if (needsReattach) {
         mutated.disconnect();
         watchedSet.clear();
         watchedFeet.clear();
+        watchedAttrAncestors.clear();
         for (const el of nextAncestors) {
-          mutated.observe(el, { childList: true });
+          const watchAttrs = nextAttrAncestors.has(el);
+          mutated.observe(
+            el,
+            watchAttrs
+              ? { childList: true, attributes: true, attributeFilter: ["hidden", "style", "class"] }
+              : { childList: true },
+          );
           watchedSet.add(el);
+          if (watchAttrs) watchedAttrAncestors.add(el);
         }
         for (const foot of nextFeet) {
           mutated.observe(foot, {
             childList: true,
+            subtree: true,
             attributes: true,
             attributeFilter: ["hidden", "style", "class"],
           });
@@ -171,6 +184,7 @@ export function watchPageFeet(
 
   const watchedSet = new Set<Element>();
   const watchedFeet = new Set<Element>();
+  const watchedAttrAncestors = new Set<Element>();
   sync();
   return () => {
     resized?.disconnect();
@@ -178,6 +192,7 @@ export function watchPageFeet(
     observedResize.clear();
     watchedSet.clear();
     watchedFeet.clear();
+    watchedAttrAncestors.clear();
     keptParents.clear();
   };
 }

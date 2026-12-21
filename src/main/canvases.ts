@@ -16,7 +16,6 @@ import { join } from "node:path";
 import {
   app,
   type BrowserWindow,
-  type CustomScheme,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
@@ -40,13 +39,7 @@ import {
 import { KEYS_FROM_CANVASES } from "../shared/commands";
 import { keysForm } from "../shared/keyForms";
 
-/** Registered with the app's other privileged schemes, before it is ready (index.ts). */
-export const CANVAS_SCHEME_PRIVILEGES: CustomScheme = {
-  scheme: CANVAS_SCHEME,
-  // Standard, so a page's files resolve by their names. Not secure, so the page is no secure
-  // context: no clipboard, service workers or device APIs. No fetch, CORS or CSP bypass.
-  privileges: { standard: true },
-};
+export { CANVAS_SCHEME_PRIVILEGES } from "./schemes";
 
 /** A page using more than this is stopped: far past what a report or a dashboard needs. */
 const MEMORY_LIMIT_MB = 1024;

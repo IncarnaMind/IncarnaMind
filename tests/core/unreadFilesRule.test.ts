@@ -437,10 +437,212 @@ describe("unreadFilesFor truth table across places and folder shapes (#4866, #48
       },
       expected: ["pair.doc"],
     },
+    {
+      title:
+        "A disk folder that isn't linked (unknown disk folder id) on All names nothing (#4884)",
+      place: {
+        kind: "all",
+        scope: { folderIds: ["d-unlinked-gone"], tagIds: [], documentIds: [] },
+      },
+      expected: [],
+    },
+    {
+      title:
+        "An unbound subfolder inside an unfiled Linked folder (L2/w) on All names only its own unreadable files (#4884)",
+      place: {
+        kind: "all",
+        scope: { folderIds: ["d-l2-w"], tagIds: [], documentIds: [] },
+      },
+      expected: ["doc-l2-same-sub.pdf", "l2-same-sub.doc"],
+    },
   ];
 
   test.each(cases)("$title", ({ place, expected }) => {
     expect(namesOf(place, deps)).toEqual(expected);
+  });
+
+  // protects=#4884: a plain Folder with no boundFolderId holding a filed Document in an unfiled disk folder names sibling unsupported files in that disk folder on All and Note, while excluding subfolders owned by another Folder or behind a kept-inside wall; fails_when=filed-Document siblings are dropped or leak across another Folder's subfolder/wall
+  test("the rule for siblings of a filed Document includes unowned siblings and excludes another Folder's subfolder or wall (#4884)", () => {
+    const folders = [
+      { id: "hand-plain", parentId: null, keepInside: false, boundFolderId: null },
+      { id: "sub-plain", parentId: null, keepInside: false, boundFolderId: "d-sub" },
+      { id: "sub-walled", parentId: null, keepInside: true, boundFolderId: "d-wall" },
+    ];
+    const walls = new Map<string, string | null>([
+      ["hand-plain", null],
+      ["sub-plain", null],
+      ["sub-walled", "sub-walled"],
+    ]);
+    const diskFolders = [
+      { id: "d-root", linkedFolderId: "L", relativePath: "" },
+      { id: "d-case", linkedFolderId: "L", relativePath: "case" },
+      { id: "d-other", linkedFolderId: "L", relativePath: "other" },
+      { id: "d-sub", linkedFolderId: "L", relativePath: "case/sub" },
+      { id: "d-wall", linkedFolderId: "L", relativePath: "case/secret" },
+    ];
+    const docs = [{ id: "doc-filed", name: "filed.pdf", folder: "hand-plain", disk: "d-case" }];
+    const unsupported: UnsupportedFileMeta[] = [
+      {
+        path: "/L/case/sibling.doc",
+        name: "sibling.doc",
+        extension: ".doc",
+        linkedFolderId: "L",
+        relativeFolder: "case",
+      },
+      {
+        path: "/L/other/elsewhere.doc",
+        name: "elsewhere.doc",
+        extension: ".doc",
+        linkedFolderId: "L",
+        relativeFolder: "other",
+      },
+      {
+        path: "/L/case/sub/other-folder.doc",
+        name: "other-folder.doc",
+        extension: ".doc",
+        linkedFolderId: "L",
+        relativeFolder: "case/sub",
+      },
+      {
+        path: "/L/case/secret/walled.doc",
+        name: "walled.doc",
+        extension: ".doc",
+        linkedFolderId: "L",
+        relativeFolder: "case/secret",
+      },
+    ];
+    const localDeps: UnreadFilesRuleDeps = {
+      libraryFolders: () => folders,
+      wallsOf: () => walls,
+      treeFolderIds: (id) => [id],
+      treeDocumentIds: (id) => docs.filter((d) => d.folder === id).map((d) => d.id),
+      allTreeDocumentIds: (id) => docs.filter((d) => d.folder === id).map((d) => d.id),
+      diskFolders: () => diskFolders,
+      diskSubtree: (id) => [id],
+      documentIds: () => docs.map((d) => d.id),
+      documentFolderIdsOf: (ids) =>
+        new Set(docs.filter((d) => ids.includes(d.id)).map((d) => d.disk)),
+      unreadDocuments: () => [],
+      unsupportedFiles: () => unsupported,
+      scopeDocuments: () => [],
+      constrainedScope: (scope) => scope,
+      walledFolder: () => null,
+      walledFolderId: (id) => (id ? (walls.get(id) ?? null) : null),
+    };
+    const scope: SearchScope = { folderIds: ["hand-plain"], tagIds: [], documentIds: [] };
+    expect(namesOf({ kind: "all", scope }, localDeps)).toEqual(["sibling.doc"]);
+    expect(namesOf({ kind: "note", mindId: "n1", scope }, localDeps)).toEqual(["sibling.doc"]);
+  });
+
+  // protects=#4884: a Folder sitting around 8 Linked folders avoids redundant per-descendant and repeated treeDocumentIds/allTreeDocumentIds queries, and unscoped All skips folder/wall/disk snapshots; fails_when=allTreeDocumentIds or treeDocumentIds is called for every descendant or twice per folder
+  test("Folder around 8 Linked folders walks tree documents once on the parent root and unscoped All skips unused reads (#4884)", () => {
+    const folders = [
+      { id: "parent", parentId: null, keepInside: false, boundFolderId: null },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        id: `child-${i}`,
+        parentId: "parent",
+        keepInside: false,
+        boundFolderId: `disk-${i}`,
+      })),
+    ];
+    const walls = new Map<string, string | null>(folders.map((f) => [f.id, null]));
+    const diskFolders = Array.from({ length: 8 }, (_, i) => ({
+      id: `disk-${i}`,
+      linkedFolderId: `L${i}`,
+      relativePath: "",
+    }));
+    const docs = Array.from({ length: 8 }, (_, i) => ({
+      id: `doc-${i}`,
+      name: `doc-${i}.pdf`,
+      folder: `child-${i}`,
+      disk: `disk-${i}`,
+    }));
+    const unsupported: UnsupportedFileMeta[] = Array.from({ length: 8 }, (_, i) => ({
+      path: `/L${i}/odd-${i}.doc`,
+      name: `odd-${i}.doc`,
+      extension: ".doc",
+      linkedFolderId: `L${i}`,
+      relativeFolder: "",
+    }));
+
+    const counts = {
+      libraryFolders: 0,
+      wallsOf: 0,
+      diskFolders: 0,
+      allTreeDocumentIds: 0,
+      treeDocumentIds: 0,
+    };
+    const treeFolderIds = (id: string) => (id === "parent" ? folders.map((f) => f.id) : [id]);
+    const treeDocs = (id: string) => {
+      const set = new Set(treeFolderIds(id));
+      return docs.filter((d) => set.has(d.folder)).map((d) => d.id);
+    };
+    const localDeps: UnreadFilesRuleDeps = {
+      libraryFolders: () => {
+        counts.libraryFolders += 1;
+        return folders;
+      },
+      wallsOf: () => {
+        counts.wallsOf += 1;
+        return walls;
+      },
+      treeFolderIds,
+      treeDocumentIds: (id) => {
+        counts.treeDocumentIds += 1;
+        return treeDocs(id);
+      },
+      allTreeDocumentIds: (id) => {
+        counts.allTreeDocumentIds += 1;
+        return treeDocs(id);
+      },
+      diskFolders: () => {
+        counts.diskFolders += 1;
+        return diskFolders;
+      },
+      diskSubtree: (id) => [id],
+      documentIds: () => docs.map((d) => d.id),
+      documentFolderIdsOf: (ids) =>
+        new Set(docs.filter((d) => ids.includes(d.id)).map((d) => d.disk)),
+      unreadDocuments: (ids) => {
+        const allow = ids ? new Set(ids) : null;
+        return docs
+          .filter((d) => !allow || allow.has(d.id))
+          .map((d) => ({
+            id: d.id,
+            name: d.name,
+            reason: "damaged" as const,
+            extension: null,
+            documentId: d.id,
+            pages: [],
+          }));
+      },
+      unsupportedFiles: () => unsupported,
+      scopeDocuments: () => docs.map((d) => d.id),
+      constrainedScope: (scope) => scope,
+      walledFolder: () => null,
+      walledFolderId: () => null,
+    };
+
+    // Unscoped All needs neither library folders, walls nor disk folders.
+    expect(namesOf({ kind: "all", scope: null }, localDeps)).toHaveLength(16);
+    expect(counts.libraryFolders).toBe(0);
+    expect(counts.wallsOf).toBe(0);
+    expect(counts.diskFolders).toBe(0);
+
+    // Scoped All on the parent Folder around 8 Linked folders calls allTreeDocumentIds only once (on "parent").
+    const scope: SearchScope = {
+      folderIds: ["parent", ...Array.from({ length: 8 }, (_, i) => `child-${i}`)],
+      tagIds: [],
+      documentIds: [],
+    };
+    const allNames = namesOf({ kind: "all", scope }, localDeps);
+    expect(allNames).toHaveLength(16);
+    expect(counts.allTreeDocumentIds).toBe(1);
+
+    // Scoped Note check on the same Folder calls treeDocumentIds only once (on "parent").
+    const noteNames = namesOf({ kind: "note", mindId: "n1", scope }, localDeps);
+    expect(noteNames).toHaveLength(16);
+    expect(counts.treeDocumentIds).toBe(1);
   });
 });
 

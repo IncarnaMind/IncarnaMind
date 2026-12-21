@@ -13,8 +13,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/adapters";
 import type { AgentLaunch } from "../core/api";
+import { deliverTurnPrompt, type OwnAiPrompt, resolveOwnAiPrompt } from "../core/ownAiPrompt";
 import {
   MAX_LINE_BYTES,
   object,

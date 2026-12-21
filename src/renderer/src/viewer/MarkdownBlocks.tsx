@@ -1,6 +1,6 @@
 import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import type { TextRange } from "../../../shared/quoteMatch";
-import { lowlight } from "../editor/codeLanguages";
+import { useCodeHighlighter } from "../editor/codeLanguages";
 import { useT } from "../i18n";
 import type { AnnotationRange } from "./annotationMarks";
 import { loadDocumentPicture } from "./documentPicture";
@@ -162,9 +162,10 @@ function Code({
   language: string | undefined;
   rendering: Rendering;
 }) {
+  const lowlight = useCodeHighlighter(language);
   const { source, highlight } = rendering;
   const code = source.slice(start, end);
-  if (!language || !lowlight.registered(language)) {
+  if (!language || !lowlight?.registered(language)) {
     return (
       <Slice
         source={source}
@@ -183,7 +184,6 @@ function Code({
       if (node.type === "text") {
         const from = at;
         at += node.value.length;
-        // biome-ignore lint/suspicious/noArrayIndexKey: the pieces never reorder
         return (
           <Slice
             key={from}

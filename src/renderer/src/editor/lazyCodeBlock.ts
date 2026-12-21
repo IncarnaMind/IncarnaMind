@@ -1,0 +1,161 @@
+import { findChildren } from "@tiptap/core";
+import { CodeBlock } from "@tiptap/extension-code-block";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { type CodeHighlighter, getCodeHighlighter, loadCodeHighlighter } from "./codeLanguages";
+
+interface HighlightLeaf {
+  text: string;
+  classes: string[];
+}
+
+interface HastNode {
+  type?: string;
+  value?: string;
+  properties?: { className?: string[] };
+  children?: HastNode[];
+}
+
+function flattenNodes(nodes: readonly HastNode[], className: string[] = []): HighlightLeaf[] {
+  const out: HighlightLeaf[] = [];
+  for (const node of nodes) {
+    const classes = [...className, ...(node.properties?.className ?? [])];
+    if (node.children) out.push(...flattenNodes(node.children, classes));
+    else if (node.value !== undefined) out.push({ text: node.value, classes });
+  }
+  return out;
+}
+
+function buildDecorations(
+  doc: ProseMirrorNode,
+  name: string,
+  lowlight: CodeHighlighter | null,
+  defaultLanguage: string | null,
+): DecorationSet {
+  const blocks = findChildren(doc, (node) => node.type.name === name);
+  if (blocks.length === 0 || !lowlight) return DecorationSet.empty;
+
+  const decorations: Decoration[] = [];
+  for (const block of blocks) {
+    let from = block.pos + 1;
+    const language = (block.node.attrs.language as string | null) || defaultLanguage;
+    const tree =
+      language && lowlight.registered(language)
+        ? lowlight.highlight(language, block.node.textContent)
+        : lowlight.highlightAuto(block.node.textContent);
+    for (const leaf of flattenNodes(tree.children as HastNode[])) {
+      const to = from + leaf.text.length;
+      if (leaf.classes.length > 0) {
+        decorations.push(Decoration.inline(from, to, { class: leaf.classes.join(" ") }));
+      }
+      from = to;
+    }
+  }
+  return DecorationSet.create(doc, decorations);
+}
+
+function hasCodeBlock(doc: ProseMirrorNode, name: string): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (found) return false;
+    if (node.type.name === name) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+function createLazyHighlightPlugin(name: string, defaultLanguage: string | null): Plugin {
+  const key = new PluginKey<DecorationSet>("lowlight");
+  return new Plugin<DecorationSet>({
+    key,
+    state: {
+      init: (_, { doc }) => buildDecorations(doc, name, getCodeHighlighter(), defaultLanguage),
+      apply: (transaction, decorationSet, oldState, newState) => {
+        if (transaction.getMeta(key) === true) {
+          return buildDecorations(newState.doc, name, getCodeHighlighter(), defaultLanguage);
+        }
+        const lowlight = getCodeHighlighter();
+        if (!lowlight) return DecorationSet.empty;
+        const oldNodeName = oldState.selection.$head.parent.type.name;
+        const newNodeName = newState.selection.$head.parent.type.name;
+        const oldNodes = findChildren(oldState.doc, (node) => node.type.name === name);
+        const newNodes = findChildren(newState.doc, (node) => node.type.name === name);
+        const touched =
+          transaction.docChanged &&
+          (oldNodeName === name ||
+            newNodeName === name ||
+            newNodes.length !== oldNodes.length ||
+            transaction.steps.some((step) => {
+              const range = step as { from?: number; to?: number };
+              return (
+                range.from !== undefined &&
+                range.to !== undefined &&
+                oldNodes.some(
+                  (node) =>
+                    node.pos >= (range.from as number) &&
+                    node.pos + node.node.nodeSize <= (range.to as number),
+                )
+              );
+            }));
+        if (touched) {
+          return buildDecorations(transaction.doc, name, lowlight, defaultLanguage);
+        }
+        return decorationSet.map(transaction.mapping, transaction.doc);
+      },
+    },
+    view(editorView) {
+      let destroyed = false;
+      let highlighted = getCodeHighlighter() !== null;
+      const triggerIfNeeded = (doc: ProseMirrorNode) => {
+        if (highlighted || !hasCodeBlock(doc, name)) return;
+        const refresh = () => {
+          highlighted = true;
+          if (!destroyed) editorView.dispatch(editorView.state.tr.setMeta(key, true));
+        };
+        if (getCodeHighlighter()) refresh();
+        else void loadCodeHighlighter().then(refresh);
+      };
+      triggerIfNeeded(editorView.state.doc);
+      return {
+        update(view) {
+          triggerIfNeeded(view.state.doc);
+        },
+        destroy() {
+          destroyed = true;
+        },
+      };
+    },
+    props: {
+      decorations(state) {
+        return key.getState(state);
+      },
+    },
+  });
+}
+
+export const LazyCodeBlock = CodeBlock.extend({
+  addOptions() {
+    return {
+      ...this.parent?.(),
+      languageClassPrefix: "language-",
+      exitOnTripleEnter: true,
+      exitOnArrowDown: true,
+      exitOnArrowUp: true,
+      defaultLanguage: null,
+      enableTabIndentation: false,
+      tabSize: 4,
+      HTMLAttributes: {},
+    };
+  },
+
+  addProseMirrorPlugins() {
+    return [
+      ...(this.parent?.() ?? []),
+      createLazyHighlightPlugin(this.name, this.options.defaultLanguage ?? null),
+    ];
+  },
+});

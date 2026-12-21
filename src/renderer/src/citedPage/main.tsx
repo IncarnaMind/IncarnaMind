@@ -9,6 +9,7 @@ import { Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { CITED_PAGE_BRIDGE_KEY, type CitedPageBridge } from "../../../shared/citedPage";
 import { messageOf } from "../../../shared/errorMessage";
+import { ensureLanguage } from "../../../shared/i18n";
 import { core } from "../core";
 import { describeError } from "../errors";
 import "../fonts.css";
@@ -80,6 +81,7 @@ async function measure(area: () => CitedArea | null): Promise<void> {
 async function start(): Promise<void> {
   const [request, settings] = await Promise.all([bridge.request(), core.getSettings()]);
   // In the interface language, as the viewer draws it: a comment's author, a picture's placeholder.
+  await ensureLanguage(settings.language);
   useAppStore.setState({ settings });
   let area: (() => CitedArea | null) | null = null;
   const capture: CitedAreaCapture = {

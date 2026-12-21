@@ -3,7 +3,7 @@
  * pairings say, and the apps they can be set up in.
  */
 import { useEffect, useState } from "react";
-import type { AgentClient, AgentPairing } from "../../core/api";
+import type { AgentClient, AgentPairing, AgentSettings } from "../../core/api";
 import { core } from "./core";
 import { useAppStore } from "./store";
 import { type Read, useRead } from "./useRead";
@@ -11,8 +11,26 @@ import { type Read, useRead } from "./useRead";
 // The last read of each, so a step that shows them has them as it opens and its focus lands on
 // its first choice, not on whatever was there before they came.
 let pairingsRead: AgentPairing[] | null = null;
+let settingsRead: AgentSettings | null = null;
 let disconnectedNamesRead: Readonly<Record<string, string>> = {};
 let clientsRead: AgentClient[] | null = null;
+
+/** Current agent settings from core, kept live as `agents.changed` arrives (#4887). */
+export function useAgentSettings(): AgentSettings | null {
+  const reportError = useAppStore((state) => state.reportError);
+  const [settings, setSettings] = useState<AgentSettings | null>(settingsRead);
+  useEffect(() => {
+    const keep = (next: AgentSettings) => {
+      settingsRead = next;
+      pairingsRead = next.pairings;
+      disconnectedNamesRead = next.disconnectedNames ?? {};
+      setSettings(next);
+    };
+    core.getAgents().then(keep, reportError);
+    return core.on("agents.changed", keep);
+  }, [reportError]);
+  return settings;
+}
 
 /** The pairings there are, as Settings › AI lists them, kept as they change. */
 export function useAgentPairings(): AgentPairing[] | null {

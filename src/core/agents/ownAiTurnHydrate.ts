@@ -2,7 +2,6 @@ import type * as Y from "yjs";
 import type { Logger } from "../adapters";
 import type {
   AgentClientId,
-  NoteAction,
   NoteCitation,
   NoteQuestion,
   NoteTurn,
@@ -14,8 +13,11 @@ import type { Database } from "../storage";
 import { extractCitationTokens } from "./inlineCitations";
 import * as noteAskPayload from "./noteAskPayload";
 import * as noteAskPurpose from "./noteAskPurpose";
-import { hydrateClosedOurTool } from "./ourToolAskTarget";
-import { hydrateNoteChangeCard, refreshReadingNames } from "./ownAiTurnHydrateParts";
+import {
+  hydrateClosedQuestions,
+  hydrateNoteChangeCard,
+  refreshReadingNames,
+} from "./ownAiTurnHydrateParts";
 import { parseNoteChanges } from "./ownAiTurnPersist";
 import { parseTurnSteps } from "./persistedSteps";
 import { type LiveDocumentLookup, parseTurnReading } from "./readCoverage";
@@ -91,30 +93,13 @@ export function hydrateTurnRows(
 ): NoteTurn[] {
   if (rows.length === 0) return [];
   const statusOf = deps.noteStatus();
-  const turnIds = rows.map((row) => row.id);
-  const closed = new Map<string, NoteAction[]>();
-  for (const each of deps.db.all<{
-    turn_id: string;
-    kind: NoteAction["kind"];
-    value: string;
-    server: string | null;
-    our_tool: string | null;
-  }>(
-    `SELECT q.turn_id, q.kind, q.value, q.server, q.our_tool FROM own_ai_questions q
-     WHERE q.turn_id IN (${turnIds.map(() => "?").join(", ")})
-       AND q.answer = 'closed' AND q.deleted_at IS NULL
-     ORDER BY q.created_at, q.rowid`,
-    turnIds,
-  )) {
-    const ourTool = hydrateClosedOurTool(each.our_tool, statusOf);
-    const action: NoteAction = {
-      kind: each.kind,
-      value: each.value,
-      ...(each.server !== null && { server: each.server }),
-      ...(ourTool !== undefined && { ourTool }),
-    };
-    closed.set(each.turn_id, [...(closed.get(each.turn_id) ?? []), action]);
-  }
+  const closed = hydrateClosedQuestions(
+    deps.db,
+    rows,
+    pairingIdByConversation,
+    statusOf,
+    deps.liveDocuments,
+  );
   const foundByScope = new Map<string, Map<string, NoteCitation>>();
   const scopeKey = (pairingId: string, mindId: string) => `${pairingId}\0${mindId}`;
   const groups = new Map<string, { pairingId: string; mindId: string; rows: TurnRow[] }>();

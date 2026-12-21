@@ -6,7 +6,8 @@
  * This module doesn't import Electron, so tests can run it with a fake cipher.
  */
 import { readFile, rename, writeFile } from "node:fs/promises";
-import { type Keychain, type SecretProtection, SecretsFileDamagedError } from "../core";
+import type { Keychain, SecretProtection } from "../core";
+import { SecretsFileDamagedError } from "../core/errors";
 
 /** The secrets file's name in the data folder. */
 export const SECRETS_FILE = "secrets.json";
