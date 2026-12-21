@@ -1,0 +1,365 @@
+import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, test } from "vitest";
+import { evalCache } from "../../eval/lib/cache";
+import { monoSamples } from "../../eval/lib/wav";
+import { MEETING_SAMPLE_RATE } from "../../src/core/adapters";
+import { withBackupPhases } from "../../src/core/transcription/multiPhaseDetector";
+import { createStretchDetectors } from "../../src/core/transcription/sherpa";
+import {
+  createSpeechHost,
+  SPEECH_PAD_MS,
+  type VoiceDetector,
+} from "../../src/core/transcription/speech";
+
+const WINDOW = 512;
+const BACKUP_PHASES = [Math.round(WINDOW / 3), Math.round((2 * WINDOW) / 3)] as const;
+const ms = (n: number) => Math.round((n * MEETING_SAMPLE_RATE) / 1000);
+const PAD_SAMPLES = ms(SPEECH_PAD_MS);
+const FRAME = ms(100);
+
+/**
+ * Deterministic 512-sample windowed detector that mimics Silero's phase sensitivity (#4520):
+ * it requires two consecutive windows whose mean energy meets `threshold` to open a stretch,
+ * and `silenceWindows` quiet windows in a row to close it.
+ */
+function phaseSensitiveDetector(threshold: number, silenceWindows = 16): VoiceDetector {
+  let waiting = new Float32Array(0);
+  let cursor = 0;
+  let active = false;
+  let consecutiveSpeech = 0;
+  let consecutiveSilence = 0;
+  let speechStart = 0;
+  let buffer: Float32Array[] = [];
+  const ended: { start: number; samples: Float32Array }[] = [];
+
+  const finish = () => {
+    if (!active) return;
+    const total = buffer.reduce((sum, chunk) => sum + chunk.length, 0);
+    const out = new Float32Array(total);
+    let at = 0;
+    for (const chunk of buffer) {
+      out.set(chunk, at);
+      at += chunk.length;
+    }
+    ended.push({ start: speechStart, samples: out });
+    active = false;
+    consecutiveSpeech = 0;
+    consecutiveSilence = 0;
+    buffer = [];
+  };
+
+  const step = (frame: Float32Array) => {
+    let sum = 0;
+    for (const sample of frame) sum += Math.abs(sample);
+    const isSpeech = sum / frame.length >= threshold;
+    if (!active) {
+      if (isSpeech) {
+        consecutiveSpeech++;
+        buffer.push(frame.slice());
+        if (consecutiveSpeech === 1) speechStart = cursor;
+        if (consecutiveSpeech >= 2) {
+          active = true;
+          consecutiveSilence = 0;
+        }
+      } else {
+        consecutiveSpeech = 0;
+        buffer = [];
+      }
+    } else {
+      buffer.push(frame.slice());
+      if (isSpeech) {
+        consecutiveSilence = 0;
+      } else {
+        consecutiveSilence++;
+        if (consecutiveSilence >= silenceWindows) {
+          buffer = buffer.slice(0, buffer.length - consecutiveSilence);
+          finish();
+        }
+      }
+    }
+    cursor += frame.length;
+  };
+
+  return {
+    accept(samples) {
+      const all = new Float32Array(waiting.length + samples.length);
+      all.set(waiting);
+      all.set(samples, waiting.length);
+      let at = 0;
+      for (; at + WINDOW <= all.length; at += WINDOW) step(all.subarray(at, at + WINDOW));
+      waiting = all.slice(at);
+    },
+    speaking: () => active,
+    next: () => ended.shift() ?? null,
+    flush() {
+      if (waiting.length > 0) {
+        const padded = new Float32Array(WINDOW);
+        padded.set(waiting);
+        step(padded);
+        waiting = new Float32Array(0);
+      }
+      finish();
+    },
+  };
+}
+
+function scriptedDetector(
+  stretches: readonly { start: number; end: number; releaseAt: number }[],
+): VoiceDetector {
+  let received = 0;
+  let emitted = 0;
+  const ready: { start: number; samples: Float32Array }[] = [];
+  const all: Float32Array[] = [];
+
+  const slice = (from: number, to: number) => {
+    const out = new Float32Array(to - from);
+    let at = 0;
+    let written = 0;
+    for (const chunk of all) {
+      const end = at + chunk.length;
+      if (end > from && at < to) {
+        const part = chunk.subarray(Math.max(0, from - at), Math.min(chunk.length, to - at));
+        out.set(part, written);
+        written += part.length;
+      }
+      at = end;
+    }
+    return out;
+  };
+
+  const emitDue = (force: boolean) => {
+    while (emitted < stretches.length) {
+      const next = stretches[emitted] as { start: number; end: number; releaseAt: number };
+      if (!force && received < next.releaseAt) break;
+      ready.push({ start: next.start, samples: slice(next.start, next.end) });
+      emitted++;
+    }
+  };
+
+  return {
+    accept(samples) {
+      all.push(samples.slice());
+      received += samples.length;
+      emitDue(false);
+    },
+    speaking: () =>
+      stretches.some(
+        (stretch, index) =>
+          index >= emitted && received >= stretch.start && received < stretch.releaseAt,
+      ),
+    next: () => ready.shift() ?? null,
+    flush() {
+      emitDue(true);
+    },
+  };
+}
+
+async function firstLineStartMs(
+  detector: () => VoiceDetector,
+  audio: Float32Array,
+): Promise<number | undefined> {
+  const starts: number[] = [];
+  const host = createSpeechHost(
+    {
+      detector,
+      recognizer: { decode: async () => "对，总价是80万元。" },
+      longestMs: 15_000,
+      close: () => {},
+    },
+    {
+      segment: (segment) => {
+        if (segment.final) starts.push(segment.startMs);
+      },
+      progress: () => {},
+      failed: () => {},
+    },
+  );
+  for (let at = 0; at < audio.length; at += FRAME) host.push("mic", audio.subarray(at, at + FRAME));
+  await host.finish("mic");
+  return starts[0];
+}
+
+describe("Backup-phase speech detection (#4520)", () => {
+  test("catches a short first word at every window phase where a single detector misses it", async () => {
+    // Two brief pulses (each 220 samples) spaced 512 samples apart mimic a short clipped first
+    // word: when 512-sample windows straddle each pulse, two consecutive windows fail to reach
+    // threshold, followed 0.4 s later by a steady phrase.
+    const wordStart = ms(1000);
+    const phraseStart = wordStart + ms(650);
+    const audio = new Float32Array(ms(3000));
+    audio.fill(0.8, wordStart, wordStart + 220);
+    audio.fill(0.8, wordStart + 512, wordStart + 732);
+    audio.fill(0.8, phraseStart, phraseStart + ms(600));
+
+    const makeSingle = () => phaseSensitiveDetector(0.32);
+    const makeMulti = () => withBackupPhases(makeSingle, BACKUP_PHASES, PAD_SAMPLES, WINDOW);
+
+    let singleMisses = 0;
+    let multiMisses = 0;
+    for (let offset = 0; offset < WINDOW; offset += 8) {
+      const deadlineMs = ((wordStart - offset) * 1000) / MEETING_SAMPLE_RATE + 250;
+      const singleStart = await firstLineStartMs(makeSingle, audio.subarray(offset));
+      const multiStart = await firstLineStartMs(makeMulti, audio.subarray(offset));
+      if (singleStart === undefined || singleStart > deadlineMs) singleMisses++;
+      if (multiStart === undefined || multiStart > deadlineMs) multiMisses++;
+    }
+    expect(singleMisses).toBeGreaterThan(0);
+    expect(multiMisses).toBe(0);
+  });
+
+  test("preserves primary edges within SPEECH_PAD_MS, extends starts > SPEECH_PAD_MS earlier, and emits missed standalone stretches", () => {
+    const scripts = [
+      // Primary: hears stretch 1 at 5000..16000, misses standalone 25000..28000, hears stretch 2 at 46000..54000
+      [
+        { start: 5000, end: 16_000, releaseAt: 20_000 },
+        { start: 46_000, end: 54_000, releaseAt: 60_000 },
+      ],
+      // Backup 1 (offset 171): starts stretch 1 only 1500 samples (< 4000 pad) earlier, catches standalone,
+      // and starts stretch 2 at 40000 (> 4000 pad earlier than 46000)
+      [
+        { start: 3500 - 171, end: 16_500 - 171, releaseAt: 20_200 - 171 },
+        { start: 25_000 - 171, end: 28_000 - 171, releaseAt: 31_000 - 171 },
+        { start: 40_000 - 171, end: 54_200 - 171, releaseAt: 60_200 - 171 },
+      ],
+      // Backup 2 (offset 341): bridges into stretch 2 from 39500..41000 so primary must not emit duplicate audio
+      [
+        { start: 5100 - 341, end: 15_900 - 341, releaseAt: 20_000 - 341 },
+        { start: 39_500 - 341, end: 41_000 - 341, releaseAt: 44_000 - 341 },
+      ],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    const audio = new Float32Array(70_000);
+    for (let i = 0; i < audio.length; i++) audio[i] = (i % 100) / 100;
+    const emitted: { start: number; end: number; firstSample: number }[] = [];
+    for (let at = 0; at < audio.length; at += FRAME) {
+      detector.accept(audio.subarray(at, at + FRAME));
+      for (let found = detector.next(); found; found = detector.next()) {
+        emitted.push({
+          start: found.start,
+          end: found.start + found.samples.length,
+          firstSample: found.samples[0] ?? -1,
+        });
+      }
+    }
+    detector.flush();
+    for (let found = detector.next(); found; found = detector.next()) {
+      emitted.push({
+        start: found.start,
+        end: found.start + found.samples.length,
+        firstSample: found.samples[0] ?? -1,
+      });
+    }
+    expect(emitted).toEqual([
+      // Primary stretch 1 kept byte-for-byte unchanged (backup was only 1500 < 4000 earlier)
+      { start: 5000, end: 16_000, firstSample: audio[5000] },
+      // Standalone stretch missed by primary
+      { start: 25_000, end: 28_000, firstSample: audio[25_000] },
+      // Primary stretch 2 extended back to 39500 via bridged backups, primary end (54000) preserved, no duplicate
+      { start: 39_500, end: 54_000, firstSample: audio[39_500] },
+    ]);
+  });
+
+  test("does not block a finished primary stretch when a backup starts a new stretch later", () => {
+    const scripts = [
+      [{ start: 1000, end: 5000, releaseAt: 9000 }],
+      [
+        { start: 1000 - 171, end: 5000 - 171, releaseAt: 9000 - 171 },
+        { start: 12_000 - 171, end: 20_000 - 171, releaseAt: 25_000 - 171 },
+      ],
+      [{ start: 1000 - 341, end: 5000 - 341, releaseAt: 9000 - 341 }],
+    ];
+    let made = 0;
+    const detector = withBackupPhases(
+      () => scriptedDetector(scripts[made++] ?? []),
+      BACKUP_PHASES,
+      PAD_SAMPLES,
+      WINDOW,
+    );
+    detector.accept(new Float32Array(15_000));
+    const first = detector.next();
+    expect(first?.start).toBe(1000);
+    expect(first?.samples.length).toBe(4000);
+  });
+
+  test("releases primary stretches immediately even while a backup stays continuously speaking across pauses", async () => {
+    const scripts = [
+      [
+        { start: ms(1000), end: ms(12_000), releaseAt: ms(12_500) },
+        { start: ms(13_000), end: ms(24_000), releaseAt: ms(24_500) },
+        { start: ms(25_000), end: ms(35_000), releaseAt: ms(35_500) },
+      ],
+      [{ start: ms(1000) - 171, end: ms(35_200) - 171, releaseAt: ms(36_000) - 171 }],
+      [{ start: ms(1000) - 341, end: ms(35_200) - 341, releaseAt: ms(36_000) - 341 }],
+    ];
+    let made = 0;
+    const segments: { startMs: number; endMs: number }[] = [];
+    const host = createSpeechHost(
+      {
+        detector: () =>
+          withBackupPhases(
+            () => scriptedDetector(scripts[made++] ?? []),
+            BACKUP_PHASES,
+            PAD_SAMPLES,
+            WINDOW,
+          ),
+        recognizer: { decode: async () => "ok" },
+        longestMs: 15_000,
+        close: () => {},
+      },
+      {
+        segment: (segment) => {
+          if (segment.final) segments.push({ startMs: segment.startMs, endMs: segment.endMs });
+        },
+        progress: () => {},
+        failed: () => {},
+      },
+    );
+    const audio = new Float32Array(ms(37_000));
+    for (let at = 0; at < audio.length; at += FRAME)
+      host.push("mic", audio.subarray(at, at + FRAME));
+    await host.finish("mic");
+    expect(segments).toEqual([
+      { startMs: 750, endMs: 12_000 },
+      { startMs: 12_750, endMs: 24_000 },
+      { startMs: 24_750, endMs: 35_000 },
+    ]);
+  });
+});
+
+const EVAL_VAD = join(evalCache(), "models", "silero-vad-v5", "silero_vad_v5.onnx");
+const CLEAN_FIXTURE = fileURLToPath(
+  new URL("../fixtures/speech/short-first-words-zh.wav", import.meta.url),
+);
+
+describe.runIf(existsSync(EVAL_VAD))("Real Silero backup-phase detection (#4520)", () => {
+  test("never misses the short first word on short-first-words-zh.wav across 64 offsets", {
+    timeout: 180_000,
+  }, async () => {
+    const detector = await createStretchDetectors(EVAL_VAD);
+    const speech = monoSamples(await readFile(CLEAN_FIXTURE), CLEAN_FIXTURE).subarray(0, ms(4000));
+    const silenceMs = 7000;
+    const wordEndMs = 1300;
+    for (const gain of [1, 4]) {
+      const audio = new Float32Array(ms(silenceMs) + speech.length);
+      for (let i = 0; i < speech.length; i++) {
+        audio[ms(silenceMs) + i] = Math.max(-1, Math.min(1, (speech[i] ?? 0) * gain));
+      }
+      const lost: number[] = [];
+      for (let offset = 0; offset < WINDOW; offset += 8) {
+        const start = await firstLineStartMs(detector, audio.subarray(offset));
+        const deadline = silenceMs + wordEndMs - (offset * 1000) / MEETING_SAMPLE_RATE;
+        if (start === undefined || start > deadline) lost.push(offset);
+      }
+      expect(lost, `gain ${gain}`).toEqual([]);
+    }
+  });
+});

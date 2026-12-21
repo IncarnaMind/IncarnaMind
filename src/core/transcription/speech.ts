@@ -103,7 +103,7 @@ const LEAD_IN_MS = 400;
 /** The most audio kept, for partials and for the parts of speech cut as it goes on (`SpeechEngine.longestMs`). */
 const KEPT_MS = 30_000;
 /** What is decoded before where the detector says speech starts: it cuts a word's first sound otherwise. */
-const PAD_MS = 250;
+export const SPEECH_PAD_MS = 250;
 /** Long speech is cut in the last `CUT_SEARCH_MS` it may run. */
 const CUT_SEARCH_MS = 4000;
 /**
@@ -495,7 +495,7 @@ export function createSpeechHost(
     for (let found = stream.detector.next(); found; found = stream.detector.next()) {
       const id = stream.speech?.id ?? stream.nextId++;
       const start = Math.max(
-        found.start - samplesOf(PAD_MS),
+        found.start - samplesOf(SPEECH_PAD_MS),
         Math.min(stream.keptFrom, found.start),
         stream.cutAt,
       );
