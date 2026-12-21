@@ -231,11 +231,19 @@ describe("cold first-Note fast paths (#1741)", () => {
     }
   });
 
-  test("useNoteAskUnderFit applies ResizeObserver synchronously and coalesces MutationObserver into one rAF", async () => {
+  test("useNoteAskUnderFit fits synchronously when a label changes and skips no-op mutations", async () => {
     const env = installDom();
     cleanup = env.restore;
     const mutationObservers: MutationCallback[] = [];
     const resizeObservers: ResizeObserverCallback[] = [];
+    const fontListeners: Array<() => void> = [];
+    Object.defineProperty(env.doc, "fonts", {
+      value: {
+        addEventListener: (_event: string, cb: () => void) => fontListeners.push(cb),
+        removeEventListener: () => undefined,
+      },
+      configurable: true,
+    });
     Object.defineProperty(globalThis, "MutationObserver", {
       value: class {
         constructor(cb: MutationCallback) {
@@ -269,21 +277,70 @@ describe("cold first-Note fast paths (#1741)", () => {
     const container = env.doc.createElement("div");
     env.doc.body.appendChild(container);
     let widthReads = 0;
+    const rowHolder: { current: HTMLDivElement | null } = { current: null };
+    const rectOf = (width: number) =>
+      ({ width, height: 24, top: 0, left: 0, right: width, bottom: 24 }) as DOMRect;
+    const attachTextWidth = (el: HTMLElement | null, charPx = 8) => {
+      if (!el) return;
+      Object.defineProperty(el, "scrollWidth", {
+        get: () => (el.textContent?.length ?? 0) * charPx,
+        configurable: true,
+      });
+      el.getBoundingClientRect = () => rectOf((el.textContent?.length ?? 0) * charPx);
+    };
 
     function Host() {
       const ref = useRef<HTMLDivElement>(null);
       useNoteAskUnderFit(ref);
-      return createElement("div", {
-        ref: (el: HTMLDivElement | null) => {
-          ref.current = el;
-          if (el) {
-            el.getBoundingClientRect = () => {
-              widthReads++;
-              return { width: 500, height: 24, top: 0, left: 0, right: 500, bottom: 24 } as DOMRect;
-            };
-          }
+      return createElement(
+        "div",
+        {
+          ref: (el: HTMLDivElement | null) => {
+            ref.current = el;
+            rowHolder.current = el;
+            if (el) {
+              el.getBoundingClientRect = () => {
+                widthReads++;
+                return rectOf(260);
+              };
+            }
+          },
         },
-      });
+        createElement(
+          "div",
+          { className: "note-ask-input-about" },
+          createElement(
+            "span",
+            {
+              "data-testid": "note-ask-note-chip",
+              ref: (el: HTMLElement | null) => {
+                if (!el) return;
+                el.getBoundingClientRect = () => rectOf((el.textContent?.length ?? 0) * 8 + 20);
+              },
+            },
+            createElement(
+              "span",
+              {
+                className: "truncate",
+                ref: (el: HTMLElement | null) => attachTextWidth(el),
+              },
+              "Note A",
+            ),
+          ),
+        ),
+        createElement(
+          "span",
+          { className: "note-ask-agent", "data-agent-id": "claude-code" },
+          createElement(
+            "span",
+            {
+              className: "note-ask-model-name",
+              ref: (el: HTMLElement | null) => attachTextWidth(el),
+            },
+            "Claude Code",
+          ),
+        ),
+      );
     }
 
     const root = createRoot(container);
@@ -291,6 +348,7 @@ describe("cold first-Note fast paths (#1741)", () => {
       root.render(createElement(Host));
     });
     expect(widthReads).toBe(1);
+    expect(rowHolder.current?.dataset.fit).toBe("full");
 
     // ResizeObserver updates apply synchronously so width/zoom changes never lag a frame.
     const rowResize = resizeObservers[0];
@@ -299,22 +357,42 @@ describe("cold first-Note fast paths (#1741)", () => {
     expect(widthReads).toBe(2);
     expect(env.rafQueue).toHaveLength(0);
 
-    // Three rapid title mutations schedule only one rAF measurement instead of three sync passes.
+    // Unrelated mutations where no label text or observed attribute changed skip recomputation.
     const rowObserver = mutationObservers[0];
     expect(rowObserver).toBeDefined();
     const fakeRecord = {
-      type: "characterData",
+      type: "childList",
       target: container,
       attributeName: null,
     } as unknown as MutationRecord;
     rowObserver?.([fakeRecord], {} as MutationObserver);
-    rowObserver?.([fakeRecord], {} as MutationObserver);
-    rowObserver?.([fakeRecord], {} as MutationObserver);
     expect(widthReads).toBe(2);
-    expect(env.rafQueue).toHaveLength(1);
+    expect(env.rafQueue).toHaveLength(0);
 
-    env.rafQueue.shift()?.(16);
+    // Right after a label changes, the row's fit is updated synchronously without waiting a frame.
+    const nameEl = rowHolder.current?.querySelector('[data-testid="note-ask-note-chip"] .truncate');
+    expect(nameEl).not.toBeNull();
+    if (nameEl) nameEl.textContent = "A longer Note title";
+    rowObserver?.([fakeRecord], {} as MutationObserver);
     expect(widthReads).toBe(3);
+    expect(rowHolder.current?.dataset.fit).toBe("agent-mark");
+    expect(env.rafQueue).toHaveLength(0);
+
+    // Language/theme observer on documentElement also fits synchronously.
+    const rootObserver = mutationObservers[1];
+    expect(rootObserver).toBeDefined();
+    rootObserver?.([], {} as MutationObserver);
+    expect(widthReads).toBe(4);
+    expect(env.rafQueue).toHaveLength(0);
+
+    // Webfont loadingdone still coalesces onto one animation frame.
+    expect(fontListeners).toHaveLength(1);
+    fontListeners[0]?.();
+    fontListeners[0]?.();
+    expect(widthReads).toBe(4);
+    expect(env.rafQueue).toHaveLength(1);
+    env.rafQueue.shift()?.(16);
+    expect(widthReads).toBe(5);
 
     await act(async () => {
       root.unmount();

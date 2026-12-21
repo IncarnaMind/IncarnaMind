@@ -10,6 +10,7 @@ import {
   measureScope,
   measureWorking,
 } from "./noteAskUnderFloor";
+import { isOwnAttrMutation, OBSERVED_ATTRS, rowMutationKey } from "./noteAskUnderMutation";
 
 export type NoteAskUnderFit =
   | "full"
@@ -238,34 +239,6 @@ function syncCssPx(row: HTMLElement, name: string, value: number | null): void {
   }
 }
 
-const OWN_ATTRS = new Set([
-  "data-rows",
-  "data-fit",
-  "data-fit-trim",
-  "data-fit-r1",
-  "data-fit-r1-trim",
-  "data-fit-r2",
-  "style",
-]);
-
-function isOwnAttrMutation(row: HTMLElement, records: readonly MutationRecord[]): boolean {
-  return records.every(
-    (r) =>
-      r.type === "attributes" &&
-      r.target === row &&
-      r.attributeName !== null &&
-      OWN_ATTRS.has(r.attributeName),
-  );
-}
-
-const OBSERVED_ATTRS = [
-  "data-mode",
-  "data-scope-kind",
-  "data-scope-fixed",
-  "data-walled",
-  "data-agent-id",
-];
-
 /** Keeps `.note-ask-under`'s fit attributes synchronized with its width, language, theme, font, and child labels. */
 export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): void {
   useLayoutEffect(() => {
@@ -273,10 +246,12 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
     if (!row) return;
     let active = true;
     let frame = 0;
-    const apply = () => {
+    let lastKey = "";
+    const apply = (nextKey?: string) => {
       if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
       frame = 0;
       if (!active) return;
+      lastKey = nextKey ?? rowMutationKey(row);
       const res = computeNoteAskUnderFit(row);
       syncDataAttr(row, "rows", res.rows === 2 ? "2" : null);
       syncDataAttr(row, "fit", res.fit);
@@ -290,15 +265,21 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
     };
     const schedule = () => {
       if (!active || frame) return;
-      frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(apply) : 0;
+      frame =
+        typeof requestAnimationFrame === "function" ? requestAnimationFrame(() => apply()) : 0;
       if (!frame) apply();
     };
     apply();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(apply) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => apply()) : null;
     ro?.observe(row);
     const mo =
       typeof MutationObserver === "function"
-        ? new MutationObserver((records) => !isOwnAttrMutation(row, records) && schedule())
+        ? new MutationObserver((records) => {
+            if (isOwnAttrMutation(row, records)) return;
+            const nextKey = rowMutationKey(row);
+            if (nextKey === lastKey) return;
+            apply(nextKey);
+          })
         : null;
     mo?.observe(row, {
       childList: true,
@@ -309,7 +290,7 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
     });
     const docEl = row.ownerDocument?.documentElement ?? null;
     const rootMo =
-      docEl && typeof MutationObserver === "function" ? new MutationObserver(schedule) : null;
+      docEl && typeof MutationObserver === "function" ? new MutationObserver(() => apply()) : null;
     rootMo?.observe(docEl, {
       attributes: true,
       attributeFilter: ["data-theme", "lang", "style", "class"],
