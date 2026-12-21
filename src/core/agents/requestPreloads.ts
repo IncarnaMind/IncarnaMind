@@ -2,22 +2,23 @@ import type { OwnAiDeliverPrompt } from "../adapters";
 import { formatAcpFirstPrompt } from "./acpFirstPrompt";
 import { requestBytesFor } from "./hostResultLimits";
 
-/** Which of what was prepared for a Note's request goes into it (#4213, #4341). */
+/** Which of what was prepared for a Note's request goes into it (#4213, #4341, #4852). */
 export interface RequestPreloads {
+  readonly note: boolean;
   readonly transcript: boolean;
   readonly offer: boolean;
 }
 
-export const NO_PRELOADS: RequestPreloads = { transcript: false, offer: false };
+export const NO_PRELOADS: RequestPreloads = { note: false, transcript: false, offer: false };
 
 const utf8 = new TextEncoder();
 
 /**
- * What of a request's prepared Transcript and check offer goes to `client`: all of it, unless the
- * request as the program is first sent it, its instructions wrapped in, would reach or exceed
- * `requestBytesFor` (it must stay strictly under that limit). Then the Transcript stays out, and
- * then the offer, each read through its Tool as without them: nothing goes in part, and no request
- * goes that the program would cut (#4341). `requestWith` only builds the request.
+ * What of a request's prepared Note text, Transcript and check offer goes to `client`: all of it,
+ * unless the request as the program is first sent it, its instructions wrapped in, would reach or
+ * exceed `requestBytesFor` (it must stay strictly under that limit). Drops Transcript first, then
+ * check offer, then Note text so nothing goes in part and no request goes that the program would
+ * cut (#4341, #4852). `requestWith` only builds the request.
  */
 export function preloadsThatFit(
   client: string,
@@ -26,12 +27,23 @@ export function preloadsThatFit(
   requestWith: (preloads: RequestPreloads) => string,
 ): RequestPreloads {
   const most = requestBytesFor(client);
-  if (most === undefined || (!prepared.transcript && !prepared.offer)) return prepared;
+  if (most === undefined || (!prepared.note && !prepared.transcript && !prepared.offer)) {
+    return prepared;
+  }
   const fits = (preloads: RequestPreloads) =>
     utf8.encode(formatAcpFirstPrompt(instructions, requestWith(preloads))).length < most;
   if (fits(prepared)) return prepared;
-  const offerOnly: RequestPreloads = { transcript: false, offer: prepared.offer };
-  return prepared.transcript && prepared.offer && fits(offerOnly) ? offerOnly : NO_PRELOADS;
+  const candidates: RequestPreloads[] = [
+    { note: prepared.note, transcript: false, offer: prepared.offer },
+    { note: false, transcript: false, offer: prepared.offer },
+    { note: prepared.note, transcript: false, offer: false },
+  ];
+  for (const candidate of candidates) {
+    if ((candidate.note || candidate.transcript || candidate.offer) && fits(candidate)) {
+      return candidate;
+    }
+  }
+  return NO_PRELOADS;
 }
 
 /**

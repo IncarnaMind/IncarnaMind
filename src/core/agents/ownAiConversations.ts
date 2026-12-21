@@ -142,10 +142,12 @@ import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from ".
 import { checkCameBack, lostConnection } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
+import type { PreloadedNotePrompt } from "./preloadedRequest";
 import {
   attachDeliveredMeetingTranscript,
   prepareMeetingTranscriptForTurn,
 } from "./preloadMeetingTranscript";
+import { deliverNoteForTurn, prepareNoteForTurn } from "./preloadNoteState";
 import {
   createReplyWritingController,
   endedTurnOutcome,
@@ -1714,25 +1716,43 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         entry.meetingTemplate,
       );
       const s = resolvePromptScope(options, pairing.id, mindId);
+      const empty = options.noteEmpty?.(mindId) ?? false;
+      const sealed = isSealedCheckClient(client);
+      const isCheck = entry.purpose?.kind === "check";
+      const note = prepareNoteForTurn({
+        empty,
+        wholeNoteCheck: convFiles.wholeNoteCheckForTurn(sealed, empty, "", wordsNow, isCheck),
+        hasCheckTask: Boolean(entry.checkTask),
+        isCheckPurpose: isCheck,
+        selection: null,
+        quote: "",
+        caret: "",
+        lastSeen: sessions.lastNoteSeen(conversation.id, mindId),
+        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+      });
       notePromptDisclosures(conversation.id, meeting);
-      return (checkTask: string | undefined) =>
-        convFiles.conversationPrompt(
-          options.conversationFiles,
-          options.titleOf(mindId),
-          mindId,
-          wordsNow,
-          "",
-          "",
-          meeting,
-          options.language?.() ?? null,
-          options.checksWritten?.() ?? false,
-          options.noteEmpty?.(mindId) ?? false,
-          isSealedCheckClient(client),
-          checkTask,
-          s.searchScope,
-          convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
-          entry.purpose?.kind === "check",
-        );
+      return {
+        note,
+        build: (checkTask: string | undefined, deliveredNote: PreloadedNotePrompt | undefined) =>
+          convFiles.conversationPrompt(
+            options.conversationFiles,
+            options.titleOf(mindId),
+            mindId,
+            wordsNow,
+            "",
+            "",
+            meeting,
+            options.language?.() ?? null,
+            options.checksWritten?.() ?? false,
+            empty,
+            sealed,
+            checkTask,
+            s.searchScope,
+            convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
+            isCheck,
+            deliveredNote,
+          ),
+      };
     };
     const filesHooks = options.conversationFiles;
     const turnFiles = convFiles.createTurnFilesSession(options, conversation.id, pairing.id, turn);
@@ -1753,6 +1773,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return true;
       },
       deliverCheck: () => grant.deliverPreloadedCheckTask,
+      deliverNote: () => grant.deliverPreloadedNote,
+      onNoteSeen: (id, seen) => sessions.noteSeen(conversation.id, id, seen),
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
@@ -3470,6 +3492,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       called: (call) => heardCall(current ?? latest, call),
       noteDocumentsRead: (ids) => sessions.noteRead(conversation.id, ids),
+      onNoteSeen: (targetMindId, state) => sessions.noteSeen(conversation.id, targetMindId, state),
       markReadsUnknown: () => sessions.markUnknown(conversation.id),
       givenHandles: () => sessions.givenHandles(conversation.id),
       sessionReads: () => sessions.reads(conversation.id),
@@ -3562,9 +3585,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let checkPreloadAttempted = false;
     let preloadedMeetingTranscript: string | undefined;
     let transcriptPreloadAttempted = false;
+    let preloadedNote: PreloadedNotePrompt | undefined;
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
-    const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
+    const promptForTurn = (_resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
       const isCardFollowUp =
         turn.reviseProposal !== undefined || turn.composed?.kind === "card-followup";
       const promptQuote = isCardFollowUp ? "" : turn.quote;
@@ -3620,10 +3644,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           s.searchScope,
           convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
           turn.purpose?.kind === "check",
+          preloads.note
+            ? deliverNoteForTurn(preloadedNote, grant.deliverPreloadedNote, record, (id, seen) =>
+                sessions.noteSeen(conversation.id, id, seen),
+              )
+            : undefined,
         );
         return { meeting, prompt };
       };
-      const ready = { transcript: !!preloadedMeetingTranscript, offer: !!preloadedCheckTask };
+      const ready = {
+        note: !!preloadedNote,
+        transcript: !!preloadedMeetingTranscript,
+        offer: !!preloadedCheckTask,
+      };
       const sent = fittingRequest(
         client,
         turnFiles.instructions(),
@@ -3674,6 +3707,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (signal.aborted) return { kind: "failed" as const, reason: "other" as const };
         if (prepared) preloadedCheckTask = prepared;
       }
+      const noteEmptyNow = options.noteEmpty?.(mindId) ?? false;
+      const isCardFollowUp =
+        turn.reviseProposal !== undefined || turn.composed?.kind === "card-followup";
+      const noteQuote = isCardFollowUp ? "" : turn.quote;
+      const isCheck = turn.purpose?.kind === "check";
+      preloadedNote = prepareNoteForTurn({
+        empty: noteEmptyNow,
+        wholeNoteCheck: convFiles.wholeNoteCheckForTurn(
+          sealedCheck,
+          noteEmptyNow,
+          noteQuote,
+          turn.request,
+          isCheck,
+        ),
+        hasCheckTask: preloadedCheckTask !== undefined,
+        isCheckPurpose: isCheck,
+        selection: isCardFollowUp ? null : turn.selection,
+        quote: noteQuote,
+        caret: turn.caret,
+        lastSeen: resume ? sessions.lastNoteSeen(conversation.id, mindId) : null,
+        prepare: (focus) => grant.prepareNoteText?.(focus) ?? null,
+      });
       const wantModels = !modelsChecked.has(client);
       const toolsFailedController = new AbortController();
       let toolsFailedMidRun = false;
@@ -3734,7 +3789,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 turn.composed?.kind === "update-citation" ||
                 turn.quoteCheck !== undefined ||
                 preloadedCheckTask !== undefined ||
-                preloadedMeetingTranscript !== undefined) && {
+                preloadedMeetingTranscript !== undefined ||
+                preloadedNote !== undefined) && {
                 deliverPrompt: deliveryOf((record, only) => promptForTurn(resume, record, only)),
               }),
               onProgramVersion: (reported) =>

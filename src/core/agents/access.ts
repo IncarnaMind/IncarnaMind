@@ -5055,7 +5055,7 @@ export function createAgentAccess(
       });
     },
 
-    readMind: noteReadWriteMod.readMind,
+    ...noteReadWriteMod,
 
     proposeChanges(input, callId) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
@@ -5646,6 +5646,12 @@ export function createAgentAccess(
                 neutralSettled: written.neutralSettled,
               },
         );
+        if (applied && !internalProposeInputs.has(input) && grant?.kind === "conversation")
+          grant.onNoteSeen?.(mind.id, {
+            version: written.now.version,
+            whole: false,
+            appliedFrom: version,
+          });
         if (appliedNow && !appliedInEditor && written.aiUse.length > 0) {
           try {
             deps.recordAiUse?.(written.aiUse);
@@ -5772,8 +5778,6 @@ export function createAgentAccess(
         internalProposeInputs.has(input),
       );
     },
-
-    landReplyWriting: noteReadWriteMod.landReplyWriting,
 
     createMind: noteCreateMod.createMind,
 

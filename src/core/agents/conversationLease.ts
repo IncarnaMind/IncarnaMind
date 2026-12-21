@@ -247,6 +247,10 @@ export function createConversationLease(
           deps.prepareMeetingTranscript?.(turnAccess, documentId) ?? Promise.resolve(null),
         deliverPreloadedMeetingTranscript: (record?: boolean) =>
           turnAccess.deliverPreloadedMeetingTranscript?.(record) ?? null,
+        prepareNoteText: (focus?: import("./preloadNoteState").PreloadNoteFocus) =>
+          turnAccess.preloadNoteText?.(front.mindId, focus) ?? null,
+        deliverPreloadedNote: (record?: boolean) =>
+          turnAccess.deliverPreloadedNote?.(record) ?? null,
         landReplyWriting: (
           targetMindId: string,
           paragraph: "¶0+" | "¶end+",
