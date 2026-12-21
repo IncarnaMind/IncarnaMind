@@ -193,12 +193,19 @@ export function updatePersistedTurnSteps(
   steps: readonly NoteStep[],
   stoppedTurn: boolean,
   now: string,
-): void {
-  db.run("UPDATE own_ai_turns SET steps = ?, updated_at = ? WHERE id = ?", [
-    JSON.stringify(persistedStepsOf(steps, stoppedTurn)),
-    now,
-    turnId,
-  ]);
+): boolean {
+  const updated = db.get<{ id: string }>(
+    `UPDATE own_ai_turns
+     SET steps = ?, updated_at = ?
+     WHERE id = ? AND deleted_at IS NULL
+       AND EXISTS (
+         SELECT 1 FROM own_ai_conversations c
+         WHERE c.id = own_ai_turns.conversation_id AND c.deleted_at IS NULL
+       )
+     RETURNING id`,
+    [JSON.stringify(persistedStepsOf(steps, stoppedTurn)), now, turnId],
+  );
+  return updated !== undefined;
 }
 
 /** Settles any `check_this_note` step still marked checking when IncarnaMind last closed (#4138). */

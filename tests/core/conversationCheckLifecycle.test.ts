@@ -9,10 +9,18 @@
  *   itself (live and persisted), and app close during a Check settles it to stopped on reopen.
  */
 
+import { join } from "node:path";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { AgentThisNoteCheck } from "../../src/core/agents/access";
-import type { NoteStep, NoteTurnEvent, OwnAiCheckEnd } from "../../src/core/api";
+import { createWholeCheckController } from "../../src/core/agents/wholeCheckController";
+import type {
+  NoteStep,
+  NoteTurnEvent,
+  NoteTurnStepsEvent,
+  OwnAiCheckEnd,
+} from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -187,11 +195,13 @@ async function setupHarbour(
   await client.settled();
 
   const events: NoteTurnEvent[] = [];
+  const stepEvents: NoteTurnStepsEvent[] = [];
   const checkEnds: OwnAiCheckEnd[] = [];
   core.on("agents.noteTurn", (ev) => events.push(ev));
+  core.on("agents.noteTurnSteps", (ev) => stepEvents.push(ev));
   core.on("agents.ownCheck", (ev) => checkEnds.push(ev));
 
-  return { core, dataDir, folder, mind, client, pairings, events, checkEnds };
+  return { core, dataDir, folder, mind, client, pairings, events, stepEvents, checkEnds };
 }
 
 describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => {
@@ -320,8 +330,9 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     expect(checkStepOf(turns[1]?.steps ?? [])?.done).toBe(false);
   });
 
-  // protects=asking again after a User edit between turns starts a new Check that judges ONLY the edited sentence and never re-judges unchanged sentences (#4138 box 4); fails_when=the edited sentence stays unchecked via stale checkAtSend or unchanged sentences are judged a second time
+  // protects=asking again while Check 1 still runs captures checkAtSend, and an edit in between starts Check 2 judging ONLY the edited sentence (#4138 box 4); fails_when=canReuseCheckAtSend reuses Check 1 after an edit or unchanged sentences are judged twice
   it("judges only the edited sentence when a queued 'check again' runs after a User edit in between (#4138 box 4)", async () => {
+    const check1Hold = gate();
     const turn1Hold = gate();
     const judgedPerRun: string[][] = [];
     let targetMindId = "";
@@ -330,7 +341,14 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     const adapter = makeRunner(async (agent, request) => {
       if (request.conversation) {
         const turnNo = ++convTurn;
-        await agent.callTool({ name: "check_this_note", arguments: {} });
+        let res = structured<AgentThisNoteCheck>(
+          await agent.callTool({ name: "check_this_note", arguments: {} }),
+        );
+        while (res.status === "running") {
+          res = structured<AgentThisNoteCheck>(
+            await agent.callTool({ name: "check_this_note", arguments: {} }),
+          );
+        }
         if (turnNo === 1) {
           turn1Hold.reached();
           await turn1Hold.shut;
@@ -339,24 +357,47 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
       }
       const runJudged: string[] = [];
       judgedPerRun.push(runJudged);
-      await judgeAllSentences(agent, targetMindId, runJudged);
+      const isFirst = judgedPerRun.length === 1;
+      await judgeAllSentences(
+        agent,
+        targetMindId,
+        runJudged,
+        isFirst
+          ? async () => {
+              check1Hold.reached();
+              await check1Hold.shut;
+            }
+          : undefined,
+      );
       return { kind: "finished", reply: "Checked." };
     });
 
-    const { core, mind, client, events, checkEnds } = await setupHarbour(adapter);
+    const { core, mind, client, events, checkEnds } = await setupHarbour(adapter, {
+      checkWaitMs: 30,
+    });
     targetMindId = mind.id;
 
-    // Turn 1 starts and completes Check 1 (judging S1, S2, S3), then waits before replying.
+    // Turn 1 starts Check 1 and Check 1 pauses mid-run.
     const start1 = await core.askInNote({ mindId: mind.id, words: "Check this note." });
     expect(start1.kind).toBe("started");
     const convId = start1.kind === "started" ? start1.conversationId : "";
+    await check1Hold.at;
+
+    // Queue "check again" WHILE Check 1 is still running so Turn 2 captures checkAtSend = Check 1!
+    const queued2 = await core.askInNote({
+      mindId: mind.id,
+      conversationId: convId,
+      words: "Check again.",
+    });
+    expect(queued2.kind).toBe("sent");
+
+    // Now let Check 1 finish (judging S1, S2, S3), then edit S2 in between before Turn 1 ends.
+    check1Hold.open();
     await turn1Hold.at;
     await expect.poll(() => checkEnds.length).toBe(1);
     expect(judgedPerRun).toHaveLength(1);
     expect(new Set(judgedPerRun[0])).toEqual(new Set([S1, S2, S3]));
 
-    // User queues "check again" while Turn 1 is still open, AND edits S2 in the Note in between.
-    await core.askInNote({ mindId: mind.id, conversationId: convId, words: "Check again." });
     editMind(client, (blocks) =>
       blocks.map((block) =>
         block.content?.[0]?.text === S2
@@ -366,7 +407,7 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     );
     await client.settled();
 
-    // Release Turn 1 so Turn 2 runs and calls check_this_note.
+    // Release Turn 1 so Turn 2 runs with captured checkAtSend = Check 1; canReuseCheckAtSend must refuse reuse.
     turn1Hold.open();
     await expect.poll(() => events.filter((ev) => ev.state === "landed").length).toBe(2);
     await expect.poll(() => checkEnds.length).toBe(2);
@@ -376,63 +417,89 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     expect(judgedPerRun[1]).toEqual([S2_EDITED]);
   });
 
-  // protects=a queued 'check again' after a stopped or failed Check starts a fresh Check rather than returning the stale stopped/failed checkAtSend (#4138 box 4); fails_when=check_this_note returns the earlier stopped/failed Check instead of starting a new one
-  it("starts a fresh Check when a queued 'check again' runs after a stopped or failed Check (#4138 box 4)", async () => {
-    const check1Started = gate();
-    const turn1Hold = gate();
-    const judged: string[] = [];
-    let targetMindId = "";
-    let sealedRuns = 0;
-    let convTurn = 0;
-    const results: AgentThisNoteCheck[] = [];
+  // protects=a queued 'check again' sent while Check 1 still runs starts a fresh Check after Check 1 fails or is stopped (#4138 box 4); fails_when=canReuseCheckAtSend reuses a stopped or failed Check instead of starting a new one
+  it("starts a fresh Check when a queued 'check again' was sent while Check 1 was running and Check 1 then failed or stopped (#4138 box 4)", async () => {
+    for (const mode of ["failed", "stopped"] as const) {
+      const check1Hold = gate();
+      const turn1Hold = gate();
+      const judged: string[] = [];
+      let targetMindId = "";
+      let sealedRuns = 0;
+      let convTurn = 0;
+      const results: AgentThisNoteCheck[] = [];
 
-    const adapter = makeRunner(async (agent, request) => {
-      if (request.conversation) {
-        const turnNo = ++convTurn;
-        const res = structured<AgentThisNoteCheck>(
-          await agent.callTool({ name: "check_this_note", arguments: {} }),
-        );
-        results.push(res);
-        if (turnNo === 1) {
-          turn1Hold.reached();
-          await turn1Hold.shut;
+      const adapter = makeRunner(async (agent, request) => {
+        if (request.conversation) {
+          const turnNo = ++convTurn;
+          let res = structured<AgentThisNoteCheck>(
+            await agent.callTool({ name: "check_this_note", arguments: {} }),
+          );
+          while (res.status === "running") {
+            res = structured<AgentThisNoteCheck>(
+              await agent.callTool({ name: "check_this_note", arguments: {} }),
+            );
+          }
+          results.push(res);
+          if (turnNo === 1) {
+            turn1Hold.reached();
+            await turn1Hold.shut;
+          }
+          return { kind: "finished", reply: `Turn ${turnNo}.` };
         }
-        return { kind: "finished", reply: `Turn ${turnNo}.` };
-      }
-      const runNo = ++sealedRuns;
-      if (runNo === 1) {
-        check1Started.reached();
-        return { kind: "failed", reason: "offline" };
-      }
-      await judgeAllSentences(agent, targetMindId, judged);
-      return { kind: "finished", reply: "Checked." };
-    });
+        const runNo = ++sealedRuns;
+        if (runNo === 1) {
+          check1Hold.reached();
+          if (mode === "failed") {
+            await check1Hold.shut;
+            return { kind: "failed", reason: "offline" };
+          }
+          await new Promise<void>((resolve) => {
+            if (request.signal.aborted) resolve();
+            else request.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          return { kind: "finished", reply: "" };
+        }
+        await judgeAllSentences(agent, targetMindId, judged);
+        return { kind: "finished", reply: "Checked." };
+      });
 
-    const { core, mind, events } = await setupHarbour(adapter);
-    targetMindId = mind.id;
+      const { core, mind, events } = await setupHarbour(adapter, { checkWaitMs: 30 });
+      targetMindId = mind.id;
 
-    // Turn 1 triggers Check 1 which fails offline while Turn 1 is still active.
-    const start1 = await core.askInNote({ mindId: mind.id, words: "Check this note." });
-    expect(start1.kind).toBe("started");
-    const convId = start1.kind === "started" ? start1.conversationId : "";
-    await check1Started.at;
-    await turn1Hold.at;
-    expect(results[0]?.status).toBe("failed");
+      // Turn 1 starts Check 1 and Check 1 pauses while running.
+      const start1 = await core.askInNote({ mindId: mind.id, words: "Check this note." });
+      expect(start1.kind).toBe("started");
+      const convId = start1.kind === "started" ? start1.conversationId : "";
+      await check1Hold.at;
 
-    // Queue Turn 2 while Turn 1 is still open, then release Turn 1.
-    await core.askInNote({ mindId: mind.id, conversationId: convId, words: "Check again." });
-    turn1Hold.open();
-    await expect.poll(() => events.filter((ev) => ev.state === "landed").length).toBe(2);
+      // Queue Turn 2 WHILE Check 1 is still running so Turn 2 captures checkAtSend = Check 1!
+      const queued2 = await core.askInNote({
+        mindId: mind.id,
+        conversationId: convId,
+        words: "Check again.",
+      });
+      expect(queued2.kind).toBe("sent");
 
-    // Turn 2 started Check 2 and landed with all 3 sentences instead of replaying Turn 1's failure.
-    expect(sealedRuns).toBe(2);
-    expect(results[1]).toMatchObject({ status: "checked", counts: { canBeCited: 3 } });
-    const turns = await core.noteConversation(convId);
-    expect(checkStepOf(turns[0]?.steps ?? [])?.check).toMatchObject({
-      state: "failed",
-      problem: "offline",
-    });
-    expect(checkStepOf(turns[1]?.steps ?? [])?.check).toEqual({ state: "checked" });
+      // Now Check 1 fails or is stopped by the User before Turn 1 ends.
+      if (mode === "failed") check1Hold.open();
+      else core.stopOwnAiCheck(mind.id);
+      await turn1Hold.at;
+      expect(results[0]?.status).toBe(mode);
+
+      // Release Turn 1 so Turn 2 runs with checkAtSend = Check 1 -> must NOT reuse failed/stopped Check 1.
+      turn1Hold.open();
+      await expect.poll(() => events.filter((ev) => ev.state === "landed").length).toBe(2);
+
+      expect(sealedRuns, mode).toBe(2);
+      expect(results[1], mode).toMatchObject({ status: "checked", counts: { canBeCited: 3 } });
+      const turns = await core.noteConversation(convId);
+      expect(checkStepOf(turns[0]?.steps ?? [])?.check, mode).toMatchObject(
+        mode === "failed"
+          ? { state: "failed", problem: "offline" }
+          : { state: "stopped", problem: "user" },
+      );
+      expect(checkStepOf(turns[1]?.steps ?? [])?.check, mode).toEqual({ state: "checked" });
+    }
   });
 
   // protects=when the reply ends while the Check still runs, the step stays checking and later settles live (and in SQLite) to checked or stopped from the Check itself (#4138 box 5); fails_when=the step is dropped or marked done/stopped when the reply ends early
@@ -469,9 +536,12 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
       return { kind: "finished", reply: "" };
     });
 
-    const { core, dataDir, mind, client, events, checkEnds } = await setupHarbour(adapter, {
-      checkWaitMs: 30,
-    });
+    const { core, dataDir, mind, client, events, stepEvents, checkEnds } = await setupHarbour(
+      adapter,
+      {
+        checkWaitMs: 30,
+      },
+    );
     targetMindId = mind.id;
 
     // 1. Reply finishes while Check 1 is still running -> step stays checking.
@@ -490,16 +560,17 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
       state: "checking",
     });
 
-    // Release Check 1 -> step settles live to checked without reload.
+    // Release Check 1 -> step settles live via steps-only event without replaying the ended turn.
     releaseCheck1.open();
     await expect.poll(() => checkEnds.length).toBe(1);
     await expect
       .poll(() =>
-        events.some(
-          (ev) => ev.state === "landed" && checkStepOf(ev.steps)?.check?.state === "checked",
+        stepEvents.some(
+          (ev) => ev.conversationId === convId && checkStepOf(ev.steps)?.check?.state === "checked",
         ),
       )
       .toBe(true);
+    expect(events.filter((ev) => ev.state === "landed")).toHaveLength(1);
     expect(checkStepOf((await core.noteConversation(convId))[0]?.steps ?? [])?.check).toEqual({
       state: "checked",
     });
@@ -651,5 +722,216 @@ describe("Whole-Note conversation Check lifecycle (#4138 boxes 3, 4, 5)", () => 
     expect(step?.check).toMatchObject({ state: "stopped", problem: "app-closed" });
     expect(step?.stopped).toBe(true);
     expect(step?.going).toBeUndefined();
+  });
+
+  // protects=deleting a conversation while its background Check still runs leaves the deleted row erased and sends no events when the Check later lands (#4138); fails_when=the deleted row regains steps/title, updated_at moves past deleted_at, or an event reaches a window
+  it("leaves a deleted conversation erased and emits no events when its Check lands later", async () => {
+    const releaseCheck = gate();
+    const judged: string[] = [];
+    let targetMindId = "";
+
+    const adapter = makeRunner(async (agent, request) => {
+      if (request.conversation) {
+        const res = structured<AgentThisNoteCheck>(
+          await agent.callTool({ name: "check_this_note", arguments: {} }),
+        );
+        expect(res.status).toBe("running");
+        return { kind: "finished", reply: "Check running in background." };
+      }
+      await judgeAllSentences(agent, targetMindId, judged, async () => {
+        releaseCheck.reached();
+        await releaseCheck.shut;
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, dataDir, mind, events, checkEnds } = await setupHarbour(adapter, {
+      checkWaitMs: 30,
+    });
+    targetMindId = mind.id;
+
+    const started = await core.askInNote({ mindId: mind.id, words: "Check this note." });
+    expect(started.kind).toBe("started");
+    if (started.kind !== "started") throw new Error("expected started");
+    const convId = started.conversationId;
+    const turnId = started.turnId;
+    await releaseCheck.at;
+    await expect.poll(() => events.some((ev) => ev.state === "landed")).toBe(true);
+
+    // Delete the conversation while Check 1 is still running.
+    await core.deleteNoteConversation(convId);
+
+    const dbPath = join(dataDir, "incarnamind.db");
+    const inspectRow = () => {
+      const db = openDatabase(dbPath);
+      try {
+        return db.get<{
+          steps: string;
+          reply: string;
+          deleted_at: string | null;
+          updated_at: string;
+        }>("SELECT steps, reply, deleted_at, updated_at FROM own_ai_turns WHERE id = ?", [turnId]);
+      } finally {
+        db.close();
+      }
+    };
+    const deletedBefore = inspectRow();
+    expect(deletedBefore?.deleted_at).not.toBeNull();
+    expect(deletedBefore?.steps).toBe("[]");
+
+    const turnEventsAfterDelete: NoteTurnEvent[] = [];
+    const stepEventsAfterDelete: NoteTurnStepsEvent[] = [];
+    const convChangesAfterDelete: { conversationId?: string }[] = [];
+    core.on("agents.noteTurn", (ev) => turnEventsAfterDelete.push(ev));
+    core.on("agents.noteTurnSteps", (ev) => stepEventsAfterDelete.push(ev));
+    core.on("agents.noteConversationsChanged", (ev) => convChangesAfterDelete.push(ev));
+
+    // Release Check 1 and let it land.
+    releaseCheck.open();
+    await expect.poll(() => checkEnds.length).toBe(1);
+    await new Promise((r) => setTimeout(r, 50));
+
+    // No event reached any window, and the deleted row stayed exactly as deletion left it.
+    expect(turnEventsAfterDelete).toHaveLength(0);
+    expect(stepEventsAfterDelete).toHaveLength(0);
+    expect(convChangesAfterDelete).toHaveLength(0);
+    const deletedAfter = inspectRow();
+    expect(deletedAfter).toEqual(deletedBefore);
+  });
+
+  // protects=when a background Check lands after the reply ended, core sends only a steps-only event (never replaying agents.noteTurn) and lastEnded keeps held lists, askedIn, and saved checkDoc updated since the end (#4138); fails_when=the ended event is replayed or lastEnded reverts to the stale snapshot from turn end
+  it("does not replay the ended turn event when a Check lands and keeps held/checkDoc updates on lastEnded", async () => {
+    const releaseCheck = gate();
+    const judged: string[] = [];
+    let targetMindId = "";
+
+    const adapter = makeRunner(async (agent, request) => {
+      if (request.conversation) {
+        const res = structured<AgentThisNoteCheck>(
+          await agent.callTool({ name: "check_this_note", arguments: {} }),
+        );
+        expect(res.status).toBe("running");
+        return { kind: "finished", reply: "Berth 1 handled 120 vessels in 2026." };
+      }
+      await judgeAllSentences(agent, targetMindId, judged, async () => {
+        releaseCheck.reached();
+        await releaseCheck.shut;
+      });
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, dataDir, mind, events, stepEvents, checkEnds } = await setupHarbour(adapter, {
+      checkWaitMs: 30,
+    });
+    targetMindId = mind.id;
+
+    const started = await core.askInNote({
+      mindId: mind.id,
+      words: "Check this note.",
+      clientId: "win-check",
+    });
+    expect(started.kind).toBe("started");
+    if (started.kind !== "started") throw new Error("expected started");
+    const convId = started.conversationId;
+    const turnId = started.turnId;
+    await releaseCheck.at;
+    await expect.poll(() => events.some((ev) => ev.state === "landed")).toBe(true);
+
+    // Release Check 1 -> it lands after the reply already ended.
+    releaseCheck.open();
+    await expect.poll(() => checkEnds.length).toBe(1);
+    await expect
+      .poll(() =>
+        stepEvents.some(
+          (ev) => ev.turnId === turnId && checkStepOf(ev.steps)?.check?.state === "checked",
+        ),
+      )
+      .toBe(true);
+
+    // Must NOT have replayed agents.noteTurn with state "landed".
+    expect(events.filter((ev) => ev.state === "landed")).toHaveLength(1);
+
+    // Direct controller check: lastEnded keeps held list, askedIn: null, and checkDoc saved after end,
+    // gaining ONLY the updated step when the Check lands.
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    onTestFinished(() => db.close());
+    let resolveCheck!: (end: {
+      kind: "complete";
+      pairing: { id: string; name: string };
+      end: { outcome: "landed" };
+    }) => void;
+    const resultPromise = new Promise<{
+      kind: "complete";
+      pairing: { id: string; name: string };
+      end: { outcome: "landed" };
+    }>((resolve) => {
+      resolveCheck = resolve;
+    });
+    const pairing = { id: "p-1", name: "Claude Code" };
+    const savedDoc = new Uint8Array([9, 8, 7, 6]);
+    const initialStep: Extract<NoteStep, { kind: "call" }> = {
+      kind: "call",
+      tool: "check_this_note",
+      summary: "Harbour brief",
+      going: true,
+      check: { state: "checking" },
+    };
+    const lastEnded = new Map<string, NoteTurnEvent>();
+    lastEnded.set(convId, {
+      ...(events.find((ev) => ev.turnId === turnId && ev.state === "landed") as NoteTurnEvent),
+      held: ["held-after-end"],
+      askedIn: null,
+      checkDoc: savedDoc,
+    });
+    const emittedSteps: NoteTurnStepsEvent[] = [];
+    const controller = createWholeCheckController({
+      db,
+      conversationId: convId,
+      mindId: mind.id,
+      pairing,
+      signal: new AbortController().signal,
+      lifetime: new AbortController().signal,
+      now: () => "2026-12-21T21:45:00.000Z",
+      isCurrent: () => false,
+      isDeleting: () => false,
+      heard: () => undefined,
+      tellWorking: () => undefined,
+      shownSteps: (steps) => [...steps],
+      endTiming: () => undefined,
+      discardCall: () => undefined,
+      lastEnded,
+      stepsChanged: (ev) => emittedSteps.push(ev),
+    });
+    const fakeTaken = {
+      turnId,
+      steps: [initialStep],
+      activeCalls: [],
+      ended: true,
+      endedStopped: false,
+    } as unknown as Parameters<typeof controller.checkThisNote>[0];
+    controller.checkThisNote(
+      fakeTaken,
+      () => ({
+        result: resultPromise as never,
+        settled: () => undefined,
+        progress: () => undefined,
+        pairing: () => pairing as never,
+        watch: () => () => undefined,
+        watchPairing: () => () => undefined,
+        stop: () => undefined,
+        startedBy: "conversation",
+        userJoined: false,
+        joinByUser: () => undefined,
+      }),
+      initialStep,
+    );
+    resolveCheck({ kind: "complete", pairing, end: { outcome: "landed" } });
+    await expect.poll(() => emittedSteps.length).toBe(1);
+
+    const updatedLast = lastEnded.get(convId);
+    expect(updatedLast?.held).toEqual(["held-after-end"]);
+    expect(updatedLast?.askedIn).toBeNull();
+    expect(updatedLast?.checkDoc).toEqual(savedDoc);
+    expect(checkStepOf(updatedLast?.steps ?? [])?.check).toEqual({ state: "checked" });
   });
 });

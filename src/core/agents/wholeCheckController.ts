@@ -1,4 +1,4 @@
-import type { AgentPairing, NoteStep, NoteTurnEvent } from "../api";
+import type { AgentPairing, NoteStep, NoteTurnEvent, NoteTurnStepsEvent } from "../api";
 import type { Database } from "../storage";
 import { isNewerVersionCheckEnd } from "./newerVersionCheck";
 import type { Taken } from "./ownAiTurnState";
@@ -24,27 +24,36 @@ export interface WholeCheckControllerDeps {
   now(): string;
   toJudge?(mindId: string): number;
   isCurrent(of: Taken): boolean;
+  isDeleting(conversationId: string): boolean;
   heard(): void;
   tellWorking(delay?: number): void;
   shownSteps(steps: readonly NoteStep[], growing: boolean): NoteStep[];
   endTiming(step: NoteStep): void;
   discardCall(steps: NoteStep[], step: CallStep): void;
   lastEnded: Map<string, NoteTurnEvent>;
-  turned(event: NoteTurnEvent): void;
+  stepsChanged?(event: NoteTurnStepsEvent): void;
   changed?(conversationId: string): void;
 }
 
 /** Coordinates `check_this_note` step lifecycle, polling deduplication, and post-turn settlement (#4138). */
 export function createWholeCheckController(deps: WholeCheckControllerDeps) {
   const publishPostTurnCheckStep = (of: Taken) => {
-    if (!of.endedEvent || deps.lifetime.aborted) return;
-    updatePersistedTurnSteps(deps.db, of.turnId, of.steps, of.endedStopped === true, deps.now());
-    const updated: NoteTurnEvent = { ...of.endedEvent, steps: deps.shownSteps(of.steps, false) };
-    of.endedEvent = updated;
-    if (deps.lastEnded.get(deps.conversationId)?.turnId === of.turnId) {
-      deps.lastEnded.set(deps.conversationId, updated);
+    if (!of.ended || deps.lifetime.aborted || deps.isDeleting(deps.conversationId)) return;
+    if (
+      !updatePersistedTurnSteps(deps.db, of.turnId, of.steps, of.endedStopped === true, deps.now())
+    ) {
+      return;
     }
-    deps.turned(updated);
+    const steps = deps.shownSteps(of.steps, false);
+    const currentLast = deps.lastEnded.get(deps.conversationId);
+    if (currentLast?.turnId === of.turnId) {
+      deps.lastEnded.set(deps.conversationId, { ...currentLast, steps });
+    }
+    deps.stepsChanged?.({
+      conversationId: deps.conversationId,
+      turnId: of.turnId,
+      steps,
+    });
     deps.changed?.(deps.conversationId);
   };
 

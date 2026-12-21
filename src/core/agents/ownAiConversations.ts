@@ -2146,13 +2146,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       now: options.now,
       ...(options.toJudge && { toJudge: options.toJudge }),
       isCurrent: (of) => current === of,
+      isDeleting,
       heard,
       tellWorking,
       shownSteps,
       endTiming: runSteps.endTiming,
       discardCall: runSteps.discardCall,
       lastEnded,
-      turned: options.turned,
+      ...(options.stepsChanged && { stepsChanged: options.stepsChanged }),
       ...(options.changed && { changed: options.changed }),
     });
     const keepsDoing = (of: Taken) =>
@@ -2351,7 +2352,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
       }
       of.checks.clear();
-      of.endedEvent = ended ?? told;
+      of.ended = true;
       of.endedStopped = outcome.state === "stopped";
       lastEnd = ended ?? told;
     };

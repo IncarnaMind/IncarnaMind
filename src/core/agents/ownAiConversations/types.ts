@@ -12,6 +12,7 @@ import type {
   NoteRequestPurpose,
   NoteTurnEvent,
   NoteTurnLimit,
+  NoteTurnStepsEvent,
   RecordAiUseInput,
   SearchScope,
 } from "../../api";
@@ -162,6 +163,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   turned(event: NoteTurnEvent): void;
+  /** Steps-only update when a background Check settles after a turn ended (#4138). */
+  stepsChanged?(event: NoteTurnStepsEvent): void;
   /** Live streamed Note draft updates pushed to windows (#4046). */
   drafted?(event: NoteDraftEvent): void;
   /** The mode the input shows for a conversation may have changed: every window reads it again. */

@@ -5,8 +5,20 @@ import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import type { NoteCheckStep, NoteStep } from "../../src/core/api";
+import type {
+  NoteCheckStep,
+  NoteStep,
+  NoteTurnEvent,
+  NoteTurnStepsEvent,
+} from "../../src/core/api";
 import { visibleClosedStepsOf } from "../../src/renderer/src/components/noteAsk/groupNoteSteps";
+
+type Listener = (payload: unknown) => void;
+const eventListeners = new Map<string, Set<Listener>>();
+
+function emitCoreEvent(name: string, payload: unknown): void {
+  for (const listener of eventListeners.get(name) ?? []) listener(payload);
+}
 
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
@@ -18,7 +30,20 @@ beforeAll(() => {
   );
   const win = doc.defaultView;
   const bridge = new Proxy(
-    { on: () => () => undefined },
+    {
+      on: (name: string, listener: Listener) => {
+        let set = eventListeners.get(name);
+        if (!set) {
+          set = new Set();
+          eventListeners.set(name, set);
+        }
+        set.add(listener);
+        return () => set.delete(listener);
+      },
+      noteUnseenTurns: () => Promise.resolve([]),
+      markNoteTurnsSeen: () => Promise.resolve(undefined),
+      listNoteConversations: () => Promise.resolve([]),
+    },
     {
       get: (target, name) =>
         name in target
@@ -167,5 +192,84 @@ describe("whole-Note check_this_note step wording and states (#4138 boxes 3 & 5)
       failed,
       unavailable,
     ]);
+  });
+
+  // protects=a post-turn steps-only Check settlement keeps a closed line closed, never restores a cleared held/queued state, and ignores turns not shown in this window while updating a live trail (#4138); fails_when=a closed line reappears, held/going returns, or a second window without the line gains state
+  it("applies post-turn steps-only Check updates without reopening a closed line, restoring held/going, or affecting another window", async () => {
+    const { clearNoteAsk, isGoing, listen, useNoteAsks, useNoteTrails } = await import(
+      "../../src/renderer/src/ownAiInNote"
+    );
+    listen();
+
+    const makeEndedTurn = (overrides: Partial<NoteTurnEvent> = {}): NoteTurnEvent => ({
+      conversationId: "conv-1",
+      mindId: "mind-1",
+      turnId: "turn-1",
+      pairingId: "pair-1",
+      state: "landed",
+      problem: null,
+      doing: null,
+      steps: [checkCall({ state: "checking" })],
+      reply: "Check started.",
+      citations: [],
+      checkDoc: null,
+      applied: [],
+      waiting: [],
+      made: [],
+      fresh: false,
+      renewed: false,
+      quiet: false,
+      documentsFound: 0,
+      questions: [],
+      mode: null,
+      modeNew: false,
+      model: null,
+      startedAt: "2026-12-21T21:00:00.000Z",
+      queued: [],
+      held: [],
+      askedIn: null,
+      ...overrides,
+    });
+
+    const settledSteps: NoteTurnStepsEvent = {
+      conversationId: "conv-1",
+      turnId: "turn-1",
+      steps: [checkCall({ state: "checked" })],
+    };
+
+    // 1. Line closed by typing stays closed when the Check lands, while the live trail updates its step.
+    useNoteAsks.setState({ byConversation: {}, endedByTurn: {} });
+    useNoteTrails.setState({ byTurn: {} });
+    emitCoreEvent("agents.noteTurn", makeEndedTurn());
+    expect(useNoteAsks.getState().byConversation["conv-1"]?.turnId).toBe("turn-1");
+
+    clearNoteAsk("conv-1", "mind-1");
+    expect(useNoteAsks.getState().byConversation["conv-1"]).toBeUndefined();
+
+    emitCoreEvent("agents.noteTurnSteps", settledSteps);
+    expect(useNoteAsks.getState().byConversation["conv-1"]).toBeUndefined();
+    expect(useNoteTrails.getState().byTurn["turn-1"]?.steps[0]).toEqual(
+      checkCall({ state: "checked" }),
+    );
+
+    // 2. A held/queued second request that cleared after the end does not come back as held or going.
+    useNoteAsks.setState({ byConversation: {}, endedByTurn: {} });
+    useNoteTrails.setState({ byTurn: {} });
+    emitCoreEvent("agents.noteTurn", makeEndedTurn({ held: ["turn-2"], queued: ["turn-2"] }));
+    emitCoreEvent("agents.noteTurn", makeEndedTurn({ held: [], queued: [] }));
+    expect(isGoing(useNoteAsks.getState().byConversation["conv-1"])).toBe(false);
+    expect(useNoteAsks.getState().byConversation["conv-1"]?.held).toEqual([]);
+
+    emitCoreEvent("agents.noteTurnSteps", settledSteps);
+    expect(isGoing(useNoteAsks.getState().byConversation["conv-1"])).toBe(false);
+    expect(useNoteAsks.getState().byConversation["conv-1"]?.held).toEqual([]);
+    expect(useNoteAsks.getState().byConversation["conv-1"]?.queued).toEqual([]);
+
+    // 3. A second window without this line/trail gets nothing back when the Check lands.
+    useNoteAsks.setState({ byConversation: {}, endedByTurn: {} });
+    useNoteTrails.setState({ byTurn: {} });
+    emitCoreEvent("agents.noteTurnSteps", settledSteps);
+    expect(useNoteAsks.getState().byConversation["conv-1"]).toBeUndefined();
+    expect(useNoteTrails.getState().byTurn["turn-1"]).toBeUndefined();
   });
 });

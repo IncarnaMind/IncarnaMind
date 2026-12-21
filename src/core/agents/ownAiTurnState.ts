@@ -4,7 +4,6 @@ import type {
   NoteCitation,
   NoteDoing,
   NoteStep,
-  NoteTurnEvent,
   SearchScope,
 } from "../api";
 import type { CheckVerdictTracker } from "../ownAiUsage";
@@ -67,8 +66,8 @@ export interface Taken extends NoteChangesState {
     pending: boolean;
     step: Extract<NoteStep, { kind: "call" }>;
   };
-  /** Final emitted turn event when a Check continues past the turn's end (#4138). */
-  endedEvent?: NoteTurnEvent;
+  /** Set once `close()` persisted the turn so a post-turn Check can settle its steps (#4138). */
+  ended?: boolean;
   endedStopped?: boolean;
   /** Whether usage data was enabled when this turn started and stayed enabled (#4048). */
   usageTracked: boolean;
