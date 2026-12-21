@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { createDataFolder, dismissChatSetup, launchApp, removeDataFolder } from "./app";
-import { FEEL_FOLDER, feelOf } from "./feel";
+import { feelOf } from "./feel";
 
 /*
  * A step over the input ceiling names the event and the element it reached, as they were when the
@@ -61,8 +60,8 @@ test("a slow input names the event and the element it reached, as it was when it
     await feel.step("a click that changes its button's attributes", async () => {
       await window.getByTestId("before").click();
     });
-    await feel.finish();
-    const report = JSON.parse(await readFile(join(FEEL_FOLDER, `${flow}.json`), "utf8")) as {
+    const { meta } = await feel.finish();
+    const report = JSON.parse(await readFile(meta.jsonPath, "utf8")) as {
       problems: { step: string; kind: string; on?: string }[];
     };
     const named = Object.fromEntries(

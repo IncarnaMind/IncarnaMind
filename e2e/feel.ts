@@ -2,10 +2,26 @@
  * How to run the feel check and what to do when it fails: docs/agents/checks.md › The feel check.
  */
 import { spawn } from "node:child_process";
-import { appendFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { appendFile, copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import { type LaunchOptions, launchApp } from "./app";
+import {
+  type ExecutionContext,
+  type FeelExecutionMeta,
+  type InputDistribution,
+  type InputEventSample,
+  interactionProcessingMsOf,
+  type LongTaskSample,
+  overlappingLongTasks,
+  quantile,
+  resolveFeelExecution,
+  type ScreencastStats,
+  shouldWriteTopLevel,
+  summarizeInputEvents,
+  updateFeelIndex,
+} from "./feelArtifacts";
 
 /** A step's layout shifts that no recent input caused fail above this sum: less is rounding. */
 export const SHIFT_LIMIT = 0.001;
@@ -59,10 +75,22 @@ interface LongTask {
 
 interface StepRecord {
   name: string;
+  fromMs: number;
+  toMs: number;
   shifts: Shift[];
   inputMs: number | null;
   /** What the slowest input was: its event and the element it reached. */
   inputOn: string | null;
+  slowestInput:
+    | (InputEventSample & {
+        interactionProcessingMs: number;
+        overlappingLongTasks: LongTaskSample[];
+      })
+    | null;
+  inputStats: InputDistribution | null;
+  /** Total dispatched input events in the step, including fast (<16 ms) inputs. */
+  dispatchedInputs: number;
+  inputs: InputEventSample[];
   longTasks: number[];
   overBudgetTasks: LongTask[];
   focus: string | null;
@@ -71,7 +99,14 @@ interface StepRecord {
 type Problem = { step: string } & (
   | { kind: "shift"; value: number; moved: string[] }
   | { kind: "focus"; at: string; expected: string }
-  | { kind: "input"; ms: number; on: string }
+  | {
+      kind: "input";
+      ms: number;
+      on: string;
+      inputDelayMs?: number;
+      processingMs?: number;
+      presentationDelayMs?: number;
+    }
   | { kind: "long-task"; ms: number }
 );
 
@@ -81,8 +116,15 @@ function detailOf(problem: Problem): string {
       return `${problem.value.toFixed(4)} moving ${problem.moved.join(", ") || "(unknown)"}`;
     case "focus":
       return `on ${problem.at}, not the expected ${problem.expected}`;
-    case "input":
-      return `${Math.round(problem.ms)} ms to next paint (${problem.on})`;
+    case "input": {
+      const split =
+        problem.inputDelayMs !== undefined &&
+        problem.processingMs !== undefined &&
+        problem.presentationDelayMs !== undefined
+          ? `delay ${Math.round(problem.inputDelayMs)} ms, processing ${Math.round(problem.processingMs)} ms, paint ${Math.round(problem.presentationDelayMs)} ms; `
+          : "";
+      return `${Math.round(problem.ms)} ms to next paint (${split}${problem.on})`;
+    }
     case "long-task":
       return `${Math.round(problem.ms)} ms`;
   }
@@ -109,7 +151,8 @@ function excuses(known: Known, problem: Problem): boolean {
 
 interface FeelEntries {
   shifts: { at: number; value: number; moved: string[] }[];
-  events: { at: number; duration: number; on: string }[];
+  events: InputEventSample[];
+  dispatchedTimes: number[];
   longTasks: LongTask[];
   take(): void;
 }
@@ -203,6 +246,7 @@ async function observe(window: Page): Promise<void> {
           const seen = dispatched.get(type) ?? [];
           seen.push({ at: event.timeStamp, on: nameOf(event.target) });
           dispatched.set(type, seen.slice(-64));
+          feel.dispatchedTimes.push(event.timeStamp);
         },
         { capture: true, passive: true },
       );
@@ -216,9 +260,14 @@ async function observe(window: Page): Promise<void> {
         const nearest = same.sort(
           (a, b) => Math.abs(a.at - event.startTime) - Math.abs(b.at - event.startTime),
         )[0];
+        const roundTenth = (value: number) => Math.max(0, Math.round(value * 10) / 10);
         feel.events.push({
           at: event.startTime,
           duration: event.duration,
+          inputDelayMs: roundTenth(event.processingStart - event.startTime),
+          processingMs: roundTenth(event.processingEnd - event.processingStart),
+          presentationDelayMs: roundTenth(event.startTime + event.duration - event.processingEnd),
+          interactionId: event.interactionId,
           on: `${event.name} on ${nearest?.on ?? "(a target from before the check began)"}`,
         });
       }
@@ -229,6 +278,7 @@ async function observe(window: Page): Promise<void> {
     const feel: FeelEntries = {
       shifts: [],
       events: [],
+      dispatchedTimes: [],
       longTasks: [],
       take: () => {
         onShifts(shifts.takeRecords());
@@ -267,6 +317,7 @@ const entriesBetween = (window: Page, from: number, to: number) =>
       return {
         shifts: feel.shifts.filter(inside),
         events: feel.events.filter(inside),
+        dispatchedInputs: feel.dispatchedTimes.filter((at) => at >= from && at < to).length,
         longTasks: feel.longTasks.filter(inside),
       };
     },
@@ -290,21 +341,56 @@ const focusOn = (target: Locator) =>
     };
   });
 
+function currentExecutionContext(): ExecutionContext | null {
+  try {
+    const info = test.info();
+    return {
+      testId: info.testId,
+      title: info.title,
+      repeatEachIndex: info.repeatEachIndex,
+      retry: info.retry,
+      workerIndex: info.workerIndex,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export interface FeelFinishResult {
+  failing: string[];
+  stale: string[];
+  unseen: string[];
+  meta: FeelExecutionMeta;
+  wroteTopLevel: boolean;
+  slowestInput: {
+    step: string;
+    duration: number;
+    inputDelayMs: number;
+    processingMs: number;
+    presentationDelayMs: number;
+    on: string;
+  } | null;
+}
+
 export interface Feel {
   /** Runs one step of the flow, its action waiting for the state it leads to, and records it. */
   step(name: string, action: () => Promise<void>): Promise<void>;
   /** After a close, a create or a delete: focus must be on `target`, never on the page body. */
   expectFocus(step: string, target: Locator): Promise<void>;
   /**
-   * Records what is left and writes the report. `failing`: what no known entry excuses. `stale`:
-   * shift and focus entries that didn't happen. `unseen`: the known times, and focus that depends
-   * on timing, that didn't happen this run, written beside the report without failing.
+   * Records what is left and writes the report under the execution's unique artifact directory.
+   * `failing`: what no known entry excuses. `stale`: shift and focus entries that didn't happen.
+   * `unseen`: the known times, and focus that depends on timing, that didn't happen this run.
    */
-  finish(): Promise<{ failing: string[]; stale: string[]; unseen: string[] }>;
+  finish(options?: { attach?: boolean }): Promise<FeelFinishResult>;
 }
 
 /** Starts recording a flow in `window`, from now: what happened before its first step is its "start". */
-export async function feelOf(window: Page, flow: string): Promise<Feel> {
+export async function feelOf(
+  window: Page,
+  flow: string,
+  meta: FeelExecutionMeta = resolveFeelExecution(FEEL_FOLDER, flow, currentExecutionContext()),
+): Promise<Feel> {
   await observe(window);
   const steps: StepRecord[] = [];
   const problems: Problem[] = [];
@@ -312,12 +398,13 @@ export async function feelOf(window: Page, flow: string): Promise<Feel> {
 
   const record = async (name: string) => {
     const to = await paintedAt(window);
-    const entries = await entriesBetween(window, from, to);
+    const stepFrom = from;
+    const entries = await entriesBetween(window, stepFrom, to);
     from = to;
     const shifts = entries.shifts
       .filter((shift) => shift.value > 0)
       .map(({ value, moved }) => ({ value, moved }));
-    const slowest = entries.events.reduce<(typeof entries.events)[number] | null>(
+    const slowest = entries.events.reduce<InputEventSample | null>(
       (most, event) => (most === null || event.duration > most.duration ? event : most),
       null,
     );
@@ -325,9 +412,21 @@ export async function feelOf(window: Page, flow: string): Promise<Feel> {
     const longTasks = entries.longTasks.map((task) => task.duration);
     steps.push({
       name,
+      fromMs: stepFrom,
+      toMs: to,
       shifts,
       inputMs: input,
       inputOn: slowest?.on ?? null,
+      slowestInput: slowest
+        ? {
+            ...slowest,
+            interactionProcessingMs: interactionProcessingMsOf(slowest, entries.events),
+            overlappingLongTasks: overlappingLongTasks(slowest, entries.longTasks),
+          }
+        : null,
+      inputStats: summarizeInputEvents(entries.events),
+      dispatchedInputs: entries.dispatchedInputs,
+      inputs: entries.events,
       longTasks,
       overBudgetTasks: entries.longTasks.filter((task) => task.duration > LONG_TASK_CEILING_MS),
       focus: null,
@@ -342,7 +441,15 @@ export async function feelOf(window: Page, flow: string): Promise<Feel> {
       problems.push({ kind: "shift", step: name, value: shifted, moved });
     }
     if (slowest !== null && slowest.duration > INPUT_CEILING_MS) {
-      problems.push({ kind: "input", step: name, ms: slowest.duration, on: slowest.on });
+      problems.push({
+        kind: "input",
+        step: name,
+        ms: slowest.duration,
+        on: slowest.on,
+        inputDelayMs: slowest.inputDelayMs,
+        processingMs: slowest.processingMs,
+        presentationDelayMs: slowest.presentationDelayMs,
+      });
     }
     for (const ms of longTasks.filter((each) => each > LONG_TASK_CEILING_MS)) {
       problems.push({ kind: "long-task", step: name, ms });
@@ -363,7 +470,7 @@ export async function feelOf(window: Page, flow: string): Promise<Feel> {
       if (!onTarget) problems.push({ kind: "focus", step, at, expected });
     },
 
-    async finish() {
+    async finish(options?: { attach?: boolean }) {
       await record("end");
       const listed = KNOWN.filter((each) => each.flow === flow);
       const knownFor = (problem: Problem) => listed.find((each) => excuses(each, problem));
@@ -376,33 +483,101 @@ export async function feelOf(window: Page, flow: string): Promise<Feel> {
         !knownFor(problem) &&
         (TIMES_FAIL || (problem.kind !== "input" && problem.kind !== "long-task"));
       const missing = listed.filter((each) => !happened(each));
-      const report = tableOf(flow, steps, problems, knownFor, fails, missing);
-      await mkdir(FEEL_FOLDER, { recursive: true });
-      await writeFile(join(FEEL_FOLDER, `${flow}.md`), report);
-      await writeFile(
-        join(FEEL_FOLDER, `${flow}.json`),
-        JSON.stringify({ steps, problems }, null, 2),
+      const named = (known: Known) => `#${known.issue} (${flow} › ${known.step}, ${known.kind})`;
+      const failing = problems
+        .filter(fails)
+        .map((problem) => `${problem.step}: ${problem.kind} ${detailOf(problem)}`);
+      const stale = missing
+        .filter(always)
+        .map((known) => `${named(known)} no longer reproduces: remove this entry`);
+      const unseen = missing
+        .filter((known) => !always(known))
+        .map((known) => `${named(known)} didn't happen in this run`);
+      const report = tableOf(flow, meta, steps, problems, knownFor, fails, missing);
+      const slowestStep = steps.reduce<StepRecord | null>(
+        (best, each) =>
+          each.slowestInput === null
+            ? best
+            : best === null || each.slowestInput.duration > (best.slowestInput?.duration ?? -1)
+              ? each
+              : best,
+        null,
       );
+      const slowestInput = slowestStep?.slowestInput
+        ? {
+            step: slowestStep.name,
+            duration: slowestStep.slowestInput.duration,
+            inputDelayMs: slowestStep.slowestInput.inputDelayMs,
+            processingMs: slowestStep.slowestInput.processingMs,
+            presentationDelayMs: slowestStep.slowestInput.presentationDelayMs,
+            on: slowestStep.slowestInput.on,
+          }
+        : null;
+      const payload = {
+        execution: {
+          flow: meta.flow,
+          executionId: meta.executionId,
+          testId: meta.testId,
+          title: meta.title,
+          repeatEachIndex: meta.repeatEachIndex,
+          retry: meta.retry,
+          workerIndex: meta.workerIndex,
+        },
+        steps,
+        problems,
+        failing,
+        stale,
+        unseen,
+      };
+      await mkdir(meta.runDir, { recursive: true });
+      await writeFile(meta.markdownPath, report);
+      await writeFile(meta.jsonPath, JSON.stringify(payload, null, 2));
+      const wroteTopLevel = await shouldWriteTopLevel(meta.topJsonPath, failing.length > 0);
+      if (wroteTopLevel) {
+        await mkdir(FEEL_FOLDER, { recursive: true });
+        await writeFile(meta.topMarkdownPath, report);
+        await writeFile(meta.topJsonPath, JSON.stringify(payload, null, 2));
+      }
+      await updateFeelIndex(FEEL_FOLDER, meta, {
+        executionId: meta.executionId,
+        flow: meta.flow,
+        testId: meta.testId,
+        title: meta.title,
+        repeatEachIndex: meta.repeatEachIndex,
+        retry: meta.retry,
+        workerIndex: meta.workerIndex,
+        passed: failing.length === 0 && stale.length === 0,
+        failing,
+        slowestInput,
+        screencast: null,
+        hasVideo: false,
+        hasFrames: existsSync(meta.framesDir),
+      });
+      if (options?.attach !== false) {
+        try {
+          const info = test.info();
+          await info.attach(`feel-${flow}.md`, {
+            path: meta.markdownPath,
+            contentType: "text/markdown",
+          });
+          await info.attach(`feel-${flow}.json`, {
+            path: meta.jsonPath,
+            contentType: "application/json",
+          });
+        } catch {
+          // Outside a Playwright test context.
+        }
+      }
       if (process.env.GITHUB_STEP_SUMMARY)
         await appendFile(process.env.GITHUB_STEP_SUMMARY, report);
-      const named = (known: Known) => `#${known.issue} (${flow} › ${known.step}, ${known.kind})`;
-      return {
-        failing: problems
-          .filter(fails)
-          .map((problem) => `${problem.step}: ${problem.kind} ${detailOf(problem)}`),
-        stale: missing
-          .filter(always)
-          .map((known) => `${named(known)} no longer reproduces: remove this entry`),
-        unseen: missing
-          .filter((known) => !always(known))
-          .map((known) => `${named(known)} didn't happen in this run`),
-      };
+      return { failing, stale, unseen, meta, wroteTopLevel, slowestInput };
     },
   };
 }
 
 function tableOf(
   flow: string,
+  meta: FeelExecutionMeta,
   steps: readonly StepRecord[],
   problems: readonly Problem[],
   knownFor: (problem: Problem) => Known | undefined,
@@ -427,12 +602,25 @@ function tableOf(
         .filter((known) => known.step === step.name)
         .map((known) => `known #${known.issue}: no ${known.kind} problem this run`),
     ];
+    let inputCell = "–";
+    if (step.inputMs !== null) {
+      const slow = step.slowestInput;
+      const split = slow
+        ? ` [d ${Math.round(slow.inputDelayMs)} / p ${Math.round(slow.processingMs)}${
+            slow.interactionProcessingMs > slow.processingMs + 0.5
+              ? ` (interaction ${Math.round(slow.interactionProcessingMs)})`
+              : ""
+          } / paint ${Math.round(slow.presentationDelayMs)}]`
+        : "";
+      const dist = step.inputStats
+        ? ` (n=${step.inputStats.count}/${step.dispatchedInputs}, p50 ${Math.round(step.inputStats.p50)}, p95 ${Math.round(step.inputStats.p95)})`
+        : "";
+      inputCell = `${Math.round(step.inputMs)} ms${split}${dist}${step.inputOn ? ` (${step.inputOn})` : ""}`;
+    }
     return [
       step.name,
       shift === 0 ? "0" : shift.toFixed(4),
-      step.inputMs === null
-        ? "–"
-        : `${Math.round(step.inputMs)} ms${step.inputOn ? ` (${step.inputOn})` : ""}`,
+      inputCell,
       step.longTasks.length === 0
         ? "–"
         : `${step.longTasks.length}, longest ${Math.round(Math.max(...step.longTasks))} ms`,
@@ -441,7 +629,7 @@ function tableOf(
     ].join(" | ");
   };
   return [
-    `### Feel: ${flow}`,
+    `### Feel: ${flow} (${meta.executionId})`,
     "",
     "Step | Unexpected shift | Input to next paint | Long tasks | Focus | Result",
     "--- | --- | --- | --- | --- | ---",
@@ -451,18 +639,28 @@ function tableOf(
   ].join("\n");
 }
 
-export async function film(window: Page, folder: string): Promise<() => Promise<void>> {
+async function filmWithStats(
+  window: Page,
+  folder: string,
+): Promise<() => Promise<ScreencastStats>> {
   await rm(folder, { recursive: true, force: true });
   await mkdir(folder, { recursive: true });
   const session = await window.context().newCDPSession(window);
   const frames: { file: string; at: number }[] = [];
+  const ackMs: number[] = [];
   const writing: Promise<void>[] = [];
   session.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
     const file = `${String(frames.length).padStart(5, "0")}.jpg`;
     frames.push({ file, at: metadata.timestamp ?? 0 });
     writing.push(writeFile(join(folder, file), Buffer.from(data, "base64")));
+    const ackStarted = performance.now();
     // A frame can arrive as the window closes, when there is nothing left to acknowledge.
-    void session.send("Page.screencastFrameAck", { sessionId }).catch(() => undefined);
+    void session
+      .send("Page.screencastFrameAck", { sessionId })
+      .then(() => {
+        ackMs.push(performance.now() - ackStarted);
+      })
+      .catch(() => undefined);
   });
   await session.send("Page.startScreencast", { format: "jpeg", quality: 70, everyNthFrame: 1 });
   return async () => {
@@ -474,8 +672,12 @@ export async function film(window: Page, folder: string): Promise<() => Promise<
     });
     await Promise.all(writing);
     // Each frame stays on screen until the next was painted: ffmpeg's concat list keeps that time.
+    const gapsMs: number[] = [];
     const list = frames.flatMap((frame, index) => {
       const next = frames[index + 1];
+      if (next && frame.at > 0 && next.at >= frame.at) {
+        gapsMs.push((next.at - frame.at) * 1000);
+      }
       return [
         `file '${frame.file}'`,
         `duration ${next ? Math.max(next.at - frame.at, 0.001) : 0.5}`,
@@ -484,10 +686,23 @@ export async function film(window: Page, folder: string): Promise<() => Promise<
     const last = frames.at(-1);
     if (last) list.push(`file '${last.file}'`);
     await writeFile(join(folder, "frames.txt"), `${list.join("\n")}\n`);
+    return {
+      frames: frames.length,
+      maxGapMs: gapsMs.length ? Math.round(Math.max(...gapsMs) * 10) / 10 : 0,
+      p95GapMs: gapsMs.length ? quantile(gapsMs, 0.95) : 0,
+      ackMaxMs: ackMs.length ? Math.round(Math.max(...ackMs) * 10) / 10 : 0,
+    };
   };
 }
 
-export async function encode(folder: string, video: string): Promise<void> {
+export async function film(window: Page, folder: string): Promise<() => Promise<void>> {
+  const stop = await filmWithStats(window, folder);
+  return async () => {
+    await stop();
+  };
+}
+
+async function encodeVideo(folder: string, video: string): Promise<boolean> {
   const made = await new Promise<boolean>((resolve) => {
     const ffmpeg = spawn(
       "ffmpeg",
@@ -512,6 +727,11 @@ export async function encode(folder: string, video: string): Promise<void> {
     });
   });
   if (made) await rm(folder, { recursive: true, force: true });
+  return made;
+}
+
+export async function encode(folder: string, video: string): Promise<void> {
+  await encodeVideo(folder, video);
 }
 
 export interface FeelRun {
@@ -519,7 +739,8 @@ export interface FeelRun {
   window: Page;
   feel: Feel;
   flow: string;
-  stopFilming(): Promise<void>;
+  meta: FeelExecutionMeta;
+  stopFilming(): Promise<ScreencastStats>;
 }
 
 export async function startFeel(
@@ -527,20 +748,69 @@ export async function startFeel(
   flow: string,
   options: LaunchOptions = {},
 ): Promise<FeelRun> {
-  await mkdir(FEEL_FOLDER, { recursive: true });
+  const meta = resolveFeelExecution(FEEL_FOLDER, flow, currentExecutionContext());
+  await mkdir(meta.runDir, { recursive: true });
   const { app, window } = await launchApp(dataDir, options);
-  const stopFilming = await film(window, join(FEEL_FOLDER, `${flow}-frames`));
-  return { app, window, feel: await feelOf(window, flow), flow, stopFilming };
+  const stopFilming = await filmWithStats(window, meta.framesDir);
+  return { app, window, feel: await feelOf(window, flow, meta), flow, meta, stopFilming };
 }
 
-export async function endFeel({ app, feel, flow, stopFilming }: FeelRun): Promise<void> {
-  const { failing, stale, unseen } = await feel.finish();
+export async function endFeel({ app, feel, meta, stopFilming }: FeelRun): Promise<void> {
+  const { failing, stale, unseen, wroteTopLevel, slowestInput } = await feel.finish({
+    attach: false,
+  });
   if (unseen.length > 0) {
-    await writeFile(join(FEEL_FOLDER, `${flow}.unseen.txt`), `${unseen.join("\n")}\n`);
+    await writeFile(meta.unseenPath, `${unseen.join("\n")}\n`);
+    if (wroteTopLevel) await writeFile(meta.topUnseenPath, `${unseen.join("\n")}\n`);
   }
-  await stopFilming();
+  const screencast = await stopFilming();
   await app.close();
-  await encode(join(FEEL_FOLDER, `${flow}-frames`), join(FEEL_FOLDER, `${flow}.mp4`));
+  const hasVideo = await encodeVideo(meta.framesDir, meta.videoPath);
+  const hasFrames = !hasVideo && existsSync(meta.framesDir);
+  if (hasVideo && wroteTopLevel) {
+    await copyFile(meta.videoPath, meta.topVideoPath);
+  }
+  try {
+    const saved = JSON.parse(await readFile(meta.jsonPath, "utf8")) as Record<string, unknown>;
+    saved.screencast = screencast;
+    saved.media = {
+      videoPath: hasVideo ? meta.videoPath : null,
+      framesDir: hasFrames ? meta.framesDir : null,
+    };
+    const body = JSON.stringify(saved, null, 2);
+    await writeFile(meta.jsonPath, body);
+    if (wroteTopLevel) await writeFile(meta.topJsonPath, body);
+  } catch {
+    // Report file already written above.
+  }
+  try {
+    const info = test.info();
+    await info.attach(`feel-${meta.flow}.md`, {
+      path: meta.markdownPath,
+      contentType: "text/markdown",
+    });
+    await info.attach(`feel-${meta.flow}.json`, {
+      path: meta.jsonPath,
+      contentType: "application/json",
+    });
+  } catch {
+    // Outside a Playwright test context.
+  }
+  await updateFeelIndex(FEEL_FOLDER, meta, {
+    executionId: meta.executionId,
+    flow: meta.flow,
+    testId: meta.testId,
+    title: meta.title,
+    repeatEachIndex: meta.repeatEachIndex,
+    retry: meta.retry,
+    workerIndex: meta.workerIndex,
+    passed: failing.length === 0 && stale.length === 0,
+    failing,
+    slowestInput,
+    screencast,
+    hasVideo,
+    hasFrames,
+  });
   expect(
     failing,
     "Fix what the feel check found, or file it and list it in KNOWN (e2e/feel.ts)",
