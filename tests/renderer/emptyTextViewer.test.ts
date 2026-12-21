@@ -72,4 +72,28 @@ describe("Empty text file viewer (#4853)", () => {
     expect(mounted.container.textContent).toContain(translate(language, "viewer.textEmpty"));
     expect(mounted.container.querySelector('[data-testid="viewer-text"]')).toBeNull();
   });
+
+  // protects=#4863: an empty text file reports failure to CitedAreaContext immediately instead of waiting 30s for timeout; fails_when=capture.failed is not called
+  test("tells cited-page capture immediately when a text file is empty", async () => {
+    setUp("   \n");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { TextView } = await import("../../src/renderer/src/viewer/TextView");
+    const { CitedAreaContext } = await import("../../src/renderer/src/viewer/citedArea");
+    useAppStore.setState({ settings: { language: "en" } as unknown as Settings });
+    const drawn = vi.fn();
+    const failed = vi.fn();
+    const target: ViewerTarget = { documentId: EMPTY_DOC.id, request: 1 };
+    act(() => {
+      mounted.root.render(
+        createElement(
+          CitedAreaContext.Provider,
+          { value: { area: { kind: "lines" }, drawn, failed } },
+          createElement(TextView, { document: EMPTY_DOC, target }),
+        ),
+      );
+    });
+    await settled();
+    expect(failed).toHaveBeenCalledWith("empty");
+    expect(drawn).not.toHaveBeenCalled();
+  });
 });

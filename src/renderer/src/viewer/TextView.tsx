@@ -137,7 +137,9 @@ export function TextView({ document, target }: { document: Document; target: Vie
       ? loaded.kind
       : loaded.kind === "failed"
         ? loaded.message || loaded.kind
-        : null,
+        : loaded.kind === "ready" && loaded.text.trim() === ""
+          ? "empty"
+          : null,
   );
   const markdown = document.kind !== "text";
   const literal = document.kind !== "markdown";

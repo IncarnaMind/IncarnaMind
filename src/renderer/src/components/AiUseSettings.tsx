@@ -14,7 +14,11 @@ const reportError = (failure: unknown) => useAppStore.getState().reportError(fai
  * happens at once and offers Undo here, where the button was, since the
  * sidebar's undo line is behind this dialog (#2870).
  */
-export function AiUseSettings({ usageDataAvailable = false }: { usageDataAvailable?: boolean }) {
+export function AiUseSettings({
+  usageDataAvailable = false,
+}: {
+  usageDataAvailable?: boolean | null;
+}) {
   const t = useT();
   const [entries, setEntries] = useState<number | null>(null);
   const [cleared, setCleared] = useState<AiUseCleared | null>(null);
@@ -56,9 +60,11 @@ export function AiUseSettings({ usageDataAvailable = false }: { usageDataAvailab
       help={
         <>
           <p>{t("privacy.aiUse.body")}</p>
-          <p>
-            {t(usageDataAvailable ? "privacy.aiUse.private.usageData" : "privacy.aiUse.private")}
-          </p>
+          {usageDataAvailable !== null && (
+            <p>
+              {t(usageDataAvailable ? "privacy.aiUse.private.usageData" : "privacy.aiUse.private")}
+            </p>
+          )}
         </>
       }
     >

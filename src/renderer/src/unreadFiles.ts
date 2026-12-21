@@ -9,13 +9,15 @@ import { core } from "./core";
 import { claimChecksToken, type ShownClaim, shownClaims } from "./editor/claimChecks";
 import { useAppStore } from "./store";
 
+const EMPTY_UNREAD: UnreadFile[] = [];
+
 /**
  * The files in a Search scope that couldn't be read (#740): asked of the core,
  * and again when what could change them does (`unreadAskKey`). Empty until it
- * answers, and when everything was read.
+ * answers for the current scope, and when everything was read.
  */
 export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[] {
-  const [files, setFiles] = useState<UnreadFile[]>([]);
+  const [loaded, setLoaded] = useState<{ wanted: string; files: UnreadFile[] } | null>(null);
   const state = useAppStore((store) =>
     unreadAskKey(store.documents, store.linkedFolders, store.library),
   );
@@ -23,24 +25,24 @@ export function useUnreadFiles(scope: SearchScope | null | "none"): UnreadFile[]
   // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is when to ask again.
   useEffect(() => {
     if (wanted === "none") {
-      setFiles([]);
+      setLoaded(null);
       return;
     }
     let current = true;
     core
       .listUnreadFiles(JSON.parse(wanted) as SearchScope | null)
       .then((found) => {
-        if (current) setFiles(found);
+        if (current) setLoaded({ wanted, files: found });
       })
       .catch(() => {
         // Nothing to say when it can't be asked: no line is better than a wrong one.
-        if (current) setFiles([]);
+        if (current) setLoaded({ wanted, files: EMPTY_UNREAD });
       });
     return () => {
       current = false;
     };
   }, [wanted, state]);
-  return files;
+  return wanted !== "none" && loaded?.wanted === wanted ? loaded.files : EMPTY_UNREAD;
 }
 
 const allRequestsCache = new WeakMap<object, string>();

@@ -2587,7 +2587,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               blocks,
               request,
               sessionReadIds,
-              options.unread?.(scope.check.wanted),
+              options.unread?.(scope.check.wanted, mindId),
             );
 
           if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);

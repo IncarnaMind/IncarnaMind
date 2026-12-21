@@ -4,8 +4,8 @@ import { AgentRefusedError } from "./refusals";
 
 type Say = (key: MessageKey, params?: MessageParams) => string;
 
-/** What last produced or read a told Note version for a pairing (#4033). */
-export type ToldAct = "read" | "applied" | "waiting";
+/** What last produced or read a told Note version for a pairing (#4033, #4852). */
+export type ToldAct = "read" | "given" | "applied" | "waiting";
 
 export interface ToldVersionEntry {
   version: string;
@@ -30,6 +30,8 @@ export interface ToldVersionsState {
   wroteNeutral: string | null;
   wroteSeq: number;
   told: ToldVersionEntry[];
+  /** Last non-"given" call (`read` / `applied` / `waiting`) per Note conversation id (#4852). */
+  lastCallByConversation?: Map<string, ToldVersionEntry>;
 }
 
 /** Where a call's last change landed, so a follow-up opening with `¶+` continues there (#4033). */
@@ -966,9 +968,7 @@ export function fittedNamedPage(
     }
     let startIdx = units.findIndex((unit) => unit.maxN !== null && unit.maxN >= fromN);
     if (startIdx === -1) startIdx = 0;
-    while (startIdx > 0 && units[startIdx - 1]?.minN === null) {
-      startIdx -= 1;
-    }
+    while (startIdx > 0 && units[startIdx - 1]?.minN === null) startIdx -= 1;
     let endIdx = units.length - 1;
     let toLabel: string | null = null;
     if (options.to !== undefined) {
