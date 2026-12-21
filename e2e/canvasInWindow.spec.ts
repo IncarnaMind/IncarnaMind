@@ -85,21 +85,33 @@ test("a Canvas an agent publishes while a frame in the window is still loading o
   const { app, window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
   const agent = await connectCanvasAgent(window);
+  const frameUrl = new URL("held-frame.html", window.url()).href;
   try {
-    // A frame the window's page added, held loading by a busy page, as a Canvas's page is for a
-    // moment while it is added: the window says it is loading, though its own page loaded long
-    // before (#1741).
-    await window.evaluate(() => {
-      setTimeout(() => {
-        const frame = document.createElement("iframe");
-        frame.srcdoc = "<p>held</p>";
-        frame.hidden = true;
-        document.body.append(frame);
-        const until = performance.now() + 3000;
-        while (performance.now() < until);
-        frame.remove();
+    // A same-origin frame whose response stays pending until the test releases it, obeying the
+    // window's own default-src 'self' CSP without blocking the renderer thread (#1741).
+    await app.evaluate(({ net, protocol }) => {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      (globalThis as { incarnamindReleaseHeldFrame?: () => void }).incarnamindReleaseHeldFrame =
+        release;
+      protocol.handle("file", (request) => {
+        if (request.url.endsWith("/held-frame.html")) {
+          return held.then(
+            () => new Response("<p>held</p>", { headers: { "Content-Type": "text/html" } }),
+          );
+        }
+        return net.fetch(request, { bypassCustomProtocolHandlers: true });
       });
     });
+    await window.evaluate((url) => {
+      const frame = document.createElement("iframe");
+      frame.src = url;
+      frame.hidden = true;
+      frame.dataset.heldFrame = "";
+      document.body.append(frame);
+    }, frameUrl);
     const loading = () =>
       app.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().some((each) => each.webContents.isLoading()),
@@ -111,6 +123,19 @@ test("a Canvas an agent publishes while a frame in the window is still loading o
       timeout: 15_000,
     });
   } finally {
+    await app
+      .evaluate(({ protocol }) => {
+        (
+          globalThis as { incarnamindReleaseHeldFrame?: () => void }
+        ).incarnamindReleaseHeldFrame?.();
+        delete (globalThis as { incarnamindReleaseHeldFrame?: () => void })
+          .incarnamindReleaseHeldFrame;
+        protocol.unhandle("file");
+      })
+      .catch(() => undefined);
+    await window
+      .evaluate(() => document.querySelector("iframe[data-held-frame]")?.remove())
+      .catch(() => undefined);
     await agent.close();
   }
 });

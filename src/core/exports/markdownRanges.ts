@@ -13,14 +13,14 @@ export interface MarkdownHeadingEntry {
   readonly text: string;
 }
 
-/** Nearest heading strictly above `startLine` in rendered Markdown, or "" when none precedes it. */
+/** Nearest heading at or above `startLine` in rendered Markdown, or "" when none precedes it. */
 export function headingAboveLine(
   headings: readonly MarkdownHeadingEntry[],
   startLine: number,
 ): string {
   let heading = "";
   for (const entry of headings) {
-    if (entry.startLine >= startLine) break;
+    if (entry.startLine > startLine) break;
     heading = entry.text;
   }
   return heading;

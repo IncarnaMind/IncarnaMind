@@ -1841,6 +1841,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       deliverCheck: () => grant.deliverPreloadedCheckTask,
       deliverNote: () => grant.deliverPreloadedNote,
+      cancelNote: (id) => grant.settlePreloadedNote?.(false, id),
       drawsChecks: () => !isSealedCheckClient(client) && !(options.noteEmpty?.(mindId) ?? false),
       drawCheck: async (again) => (await grant.prepareCheckTask?.(again)) ?? null,
       goesHere: (entry) => entry.mindId === mindId && turnFiles.sameScope(entry),
@@ -4152,12 +4153,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         !lost && !signal.aborted && finalEnd.kind === "finished" && finalEnd.endedAtAsk === true,
         finalEnd.kind === "finished" ? finalEnd.newest : undefined,
       );
-    } else {
-      grant.settlePreloadedNote?.(false);
-      if ((neverTaken || next.length > 0 || heldCleared) && lastEnd && !options.lifetime.aborted) {
-        tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
-      }
+    } else if (
+      (neverTaken || next.length > 0 || heldCleared) &&
+      lastEnd &&
+      !options.lifetime.aborted
+    ) {
+      tell({ ...lastEnd, queued: [], held: heldIds(conversation.id) });
     }
+    grant.settlePreloadedNote?.(false);
     trace?.close(signal.aborted ? "stopped" : finalEnd.kind, finalEnd);
     handOn(next);
   }

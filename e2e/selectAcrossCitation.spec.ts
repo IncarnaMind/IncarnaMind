@@ -478,11 +478,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await shiftClick(window, earlier.x, earlier.y);
       const kept = await selection(window);
-      expect(kept.text, "The double-clicked word's far end is kept.").toBe(earlier.expected);
-      expect(
-        kept.text.endsWith(word.text),
-        "The selection ends with the double-clicked word.",
-      ).toBe(true);
+      // A double-click on Windows takes the space after the word too, as everywhere on Windows.
+      const keptText = process.platform === "win32" ? kept.text.trimEnd() : kept.text;
+      expect(keptText, "The double-clicked word's far end is kept.").toBe(earlier.expected);
+      expect(keptText.endsWith(word.text), "The selection ends with the double-clicked word.").toBe(
+        true,
+      );
 
       // A Shift-press into another table cell is the table's: a range of cells, not text.
       await window.keyboard.press("Escape");

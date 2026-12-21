@@ -40,6 +40,30 @@ export function createQuitWait(
     return Math.max(0, deadline - now);
   };
 
+  const runClose = (open: QuitWaitCore): Promise<void> => {
+    try {
+      return Promise.resolve(open.close?.()).catch((error: unknown) => {
+        log.exception("app.quitCloseFailed", error);
+      });
+    } catch (error: unknown) {
+      log.exception("app.quitCloseFailed", error);
+      return Promise.resolve();
+    }
+  };
+
+  const closeWithinLimit = async (open: QuitWaitCore): Promise<void> => {
+    const left = remaining();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = await Promise.race([
+      runClose(open).then(() => false),
+      new Promise<boolean>((done) => {
+        timer = setTimeout(() => done(true), left);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (timedOut) log.warn("app.quitCloseTimedOut", { limitMs });
+  };
+
   const wait = (): Promise<void> | null => {
     if (over) return null;
     if (waiting) return waiting;
@@ -101,34 +125,15 @@ export function createQuitWait(
     holdClose(event: { preventDefault(): void }, quit: () => void, skipHold = false): boolean {
       const open = core();
       if (!open?.close || coreClosed) return false;
-      const runClose = (): Promise<void> => {
-        try {
-          return Promise.resolve(open.close?.()).catch((error: unknown) => {
-            log.exception("app.quitCloseFailed", error);
-          });
-        } catch (error: unknown) {
-          log.exception("app.quitCloseFailed", error);
-          return Promise.resolve();
-        }
-      };
       if (skipHold) {
         coreClosed = true;
-        void runClose();
+        void runClose(open);
         return false;
       }
       event.preventDefault();
       if (!coreClosing) {
         coreClosing = true;
-        const left = remaining();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        void Promise.race([
-          runClose().then(() => false),
-          new Promise<boolean>((done) => {
-            timer = setTimeout(() => done(true), left);
-          }),
-        ]).then((timedOut) => {
-          clearTimeout(timer);
-          if (timedOut) log.warn("app.quitCloseTimedOut", { limitMs });
+        void closeWithinLimit(open).then(() => {
           coreClosed = true;
           setTimeout(() => {
             if (!exitOwned) quit();
@@ -136,6 +141,14 @@ export function createQuitWait(
         });
       }
       return true;
+    },
+    /** A failed update's own exit closes the core under the same limit as a quit. */
+    async closeBeforeOwnExit(): Promise<void> {
+      const open = core();
+      if (!open?.close || coreClosed || coreClosing) return;
+      coreClosing = true;
+      await closeWithinLimit(open);
+      coreClosed = true;
     },
     /**
      * Before an exit the caller makes itself: installing an update, whose quit `will-quit` mustn't

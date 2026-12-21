@@ -122,7 +122,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.getByTestId("sidebar-home").click();
       const next = window.getByTestId("home-next-step");
       await expect(next).toHaveAttribute("data-step", "check");
-      await expect(next).toHaveText(t("home.next.checkFile", { mind: "Budget" }));
+      await expect(next).toHaveText(t("home.next.check", { mind: "Budget" }));
 
       // The check is kept with the file (#4170): the workbook opens as itself, with one Check.
       await openDocumentFromAll(window, "Budget");

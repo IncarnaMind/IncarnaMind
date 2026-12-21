@@ -3,6 +3,7 @@ import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
 import { MAX_CARET } from "./ownAiConversations/constants";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
+import { findPreloadAnchor, normalizeMatch } from "./preloadNoteAnchor";
 import type { NamedNote } from "./proposals";
 
 export interface PreloadNoteFocus {
@@ -28,21 +29,6 @@ export type NoteWindow =
       readonly readNumbers: readonly number[];
     };
 
-const normalizeMatch = (text: string): string => text.replace(/\s+/gu, " ").trim();
-
-function unitIndexForParagraph(
-  units: ReturnType<typeof namedUnitsOf>,
-  paragraphNumber: number,
-): number {
-  return units.findIndex(
-    (unit) =>
-      unit.minN !== null &&
-      unit.maxN !== null &&
-      paragraphNumber >= unit.minN &&
-      paragraphNumber <= unit.maxN,
-  );
-}
-
 /**
  * Selects the whole named Note when within `maxChars`, or whole paragraphs around the selection
  * or cursor when longer. Returns null when the Note is empty or even the anchor unit exceeds
@@ -62,80 +48,7 @@ export function windowNamedNote(
   const units = namedUnitsOf(markdown, pipeTableAt);
   if (units.length === 0) return null;
 
-  let start = 0;
-  let end = 0;
-  let around: "selection" | "cursor" | "start" = "start";
-
-  const selectedIds = new Set((focus?.selection ?? []).map((each) => each.blockId));
-  if (selectedIds.size > 0) {
-    const indices: number[] = [];
-    for (const paragraph of note.paragraphs) {
-      if (
-        !selectedIds.has(paragraph.blockId) &&
-        (paragraph.containerId === undefined || !selectedIds.has(paragraph.containerId))
-      ) {
-        continue;
-      }
-      const idx = unitIndexForParagraph(units, Number(paragraph.name.slice(1)));
-      if (idx >= 0) indices.push(idx);
-    }
-    if (indices.length > 0) {
-      start = Math.min(...indices);
-      end = Math.max(...indices);
-      around = "selection";
-    }
-  }
-  if (around === "start" && focus?.quote && focus.quote.trim() !== "") {
-    const needle = normalizeMatch(focus.quote);
-    const idx = units.findIndex((unit) =>
-      normalizeMatch(markdown.slice(unit.start, unit.end)).includes(needle),
-    );
-    if (idx >= 0) {
-      start = idx;
-      end = idx;
-      around = "selection";
-    } else {
-      const lines = focus.quote
-        .split(/\r?\n/u)
-        .map(normalizeMatch)
-        .filter((line) => line !== "");
-      if (lines.length >= 2) {
-        const firstLine = lines[0] ?? "";
-        for (let i = 0; i < units.length; i += 1) {
-          const u = units[i];
-          if (!u || !normalizeMatch(markdown.slice(u.start, u.end)).includes(firstLine)) continue;
-          let matched = 1;
-          let lastIdx = i;
-          for (let j = i + 1; j < units.length && matched < lines.length; j += 1) {
-            const next = units[j];
-            if (!next) break;
-            const target = lines[matched] ?? "";
-            if (normalizeMatch(markdown.slice(next.start, next.end)).includes(target)) {
-              matched += 1;
-              lastIdx = j;
-            }
-          }
-          if (matched === lines.length) {
-            start = i;
-            end = lastIdx;
-            around = "selection";
-            break;
-          }
-        }
-      }
-    }
-  }
-  if (around === "start" && focus?.caret && focus.caret.trim() !== "") {
-    const needle = normalizeMatch(focus.caret);
-    const idx = units.findIndex((unit) =>
-      normalizeMatch(markdown.slice(unit.start, unit.end)).includes(needle),
-    );
-    if (idx >= 0) {
-      start = idx;
-      end = idx;
-      around = "cursor";
-    }
-  }
+  let { start, end, around } = findPreloadAnchor(note, units, focus);
 
   const tablePrefix = (a: number, repeatHeader: boolean): string => {
     const first = units[a];
@@ -151,12 +64,14 @@ export function windowNamedNote(
     return tablePrefix(a, withHeader).length + (last.end - first.start);
   };
   if (sliceLen(start, end, true) > maxChars) {
-    end = start;
+    if (end > start) {
+      end = start;
+      around = "start";
+    }
     if (sliceLen(start, end, true) > maxChars) {
       repeatHeader = false;
       if (sliceLen(start, end, false) > maxChars) return null;
     }
-    around = "start";
   }
 
   let growAfter = true;

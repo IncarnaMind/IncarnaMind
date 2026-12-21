@@ -8,8 +8,8 @@ IncarnaMind connects to the AI program you already have on your computer, so you
 
 Open `Settings` › `AI` (or `Your AI` on first run):
 
-- **Ask directly in a Note** (one switch under `On this computer`): Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code and Goose. IncarnaMind lists whichever are installed; press `Refresh` after installing one, or choose `Another program…` for another compatible command-line program.
-- **Use IncarnaMind from your AI's own app** (`Connect` → `Allow and connect`): Claude Code, ChatGPT (desktop app and Codex), VS Code (GitHub Copilot), Antigravity, Cline, Kimi Code and WorkBuddy have IncarnaMind added straight to their settings file, with a preview and a backup kept until you disconnect. Claude (desktop app) and Cursor open their own install dialog where you click **Install**.
+- **Ask directly in a Note** (one switch under `On this computer`, with no settings file written): Claude Code, Codex, OpenCode, Antigravity, Gemini CLI, Qwen Code, Kimi Code and Goose. IncarnaMind lists whichever are installed; press `Refresh` after installing one, or choose `Another program…` for another compatible command-line program.
+- **Use IncarnaMind from your AI's own app** (`Connect` → `Allow and connect`): Claude Code (~/.claude.json, with a backup kept until you disconnect), ChatGPT and Codex (~/.codex/config.toml), VS Code (~/.copilot/mcp-config.json), Antigravity (~/.gemini/config/mcp_config.json), Cline (~/.cline/data/settings/cline_mcp_settings.json), Kimi Code (~/.kimi-code/mcp.json) and WorkBuddy (~/.workbuddy/mcp.json) have IncarnaMind added to their settings file after a preview, keeping everything else in the file. Where the agent reads Skills, connecting also adds a short incarnamind Skill file. Claude (desktop app) and Cursor open their own install dialog where you click **Install**.
 
 Other programs — including OpenClaw, Devin Desktop, Kilo Code, Zed, Trae, Qoder, CodeBuddy, MiniMax Code, or connecting OpenCode, Gemini CLI, Qwen Code and Goose from their own terminal — use a copied command or pasted settings. For exact file paths, setup commands and the full list of Tools, see [docs/agents.md](agents.md).
 
@@ -34,12 +34,12 @@ What you type and the Passages, Notes or Transcripts your AI reads go from your 
 
 Turning on `Keep everything on this computer` in `Settings` › `Privacy` pauses every connected AI at once. For the exact fields each flow sends, see [Where your data goes](where-your-data-goes.md).
 
-## Disconnect
+## Undo or disconnect
 
-Open `Settings` › `AI`:
+Right after connecting an app whose settings file IncarnaMind edited, click `Undo` to take that edit and Skill file back at once. Later, open `Settings` › `AI`:
 
 - Turn off a program's switch under `On this computer` to stop using it in Notes.
-- Click `Disconnect` beside an app connection (or `Disconnect all…`) to revoke its key at once and close open connections.
+- Click `Disconnect` beside an app connection (or `Disconnect all…`) to revoke its key, close open connections, and remove any entry IncarnaMind wrote and its unmodified Skill file (remove registrations added in other apps inside those apps).
 
 Each app connection also offers `Activity`, which lists what it read and wrote, and `Repair` if its settings file needs to be written again.
 

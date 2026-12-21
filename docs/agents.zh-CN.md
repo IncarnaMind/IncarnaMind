@@ -6,7 +6,7 @@
 
 如果你在用 Claude、ChatGPT、Codex、Cursor、VS Code、OpenCode 或 Antigravity 这类 AI 智能体，可以让它搜索你在 IncarnaMind 中的文档和笔记（全部，或你选择的文件夹）并引用其中内容。它从 IncarnaMind 得到的每条引文都会与你的文档核对，你也可以在 IncarnaMind 中打开任意一条，查看它在文档中的位置。
 
-附有具体命令和设置的指南（含中英文）：[Claude Code](claude-code.md)、[Codex](codex.md)、[Cursor](cursor.md)。
+附有具体命令和设置的指南（含中英文）：[Claude Code](claude-code.md)、[Codex](codex.md)、[Cursor](cursor.md)。简明入门见[快速上手](quick-start.zh-CN.md)、[连接你的 AI](connect-your-ai.zh-CN.md)和[常见问题排查](troubleshooting.zh-CN.md)。
 
 ## 开始之前
 
@@ -188,7 +188,7 @@ IncarnaMind 可在笔记的对话里直接以手动批准模式运行 Goose（`g
 - **“智能体已暂停”**：在“设置 → 隐私”中关闭“所有内容都留在这台电脑上”。
 - **“这个智能体已不再连接 IncarnaMind”**：它已断开连接，重新点击“连接”即可。
 
-移动或重新安装 IncarnaMind 后，请重新连接智能体。
+移动或重新安装 IncarnaMind 后，请重新连接智能体。登录、安装或 PATH 问题见[常见问题排查](troubleshooting.zh-CN.md)。
 
 ## 技术细节
 

@@ -191,7 +191,7 @@ export function createForget(ctx: ForgetContext) {
         const left = (deleting.get(id) ?? 1) - 1;
         if (left <= 0) deleting.delete(id);
         else deleting.set(id, left);
-        if (left <= 0 && !deletedSet.has(id)) ctx.nextHeld(id);
+        if (left <= 0 && !deletedSet.has(id) && !options.lifetime.aborted) ctx.nextHeld(id);
       }
     }
   }

@@ -4,7 +4,7 @@ Available from the public alpha. Connections stay off until you enable them and 
 
 If you use an AI agent such as Claude, ChatGPT, Codex, Cursor, VS Code, OpenCode or Antigravity, you can let it search your Documents and Notes in IncarnaMind, all of them or the folders you choose, and quote them. Every quote it gets from IncarnaMind is checked against your Document, and you can open any of them in IncarnaMind to see it in place.
 
-Guides with the exact commands and settings, in English and Chinese: [Claude Code](claude-code.md), [Codex](codex.md), [Cursor](cursor.md).
+Guides with the exact commands and settings, in English and Chinese: [Claude Code](claude-code.md), [Codex](codex.md), [Cursor](cursor.md). For a shorter overview, see [Quick start](quick-start.md), [Connect your AI](connect-your-ai.md) and [Troubleshooting](troubleshooting.md).
 
 ## Before you start
 
@@ -186,7 +186,7 @@ Your agent passes on what IncarnaMind says, in plain words.
 - **"Agents are paused"**: turn off **Keep everything on this computer** in Settings → Privacy.
 - **"This agent is no longer connected"**: it was disconnected. Connect it again in Settings → AI.
 
-Reconnect an agent after you move or reinstall IncarnaMind.
+Reconnect an agent after you move or reinstall IncarnaMind. For sign-in, install or PATH problems, see [Troubleshooting](troubleshooting.md).
 
 ## For technical users
 

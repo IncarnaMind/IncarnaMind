@@ -127,7 +127,7 @@ test("twenty shared frames through local text recognition and in-call Questions"
         if (ended.event === "failed")
           throw new Error(`The model request failed: ${answer.errorKind}`);
       } finally {
-        core.close();
+        await core.close();
       }
     }
   } finally {
