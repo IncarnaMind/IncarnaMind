@@ -2,6 +2,7 @@ import { Editor } from "@tiptap/core";
 import { NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
+import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { PageCaret } from "../../src/renderer/src/editor/pageCaret";
 import { editorExtensions } from "../helpers/editor";
 
@@ -198,7 +199,7 @@ test.each([
 
 test("only a handled move to a different document edge requests scrolling", () => {
   const editor = clickedInto(LINE.indexOf("outer"));
-  vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+  vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
   const scrolls = vi.fn();
   editor.on("transaction", ({ transaction }) => {
     if (transaction.scrolledIntoView) scrolls();
@@ -492,3 +493,100 @@ test.each([
     expect(editor.state.selection.from).toBe(firstCellPos);
   },
 );
+
+const NON_TEXT_BLOCKS: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+  ["picture", { type: "picture", attrs: { src: "data:image/png;base64,AA==", alt: "chart" } }],
+  ["chart", { type: "chart", attrs: { title: "Revenue", kind: "bar", data: null } }],
+  ["blockMath", { type: "blockMath", attrs: { latex: "x^2" } }],
+  ["horizontalRule", { type: "horizontalRule" }],
+  ["tableOfContents", { type: "tableOfContents" }],
+  ["wordBlock", { type: "wordBlock", attrs: { kind: "sdt", label: "Word block" } }],
+];
+
+test.each(NON_TEXT_BLOCKS)(
+  "document-edge keys place a gap cursor outside a %s Block so typing adds a paragraph without replacing it (#4838)",
+  (kind, block) => {
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
+
+    // Trailing Block: Ctrl+End places a gap cursor after it; typing "x" appends a paragraph.
+    const trailing = new Editor({
+      element: document.createElement("div"),
+      extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "before" }] }, block],
+      },
+    });
+    editors.push(trailing);
+    Object.defineProperty(trailing.view, "hasFocus", { value: () => true });
+    trailing.commands.setTextSelection(1);
+    press(trailing, "End", { ctrlKey: true });
+    expect(trailing.state.selection instanceof NodeSelection).toBe(false);
+    expect(trailing.state.selection.toJSON()).toEqual({
+      type: "gapcursor",
+      pos: trailing.state.doc.content.size,
+    });
+    trailing.view.dispatch(trailing.state.tr.insertText("x"));
+    expect(trailing.state.doc.children.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      kind,
+      "paragraph",
+    ]);
+    expect(trailing.state.doc.lastChild?.textContent).toBe("x");
+
+    // Leading Block: Ctrl+Home places a gap cursor before it; typing "x" prepends a paragraph.
+    const leading = new Editor({
+      element: document.createElement("div"),
+      extensions: [...noteExtensions({ uniqueIds: false }), PageCaret],
+      content: {
+        type: "doc",
+        content: [block, { type: "paragraph", content: [{ type: "text", text: "after" }] }],
+      },
+    });
+    editors.push(leading);
+    Object.defineProperty(leading.view, "hasFocus", { value: () => true });
+    leading.commands.setTextSelection(leading.state.doc.content.size - 1);
+    press(leading, "Home", { ctrlKey: true });
+    expect(leading.state.selection instanceof NodeSelection).toBe(false);
+    expect(leading.state.selection.toJSON()).toEqual({ type: "gapcursor", pos: 0 });
+    leading.view.dispatch(leading.state.tr.insertText("x"));
+    expect(leading.state.doc.children.map((node) => node.type.name)).toEqual([
+      "paragraph",
+      kind,
+      "paragraph",
+    ]);
+    expect(leading.state.doc.firstChild?.textContent).toBe("x");
+  },
+);
+
+test("without GapCursor, document-edge keys fall back to the nearest text and never select a non-text Block (#4838)", () => {
+  vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "" });
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: [
+      ...noteExtensions({ uniqueIds: false }).filter((ext) => ext.name !== "gapcursor"),
+      PageCaret,
+    ],
+    content: {
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "before" }] },
+        { type: "horizontalRule" },
+      ],
+    },
+  });
+  editors.push(editor);
+  Object.defineProperty(editor.view, "hasFocus", { value: () => true });
+  // Simulate an editor without the gapCursor plugin (`createSelectionBetween` absent).
+  Object.defineProperty(editor.view, "someProp", { value: () => undefined });
+  editor.commands.setTextSelection(1);
+  press(editor, "End", { ctrlKey: true });
+  expect(editor.state.selection instanceof NodeSelection).toBe(false);
+  expect(editor.state.selection.$from.parent.textContent).toBe("before");
+  editor.view.dispatch(editor.state.tr.insertText("x"));
+  expect(editor.state.doc.children.map((node) => node.type.name)).toEqual([
+    "paragraph",
+    "horizontalRule",
+  ]);
+  expect(editor.state.doc.firstChild?.textContent).toBe("beforex");
+});

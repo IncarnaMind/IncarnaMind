@@ -43,15 +43,34 @@ function documentEdge(
 }
 
 /**
+ * Picks the document-edge caret without selecting a non-text Block (`picture`, `chart`,
+ * `blockMath`, `horizontalRule`, `tableOfContents`, `wordBlock`): if the edge Block holds text
+ * (including a table cell, list, quote or code block) land inside it; otherwise place a gap cursor
+ * outside it when valid, or fall back to the nearest text and never return a `NodeSelection`
+ * (#4838).
+ */
+function documentEdgeTarget(view: EditorView, edge: "start" | "end"): Selection | null {
+  const { doc } = view.state;
+  const atEnd = edge === "end";
+  const dir = atEnd ? -1 : 1;
+  const $edge = doc.resolve(atEnd ? doc.content.size : 0);
+  const edgeIndex = atEnd ? doc.childCount - 1 : 0;
+  const text = Selection.findFrom($edge, dir, true);
+  if (text && text.$from.index(0) === edgeIndex) return text;
+  const gap = view.someProp("createSelectionBetween", (create) => create(view, $edge, $edge));
+  if (gap && !(gap instanceof NodeSelection)) return gap;
+  return text;
+}
+
+/**
  * Moves directly through ProseMirror rather than `Selection.modify(documentboundary)` + `posAtDOM`,
  * because Chromium lands on `.tableWrapper` after a trailing table where `posAtDOM` returns the
  * table's start (#4838).
  */
 function moveToDocumentEdge(view: EditorView, edge: "start" | "end"): boolean {
   if (view.composing || !view.hasFocus()) return false;
-  const { selection, doc } = view.state;
-  const target = edge === "start" ? Selection.atStart(doc) : Selection.atEnd(doc);
-  if (!target.eq(selection)) {
+  const target = documentEdgeTarget(view, edge);
+  if (target && !target.eq(view.state.selection)) {
     view.dispatch(view.state.tr.setSelection(target).scrollIntoView());
   }
   return true;
