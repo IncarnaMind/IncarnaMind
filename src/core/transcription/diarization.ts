@@ -10,6 +10,7 @@ import type { SpeakerEmbeddingExtractor } from "sherpa-onnx-node";
 import { MEETING_SAMPLE_RATE, type SpeakerModelFiles, type VoiceTurn } from "../adapters";
 import {
   cosineSimilarity as cosine,
+  MIN_PROFILE_MATCH,
   normalizeVector as normalize,
   refineTurnsWithSpans,
   type TimeSpan,
@@ -37,11 +38,17 @@ export const SAME_PERSON = 0.65;
  * `ROUGH_PRINT_SAME` alike, rising evenly to `SAME_PERSON` at `SOLID_SOLO_SECONDS`, without
  * pulling solid voiceprints toward each other (#138).
  */
-const ROUGH_PRINT_SAME = 0.3;
+const ROUGH_PRINT_SAME = MIN_PROFILE_MATCH;
 const SOLID_SOLO_SECONDS = 5;
-/** A voice with less of the speech than this (or less than `MIN_SOLO_SECONDS` solo) is stray. */
+/** A voice with less of the speech than this (or less than `MIN_SPEAKER_SOLO_SECONDS` solo) is stray. */
 const STRAY_SHARE = 0.02;
 const MIN_SOLO_SECONDS = 0.5;
+/**
+ * A separate voice needs at least this much solo speech to stay its own speaker: a single clipped
+ * word produces an unstable voiceprint and would otherwise invent a phantom speaker in a short
+ * recording (#3708).
+ */
+const MIN_SPEAKER_SOLO_SECONDS = 1.0;
 const MIN_SOLO_STRETCH_SECONDS = 0.3;
 /** A voiceprint is taken from a voice's longest solo stretches, up to this much of them. */
 const PRINT_SECONDS = 30;
@@ -277,12 +284,13 @@ function joinVoiceGroups(
 
   const speech = solids.reduce((sum, group) => sum + group.seconds, 0);
   const kept = solids.filter(
-    (group) => group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_SOLO_SECONDS,
+    (group) =>
+      group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_SPEAKER_SOLO_SECONDS,
   );
   const final = kept.length > 0 ? kept : solids;
   for (const stray of solids.filter((group) => !final.includes(group))) {
     const match = nearestGroup(stray, final);
-    if (match) absorb(match.group, stray);
+    if (match && match.alike >= rough) absorb(match.group, stray);
   }
 
   const map = new Map<number, number>();
@@ -447,10 +455,10 @@ export async function createSherpaSeparator({
       samePerson,
     );
     const { turns, voiceOf } = meetingTurns(
-      segments.map((segment) => ({
-        ...segment,
-        speaker: joined.get(segment.speaker) ?? segment.speaker,
-      })),
+      segments.flatMap((segment) => {
+        const speaker = joined.get(segment.speaker);
+        return speaker === undefined ? [] : [{ ...segment, speaker }];
+      }),
       partSpans,
     );
     if (!request.spans?.length || prints.size < 2) return turns;

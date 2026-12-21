@@ -6,7 +6,13 @@
  * where it came from. The voices a cloud service numbered as they spoke are rough, and start
  * again at each new connection: over the lines the pass is run on, its voices are the final ones.
  */
-import { lineKey, numberedVoice, SPEAKER_ME, SPEAKER_THEM } from "../../shared/speakers";
+import {
+  lineKey,
+  numberedVoice,
+  SPEAKER_ME,
+  SPEAKER_THEM,
+  SPEAKER_UNKNOWN,
+} from "../../shared/speakers";
 import type { Logger, SpeakerSeparator, VoiceTurn } from "../adapters";
 import type { AudioSource, TranscriptSpeakers } from "../api";
 import type { Cue } from "../documents/formats/vtt";
@@ -28,13 +34,11 @@ const sourceToSeparate = (call: boolean): AudioSource => (call ? "system" : "mic
 const separated = (cue: Cue, call: boolean) =>
   cue.speaker !== null && !(call && cue.speaker === SPEAKER_ME);
 
-const distance = (cue: Cue, turn: VoiceTurn) =>
-  Math.max(0, turn.startMs - cue.endMs, cue.startMs - turn.endMs);
-
 /**
  * The lines with the voices the pass found, or null when too little of their speech has a
- * voice to trust it. Each line takes the voice it overlaps most, and a line no voice overlaps
- * takes the nearest one's, so no line is left with the label the others lost.
+ * voice to trust it. Each line takes the voice it overlaps most; a line no voice overlaps gets
+ * "Speaker ?" (or "Them" in a one-voice call whose lines are already "Me" and "Them") rather
+ * than taking a neighboring speaker's (#138, #3708).
  */
 export function labelled(
   cues: readonly Cue[],
@@ -61,16 +65,12 @@ export function labelled(
     if (voice !== null && !names.has(voice)) names.set(voice, numberedVoice(names.size + 1));
   }
   if (call && names.size < 2) for (const voice of names.keys()) names.set(voice, SPEAKER_THEM);
-  const named = turns.filter((turn) => names.has(turn.voice));
-  const nearest = (cue: Cue) =>
-    named.reduce<VoiceTurn | null>(
-      (best, turn) => (!best || distance(cue, turn) < distance(cue, best) ? turn : best),
-      null,
-    )?.voice ?? -1;
+  const fallback = call && names.size < 2 ? SPEAKER_THEM : SPEAKER_UNKNOWN;
   return cues.map((cue, at) => {
     if (!separated(cue, call)) return cue;
-    const name = names.get(voices[at] ?? nearest(cue));
-    return name ? { ...cue, speaker: name } : cue;
+    const voice = voices[at];
+    const name = typeof voice === "number" ? names.get(voice) : undefined;
+    return { ...cue, speaker: name ?? fallback };
   });
 }
 
