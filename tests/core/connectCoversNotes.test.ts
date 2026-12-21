@@ -187,7 +187,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       expect(denied.kind).not.toBe("started");
       expect(env.run.runs).toHaveLength(0);
 
-      // Setting up outside access for a program whose notes use was revoked/unticked leaves notes unticked (#4862).
+      // Reconnecting the same externally-set-up AI is a new choice and re-accepts hosted-agents.
       const again = await env.core.setUpAgent({
         client: "antigravity",
         folderIds: [ALL_SHARED_ID],
@@ -197,13 +197,6 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       const afterReconnect = await env.core.listDataFlows();
       expect(
         afterReconnect.find(
-          ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
-        ),
-      ).toMatchObject({ consent: "not-asked", takenBack: true });
-      // Explicitly ticking it back on for notes re-accepts hosted-agents.
-      await env.core.setOwnAiProgram("antigravity", true);
-      expect(
-        (await env.core.listDataFlows()).find(
           ({ flow }) => flow.id === "hosted-agents" && flow.service.id === serviceId,
         )?.consent,
       ).toBe("accepted");

@@ -656,7 +656,11 @@ export function createAgents(options: AgentsOptions) {
     const service = serviceOf(pairing);
     const includeHosted =
       HOSTED_CLIENTS.includes(client ?? "") &&
-      !(keepUntickedForNotes && options.consent.takenBack("hosted-agents", service));
+      !(
+        keepUntickedForNotes &&
+        tickedOnly.has(pairing.id) &&
+        options.consent.takenBack("hosted-agents", service)
+      );
     return options.consent.choose(
       includeHosted ? ["agents", "hosted-agents"] : ["agents"],
       service,
