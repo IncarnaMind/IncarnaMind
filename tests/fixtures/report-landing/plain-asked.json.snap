@@ -910,11 +910,9 @@
       "unreported": [],
       "next": "#9d42ef099dd6144d (463)",
       "counts": {
-        "supported": 0,
         "needLook": 2,
         "notChecked": 1,
-        "canBeCited": 1,
-        "ownViews": 0
+        "canBeCited": 1
       },
       "toLook": [
         {

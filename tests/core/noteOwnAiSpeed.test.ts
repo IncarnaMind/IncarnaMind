@@ -310,10 +310,8 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       const check = mindCheckOf(mindClient.doc);
       expect(check).not.toBeNull();
       expect(check?.unchecked).toBeUndefined();
-      expect(reportState.result?.counts).toMatchObject({
+      expect(reportState.result?.counts).toEqual({
         canBeCited: 1,
-        needLook: 0,
-        notChecked: 0,
       });
     },
   );

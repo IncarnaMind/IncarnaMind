@@ -553,11 +553,7 @@
       "unreported": [],
       "next": "#9d42ef099dd6144d (463)",
       "counts": {
-        "supported": 0,
-        "needLook": 0,
-        "notChecked": 0,
-        "canBeCited": 5,
-        "ownViews": 0
+        "canBeCited": 5
       },
       "toLook": []
     }
@@ -1091,11 +1087,7 @@
         "models": [
           "Claude Code, 5 sentence checks"
         ],
-        "supported": 0,
-        "needLook": 0,
-        "notChecked": 0,
         "canBeCited": 5,
-        "ownViews": 0,
         "claims": [
           {
             "sentence": "Spring tides happen twice a month.",

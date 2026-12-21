@@ -185,14 +185,19 @@ const heldCall = z.object({
 /** More than fits in one result (#3941): how many, and the call that gives the rest. */
 const left = z.string().optional();
 
-/** A Note's results, counted as its page counts them. */
-const checkCounts = z.object({
-  supported: z.number(),
-  needLook: z.number(),
-  notChecked: z.number(),
-  canBeCited: z.number(),
-  ownViews: z.number(),
-});
+/** A Note's results, counted as its page counts them, omitting empty rows (#4138). */
+const checkCounts = z
+  .object({
+    supported: z.number().optional().describe("Supported by the Passage it cites; omitted when 0."),
+    canBeCited: z
+      .number()
+      .optional()
+      .describe("Supported by a Passage, with no Citation yet; omitted when 0."),
+    needLook: z.number().optional().describe("Need a look; omitted when 0."),
+    notChecked: z.number().optional().describe("Not checked yet; omitted when 0."),
+    ownViews: z.number().optional().describe("Writer's own views; omitted when 0."),
+  })
+  .describe("Non-zero counts only; an omitted row is empty.");
 
 const claimResult = z.enum([
   "supported",
@@ -877,7 +882,7 @@ export function createAgentServer(
               "If running, wait by calling check_this_note again. If unavailable, check in the conversation. For any other status, report the final result.",
             ),
           progress: z.object({ done: z.number(), total: z.number() }).optional(),
-          counts: checkCounts.omit({ canBeCited: true }).optional(),
+          counts: checkCounts.optional(),
           toLook: lookSentences.optional(),
           toLookMore: z.number().optional(),
           message: z.string().optional(),
