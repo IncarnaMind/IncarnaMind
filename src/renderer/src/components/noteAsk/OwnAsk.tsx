@@ -155,16 +155,31 @@ function useStacked(toolbar: RefObject<HTMLDivElement | null>, key: string) {
       if (!(row instanceof HTMLElement)) return;
       delete row.dataset.stacked;
       delete row.dataset.split;
+      const slot = element.style.getPropertyValue("--own-ask-allow-slot");
+      const slotPx = Number.parseFloat(slot) || 0;
       row.style.cssText = "position: absolute; inset: 0 0 auto; visibility: hidden";
+      if (slot) row.style.setProperty("--own-ask-allow-slot", slot);
       element.parentElement.append(row);
       const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
-      const buttons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")].filter(
-        (each) => !each.hasAttribute("data-replaced-by-show-rest"),
-      );
+      const allButtons = [...row.querySelectorAll<HTMLButtonElement>(":scope > button")];
+      const replacedWidth =
+        allButtons
+          .find((each) => each.hasAttribute("data-replaced-by-show-rest"))
+          ?.getBoundingClientRect().width ?? 0;
+      const buttons = allButtons.filter((each) => !each.hasAttribute("data-replaced-by-show-rest"));
       for (const each of buttons) each.hidden = false;
+      const widthOf = (each: HTMLButtonElement) => {
+        const natural = each.getBoundingClientRect().width;
+        if (each.dataset.testid === "own-ask-show-rest") {
+          return Math.max(Math.ceil(natural), Math.ceil(replacedWidth), slotPx);
+        }
+        if (each.hasAttribute("data-allow-slot")) {
+          return Math.max(Math.ceil(natural), slotPx);
+        }
+        return natural;
+      };
       const needed = (some: HTMLButtonElement[]) =>
-        some.reduce((sum, each) => sum + each.getBoundingClientRect().width, 0) +
-        gap * Math.max(0, some.length - 1);
+        some.reduce((sum, each) => sum + widthOf(each), 0) + gap * Math.max(0, some.length - 1);
       const next = {
         whole: needed(buttons) > element.clientWidth + 0.5,
         short: needed(buttons.filter((each) => !each.dataset.lasting)) > element.clientWidth + 0.5,
@@ -1251,6 +1266,7 @@ function useFit(
       if (
         target instanceof HTMLElement &&
         element.contains(target) &&
+        !target.hasAttribute("data-focus-without-scroll") &&
         target.matches(".own-ask-shown, [data-testid='own-ask-facts']") &&
         target.matches(":focus-visible")
       ) {
@@ -1470,7 +1486,6 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
     toolbar,
     allowButton: () => (primaryAllow ? buttons.current.get(primaryAllow) : undefined),
     afterScroll: () => cut.measure(),
-    onFocusAllow: (_answer, button) => focusInPlace(button),
   });
   const allowOpt = primaryAllowOptionOf(question.options);
   const allowLabel = allowOpt ? offeredOptionLabel(t, allowOpt) : t("ownAsk.answer.once");
@@ -1512,7 +1527,12 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           )}
         </div>
         {(shown !== null || content !== "") && (
-          <div ref={box} onScroll={cut.measure} className="own-ask-shown">
+          <div
+            ref={box}
+            tabIndex={cut.above || cut.below || showRest.ever ? 0 : undefined}
+            onScroll={cut.measure}
+            className="own-ask-shown"
+          >
             {shown !== null && (
               <pre ref={text} data-testid="own-ask-value" className="own-ask-value own-ask-text">
                 {shown}
@@ -1534,7 +1554,10 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         data-unseen={!read || undefined}
         className="approval-actions own-ask-actions"
       >
-        <AllowReadyAnnouncement announced={showRest.announced} allowLabel={allowLabel} />
+        <AllowReadyAnnouncement
+          announced={showRest.announced && !waiting}
+          allowLabel={allowLabel}
+        />
         <div
           ref={toolbar}
           role="toolbar"
@@ -1543,19 +1566,15 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
           data-testid="own-ask-answers"
           data-stacked
           onMouseDown={(event) => {
-            if (waiting && event.target !== showRest.buttonEl.current) event.preventDefault();
+            if (waiting) event.preventDefault();
           }}
-          onPointerDownCapture={(event) => {
-            early.current.pointer = waiting && event.target !== showRest.buttonEl.current;
+          onPointerDownCapture={() => {
+            early.current.pointer = waiting;
           }}
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
             const pressed = event.target;
-            if (
-              pressed instanceof HTMLElement &&
-              pressed !== showRest.buttonEl.current &&
-              event.currentTarget.contains(pressed)
-            ) {
+            if (pressed instanceof HTMLElement && event.currentTarget.contains(pressed)) {
               early.current.key = keyHeldBack(event, pressed, waiting);
             }
           }}
@@ -1570,11 +1589,10 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
             showRest={showRest.showRest}
             everShowRest={showRest.ever}
             showRestRef={showRest.setButtonRef}
-            onFocusShowRest={() => showRest.markFocused(true)}
-            onBlurShowRest={(event) => {
-              if (event.relatedTarget !== null) showRest.markFocused(false);
+            onShowRest={(event) => {
+              if (waiting || early.current[clickedBy(event)]) return;
+              showRest.press(event);
             }}
-            onShowRest={showRest.press}
             register={(answerId, element) => {
               if (element) buttons.current.set(answerId, element);
               else buttons.current.delete(answerId);
@@ -1707,10 +1725,6 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     toolbar,
     allowButton: () => (primaryAllow ? buttons.current.get(primaryAllow) : undefined),
     afterScroll: () => settledCut.current(),
-    onFocusAllow: (answerId, button) => {
-      setAt(answerId);
-      focusInPlace(button);
-    },
   });
   const nextStackedExtra = `${showRest.showRest ? 1 : 0}${showRest.ever ? 1 : 0}`;
   if (nextStackedExtra !== stackedKeyExtra) setStackedKeyExtra(nextStackedExtra);
@@ -1775,7 +1789,11 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     return [];
   });
   const fallbackAt: ToolbarFocusTarget | null =
-    defaultAt !== null && drawn.includes(defaultAt) ? defaultAt : (drawn[0] ?? defaultAt);
+    defaultAt !== null && drawn.includes(defaultAt)
+      ? defaultAt
+      : drawn[0] === SHOW_REST_ANSWER
+        ? SHOW_REST_ANSWER
+        : defaultAt;
   const at: ToolbarFocusTarget | null =
     chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
   const allowOpt = primaryAllowOptionOf(offered);
@@ -2165,7 +2183,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                     id={shownId}
                     // Where it can't show with the answers, Shift+Tab from the Note's input reaches it
                     // first, and Tab goes on from it to them (#3988).
-                    tabIndex={isCut || fit.short ? 0 : undefined}
+                    tabIndex={isCut || fit.short || showRest.ever ? 0 : undefined}
                     aria-describedby={isCut && lineCount > 1 ? linesId : undefined}
                     onScroll={(event) => {
                       cut.measure();
@@ -2217,7 +2235,10 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
         data-unseen={!fit.shown || undefined}
         className="approval-actions own-ask-actions"
       >
-        <AllowReadyAnnouncement announced={showRest.announced} allowLabel={allowLabel} />
+        <AllowReadyAnnouncement
+          announced={showRest.announced && !waiting}
+          allowLabel={allowLabel}
+        />
         {coversBlocks}
         <div
           ref={toolbar}
@@ -2236,14 +2257,17 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           data-testid="own-ask-answers"
           data-stacked={stacked || undefined}
           onMouseDown={(event) => {
-            if (waiting && event.target !== showRest.buttonEl.current) event.preventDefault();
+            if (waiting) event.preventDefault();
           }}
-          onPointerDownCapture={(event) => {
-            early.current.pointer = waiting && event.target !== showRest.buttonEl.current;
+          onPointerDownCapture={() => {
+            early.current.pointer = waiting;
           }}
           onKeyDownCapture={(event) => {
             if (event.key !== "Enter" && event.key !== " ") return;
-            const pressed = [...buttons.current.values()].find((each) => each === event.target);
+            const pressed =
+              event.target === showRest.buttonEl.current
+                ? showRest.buttonEl.current
+                : [...buttons.current.values()].find((each) => each === event.target);
             if (pressed) early.current.key = keyHeldBack(event, pressed, waiting);
           }}
           onKeyDown={move}
@@ -2267,13 +2291,12 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
               showRestRef={showRest.setButtonRef}
               onFocusShowRest={(event) => {
                 setAt(SHOW_REST_ANSWER);
-                showRest.markFocused(true);
                 if (!refocusing.current) keyedInPlace(event);
               }}
-              onBlurShowRest={(event) => {
-                if (event.relatedTarget !== null) showRest.markFocused(false);
+              onShowRest={(event) => {
+                if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
+                showRest.press(event);
               }}
-              onShowRest={showRest.press}
               register={(answerId, element) => {
                 if (element) buttons.current.set(answerId, element);
                 else buttons.current.delete(answerId);
@@ -2295,15 +2318,15 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
                     <ShowRestButton
                       buttonRef={showRest.setButtonRef}
                       tabIndex={at === SHOW_REST_ANSWER ? 0 : -1}
+                      waiting={waiting}
                       onFocus={(event) => {
                         setAt(SHOW_REST_ANSWER);
-                        showRest.markFocused(true);
                         if (!refocusing.current) keyedInPlace(event);
                       }}
-                      onBlur={(event) => {
-                        if (event.relatedTarget !== null) showRest.markFocused(false);
+                      onPress={(event) => {
+                        if (waiting || early.current[clickedBy(event)] || spot.holds(event)) return;
+                        showRest.press(event);
                       }}
-                      onPress={showRest.press}
                     />
                   )}
                   <button

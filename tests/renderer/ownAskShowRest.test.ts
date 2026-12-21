@@ -2,8 +2,12 @@ import { DOMParser } from "linkedom";
 import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { optionAnswerOf } from "../../src/core/agents/noteAskOptions";
 import type { NoteQuestion } from "../../src/core/api";
-import { ALLOW_REVEAL_WAIT_MS } from "../../src/renderer/src/components/noteAsk/answersWait";
+import {
+  ALLOW_REVEAL_WAIT_MS,
+  ANSWERS_WAIT_MS,
+} from "../../src/renderer/src/components/noteAsk/answersWait";
 
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
@@ -53,6 +57,18 @@ beforeAll(async () => {
         configurable: true,
       });
     }
+  }
+  if (!("scrollTop" in window.HTMLElement.prototype)) {
+    const scrolls = new WeakMap<Element, number>();
+    Object.defineProperty(window.HTMLElement.prototype, "scrollTop", {
+      get() {
+        return scrolls.get(this) ?? 0;
+      },
+      set(v: number) {
+        scrolls.set(this, v);
+      },
+      configurable: true,
+    });
   }
   const globals: Record<string, unknown> = {
     document,
@@ -121,6 +137,7 @@ async function mountOverflowingCommand(
   question: NoteQuestion,
   agent: string,
   language: "en" | "zh-CN" = "en",
+  buttonWidths?: Record<string, number>,
 ) {
   vi.useFakeTimers();
   const { useAppStore } = await import("../../src/renderer/src/store");
@@ -213,8 +230,9 @@ async function mountOverflowingCommand(
   cardEl.getBoundingClientRect = () =>
     ({ top: 108, bottom: 384, left: 0, right: 560, width: 560, height: 276 }) as DOMRect;
   for (const btn of cardEl.querySelectorAll("button")) {
+    const w = buttonWidths?.[btn.getAttribute("data-testid") ?? ""] ?? 120;
     btn.getBoundingClientRect = () =>
-      ({ top: 340, bottom: 372, left: 400, right: 520, width: 120, height: 32 }) as DOMRect;
+      ({ top: 340, bottom: 372, left: 400, right: 400 + w, width: w, height: 32 }) as DOMRect;
   }
 
   await act(async () => {
@@ -269,16 +287,30 @@ describe("Show the rest button on unread command cards (#3942)", () => {
     const live = cardEl.querySelector<HTMLElement>('[data-testid="own-ask-allow-ready"]');
     expect(live?.textContent).toBe("");
 
-    // Clicking Allow while unread never answers.
+    // Clicking Allow or Show the rest during the initial answers wait does nothing.
+    expect(cardEl.hasAttribute("data-answers-wait")).toBe(true);
+    expect(showRest?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => {
       once?.dispatchEvent(
         Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
       );
+      showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+      showRest?.dispatchEvent(
+        Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
+      );
     });
     expect(answered).toEqual([]);
+    expect(getScroll()).toBe(0);
+    expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
 
-    // Press Show the rest: scrolls command box to its end and unlocks after painted frames.
+    // Once the initial wait finishes, Show the rest scrolls to the end and unlocks after painted frames.
     await act(async () => {
+      vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+    });
+    expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+    expect(showRest?.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      showRest?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
       showRest?.dispatchEvent(
         Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
       );
@@ -287,11 +319,11 @@ describe("Show the rest button on unread command cards (#3942)", () => {
     expect(getScroll()).toBe(80);
     expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
     expect(cardEl.querySelector('[data-testid="own-ask-show-rest"]')).toBeNull();
-    expect(live?.textContent).toBe(readyAnnouncement);
     expect(covers?.getAttribute("aria-hidden")).toBeNull();
 
-    // New Allow takes no press for its first 500 ms (blocked at 499 ms).
+    // New Allow takes no press for its first 500 ms (blocked at 499 ms), and waits to announce until actionable.
     expect(cardEl.hasAttribute("data-answers-wait")).toBe(true);
+    expect(live?.textContent).toBe("");
     await act(async () => {
       vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS - 1);
       once?.dispatchEvent(
@@ -301,11 +333,12 @@ describe("Show the rest button on unread command cards (#3942)", () => {
     expect(answered).toEqual([]);
     expect(cardEl.hasAttribute("data-answers-wait")).toBe(true);
 
-    // At 500 ms, a fresh press allows.
+    // At 500 ms, Allow announces readiness and a fresh press allows.
     await act(async () => {
       vi.advanceTimersByTime(1);
     });
     expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);
+    expect(live?.textContent).toBe(readyAnnouncement);
     await act(async () => {
       once?.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
       once?.dispatchEvent(
@@ -315,10 +348,12 @@ describe("Show the rest button on unread command cards (#3942)", () => {
     expect(answered).toEqual(["once"]);
   });
 
-  // protects=offered-options cards (Antigravity/Goose/OpenCode) also show Show the rest in Allow's place, hide lasting option scope/warning lines while unread, transfer focus to Allow on reveal, and hold Allow for 500 ms; fails_when=offered-options cards lack Show the rest or drop focus
-  test("offered-options card (Antigravity) keeps focus on Allow and hides lasting scope lines until read", async () => {
+  // protects=offered-options cards (Antigravity/Goose/OpenCode) show Show the rest in Allow's place, hide lasting option scope/warning lines while unread, move keyboard focus to the command box without scrolling (never to Allow), and hold Allow for 500 ms; fails_when=focus moves to Allow, scrollIntoView fires, or offered-options cards lack Show the rest
+  test("offered-options card (Antigravity) focuses command box without scrolling on keyboard press and hides lasting scope lines until read", async () => {
     let active: Element | null = null;
+    let scrolledIntoView = 0;
     const originalFocus = window.HTMLElement.prototype.focus;
+    const originalScrollIntoView = window.Element.prototype.scrollIntoView;
     Object.defineProperty(document, "activeElement", {
       configurable: true,
       get: () => active,
@@ -327,8 +362,11 @@ describe("Show the rest button on unread command cards (#3942)", () => {
       active = this;
       this.dispatchEvent(new window.Event("focusin", { bubbles: true }));
     };
+    window.Element.prototype.scrollIntoView = () => {
+      scrolledIntoView += 1;
+    };
     try {
-      const { cardEl, actionsEl } = await mountOverflowingCommand(
+      const { cardEl, shownEl, actionsEl } = await mountOverflowingCommand(
         {
           id: "ask-agy-show-rest",
           action: { kind: "command", value: fourLineCommand },
@@ -358,9 +396,19 @@ describe("Show the rest button on unread command cards (#3942)", () => {
       expect(allow?.hasAttribute("data-replaced-by-show-rest")).toBe(true);
       expect(scope?.getAttribute("aria-hidden")).toBe("true");
 
-      // Focus Show the rest and press by keyboard.
+      // Wait for the initial answers wait, then focus Show the rest and press by keyboard.
+      await act(async () => {
+        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+      });
+      scrolledIntoView = 0;
       await act(async () => {
         showRest?.focus();
+        showRest?.dispatchEvent(
+          Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+            key: "Enter",
+            repeat: false,
+          }),
+        );
         showRest?.dispatchEvent(
           Object.assign(new window.Event("click", { bubbles: true }), { detail: 0 }),
         );
@@ -368,11 +416,10 @@ describe("Show the rest button on unread command cards (#3942)", () => {
       });
 
       expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
-      expect(active).toBe(allow);
+      expect(active).toBe(shownEl);
+      expect(scrolledIntoView).toBe(0);
       expect(scope?.getAttribute("aria-hidden")).toBeNull();
-      expect(cardEl.querySelector('[data-testid="own-ask-allow-ready"]')?.textContent).toBe(
-        "Allow is now available.",
-      );
+      expect(cardEl.querySelector('[data-testid="own-ask-allow-ready"]')?.textContent).toBe("");
 
       // Held Enter during the 500 ms wait never allows.
       if (allow) {
@@ -395,6 +442,9 @@ describe("Show the rest button on unread command cards (#3942)", () => {
       await act(async () => {
         vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS);
       });
+      expect(cardEl.querySelector('[data-testid="own-ask-allow-ready"]')?.textContent).toBe(
+        "Allow is now available.",
+      );
       await act(async () => {
         allow?.dispatchEvent(
           Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
@@ -409,7 +459,389 @@ describe("Show the rest button on unread command cards (#3942)", () => {
       expect(answered).toEqual(["option:allow"]);
     } finally {
       window.HTMLElement.prototype.focus = originalFocus;
+      window.Element.prototype.scrollIntoView = originalScrollIntoView;
       delete (document as unknown as Record<string, unknown>).activeElement;
     }
+  });
+
+  // protects=a lasting-only option set (allow_always, or reject_always + allow_always) never makes a lasting answer the first keyboard stop in either the fitted or the plain card; fails_when=toolbar loses tabIndex=0 or a lasting button gets tabIndex=0
+  test("lasting-only options keep the neutral toolbar stop on both fitted and plain cards", async () => {
+    vi.useFakeTimers();
+    const { QuestionCard } = await import("../../src/renderer/src/components/noteAsk/OwnAsk");
+    const { PlainAskButtons } = await import(
+      "../../src/renderer/src/components/noteAsk/OfferedAskButtons"
+    );
+
+    for (const [label, action, options] of [
+      [
+        "one-line command with allow_always",
+        { kind: "command" as const, value: "ls -la" },
+        [{ id: "always", label: "Always allow", kind: "allow_always" as const }],
+      ],
+      [
+        "web request with reject_always + allow_always",
+        { kind: "web" as const, value: "https://example.com", host: "example.com" },
+        [
+          { id: "never", label: "Always deny", kind: "reject_always" as const },
+          { id: "always", label: "Always allow", kind: "allow_always" as const },
+        ],
+      ],
+    ] as const) {
+      const answers = options.map((each) => optionAnswerOf(each.id));
+      container = document.createElement("div");
+      container.className = "own-ask-scroller";
+      Object.defineProperty(container, "clientHeight", { get: () => 500, configurable: true });
+      Object.defineProperty(container, "scrollHeight", { get: () => 500, configurable: true });
+      Object.defineProperty(container, "clientTop", { get: () => 0, configurable: true });
+      container.getBoundingClientRect = () =>
+        ({ top: 100, bottom: 600, left: 0, right: 600, width: 600, height: 500 }) as DOMRect;
+      document.body.append(container);
+      vi.spyOn(document, "createRange").mockImplementation(
+        () =>
+          ({
+            setStart() {},
+            setEnd() {},
+            getClientRects: () =>
+              [
+                { top: 160, bottom: 180, left: 16, right: 300, width: 284, height: 20 },
+              ] as unknown as DOMRectList,
+          }) as unknown as Range,
+      );
+      root = createRoot(container);
+      await act(() =>
+        root?.render(
+          createElement(QuestionCard, {
+            question: {
+              id: `ask-lasting-only-${label}`,
+              action,
+              answers,
+              options: [...options],
+              suggested: [],
+              forRequest: [],
+            },
+            agent: "Antigravity",
+            mindId: "mind",
+            conversationId: "conv-1",
+          }),
+        ),
+      );
+      const cardEl = container.querySelector<HTMLElement>('[data-testid="own-ask-card"]');
+      const bodyEl = container.querySelector<HTMLElement>(".own-ask-body");
+      const actionsEl = container.querySelector<HTMLElement>(".own-ask-actions");
+      const shownEl = container.querySelector<HTMLElement>(".own-ask-shown");
+      const valueEl = container.querySelector<HTMLElement>(".own-ask-value");
+      const factsEl = container.querySelector<HTMLElement>('[data-testid="own-ask-facts"]');
+      const titleEl = container.querySelector<HTMLElement>(".approval-title");
+      for (const el of [cardEl, bodyEl, actionsEl, shownEl, valueEl, factsEl, titleEl]) {
+        if (!el) continue;
+        Object.defineProperty(el, "clientHeight", { get: () => 40, configurable: true });
+        Object.defineProperty(el, "scrollHeight", { get: () => 40, configurable: true });
+        el.getBoundingClientRect = () =>
+          ({ top: 150, bottom: 190, left: 16, right: 544, width: 528, height: 40 }) as DOMRect;
+      }
+      if (cardEl) {
+        Object.defineProperty(cardEl, "clientHeight", { get: () => 220, configurable: true });
+        cardEl.getBoundingClientRect = () =>
+          ({ top: 108, bottom: 328, left: 0, right: 560, width: 560, height: 220 }) as DOMRect;
+      }
+      if (bodyEl) {
+        Object.defineProperty(bodyEl, "clientHeight", { get: () => 160, configurable: true });
+        Object.defineProperty(bodyEl, "scrollHeight", { get: () => 160, configurable: true });
+        bodyEl.getBoundingClientRect = () =>
+          ({ top: 108, bottom: 268, left: 0, right: 560, width: 560, height: 160 }) as DOMRect;
+      }
+      if (actionsEl) {
+        actionsEl.getBoundingClientRect = () =>
+          ({ top: 268, bottom: 328, left: 0, right: 560, width: 560, height: 60 }) as DOMRect;
+      }
+      await act(async () => {
+        for (const obs of resizeObservers) {
+          if (cardEl && obs.targets.has(cardEl)) obs.callback([], {} as ResizeObserver);
+        }
+        vi.advanceTimersByTime(ANSWERS_WAIT_MS + 64);
+      });
+      const toolbar = container.querySelector<HTMLElement>('[data-testid="own-ask-answers"]');
+      expect(actionsEl?.hasAttribute("data-unseen"), label).toBe(false);
+      expect(toolbar?.getAttribute("tabindex"), label).toBe("0");
+      for (const option of options) {
+        const btn = container.querySelector<HTMLButtonElement>(
+          `[data-testid="own-ask-option-${option.id}"]`,
+        );
+        expect(btn?.getAttribute("tabindex"), `${label}:${option.id}`).toBe("-1");
+      }
+      await act(async () => {
+        toolbar?.dispatchEvent(
+          Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), {
+            key: "Enter",
+          }),
+        );
+      });
+      expect(answered, label).toEqual([]);
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+
+      // PlainAskButtons (PlainCard path) keeps the same neutral stop.
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(() =>
+        root?.render(
+          createElement(PlainAskButtons, {
+            options: [...options],
+            agent: "Antigravity",
+            answers,
+            read: true,
+            waiting: false,
+            onAnswer: (choice) => {
+              answered.push(choice);
+            },
+          }),
+        ),
+      );
+      const wrapper = container.firstElementChild as HTMLElement | null;
+      expect(wrapper?.getAttribute("tabindex"), `plain:${label}`).toBe("0");
+      for (const option of options) {
+        const btn = container.querySelector<HTMLButtonElement>(
+          `[data-testid="own-ask-option-${option.id}"]`,
+        );
+        expect(btn?.getAttribute("tabindex"), `plain:${label}:${option.id}`).toBe("-1");
+      }
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+    }
+  });
+
+  // protects=scrollCommandToEnd subtracts the 24 px body fade so a 72 px command box in a 108-111 px body (180-183 px card) clears the fade on one press; fails_when=body scroll stops at bare bottom edge leaving the command end inside the fade
+  test.each([180, 181, 182, 183])(
+    "scrollCommandToEnd clears the body bottom fade in a %d px box",
+    async (outerHeight) => {
+      const { scrollCommandToEnd } = await import(
+        "../../src/renderer/src/components/noteAsk/ShowRestButton"
+      );
+      const bodyHeight = outerHeight - 72; // 108..111 px
+      const body = document.createElement("div");
+      const shownBox = document.createElement("div");
+      let bodyScroll = 0;
+      let boxScroll = 0;
+      Object.defineProperty(body, "clientHeight", { get: () => bodyHeight, configurable: true });
+      Object.defineProperty(body, "scrollHeight", { get: () => 180, configurable: true });
+      Object.defineProperty(body, "clientTop", { get: () => 0, configurable: true });
+      Object.defineProperty(body, "scrollTop", {
+        get: () => bodyScroll,
+        set: (v: number) => {
+          bodyScroll = Math.max(0, Math.min(180 - bodyHeight, v));
+        },
+        configurable: true,
+      });
+      Object.defineProperty(shownBox, "clientHeight", { get: () => 72, configurable: true });
+      Object.defineProperty(shownBox, "scrollHeight", { get: () => 140, configurable: true });
+      Object.defineProperty(shownBox, "scrollTop", {
+        get: () => boxScroll,
+        set: (v: number) => {
+          boxScroll = Math.max(0, Math.min(68, v));
+        },
+        configurable: true,
+      });
+      body.getBoundingClientRect = () =>
+        ({
+          top: 0,
+          bottom: bodyHeight,
+          left: 0,
+          right: 560,
+          width: 560,
+          height: bodyHeight,
+        }) as DOMRect;
+      // Command box starts at y = 34, so its bottom is 106 (inside 108-111 px body but under the 24 px fade).
+      shownBox.getBoundingClientRect = () =>
+        ({
+          top: 34 - bodyScroll,
+          bottom: 106 - bodyScroll,
+          left: 16,
+          right: 544,
+          width: 528,
+          height: 72,
+        }) as DOMRect;
+      body.append(shownBox);
+
+      let afterCalled = 0;
+      scrollCommandToEnd(null, body, shownBox, null, () => {
+        afterCalled += 1;
+      });
+      expect(afterCalled).toBe(1);
+      expect(boxScroll).toBe(68);
+      const bottomAfter = shownBox.getBoundingClientRect().bottom;
+      const maxBodyScroll = 180 - bodyHeight;
+      const clearBottom = bodyHeight - (bodyScroll < maxBodyScroll - 1 ? 24 : 0);
+      expect(bottomAfter).toBeLessThanOrEqual(clearBottom + 0.5);
+    },
+  );
+
+  // protects=when an offered Allow label is wider than Show the rest, the toolbar slot reserves the wider button's width in both states, and a narrower Allow label keeps Show the rest's width in useStacked so three- and four-option narrow cards never flip between stacked and row on reveal; fails_when=useStacked drops the reserved slot width after Show the rest unmounts
+  test.each([
+    ["en", "three options", 260],
+    ["zh-CN", "four options", 260],
+  ] as const)(
+    "reserves slot width across reveal without flipping layout (%s, %s)",
+    async (language, _desc, toolbarWidth) => {
+      const options =
+        language === "en"
+          ? [
+              { id: "deny", label: "Deny", kind: "reject_once" as const },
+              { id: "always", label: "Always allow", kind: "allow_always" as const },
+              { id: "allow", label: "Allow", kind: "allow_once" as const },
+            ]
+          : [
+              { id: "deny", label: "拒绝", kind: "reject_once" as const },
+              { id: "session", label: "本对话内不再询问", kind: "allow_always" as const },
+              { id: "always", label: "始终允许", kind: "allow_always" as const },
+              { id: "allow", label: "允许", kind: "allow_once" as const },
+            ];
+      const widths: Record<string, number> = {
+        "own-ask-show-rest": 116,
+        "own-ask-option-allow": 64,
+        "own-ask-option-deny": 60,
+        "own-ask-option-always": 100,
+        "own-ask-option-session": 120,
+      };
+      const { cardEl, actionsEl } = await mountOverflowingCommand(
+        {
+          id: `ask-slot-stable-${language}`,
+          action: { kind: "command", value: fourLineCommand },
+          answers: options.map((each) => optionAnswerOf(each.id)),
+          options,
+          suggested: [],
+          forRequest: [],
+        },
+        "Antigravity",
+        language,
+        widths,
+      );
+      const toolbar = cardEl.querySelector<HTMLElement>('[data-testid="own-ask-answers"]');
+      const showRest = cardEl.querySelector<HTMLButtonElement>('[data-testid="own-ask-show-rest"]');
+      const allow = cardEl.querySelector<HTMLButtonElement>('[data-testid="own-ask-option-allow"]');
+      if (!toolbar || !showRest || !allow) throw new Error("Buttons missing");
+      Object.defineProperty(toolbar, "clientWidth", {
+        get: () => toolbarWidth,
+        configurable: true,
+      });
+      const origClone = toolbar.cloneNode.bind(toolbar);
+      toolbar.cloneNode = ((deep?: boolean) => {
+        const cloned = origClone(deep) as HTMLElement;
+        for (const btn of cloned.querySelectorAll<HTMLButtonElement>("button")) {
+          const w = widths[btn.getAttribute("data-testid") ?? ""] ?? 80;
+          btn.getBoundingClientRect = () =>
+            ({ top: 0, bottom: 32, left: 0, right: w, width: w, height: 32 }) as DOMRect;
+        }
+        return cloned;
+      }) as typeof toolbar.cloneNode;
+
+      await act(async () => {
+        for (const obs of resizeObservers) {
+          if (obs.targets.has(toolbar)) obs.callback([], {} as ResizeObserver);
+        }
+        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+      });
+      const stackedBefore = toolbar.hasAttribute("data-stacked");
+      expect(stackedBefore).toBe(true);
+      expect(toolbar.style.getPropertyValue("--own-ask-allow-slot")).toBe("116px");
+
+      await act(async () => {
+        showRest.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+        showRest.dispatchEvent(
+          Object.assign(new window.Event("click", { bubbles: true }), { detail: 1 }),
+        );
+        vi.advanceTimersByTime(64);
+      });
+      expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
+      // Narrower Allow (64 px) would fit in 280 px if slot (116 px) were dropped, flipping stacked -> row.
+      expect(toolbar.hasAttribute("data-stacked")).toBe(stackedBefore);
+    },
+  );
+
+  // protects=when an offered Allow label is wider than Show the rest, the toolbar slot reserves the wider button's width in both states so Deny does not shift on reveal; fails_when=--own-ask-allow-slot measures only Show the rest
+  test("reserves the wider of Show the rest and Allow on offered-options cards", async () => {
+    const { cardEl } = await mountOverflowingCommand(
+      {
+        id: "ask-wide-allow",
+        action: { kind: "command", value: fourLineCommand },
+        answers: ["option:deny", "option:allow"],
+        options: [
+          { id: "deny", label: "Deny", kind: "reject_once" },
+          { id: "allow", label: "Allow this shell command once", kind: "allow_once" },
+        ],
+        suggested: [],
+        forRequest: [],
+      },
+      "OpenCode",
+      "en",
+    );
+    const toolbar = cardEl.querySelector<HTMLElement>('[data-testid="own-ask-answers"]');
+    const showRest = cardEl.querySelector<HTMLButtonElement>('[data-testid="own-ask-show-rest"]');
+    const allow = cardEl.querySelector<HTMLButtonElement>('[data-testid="own-ask-option-allow"]');
+    if (!toolbar || !showRest || !allow) throw new Error("Buttons missing");
+    showRest.getBoundingClientRect = () =>
+      ({ top: 340, bottom: 372, left: 400, right: 512, width: 112, height: 32 }) as DOMRect;
+    allow.getBoundingClientRect = () =>
+      ({ top: 340, bottom: 372, left: 320, right: 530, width: 210, height: 32 }) as DOMRect;
+
+    await act(async () => {
+      vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+    });
+    expect(showRest.hasAttribute("data-allow-slot")).toBe(true);
+    expect(toolbar.style.getPropertyValue("--own-ask-allow-slot")).toBe("210px");
+  });
+
+  // protects=a second or later unlock on the same question (after Allow hides behind Show the rest again) waits the full 500 ms ALLOW_REVEAL_WAIT_MS rather than falling back to 400 ms; fails_when=settledUnseen.revealed stays true after allowShown returns to false
+  test("second unlock on the same question waits the full 500 ms again", async () => {
+    vi.useFakeTimers();
+    const { useAnswersWait } = await import(
+      "../../src/renderer/src/components/noteAsk/ShowRestButton"
+    );
+    const cardEl = document.createElement("div");
+    const rowEl = document.createElement("div");
+    const btnEl = document.createElement("button");
+    rowEl.append(btnEl);
+    cardEl.append(rowEl);
+    document.body.append(cardEl);
+    container = cardEl;
+
+    let latestWaiting = true;
+    const cardRef = { current: cardEl };
+    const rowRef = { current: rowEl };
+    function Harness({ allowShown }: { allowShown: boolean }) {
+      latestWaiting = useAnswersWait("ask-rehide", cardRef, rowRef, allowShown, true);
+      return null;
+    }
+
+    root = createRoot(document.createElement("div"));
+    // 1. Initial unseen mount -> wait 400 ms.
+    await act(() => root?.render(createElement(Harness, { allowShown: false })));
+    await act(() => vi.advanceTimersByTime(ANSWERS_WAIT_MS));
+    expect(latestWaiting).toBe(false);
+
+    // 2. First reveal -> holds for full 500 ms.
+    await act(() => root?.render(createElement(Harness, { allowShown: true })));
+    expect(latestWaiting).toBe(true);
+    await act(() => vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS - 1));
+    expect(latestWaiting).toBe(true);
+    await act(() => vi.advanceTimersByTime(1));
+    expect(latestWaiting).toBe(false);
+
+    // 3. Re-hidden (Show the rest returns) -> wait clears.
+    await act(() => root?.render(createElement(Harness, { allowShown: false })));
+    await act(() => vi.advanceTimersByTime(ANSWERS_WAIT_MS));
+    expect(latestWaiting).toBe(false);
+
+    // 4. Second reveal on the same question -> must hold for full 500 ms, not 400 ms.
+    await act(() => root?.render(createElement(Harness, { allowShown: true })));
+    expect(latestWaiting).toBe(true);
+    await act(() => vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS - 1));
+    expect(latestWaiting).toBe(true);
+    await act(() => vi.advanceTimersByTime(1));
+    expect(latestWaiting).toBe(false);
   });
 });

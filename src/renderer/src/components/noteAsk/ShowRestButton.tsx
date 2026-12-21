@@ -108,12 +108,16 @@ export function scrollCommandToEnd(
     const bodyTop = bRect.top + body.clientTop;
     const bodyBottom = bodyTop + body.clientHeight;
     const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
-    if (sRect.bottom > bodyBottom - 1) {
-      const next = Math.min(maxScroll, body.scrollTop + Math.ceil(sRect.bottom - bodyBottom));
-      body.scrollTop = next < maxScroll - 1 ? Math.min(maxScroll, next + BODY_FADE) : maxScroll;
-    } else if (sRect.top < bodyTop + (body.scrollTop > 1 ? BODY_FADE : 0)) {
-      const needTop = bodyTop + (body.scrollTop > 1 ? BODY_FADE : 0) - sRect.top;
-      body.scrollTop = Math.max(0, body.scrollTop - Math.ceil(needTop));
+    const clearTop = bodyTop + (body.scrollTop > 1 ? BODY_FADE : 0);
+    const clearBottom = bodyBottom - (body.scrollTop < maxScroll - 1 ? BODY_FADE : 0);
+    if (sRect.bottom > clearBottom) {
+      const toEdge = body.scrollTop + Math.ceil(sRect.bottom - bodyBottom);
+      body.scrollTop =
+        toEdge >= maxScroll - 1
+          ? maxScroll
+          : Math.min(maxScroll, body.scrollTop + Math.ceil(sRect.bottom - clearBottom));
+    } else if (sRect.top < clearTop) {
+      body.scrollTop = Math.max(0, body.scrollTop - Math.ceil(clearTop - sRect.top));
     }
     body.dispatchEvent(new Event("scroll", { bubbles: false }));
   }
@@ -175,7 +179,10 @@ export function useAnswersWait(
   if (settledUnseen.current.question !== question) {
     settledUnseen.current = { question, unseen: false, revealed: false };
   }
-  if (!allowShown && (!waiting || everShowRest)) settledUnseen.current.unseen = true;
+  if (!allowShown && (!waiting || everShowRest)) {
+    settledUnseen.current.unseen = true;
+    settledUnseen.current.revealed = false;
+  }
   const watch = useRef(() => {});
   watch.current = () => {
     const element = card.current;
@@ -210,7 +217,7 @@ export function useAnswersWait(
 
 /**
  * Tracks whether "Show the rest" is shown for an unread command, reserves Allow's slot width so
- * Deny never moves, and hands keyboard focus cleanly to the newly revealed Allow button (#3942).
+ * Deny never moves, and on keyboard press moves focus to the command box without scrolling (#3942).
  */
 export function useShowRest({
   questionId,
@@ -226,7 +233,6 @@ export function useShowRest({
   toolbar,
   allowButton,
   afterScroll,
-  onFocusAllow,
 }: {
   questionId: string;
   language: string;
@@ -241,7 +247,6 @@ export function useShowRest({
   toolbar: RefObject<HTMLElement | null>;
   allowButton: () => HTMLButtonElement | undefined;
   afterScroll: () => void;
-  onFocusAllow: (answer: NoteAnswer, button: HTMLButtonElement) => void;
 }) {
   const [latched, setLatched] = useState({ questionId: "", ever: false });
   const ever =
@@ -255,10 +260,6 @@ export function useShowRest({
 
   const showRest = command && !allowShown && primaryAllow !== null && ever;
   const buttonEl = useRef<HTMLButtonElement | null>(null);
-  const keepFocus = useRef(false);
-  const wasShowRest = useRef(false);
-  const onFocusAllowRef = useRef(onFocusAllow);
-  onFocusAllowRef.current = onFocusAllow;
   const allowButtonRef = useRef(allowButton);
   allowButtonRef.current = allowButton;
 
@@ -271,8 +272,11 @@ export function useShowRest({
       slotKey.current = nextKey;
       row.style.removeProperty("--own-ask-allow-slot");
     }
-    if (!showRest) return;
-    const width = buttonEl.current?.getBoundingClientRect().width ?? 0;
+    if (!showRest || row.hasAttribute("data-stacked")) return;
+    row.style.removeProperty("--own-ask-allow-slot");
+    const showWidth = buttonEl.current?.getBoundingClientRect().width ?? 0;
+    const allowWidth = allowButtonRef.current()?.getBoundingClientRect().width ?? 0;
+    const width = Math.max(showWidth, allowWidth);
     if (width > 0) row.style.setProperty("--own-ask-allow-slot", `${Math.ceil(width)}px`);
   });
 
@@ -283,15 +287,6 @@ export function useShowRest({
     };
   }, [toolbar]);
 
-  useLayoutEffect(() => {
-    const revealed = wasShowRest.current && !showRest && allowShown;
-    wasShowRest.current = showRest;
-    if (!revealed || !keepFocus.current || !primaryAllow) return;
-    keepFocus.current = false;
-    const button = allowButtonRef.current();
-    if (button) onFocusAllowRef.current(primaryAllow, button);
-  }, [showRest, allowShown, primaryAllow]);
-
   return {
     ever,
     showRest,
@@ -300,13 +295,7 @@ export function useShowRest({
     setButtonRef(element: HTMLButtonElement | null) {
       buttonEl.current = element;
     },
-    markFocused(focused: boolean) {
-      keepFocus.current = focused;
-    },
     press(event: MouseEvent<HTMLButtonElement>) {
-      if (event.detail === 0 || document.activeElement === event.currentTarget) {
-        keepFocus.current = true;
-      }
       scrollCommandToEnd(
         card.current,
         body.current,
@@ -314,6 +303,15 @@ export function useShowRest({
         actions.current,
         afterScroll,
       );
+      if (event.detail === 0 && shownBox.current) {
+        const box = shownBox.current;
+        box.dataset.focusWithoutScroll = "1";
+        try {
+          box.focus({ preventScroll: true });
+        } finally {
+          delete box.dataset.focusWithoutScroll;
+        }
+      }
     },
   };
 }
@@ -322,14 +320,14 @@ export function useShowRest({
 export function ShowRestButton({
   buttonRef,
   tabIndex,
+  waiting,
   onFocus,
-  onBlur,
   onPress,
 }: {
   buttonRef?: (element: HTMLButtonElement | null) => void;
   tabIndex: 0 | -1;
+  waiting: boolean;
   onFocus?: (event: FocusEvent<HTMLButtonElement>) => void;
-  onBlur?: (event: FocusEvent<HTMLButtonElement>) => void;
   onPress: (event: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const t = useT();
@@ -338,9 +336,13 @@ export function ShowRestButton({
       ref={buttonRef}
       type="button"
       data-testid="own-ask-show-rest"
+      data-allow-slot=""
       tabIndex={tabIndex}
+      aria-disabled={waiting || undefined}
+      onMouseDown={(event) => {
+        if (waiting) event.preventDefault();
+      }}
       onFocus={onFocus}
-      onBlur={onBlur}
       onKeyDown={(event) => {
         if (event.repeat && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();

@@ -27,6 +27,11 @@ export function useMeasured(
   }, [key]);
 }
 
+/**
+ * A character of the thing, or a backslash with the one it escapes (#3988): a line never ends between
+ * those two. A newline is never escaped: the shell reads a backslash before one as going on to the
+ * next line, and the line ends there.
+ */
 interface Unit {
   text: string;
   escape: boolean;
@@ -46,13 +51,15 @@ function unitsOf(text: string): Unit[] {
   return units;
 }
 
+/** An escaped space: a line ending after one would read as ending in "\" (#3988). */
 const escapedSpace = (unit: Unit) => unit.escape && /\s/.test(unit.text.slice(1));
 
 /**
  * Text with each run of what isn't space kept whole on its line where it fits (#3988): a line never
  * ends inside one, as after its "-", nor inside a backslash's escape. A run in `wide`, wider than
  * the box, breaks between its pieces instead (`piecesOf`), each kept whole where it fits, and a
- * piece wider still breaks anywhere but inside an escape.
+ * piece wider still breaks anywhere but inside an escape. By layout alone: what is read, selected or
+ * copied is the text, character for character.
  */
 export function Whole({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
   const parts: { text: string; run: boolean }[] = [];
@@ -91,6 +98,10 @@ function Kept({ text, wide }: { text: string; wide: ReadonlySet<string> }) {
   );
 }
 
+/**
+ * A run wider than the box in the pieces a line may end between, the first way that gives more than
+ * one (#3988): after each "/"; else before each backslash, but not after an escaped space.
+ */
 function piecesOf(text: string): string[] {
   const slashes = text.split(/(?<=\/)(?!$)/);
   if (slashes.length > 1) return slashes;
@@ -105,6 +116,10 @@ function piecesOf(text: string): string[] {
   return pieces;
 }
 
+/**
+ * A piece wider than the box, which a line may end anywhere in but inside a backslash's escape, nor
+ * between an escaped space and what it is joined to (#3988).
+ */
 function escapesKept(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
   let plain = "";
@@ -138,6 +153,9 @@ function escapesKept(text: string): ReactNode[] {
  */
 export function useWide(element: RefObject<HTMLElement | null>, text: string): ReadonlySet<string> {
   const [wide, setWide] = useState<ReadonlySet<string>>(() => new Set());
+  // Where a scrollbar takes room, drawing a run in pieces can take away the scrollbar that made it
+  // too wide (#3988): while the text and the width of the box it scrolls in stay, a run once wide
+  // stays wide, so the two can't undo each other.
   const found = useRef({ text: "", width: 0, wide: new Set<string>() });
   useMeasured(
     element,
@@ -157,6 +175,7 @@ export function useWide(element: RefObject<HTMLElement | null>, text: string): R
       const next = new Set<string>(found.current.wide);
       for (const kept of box.querySelectorAll("[data-kept]")) {
         let width = 0;
+        // Its text alone: a piece drawn in it has a box of its own, counted again by its range.
         const texts = document.createTreeWalker(kept, NodeFilter.SHOW_TEXT);
         for (let each = texts.nextNode(); each; each = texts.nextNode()) {
           range.selectNodeContents(each);
@@ -169,6 +188,7 @@ export function useWide(element: RefObject<HTMLElement | null>, text: string): R
         was.size === next.size && [...next].every((each) => was.has(each)) ? was : next,
       );
     },
+    // Measured again once it draws a wide run's pieces.
     `${text}\u0000${[...wide].join("\u0000")}`,
   );
   return wide;

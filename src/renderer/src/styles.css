@@ -5479,9 +5479,7 @@
     margin-top: calc(-1 * var(--own-ask-foot, 0px));
   }
   /* Taking no press yet, just shown or drawn somewhere new on the card (#3988): they look it. */
-  .own-ask-card[data-answers-wait]
-    .own-ask-answers
-    .approval-button:not([data-testid="own-ask-show-rest"]) {
+  .own-ask-card[data-answers-wait] .own-ask-answers .approval-button {
     opacity: 0.5;
     cursor: default;
   }
@@ -5614,7 +5612,9 @@
       & .approval-button,
       & .approval-button--primary,
       & .approval-button--ghost {
-        padding-inline: 6px;
+        padding-inline: 8px;
+      }
+      &:has([data-allow-slot]) .approval-button {
         font-size: var(--text-small);
       }
     }

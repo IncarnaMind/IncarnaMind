@@ -118,7 +118,6 @@ export function OfferedAskButtons({
   everShowRest = false,
   showRestRef,
   onFocusShowRest,
-  onBlurShowRest,
   onShowRest,
   register,
   onFocusOption,
@@ -135,7 +134,6 @@ export function OfferedAskButtons({
   everShowRest?: boolean;
   showRestRef?: (element: HTMLButtonElement | null) => void;
   onFocusShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
-  onBlurShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
   onShowRest?: (event: MouseEvent<HTMLButtonElement>) => void;
   register?: (answer: NoteAnswer, element: HTMLButtonElement | null) => void;
   onFocusOption?: (answer: NoteAnswer, event: FocusEvent<HTMLButtonElement>) => void;
@@ -178,8 +176,8 @@ export function OfferedAskButtons({
               <ShowRestButton
                 buttonRef={showRestRef}
                 tabIndex={roving ? (at === SHOW_REST_ANSWER ? 0 : -1) : 0}
+                waiting={waiting}
                 onFocus={onFocusShowRest}
-                onBlur={onBlurShowRest}
                 onPress={onShowRest}
               />
             )}
@@ -250,7 +248,6 @@ export function PlainAskButtons({
   everShowRest = false,
   showRestRef,
   onFocusShowRest,
-  onBlurShowRest,
   onShowRest,
   register,
   onAnswer,
@@ -264,7 +261,6 @@ export function PlainAskButtons({
   everShowRest?: boolean;
   showRestRef?: (element: HTMLButtonElement | null) => void;
   onFocusShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
-  onBlurShowRest?: (event: FocusEvent<HTMLButtonElement>) => void;
   onShowRest?: (event: MouseEvent<HTMLButtonElement>) => void;
   register?: (answer: NoteAnswer, element: HTMLButtonElement | null) => void;
   onAnswer: (answer: NoteAnswer, event: MouseEvent<HTMLButtonElement>) => void;
@@ -282,7 +278,11 @@ export function PlainAskButtons({
       return [];
     });
     const fallbackAt =
-      defaultAt !== null && drawn.includes(defaultAt) ? defaultAt : (drawn[0] ?? defaultAt);
+      defaultAt !== null && drawn.includes(defaultAt)
+        ? defaultAt
+        : drawn[0] === SHOW_REST_ANSWER
+          ? SHOW_REST_ANSWER
+          : defaultAt;
     const at = chosenAt !== null && drawn.includes(chosenAt) ? chosenAt : fallbackAt;
     const move = (event: KeyboardEvent<HTMLDivElement>) => {
       const step =
@@ -329,7 +329,6 @@ export function PlainAskButtons({
             setAt(SHOW_REST_ANSWER);
             onFocusShowRest?.(event);
           }}
-          onBlurShowRest={onBlurShowRest}
           onShowRest={onShowRest}
           register={(answerId, element) => {
             if (element) buttons.current.set(answerId, element);
@@ -354,8 +353,8 @@ export function PlainAskButtons({
                 <ShowRestButton
                   buttonRef={showRestRef}
                   tabIndex={0}
+                  waiting={waiting}
                   onFocus={onFocusShowRest}
-                  onBlur={onBlurShowRest}
                   onPress={onShowRest}
                 />
               )}

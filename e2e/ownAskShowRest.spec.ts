@@ -173,6 +173,34 @@ async function expectButtonsFit(card: Locator) {
   }
 }
 
+/** Records `data-answers-wait` becoming active on `card` so slow runners cannot miss the 500 ms lock. */
+async function watchRevealWait(card: Locator) {
+  await card.evaluate((node) => {
+    const store = node as unknown as {
+      __waitWatch?: { sawWait: boolean; observer: MutationObserver };
+    };
+    store.__waitWatch?.observer.disconnect();
+    const state = { sawWait: false, observer: null as unknown as MutationObserver };
+    state.observer = new MutationObserver(() => {
+      if (node.getAttribute("data-answers-wait") === "true") state.sawWait = true;
+    });
+    state.observer.observe(node, { attributes: true, attributeFilter: ["data-answers-wait"] });
+    store.__waitWatch = state;
+  });
+}
+
+async function sawRevealWait(card: Locator): Promise<boolean> {
+  return card.evaluate((node) => {
+    const store = node as unknown as {
+      __waitWatch?: { sawWait: boolean; observer: MutationObserver };
+    };
+    const saw = store.__waitWatch?.sawWait ?? false;
+    store.__waitWatch?.observer.disconnect();
+    delete store.__waitWatch;
+    return saw;
+  });
+}
+
 test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed, and 900x560 fit in EN and zh-CN (#3942)", async () => {
   test.setTimeout(180_000);
   const { app, window } = await launchApp(dataDir, {
@@ -210,26 +238,29 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     const showBox = await showRest.boundingBox();
     expect(showBox).not.toBeNull();
     if (!showBox || !denyBefore) throw new Error("Missing button bounds");
+    await watchRevealWait(card);
     await window.mouse.dblclick(showBox.x + showBox.width / 2, showBox.y + showBox.height / 2, {
       delay: 60,
     });
     await expect(actions).not.toHaveAttribute("data-unseen");
     await expect(showRest).toHaveCount(0);
     await expect(once).toBeVisible();
-    await expect(card.getByTestId("own-ask-allow-ready")).toHaveText(
-      "Allow once is now available.",
-    );
     const denyAfter = await deny.boundingBox();
     expect(denyAfter).not.toBeNull();
     if (!denyAfter) throw new Error("Missing Deny box after");
     expect(Math.abs(denyAfter.x - denyBefore.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(denyAfter.y - denyBefore.y)).toBeLessThanOrEqual(1);
 
-    // Still unanswered during/after the double click; Allow unlocks after 500 ms.
-    expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
-    await expect(card).toHaveAttribute("data-answers-wait", "true");
+    // Still unanswered during/after the double click; mouse press never focuses Allow, and Space
+    // does not run the command. Allow unlocks and announces after 500 ms.
     await expect(card).not.toHaveAttribute("data-answers-wait");
+    expect(await sawRevealWait(card)).toBe(true);
+    await expect(once).not.toBeFocused();
+    await window.keyboard.press("Space");
     expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
+    await expect(card.getByTestId("own-ask-allow-ready")).toHaveText(
+      "Allow once is now available.",
+    );
     await saveStill(window, "1280x860-en-light-after");
 
     // One more click allows.
@@ -238,7 +269,8 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     expect(await lastAnswer()).toBe("allow");
 
     // 2. 1280 × 860 keyboard flow: Shift+Tab -> Deny, ArrowRight -> Show the rest, Enter reveals
-    // Allow with focus staying on Allow; held/early Enter does not answer; fresh Enter allows.
+    // Allow and moves focus to the command box without scrolling (Space scrolls instead of running
+    // the command); Tab reaches answers, and a fresh Enter after 500 ms allows.
     before = (await outcomesOf(window, mindId)).length;
     card = await ask(window, "ask-four-lines-kept", "Check again with keyboard");
     await expect(card.locator(".own-ask-actions")).toHaveAttribute("data-unseen", "true");
@@ -252,17 +284,27 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
     await window.keyboard.press("ArrowRight");
     await expect(card.getByTestId("own-ask-show-rest")).toBeFocused();
 
+    await watchRevealWait(card);
     await window.keyboard.press("Enter");
     await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
-    await expect(card.getByTestId("own-ask-once")).toBeFocused();
+    await expect(card.locator(".own-ask-shown")).toBeFocused();
     await expect(card.getByTestId("own-ask-covers")).not.toHaveAttribute("aria-hidden");
-    await expect(card).toHaveAttribute("data-answers-wait", "true");
-
-    // Early Enter during the 500 ms lock does not answer.
-    await window.keyboard.press("Enter");
+    // Space on the command box does not run the command.
+    await window.keyboard.press("Space");
     expect((await outcomesOf(window, mindId)).at(-1)).toBe("working");
 
     await expect(card).not.toHaveAttribute("data-answers-wait");
+    expect(await sawRevealWait(card)).toBe(true);
+    await expect(card.getByTestId("own-ask-allow-ready")).toHaveText(
+      "Allow once is now available.",
+    );
+    // Tab reaches the answers (past Details if present), ArrowRight moves to Allow once, Enter allows.
+    await window.keyboard.press("Tab");
+    if (await card.getByTestId("own-ask-covers-more").isVisible()) {
+      await window.keyboard.press("Tab");
+    }
+    await expect(card.getByTestId("own-ask-deny")).toBeFocused();
+    await window.keyboard.press("ArrowLeft");
     await expect(card.getByTestId("own-ask-once")).toBeFocused();
     await window.keyboard.press("Enter");
     await ended(window, mindId, before);
@@ -333,6 +375,26 @@ test("Show the rest on a 4-line command: double click, keyboard flow, Deny fixed
       await saveStill(window, `900x560-${language === "en" ? "en" : "zh"}-light-after`);
 
       await pointAndClick(window, denyBtn);
+      await ended(window, mindId, before);
+
+      // Same Deny stability check with a 3-button card (lasting answer offered) at 900 × 560.
+      before = (await outcomesOf(window, mindId)).length;
+      card = await ask(window, "ask-four-lines-kept", `Check 3-button at 900x560 (${language})`);
+      const keptBtn = card.getByTestId("own-ask-show-rest");
+      const keptDeny = card.getByTestId("own-ask-deny");
+      await expect(keptBtn).toBeVisible();
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const keptBefore = await keptDeny.boundingBox();
+      await pointAndClick(window, keptBtn);
+      await expect(card.locator(".own-ask-actions")).not.toHaveAttribute("data-unseen");
+      await expect(card).not.toHaveAttribute("data-answers-wait");
+      const keptAfter = await keptDeny.boundingBox();
+      expect(keptBefore && keptAfter).toBeTruthy();
+      if (keptBefore && keptAfter) {
+        expect(Math.abs(keptAfter.x - keptBefore.x)).toBeLessThanOrEqual(1);
+        expect(Math.abs(keptAfter.y - keptBefore.y)).toBeLessThanOrEqual(1);
+      }
+      await pointAndClick(window, keptDeny);
       await ended(window, mindId, before);
     }
   } finally {
