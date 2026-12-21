@@ -302,6 +302,18 @@ export interface DocumentText {
 }
 
 /**
+ * The immediately preceding readable version of a Word Document (#1259): present only when an
+ * earlier version's Word package or stored text is still readable on this computer.
+ */
+export interface EarlierWordVersion {
+  contentHash: string;
+  draftNumber: number;
+  currentDraftNumber: number;
+  earlierAt: string;
+  currentAt: string;
+}
+
+/**
  * The text kept of one version of a Document, and when it was made: the
  * version a Citation was made from, which the viewer shows after the
  * Document changed (#2159).

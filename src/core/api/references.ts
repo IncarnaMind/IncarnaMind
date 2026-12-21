@@ -13,6 +13,7 @@ import type {
   DocumentFileStatus,
   DocumentTag,
   DocumentYourNote,
+  EarlierWordVersion,
   FileProperties,
   OwnFile,
   TranscriptSpeakers,
@@ -278,6 +279,11 @@ export interface Document {
    * it, which is never cited. Null for a file never imported.
    */
   importedAs: string | null;
+  /**
+   * The immediately preceding readable version of a Word Document (#1259): present only when its
+   * kept Word package or stored text can still be read.
+   */
+  earlierWordVersion?: EarlierWordVersion | null;
   /**
    * The agent that handed over the file this Document holds (`HandedFile`, #3412), as the User had
    * named its pairing then; null for every other Document. Such a Document is Not cited until the

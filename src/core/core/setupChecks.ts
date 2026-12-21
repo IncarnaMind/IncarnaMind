@@ -13,6 +13,7 @@ import { NotFoundError } from "../errors";
 import { callOfTranscript } from "../meetings";
 import { hasPendingMindChanges } from "../mindContent";
 import { checkRunFields } from "../ownAiUsage";
+import { redlineCheckedDocument } from "../wordRedline/checkChanges";
 import type { Stage10 } from "./setupEdits";
 
 export function setupChecks(ctx: Stage10) {
@@ -153,12 +154,20 @@ export function setupChecks(ctx: Stage10) {
     walledDocument,
     walledFolderName,
     searchedScope,
-    originalOf: (mindId) =>
-      checkTargets.originalOf(
+    originalOf: (mindId) => {
+      const base = checkTargets.originalOf(
         mindId,
         late.wordImports.originalOf(mindId),
         minds.duplicatedFrom(mindId),
-      ),
+      );
+      const redline = redlineCheckedDocument(content, mindId);
+      if (!redline) return base;
+      return {
+        documentIds: [...(base?.documentIds ?? []), ...(redline.documentIds ?? [])],
+        contentHashes: [...(base?.contentHashes ?? []), ...(redline.contentHashes ?? [])],
+        ...(base?.ownNoteMindIds && { ownNoteMindIds: base.ownNoteMindIds }),
+      };
+    },
     defaultModel: () => settings.get().user.chatModel,
     modelInUse: (own) => chat.modelInUse(own),
     recordAiUse: (inputs) => recordAllAiUse(inputs),

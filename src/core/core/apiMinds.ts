@@ -26,6 +26,7 @@ export function apiMinds(
   | "removeMindSource"
   | "checkWordFile"
   | "importWordFile"
+  | "compareWordVersions"
   | "discardWordFile"
   | "addWordOriginal"
   | "convertWordFile"
@@ -73,6 +74,7 @@ export function apiMinds(
     ownAiConversations,
     rebuildFigureRetention,
     recordFixAskLanded,
+    redlineChecker,
     removeMind,
     renameJoinedTranscripts,
     settings,
@@ -82,6 +84,7 @@ export function apiMinds(
     usageData,
     wordConversions,
     wordImports,
+    wordRedlines,
     writableMind,
   } = ctx;
   return {
@@ -143,6 +146,7 @@ export function apiMinds(
         if (path !== null) await discardWordCopy(path);
       }
     },
+    compareWordVersions: (documentId) => wordRedlines.compareWordVersions(documentId),
     discardWordFile: async (pathInput) => {
       await discardWordCopy(filePathOf(pathInput));
     },
@@ -232,6 +236,7 @@ export function apiMinds(
       await wordImports.convertParts(mind.id);
       rebuildFigureRetention(mind.id);
       settleUnfinished(mind.id);
+      redlineChecker.settleStale(mind.id);
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
@@ -271,6 +276,7 @@ export function apiMinds(
       if (!isKnownKind(mind.kind)) return;
       if (accessFor(mind.kind, content.contentVersion(mind.id)) === "read-only") return;
       settleUnfinished(mind.id);
+      redlineChecker.settleStale(mind.id);
     },
     saveCheckpoint: async (mindId, reason) => checkpoints.save(mindId, reason),
     listCheckpoints: async (mindId) => checkpoints.list(mindId),

@@ -30,6 +30,8 @@ import type { AgentOpened } from "./canvases";
 import type {
   CheckContradictionsResult,
   CheckMindResult,
+  CheckRedlineInput,
+  CheckRedlineResult,
   CheckSentencesResult,
   ContradictionCheckPlan,
   FindMindClaimsResult,
@@ -207,6 +209,11 @@ export interface ChecksCoreApi {
    * Sends on the "checks" flow, as `checkSentences` does.
    */
   checkClaim(input: CheckClaimInput): Promise<ClaimCheckResult>;
+  /**
+   * Checks every non-rejected inserted or modified sentence in a Word version redline Note (#1259)
+   * in one batched Check run, with every version of the reviewed Document left out of the evidence.
+   */
+  checkRedlineChanges(input: CheckRedlineInput): Promise<CheckRedlineResult>;
   chooseRecordCiteSource(input: ChooseRecordCiteSourceInput): Promise<ChooseRecordCiteSourceResult>;
   /**
    * The one Check (#4170), for a Note, a file's version or a reply: decides who checks it and where
@@ -501,6 +508,7 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   checkSentences: true,
   cancelCheck: true,
   checkClaim: true,
+  checkRedlineChanges: true,
   chooseRecordCiteSource: true,
   checkItem: true,
   stopItemCheck: true,

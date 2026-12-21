@@ -8,6 +8,7 @@ import type {
   Document,
   DocumentFoundSource,
   DocumentTag,
+  EarlierWordVersion,
   ReferenceRecord,
   TagSource,
   WebPageInfo,
@@ -15,6 +16,7 @@ import type {
 import { referencesOfDocuments } from "../referenceRecords/store";
 import { foundSourcesOfDocuments } from "../sources/store";
 import type { Database } from "../storage";
+import { type DocxRowSummary, earlierWordVersionsOfDocuments } from "../wordRedline/versions";
 import { type WebPageRow, webPageFromRows } from "./web/store";
 
 /** Above this many rows, scanning live side-table rows beats passing a JSON id list. */
@@ -25,6 +27,7 @@ export interface DocumentSideTables {
   references: ReadonlyMap<string, ReferenceRecord>;
   foundSources: ReadonlyMap<string, DocumentFoundSource | null>;
   importedMinds: ReadonlyMap<string, string>;
+  earlierWordVersions: ReadonlyMap<string, EarlierWordVersion>;
   handedBy: ReadonlyMap<string, string>;
   webPages: ReadonlyMap<string, WebPageInfo>;
 }
@@ -178,19 +181,22 @@ export function webPagesOfDocuments(
   return byDocument;
 }
 
-/** Loads all five side tables (plus `web_pages` when web Documents are present) in bulk. */
+/** Loads all five side tables (plus `web_pages` and Word version availability) in bulk. */
 export function loadDocumentSides(
   db: Database,
-  rows: readonly { id: string; kind: string }[],
+  dataDir: string,
+  rows: readonly (DocxRowSummary & { kind: string })[],
   allLive: boolean,
 ): DocumentSideTables {
   const filterIds = allLive || rows.length > BULK_ALL_THRESHOLD ? null : rows.map((row) => row.id);
   const webIds = rows.filter((row) => row.kind === "web").map((row) => row.id);
+  const docxRows = rows.filter((row) => row.kind === "docx");
   return {
     tags: tagsOfDocuments(db, filterIds),
     references: referencesOfDocuments(db, filterIds),
     foundSources: foundSourcesOfDocuments(db, filterIds),
     importedMinds: importedMindsOfDocuments(db, filterIds),
+    earlierWordVersions: earlierWordVersionsOfDocuments(db, dataDir, docxRows),
     handedBy: handedByOfDocuments(db, filterIds),
     webPages: webPagesOfDocuments(db, webIds),
   };

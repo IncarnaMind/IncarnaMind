@@ -1,5 +1,6 @@
 import type * as Y from "yjs";
 import { holdsNothingAtAll } from "../shared/madeMind";
+import { fingerprintOfBlocks } from "../shared/mindState";
 import { isRecord } from "../shared/record";
 import { CONTENT_SCHEMA_VERSION_KEY, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "./api";
 import { parseWindowId } from "./layout";
@@ -40,6 +41,17 @@ function outsideBlocks(blocks: Y.XmlFragment): string {
   return entries.sort().join("\n");
 }
 
+interface WatchedNote {
+  folderId: string | null;
+  outside: string;
+  /** Set for a redline Note discarded if closed without any change (#1259, #1337). */
+  unchanged?: {
+    title: string;
+    fingerprint: string;
+    ignoreInitialWordPackage: boolean;
+  };
+}
+
 /**
  * Notes made by New note that are still as they were made when their last tab closes: discarded,
  * never listed again and purged at the next start, as an empty tab goes (#1337). Anything that
@@ -53,10 +65,10 @@ export function createLeftEmptyNotes(
     choiceWaits(mindId: string): boolean;
   },
 ) {
-  /** Notes made by New note this session, with their Folder and what they held outside their Blocks then. */
-  const made = new Map<string, { folderId: string | null; outside: string }>();
+  /** Notes watched this session, with their Folder and what they held outside their Blocks then. */
+  const made = new Map<string, WatchedNote>();
   /** Those discarded this session, as `made` had them, until reopening a tab brings one back. */
-  const discarded = new Map<string, { folderId: string | null; outside: string }>();
+  const discarded = new Map<string, WatchedNote>();
   /** By window, the Notes whose box holds words or a choice for the next Question. */
   const inUse = new Map<string, ReadonlySet<string>>();
 
@@ -69,6 +81,30 @@ export function createLeftEmptyNotes(
       [mindId],
     );
     if (!as || !row) return false;
+    if (as.unchanged) {
+      if (row.title !== as.unchanged.title || row.folder_id !== as.folderId) return false;
+      if (
+        held(mindId) ||
+        noteUsedInStore(parts.db, mindId, {
+          ignoreInitialWordPackage: as.unchanged.ignoreInitialWordPackage,
+        })
+      ) {
+        return false;
+      }
+      if (conversations().choiceWaits(mindId)) return false;
+      if (
+        conversations()
+          .noteDrafts()
+          .some((draft) => draft.mindId === mindId)
+      )
+        return false;
+      return parts.content.peek(
+        mindId,
+        (blocks) =>
+          fingerprintOfBlocks(blocks) === as.unchanged?.fingerprint &&
+          outsideBlocks(blocks) === as.outside,
+      );
+    }
     if (row.title !== "" || row.auto_title !== "" || row.folder_id !== as.folderId) return false;
     if (held(mindId) || noteUsedInStore(parts.db, mindId)) return false;
     if (conversations().choiceWaits(mindId)) return false;
@@ -108,6 +144,41 @@ export function createLeftEmptyNotes(
         made.set(mind.id, { folderId: mind.folderId, outside });
       }
       return mind;
+    },
+
+    /** Watches a redline Note so closing its tab without any change discards it (#1259, #1337). */
+    watchUnchanged(
+      mindId: string,
+      options: { title: string; folderId: string | null; ignoreInitialWordPackage: boolean },
+    ): void {
+      const snap = parts.content.peek(mindId, (blocks) => ({
+        outside: outsideBlocks(blocks),
+        fingerprint: fingerprintOfBlocks(blocks),
+      }));
+      made.set(mindId, {
+        folderId: options.folderId,
+        outside: snap.outside,
+        unchanged: {
+          title: options.title,
+          fingerprint: snap.fingerprint,
+          ignoreInitialWordPackage: options.ignoreInitialWordPackage,
+        },
+      });
+    },
+
+    /** Updates the watched baseline while initial batched blocks finish writing. */
+    refreshUnchanged(mindId: string): void {
+      const as = made.get(mindId);
+      if (!as?.unchanged) return;
+      const snap = parts.content.peek(mindId, (blocks) => ({
+        outside: outsideBlocks(blocks),
+        fingerprint: fingerprintOfBlocks(blocks),
+      }));
+      made.set(mindId, {
+        ...as,
+        outside: snap.outside,
+        unchanged: { ...as.unchanged, fingerprint: snap.fingerprint },
+      });
     },
 
     /**

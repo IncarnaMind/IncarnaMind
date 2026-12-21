@@ -14,6 +14,8 @@ import { requestEditField } from "../editor/selectionCommands";
 import { regenerateChange, requestEdit, resolveProposalsIn, useEdits } from "../editWithAi";
 import { markSelectionAsMine } from "../markAsMine";
 import { noteAskShownNow } from "../ownAiInNote";
+import { useReviewables } from "../reviewPane";
+import { useAppStore } from "../store";
 import { noteHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
 
@@ -58,10 +60,18 @@ function outOfDateAt(ctx: CommandContext) {
   return proposal ? { note, proposal } : null;
 }
 
-/** The Mind last written in, while it has Proposals waiting. */
+/** The Mind last written in, or the active tab's reviewable Note, while it has Proposals waiting. */
 function withProposals() {
   const note = noteHandle.current;
-  return note && !note.editor.isDestroyed && pendingIn(note.editor.state).length > 0 ? note : null;
+  if (note && !note.editor.isDestroyed && pendingIn(note.editor.state).length > 0) return note;
+  const { layout } = useAppStore.getState();
+  const group = layout?.groups.find((each) => each.id === layout.focusedGroupId);
+  const tab = group?.tabs.find((each) => each.id === group.activeTabId);
+  if (tab?.item.kind !== "mind") return null;
+  const held = useReviewables.getState()[tab.item.mindId];
+  return held && !held.editor.isDestroyed && pendingIn(held.editor.state).length > 0
+    ? { editor: held.editor, mindId: tab.item.mindId }
+    : null;
 }
 
 function resolveAll(outcome: "accept" | "reject"): void {

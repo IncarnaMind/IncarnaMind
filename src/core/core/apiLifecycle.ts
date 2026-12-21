@@ -87,6 +87,8 @@ export function apiLifecycle(
     windows,
     wordConversions,
     wordImports,
+    wordRedlines,
+    redlineChecker,
   } = ctx;
   let closing: Promise<void> | null = null;
   return {
@@ -154,6 +156,7 @@ export function apiLifecycle(
       background.close();
       // An import goes on from where it got to at the next start.
       wordImports.close();
+      wordRedlines.close();
       const signInDone = chatGpt.cancelSignIn().catch(() => undefined);
       // Answers being written keep what they have, marked "stopped"; Tool calls waiting for
       // the User's approval are denied, and Skill scripts running are stopped.
@@ -162,6 +165,7 @@ export function apiLifecycle(
       suggestions.stop();
       edits.stopAll();
       checks.stopAll();
+      redlineChecker.stopAll();
       adapters.analysisRuntime?.close();
       batches.close();
       skills.close();

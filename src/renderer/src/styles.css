@@ -1759,6 +1759,95 @@
     min-width: 0;
     padding: 8px 8px 8px 12px;
   }
+  .review-pane-count {
+    margin-left: auto;
+    font-size: var(--text-small);
+    line-height: 20px;
+    color: var(--color-ink-meta);
+    white-space: nowrap;
+  }
+  .review-pane-check-wrap {
+    border-bottom: 1px solid var(--color-rule);
+  }
+  .review-pane-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 12px 8px;
+    font-size: var(--text-ui);
+    color: var(--color-ink-secondary);
+  }
+  .review-pane-live {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--color-accent);
+    flex: none;
+  }
+  .review-pane-link {
+    font-size: var(--text-small);
+    color: var(--color-accent);
+    white-space: nowrap;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+  .review-verdict-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+  .review-verdict-glyph {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    font-size: var(--text-small);
+    font-weight: 700;
+    line-height: 1;
+  }
+  .review-verdict--contradicted {
+    background: var(--color-danger-wash);
+    color: var(--color-danger);
+  }
+  .review-verdict--unsupported {
+    background: var(--color-warning-wash);
+    color: var(--color-warning);
+  }
+  .review-verdict--supported {
+    background: var(--color-success-wash);
+    color: var(--color-success);
+  }
+  .review-verdict--not-checked {
+    background: var(--color-chip);
+    color: var(--color-ink-meta);
+  }
+  .review-card-why {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 0 10px 8px;
+    font-size: var(--text-ui);
+    line-height: 18px;
+    color: var(--color-ink-secondary);
+  }
+  .review-card-why-doc {
+    color: var(--color-ink-meta);
+  }
+  .mind-redline-line {
+    margin: 0 0 12px;
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-meta);
+  }
   .review-pane-who {
     display: flex;
     align-items: center;
@@ -1894,11 +1983,30 @@
     [data-state="rejected"] & {
       color: var(--color-ink-meta);
     }
+    [data-redline] & del {
+      color: var(--color-danger);
+      text-decoration: line-through 1px var(--color-danger);
+    }
+    [data-redline] & ins {
+      color: var(--color-accent-strong);
+      text-decoration: underline 1px var(--color-accent-strong);
+      text-underline-offset: 2px;
+    }
+    [data-redline] [data-state="accepted"] & del,
+    [data-redline] [data-state="accepted"] & ins,
+    [data-redline] [data-state="rejected"] & del,
+    [data-redline] [data-state="rejected"] & ins {
+      color: var(--color-ink-meta);
+      text-decoration-color: var(--color-ink-meta);
+    }
   }
   .review-card-actions {
     display: flex;
     gap: 6px;
     padding: 0 8px 8px 38px;
+  }
+  [data-redline] .review-card-actions {
+    padding: 0 10px 8px 10px;
   }
   .review-card-what {
     color: var(--color-ink-meta);
@@ -7618,6 +7726,19 @@
   .mind-editor ins.proposal-insert.proposal-theirs,
   .mind-editor .proposal-node--insert.proposal-theirs:not(.citation-marker) {
     color: var(--color-ink);
+  }
+  /* Word version redline (#1259): deleted words struck in danger ink, inserted words underlined in accent ink. */
+  [data-redline] .mind-editor del.proposal-delete,
+  [data-redline] .mind-editor .proposal-node--delete:not(.citation-marker) {
+    color: var(--color-danger);
+    text-decoration: line-through 1px var(--color-danger);
+  }
+  [data-redline] .mind-editor ins.proposal-insert,
+  [data-redline] .mind-editor .proposal-node--insert:not(.citation-marker) {
+    color: var(--color-accent-strong);
+    text-decoration: underline 1px var(--color-accent-strong);
+    text-decoration-skip-ink: none;
+    text-underline-offset: 4px;
   }
   /* A Citation a change adds or removes: its marker underlined, or struck and faded. */
   .mind-editor .proposal-node--insert .citation-marker,

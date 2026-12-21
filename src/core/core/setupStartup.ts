@@ -8,6 +8,8 @@ import { createLeftEmptyNotes } from "../leftEmptyNotes";
 import { parseCreateMindInput } from "../minds";
 import { ollamaBaseUrl } from "../providers/kinds";
 import { createLocalServers } from "../providers/localServers";
+import { createWordRedlines } from "../wordRedline";
+import { createRedlineChecker } from "../wordRedline/checkChanges";
 import type { Stage19 } from "./setupPrivacyTraffic";
 
 export function setupStartup(ctx: Stage19) {
@@ -60,6 +62,36 @@ export function setupStartup(ctx: Stage19) {
   bind({ layouts });
   const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
   const leftEmptyNotes = createLeftEmptyNotes(parts, () => late.ownAiConversations);
+  const wordRedlines = createWordRedlines({
+    db,
+    dataDir,
+    content,
+    minds,
+    document: (documentId) => documents.get(documentId),
+    folderOfDocument: (documentId) => ctx.library.folderOfDocument(documentId),
+    readVersionText: (documentId, contentHash) =>
+      documents.readVersionText({ documentId, contentHash, pageFrom: null, pageTo: null }),
+    language: () => settings.get().language,
+    mindsChanged,
+    watchUnchanged: (mindId, opts) => leftEmptyNotes.watchUnchanged(mindId, opts),
+    refreshUnchanged: (mindId) => leftEmptyNotes.refreshUnchanged(mindId),
+    now,
+  });
+  const redlineChecker = createRedlineChecker({
+    content,
+    requireMind: (mindId) => void minds.get(mindId),
+    mindFolder: (mindId) => minds.get(mindId).folderId,
+    searchedScope: ctx.searchedScope,
+    scopeDocuments: ctx.scopeDocuments,
+    searchableCount: (ids) => documents.searchableCount(ids ?? undefined),
+    isCloudModel: async (model) => {
+      const choice = model ?? settings.get().user.chatModel;
+      if (!choice) return false;
+      return ctx.chat.defaultService() !== null || choice.providerId !== "local";
+    },
+    checkClaim: (input, signal) => checks.checkClaim(input, signal),
+    now: () => new Date(now()),
+  });
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
     source: adapters.paths.examples,
@@ -154,7 +186,17 @@ export function setupStartup(ctx: Stage19) {
   };
   const ollamaInstalled = async () => (await adapters.ollamaApp?.installed()) ?? false;
   const localServers = adapters.localServers ?? createLocalServers();
-  return { examples, firstRun, layouts, leftEmptyNotes, localServers, ollamaInstalled, ollamaUrl };
+  return {
+    examples,
+    firstRun,
+    layouts,
+    leftEmptyNotes,
+    localServers,
+    ollamaInstalled,
+    ollamaUrl,
+    redlineChecker,
+    wordRedlines,
+  };
 }
 
 export type Stage20 = Stage19 & ReturnType<typeof setupStartup>;

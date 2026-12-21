@@ -38,12 +38,34 @@ export const NOTE_CONTENT_COLUMNS: Readonly<Record<string, string>> = {
   "mind_reframed_results.mind_id": "its results worked out again from its content",
 };
 
-const USED_SQL = `SELECT 1 AS one WHERE ${NOTE_USED_COLUMNS.map(
-  ([table, column]) => `EXISTS (SELECT 1 FROM ${table} WHERE ${column} = ?)`,
-).join(" OR ")}`;
+const usedSqlFor = (columns: readonly (readonly [string, string])[]) =>
+  `SELECT 1 AS one WHERE ${columns
+    .map(([table, column]) => `EXISTS (SELECT 1 FROM ${table} WHERE ${column} = ?)`)
+    .join(" OR ")}`;
+
+const USED_SQL = usedSqlFor(NOTE_USED_COLUMNS);
+const USED_WITHOUT_WORD_PACKAGE = NOTE_USED_COLUMNS.filter(([table]) => table !== "word_packages");
+const USED_WITHOUT_WORD_PACKAGE_SQL = usedSqlFor(USED_WITHOUT_WORD_PACKAGE);
 
 /** Whether the store holds a row that says the Note was used: see `NOTE_USED_COLUMNS`. */
-export function noteUsedInStore(db: Database, mindId: string): boolean {
+export function noteUsedInStore(
+  db: Database,
+  mindId: string,
+  options?: { ignoreInitialWordPackage?: boolean },
+): boolean {
+  if (options?.ignoreInitialWordPackage) {
+    const otherUsed =
+      db.get(
+        USED_WITHOUT_WORD_PACKAGE_SQL,
+        USED_WITHOUT_WORD_PACKAGE.map(() => mindId),
+      ) !== undefined;
+    if (otherUsed) return true;
+    const packages =
+      db.get<{ count: number }>("SELECT COUNT(*) AS count FROM word_packages WHERE mind_id = ?", [
+        mindId,
+      ])?.count ?? 0;
+    return packages > 1;
+  }
   return (
     db.get(
       USED_SQL,

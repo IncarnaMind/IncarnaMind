@@ -11,6 +11,7 @@ import { referenceOf } from "../referenceRecords/store";
 import { foundSourceOf } from "../sources/store";
 import type { Database } from "../storage";
 import { tagsOfDocument } from "../tags";
+import { earlierWordVersionOf } from "../wordRedline/versions";
 import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
 import { tooLargeLimit } from "./formats/errors";
@@ -68,6 +69,7 @@ export interface DocumentMapperRow {
 
 export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   db: Database;
+  dataDir: string;
   log: Logger;
   parseUnreadParts(raw: string | null): Document["unreadParts"];
   readStoredSpeakers(raw: string | null): { speakers: TranscriptSpeakers | null; dropped: number };
@@ -83,7 +85,7 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
 export function createDocumentMapper<TRow extends DocumentMapperRow>(
   deps: DocumentMapperDeps<TRow>,
 ) {
-  const { db, log } = deps;
+  const { db, dataDir, log } = deps;
 
   const importedMindOf = (documentId: string): string | null =>
     db.get<{ mind_id: string }>(
@@ -184,6 +186,12 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       notCited: row.not_cited === 1,
       found: sides ? (sides.foundSources.get(row.id) ?? null) : foundSourceOf(db, row.id),
       importedAs: sides ? (sides.importedMinds.get(row.id) ?? null) : importedMindOf(row.id),
+      earlierWordVersion:
+        row.kind === "docx"
+          ? sides
+            ? (sides.earlierWordVersions.get(row.id) ?? null)
+            : earlierWordVersionOf(db, dataDir, row)
+          : null,
       handedBy: sides ? (sides.handedBy.get(row.id) ?? null) : handedByOf(row.id),
       citedBy: row.cited_by,
       textEncoding: row.text_encoding,
@@ -196,7 +204,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
     if (rows.length === 0) return [];
     const [only] = rows;
     if (rows.length === 1 && only) return [toDocument(only)];
-    const sides = loadDocumentSides(db, rows, allLive);
+    const sides = loadDocumentSides(db, dataDir, rows, allLive);
     return rows.map((row) => toDocument(row, sides));
   };
 
