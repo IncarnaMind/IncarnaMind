@@ -78,7 +78,7 @@ describe("shortModelName", () => {
   test("takes the names the catalog gives: the default models of two providers", () => {
     expect(shortModelName(modelName("claude-haiku-5-5", { kind: "anthropic" }))).toBe("Haiku 5.5");
     expect(shortModelName(modelName("deepseek-flash", { kind: "deepseek" }))).toBe(
-      "DeepSeek Flash",
+      "DeepSeek Flash 1214",
     );
   });
 });

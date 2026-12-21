@@ -359,7 +359,7 @@ const PROVIDERS = [
     request: { thinkingOff: { options: { mistral: { reasoningEffort: "none" } } } },
     roles: {
       answers: "mistral-small-2603",
-      strongest: "mistral-medium-2604",
+      strongest: "mistral-large-4",
       quickTasks: "ministral-8b-2512",
       images: "mistral-small-2603",
     },
@@ -371,7 +371,7 @@ const PROVIDERS = [
       },
       url: "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models",
     },
-    checked: "2026-10-18",
+    checked: "2026-12-21",
   },
   {
     id: "xai",
@@ -559,10 +559,10 @@ const PROVIDERS = [
     docsUrl: "https://platform.kimi.ai/docs/pricing/chat",
     request: { thinkingOff: { options: { moonshotai: { thinking: { type: "disabled" } } } } },
     roles: {
-      answers: "kimi-k2.6",
+      answers: "kimi-k3.1-pro",
       strongest: "kimi-k3",
-      quickTasks: "kimi-k2.6",
-      images: "kimi-k2.6",
+      quickTasks: "kimi-k3.1-pro",
+      images: "kimi-k3.1-pro",
     },
     dataUse: {
       training: "opt-out",
@@ -579,7 +579,7 @@ const PROVIDERS = [
       url: "https://platform.kimi.ai/docs/pricing/chat",
       link: "pricing",
     },
-    checked: "2026-10-19",
+    checked: "2026-12-21",
   },
   {
     id: "glm",
