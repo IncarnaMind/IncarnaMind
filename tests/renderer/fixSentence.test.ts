@@ -372,11 +372,23 @@ describe("Fix the sentence", () => {
     answerWith(editor, "unsupported");
     const write = checks.answer;
     // The check's result reaches the editor after the request that asked for it has returned.
-    checks.answer = (input) => setTimeout(() => write?.(input), 20);
+    let markAsked = () => {};
+    let land = () => {};
+    const asked = new Promise<void>((resolve) => {
+      markAsked = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      land = resolve;
+    });
+    checks.answer = (input) => {
+      markAsked();
+      void gate.then(() => write?.(input));
+    };
 
     const ended = fixSentence(editor, "mind", doc, claim(editor, "late"));
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await asked;
     expect(useNotices.getState().confirmation).toBeNull();
+    land();
 
     expect(await ended).toBe("needs-look");
     expect(useNotices.getState().confirmation).toMatchObject({

@@ -357,7 +357,12 @@ describe("meeting notes User name rare cases (#4893)", { timeout: 60_000 }, () =
       await acceptAll(started.core, started.meeting.mindId);
 
       const doc = readMind(await connectToMind(started.core, started.meeting.mindId));
-      expect(doc.textContent).toBe("Dana and Dana and Dana own $x_{me}$ and `{me}`.");
+      expect(doc.textContent).toBe("Dana and Dana and Dana own  and `{me}`.");
+      const formulas: unknown[] = [];
+      doc.descendants((node) => {
+        if (node.type.name === "inlineMath") formulas.push(node.attrs.latex);
+      });
+      expect(formulas).toEqual(["x_{me}"]);
       expect(finished.reply).toBe("Rewrote Dana, Dana, and Dana.");
     } finally {
       started.core.close();

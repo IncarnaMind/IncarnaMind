@@ -549,6 +549,9 @@ test("a request in a Note's conversation asks through the packaged app, runs wha
           turnId: now.kind === "sent" ? now.turnId : "",
         },
       );
+      await expect
+        .poll(() => readFile(`${mode}.queued`, "utf8").catch(() => ""), { timeout: 60_000 })
+        .toContain("And the neap tides?");
       await writeFile(`${mode}.step`, "2");
       await expect
         .poll(
