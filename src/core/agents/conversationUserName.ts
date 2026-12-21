@@ -5,7 +5,12 @@
  */
 import * as Y from "yjs";
 import { CHART_NODE, type NoteStep, PICTURE_NODE } from "../api";
-import { bracedUserTokensIn, shownWithUserName, type UserNameOptions } from "../meetings/userName";
+import {
+  bracedUserTokensIn,
+  createUserNameStream,
+  shownWithUserName,
+  type UserNameOptions,
+} from "../meetings/userName";
 import * as noteAskPurpose from "./noteAskPurpose";
 
 /** Collects normalized braced User-placeholder words already present in non-code text of `blocks`. */
@@ -78,7 +83,8 @@ export function visualUserNameReplacer(options: {
 }): ((text: string) => string) | undefined {
   const { userName, userNameOptions } = options;
   if (userName == null) return undefined;
-  return (text: string) => shownWithUserName(text, userName, false, userNameOptions);
+  return (text: string) =>
+    shownWithUserName(text, userName, false, { ...userNameOptions, format: "plain" });
 }
 
 export interface ConversationUserNameDeps {
@@ -110,26 +116,50 @@ export function createConversationUserName(deps: ConversationUserNameDeps) {
     ...(preserve && preserve.size > 0 && { preserve }),
   });
 
+  const replyStream = createUserNameStream();
+  const stepStreams = new Map<number, ReturnType<typeof createUserNameStream>>();
+
   const shown = (text: string, growing: boolean): string =>
-    shownWithUserName(text, active(), growing, optionsFor(turnPreserve));
+    replyStream.update(text, active(), growing, optionsFor(turnPreserve));
+
+  const shownPlain = (text: string, growing: boolean): string =>
+    shownWithUserName(text, active(), growing, { ...optionsFor(turnPreserve), format: "plain" });
 
   const shownSteps = (steps: readonly NoteStep[], growing: boolean): NoteStep[] =>
-    steps.map((step) =>
-      step.kind === "said" ? { ...step, text: shown(step.text, growing) } : { ...step },
-    );
+    steps.map((step, index) => {
+      if (step.kind !== "said") return { ...step };
+      let stream = stepStreams.get(index);
+      if (!stream) {
+        stream = createUserNameStream();
+        stepStreams.set(index, stream);
+      }
+      return {
+        ...step,
+        text: stream.update(step.text, active(), growing, optionsFor(turnPreserve)),
+      };
+    });
 
-  const draftShowText = (targetMindId: string): ((raw: string) => string) | undefined => {
-    const name = active();
-    if (name === null) return undefined;
+  const draftShowText = (
+    targetMindId: string,
+  ): ((raw: string, partIndex?: number) => string) | undefined => {
+    if (!namesUser) return undefined;
     const exactOnly = !deps.isMeetingNotes();
+    const streams = new Map<number, ReturnType<typeof createUserNameStream>>();
     let preserve: ReadonlySet<string> | undefined;
     let loaded = false;
-    return (raw: string) => {
+    return (raw: string, partIndex = 0) => {
+      const name = active();
+      if (name === null) return raw;
       if (!loaded) {
         loaded = true;
         preserve = tokensIn(targetMindId);
       }
-      return shownWithUserName(raw, name, true, { exactOnly, preserve });
+      let stream = streams.get(partIndex);
+      if (!stream) {
+        stream = createUserNameStream();
+        streams.set(partIndex, stream);
+      }
+      return stream.update(raw, name, true, { exactOnly, preserve });
     };
   };
 
@@ -141,6 +171,7 @@ export function createConversationUserName(deps: ConversationUserNameDeps) {
   return {
     active,
     shown,
+    shownPlain,
     shownSteps,
     draftShowText,
     snapshotNote(mindId: string) {

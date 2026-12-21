@@ -2,12 +2,20 @@
  * The User's own items in a Meeting's notes, by the name they set in Settings › General (#2306).
  * The chat consent doesn't list that name, so the fill never sends it: the model writes
  * `USER_TOKEN` for the User, and the name goes in its place on this computer as the notes are
- * written.
+ * written. One module decides placeholder spellings and replacement across Notes, live drafts,
+ * replies, recorded steps and Canvases (#4893).
  */
 import type { NodeJSON } from "../../shared/blockJson";
+import { escapeEmphasis, escapeRemovedMark } from "../answers/markdown";
+import { scanHtmlUserName } from "./userNameHtml";
+import { scanMarkdownUserName, type TokenMatch } from "./userNameScan";
+import { makeUserNameStream } from "./userNameStream";
 
 /** What the model writes for the User: no Citation marker, cue mark or Markdown looks like it. */
 export const USER_TOKEN = "{{me}}";
+
+/** How an inserted name is escaped for the output surface it lands in. */
+export type UserNameFormat = "plain" | "markdown" | "emphasis" | "html";
 
 /** Controls which User placeholder forms are replaced and which braced words stay as written (#4864). */
 export interface UserNameOptions {
@@ -15,54 +23,29 @@ export interface UserNameOptions {
   exactOnly?: boolean;
   /** Normalized braced words already present in the Note before this change, never replaced. */
   preserve?: ReadonlySet<string>;
+  /** Output escaping for the inserted name (`shownWithUserName` defaults to `"markdown"`). */
+  format?: UserNameFormat;
 }
 
-// What a model writes for it besides: {{Me}}, {me}, {{ me }}, full-width braces, 我 for me.
-const WRITTEN_TOKEN = /[{｛]+\s*(?:me|我)\s*[}｝]+/giu;
-// The User by another word, left after that: {{user}}, {{用户}}. Other braced text stays as written.
-const LEFTOVER = /[{｛]+\s*(?:user|用户)\s*[}｝]+/giu;
-// Outside Write notes: exact `{{me}}` only (spaces inside allowed).
+// One token grammar everywhere (#4893): double+ braces require double+ closers so `{{me}` stays
+// incomplete until the second `}` arrives; single-brace `{me}` is matched when not preceded by `{`.
+const WRITTEN_TOKEN =
+  /(?:[{｛]{2,}\s*(?:me|我)\s*[}｝]{2,}|(?<![{｛])[{｛]\s*(?:me|我)\s*[}｝])/giu;
+const LEFTOVER =
+  /(?:[{｛]{2,}\s*(?:user|用户)\s*[}｝]{2,}|(?<![{｛])[{｛]\s*(?:user|用户)\s*[}｝])/giu;
+const ANY_USER_TOKEN =
+  /(?:[{｛]{2,}\s*(?:me|我|user|用户)\s*[}｝]{2,}|(?<![{｛])[{｛]\s*(?:me|我|user|用户)\s*[}｝])/giu;
+const ANY_USER_TOKEN_AT =
+  /(?:[{｛]{2,}\s*(?:me|我|user|用户)\s*[}｝]{2,}|(?<![{｛])[{｛]\s*(?:me|我|user|用户)\s*[}｝])/giuy;
 const EXACT_TOKEN = /\{\{\s*me\s*\}\}/g;
-// Any braced word that could be a User placeholder, for recording what a Note already holds.
-const ANY_USER_TOKEN = /[{｛]+\s*(?:me|我|user|用户)\s*[}｝]+/giu;
+const EXACT_TOKEN_AT = /\{\{\s*me\s*\}\}/gy;
 
-// Closed raw-Markdown constructs skipped before matching User tokens (#4864):
-// backtick fences, tilde fences, inline code spans, display/inline/LaTeX math, link/image addresses.
-const BT = "`";
-const RAW_MARKDOWN_SKIP = [
-  String.raw`(?:^|\n)[ \t]{0,3}(?<bf>${BT}{3,})[^\n]*\n(?:[\s\S]*?\n)?[ \t]{0,3}\k<bf>${BT}*[ \t]*(?=\n|$)`,
-  String.raw`(?:^|\n)[ \t]{0,3}(?<tf>~{3,})[^\n]*\n(?:[\s\S]*?\n)?[ \t]{0,3}\k<tf>~*[ \t]*(?=\n|$)`,
-  String.raw`(?<!${BT})(?<ic>${BT}+)(?!${BT})(?:(?!(?<!${BT})\k<ic>(?!${BT})|\n\n|\n[ \t]*(?:[-*+] |\d+\. |[|｜]|#|>))[\s\S])+?(?<!${BT})\k<ic>(?!${BT})`,
-  String.raw`(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$`,
-  String.raw`(?<!\\|\$)\$(?![\s$])(?:\\.|(?!\n\n)[^$\\])*?(?<!\s|\\)\$(?![\d$])`,
-  String.raw`\\\((?:(?!\n\n)[\s\S])+?\\\)`,
-  String.raw`\\\[(?:(?!\n\n)[\s\S])+?\\\]`,
-  String.raw`\]\((?:<[^>\n]+>|[^()\n\\]|\\.|\([^()\n]*\))*\)`,
-  String.raw`<(?:[Hh][Tt][Tt][Pp][Ss]?:\/\/|[Mm][Aa][Ii][Ll][Tt][Oo]:)[^<>\s]+>`,
-  String.raw`(?:^|\n)[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+`,
-  String.raw`[Hh][Tt][Tt][Pp][Ss]?:\/\/[^\s<>"'${BT}]+`,
-].join("|");
+const BROAD_TAIL =
+  /(?:(?<![_^])[{｛](?:\s*(?:m|me|我|u|us|use|user|用|用户)?\s*)?|[{｛]{2,}(?:\s*(?:m|me|我|u|us|use|user|用|用户)?\s*|\s*(?:me|我|user|用户)\s*[}｝]?))$/iu;
+const EXACT_TAIL = /(?<![_^])(?:\{|\{\{(?:\s*(?:m|me)?\s*|\s*me\s*\}?))$/;
 
-const BROAD_DOUBLE_TOKEN = String.raw`[{｛]{2,}\s*(?:me|我|user|用户)\s*[}｝]{2,}`;
-const EXACT_DOUBLE_TOKEN = String.raw`\{\{\s*me\s*\}\}`;
-
-const buildShownPattern = (tokenPattern: string): RegExp =>
-  new RegExp(
-    `${RAW_MARKDOWN_SKIP}|(?<!\\\\)(?<wrap>\\*{1,3}|_{1,2}|~~)(?<wtok>${tokenPattern})\\k<wrap>|(?<tok>${tokenPattern})`,
-    "giu",
-  );
-
-const SHOWN_BROAD_PATTERN = buildShownPattern(BROAD_DOUBLE_TOKEN);
-const SHOWN_EXACT_PATTERN = new RegExp(
-  `${RAW_MARKDOWN_SKIP}|(?<!\\\\)(?<wrap>\\*{1,3}|_{1,2}|~~)(?<wtok>${EXACT_DOUBLE_TOKEN})\\k<wrap>|(?<tok>${EXACT_DOUBLE_TOKEN})`,
-  "gu",
-);
-
-// An unfinished trailing piece that could still become a shown token while text is streaming.
-const SHOWN_BROAD_TAIL =
-  /(?:[{｛]|[{｛]{2,}(?:\s*(?:m|me|我|u|us|use|user|用|用户)?|\s*(?:me|我|user|用户)\s*[}｝]?))$/iu;
-const SHOWN_EXACT_TAIL = /(?:\{|\{\{(?:\s*(?:m|me)?|\s*me\s*\}?))$/;
-
+const POSSESSIVE_S = /^['’]s(?![\p{L}\p{N}])/u;
+const LINE_START_PREFIX = /^[ \t]*(?:>[ \t]*|(?:[-*+]|\d+[.)])[ \t]+)*$/;
 const HAN = /\p{Script=Han}/u;
 const HAN_END = /\p{Script=Han}$/u;
 const HAN_START = /^\p{Script=Han}/u;
@@ -82,77 +65,107 @@ export const normalizeBracedToken = (token: string): string =>
 /** Adds every braced User-placeholder word found in `text` to `into` (normalized). */
 export function bracedUserTokensIn(text: string, into = new Set<string>()): Set<string> {
   if (!text.includes("{") && !text.includes("｛")) return into;
-  for (const match of text.matchAll(ANY_USER_TOKEN)) {
-    into.add(normalizeBracedToken(match[0]));
-  }
+  for (const match of text.matchAll(ANY_USER_TOKEN)) into.add(normalizeBracedToken(match[0]));
   return into;
 }
 
 const isPreserved = (token: string, preserve?: ReadonlySet<string>): boolean =>
   preserve !== undefined && preserve.size > 0 && preserve.has(normalizeBracedToken(token));
 
-/**
- * A space only where Chinese directly meets a Latin letter or digit (docs/agents/zh-CN.md):
- * never between Chinese and Western punctuation (`'s . , ) ( : ;`) or emphasis marks (`* _ ~`).
- */
+const matchTokenAt = (text: string, at: number, exactOnly: boolean): TokenMatch | null => {
+  const pattern = exactOnly ? EXACT_TOKEN_AT : ANY_USER_TOKEN_AT;
+  pattern.lastIndex = at;
+  const match = pattern.exec(text);
+  return match ? { token: match[0], length: match[0].length } : null;
+};
+
 const gapBetween = (left: string, right: string): string =>
   (HAN_END.test(left) && LATIN_OR_DIGIT_START.test(right)) ||
   (LATIN_OR_DIGIT_END.test(left) && HAN_START.test(right))
     ? " "
     : "";
 
-/** Whether the words around `match` in `text` (or the token itself) are Chinese. */
-const chineseAround = (token: string, offset: number, text: string): boolean => {
+const chineseAround = (
+  token: string,
+  before: string,
+  after: string,
+  prevNonDecor = "",
+): boolean => {
   if (HAN.test(token)) return true;
-  const left = text.slice(0, offset).replace(TRAILING_DECOR, "");
-  const right = text.slice(offset + token.length).replace(LEADING_DECOR, "");
-  return ZH_END.test(left) || ZH_START.test(right);
+  const left = before.replace(TRAILING_DECOR, "");
+  return (
+    ZH_END.test(left !== "" ? left : prevNonDecor) ||
+    ZH_START.test(after.replace(LEADING_DECOR, ""))
+  );
 };
 
-/** `name` (or `"me"` / `"我"` when cleared) in place of `match`, within `text`. */
-const nameFor = (name: string, match: RegExpExecArray, text: string) => {
-  const value = name !== "" ? name : chineseAround(match[0], match.index, text) ? "我" : "me";
-  return `${gapBetween(text.slice(0, match.index), value)}${value}${gapBetween(value, text.slice(match.index + match[0].length))}`;
-};
+function formatValue(value: string, format: UserNameFormat, atLineStart: boolean): string {
+  if (format === "plain") return value;
+  if (format === "emphasis") return escapeRemovedMark(escapeEmphasis(value));
+  if (format === "html") {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  let out = value.replace(/[\\*_~`[\]<>$]/g, "\\$&");
+  if (atLineStart) {
+    out = out.replace(/^([#>+-])/, "\\$1").replace(/^(\d+)([.)])(?=\s|$)/, "$1\\$2");
+  }
+  return out;
+}
 
-/** Counts unescaped occurrences of `mark` on the current line in `before`. */
+function resolveValue(
+  name: string,
+  token: string,
+  before: string,
+  after: string,
+  prevNonDecor = "",
+): { value: string; consumeAfter: number } {
+  if (name !== "") return { value: name, consumeAfter: 0 };
+  if (!HAN.test(token)) {
+    const possessive = POSSESSIVE_S.exec(after);
+    if (possessive) return { value: "my", consumeAfter: possessive[0].length };
+  }
+  if (chineseAround(token, before, after, prevNonDecor)) return { value: "我", consumeAfter: 0 };
+  return { value: "me", consumeAfter: 0 };
+}
+
 function emphasisParity(before: string, mark: string): number {
-  const lineStart = before.lastIndexOf("\n") + 1;
-  const line = before.slice(lineStart);
+  const line = before.slice(before.lastIndexOf("\n") + 1);
   let count = 0;
   for (let i = 0; i <= line.length - mark.length; ) {
-    if (line[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (line.startsWith(mark, i)) {
+    if (line[i] === "\\") i += 2;
+    else if (line.startsWith(mark, i)) {
       count += 1;
       i += mark.length;
-    } else {
-      i += 1;
-    }
+    } else i += 1;
   }
   return count % 2;
 }
 
-/**
- * `run`, adjacent text nodes, with each match of `pattern` in their joined text replaced in the
- * node where it starts: formatting can split a token over several ("{{**me**}}").
- */
 function replaceAcross(
   run: readonly NodeJSON[],
   pattern: RegExp,
-  replacement: (match: RegExpExecArray, text: string) => string,
+  name: string,
   preserve?: ReadonlySet<string>,
 ): { run: NodeJSON[]; count: number } {
   const text = run.map((node) => node.text ?? "").join("");
-  const matches = [...text.matchAll(pattern)]
-    .filter((match) => !isPreserved(match[0], preserve))
-    .map((match) => ({
+  if (!text.includes("{") && !text.includes("｛")) return { run: [...run], count: 0 };
+  const matches: { start: number; end: number; replacement: string }[] = [];
+  for (const match of text.matchAll(pattern)) {
+    if (isPreserved(match[0], preserve)) continue;
+    const before = text.slice(0, match.index);
+    const after = text.slice(match.index + match[0].length);
+    const { value, consumeAfter } = resolveValue(name, match[0], before, after);
+    const tailAfter = after.slice(consumeAfter);
+    matches.push({
       start: match.index,
-      end: match.index + match[0].length,
-      replacement: replacement(match, text),
-    }));
+      end: match.index + match[0].length + consumeAfter,
+      replacement: `${gapBetween(before, value)}${value}${gapBetween(value, tailAfter)}`,
+    });
+  }
   if (matches.length === 0) return { run: [...run], count: 0 };
   const edited: NodeJSON[] = [];
   let from = 0;
@@ -175,7 +188,6 @@ function replaceAcross(
 const isCode = (node: NodeJSON) =>
   node.type === "codeBlock" || (node.marks ?? []).some((mark) => mark.type === "code");
 
-/** `node` with each run of adjacent text nodes in it through `edit`; code is left as written. */
 function eachRun(node: NodeJSON, edit: (run: NodeJSON[]) => NodeJSON[]): NodeJSON {
   if (!node.content || isCode(node)) return node;
   const content: NodeJSON[] = [];
@@ -195,10 +207,7 @@ function eachRun(node: NodeJSON, edit: (run: NodeJSON[]) => NodeJSON[]): NodeJSO
   return { ...node, content };
 }
 
-/**
- * `nodes` with the User's `name` in place of every token the model wrote, as they are with none.
- * A last pass names the User where the model wrote them by another word: `leftovers` counts it.
- */
+/** `nodes` with the User's `name` in place of every token the model wrote, as they are with none. */
 export function withUserName(
   nodes: readonly NodeJSON[],
   name: string | null,
@@ -211,26 +220,9 @@ export function withUserName(
   let leftovers = 0;
   const named = nodes.map((node) =>
     eachRun(node, (run) => {
-      if (exactOnly) {
-        return replaceAcross(
-          run,
-          EXACT_TOKEN,
-          (match, text) => nameFor(name, match, text),
-          preserve,
-        ).run;
-      }
-      const tokens = replaceAcross(
-        run,
-        WRITTEN_TOKEN,
-        (match, text) => nameFor(name, match, text),
-        preserve,
-      );
-      const rest = replaceAcross(
-        tokens.run,
-        LEFTOVER,
-        (match, text) => nameFor(name, match, text),
-        preserve,
-      );
+      if (exactOnly) return replaceAcross(run, EXACT_TOKEN, name, preserve).run;
+      const tokens = replaceAcross(run, WRITTEN_TOKEN, name, preserve);
+      const rest = replaceAcross(tokens.run, LEFTOVER, name, preserve);
       leftovers += rest.count;
       return rest.run;
     }),
@@ -238,58 +230,108 @@ export function withUserName(
   return { nodes: named, leftovers };
 }
 
-/**
- * `text` with `name` (or `"me"` / `"我"` when cleared) in place of User tokens in raw Markdown,
- * stepping over closed code spans, fences, formulas and link addresses first; while `growing`,
- * trims an unfinished trailing token prefix so partial braces never show while streaming (#4864).
- */
+function replaceInMarkdown(
+  text: string,
+  name: string,
+  trimPartial: boolean,
+  options: UserNameOptions | undefined,
+  prevNonDecor = "",
+) {
+  const exactOnly = options?.exactOnly === true;
+  const preserve = options?.preserve;
+  const format = options?.format ?? "markdown";
+  return scanMarkdownUserName(
+    text,
+    trimPartial,
+    {
+      matchToken: (src, at) => matchTokenAt(src, at, exactOnly),
+      replaceToken: (src, token, fullStart, fullEnd, wrap, priorNonDecor) => {
+        if (isPreserved(token, preserve)) return null;
+        const lineStart = src.lastIndexOf("\n", fullStart - 1) + 1;
+        const before = src.slice(lineStart, fullStart);
+        const after = src.slice(fullEnd, fullEnd + 32);
+        const prior =
+          before === "" && lineStart > 0
+            ? src
+                .slice(Math.max(0, lineStart - 32), lineStart)
+                .replace(TRAILING_DECOR, "")
+                .slice(-1) || priorNonDecor
+            : priorNonDecor;
+        const { value, consumeAfter } = resolveValue(name, token, before, after, prior);
+        const tailAfter = after.slice(consumeAfter);
+        const atStart = wrap === null && LINE_START_PREFIX.test(before);
+        const formatted = formatValue(value, format, atStart);
+        if (wrap) {
+          return {
+            text: `${gapBetween(before, value)}${wrap}${formatted}${wrap}${gapBetween(value, tailAfter)}`,
+            consumeAfter,
+          };
+        }
+        let leftGap = gapBetween(before, value);
+        if (leftGap === "") {
+          const leftMark = TRAILING_EMPHASIS.exec(before)?.[1];
+          if (leftMark && emphasisParity(before, leftMark) === 0) {
+            const beforeMark = before.slice(0, -leftMark.length);
+            if (HAN_END.test(beforeMark)) leftGap = gapBetween(beforeMark, value);
+          }
+        }
+        let rightGap = gapBetween(value, tailAfter);
+        if (rightGap === "") {
+          const rightMark = LEADING_EMPHASIS.exec(tailAfter)?.[1];
+          if (rightMark && emphasisParity(before, rightMark) === 0) {
+            const afterMark = tailAfter.slice(rightMark.length);
+            if (HAN_START.test(afterMark)) rightGap = gapBetween(value, afterMark);
+          }
+        }
+        return { text: `${leftGap}${formatted}${rightGap}`, consumeAfter };
+      },
+      trimTail: (tail) => tail.replace(exactOnly ? EXACT_TAIL : BROAD_TAIL, ""),
+    },
+    prevNonDecor,
+  );
+}
+
+/** `text` with `name` (or `"me"`/`"my"`/`"我"`) in place of User tokens in raw Markdown (#4864, #4893). */
 export function shownWithUserName(
   text: string,
   name: string | null,
   growing: boolean,
   options?: UserNameOptions,
 ): string {
-  if (name === null || text === "") return text;
+  if (name === null || text === "" || (!text.includes("{") && !text.includes("｛"))) return text;
+  if (options?.exactOnly === true && options.preserve?.has("{{me}}")) return text;
+  return replaceInMarkdown(text, name, growing, options).text;
+}
+
+/** Incremental streamer for `shownWithUserName`: seals completed paragraphs and resets on name change (#4893). */
+export const createUserNameStream = () => makeUserNameStream(replaceInMarkdown);
+
+/** `html` with `name` (or `"me"`/`"my"`/`"我"`) in place of User tokens in visible HTML text nodes (#4893). */
+export function htmlWithUserName(
+  html: string,
+  name: string | null,
+  options?: UserNameOptions,
+): string {
+  if (name === null || html === "") return html;
   const exactOnly = options?.exactOnly === true;
   const preserve = options?.preserve;
-  if (exactOnly && preserve?.has("{{me}}")) return text;
-  const pattern = exactOnly ? SHOWN_EXACT_PATTERN : SHOWN_BROAD_PATTERN;
-  const replaced = text.replace(pattern, (...args: unknown[]) => {
-    const full = args[0] as string;
-    const offset = args[args.length - 3] as number;
-    const groups = args[args.length - 1] as Record<string, string | undefined>;
-    const token = groups.wtok ?? groups.tok;
-    if (!token) return full;
-    if (isPreserved(token, preserve)) return full;
-    const wrap = groups.wrap;
-    const tokenOffset = wrap ? offset + wrap.length : offset;
-    const value = name !== "" ? name : chineseAround(token, tokenOffset, text) ? "我" : "me";
-    const before = text.slice(0, offset);
-    const after = text.slice(offset + full.length);
-    if (wrap) {
-      return `${gapBetween(before, value)}${wrap}${value}${wrap}${gapBetween(value, after)}`;
-    }
-    let leftGap = gapBetween(before, value);
-    if (leftGap === "") {
-      const leftMark = TRAILING_EMPHASIS.exec(before)?.[1];
-      if (leftMark && emphasisParity(before, leftMark) === 0) {
-        const beforeMark = before.slice(0, -leftMark.length);
-        if (HAN_END.test(beforeMark)) leftGap = gapBetween(beforeMark, value);
-      }
-    }
-    let rightGap = gapBetween(value, after);
-    if (rightGap === "") {
-      const rightMark = LEADING_EMPHASIS.exec(after)?.[1];
-      if (rightMark) {
-        const afterMark = after.slice(rightMark.length);
-        if (HAN_START.test(afterMark) && emphasisParity(before, rightMark) === 0) {
-          rightGap = gapBetween(value, afterMark);
-        }
-      }
-    }
-    return `${leftGap}${value}${rightGap}`;
-  });
-  return growing ? replaced.replace(exactOnly ? SHOWN_EXACT_TAIL : SHOWN_BROAD_TAIL, "") : replaced;
+  if (exactOnly && preserve?.has("{{me}}")) return html;
+  return scanHtmlUserName(
+    html,
+    (src, at) => matchTokenAt(src, at, exactOnly),
+    (src, token, start, end) => {
+      if (isPreserved(token, preserve)) return null;
+      const before = src.slice(Math.max(0, start - 32), start);
+      const after = src.slice(end, end + 32);
+      const { value, consumeAfter } = resolveValue(name, token, before, after);
+      const tailAfter = after.slice(consumeAfter);
+      const formatted = formatValue(value, "html", false);
+      return {
+        text: `${gapBetween(before, value)}${formatted}${gapBetween(value, tailAfter)}`,
+        consumeAfter,
+      };
+    },
+  );
 }
 
 /** `text` with the User's `name` in place of every token the model wrote. */

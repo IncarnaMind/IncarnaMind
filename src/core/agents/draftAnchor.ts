@@ -1,4 +1,4 @@
-import type { NoteDraftAnchor, NoteDraftSnapshot } from "../api";
+import type { NoteDraftAnchor, NoteDraftPart, NoteDraftSnapshot } from "../api";
 import {
   type AskedChange,
   createChangePlacer,
@@ -21,36 +21,66 @@ export const overUserEdit = (
   (draft.removedBlocks.has(anchor.blockId) ||
     (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
 
+export type ShownDraftUpdate = { kind: "delta"; delta: string } | { kind: "replace"; text: string };
+
 /**
  * Advances `part.shownText` from its accumulated raw `part.text` through `showText` and returns
- * the new suffix to emit, or `undefined` when nothing new is ready to show yet (#4864).
- * With no `showText`, appends `addedDelta` straight through in O(delta) without rescanning.
+ * the suffix to append, a full replacement when earlier text changed (such as spacing or a
+ * mid-stream Settings name change, #4893), or `undefined` when nothing new is ready yet (#4864).
  */
 export function advanceShownDraftPart(
   part: StoredPart,
   addedDelta?: string,
-  showText?: (raw: string) => string,
-): string | undefined {
+  showText?: (raw: string, partIndex?: number) => string,
+): ShownDraftUpdate | undefined {
   if (!showText) {
     if (addedDelta !== undefined) {
       if (addedDelta === "") return undefined;
       part.shownText += addedDelta;
-      return addedDelta;
+      return { kind: "delta", delta: addedDelta };
     }
     if (part.text === part.shownText) return undefined;
     const delta = part.text.slice(part.shownText.length);
     part.shownText = part.text;
-    return delta;
+    return { kind: "delta", delta };
   }
-  const next = showText(part.text);
+  const next = showText(part.text, part.index);
   if (next === part.shownText) return undefined;
   if (next.startsWith(part.shownText)) {
     const delta = next.slice(part.shownText.length);
     part.shownText = next;
-    return delta;
+    return { kind: "delta", delta };
   }
   part.shownText = next;
-  return undefined;
+  return { kind: "replace", text: next };
+}
+
+/** Builds a `NoteDraftPart` payload from a `StoredPart` and its `ShownDraftUpdate`. */
+export const draftPartFromUpdate = (
+  part: StoredPart,
+  update: ShownDraftUpdate | undefined,
+): NoteDraftPart => ({
+  index: part.index,
+  anchor: part.anchor,
+  remove: part.remove,
+  ...(update?.kind === "delta" && update.delta ? { textDelta: update.delta } : {}),
+  ...(update?.kind === "replace" ? { text: update.text } : {}),
+});
+
+/** Re-checks parts not in `touched` when `showText` is active (e.g. mid-stream Settings name change). */
+export function untouchedDraftUpdates(
+  parts: Iterable<StoredPart>,
+  touched: ReadonlySet<number>,
+  showText: ((raw: string, partIndex?: number) => string) | undefined,
+): NoteDraftPart[] {
+  if (!showText) return [];
+  const out: NoteDraftPart[] = [];
+  for (const part of parts) {
+    if (touched.has(part.index)) continue;
+    const update = advanceShownDraftPart(part, "", showText);
+    if (update !== undefined) out.push(draftPartFromUpdate(part, update));
+  }
+  return out;
 }
 
 export function snapshotDrafts(drafts: Iterable<ActiveDraft>): NoteDraftSnapshot[] {
