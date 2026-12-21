@@ -141,3 +141,23 @@ export const changedNothing = (of: Taken) =>
       LOOKS.has(step.action.kind) ||
       (step.by !== undefined && !RAN.has(step.by)),
   );
+
+/** How many Documents the turn has read, with those of its running reads and `previewDocIds`, each once. */
+export function readDocCount(of: Taken, previewDocIds?: readonly string[]): number {
+  let extra = 0;
+  let seen: Set<string> | null = null;
+  const addUnique = (ids: readonly string[] | undefined) => {
+    if (!ids) return;
+    for (const id of ids) {
+      if (of.readDocIds.has(id) || seen?.has(id)) continue;
+      if (!seen) seen = new Set();
+      seen.add(id);
+      extra += 1;
+    }
+  };
+  for (const each of of.activeCalls) {
+    if (each.tool === "read_passages") addUnique(each.documentIds);
+  }
+  addUnique(previewDocIds);
+  return of.readDocIds.size + extra;
+}

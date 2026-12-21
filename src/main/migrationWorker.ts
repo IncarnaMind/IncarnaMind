@@ -6,13 +6,10 @@
 import { mkdirSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import type { LogFields } from "../core/adapters";
 import { isRecord } from "../core/errors";
 import { migrate, openDatabase } from "../core/storage";
 
-export type MigrationMessage =
-  | { kind: "applied"; version: number }
-  | { kind: "log"; level: "info" | "warn" | "error"; event: string; fields?: LogFields };
+export type MigrationMessage = { kind: "applied"; version: number };
 
 const port = parentPort;
 if (!port) throw new Error("The migration worker must run as a worker thread.");
@@ -22,11 +19,7 @@ const file = workerData.file;
 const send = (message: MigrationMessage) => port.postMessage(message);
 
 mkdirSync(dirname(file), { recursive: true });
-const db = openDatabase(file, {
-  info: (event, fields) => send({ kind: "log", level: "info", event, ...(fields && { fields }) }),
-  warn: (event, fields) => send({ kind: "log", level: "warn", event, ...(fields && { fields }) }),
-  error: (event, fields) => send({ kind: "log", level: "error", event, ...(fields && { fields }) }),
-});
+const db = openDatabase(file);
 try {
   migrate(db, undefined, (version) => send({ kind: "applied", version }));
 } finally {

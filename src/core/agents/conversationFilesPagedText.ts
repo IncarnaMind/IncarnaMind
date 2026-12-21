@@ -1,17 +1,146 @@
+import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
+import { sheetOutOfViewAt } from "../answers/sheetRows";
+import { sheetWorkedAt } from "../answers/workedCells";
 import type { TranscriptSpeakers } from "../api";
 import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import { NotFoundError } from "../errors";
-import { formatDocumentUnitsText } from "./conversationFilesFormat";
+import { formatUnitBodyText } from "./conversationFilesMeeting";
 
 /** A Passage a Document with no Units is laid out from, of the version it is kept for. */
-type FallbackPassage = { page?: number | null; text: string; contentHash?: string };
+export type FallbackPassage = { page?: number | null; text: string; contentHash?: string };
 
 /** Where a Document's copy takes its text from, besides its Units. */
 export interface DocumentTextSource {
   speakersOf?(documentId: string): TranscriptSpeakers | null;
   /** The live Passages of the Document's current version. */
   readFallbackPassages?(documentId: string): readonly FallbackPassage[];
+}
+
+/** One laid-out block of a Document's copy with its 1-based start lines. */
+export interface LaidOutCopyBlock {
+  readonly label: string | null;
+  readonly prefix: string;
+  readonly body: string;
+  /** 1-based line where `body` begins inside the laid-out copy (including any `[Not read: ...]`). */
+  readonly bodyStartLine: number;
+  readonly unit?: UnitText;
+  readonly fallback?: FallbackPassage;
+}
+
+export function labelForUnit(unit: UnitText, fallbackIndex: number): string {
+  const page = unit.page ?? fallbackIndex + 1;
+  const label = unit.label;
+  switch (unit.kind) {
+    case "page": {
+      const printed = label?.printed?.trim();
+      return printed && printed !== String(page) ? `[Page ${page} (${printed})]` : `[Page ${page}]`;
+    }
+    case "slide": {
+      const title = label?.title?.trim();
+      return title ? `[Slide ${page}: ${title}]` : `[Slide ${page}]`;
+    }
+    case "rows": {
+      const sheet = label?.sheet?.trim() || "Table";
+      const rows =
+        label?.from !== undefined && label?.to !== undefined
+          ? `, rows ${label.from}–${label.to}`
+          : "";
+      return `[Sheet: ${sheet}${rows}]`;
+    }
+    case "cues": {
+      if (label?.from !== undefined) {
+        const start = clockTime(label.from);
+        const range =
+          label.to !== undefined && label.to > label.from
+            ? `${start}–${clockTime(label.to)}`
+            : start;
+        return `[${range}]`;
+      }
+      return `[Transcript ${page}]`;
+    }
+    case "section": {
+      if (label?.notes) return "[Notes]";
+      const heading = label?.path?.filter((each) => each.trim() !== "").join(" / ");
+      if (heading) {
+        const part = label?.part !== undefined ? ` (part ${label.part})` : "";
+        return `[Section: ${heading}${part}]`;
+      }
+      return `[Section ${page}]`;
+    }
+    case "lines": {
+      if (label?.from !== undefined && label?.to !== undefined) {
+        return `[Lines ${label.from}–${label.to}]`;
+      }
+      return `[Part ${page}]`;
+    }
+    default:
+      return `[Part ${page}]`;
+  }
+}
+
+export const countNewlines = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) count += 1;
+  }
+  return count;
+};
+
+/** Builds the laid-out blocks for Units with exact 1-based line numbers. */
+export function formatDocumentUnitBlocks(
+  units: readonly UnitText[],
+  speakers?: TranscriptSpeakers | null,
+  notRead?: string,
+): LaidOutCopyBlock[] {
+  const blocks: LaidOutCopyBlock[] = [];
+  let line = notRead ? 3 : 1;
+  for (let index = 0; index < units.length; index += 1) {
+    const unit = units[index];
+    if (!unit) continue;
+    const label = labelForUnit(unit, index);
+    const prefix = `${sheetWorkedAt(units, index)}${sheetOutOfViewAt(units, index)}`;
+    const body = formatUnitBodyText(unit, speakers);
+    const bodyStartLine = line + 1 + countNewlines(prefix);
+    blocks.push({ label, prefix, body, bodyStartLine, unit });
+    line = bodyStartLine + countNewlines(body) + 2;
+  }
+  return blocks;
+}
+
+/** Builds the laid-out blocks for a Document with no Units (fallback Passages). */
+export function formatFallbackPassageBlocks(
+  passages: readonly FallbackPassage[],
+  notRead?: string,
+): LaidOutCopyBlock[] {
+  const blocks: LaidOutCopyBlock[] = [];
+  let line = notRead ? 3 : 1;
+  for (const fallback of passages) {
+    const label =
+      fallback.page !== null && fallback.page !== undefined ? `[Page ${fallback.page}]` : null;
+    const bodyStartLine = line + (label !== null ? 1 : 0);
+    blocks.push({ label, prefix: "", body: fallback.text, bodyStartLine, fallback });
+    line = bodyStartLine + countNewlines(fallback.text) + 2;
+  }
+  return blocks;
+}
+
+const joinBlocks = (blocks: readonly LaidOutCopyBlock[]): string =>
+  blocks
+    .map((block) =>
+      block.label !== null
+        ? `${block.label}\n${block.prefix}${block.body}`
+        : `${block.prefix}${block.body}`,
+    )
+    .join("\n\n");
+
+/** Formats stored Document Units into plain text with short labels and verbatim Unit text. */
+export function formatDocumentUnitsText(
+  units: readonly UnitText[],
+  speakers?: TranscriptSpeakers | null,
+): string {
+  if (units.length === 0) return "";
+  return joinBlocks(formatDocumentUnitBlocks(units, speakers));
 }
 
 /** A Document's text as its copy holds it, from its Units as read (see `documentTextOf`). */
@@ -27,13 +156,7 @@ export function copyTextOf(
   const text =
     units.length > 0
       ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
-      : passages
-          .map((each) =>
-            each.page !== null && each.page !== undefined
-              ? `[Page ${each.page}]\n${each.text}`
-              : each.text,
-          )
-          .join("\n\n");
+      : joinBlocks(formatFallbackPassageBlocks(passages));
   if (!notRead) return text;
   return text !== "" ? `[Not read: ${notRead}]\n\n${text}` : `[Not read: ${notRead}]`;
 }
@@ -48,13 +171,6 @@ type PagedSource = DocumentTextSource & {
 /** The Document's kept text is another version than the one its copy was planned for. */
 export const ANOTHER_VERSION: unique symbol = Symbol("another version");
 
-/**
- * `documentTextOf`, its Units read a part at a time with a yield between parts (#4392): the same
- * text, read again from the start when another version was kept meanwhile, and null when the
- * Document went, the reading was stopped, or it kept changing: then no copy of it is written.
- * Given the version `planned`, a read of any other is `ANOTHER_VERSION`: a copy's path names its
- * version.
- */
 export function documentTextInPages(
   source: PagedSource,
   documentId: string,
@@ -88,7 +204,6 @@ export async function documentTextInPages(
     if (planned !== undefined && units.contentHash !== planned) return ANOTHER_VERSION;
     const passages =
       units.units.length > 0 ? [] : (source.readFallbackPassages?.(documentId) ?? []);
-    // Passages are read of the version kept now: another than the Units' was kept meanwhile.
     if (passages.some((each) => each.contentHash && each.contentHash !== units.contentHash)) {
       continue;
     }
@@ -97,11 +212,6 @@ export async function documentTextInPages(
   return null;
 }
 
-/**
- * A copy's text a part at a time, for `syncItemsOf`: undefined where the source reads no Units in
- * parts, for it to be read at once as before. A Document whose kept version is no longer the one
- * planned has no copy written: `anotherVersion` is told, to plan it again.
- */
 export async function copyTextInPages(
   source: DocumentTextSource & {
     readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
