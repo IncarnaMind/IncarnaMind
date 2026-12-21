@@ -24,6 +24,7 @@ export const NOTE_USED_COLUMNS: readonly (readonly [table: string, column: strin
   ["agent_requests", "mind_id"],
   ["agent_file_versions", "mind_id"],
   ["word_packages", "mind_id"],
+  ["word_export_citations", "mind_id"],
   ["documents", "your_note_mind_id"],
   ["documents", "meeting_mind_id"],
   ["minds", "duplicated_from_mind_id"],
