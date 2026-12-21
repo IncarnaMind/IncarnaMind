@@ -1422,6 +1422,168 @@ describe("making a Folder", () => {
     expect(method("restore")).toHaveBeenCalledWith([{ kind: "folder", id: "n" }]);
   });
 
+  test("createFolder waits for a superseding library.changed refresh before moving so the new Folder and its Documents stay in the Library (#1741)", async () => {
+    const preMove = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    let resolveFirst!: (value: typeof preMove) => void;
+    let resolveSecond!: (value: typeof preMove) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          if (calls === 1) resolveFirst = resolve;
+          else resolveSecond = resolve;
+        }),
+    );
+    useAppStore.setState({ documents: [doc("a"), doc("b")], library: snapshot([]) });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n"), movedDocument("b", null, null, "n")],
+      conversations: [],
+    });
+
+    const creating = useAppStore.getState().createFolder({ documentIds: ["a", "b"] });
+    await vi.waitFor(() => expect(calls).toBe(1));
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(2));
+    resolveFirst(preMove);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Move waits until the superseding refresh lands, so the pre-move read cannot overwrite it later.
+    expect(method("moveToFolder")).not.toHaveBeenCalled();
+
+    resolveSecond(preMove);
+    expect(await creating).toBe("n");
+
+    const library = useAppStore.getState().library;
+    expect(library?.groups.some((group) => group.id === "n")).toBe(true);
+    expect(
+      library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+    ).toEqual(["a", "b"]);
+  });
+
+  test("an in-flight library refresh started before a move does not wipe the moved Documents' assignments (#1741)", async () => {
+    const preMove = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const postMove = {
+      ...snapshot([assignment("a", "n"), assignment("b", "n")]),
+      groups: [...snapshot([]).groups, made],
+    };
+    let resolveStale!: (value: typeof preMove) => void;
+    let resolveAfter!: (value: typeof postMove) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          calls += 1;
+          if (calls === 1) resolveStale = resolve;
+          else resolveAfter = resolve;
+        }),
+    );
+    useAppStore.setState({ documents: [doc("a"), doc("b")], library: preMove });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n"), movedDocument("b", null, null, "n")],
+      conversations: [],
+    });
+
+    const refresh = useAppStore.getState().refreshLibrary();
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a", "b"] }, "n");
+    emit("library.assignments", [assignment("a", "n"), assignment("b", "n")]);
+    resolveStale(preMove);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const duringMove = useAppStore
+      .getState()
+      .library?.assignments.filter((each) => each.groupId === "n")
+      .map((each) => each.documentId);
+    expect(duringMove).toEqual(["a", "b"]);
+
+    if (calls >= 2) resolveAfter(postMove);
+    await Promise.all([moving, refresh]);
+  });
+
+  test("a move that drops an in-flight library.changed refresh re-reads so both the new Folder and the moved Document show (#1741)", async () => {
+    const other = { ...made, id: "other", name: "Other" };
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    const withOther = { ...snapshot([]), groups: [...before.groups, other] };
+    const withBoth = { ...snapshot([assignment("a", "n")]), groups: [...before.groups, other] };
+    let resolveChanged!: (value: typeof withOther) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.resolve(withBoth);
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const moving = useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(withOther);
+    await moving;
+
+    await vi.waitFor(() => {
+      const library = useAppStore.getState().library;
+      expect(library?.groups.some((group) => group.id === "other")).toBe(true);
+      expect(
+        library?.assignments.filter((each) => each.groupId === "n").map((each) => each.documentId),
+      ).toEqual(["a"]);
+    });
+  });
+
+  test("a failing library refresh after a committed move still returns the move and records Undo (#1741)", async () => {
+    const before = { ...snapshot([]), groups: [...snapshot([]).groups, made] };
+    let resolveChanged!: (value: typeof before) => void;
+    let calls = 0;
+    method("getLibrary").mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return new Promise((resolve) => {
+          resolveChanged = resolve;
+        });
+      }
+      return Promise.reject(new Error("Library read failed."));
+    });
+    useAppStore.setState({ documents: [doc("a")], library: before });
+    method("moveToFolder").mockResolvedValue({
+      folderId: "n",
+      minds: [],
+      documents: [movedDocument("a", null, null, "n")],
+      conversations: [],
+    });
+
+    emit("library.changed", null);
+    await vi.waitFor(() => expect(calls).toBe(1));
+
+    const change = await useAppStore.getState().moveToFolder({ documentIds: ["a"] }, "n");
+    resolveChanged(before);
+
+    expect(change).not.toBeNull();
+    expect(top()).toBe(change);
+    await vi.waitFor(() =>
+      expect(
+        useNotices.getState().errors.some((e) => e.message.includes("Library read failed")),
+      ).toBe(true),
+    );
+    for (const notice of [...useNotices.getState().errors]) {
+      useNotices.getState().dismissError(notice.id);
+    }
+  });
+
   test("a Folder the core can't make is a problem in place, with no step to undo", async () => {
     method("createLibraryGroup").mockRejectedValue(
       new Error("A Folder with this name already exists."),
