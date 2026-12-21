@@ -131,7 +131,7 @@ describe("Obsidian vault support (#576)", () => {
     // Citation check of a sentence containing [[Reference Note|supplier schedule]] quotes "supplier schedule" and passes.
     const cited = await core.citeSelection({
       documentId: overview?.id ?? "",
-      parts: [{ page: 1, text: "Review the supplier schedule before signing the vendor order." }],
+      parts: [{ unit: 1, text: "Review the supplier schedule before signing the vendor order." }],
     });
     expect(cited.check).toBe("found");
     expect(cited.quote).toContain("supplier schedule");

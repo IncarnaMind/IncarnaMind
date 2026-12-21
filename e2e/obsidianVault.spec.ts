@@ -109,7 +109,7 @@ test("Obsidian vault in English at 1100 px: properties, links, embeds, callouts,
           return {
             loaded: img.complete && img.naturalWidth > 0,
             fitsWidth: colRect ? imgRect.width <= colRect.width + 1 : false,
-            fitsHeight: imgRect.height <= window.innerHeight,
+            fitsHeight: imgRect.height <= globalThis.innerHeight,
           };
         }),
       )

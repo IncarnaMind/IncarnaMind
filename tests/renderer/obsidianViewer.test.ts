@@ -7,6 +7,7 @@ import type * as Palette from "../../src/renderer/src/palette";
 import { type ScopeLibrary, scopeChoices } from "../../src/renderer/src/scope";
 import type * as ObsidianViewer from "../../src/renderer/src/viewer/obsidianViewer";
 import { parseObsidianNote } from "../../src/shared/obsidian";
+import { documentOf } from "../helpers/storeDocuments";
 
 let palette: typeof Palette;
 let obsidianViewer: typeof ObsidianViewer;
@@ -22,36 +23,18 @@ beforeAll(async () => {
 });
 
 function vaultDoc(overrides: Partial<Document> = {}): Document {
-  return {
-    id: "doc-1",
+  return documentOf("doc-1", {
     name: "Overview",
     kind: "markdown",
     contentHash: "hash-1",
     path: "/vault/Overview.md",
-    fileStatus: "available",
-    keptByApp: false,
     linkedFolderId: "lf-1",
     size: 120,
-    pageCount: null,
-    status: "ready",
-    progress: null,
-    scan: null,
-    failure: null,
-    unreadParts: null,
-    folderId: null,
-    relativePath: "Overview.md",
-    groupIds: [],
-    tags: [],
-    reference: null,
-    fileProperties: null,
-    web: null,
     textEncoding: "utf-8",
     obsidianVault: true,
     aliases: ["Field Handbook", "季度路线图"],
-    createdAt: "2026-06-01T00:00:00.000Z",
-    updatedAt: "2026-06-01T00:00:00.000Z",
     ...overrides,
-  };
+  });
 }
 
 describe("Obsidian aliases in Library, ⌘K and @ scope", () => {
@@ -157,7 +140,6 @@ describe("Obsidian viewer heading and fallback quote helpers", () => {
         citation: {
           contentHash: "h1",
           check: "found",
-          checkReason: null,
           location: { kind: "section", heading: "Section One" },
         },
       },
