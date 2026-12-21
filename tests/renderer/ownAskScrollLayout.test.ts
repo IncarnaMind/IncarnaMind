@@ -3,7 +3,10 @@ import { act, type ComponentType, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { NoteAction, NoteQuestion } from "../../src/core/api";
-import { ANSWERS_WAIT_MS } from "../../src/renderer/src/components/noteAsk/answersWait";
+import {
+  ALLOW_REVEAL_WAIT_MS,
+  ANSWERS_WAIT_MS,
+} from "../../src/renderer/src/components/noteAsk/answersWait";
 import {
   bodyTextLines,
   floorPx,
@@ -669,11 +672,11 @@ describe("OwnAsk scroll-independent body layout (#3942)", () => {
       });
       expect(actionsEl.hasAttribute("data-unseen")).toBe(true);
 
-      // 2. Mark command as read via painted animation frames, then clear the 400 ms wait.
+      // 2. Mark command as read via painted animation frames, then clear the 500 ms reveal wait.
       await flushRaf();
       await flushRaf();
       await act(async () => {
-        vi.advanceTimersByTime(ANSWERS_WAIT_MS);
+        vi.advanceTimersByTime(ALLOW_REVEAL_WAIT_MS);
       });
       expect(actionsEl.hasAttribute("data-unseen")).toBe(false);
       expect(cardEl.hasAttribute("data-answers-wait")).toBe(false);

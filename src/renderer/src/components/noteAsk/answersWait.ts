@@ -6,25 +6,40 @@
 export const ANSWERS_WAIT_MS = 400;
 
 /**
- * Holds a card's answers from taking a press for `ANSWERS_WAIT_MS` each time where they are drawn
- * changes, from the first time it is seen: a new ask, Details opened or closed, a step the card
- * gives up, the card resized or zoomed. `onWait` hears whether they wait.
+ * How long a newly revealed Allow button takes no press after replacing "Show the rest" or
+ * unlocking from an unread command (#3942): a double click or held Enter never allows unseen.
+ */
+export const ALLOW_REVEAL_WAIT_MS = 500;
+
+/**
+ * Holds a card's answers from taking a press for `ANSWERS_WAIT_MS` (or `duration` when longer)
+ * each time where they are drawn changes, from the first time it is seen: a new ask, Details
+ * opened or closed, a step the card gives up, the card resized or zoomed, or Allow taking the
+ * place of "Show the rest". `onWait` hears whether they wait.
  */
 export function answersWait(onWait: (waiting: boolean) => void) {
   let where: string | null = null;
+  let until = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   return {
-    seen(now: string) {
+    seen(now: string, duration = ANSWERS_WAIT_MS) {
       if (now === where) return;
       where = now;
+      const nowMs = Date.now();
+      until = Math.max(until, nowMs + duration);
+      const remaining = Math.max(duration, until - nowMs);
       clearTimeout(timer);
       onWait(true);
-      timer = setTimeout(() => onWait(false), ANSWERS_WAIT_MS);
+      timer = setTimeout(() => {
+        until = 0;
+        onWait(false);
+      }, remaining);
     },
     /** Ends a wait under way; seen again after, anywhere, the answers wait again. */
     dispose() {
       clearTimeout(timer);
       where = null;
+      until = 0;
     },
   };
 }

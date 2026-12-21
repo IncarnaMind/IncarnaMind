@@ -6406,10 +6406,10 @@ test("F7 command cards (wrapping line 1 + rm -rf at 100/125/200% EN & ZH, 20-lin
         true,
       ]);
       await window.keyboard.press("ArrowRight");
-      expect([tag, "arrow-blocked-before-end", await focusedId(window)]).toEqual([
+      expect([tag, "arrow-to-show-rest-not-allow", await focusedId(window)]).toEqual([
         tag,
-        "arrow-blocked-before-end",
-        "own-ask-deny",
+        "arrow-to-show-rest-not-allow",
+        "own-ask-show-rest",
       ]);
       await window.keyboard.press("Shift+Tab");
       expect([
