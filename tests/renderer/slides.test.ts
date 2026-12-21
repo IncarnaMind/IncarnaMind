@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "vitest";
 import { drawPptx, type SlideDrawing } from "../../src/core/documents/formats/pptxDrawing";
-import { niceScale } from "../../src/renderer/src/viewer/slides/chartScale";
+import { niceScale } from "../../src/renderer/src/viewer/charts/chartScale";
 import {
   customPaths,
   presetPaths,
