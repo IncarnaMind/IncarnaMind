@@ -8,8 +8,11 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { InvalidInputError } from "../../src/core";
 import type { CatalogProvider } from "../../src/core/providers/catalog";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
+import { ANSWER_PROBLEMS } from "../../src/renderer/src/problems";
+import { translate } from "../../src/shared/i18n";
 import { setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type RecordedRequest } from "../helpers/fakeProvider";
+import { note, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
 
 vi.mock("../../src/core/providers/catalog/presets", async (importOriginal) => {
@@ -153,7 +156,7 @@ describe("Presets on the shared OpenAI-compatible path", () => {
         catalogId: "cloudflare",
         endpointValue: "not-an-account",
         apiKey: "key",
-        modelId: "@cf/zai-org/glm-5.3-flash",
+        modelId: "@cf/openai/gpt-oss-120b",
       }),
     ).rejects.toThrow(InvalidInputError);
   });
@@ -202,5 +205,87 @@ describe("Presets on the shared OpenAI-compatible path", () => {
     await expect(
       core.saveChatProvider({ kind: "openai-compatible", catalogId: "groq", modelId: "x" }),
     ).rejects.toThrow();
+  });
+
+  // protects=a User whose Settings or Note still use a withdrawn model sees the app's existing model-not-found message, not an unknown error (#4903); fails_when=removing the model from the catalog makes a saved Settings or Note request fail as unknown or crash.
+  test("a User whose Settings or Note already use a withdrawn model sees the app's existing message for it, not an unknown error", async () => {
+    const withdrawn = "deepseek-ai/DeepSeek-V4-Flash-0731";
+    const { core, mind, client } = await setUpWithDocuments(replyingModel(), [], {
+      createChatModel: createAiSdkChatModel,
+    });
+    const paragraph = note("The harbour opens at dawn.");
+    writeMind(client, [paragraph]);
+    const blockId = String(paragraph.attrs?.id ?? "");
+    const together = await core.saveChatProvider({
+      kind: "openai-compatible",
+      catalogId: "together",
+      apiKey: "key-together",
+      modelId: withdrawn,
+    });
+    const original = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === "https://api.together.ai/v1/chat/completions") {
+          return Response.json(
+            {
+              error: {
+                message: `Unable to access model ${withdrawn}.`,
+                type: "invalid_request_error",
+                code: "model_not_found",
+              },
+            },
+            { status: 404 },
+          );
+        }
+        return original(input, init);
+      }),
+    );
+
+    const tested = await core.testChatConnection({
+      kind: "openai-compatible",
+      catalogId: "together",
+      modelId: withdrawn,
+    });
+    expect(tested).toMatchObject({ ok: false, error: { kind: "model", status: 404 } });
+    expect(translate("en", "providers.test.model")).toContain("doesn’t know this model");
+    expect(translate("zh-CN", "providers.test.model")).toContain("找不到这个模型");
+
+    const fromSettings = await core.editWithAi({
+      requestId: "req-settings",
+      mindId: mind.id,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: 26 },
+      text: "The harbour opens at dawn.",
+      action: "improve",
+    });
+    expect(fromSettings).toMatchObject({ kind: "failed", error: { kind: "model", status: 404 } });
+
+    // Even after Settings moves to the new default, a Note keeping the withdrawn model gets the same message.
+    await core.saveChatProvider({
+      kind: "openai-compatible",
+      catalogId: "together",
+      modelId: "zai-org/GLM-5.3-Flash",
+    });
+    const fromNote = await core.editWithAi({
+      requestId: "req-note",
+      mindId: mind.id,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: 26 },
+      text: "The harbour opens at dawn.",
+      action: "improve",
+      model: { providerId: together.id, modelId: withdrawn },
+    });
+    expect(fromNote).toMatchObject({ kind: "failed", error: { kind: "model", status: 404 } });
+    const kind = fromNote.kind === "failed" ? fromNote.error.kind : "unknown";
+    expect(ANSWER_PROBLEMS[kind].line).toBe("answer.error.model");
+    expect(
+      translate("en", ANSWER_PROBLEMS[kind].line, { service: "Together AI", model: withdrawn }),
+    ).toBe(`Together AI doesn’t know ${withdrawn}`);
+    expect(
+      translate("zh-CN", ANSWER_PROBLEMS[kind].line, { service: "Together AI", model: withdrawn }),
+    ).toBe(`Together AI 找不到 ${withdrawn}`);
   });
 });

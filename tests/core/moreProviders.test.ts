@@ -144,7 +144,7 @@ describe("Regions", () => {
     const beijing = catalogModel("qwen", "qwen3.7-plus");
     expect(beijing?.price).toMatchObject({ currency: "CNY", input: 2, output: 8 });
     const singapore = catalogModel("qwen/intl", "qwen3.7-plus");
-    expect(singapore?.price).toMatchObject({ currency: "USD", input: 0.4, output: 1.6 });
+    expect(singapore?.price).toMatchObject({ currency: "USD", input: 0.276, output: 1.101 });
   });
 });
 

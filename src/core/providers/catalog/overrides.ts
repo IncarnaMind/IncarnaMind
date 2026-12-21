@@ -79,8 +79,6 @@ export const OVERRIDES: CatalogOverrides = {
       "claude-sonnet-5-5": { forcedToolChoice: false, thinkingOff: CLAUDE_BETWEEN_TOOLS },
     },
     openai: {
-      // It calls functions (OpenAI's docs, and LiteLLM); models.dev says it doesn't.
-      "gpt-3.5-turbo": { tools: true },
       // It refuses "none". "low" is its least, as OpenRouter asks for it, where its call help was
       // measured (#3354, eval/speed/gates/call-help-one-reply.md).
       "gpt-6.1-sol": { thinkingOff: { openai: { reasoningEffort: "low" } } },
@@ -93,6 +91,10 @@ export const OVERRIDES: CatalogOverrides = {
           output: 3.75,
           cacheRead: 0.075,
           note: { en: "From 2027-01-01: $1.50 / $7.50", zh: "2027-01-01 起：$1.50 / $7.50" },
+          from: {
+            at: "2027-01-01T00:00:00Z",
+            price: { currency: "USD", input: 1.5, output: 7.5, cacheRead: 0.15 },
+          },
         },
       },
     },
@@ -117,10 +119,6 @@ export const OVERRIDES: CatalogOverrides = {
           tiers: [{ above: 199_999, input: 4, output: 12, cacheRead: 1 }],
         },
       },
-    },
-    mistral: {
-      // Strict JSON schema works on Mistral's current models (its docs); models.dev leaves this one out.
-      "mistral-small-2603": { structuredOutput: "json_schema" },
     },
     deepseek: {
       "deepseek-flash": {
@@ -153,7 +151,6 @@ export const OVERRIDES: CatalogOverrides = {
       // Beijing, from Alibaba Cloud's price page, where K is 1,000. A cache hit is the implicit
       // cache's, 20% of the input price: requests to Qwen carry no explicit cache marks.
       "qwen3.7-plus": {
-        structuredOutput: "json_schema",
         price: {
           ...yuan(2, 8, 0.4),
           tiers: [{ above: 256_000, input: 6, output: 24, cacheRead: 1.2 }],
@@ -173,6 +170,8 @@ export const OVERRIDES: CatalogOverrides = {
     },
     kimi: {
       "kimi-k2.6": { price: yuan(6.5, 27, 1.1) },
+      "kimi-k3.1-pro": { price: yuan(13, 68, 1.3) },
+      "kimi-k3.1-pro-highspeed": { price: yuan(26, 136, 1.3) },
       "kimi-k3": { price: yuan(20, 100, 2) },
     },
     glm: {
