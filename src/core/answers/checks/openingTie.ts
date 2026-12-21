@@ -16,6 +16,12 @@ export interface OpeningTieState {
   readonly untied: PriorOpeningMark[];
 }
 
+/** Stands for opening lines the User deleted after a sentence was drawn: which ones can't be read any more. */
+const DELETED_OPENING = "";
+
+const scopesDrawn = (live: readonly string[], drawnOpening: string): readonly string[] =>
+  live.length === 0 && drawnOpening !== "" ? [DELETED_OPENING] : live;
+
 const emptyState = (): OpeningTieState => ({ tied: new Set(), untied: [] });
 
 /**
@@ -103,9 +109,16 @@ export function createOpeningTies() {
         judged.filter((each) => each.opening === true).map((each) => each.n),
       );
       if (!isFileCheck && flaggedNs.size > 0) {
-        for (const { sentence, n } of matches) {
-          if (flaggedNs.has(n) && owned(sentence)) {
-            tieScopes(state, framing(sentence.element).scopes);
+        for (const { sentence, n, contextKey } of matches) {
+          if (!flaggedNs.has(n) || !owned(sentence)) continue;
+          const { opening } = splitContextKey(contextKey);
+          const scopes = scopesDrawn(framing(sentence.element).scopes, opening);
+          tieScopes(state, scopes);
+          if (scopes.includes(DELETED_OPENING)) {
+            tieScopes(
+              state,
+              state.untied.flatMap((prior) => prior.scopes),
+            );
           }
         }
       }
@@ -171,19 +184,16 @@ export function createOpeningTies() {
         if (item.kind !== "mark" || !item.sentence || !item.fullMark?.judgedWith?.frame) continue;
         const parts = framing(item.sentence.element);
         const keptKey = item.each?.n !== undefined ? keptByN?.get(item.each.n) : undefined;
-        const opening =
-          keptKey === undefined ? parts.opening : openingDigest(splitContextKey(keptKey).opening);
-        if (isTied(state, parts.scopes)) {
+        const drawnOpening = keptKey === undefined ? "" : splitContextKey(keptKey).opening;
+        const opening = keptKey === undefined ? parts.opening : openingDigest(drawnOpening);
+        const scopes = scopesDrawn(parts.scopes, drawnOpening);
+        if (isTied(state, scopes)) {
           item.fullMark = {
             ...item.fullMark,
             judgedWith: { ...item.fullMark.judgedWith, opening },
           };
-        } else if (parts.scopes.length > 0) {
-          state.untied.push({
-            markId: item.fullMark.id,
-            opening,
-            scopes: [...parts.scopes],
-          });
+        } else if (scopes.length > 0) {
+          state.untied.push({ markId: item.fullMark.id, opening, scopes: [...scopes] });
         }
       }
       retroactivelyTie(blocks, state);

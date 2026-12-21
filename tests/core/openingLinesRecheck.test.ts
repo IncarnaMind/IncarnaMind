@@ -280,6 +280,25 @@ async function setupEnv(
   };
 }
 
+async function markIntroOnly(
+  env: Awaited<ReturnType<typeof setupEnv>>,
+  intro: string,
+): Promise<void> {
+  const prep = structured<DrawnPage>(
+    await env.agent.callTool({ name: "check_mind_yourself", arguments: { mindId: env.mindId } }),
+  );
+  const introItem = (prep.sentences ?? []).find((each) => each.text === intro);
+  if (!introItem) return;
+  await env.agent.callTool({
+    name: "report_check",
+    arguments: {
+      mindId: env.mindId,
+      task: prep.task ?? "",
+      results: [{ n: introItem.n, verdict: "supported", cites: [env.citeEn] }],
+    },
+  });
+}
+
 describe("Opening-line framing ties (#4873)", () => {
   // protects=editing an ordinary introduction above the first heading or in an outer section keeps every result below it across conversation, background Check button, and connected AI (#4873); fails_when=editing an ordinary intro asks for a new check of sentences under headings
   it.each(["conversation", "background", "connected"] as const)(
@@ -1413,6 +1432,70 @@ describe("Opening-line framing ties (#4873)", () => {
     }
   }, 60_000);
 
+  // protects=when the User deletes the opening lines mid-check and a later report says it needed them, the results reported before and after it are asked for again, in this and other sections (#4873); fails_when=a deleted opening ties nothing because its lines can't be read any more
+  it("asks every result again when the opening lines a sentence needed were deleted mid-check", async () => {
+    const opening = "All figures are in thousands of tonnes.";
+    const lines = [1, 2, 3].map((berth) => `Berth ${berth} handled ${410 + berth} units in 2025.`);
+    const [first = "", second = "", third = ""] = lines;
+    for (const deletedAfterFirst of [true, false]) {
+      const env = await setupEnv(
+        ["# Harbour report", opening, "## North", first, second, "## South", third].join("\n\n"),
+      );
+      try {
+        await markIntroOnly(env, opening);
+        const drawn = structured<DrawnPage>(
+          await env.agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: env.mindId },
+          }),
+        );
+        const numberOf = (text: string) => {
+          const found = (drawn.sentences ?? []).find((each) => each.text === text);
+          if (!found) throw new Error(`Not drawn: ${text}`);
+          return found.n;
+        };
+        const report = async (text: string, needsOpening: boolean) =>
+          structured<ReportOut & { changed?: number[] }>(
+            await env.agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: env.mindId,
+                task: drawn.task ?? "",
+                results: [
+                  {
+                    n: numberOf(text),
+                    verdict: "supported",
+                    cites: [env.citeEn],
+                    ...(needsOpening && { opening: true }),
+                  },
+                ],
+              },
+            }),
+          );
+        const deleteOpening = async () => {
+          const block = env.client.blocks
+            .toArray()
+            .findIndex((each) => each instanceof Y.XmlElement && wordsOf(each) === opening);
+          expect(block).toBeGreaterThan(-1);
+          env.client.doc.transact(() => env.client.blocks.delete(block, 1));
+          await env.client.settled();
+        };
+
+        if (!deletedAfterFirst) await deleteOpening();
+        expect((await report(first, false)).marked).toBe(1);
+        if (deletedAfterFirst) await deleteOpening();
+        expect((await report(second, true)).changed).toEqual([numberOf(second)]);
+        expect((await report(third, false)).changed).toEqual([numberOf(third)]);
+
+        const after = await needsRecheckSentences(env.core, env.folderId, env.mindId, env.client);
+        expect(after.supported).toEqual([]);
+        expect(after.recheckContext).toEqual([first]);
+      } finally {
+        await env.cleanup();
+      }
+    }
+  });
+
   // protects=four framing guards in openingTie: untied sections stay untied, already-tied live lines refuse unflagged results, deleted opening lines refuse unflagged results when tied, and a file's changed opening is always refused (#4873); fails_when=any of the four guards is removed
   it("guards untied sections, already-tied live lines, deleted opening lines, and file checks", async () => {
     // 1. Tying results of # North never ties results of # South (which nobody flagged).
@@ -1497,29 +1580,9 @@ describe("Opening-line framing ties (#4873)", () => {
     const opening = "All figures are in thousands of tonnes.";
     const s1 = "Berth 1 handled 450 units in 2025.";
     const s2 = "Berth 2 handled 620 units in 2025.";
-    const markIntroOnly = async (env: Awaited<ReturnType<typeof setupEnv>>) => {
-      const prep = structured<DrawnPage>(
-        await env.agent.callTool({
-          name: "check_mind_yourself",
-          arguments: { mindId: env.mindId },
-        }),
-      );
-      const introItem = (prep.sentences ?? []).find((s) => s.text === opening);
-      if (introItem) {
-        await env.agent.callTool({
-          name: "report_check",
-          arguments: {
-            mindId: env.mindId,
-            task: prep.task ?? "",
-            results: [{ n: introItem.n, verdict: "supported", cites: [env.citeEn] }],
-          },
-        });
-      }
-    };
-
     const envTied = await setupEnv([opening, "## Berths", s1, s2].join("\n\n"));
     try {
-      await markIntroOnly(envTied);
+      await markIntroOnly(envTied, opening);
       const drawn = structured<DrawnPage>(
         await envTied.agent.callTool({
           name: "check_mind_yourself",
@@ -1574,7 +1637,7 @@ describe("Opening-line framing ties (#4873)", () => {
     // 3. Accepting an unflagged result when the tied opening lines were deleted is refused.
     const envDeleted = await setupEnv([opening, "## Berths", s1, s2].join("\n\n"));
     try {
-      await markIntroOnly(envDeleted);
+      await markIntroOnly(envDeleted, opening);
       const drawn = structured<DrawnPage>(
         await envDeleted.agent.callTool({
           name: "check_mind_yourself",
@@ -1645,7 +1708,7 @@ describe("Opening-line framing ties (#4873)", () => {
       });
       await envFile.client.settled();
 
-      await markIntroOnly(envFile);
+      await markIntroOnly(envFile, opening);
       const drawn = structured<DrawnPage>(
         await envFile.agent.callTool({
           name: "check_mind_yourself",
