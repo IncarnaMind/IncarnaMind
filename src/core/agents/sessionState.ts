@@ -8,6 +8,10 @@
  * conversation unknown for the rest of its life — it never returns to known.
  */
 
+import {
+  type ConversationCheckRulesState,
+  createConversationCheckRulesState,
+} from "./checkRulesFile";
 import { createGivenHandles, type GivenHandles } from "./handleRepair";
 
 export interface ConversationSession {
@@ -17,6 +21,8 @@ export interface ConversationSession {
   readonly documentsRead: Set<string>;
   /** The sentence handles given in this conversation in this app lifetime, known or not (#4131). */
   readonly handlesGiven: GivenHandles;
+  /** Live check-rules file read/delivery state for this conversation (#4875). */
+  readonly checkRules: ConversationCheckRulesState;
 }
 
 export function createConversationSessions() {
@@ -25,6 +31,7 @@ export function createConversationSessions() {
     known,
     documentsRead: new Set(),
     handlesGiven: createGivenHandles(),
+    checkRules: createConversationCheckRulesState(),
   });
   return {
     /**
@@ -48,6 +55,7 @@ export function createConversationSessions() {
       const existing = byId.get(conversationId);
       if (existing) {
         existing.known = false;
+        existing.checkRules.reset();
         return existing;
       }
       const unknown = fresh(false);
@@ -83,6 +91,14 @@ export function createConversationSessions() {
         return;
       }
       byId.set(conversationId, fresh(false));
+    },
+    /** Live check-rules file state for this conversation (#4875). */
+    checkRules(conversationId: string): ConversationCheckRulesState {
+      const existing = byId.get(conversationId);
+      if (existing) return existing.checkRules;
+      const unknown = fresh(false);
+      byId.set(conversationId, unknown);
+      return unknown.checkRules;
     },
     /** Drops all state when a conversation is deleted. */
     delete(conversationId: string): void {

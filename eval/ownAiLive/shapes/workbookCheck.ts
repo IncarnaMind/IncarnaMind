@@ -110,7 +110,7 @@ export const shape: LiveShape = {
     matchNote: (promptText) =>
       process.env.INCARNAMIND_DRY_RUN_WORKBOOK_CHECK === "1" &&
       /mindId:\s*file:[0-9a-f-]+/i.test(promptText),
-    async handleNote({ session, promptText, emitReply }) {
+    async handleNote({ session, sessionId, promptText, isClaudeCli, emitReply, helpers }) {
       const targetMatch = promptText.match(/mindId:\s*(file:[0-9a-f-]+)/i);
       const targetId = targetMatch?.[1];
       if (!targetId || !session.mcp) {
@@ -136,6 +136,14 @@ export const shape: LiveShape = {
           mindId: targetId,
           task: batch.task,
         })) as Record<string, unknown>;
+      }
+      if (String(batch.how ?? "").includes("check-rules.txt")) {
+        helpers.reportFileAction(
+          sessionId,
+          "read",
+          join(session.cwd, "check-rules.txt"),
+          isClaudeCli,
+        );
       }
       let nextSheet = batch.sheetsNext;
       while (typeof nextSheet === "number") {

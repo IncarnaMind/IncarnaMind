@@ -37,7 +37,7 @@ import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLef
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
-import { drawPastRuleParts } from "../helpers/checkRuleParts";
+import { drawPastRuleParts, readRulesFileIfPrompted } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -1889,6 +1889,7 @@ describe("Note-conversation small first draw (#4036)", () => {
               }),
             );
           }
+          readRulesFileIfPrompted(first.how, request);
           let task = first.task;
           let sentences = first.sentences;
           while (sentences.length > 0) {

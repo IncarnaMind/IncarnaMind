@@ -1,6 +1,15 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
+import {
+  type ConversationCheckRulesState,
+  checkRulesCallbacks,
+  judgingRulesCover,
+  type RulesFileChoice,
+  resolveRulesFileHow,
+} from "./checkRulesFile";
 import { type JudgingRules, RULES_GIVEN, rulesText } from "./ownCheck";
 import { type ResultBound, resultFits } from "./resultBound";
+
+export { checkRulesCallbacks, type RulesFileChoice };
 
 export type RulesWay = "call" | "afterAlone" | "handed";
 
@@ -132,7 +141,14 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
 
 export interface CheckRulesTracker {
   howFor(mindId: string, need: JudgingRules, way: RulesWay): { how: string; sent?: JudgingRules };
-  /** Whether the rules currently delivered for this Note include given Passages (#4036, #4213). */
+  howForFile(
+    mindId: string,
+    need: JudgingRules,
+    way: RulesWay,
+    useFile: boolean,
+  ): Promise<{ how: string; sent?: JudgingRules; rulesFile?: RulesFileChoice }>;
+  hasPendingPart(task: string | undefined): boolean;
+  markGiven(mindId: string, sent: JudgingRules): void;
   givenPassages(mindId: string): boolean;
   /** Whether this call gets the page the rules came alone before, `task` the one it carries. */
   takeAfterAlone(mindId: string, task: string | undefined): boolean;
@@ -148,52 +164,6 @@ export interface CheckRulesTracker {
     call: string;
     prefixes?: readonly (string | undefined)[];
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
-}
-
-type CheckHolds = { framed: boolean; sheets: boolean; rows: boolean };
-
-/**
- * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
- * so preloaded offers and their handed-on conversation pages share the same rules wiring (#4036).
- */
-export function checkRulesCallbacks(
-  rulesTracker: CheckRulesTracker,
-  params: {
-    readonly mindId: string;
-    readonly folderId: string | null;
-    readonly offerFolderId?: string | null;
-    readonly notRead: boolean;
-    readonly way: RulesWay;
-    readonly isConversation: boolean;
-    readonly withPassages: boolean;
-    readonly onSent: (sent: JudgingRules | undefined) => void;
-  },
-): {
-  howOf: (holds: CheckHolds) => string;
-  givenHow?: (holds: CheckHolds) => { how: string; commit: () => void };
-} {
-  const build = (given: boolean, holds: CheckHolds, folderId: string | null) =>
-    rulesTracker.howFor(
-      params.mindId,
-      { given, folderId, ...holds, notRead: params.notRead },
-      params.way,
-    );
-  return {
-    howOf: (holds) => {
-      const rules = build(!params.isConversation, holds, params.folderId);
-      params.onSent(rules.sent);
-      return rules.how;
-    },
-    ...(params.withPassages && {
-      givenHow: (holds) => {
-        const rules = build(true, holds, params.offerFolderId ?? params.folderId);
-        return {
-          how: rules.how,
-          commit: () => params.onSent(rules.sent),
-        };
-      },
-    }),
-  };
 }
 
 /**
@@ -213,12 +183,17 @@ export function createCheckRulesTracker(deps: {
   conversationFiles?: boolean;
   /** Resolves the mirrored subfolder name currently active for this conversation (#4392). */
   libraryDir?: () => string | null;
+  /** Writes `check-rules.txt` beside `library/` when inline rules exceed `bound` (#4875). */
+  writeCheckRules?: (text: string, version: string) => Promise<string | null>;
+  /** Live per-conversation check-rules file read/delivery state (#4875). */
+  checkRules?: ConversationCheckRulesState;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
   const pending = new Map<string, PendingRulesDelivery<JudgingRules> & { readonly at: number }>();
   const afterAlone = new Map<string, { readonly mindId: string; readonly at: number }>();
   const rulesOnly = new Map<string, { readonly call: string; readonly at: number }>();
   const parted = new Set<string>();
+  const narrowSuffix = () => deps.withNarrowRules("");
   const prune = (now = Date.now()) => {
     const cutoff = now - RULES_TASK_TTL_MS;
     for (const [task, each] of pending) if (each.at <= cutoff) pending.delete(task);
@@ -230,51 +205,74 @@ export function createCheckRulesTracker(deps: {
     for (const [task, each] of afterAlone) if (each.mindId === mindId) afterAlone.delete(task);
     if (parted.delete(mindId)) rulesGiven.delete(mindId);
   };
+  const resolveHow = (mindId: string, rawNeed: JudgingRules, way: RulesWay) => {
+    const activeDir = deps.conversationFiles ? (deps.libraryDir?.() ?? undefined) : undefined;
+    const need: JudgingRules = deps.conversationFiles
+      ? { ...rawNeed, conversationFiles: true, ...(activeDir && { libraryDir: activeDir }) }
+      : rawNeed;
+    const last = rulesGiven.get(mindId);
+    const same =
+      last !== undefined &&
+      last.folderId === need.folderId &&
+      Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
+      last.libraryDir === need.libraryDir &&
+      (last.given === need.given || (way === "handed" && !need.given && last.given));
+    const covers = judgingRulesCover(last, need, way === "handed");
+    const textRules =
+      same && last
+        ? {
+            ...need,
+            framed: need.framed || last.framed,
+            sheets: need.sheets || last.sheets,
+            notRead: need.notRead || last.notRead,
+            rows: need.rows || last.rows,
+          }
+        : need;
+    // A handed plain fallback keeps the Note's delivered `given` state so later pages still try
+    // Passages when they fit (#4036), while printing plain rules for this page.
+    const sent = same && last ? { ...textRules, given: need.given || last.given } : textRules;
+    const how = deps.withNarrowRules(rulesText(textRules));
+    if (
+      covers &&
+      (way === "afterAlone" || (way === "handed" && !rulesFitInBound(how, deps.bound)))
+    ) {
+      return { how: RULES_GIVEN };
+    }
+    return {
+      how: covers && way === "handed" ? `${deps.t("agents.check.rulesRepeated")}\n${how}` : how,
+      sent,
+      need,
+    };
+  };
   return {
     howFor(mindId, rawNeed, way) {
-      const activeDir = deps.conversationFiles ? (deps.libraryDir?.() ?? undefined) : undefined;
-      const need: JudgingRules = deps.conversationFiles
-        ? { ...rawNeed, conversationFiles: true, ...(activeDir && { libraryDir: activeDir }) }
-        : rawNeed;
-      const last = rulesGiven.get(mindId);
-      const same =
-        last !== undefined &&
-        last.folderId === need.folderId &&
-        Boolean(last.conversationFiles) === Boolean(need.conversationFiles) &&
-        last.libraryDir === need.libraryDir &&
-        (last.given === need.given || (way === "handed" && !need.given && last.given));
-      const covers =
-        same &&
-        (!need.framed || last.framed) &&
-        (!need.sheets || last.sheets) &&
-        (!need.notRead || last.notRead) &&
-        (!need.rows || last.rows);
-      const textRules =
-        same && last
-          ? {
-              ...need,
-              framed: need.framed || last.framed,
-              sheets: need.sheets || last.sheets,
-              notRead: need.notRead || last.notRead,
-              rows: need.rows || last.rows,
-            }
-          : need;
-      // A handed plain fallback keeps the Note's delivered `given` state so later pages still try
-      // Passages when they fit (#4036), while printing plain rules for this page.
-      const sent = same && last ? { ...textRules, given: need.given || last.given } : textRules;
-      const how = deps.withNarrowRules(rulesText(textRules));
-      // A call asking for the rules gets them: only a page after them, or one a report hands on,
-      // points back to them.
-      if (
-        covers &&
-        (way === "afterAlone" || (way === "handed" && !rulesFitInBound(how, deps.bound)))
-      ) {
-        return { how: RULES_GIVEN };
-      }
-      return {
-        how: covers && way === "handed" ? `${deps.t("agents.check.rulesRepeated")}\n${how}` : how,
-        sent,
-      };
+      const resolved = resolveHow(mindId, rawNeed, way);
+      return resolved.sent !== undefined
+        ? { how: resolved.how, sent: resolved.sent }
+        : { how: resolved.how };
+    },
+    howForFile(mindId, rawNeed, way, useFile) {
+      return resolveRulesFileHow({
+        resolved: resolveHow(mindId, rawNeed, way),
+        useFile,
+        bound: deps.bound,
+        narrowSuffix: narrowSuffix(),
+        checkRules: deps.checkRules,
+        writeCheckRules: deps.writeCheckRules,
+        markGiven: (covered) => {
+          rulesGiven.set(mindId, covered);
+          parted.add(mindId);
+        },
+        t: deps.t,
+      });
+    },
+    hasPendingPart(task) {
+      prune();
+      return task !== undefined && pending.has(task);
+    },
+    markGiven(mindId, sent) {
+      rulesGiven.set(mindId, sent);
+      parted.add(mindId);
     },
     givenPassages: (mindId) => rulesGiven.get(mindId)?.given === true,
     takeAfterAlone(mindId, task) {
@@ -304,7 +302,10 @@ export function createCheckRulesTracker(deps: {
       }
       if (step) afterAlone.set(step.task, { mindId, at: now });
       if (part) parted.add(mindId);
-      if (rules.sent) rulesGiven.set(mindId, rules.sent);
+      if (rules.sent) {
+        rulesGiven.set(mindId, rules.sent);
+        deps.checkRules?.markDelivered(rules.sent, narrowSuffix());
+      }
     },
     deliverAlone: ({ mindId, rules, sent, singleResult, from, call, prefixes }) => {
       prune();

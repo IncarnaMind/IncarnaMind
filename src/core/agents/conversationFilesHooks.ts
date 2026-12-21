@@ -233,6 +233,10 @@ export function createCoreConversationFilesHooks(deps: {
       sync?.lookupPlace(conversationId, rawPath, options) ?? null,
     fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     documentsLaidOut: (conversationId) => sync?.documentsLaidOut(conversationId) ?? [],
+    ...(store?.writeCheckRules && {
+      writeCheckRules: (conversationId: string, text: string, version: string) =>
+        store.writeCheckRules?.(conversationId, text, version) ?? Promise.resolve(null),
+    }),
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),

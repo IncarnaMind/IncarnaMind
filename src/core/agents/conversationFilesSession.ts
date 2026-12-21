@@ -1,6 +1,7 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
 import type { RunGrant } from "./askedChecks";
+import type { ConversationCheckRulesState } from "./checkRulesFile";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
@@ -27,6 +28,10 @@ export interface ConversationFilesGrantHears {
   layOutAgain?(documentIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
   /** Every Document the conversation has had laid out (#4392). */
   documentsLaidOut?(): readonly { documentId: string; name: string }[];
+  /** Writes or refreshes `check-rules.txt` beside `library/` when needed (#4875). */
+  writeCheckRules?(text: string, version: string): Promise<string | null>;
+  /** Live per-conversation check-rules file read state (#4875). */
+  checkRules?: ConversationCheckRulesState;
 }
 
 /** What a conversation's files are laid out for: the request now running. */
@@ -102,7 +107,7 @@ export function filesTurnHears(
   laidOutFor?: () => LaidOutFor,
 ): Pick<
   ConversationFilesGrantHears,
-  "lookupFile" | "libraryDir" | "layOutAgain" | "documentsLaidOut"
+  "lookupFile" | "libraryDir" | "layOutAgain" | "documentsLaidOut" | "writeCheckRules"
 > {
   if (!filesHooks) return {};
   return {
@@ -110,6 +115,10 @@ export function filesTurnHears(
       filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
     libraryDir: () => filesHooks.libraryDir(conversationId),
     documentsLaidOut: () => filesHooks.documentsLaidOut?.(conversationId) ?? [],
+    ...(filesHooks.writeCheckRules && {
+      writeCheckRules: (text: string, version: string) =>
+        filesHooks.writeCheckRules?.(conversationId, text, version) ?? Promise.resolve(null),
+    }),
     ...(laidOutFor && {
       layOutAgain: async (documentIds: readonly string[]) => {
         const turn = laidOutFor();

@@ -62,6 +62,7 @@ interface Sent {
   plainPrompt: string | undefined;
   /** The conversation's own folder, where its files are laid out when they are on. */
   folder: string | null;
+  progress?: Parameters<OwnAiRunner["run"]>[0]["progress"];
 }
 
 type Act = (agent: () => Promise<Agent>, sent: Sent) => Promise<{ reply: string }>;
@@ -111,6 +112,7 @@ function programs() {
         prompt: request.deliverPrompt ? request.deliverPrompt() : request.prompt,
         plainPrompt: request.deliverPrompt?.plain,
         folder: filesFolderOf(request),
+        progress: request.progress,
       };
       runs.push(sent);
       request.started?.();
@@ -532,7 +534,7 @@ describe("an Antigravity request kept under what it takes whole (#4341)", () => 
               arguments: { mindId, ...(task && { task }) },
             }),
           );
-        let { page } = await drawPastRuleParts(draw);
+        let { page } = await drawPastRuleParts(draw, sent);
         while (page.sentences.length > 0) {
           const results = [];
           for (const sentence of page.sentences) {

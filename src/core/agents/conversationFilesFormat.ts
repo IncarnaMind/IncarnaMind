@@ -31,6 +31,8 @@ export const CONVERSATION_LIBRARY_DIR = "library";
 export const CONVERSATION_LIBRARY_FALLBACK_DIR = "incarnamind-library";
 export const CONVERSATION_INDEX_FILE = "INDEX.txt";
 export const CONVERSATION_INDEX_REL = `${CONVERSATION_LIBRARY_DIR}/${CONVERSATION_INDEX_FILE}`;
+/** Judging rules file written beside `library/` for conversations on tight result bounds (#4875). */
+export const CONVERSATION_CHECK_RULES_FILE = "check-rules.txt";
 
 /** Header written to every mirrored `INDEX.txt` (#4392). */
 export const CONVERSATION_INDEX_HEADER = [

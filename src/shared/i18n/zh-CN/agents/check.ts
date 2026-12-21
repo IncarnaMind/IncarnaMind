@@ -202,6 +202,8 @@ export const messages = {
     "无法读取 rows 中的：{rows}。请按 sheets 中的行名写出数字所在的行，例如“{example}”，不要写标签；无法读取的行对每个数字都生效。",
   "agents.check.rulesAlone":
     "以上是判断这篇笔记中句子的规则；下一句太长，无法和规则一起给出。请带上这个 task 调用 {call} 获取这一句。",
+  "agents.check.rulesFile": "判断前请先阅读 {file}。",
+  "agents.check.rulesFileUnread": "这次交回的结果都没有保留：交回结果前须先阅读核对规则。",
   "agents.check.rulesOnlyTask":
     "这次交回的结果都没有保留：task {task} 只给出了规则，没有给出句子。请带上这个 task 调用 {call} 获取句子。",
   "agents.check.rulesPart":

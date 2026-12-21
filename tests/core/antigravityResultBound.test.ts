@@ -9,6 +9,7 @@
  * - Other programs (`claude-code`, `codex`, `opencode`, unlisted) keep their exact bounds and
  *   byte-identical requests and tool results.
  */
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Core } from "../../src/core";
@@ -44,8 +45,9 @@ import { type AgentLaunch, ALL_SHARED_ID } from "../../src/core/api";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
+import { readRulesFileIfPrompted } from "../helpers/checkRuleParts";
 import { checkingModel } from "../helpers/checks";
-import { ownAiWithFiles } from "../helpers/conversationFilesOn";
+import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
@@ -852,8 +854,12 @@ describe("Antigravity host result bound (#4339)", () => {
                 break;
               }
               if (client === "antigravity") {
-                expect(ruleParts.length).toBe(2);
-                expect(ruleParts.join("\n")).toBe(
+                expect(ruleParts).toEqual([]);
+                expect(first.parsed.how).toBe("Read check-rules.txt before you judge.");
+                const folder = filesFolderOf(request);
+                expect(folder).toBeTruthy();
+                const fileText = await readFile(join(folder ?? "", "check-rules.txt"), "utf8");
+                expect(fileText).toBe(
                   rulesText({
                     given: false,
                     folderId: null,
@@ -864,7 +870,7 @@ describe("Antigravity host result bound (#4339)", () => {
                     ...(files && { conversationFiles: true }),
                   }),
                 );
-                expect(first.parsed.how).toBe(RULES_GIVEN);
+                readRulesFileIfPrompted(first.parsed.how, request);
               }
               let task = first.parsed.task;
               let batch = first.parsed.sentences;
@@ -1001,7 +1007,9 @@ describe("Antigravity host result bound (#4339)", () => {
         claudeCheck.seenSentences.map((s) => ({ n: s.n, text: s.text })),
       );
       expect(agyCheck.seenSentences).toHaveLength(30);
-      expect(agyCheck.totalCalls).toBeGreaterThan(claudeCheck.totalCalls);
+      // With check-rules.txt (#4875), Antigravity draws its first sentences on call 1 too, taking
+      // the same number of tool calls as Claude Code while staying within 10,000 bytes per result.
+      expect(agyCheck.totalCalls).toBe(claudeCheck.totalCalls);
       // Claude Code starts with 3 sentences and pages in tens (3, 10, 10, 7 -> 4 reports, never
       // clipped to Antigravity's bound), and its Note prompt keeps the exact check_this_note guidance.
       expect(claudeCheck.checkCalls).toBe(2);
@@ -1504,8 +1512,9 @@ describe("Antigravity host result bound (#4339)", () => {
       }
       expect(fallbackOffer).not.toBeNull();
 
-      // 5. Stop mid-rules-parts in a Note conversation: Turn 1 stops after Part 1 of 2; Turn 2
-      // starts again from Part 1 of 2 and never hands out sentences before Part 2 lands.
+      // 5. Stop mid-rules-parts fallback in a Note conversation: Turn 1 reports without reading
+      // check-rules.txt, receives Part 1 of 2, and stops; Turn 2 starts fresh and still enforces
+      // reading the rules before landing marks.
       const stopMindId = await seedNoteSentences(
         core,
         "Stop Mid Rules Note",
@@ -1527,16 +1536,33 @@ describe("Antigravity host result bound (#4339)", () => {
         expect(prompt).not.toContain("<preloaded-check-data>");
         const agent = await connectLegacyAgent(request.server as AgentLaunch);
         try {
-          const part1 = expectInsideAntigravityBound<AgentCheckTask>(
+          const initial = expectInsideAntigravityBound<AgentCheckTask>(
             await agent.callTool({
               name: "check_mind_yourself",
               arguments: { mindId: stopMindId },
             }),
+            "stop-turn initial",
+          );
+          expect(initial.parsed.sentences.length).toBeGreaterThan(0);
+          expect(initial.parsed.how).toBe("Read check-rules.txt before you judge.");
+          const part1 = expectInsideAntigravityBound<AgentReported>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: stopMindId,
+                task: initial.parsed.task,
+                results: initial.parsed.sentences.map((s) => ({
+                  n: s.n,
+                  verdict: "not found",
+                  cites: [],
+                })),
+              },
+            }),
             "stop-turn part 1",
           );
-          expect(part1.parsed.sentences).toEqual([]);
+          expect(part1.parsed.marked).toBe(0);
           expect(part1.parsed.more).toContain("Part 1 of 2");
-          stopTurnPart1How = part1.parsed.how;
+          stopTurnPart1How = part1.parsed.how ?? "";
           // Stop the conversation turn between Part 1 and Part 2.
           await core.stopInNote(turn1ConvId);
         } finally {
@@ -1556,20 +1582,36 @@ describe("Antigravity host result bound (#4339)", () => {
       }
       expect(stopTurnPart1How.length).toBeGreaterThan(0);
 
-      // Turn 2 on the same conversation must start again from Part 1 of 2 (never hand out sentences first).
+      // Turn 2 on the same conversation still enforces rules reading and starts parts again from Part 1 of 2.
       let restartedParts: string[] = [];
       let restartedSentenceCount = 0;
       runHandler = async (request) => {
         const agent = await connectLegacyAgent(request.server as AgentLaunch);
         try {
-          const p1 = expectInsideAntigravityBound<AgentCheckTask>(
+          const first = expectInsideAntigravityBound<AgentCheckTask>(
             await agent.callTool({
               name: "check_mind_yourself",
               arguments: { mindId: stopMindId },
             }),
+            "after-stop initial",
+          );
+          expect(first.parsed.how).toBe("Read check-rules.txt before you judge.");
+          const p1 = expectInsideAntigravityBound<AgentReported>(
+            await agent.callTool({
+              name: "report_check",
+              arguments: {
+                mindId: stopMindId,
+                task: first.parsed.task,
+                results: first.parsed.sentences.map((s) => ({
+                  n: s.n,
+                  verdict: "not found",
+                  cites: [],
+                })),
+              },
+            }),
             "after-stop part 1",
           );
-          expect(p1.parsed.sentences).toEqual([]);
+          expect(p1.parsed.marked).toBe(0);
           expect(p1.parsed.more).toContain("Part 1 of 2");
           expect(p1.parsed.how).toBe(stopTurnPart1How);
 
@@ -1582,7 +1624,7 @@ describe("Antigravity host result bound (#4339)", () => {
           );
           expect(p2.parsed.sentences).toEqual([]);
           expect(p2.parsed.more).toContain("Part 2 of 2");
-          restartedParts = [p1.parsed.how, p2.parsed.how];
+          restartedParts = [p1.parsed.how ?? "", p2.parsed.how];
 
           const batch = expectInsideAntigravityBound<AgentCheckTask>(
             await agent.callTool({

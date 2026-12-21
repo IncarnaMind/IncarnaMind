@@ -70,6 +70,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
   fileOf?(conversationId: string, documentId: string): string | null;
   /** Every Document the conversation has had laid out (#4392). */
   documentsLaidOut?(conversationId: string): readonly { documentId: string; name: string }[];
+  /** Writes or refreshes `check-rules.txt` beside `library/` when needed (#4875). */
+  writeCheckRules?(conversationId: string, text: string, version: string): Promise<string | null>;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 

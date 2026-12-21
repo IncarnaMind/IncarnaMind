@@ -47,7 +47,7 @@ export const shape: LiveShape = {
   dryRun: {
     priority: 30,
     matchNote: (promptText) => CHECK_RE.test(promptText),
-    async handleNote({ session, sessionId, mindId, zh, emitReply, helpers }) {
+    async handleNote({ session, sessionId, mindId, zh, isClaudeCli, emitReply, helpers }) {
       if (!session.mcp) return;
       const indexPath = join(session.cwd, "library", "INDEX.txt");
       const files: { file: string; lines: string[] }[] = [];
@@ -87,6 +87,14 @@ export const shape: LiveShape = {
       for (let parts = 0; parts < 8 && RULE_PART.test(String(checked.more ?? "")); parts++) {
         if (Array.isArray(checked.sentences) && checked.sentences.length > 0) break;
         checked = await session.mcp.callTool("check_mind_yourself", { mindId, task: checked.task });
+      }
+      if (String(checked.how ?? "").includes("check-rules.txt")) {
+        helpers.reportFileAction(
+          sessionId,
+          "read",
+          join(session.cwd, "check-rules.txt"),
+          isClaudeCli,
+        );
       }
       if (Array.isArray(checked.passages) && checked.passages.length > 0) {
         await helpers.handlePreloadedCheck(session, sessionId, { ...checked, mindId }, emitReply);

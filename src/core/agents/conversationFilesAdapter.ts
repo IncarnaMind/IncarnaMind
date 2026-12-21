@@ -88,6 +88,8 @@ export interface LaidOutConversationRecord {
 export interface ConversationFilesAdapter {
   readonly bounds?: ConversationFilesBounds;
   resolveTarget?(conversationKey: string): Promise<ConversationFilesTarget | null>;
+  /** Writes or refreshes `check-rules.txt` beside `library/`; returns its filename or null (#4875). */
+  writeCheckRules?(conversationKey: string, text: string, version: string): Promise<string | null>;
   sync(
     conversationKey: string,
     items: readonly ConversationFileSyncItem[],

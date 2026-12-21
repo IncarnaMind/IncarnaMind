@@ -2492,6 +2492,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       doingCall: (of, tool, summary, documentIds) => doingCall(of, tool, summary, documentIds),
       keepsDoing,
       remainingDoing: (of) => remainingDoing(of),
+      conversationFolder: front.folder,
+      onCheckRulesRead: () => sessions.checkRules(conversation.id).recordRead(),
     });
     let activeGrant: ConversationTurnGrant | null = null;
     const replyWriting = createReplyWritingController<Taken>({
@@ -2631,6 +2633,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           if (step.kind === "compacted") {
             current.compacted = true;
             current.tracker.resetOnCompaction();
+            sessions.checkRules(conversation.id).reset();
           }
           current.doing = compacting ? { kind: "compacting" } : remainingDoing(current);
         }
@@ -3493,6 +3496,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...((current ?? latest).scope && { scope: (current ?? latest).scope }),
         allDocuments: convFiles.isAllDocumentsTurn(turn),
       })),
+      checkRules: sessions.checkRules(conversation.id),
       ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
       ...(convFiles.isAllDocumentsTurn(turn) && { allDocuments: true }),

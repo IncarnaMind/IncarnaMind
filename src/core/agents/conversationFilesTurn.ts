@@ -1,4 +1,5 @@
 import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
+import { isCheckRulesPath } from "./checkRulesFile";
 import { resolveLibraryLook } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
@@ -66,6 +67,8 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   doingCall(of: TTurn, tool: AgentToolName, summary: string, documentIds?: readonly string[]): void;
   keepsDoing(of: TTurn): boolean;
   remainingDoing(of: TTurn): NoteDoing | null;
+  conversationFolder?: string | null;
+  onCheckRulesRead?(): void;
 }) {
   const byTurn = new WeakMap<TTurn, TurnFileReadState>();
   const mirrored = new Map<
@@ -90,6 +93,18 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   const isInFolderLook = (action: NoteAction): boolean =>
     (action.kind === "read" || action.kind === "find" || action.kind === "list") &&
     action.inFolder === true;
+
+  const isCheckRulesReadStep = (step: OwnAiProgress): boolean => {
+    if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
+      return false;
+    }
+    const savedRoots = deps.files.roots?.(deps.conversationId) ?? [];
+    const roots =
+      deps.conversationFolder && !savedRoots.includes(deps.conversationFolder)
+        ? [...savedRoots, deps.conversationFolder]
+        : savedRoots;
+    return isCheckRulesPath(step.action.value, roots, step.action.inFolder === true);
+  };
 
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
     if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
@@ -127,7 +142,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
 
   return {
     isMirroredRead(step: OwnAiProgress): boolean {
-      return lookupStep(step) !== null;
+      return lookupStep(step) !== null || isCheckRulesReadStep(step);
     },
 
     actionFor(action: NoteAction): NoteAction {
@@ -138,6 +153,19 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
 
     handleOwn(now: TTurn, step: Extract<OwnAiProgress, { kind: "own" }>): boolean {
       if (!deps.files) return false;
+      if (isCheckRulesReadStep(step)) {
+        const priorOwn = deps.ownSteps.get(step.id);
+        if (priorOwn) {
+          const idx = priorOwn.of.steps.indexOf(priorOwn.step);
+          if (idx >= 0) priorOwn.of.steps.splice(idx, 1);
+          deps.ownSteps.delete(step.id);
+          if (priorOwn.of === now && !deps.keepsDoing(now)) {
+            now.doing = deps.remainingDoing(now);
+          }
+        }
+        if (!step.preview && step.state === "done") deps.onCheckRulesRead?.();
+        return true;
+      }
       const existing = mirrored.get(step.id);
       const target = existing?.target ?? lookupStep(step);
       if (!target) {

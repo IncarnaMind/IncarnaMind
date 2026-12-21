@@ -9,6 +9,7 @@ import type {
 } from "../core/agents/conversationFilesAdapter";
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import { createSliceYielder } from "../core/sliceYielder";
+import { createCheckRulesWriter } from "./conversationFilesCheckRules";
 import {
   prepareSyncItems,
   syncFilesSliced,
@@ -104,6 +105,17 @@ export function createConversationFilesStore(
       if (closed) return Promise.resolve(null);
       return work.track(resolveTarget(conversationKey));
     },
+
+    writeCheckRules: createCheckRulesWriter({
+      isClosed: () => closed,
+      knownKeys,
+      enqueue,
+      enqueueFolder,
+      resolveFolder,
+      currentRoot,
+      work,
+      log: options.log,
+    }),
 
     sync(
       conversationKey: string,

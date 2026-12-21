@@ -2,6 +2,7 @@ import { lstat, readdir, realpath, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import { removeCheckRulesFile } from "./conversationFilesCheckRules";
 import {
   errorCode,
   isCandidateMirroredDir,
@@ -307,6 +308,8 @@ export async function removeMirroredFolder(
   ) {
     await removeManifestFile(folder);
   }
+  if (!anySkipped && !options?.manifestOnly && (await removeCheckRulesFile(folder, options?.log)))
+    anyRemoved = true;
   if (sawUnverified && logs) {
     if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
       options?.loggedUnverifiedFolders?.add(checked.realFolder);

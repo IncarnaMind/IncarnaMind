@@ -2671,6 +2671,178 @@ describe("Antigravity warm ACP server pool (#4213)", () => {
       expect(sn.cwd).toBe(sn.processCwd);
     }
   }, 30_000);
+
+  // protects=recorded Antigravity 1.6.1 read_file ACP frames (tool_call in_progress + tool_call_update completed with rawInput.path and no locations) map to completed in-folder read steps for both library/INDEX.txt and check-rules.txt (#4875); fails_when=Antigravity file reads stop producing completed read steps naming the path
+  it("maps recorded Antigravity 1.6.1 read_file ACP frames to completed in-folder read steps", async () => {
+    const dir = await makeTempDir("incarnamind-agy-readfile-");
+    const cwd = join(dir, "conv");
+    await mkdir(join(cwd, "library"), { recursive: true });
+    const realCwd = realpathSync(cwd);
+    const indexAbs = join(realCwd, "library", "INDEX.txt");
+    const rulesAbs = join(realCwd, "check-rules.txt");
+
+    const cli = await writeFakeCli(
+      dir,
+      "fake-agy-read.mjs",
+      `
+      import { createInterface } from "node:readline";
+      if (process.argv.includes("--version")) { console.log("1.6.1"); process.exit(0); }
+      const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...obj }) + "\\n");
+      createInterface({ input: process.stdin }).on("line", (line) => {
+        if (!line.trim()) return;
+        const msg = JSON.parse(line);
+        if (msg.method === "initialize") {
+          send({
+            id: msg.id,
+            result: {
+              protocolVersion: 1,
+              agentInfo: { name: "Antigravity ACP Server", version: "1.6.1" },
+              agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {}, load: {} } },
+            },
+          });
+        } else if (msg.method === "session/new") {
+          send({
+            id: msg.id,
+            result: {
+              sessionId: "agy-read-1",
+              modes: { currentModeId: "default", availableModes: [{ id: "default", name: "Default" }] },
+            },
+          });
+        } else if (msg.method === "session/set_mode") {
+          send({ id: msg.id, result: {} });
+        } else if (msg.method === "session/prompt") {
+          // Recorded agy 1.6.1 read_file frames: tool_call in_progress + tool_call_update completed,
+          // rawInput.path holds the absolute path and no locations field is sent.
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-read-1",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "rf-index",
+                name: "read_file",
+                kind: "read",
+                status: "in_progress",
+                title: "File library/INDEX.txt",
+                rawInput: { path: ${JSON.stringify(indexAbs)} },
+              },
+            },
+          });
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-read-1",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "rf-index",
+                name: "read_file",
+                kind: "read",
+                status: "completed",
+                title: "File library/INDEX.txt",
+                rawInput: { path: ${JSON.stringify(indexAbs)} },
+                content: [
+                  {
+                    type: "content",
+                    content: { type: "text", text: "Showing lines 1-16 of 16\\nIncarnaMind Library index" },
+                  },
+                ],
+              },
+            },
+          });
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-read-1",
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "rf-rules",
+                name: "read_file",
+                kind: "read",
+                status: "in_progress",
+                title: "File check-rules.txt",
+                rawInput: { path: ${JSON.stringify(rulesAbs)} },
+              },
+            },
+          });
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-read-1",
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "rf-rules",
+                name: "read_file",
+                kind: "read",
+                status: "completed",
+                title: "File check-rules.txt",
+                rawInput: { path: ${JSON.stringify(rulesAbs)} },
+                content: [
+                  {
+                    type: "content",
+                    content: { type: "text", text: "Showing lines 1-40 of 40\\nJudge every sentence below..." },
+                  },
+                ],
+              },
+            },
+          });
+          send({
+            method: "session/update",
+            params: {
+              sessionId: "agy-read-1",
+              update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Read both." } },
+            },
+          });
+          send({ id: msg.id, result: { stopReason: "end_turn" } });
+        }
+      });
+      `,
+    );
+
+    const steps: OwnAiProgress[] = [];
+    const end = await runAntigravityConversation({
+      path: cli,
+      version: "1.6.1",
+      cwd,
+      server: DUMMY_SERVER,
+      instructions: "Be brief.",
+      prompt: "Read files.",
+      session: null,
+      kept: async () => undefined,
+      own: { ask: async () => "deny" },
+      progress: (step) => steps.push(step),
+      signal: AbortSignal.timeout(10_000),
+      maxBytes: 1024 * 1024,
+      stallMs: 10_000,
+    });
+
+    expect(end).toEqual({ kind: "finished", reply: "Read both." });
+    const readSteps = steps.filter(
+      (step): step is Extract<OwnAiProgress, { kind: "own" }> =>
+        step.kind === "own" && step.action.kind === "read",
+    );
+    expect(readSteps).toEqual([
+      expect.objectContaining({
+        id: "rf-index",
+        state: "going",
+        action: { kind: "read", value: "library/INDEX.txt", inFolder: true },
+      }),
+      expect.objectContaining({
+        id: "rf-index",
+        state: "done",
+        action: { kind: "read", value: "library/INDEX.txt", inFolder: true },
+      }),
+      expect.objectContaining({
+        id: "rf-rules",
+        state: "going",
+        action: { kind: "read", value: "check-rules.txt", inFolder: true },
+      }),
+      expect.objectContaining({
+        id: "rf-rules",
+        state: "done",
+        action: { kind: "read", value: "check-rules.txt", inFolder: true },
+      }),
+    ]);
+  }, 20_000);
 });
 
 describe("Real installed Antigravity CLI wire test (initialize only, no model call)", () => {

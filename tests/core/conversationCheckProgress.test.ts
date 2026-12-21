@@ -239,13 +239,15 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
 
       const run = makeRunner(async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
-        const { page: first } = await drawPastRuleParts(async (task) =>
-          structured<DrawnTaskResult>(
-            await agent.callTool({
-              name: "check_mind_yourself",
-              arguments: { mindId, ...(task && { task }) },
-            }),
-          ),
+        const { page: first } = await drawPastRuleParts(
+          async (task) =>
+            structured<DrawnTaskResult>(
+              await agent.callTool({
+                name: "check_mind_yourself",
+                arguments: { mindId, ...(task && { task }) },
+              }),
+            ),
+          request,
         );
         let task = first.task;
         let current = first.sentences;
@@ -307,13 +309,15 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
 
     const run = makeRunner(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
-      const { page: first } = await drawPastRuleParts(async (task) =>
-        structured<DrawnTaskResult>(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId, ...(task && { task }) },
-          }),
-        ),
+      const { page: first } = await drawPastRuleParts(
+        async (task) =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, ...(task && { task }) },
+            }),
+          ),
+        request,
       );
       page1Task = first.task;
       const again1Raw = await agent.callTool({
@@ -612,13 +616,15 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
       expect(handed.refused).toBe(false);
       const wbMindId = (handed.given as { mindId: string }).mindId;
 
-      const { page: first } = await drawPastRuleParts(async (task) =>
-        structured<DrawnTaskResult>(
-          await agent.callTool({
-            name: "check_mind_yourself",
-            arguments: { mindId: wbMindId, ...(task && { task }) },
-          }),
-        ),
+      const { page: first } = await drawPastRuleParts(
+        async (task) =>
+          structured<DrawnTaskResult>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: wbMindId, ...(task && { task }) },
+            }),
+          ),
+        request,
       );
       firstTask = first.task;
       firstCells = first.sentences.filter((s) => s.cell !== undefined).length;

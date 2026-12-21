@@ -233,7 +233,13 @@ import {
 } from "./askedChecks";
 import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
-import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
+import { createPendingRulesFiles } from "./checkRulesFile";
+import {
+  checkRulesCallbacks,
+  createCheckRulesTracker,
+  type RulesFileChoice,
+  type RulesWay,
+} from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
 import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
@@ -584,8 +590,11 @@ export function createAgentAccess(
     ...(conversationFiles && {
       conversationFiles: true,
       libraryDir: () => grant.libraryDir?.() ?? null,
+      ...(grant.writeCheckRules && { writeCheckRules: grant.writeCheckRules }),
+      ...(grant.checkRules && { checkRules: grant.checkRules }),
     }),
   });
+  const pendingRulesFiles = createPendingRulesFiles();
 
   const howFor = rulesTracker.howFor;
 
@@ -2239,7 +2248,7 @@ export function createAgentAccess(
     every: boolean,
     build: (part: DrawnPart) => object,
     page: (part: DrawnPart) => object,
-    howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string,
+    howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string | Promise<string>,
     includeUnchangedSheets = false,
     onTask?: (task: string) => void,
     conversation?: {
@@ -2333,7 +2342,7 @@ export function createAgentAccess(
             : undefined;
         const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
         const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-        const how = howOf({
+        const how = await howOf({
           framed: peeked.value.framed === true,
           sheets: sheets !== undefined && sheets.length > 0,
           rows: rowsAsked(sentSheets, sentSheetFraming),
@@ -2686,7 +2695,7 @@ export function createAgentAccess(
           : undefined;
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
-      const how = howOf({
+      const how = await howOf({
         framed: drawn.value.framed === true,
         sheets: sheets !== undefined && sheets.length > 0,
         rows: rowsAsked(sentSheets, sentSheetFraming),
@@ -6070,6 +6079,7 @@ export function createAgentAccess(
             if (!silentPreload) {
               preloadOffer.clearPendingFor(mind.id);
               conversationHeld.delete(mind.id);
+              pendingRulesFiles.forgetMind(mind.id);
               giveBackHeldTasks(tasksGiven, share, deps.giveBack);
               heldTasks.delete(mind.id);
               shareChanged("given-back");
@@ -6101,6 +6111,13 @@ export function createAgentAccess(
               );
             };
             let sent: JudgingRules | undefined;
+            let rulesFile: RulesFileChoice | undefined;
+            const useRulesFile =
+              isConversation &&
+              !silentPreload &&
+              grant.front.purpose?.kind !== "check" &&
+              !afterAlone &&
+              !rulesTracker.hasPendingPart(carried);
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
               folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
@@ -6109,8 +6126,12 @@ export function createAgentAccess(
               way: afterAlone ? "afterAlone" : "call",
               isConversation,
               withPassages: Boolean(isConversation && silentPreload),
+              useRulesFile,
               onSent: (nextSent) => {
                 sent = nextSent;
+              },
+              onRulesFile: (nextFile) => {
+                rulesFile = nextFile;
               },
             });
             const drawn = await drawShared(
@@ -6200,6 +6221,14 @@ export function createAgentAccess(
                   ? packDrawn(mind.id, pairing.id, drawn.value, share.left, buildDrawn)
                   : { mindId: mind.id, title, task, sentences, how: t("agents.check.allGiven") };
               if (isConversation && !silentPreload && sentences.length > 0) {
+                if (rulesFile) {
+                  pendingRulesFiles.remember(task, {
+                    mindId: mind.id,
+                    ...rulesFile,
+                    again: input?.again === true,
+                    ...(onlyQueries !== undefined && { onlyQueries }),
+                  });
+                }
                 if (onlyNarrow) conversationHeld.setOnlyScope(task, onlyNarrow);
                 if (!writeCheck) {
                   conversationHeld.set(mind.id, {
@@ -6393,6 +6422,55 @@ export function createAgentAccess(
               "invalid",
               t("agents.check.rulesOnlyTask", { task, call: rulesOnly }),
             );
+          }
+          const rulesFileCheck = pendingRulesFiles.resolve(
+            task,
+            grant?.kind === "conversation" ? grant.checkRules : undefined,
+          );
+          if (rulesFileCheck.kind === "read") {
+            rulesTracker.markGiven(mind.id, rulesFileCheck.entry.sent);
+          } else if (rulesFileCheck.kind === "unread") {
+            if (share) {
+              deps.giveBack(task, share);
+              const idx = tasksGiven.indexOf(task);
+              if (idx >= 0) tasksGiven.splice(idx, 1);
+              if (heldTasks.get(mind.id) === task) heldTasks.delete(mind.id);
+              conversationHeld.delete(mind.id);
+              shareChanged("given-back");
+            }
+            const callAgain = callFor(rulesFileCheck.entry.again);
+            const singleResult: AgentReported & { task: string; how: string; more: string } = {
+              mindId: mind.id,
+              title: clipLabel(mindName(mind)),
+              marked: 0,
+              unconfirmed: [],
+              unreported: [],
+              next: t("agents.check.rulesFileUnread"),
+              task: "",
+              how: rulesFileCheck.entry.fullRules,
+              more: t("agents.check.rulesAlone", { call: callAgain }),
+            };
+            const delivered = rulesTracker.deliverAlone({
+              mindId: mind.id,
+              rules: rulesFileCheck.entry.fullRules,
+              sent: rulesFileCheck.entry.sent,
+              from: undefined,
+              call: callAgain,
+              singleResult,
+            });
+            if (rulesFileCheck.entry.onlyQueries !== undefined) {
+              conversationHeld.rememberRulesOnly(
+                delivered.result.task,
+                rulesFileCheck.entry.onlyQueries,
+              );
+            }
+            return {
+              result: delivered.result,
+              count: 0,
+              documentIds: [],
+              effects,
+              rules: delivered.rules,
+            };
           }
           const liveRefreshed =
             grant?.kind === "conversation" && grant.lookupFile
