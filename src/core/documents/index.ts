@@ -77,7 +77,7 @@ import type {
   UnreadFile,
 } from "../api";
 import { ownFileKinds } from "../api";
-import { EmbeddingUnavailableError, type SearchEmbedder } from "../embedding/active";
+import type { SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
@@ -101,7 +101,7 @@ import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
 import { SLOT_COLUMNS } from "./embeddingSlots";
-import { createEmbeddingCoordinator } from "./embeddingSwitch";
+import { createEmbeddingCoordinator, embedQueryVector } from "./embeddingSwitch";
 import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
@@ -2752,31 +2752,13 @@ export function createDocuments(options: DocumentsOptions) {
    * embeddings are off (nothing is loaded), or the model isn't ready, or
    * fails. A vector search throws instead.
    */
-  async function queryVector(
+  const queryVector = (
     query: string,
     mode: SearchMode,
     background = false,
-  ): Promise<Float32Array | null> {
-    const unavailable = () => {
-      if (mode === "vector") throw model.notReadyError();
-      return null;
-    };
-    if (!model.enabled()) {
-      if (mode === "vector") {
-        throw new InvalidInputError({ key: "error.provider.embeddingsOff" });
-      }
-      return null;
-    }
-    if (!(await (model.loadForQuery ? model.loadForQuery() : model.load()))) return unavailable();
-    try {
-      return await model.embedQuery(query, background);
-    } catch (error) {
-      if (error instanceof EmbeddingUnavailableError) return unavailable();
-      if (mode === "vector") throw error;
-      console.error(error);
-      return null;
-    }
-  }
+    retryOnFlip = true,
+  ): Promise<Float32Array | null> =>
+    embedQueryVector(model, query, mode, () => closed, background, retryOnFlip);
 
   /** SQL for the live, not missing sources `d` with Passages to search: of all of them, or only of these. */
   function searchable(documentIds: readonly string[] | undefined) {

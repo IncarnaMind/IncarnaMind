@@ -285,6 +285,7 @@ export function createClosestPassages(ctx: {
     text: string,
     mode: "hybrid",
     silent: boolean,
+    retryOnFlip?: boolean,
   ) => Promise<Float32Array | null>;
   readonly state: () => {
     readonly model: {
@@ -311,7 +312,7 @@ export function createClosestPassages(ctx: {
       searchScope: ctx.searchScope,
       localQueryVector: async (text) => {
         if (model.isLocal?.() === false || ctx.state().closed) return null;
-        const vec = await ctx.queryVector(text, "hybrid", true);
+        const vec = await ctx.queryVector(text, "hybrid", true, false);
         return ctx.state().closed ? null : vec;
       },
       searchVectors: (vector, count, scope) => ctx.vectors.search(vector, count, scope),

@@ -15,6 +15,16 @@ import type { EmbeddingModel } from "./index";
 /** The data the "embeddings" flow sends to a cloud provider. */
 export const EMBEDDINGS_FLOW_SENDS = ["document-text", "queries"] as const;
 
+/** Public provider description when Document search embeddings are off. */
+export const OFF_EMBEDDING_PROVIDER: EmbeddingProvider = {
+  kind: "off",
+  baseUrl: null,
+  modelId: "",
+  hasApiKey: false,
+  dimensions: null,
+  service: null,
+};
+
 export type EmbeddingSwitchEvent = "reset" | "start-switch" | "cancel-switch";
 
 /**
@@ -144,4 +154,32 @@ export async function describeStoredProvider(
     dimensions: stored.dimensions,
     service: embeddingServiceFor(stored.kind, stored.baseUrl),
   };
+}
+
+/** Keychain secret name owned by each embedding slot; slot 0 keeps the original name. */
+export const keyNameForSlot = (slot: EmbeddingSlot): string =>
+  slot === 0 ? "embedding-provider:api-key" : "embedding-provider:api-key-b";
+
+/** Serializes async operations on one promise chain so slot flips and keychain writes never interleave. */
+export function createOrderQueue() {
+  let tail: Promise<void> = Promise.resolve();
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const next = tail.then(run, run);
+    tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  };
+}
+
+/** Calls each listener, logging any error so later listeners still run. */
+export function notifyListeners<T>(listeners: ReadonlySet<(arg: T) => void>, arg: T): void {
+  for (const listener of listeners) {
+    try {
+      listener(arg);
+    } catch (failure) {
+      console.error(failure);
+    }
+  }
 }

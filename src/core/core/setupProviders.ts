@@ -46,8 +46,20 @@ export function setupProviders(ctx: Stage4) {
     if (reason) {
       const progress = documents.embeddingProgress();
       if (progress.done >= progress.total) {
-        if (embedding.isSwitching()) await embedding.completeSwitch();
-        else embedding.endRebuild();
+        if (embedding.isSwitching()) {
+          if (!(await embedding.completeSwitch()) && embedding.isSwitching()) {
+            const current = documents.embeddingProgress();
+            const previous = await embedding.previousProvider();
+            rebuild = {
+              reason: embedding.rebuildReason() ?? reason,
+              ...current,
+              previous,
+              canRevert: embedding.canRevert(),
+            };
+          }
+        } else {
+          embedding.endRebuild();
+        }
       } else if (embedding.isSwitching()) {
         const previous = await embedding.previousProvider();
         rebuild = { reason, ...progress, previous, canRevert: embedding.canRevert() };

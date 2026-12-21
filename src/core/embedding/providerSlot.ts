@@ -138,6 +138,9 @@ export function createApiProvider(deps: ApiProviderDeps): ProviderModel {
     if (blockedByPolicy()) throw new EmbeddingUnavailableError("Unavailable.");
     try {
       const apiKey = await key();
+      if (inUse.signal.aborted || signal.aborted || blockedByPolicy()) {
+        throw new EmbeddingUnavailableError("Stopped.");
+      }
       if (service) await consent.ensure("embeddings", service, undefined, { background });
       const result = await send(apiKey);
       if (deps.isPrimary() && deps.getError() !== null) deps.setError(null);

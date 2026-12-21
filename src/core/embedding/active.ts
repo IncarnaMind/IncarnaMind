@@ -42,11 +42,15 @@ import {
   testEmbeddingProviderInput,
 } from "./testConnection";
 import {
+  createOrderQueue,
   describeStoredProvider,
   EMBEDDINGS_FLOW_SENDS,
   type EmbeddingSwitchEvent,
   EmbeddingUnavailableError,
   isRebuildReason,
+  keyNameForSlot,
+  notifyListeners,
+  OFF_EMBEDDING_PROVIDER,
   type ProviderModel,
   parseStoredBuilding,
   parseStoredProvider,
@@ -66,10 +70,6 @@ const BUILDING_VALUE = "embeddingBuilding";
 const DRAIN_SLOT_VALUE = "embeddingDrainSlot";
 const LOCAL_ONLY_VALUE = "localOnly";
 const REBUILD_VALUE = "embeddingRebuild";
-const SLOT_KEY_NAME: Record<EmbeddingSlot, string> = {
-  0: "embedding-provider:api-key",
-  1: "embedding-provider:api-key-b",
-};
 
 export function createActiveEmbedding(options: {
   builtIn: EmbeddingModel;
@@ -87,9 +87,8 @@ export function createActiveEmbedding(options: {
   const switchListeners = new Set<(kind?: EmbeddingSwitchEvent) => void>();
   let error: ProviderError | null = null;
 
-  const keyNameFor = (slot: EmbeddingSlot) => SLOT_KEY_NAME[slot];
   const slotOwnKey = async (slot: EmbeddingSlot) =>
-    storedApiKey(await secrets.tryGet(keyNameFor(slot)));
+    storedApiKey(await secrets.tryGet(keyNameForSlot(slot)));
   const accountKeyOf = async (kind: ApiEmbeddingProviderKind): Promise<string | null> =>
     isHostedKind(kind) && options.accountKey ? options.accountKey(kind) : null;
   const localOnly = () => settings.readDeviceValue(LOCAL_ONLY_VALUE) === true;
@@ -106,19 +105,12 @@ export function createActiveEmbedding(options: {
     : null;
   const ownKey = () => slotOwnKey(activeSlot);
   const buildingOwnKey = () => slotOwnKey(otherSlot(activeSlot));
+  const inOrder = createOrderQueue();
+  let writingKeySlot: EmbeddingSlot | null = null;
   if (buildingRecord === null) {
-    void secrets.delete(keyNameFor(otherSlot(activeSlot))).catch(() => {});
+    void inOrder(() => secrets.delete(keyNameForSlot(otherSlot(activeSlot))).catch(() => {}));
   }
 
-  const notifyListeners = <T>(listeners: ReadonlySet<(arg: T) => void>, arg: T) => {
-    for (const listener of listeners) {
-      try {
-        listener(arg);
-      } catch (failure) {
-        console.error(failure);
-      }
-    }
-  };
   const notifyReady = () => notifyListeners(readyListeners, undefined);
   const notifySwitch = (kind: EmbeddingSwitchEvent) => notifyListeners(switchListeners, kind);
   const announceAll = () => {
@@ -145,7 +137,8 @@ export function createActiveEmbedding(options: {
       isPrimary: () => (building ?? inUse) === provider,
       isOutgoingQueryRole: () => building !== null && inUse === provider,
       isDisabled: () =>
-        building !== null && inUse === provider && buildingRecord?.inUseUnusable === true,
+        writingKeySlot === slot ||
+        (building !== null && inUse === provider && buildingRecord?.inUseUnusable === true),
       readOwnKey: () => slotOwnKey(slot),
       accountKey: accountKeyOf,
       readDimensions: () => {
@@ -227,7 +220,7 @@ export function createActiveEmbedding(options: {
     announceAll();
   }
 
-  function cancelSwitch(): void {
+  async function cancelSwitch(): Promise<void> {
     const prevBuilding = building;
     const abandonedSlot = otherSlot(activeSlot);
     building = null;
@@ -241,7 +234,7 @@ export function createActiveEmbedding(options: {
     if (prevBuilding && prevBuilding !== inUse) prevBuilding.release();
     notifySwitch("cancel-switch");
     announceAll();
-    void secrets.delete(keyNameFor(abandonedSlot)).catch(() => {});
+    await secrets.delete(keyNameForSlot(abandonedSlot));
   }
 
   function turnOff(): void {
@@ -267,29 +260,35 @@ export function createActiveEmbedding(options: {
   }
 
   async function completeSwitch(): Promise<boolean> {
-    if (!building || !buildingRecord || signal.aborted) return false;
-    const target = building;
-    const targetStored = buildingRecord.provider;
-    const oldInUse = inUse;
-    const oldSlot = activeSlot;
-    const nextSlot = otherSlot(activeSlot);
-    activeSlot = nextSlot;
-    inUse = target;
-    inUseStored = targetStored;
-    building = null;
-    buildingRecord = null;
-    settings.writeDeviceValues({
-      [ACTIVE_SLOT_VALUE]: nextSlot,
-      [PROVIDER_VALUE]: targetStored,
-      [BUILDING_VALUE]: null,
-      [REBUILD_VALUE]: null,
-      [DRAIN_SLOT_VALUE]: oldSlot,
+    const expected = building;
+    const expectedRecord = buildingRecord;
+    if (!expected || !expectedRecord || signal.aborted) return false;
+    return inOrder(async () => {
+      if (building !== expected || buildingRecord !== expectedRecord || signal.aborted)
+        return false;
+      const target = building;
+      const targetStored = buildingRecord.provider;
+      const oldInUse = inUse;
+      const oldSlot = activeSlot;
+      const nextSlot = otherSlot(activeSlot);
+      activeSlot = nextSlot;
+      inUse = target;
+      inUseStored = targetStored;
+      building = null;
+      buildingRecord = null;
+      settings.writeDeviceValues({
+        [ACTIVE_SLOT_VALUE]: nextSlot,
+        [PROVIDER_VALUE]: targetStored,
+        [BUILDING_VALUE]: null,
+        [REBUILD_VALUE]: null,
+        [DRAIN_SLOT_VALUE]: oldSlot,
+      });
+      if (oldInUse !== target) oldInUse.release();
+      notifySwitch("reset");
+      announceAll();
+      await secrets.delete(keyNameForSlot(oldSlot));
+      return true;
     });
-    if (oldInUse !== target) oldInUse.release();
-    notifySwitch("reset");
-    announceAll();
-    await secrets.delete(keyNameFor(oldSlot));
-    return true;
   }
 
   const keyFor = (parsed: Extract<ParsedEmbeddingInput, { choice: ApiEmbeddingChoice }>) =>
@@ -381,16 +380,16 @@ export function createActiveEmbedding(options: {
     const buildSlot = otherSlot(activeSlot);
     if (inUseAffected) inUse.release();
     if (building === null) {
-      await secrets.delete(keyNameFor(buildSlot));
+      await secrets.delete(keyNameForSlot(buildSlot));
       beginSwitch(null, reason, true);
       return true;
     }
     if (buildingAffected) {
-      await secrets.delete(keyNameFor(buildSlot));
       if (canCancelToInUse && !buildingRecord?.inUseUnusable) {
-        cancelSwitch();
+        await cancelSwitch();
         return true;
       }
+      await secrets.delete(keyNameForSlot(buildSlot));
       beginSwitch(null, reason, buildingRecord?.inUseUnusable === true || inUseAffected);
       return true;
     }
@@ -410,16 +409,7 @@ export function createActiveEmbedding(options: {
     canRevert,
 
     async provider(): Promise<EmbeddingProvider> {
-      if (!enabled()) {
-        return {
-          kind: "off",
-          baseUrl: null,
-          modelId: "",
-          hasApiKey: false,
-          dimensions: null,
-          service: null,
-        };
-      }
+      if (!enabled()) return OFF_EMBEDDING_PROVIDER;
       const chosen = buildingRecord ? buildingRecord.provider : inUseStored;
       const readKey = buildingRecord ? buildingOwnKey : ownKey;
       return describeStoredProvider(
@@ -456,78 +446,77 @@ export function createActiveEmbedding(options: {
       }
     },
 
-    async save(input: unknown): Promise<void> {
+    save(input: unknown): Promise<void> {
       const parsed = parseEmbeddingInput(input);
-      const wasOn = enabled();
-      if (parsed.kind === "off") {
-        await secrets.delete(keyNameFor(0));
-        await secrets.delete(keyNameFor(1));
-        if (wasOn) turnOff();
-        return;
-      }
-
-      const { targetStored, key, service, explicitApiKey } = await resolveNonOffEmbeddingInput(
-        parsed,
-        { refuseCloudInLocalMode, keyFor },
-      );
-
-      if (!wasOn) {
-        const slotKey = keyNameFor(activeSlot);
-        if (key?.own) await secrets.set(slotKey, key.apiKey);
-        else await secrets.delete(slotKey);
-        await secrets.delete(keyNameFor(otherSlot(activeSlot)));
-        inUseStored = targetStored;
-        const prev = inUse;
-        inUse = targetStored ? makeApiProvider(targetStored, activeSlot) : builtInModel;
-        building = null;
-        buildingRecord = null;
-        error = null;
-        settings.writeDeviceValues({
-          [PROVIDER_VALUE]: inUseStored,
-          [ENABLED_VALUE]: true,
-          [BUILDING_VALUE]: null,
-          [REBUILD_VALUE]: { reason: "provider-changed" },
-        });
-        if (service) consent.choose(["embeddings"], service);
-        if (prev !== inUse) prev.release();
-        notifySwitch("reset");
-        announceAll();
-        return;
-      }
-
-      const activeKeyName = keyNameFor(activeSlot);
-      const buildKeyName = keyNameFor(otherSlot(activeSlot));
-      const updateOwnKey = async (keyName: string) => {
-        if (key?.own) await secrets.set(keyName, key.apiKey);
-        else await secrets.delete(keyName);
-        if (service) consent.choose(["embeddings"], service);
-      };
-      if (building === null && sameStoredProvider(targetStored, inUseStored)) {
-        if (targetStored) await updateOwnKey(activeKeyName);
-        if (error !== null) setError(null);
-        else options.onChange();
-        return;
-      }
-      if (building !== null && sameStoredProvider(targetStored, buildingRecord?.provider ?? null)) {
-        if (targetStored) await updateOwnKey(buildKeyName);
-        if (error !== null) setError(null);
-        else options.onChange();
-        return;
-      }
-      if (
-        building !== null &&
-        sameStoredProvider(targetStored, inUseStored) &&
-        !buildingRecord?.inUseUnusable
-      ) {
-        if (explicitApiKey !== undefined) await secrets.set(activeKeyName, explicitApiKey);
-        if (service) consent.choose(["embeddings"], service);
-        cancelSwitch();
-        await secrets.delete(buildKeyName);
-        return;
-      }
-
-      await updateOwnKey(buildKeyName);
-      beginSwitch(targetStored, "provider-changed", buildingRecord?.inUseUnusable === true);
+      return inOrder(async () => {
+        const wasOn = enabled();
+        if (parsed.kind === "off") {
+          await secrets.delete(keyNameForSlot(0));
+          await secrets.delete(keyNameForSlot(1));
+          if (wasOn) turnOff();
+          return;
+        }
+        const { targetStored, key, service, explicitApiKey } = await resolveNonOffEmbeddingInput(
+          parsed,
+          { refuseCloudInLocalMode, keyFor },
+        );
+        const buildSlot = otherSlot(activeSlot);
+        const activeKeyName = keyNameForSlot(activeSlot);
+        const buildKeyName = keyNameForSlot(buildSlot);
+        const updateOwnKey = async (keyName: string) => {
+          if (key?.own) await secrets.set(keyName, key.apiKey);
+          else await secrets.delete(keyName);
+          if (service) consent.choose(["embeddings"], service);
+        };
+        if (!wasOn) {
+          await updateOwnKey(activeKeyName);
+          await secrets.delete(buildKeyName);
+          inUseStored = targetStored;
+          const prev = inUse;
+          inUse = targetStored ? makeApiProvider(targetStored, activeSlot) : builtInModel;
+          building = null;
+          buildingRecord = null;
+          error = null;
+          settings.writeDeviceValues({
+            [PROVIDER_VALUE]: inUseStored,
+            [ENABLED_VALUE]: true,
+            [BUILDING_VALUE]: null,
+            [REBUILD_VALUE]: { reason: "provider-changed" },
+          });
+          if (prev !== inUse) prev.release();
+          notifySwitch("reset");
+          announceAll();
+          return;
+        }
+        const refreshError = () => (error !== null ? setError(null) : options.onChange());
+        if (building === null && sameStoredProvider(targetStored, inUseStored)) {
+          if (targetStored) await updateOwnKey(activeKeyName);
+          return refreshError();
+        }
+        if (
+          building !== null &&
+          sameStoredProvider(targetStored, buildingRecord?.provider ?? null)
+        ) {
+          if (targetStored) await updateOwnKey(buildKeyName);
+          return refreshError();
+        }
+        if (
+          building !== null &&
+          sameStoredProvider(targetStored, inUseStored) &&
+          !buildingRecord?.inUseUnusable
+        ) {
+          if (explicitApiKey !== undefined) await secrets.set(activeKeyName, explicitApiKey);
+          if (service) consent.choose(["embeddings"], service);
+          return cancelSwitch();
+        }
+        writingKeySlot = buildSlot;
+        try {
+          await updateOwnKey(buildKeyName);
+        } finally {
+          writingKeySlot = null;
+        }
+        beginSwitch(targetStored, "provider-changed", buildingRecord?.inUseUnusable === true);
+      });
     },
 
     test: (input: unknown) =>
@@ -550,39 +539,45 @@ export function createActiveEmbedding(options: {
       notifyReady();
     },
 
-    async setLocalOnly(nextLocal: unknown): Promise<boolean> {
+    setLocalOnly(nextLocal: unknown): Promise<boolean> {
       if (typeof nextLocal !== "boolean") {
-        throw new InvalidInputError("“Keep everything on this computer” takes true or false.");
+        return Promise.reject(
+          new InvalidInputError("“Keep everything on this computer” takes true or false."),
+        );
       }
-      settings.writeDeviceValue(LOCAL_ONLY_VALUE, nextLocal);
-      if (!nextLocal || !enabled()) {
-        options.onChange();
-        return false;
-      }
-      const inUseCloud = serviceOfStored(inUseStored) !== null;
-      const buildingCloud =
-        building !== null && serviceOfStored(buildingRecord?.provider ?? null) !== null;
-      if (!inUseCloud && !buildingCloud) {
-        options.onChange();
-        return false;
-      }
-      if (inUseCloud) await secrets.delete(keyNameFor(activeSlot));
-      return retireToBuiltIn("local-mode", inUseCloud, buildingCloud, !inUseCloud);
+      return inOrder(async () => {
+        settings.writeDeviceValue(LOCAL_ONLY_VALUE, nextLocal);
+        if (!nextLocal || !enabled()) {
+          options.onChange();
+          return false;
+        }
+        const inUseCloud = serviceOfStored(inUseStored) !== null;
+        const buildingCloud =
+          building !== null && serviceOfStored(buildingRecord?.provider ?? null) !== null;
+        if (!inUseCloud && !buildingCloud) {
+          options.onChange();
+          return false;
+        }
+        if (inUseCloud) await secrets.delete(keyNameForSlot(activeSlot));
+        return retireToBuiltIn("local-mode", inUseCloud, buildingCloud, !inUseCloud);
+      });
     },
 
-    async accountGone(kind: string): Promise<boolean> {
-      if (!enabled()) return false;
-      const depends = async (c: StoredProvider | null, readOwn: () => Promise<string | null>) =>
-        c !== null &&
-        c.kind === kind &&
-        c.baseUrl === null &&
-        (await readOwn()) === null &&
-        (await accountKeyOf(c.kind)) === null;
-      const inUseGone = await depends(inUseStored, ownKey);
-      const buildingGone =
-        building !== null && (await depends(buildingRecord?.provider ?? null, buildingOwnKey));
-      if (!inUseGone && !buildingGone) return false;
-      return retireToBuiltIn("key-removed", inUseGone, buildingGone, inUseStored === null);
+    accountGone(kind: string): Promise<boolean> {
+      return inOrder(async () => {
+        if (!enabled()) return false;
+        const depends = async (c: StoredProvider | null, readOwn: () => Promise<string | null>) =>
+          c !== null &&
+          c.kind === kind &&
+          c.baseUrl === null &&
+          (await readOwn()) === null &&
+          (await accountKeyOf(c.kind)) === null;
+        const inUseGone = await depends(inUseStored, ownKey);
+        const buildingGone =
+          building !== null && (await depends(buildingRecord?.provider ?? null, buildingOwnKey));
+        if (!inUseGone && !buildingGone) return false;
+        return retireToBuiltIn("key-removed", inUseGone, buildingGone, inUseStored === null);
+      });
     },
 
     async olderKey(): Promise<"same" | "other" | null> {
@@ -594,10 +589,12 @@ export function createActiveEmbedding(options: {
       return account === own ? "same" : "other";
     },
 
-    async forgetOlderKey(): Promise<void> {
-      await secrets.delete(keyNameFor(buildingRecord ? otherSlot(activeSlot) : activeSlot));
-      if (error !== null) setError(null);
-      options.onChange();
+    forgetOlderKey(): Promise<void> {
+      return inOrder(async () => {
+        await secrets.delete(keyNameForSlot(buildingRecord ? otherSlot(activeSlot) : activeSlot));
+        if (error !== null) setError(null);
+        options.onChange();
+      });
     },
   };
 }

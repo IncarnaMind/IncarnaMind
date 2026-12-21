@@ -1022,4 +1022,384 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
       }
     }
   });
+
+  test("a slow keychain set during a switch never writes the new provider's key into the flipped provider's slot", async () => {
+    // Part A: Google finishes building while OpenAI's keychain write is still running.
+    {
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const embedder = createControlledEmbedder();
+      const embeddings = mockEmbeddingModels();
+      const backing = createMemoryKeychain();
+      let holdNextSet = false;
+      let setStarted: () => void = () => {};
+      const onSetStarted = new Promise<void>((resolve) => {
+        setStarted = resolve;
+      });
+      let releaseSet: () => void = () => {};
+      const keychain: CoreAdapters["keychain"] = {
+        protection: () => backing.protection(),
+        allowPlainText: () => backing.allowPlainText(),
+        get: (name) => backing.get(name),
+        set: async (name, secret) => {
+          if (holdNextSet) {
+            holdNextSet = false;
+            setStarted();
+            await new Promise<void>((resolve) => {
+              releaseSet = resolve;
+            });
+          }
+          await backing.set(name, secret);
+        },
+        delete: (name) => backing.delete(name),
+      };
+
+      const core = startCore(dataDir, {
+        embedder,
+        keychain,
+        createEmbeddingModel: embeddings.createEmbeddingModel,
+      });
+      try {
+        await turnOnEmbeddings(core);
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Plants.md", PLANTS),
+          await writeSourceFile(sources, "Markets.md", MARKETS),
+        ]);
+
+        // Start switching from built-in (slot 0) to Google (slot 1), held on passage embedding.
+        embeddings.hold();
+        await core.saveEmbeddingProvider({
+          kind: "google",
+          apiKey: "google-key",
+          modelId: "gemini-embedding-001",
+        });
+        await embeddings.passageRequests(1);
+
+        // Choose OpenAI ("sk-gamma") while Google is building, pausing its keychain write.
+        holdNextSet = true;
+        const saveThird = core.saveEmbeddingProvider({
+          kind: "openai",
+          apiKey: "sk-gamma",
+          modelId: "text-embedding-3-small",
+        });
+        await onSetStarted;
+
+        // Let Google finish embedding while OpenAI's keychain set is still running.
+        embeddings.release();
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        // Now finish OpenAI's keychain write and let OpenAI's build finish.
+        const settled = rebuildFinished(core);
+        releaseSet();
+        await saveThird;
+
+        // During or after the switch, no Google call ever uses OpenAI's key, and every OpenAI call uses sk-gamma.
+        await settled;
+        const googleCalls = embeddings.calls.filter((c) => c.spec.kind === "google");
+        const openAiCalls = embeddings.calls.filter((c) => c.spec.kind === "openai");
+        expect(googleCalls.every((c) => c.spec.apiKey === "google-key")).toBe(true);
+        expect(openAiCalls.length).toBeGreaterThan(0);
+        expect(openAiCalls.every((c) => c.spec.apiKey === "sk-gamma")).toBe(true);
+        expect((await core.getEmbeddingSettings()).provider.kind).toBe("openai");
+        expect((await core.getEmbeddingSettings()).error).toBeNull();
+        expect(await backing.get("embedding-provider:api-key")).toBeNull();
+        expect(await backing.get("embedding-provider:api-key-b")).toBe("sk-gamma");
+
+        const hits = await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 });
+        expect(hits[0]?.documentName).toBe("Plants");
+        expect(embeddings.calls.at(-1)?.spec).toMatchObject({
+          kind: "openai",
+          apiKey: "sk-gamma",
+        });
+      } finally {
+        core.close();
+      }
+    }
+
+    // Part B: Google flips to slot 1 while its old-slot delete is slow, and OpenAI saves concurrently:
+    // Google keeps "google-key" in slot 1 for queries, and OpenAI builds with "sk-gamma" in slot 0.
+    {
+      const dataDir = await createTempDataFolder();
+      const sources = await createTempDataFolder();
+      const embedder = createControlledEmbedder();
+      const embeddings = mockEmbeddingModels();
+      const backing = createMemoryKeychain();
+      let holdDeleteFor: string | null = null;
+      let deleteStarted: () => void = () => {};
+      const onDeleteStarted = new Promise<void>((resolve) => {
+        deleteStarted = resolve;
+      });
+      let releaseDelete: () => void = () => {};
+      const keychain: CoreAdapters["keychain"] = {
+        protection: () => backing.protection(),
+        allowPlainText: () => backing.allowPlainText(),
+        get: (name) => backing.get(name),
+        set: (name, secret) => backing.set(name, secret),
+        delete: async (name) => {
+          if (holdDeleteFor === name) {
+            holdDeleteFor = null;
+            deleteStarted();
+            await new Promise<void>((resolve) => {
+              releaseDelete = resolve;
+            });
+          }
+          await backing.delete(name);
+        },
+      };
+
+      const core = startCore(dataDir, {
+        embedder,
+        keychain,
+        createEmbeddingModel: embeddings.createEmbeddingModel,
+      });
+      try {
+        await turnOnEmbeddings(core);
+        await addAndProcess(core, [
+          await writeSourceFile(sources, "Plants.md", PLANTS),
+          await writeSourceFile(sources, "Markets.md", MARKETS),
+        ]);
+
+        embeddings.hold();
+        await core.saveEmbeddingProvider({
+          kind: "google",
+          apiKey: "google-key",
+          modelId: "gemini-embedding-001",
+        });
+        await embeddings.passageRequests(1);
+
+        // Hold completeSwitch's delete of slot 0, then let Google finish and flip into slot 1.
+        holdDeleteFor = "embedding-provider:api-key";
+        embeddings.release();
+        await onDeleteStarted;
+
+        // While slot 0's delete is running, choose OpenAI ("sk-gamma") and hold OpenAI's build.
+        embeddings.hold();
+        const saveOpenAi = core.saveEmbeddingProvider({
+          kind: "openai",
+          apiKey: "sk-gamma",
+          modelId: "text-embedding-3-small",
+        });
+        releaseDelete();
+        await saveOpenAi;
+        await embeddings.passageRequests(1);
+
+        // Google (inUse, slot 1) queries with its own key; OpenAI (building, slot 0) builds with sk-gamma.
+        const beforeQuery = embeddings.calls.length;
+        const hit = await core.searchPassages("chlorophyll light", { mode: "vector", limit: 1 });
+        expect(hit[0]?.documentName).toBe("Plants");
+        const afterCalls = embeddings.calls.slice(beforeQuery);
+        const queryCalls = afterCalls.filter((c) => !c.values.some((v) => v.includes("\n")));
+        expect(queryCalls.length).toBeGreaterThan(0);
+        expect(
+          queryCalls.every((c) => c.spec.kind === "google" && c.spec.apiKey === "google-key"),
+        ).toBe(true);
+        expect(
+          afterCalls
+            .filter((c) => c.spec.kind === "openai")
+            .every((c) => c.spec.apiKey === "sk-gamma"),
+        ).toBe(true);
+        expect(await backing.get("embedding-provider:api-key-b")).toBe("google-key");
+        expect(await backing.get("embedding-provider:api-key")).toBe("sk-gamma");
+
+        const openAiDone = rebuildFinished(core);
+        embeddings.release();
+        await openAiDone;
+        expect(
+          embeddings.calls
+            .filter((c) => c.spec.kind === "openai")
+            .every((c) => c.spec.apiKey === "sk-gamma"),
+        ).toBe(true);
+      } finally {
+        core.close();
+      }
+    }
+  });
+
+  test("a slow keychain delete after cancelling a switch never erases a third model's key", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const embedder = createControlledEmbedder();
+    const embeddings = mockEmbeddingModels();
+    const backing = createMemoryKeychain();
+    let holdDeleteFor: string | null = null;
+    let deleteStarted: () => void = () => {};
+    const onDeleteStarted = new Promise<void>((resolve) => {
+      deleteStarted = resolve;
+    });
+    let releaseDelete: () => void = () => {};
+    const keychain: CoreAdapters["keychain"] = {
+      protection: () => backing.protection(),
+      allowPlainText: () => backing.allowPlainText(),
+      get: (name) => backing.get(name),
+      set: (name, secret) => backing.set(name, secret),
+      delete: async (name) => {
+        if (holdDeleteFor === name) {
+          holdDeleteFor = null;
+          deleteStarted();
+          await new Promise<void>((resolve) => {
+            releaseDelete = resolve;
+          });
+        }
+        await backing.delete(name);
+      },
+    };
+
+    const core = startCore(dataDir, {
+      embedder,
+      keychain,
+      createEmbeddingModel: embeddings.createEmbeddingModel,
+    });
+    try {
+      await turnOnEmbeddings(core);
+      await addAndProcess(core, [
+        await writeSourceFile(sources, "Plants.md", PLANTS),
+        await writeSourceFile(sources, "Markets.md", MARKETS),
+      ]);
+
+      embeddings.hold();
+      await core.saveEmbeddingProvider({
+        kind: "google",
+        apiKey: "google-key",
+        modelId: "gemini-embedding-001",
+      });
+      await embeddings.passageRequests(1);
+
+      // Cancel Google back to built-in while slot 1's delete is slow.
+      holdDeleteFor = "embedding-provider:api-key-b";
+      const cancelPromise = core.saveEmbeddingProvider({ kind: "built-in" });
+      await onDeleteStarted;
+
+      // Immediately choose OpenAI ("sk-gamma") while cancel's delete is still pending.
+      const saveThird = core.saveEmbeddingProvider({
+        kind: "openai",
+        apiKey: "sk-gamma",
+        modelId: "text-embedding-3-small",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      // Now let the slow delete finish, and let OpenAI's build run.
+      const finished = rebuildFinished(core);
+      releaseDelete();
+      embeddings.release();
+      await Promise.all([cancelPromise, saveThird]);
+      await finished;
+
+      expect(await backing.get("embedding-provider:api-key-b")).toBe("sk-gamma");
+      expect((await core.getEmbeddingSettings()).provider.kind).toBe("openai");
+      expect((await core.getEmbeddingSettings()).error).toBeNull();
+      const openAiCalls = embeddings.calls.filter((c) => c.spec.kind === "openai");
+      expect(openAiCalls.length).toBeGreaterThan(0);
+      expect(openAiCalls.every((c) => c.spec.apiKey === "sk-gamma")).toBe(true);
+    } finally {
+      core.close();
+    }
+  });
+
+  test("a query whose embedding resolves after a switch flip is never compared against the new slot's vectors", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const keychain = createMemoryKeychain();
+    const DIM = 384;
+    const axis = (index: number) => {
+      const vec = new Float32Array(DIM);
+      vec[index] = 1;
+      return vec;
+    };
+
+    // Built-in puts Plants on axis 0 and Markets on axis 1; model-a swaps them (Plants on axis 1,
+    // Markets on axis 0). Comparing a stale built-in query vector [1, 0, ...] against model-a's
+    // slot would wrongly return Markets instead of Plants.
+    const baseEmbedder = createControlledEmbedder();
+    let holdNextQuery = false;
+    let queryStarted: () => void = () => {};
+    const onQueryStarted = new Promise<void>((resolve) => {
+      queryStarted = resolve;
+    });
+    let releaseQuery: () => void = () => {};
+    const embedder: CoreAdapters["embedder"] = {
+      load: (files) => baseEmbedder.load(files),
+      close: () => baseEmbedder.close(),
+      embed: async (text) => {
+        if (text.startsWith("query:")) {
+          if (holdNextQuery) {
+            holdNextQuery = false;
+            queryStarted();
+            await new Promise<void>((resolve) => {
+              releaseQuery = resolve;
+            });
+          }
+          return axis(0);
+        }
+        return axis(text.includes("Plants\n") ? 0 : 1);
+      },
+    };
+
+    let holdPassages = false;
+    let passagesStarted: () => void = () => {};
+    const onPassagesStarted = new Promise<void>((resolve) => {
+      passagesStarted = resolve;
+    });
+    let releasePassages: () => void = () => {};
+    const modelAQueries: string[] = [];
+    const createEmbeddingModel: EmbeddingModelFactory = (spec) =>
+      new MockEmbeddingModelV4({
+        provider: spec.kind,
+        modelId: spec.modelId,
+        maxEmbeddingsPerCall: 100,
+        doEmbed: async ({ values }) => {
+          const isPassage = values.some((v) => v.includes("\n"));
+          if (isPassage && holdPassages) {
+            holdPassages = false;
+            passagesStarted();
+            await new Promise<void>((resolve) => {
+              releasePassages = resolve;
+            });
+          }
+          if (!isPassage) modelAQueries.push(...values);
+          return {
+            embeddings: values.map((v) => {
+              if (!isPassage) return Array.from(axis(1));
+              return Array.from(axis(v.startsWith("Plants\n") ? 1 : 0));
+            }),
+            warnings: [],
+          };
+        },
+      });
+
+    const core = startCore(dataDir, { embedder, keychain, createEmbeddingModel });
+    try {
+      await turnOnEmbeddings(core);
+      await addAndProcess(core, [
+        await writeSourceFile(sources, "Plants.md", PLANTS),
+        await writeSourceFile(sources, "Markets.md", MARKETS),
+      ]);
+
+      // Start switch to model-a and hold its passage embedding.
+      holdPassages = true;
+      await core.saveEmbeddingProvider({
+        kind: "openai-compatible",
+        baseUrl: LOCAL_SERVER_A,
+        modelId: "model-a",
+      });
+      await onPassagesStarted;
+
+      // Start a vector search while built-in is still in slot 0, holding built-in's embedQuery.
+      holdNextQuery = true;
+      const searchPromise = core.searchPassages("chlorophyll", { mode: "vector", limit: 1 });
+      await onQueryStarted;
+
+      // Finish the switch so slot 1 (model-a) becomes active BEFORE built-in's query vector resolves.
+      const flipped = rebuildFinished(core);
+      releasePassages();
+      await flipped;
+
+      // Now let built-in's stale query vector resolve: search must re-embed with model-a and return Plants!
+      releaseQuery();
+      const hits = await searchPromise;
+      expect(hits[0]?.documentName).toBe("Plants");
+      expect(modelAQueries).toContain("chlorophyll");
+    } finally {
+      core.close();
+    }
+  });
 });

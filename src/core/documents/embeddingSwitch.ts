@@ -2,8 +2,13 @@
  * Coordinates dual-slot Document embedding, switch rebuild progress, completion flips, and
  * background draining of retired slots (#2879).
  */
-import type { DocumentStatus } from "../api";
-import type { EmbeddingSwitchEvent, SearchEmbedder } from "../embedding/active";
+import type { DocumentStatus, SearchMode } from "../api";
+import {
+  type EmbeddingSwitchEvent,
+  EmbeddingUnavailableError,
+  type SearchEmbedder,
+} from "../embedding/active";
+import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import type { EmbeddingQueue } from "./embedding";
 import { SLOT_COLUMNS } from "./embeddingSlots";
@@ -214,4 +219,51 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
       slotDrainer.close();
     },
   };
+}
+
+/**
+ * Embeds a search query against the currently active model; if the active slot or model flips
+ * while embedding, discards the stale vector and retries once against the new model (or returns
+ * null when `retryOnFlip` is false or the flip repeats) so vectors from two models are never mixed.
+ */
+export async function embedQueryVector(
+  model: SearchEmbedder,
+  query: string,
+  mode: SearchMode,
+  isClosed: () => boolean,
+  background = false,
+  retryOnFlip = true,
+): Promise<Float32Array | null> {
+  const unavailable = () => {
+    if (mode === "vector") throw model.notReadyError();
+    return null;
+  };
+  const snapshot = () => `${model.enabled() ? 1 : 0}\0${model.activeSlot ?? 0}\0${model.id}`;
+  const embedOnce = async (): Promise<
+    { kind: "ok"; vector: Float32Array | null } | { kind: "flipped" }
+  > => {
+    const before = snapshot();
+    if (!model.enabled()) {
+      if (mode === "vector") throw new InvalidInputError({ key: "error.provider.embeddingsOff" });
+      return { kind: "ok", vector: null };
+    }
+    if (!(await (model.loadForQuery ? model.loadForQuery() : model.load()))) {
+      return snapshot() !== before ? { kind: "flipped" } : { kind: "ok", vector: unavailable() };
+    }
+    try {
+      const vector = await model.embedQuery(query, background);
+      return snapshot() !== before ? { kind: "flipped" } : { kind: "ok", vector };
+    } catch (error) {
+      if (snapshot() !== before) return { kind: "flipped" };
+      if (error instanceof EmbeddingUnavailableError) return { kind: "ok", vector: unavailable() };
+      if (mode === "vector") throw error;
+      console.error(error);
+      return { kind: "ok", vector: null };
+    }
+  };
+  const first = await embedOnce();
+  if (first.kind === "ok") return first.vector;
+  if (!retryOnFlip || isClosed()) return mode === "vector" ? unavailable() : null;
+  const second = await embedOnce();
+  return second.kind === "ok" ? second.vector : mode === "vector" ? unavailable() : null;
 }
