@@ -18,10 +18,11 @@ import {
   importedSheetPages,
   liveWorkbookSheets,
   type ResolvedWorkbookBasis,
-  resolveWorkbookBasis,
+  type WorkbookBases,
   type WorkbookCellInput,
   type WorkbookRowInput,
   type WorkbookTableInput,
+  workbookBases,
   workbookCellRowNumber,
   workbookFramingSheets,
   workbookItemKey,
@@ -56,7 +57,11 @@ import {
   wordsOf,
   workbookCellsOfCheck,
 } from "./sentences";
-import { cachedPerVerification } from "./standingCache";
+import {
+  cachedPerNoteByFlag,
+  cachedPerVerification,
+  createWorkbookBasisCache,
+} from "./standingCache";
 import { createTableCache, type TableCache, tableClaim, type WorkbookCells } from "./verifyTables";
 import { cellBlockIdOf, cellTree } from "./workbookCellTree";
 
@@ -161,21 +166,37 @@ export const workbookTablesFromBlocks = cachedPerVerification(
   },
 );
 
+/** Every sentence in `blocks`, memoized across check-only transactions by `headings` (#4094). */
+export const cachedEverySentence = cachedPerNoteByFlag((blocks, headings) =>
+  everySentence(blocks, headings ? { headings: true } : undefined),
+);
+
+/** Pre-computed per-cell workbook bases for `(blocks, verification)`, memoized across check-only transactions (#4094). */
+export const workbookBasesFromBlocks = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification): WorkbookBases =>
+    workbookBases(
+      workbookTablesFromBlocks(blocks, verification),
+      verification.sheets,
+      importedSheetPages(verification.pages),
+    ),
+);
+
+/** Shared skip-keyed basis resolver cache for `(blocks, verification)` (#4094). */
+export const workbookBasisCacheFromBlocks = cachedPerVerification(
+  (blocks: Y.XmlFragment, verification: Verification) =>
+    createWorkbookBasisCache(() => workbookBasesFromBlocks(blocks, verification)),
+);
+
 /**
  * Resolves the unified per-cell workbook basis and active skips for `blocks` using the shared
- * file-alone single-pass resolver (#3920).
+ * file-alone single-pass resolver (#3920), reusing the Note's cached bases across check-only updates (#4094).
  */
 export function resolveWorkbookBasisFromBlocks(
   blocks: Y.XmlFragment,
   verification: Verification,
   skipped?: ReadonlySet<string>,
 ): ResolvedWorkbookBasis {
-  return resolveWorkbookBasis(
-    workbookTablesFromBlocks(blocks, verification),
-    verification.sheets,
-    skipped ?? skippedIn(blocks),
-    importedSheetPages(verification.pages),
-  );
+  return workbookBasisCacheFromBlocks(blocks, verification).resolve(skipped ?? skippedIn(blocks));
 }
 
 type ReadonlySheets = Readonly<Record<string, string>>;
@@ -426,7 +447,7 @@ export function fileCheckLines(
   if (!doc) return [];
   const workbook = workbookCellsOf(verification);
   const perCell = isPerCellWorkbook(verification);
-  return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
+  return (sentences ?? cachedEverySentence(blocks, true)).flatMap((sentence) => {
     const knownBy = perCell ? cellBlockIdOf(sentence.element, workbook?.cells) : sentence.blockId;
     if (!isVerifiedBlock(doc, verification, knownBy)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
@@ -543,7 +564,7 @@ function* judgedEach(
         ? resolveWorkbookBasisFromBlocks(blocks, verification, skipped)
         : undefined;
     const sentencesByElement = new Map<Y.XmlElement, SelectedSentence[]>();
-    for (const sentence of everySentence(blocks, { headings: true })) {
+    for (const sentence of cachedEverySentence(blocks, true)) {
       const list = sentencesByElement.get(sentence.element);
       if (list) list.push(sentence);
       else sentencesByElement.set(sentence.element, [sentence]);
