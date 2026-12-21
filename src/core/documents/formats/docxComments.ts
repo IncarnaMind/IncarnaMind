@@ -5,12 +5,15 @@
  */
 import type { MindComment } from "../../api";
 import { isAiTextNote } from "./docxCommentPlaces";
+import { ExtractionError } from "./errors";
 import { elements, parseXml, walk, type XmlElement } from "./xml";
+import { PartTooLargeError } from "./zip";
 
 /** A comment's author, date and text, and its place in the file (#328). */
 interface Comment {
   author: string;
-  date: string;
+  /** Normalized ISO 8601 UTC date, or null when the file had no usable date. */
+  date: string | null;
   text: string;
   /** Its last paragraph's `w14:paraId`, which `commentsExtended.xml` names; null when it has none. */
   paraId: string | null;
@@ -21,6 +24,15 @@ interface Comment {
 }
 
 const HAS_TIMEZONE = /(?:Z|[+-]\d{2}:?\d{2})$/iu;
+
+// Word's dates are UTC: a file that leaves its zone off is read as one, never as this computer's time.
+function parseWordDate(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(HAS_TIMEZONE.test(trimmed) ? trimmed : `${trimmed}Z`);
+  return Number.isNaN(parsed) ? null : new Date(parsed).toISOString();
+}
 
 /**
  * The file's comments as the Mind's own (#328): one record per thread, its
@@ -38,10 +50,7 @@ function commentThreads(comments: Map<string, Comment>): {
     // Derived from the file's id, so reading the package again gives the same marks: a commented
     // paragraph read for its look isn't taken for one the User edited (#328).
     const id = `word-comment-${wordId}`;
-    // Word's dates are UTC: a file that leaves its zone off is read as one, never as this computer's time.
-    const zone = HAS_TIMEZONE.test(comment.date.trim());
-    const parsed = Date.parse(zone ? comment.date : `${comment.date}Z`);
-    const date = Number.isNaN(parsed) ? new Date().toISOString() : new Date(parsed).toISOString();
+    const date = comment.date ?? new Date().toISOString();
     const record: MindComment = {
       id,
       author: comment.author,
@@ -54,18 +63,39 @@ function commentThreads(comments: Map<string, Comment>): {
     byWord.set(wordId, record);
     if (comment.paraId) byParaId.set(comment.paraId.toUpperCase(), { record, comment });
   }
-  const rootOf = (comment: Comment): MindComment | null => {
-    const seen = new Set<string>();
-    let parentKey = comment.parentParaId?.toUpperCase() ?? null;
-    let ancestor: MindComment | null = null;
-    while (parentKey && !seen.has(parentKey)) {
-      seen.add(parentKey);
-      const found = byParaId.get(parentKey);
+  const resolved = new Map<string, MindComment | null>();
+  const topOf = (startKey: string): MindComment | null => {
+    const cached = resolved.get(startKey);
+    if (cached !== undefined) return cached;
+    const path: string[] = [];
+    const onPath = new Set<string>();
+    let cur: string | null = startKey;
+    let result: MindComment | null = null;
+    let cyclic = false;
+    while (cur) {
+      const hit = resolved.get(cur);
+      if (hit !== undefined) {
+        result = hit;
+        break;
+      }
+      if (onPath.has(cur)) {
+        cyclic = true;
+        break;
+      }
+      const found = byParaId.get(cur);
       if (!found) break;
-      ancestor = found.record;
-      parentKey = found.comment.parentParaId?.toUpperCase() ?? null;
+      onPath.add(cur);
+      path.push(cur);
+      result = found.record;
+      cur = found.comment.parentParaId?.toUpperCase() ?? null;
     }
-    return ancestor;
+    const target = cyclic ? null : result;
+    for (const key of path) resolved.set(key, target);
+    return target;
+  };
+  const rootOf = (comment: Comment): MindComment | null => {
+    const parentKey = comment.parentParaId?.toUpperCase() ?? null;
+    return parentKey ? topOf(parentKey) : null;
   };
   const records: MindComment[] = [];
   for (const [wordId, comment] of comments) {
@@ -101,10 +131,27 @@ export async function readWordComments(
 ): Promise<{ records: MindComment[]; idOfWord: Map<string, string> }> {
   const comments = new Map<string, Comment>();
   const extended = new Map<string, { parent: string | null; done: boolean }>();
-  const [extendedXml, idsXml, extensibleXml, commentsXml] = await Promise.all([
+  // Word 365's UTC timestamp sidecars are optional: skip a damaged or over-part-limit one while
+  // keeping the archive's overall inflated-size limit in force (#4812).
+  const readOptional = async (suffix: string): Promise<XmlElement | null> => {
+    try {
+      const xml = await read(suffix);
+      return xml ? parseXml(xml) : null;
+    } catch (error) {
+      if (
+        error instanceof ExtractionError &&
+        error.reason === "too-large" &&
+        !(error instanceof PartTooLargeError)
+      ) {
+        throw error;
+      }
+      return null;
+    }
+  };
+  const [extendedXml, idsRoot, extensibleRoot, commentsXml] = await Promise.all([
     read("/commentsExtended"),
-    read("/commentsIds"),
-    read("/commentsExtensible"),
+    readOptional("/commentsIds"),
+    readOptional("/commentsExtensible"),
     read("/comments"),
   ]);
   for (const each of extendedXml ? elements(parseXml(extendedXml)) : []) {
@@ -118,16 +165,16 @@ export async function readWordComments(
   }
   // Word 365 keeps authoritative UTC timestamps in commentsExtensible.xml keyed via commentsIds.xml.
   const dateUtcByParaId = new Map<string, string>();
-  if (idsXml && extensibleXml) {
+  if (idsRoot && extensibleRoot) {
     const utcByDurable = new Map<string, string>();
-    for (const each of elements(parseXml(extensibleXml))) {
+    for (const each of elements(extensibleRoot)) {
       const durable = each.attrs["w16cex:durableId"];
       const utc = each.attrs["w16cex:dateUtc"];
       if (each.name === "w16cex:commentExtensible" && durable && utc) {
         utcByDurable.set(durable.toUpperCase(), utc);
       }
     }
-    for (const each of elements(parseXml(idsXml))) {
+    for (const each of elements(idsRoot)) {
       const paraId = each.attrs["w16cid:paraId"];
       const durable = each.attrs["w16cid:durableId"];
       const utc = durable ? utcByDurable.get(durable.toUpperCase()) : undefined;
@@ -146,9 +193,12 @@ export async function readWordComments(
     const link = paraKey ? extended.get(paraKey) : undefined;
     const rawDate = comment.attrs["w:date"] ?? "";
     const dateUtc = paraKey ? dateUtcByParaId.get(paraKey) : undefined;
+    const date = HAS_TIMEZONE.test(rawDate.trim())
+      ? (parseWordDate(rawDate) ?? parseWordDate(dateUtc))
+      : (parseWordDate(dateUtc) ?? parseWordDate(rawDate));
     comments.set(id, {
       author: comment.attrs["w:author"]?.trim() ?? "",
-      date: !HAS_TIMEZONE.test(rawDate.trim()) && dateUtc ? dateUtc : rawDate,
+      date,
       text: readBlockText(comment),
       paraId,
       parentParaId: link?.parent ?? null,
