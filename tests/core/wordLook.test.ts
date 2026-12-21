@@ -239,7 +239,7 @@ describe("a Mind imported from Word keeps its look", () => {
     expect(look.runs[lookOf(0)?.run ?? ""]).toEqual({ bold: true });
     expect(look.runs[plain ?? ""]).toEqual({});
     expect(marked(1)).toEqual([null]);
-    expect(lookOf(1)).toEqual({});
+    expect(lookOf(1)).toBeNull();
     expect(look.runs[lookOf(2)?.run ?? ""]).toEqual({ size: 16 });
   });
 

@@ -6,7 +6,7 @@
  * export made it.
  */
 import type { CustomListNumbering } from "../../../shared/customNumbering";
-import type { NumberingScheme } from "../../../shared/numbering";
+import { type NumberingScheme, wordLevel } from "../../../shared/numbering";
 import { readStyleTable, type WordStyleTable } from "../../documents/formats/wordStyleTable";
 import { child, elements, type XmlElement } from "../../documents/formats/xml";
 import {
@@ -21,6 +21,7 @@ import {
   type StyleBases,
   type StyleRole,
 } from "../docx";
+import { listLevelXml } from "../docxNumbering";
 import {
   PackagePartError,
   type PackageWriter,
@@ -291,20 +292,55 @@ export class DocumentNumbering {
     return numId;
   }
 
+  /** Whether `numId`'s definition defines `level` (our own always define 0..8). */
+  hasLevel(numId: number, level: number): boolean {
+    if (this.added.has(numId)) return true;
+    const num = this.fileNumOf(numId);
+    if (!num) return false;
+    const overridden = elements(num).some(
+      (each) =>
+        each.name === "w:lvlOverride" &&
+        Number(each.attrs["w:ilvl"]) === level &&
+        child(each, "w:lvl") !== undefined,
+    );
+    if (overridden) return true;
+    const definition = Number(child(num, "w:abstractNumId")?.attrs["w:val"]);
+    if (!Number.isFinite(definition)) return false;
+    const abstract = (this.part ? elements(this.part.root) : []).find(
+      (each) =>
+        each.name === "w:abstractNum" && Number(each.attrs["w:abstractNumId"]) === definition,
+    );
+    if (!abstract) return false;
+    const levels = elements(abstract).filter((each) => each.name === "w:lvl");
+    if (levels.length === 0 && child(abstract, "w:numStyleLink")) return true;
+    return levels.some((each) => Number(each.attrs["w:ilvl"]) === level);
+  }
+
   /** Another list of `numId`'s definition, the file's or one added, starting again at `start` at `level`. */
   restart(numId: number, scheme: NumberingScheme, level: number, start: number): number {
     const definition = this.added.get(numId) ?? this.fileDefinitionOf(numId);
     if (definition === null) return numId;
     const restarted = this.nextInstance++;
-    this.instances.push(listInstance(restarted, definition, { kind: scheme, level, start }));
+    const missing = !this.hasLevel(numId, level);
+    const fallback = missing ? wordLevel(scheme, level, level) : null;
+    const overrideLevel = fallback
+      ? listLevelXml(level, fallback.format, fallback.text, start)
+      : undefined;
+    this.instances.push(
+      listInstance(restarted, definition, { kind: scheme, level, start }, overrideLevel),
+    );
     this.added.set(restarted, definition);
     return restarted;
   }
 
-  private fileDefinitionOf(numId: number): number | null {
-    const num = (this.part ? elements(this.part.root) : []).find(
+  private fileNumOf(numId: number): XmlElement | undefined {
+    return (this.part ? elements(this.part.root) : []).find(
       (each) => each.name === "w:num" && Number(each.attrs["w:numId"]) === numId,
     );
+  }
+
+  private fileDefinitionOf(numId: number): number | null {
+    const num = this.fileNumOf(numId);
     const definition = Number(num && child(num, "w:abstractNumId")?.attrs["w:val"]);
     return num && Number.isFinite(definition) ? definition : null;
   }
@@ -515,6 +551,10 @@ export class PatchTarget implements DocxTarget {
     custom?: CustomListNumbering,
   ): number {
     return this.numbering.list(kind, level, start, from, custom);
+  }
+
+  hasLevel(numId: number, level: number): boolean {
+    return this.numbering.hasLevel(numId, level);
   }
 
   restart(numId: number, scheme: NumberingScheme, level: number, start: number): number {

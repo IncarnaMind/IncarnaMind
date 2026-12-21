@@ -353,7 +353,7 @@ export function numberingState(editor: Editor): {
 } {
   const list = numberedListAt(editor);
   return {
-    scheme: list ? schemeOf(list.node) : null,
+    scheme: list && !customNumberingOf(list.node) ? schemeOf(list.node) : null,
     canRestart:
       list !== null &&
       (Number(list.node.attrs.start) !== 1 || list.node.attrs[CONTINUES_ATTRIBUTE] === true),

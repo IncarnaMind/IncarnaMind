@@ -1090,9 +1090,12 @@ export class LookReader {
     return key;
   }
 
-  paragraphKey(paragraph: ParagraphLookContext, run: string | null): string {
+  paragraphKey(paragraph: ParagraphLookContext, run: string | null): string | null {
     const look = run ? { ...paragraph.look, run } : paragraph.look;
-    return this.paragraphs.key(look) ?? this.paragraphs.empty(look);
+    const key = this.paragraphs.key(look);
+    if (key || Object.keys(paragraph.format).length === 0) return key;
+    // With no key, a paragraph draws in the Mind's style rather than as Word draws its format.
+    return this.paragraphs.empty(look);
   }
 
   /** Drawn on a paragraph, these would cover all its text, not only the text that has them. */

@@ -28,6 +28,17 @@ export interface List {
 
 const BULLETS = ["•", "◦", "▪"];
 
+/** One `w:lvl` element, in ECMA-376 CT_Lvl child order (start, numFmt, isLgl, lvlText, lvlJc, pPr). */
+export function listLevelXml(
+  level: number,
+  format: string,
+  text: string,
+  start = 1,
+  legal?: boolean,
+): string {
+  return `<w:lvl w:ilvl="${level}"><w:start w:val="${start}"/><w:numFmt w:val="${escapeXml(format)}"/>${legal ? "<w:isLgl/>" : ""}<w:lvlText w:val="${escapeXml(text)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${INDENT * (level + 1)}" w:hanging="${HANGING}"/></w:pPr></w:lvl>`;
+}
+
 /**
  * A list definition (`w:abstractNum`) of bullets, or of numbers in a scheme (or custom Word
  * levels), each level as it draws: `shift` levels down the scheme's first format, for a list that
@@ -42,14 +53,14 @@ export function listDefinition(
   let levels = "";
   let multilevel = kind === "outline";
   for (let level = 0; level < 9; level++) {
-    const customLevel = custom ? (custom[level] ?? custom.at(-1)) : undefined;
+    const customLevel = custom?.[level];
     const { format, text, legal } = customLevel
       ? customLevel
       : kind === "bullet"
         ? { format: "bullet", text: BULLETS[level % 3] ?? "•", legal: undefined }
         : { ...wordLevel(kind, Math.max(level - shift, 0), level), legal: undefined };
     if (customLevel && /%[1-9].*%[1-9]/.test(text)) multilevel = true;
-    levels += `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${escapeXml(format)}"/><w:lvlText w:val="${escapeXml(text)}"/>${legal ? "<w:isLgl/>" : ""}<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${INDENT * (level + 1)}" w:hanging="${HANGING}"/></w:pPr></w:lvl>`;
+    levels += listLevelXml(level, format, text, 1, legal);
   }
   const type = multilevel ? "multilevel" : "hybridMultilevel";
   return `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="${type}"/>${levels}</w:abstractNum>`;
@@ -59,7 +70,12 @@ export function listDefinition(
  * A list (`w:num`) of a definition: an ordered one starts at its own number,
  * rather than going on from the last list of the same definition.
  */
-export function listInstance(numId: number, definition: number, list: List): string {
+export function listInstance(
+  numId: number,
+  definition: number,
+  list: List,
+  overrideLevel?: string,
+): string {
   if (list.kind === "bullet") {
     return `<w:num w:numId="${numId}"><w:abstractNumId w:val="${definition}"/></w:num>`;
   }
@@ -70,7 +86,7 @@ export function listInstance(numId: number, definition: number, list: List): str
         `<w:lvlOverride w:ilvl="${at}"><w:startOverride w:val="${value}"/></w:lvlOverride>`,
     )
     .join("");
-  return `<w:num w:numId="${numId}"><w:abstractNumId w:val="${definition}"/>${ancestors}<w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/></w:lvlOverride></w:num>`;
+  return `<w:num w:numId="${numId}"><w:abstractNumId w:val="${definition}"/>${ancestors}<w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/>${overrideLevel ?? ""}</w:lvlOverride></w:num>`;
 }
 
 export function numberingPart(lists: readonly List[]): string {

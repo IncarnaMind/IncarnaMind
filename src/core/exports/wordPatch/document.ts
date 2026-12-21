@@ -67,8 +67,12 @@ import {
   trackBlocks,
 } from "../wordReview";
 import { type AtomPlan, copiedText } from "./atoms";
-import { type ListPlace, sameList } from "./lists";
+import { type ListPlace, sameList, sameNumbering } from "./lists";
 import { type Counterpart, counterpartsOf } from "./mind";
+import { bookmarkParagraph } from "./toc";
+
+export { bookmarkParagraph };
+
 import {
   alignTokens,
   asCharacters,
@@ -185,74 +189,6 @@ const CELL_ORDER = [
 const isTable = (element: XmlElement | null | undefined) => element?.name === "w:tbl";
 
 /** The next `<w:pPr>` opening tag, not a `<w:pPrChange>` inside one. */
-function nextParagraphProperties(xml: string, from: number): number {
-  let at = from;
-  while (at < xml.length) {
-    const found = xml.indexOf("<w:pPr", at);
-    if (found === -1) return -1;
-    const next = xml[found + 6];
-    if (
-      next === ">" ||
-      next === "/" ||
-      next === " " ||
-      next === "\n" ||
-      next === "\t" ||
-      next === "\r"
-    )
-      return found;
-    at = found + 6;
-  }
-  return -1;
-}
-
-/** Whether the tag starting at `at` closes itself, as an empty element can. */
-function closesItself(xml: string, at: number): boolean {
-  const end = xml.indexOf(">", at);
-  return end !== -1 && xml[end - 1] === "/";
-}
-
-/**
- * Writes a bookmark into a paragraph after its properties, so Word's schema
- * order holds even when a tracked formatting change nests another `pPr`
- * inside them. A bookmark taken for the paragraph's only content, before
- * its properties, is invalid and breaks the file.
- */
-export function bookmarkParagraph(xml: string, bookmark: { id: number; name: string }): string {
-  const open = xml.indexOf(">") + 1;
-  const close = xml.lastIndexOf("</w:p>");
-  if (open <= 0 || close === -1) return xml;
-  let insertAt = open;
-  const exact = xml.startsWith("<w:pPr", open) && /[\s>/]/.test(xml[open + 6] ?? "");
-  if (exact && closesItself(xml, open)) {
-    insertAt = xml.indexOf(">", open) + 1;
-  } else if (exact) {
-    const tagEnd = xml.indexOf(">", open) + 1;
-    let depth = 1;
-    let at = tagEnd;
-    while (at < xml.length) {
-      const nextOpen = nextParagraphProperties(xml, at);
-      const nextClose = xml.indexOf("</w:pPr>", at);
-      if (nextClose === -1) break;
-      if (nextOpen !== -1 && nextOpen < nextClose) {
-        if (closesItself(xml, nextOpen)) {
-          at = xml.indexOf(">", nextOpen) + 1;
-          continue;
-        }
-        depth++;
-        at = nextOpen + 6;
-      } else {
-        at = nextClose + 8;
-        depth--;
-        if (depth === 0) {
-          insertAt = at;
-          break;
-        }
-      }
-    }
-  }
-  return `${xml.slice(0, insertAt)}<w:bookmarkStart w:id="${bookmark.id}" w:name="${bookmark.name}"/>${xml.slice(insertAt, close)}<w:bookmarkEnd w:id="${bookmark.id}"/>${xml.slice(close)}`;
-}
-
 export class DocumentPatch {
   private readonly text: string;
   private readonly parents: Map<XmlElement, XmlElement>;
@@ -1103,6 +1039,13 @@ export class DocumentPatch {
     if (known !== undefined) return known;
     const own = this.imported(list);
     if (own) {
+      if (list.numbered && !this.input.target.hasLevel(own.numId, own.level)) {
+        const nested = list.numbered.outer !== list.list;
+        const start = this.input.firstNumberOf(list.list, nested);
+        const numId = this.input.target.restart(own.numId, list.numbered.scheme, own.level, start);
+        this.lists.set(list.list, numId);
+        return numId;
+      }
       this.lists.set(list.list, own.numId);
       return own.numId;
     }
@@ -1151,7 +1094,12 @@ export class DocumentPatch {
   private imported(place: ListPlace): { numId: number; level: number } | null {
     for (const item of this.listItems.get(place.list) ?? []) {
       const based = item.key ? this.based.get(item.key) : undefined;
-      if (!based?.counterpart.list || based.counterpart.list.ordered !== place.ordered) continue;
+      if (
+        !based?.counterpart.list ||
+        based.counterpart.list.ordered !== place.ordered ||
+        !sameNumbering(place, based.counterpart.list)
+      )
+        continue;
       const numId = this.input.listOf(based.element)?.numId;
       if (numId !== undefined)
         return { numId: Number(numId), level: this.importedLevel(based, place) ?? place.depth };

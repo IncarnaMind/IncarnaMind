@@ -9,6 +9,7 @@ import {
   canContinueNumbering,
   continueNumbering,
   drawnMarkers,
+  numberingState,
   restartNumbering,
   setNumbering,
 } from "../../src/renderer/src/editor/numbering";
@@ -733,8 +734,39 @@ describe("A Mind saved before numbering schemes", () => {
       ],
     });
     expect(markers(editor)).toEqual(["第一条", "第一条（一）", "第一条（二）"]);
+    expect(numberingState(editor).scheme).toBeNull();
+
+    setNumbering(editor, "default");
+    expect(numberingState(editor).scheme).toBe("default");
+    expect(markers(editor)).toEqual(["1.", "a.", "b."]);
 
     setNumbering(editor, "chinese");
+    expect(numberingState(editor).scheme).toBe("chinese");
     expect(markers(editor)).toEqual(["一、", "（一）", "（二）"]);
+  });
+
+  // protects=nested sub-items under a 1-level custom Word list draw the default scheme's "a.", "b.", "i." rather than repeating the parent's number (#1037); fails_when=sub-items clamp to level 0 and show "1、".
+  test("sub-items under a one-level custom list fall back to default scheme markers (#1037)", () => {
+    const editor = editorWith([
+      ordered(
+        { customNumbering: { levels: [{ format: "decimal", text: "%1、" }] } },
+        {
+          type: "listItem",
+          content: [
+            paragraph("甲"),
+            ordered(
+              {},
+              {
+                type: "listItem",
+                content: [paragraph("子项一"), ordered({}, item("孙项"))],
+              },
+              item("子项二"),
+            ),
+          ],
+        },
+        item("乙"),
+      ),
+    ]);
+    expect(markers(editor)).toEqual(["1、", "a.", "i.", "b.", "2、"]);
   });
 });

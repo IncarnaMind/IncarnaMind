@@ -39,14 +39,16 @@ interface LevelSpec {
   legal?: boolean;
 }
 
-function numberingXml(defs: readonly { id: number; levels: readonly LevelSpec[] }[]): string {
+function numberingXml(
+  defs: readonly { id: number; multiLevelType?: string; levels: readonly LevelSpec[] }[],
+): string {
   const abstracts = defs
     .map(
-      ({ id, levels }) =>
-        `<w:abstractNum w:abstractNumId="${id}">${levels
+      ({ id, multiLevelType, levels }) =>
+        `<w:abstractNum w:abstractNumId="${id}">${multiLevelType ? `<w:multiLevelType w:val="${multiLevelType}"/>` : ""}${levels
           .map(
             (lvl) =>
-              `<w:lvl w:ilvl="${lvl.ilvl}"><w:start w:val="${lvl.start ?? 1}"/><w:numFmt w:val="${lvl.format}"/><w:lvlText w:val="${lvl.text}"/>${lvl.legal ? "<w:isLgl/>" : ""}<w:lvlJc w:val="left"/></w:lvl>`,
+              `<w:lvl w:ilvl="${lvl.ilvl}"><w:start w:val="${lvl.start ?? 1}"/><w:numFmt w:val="${lvl.format}"/>${lvl.legal ? "<w:isLgl/>" : ""}<w:lvlText w:val="${lvl.text}"/><w:lvlJc w:val="left"/></w:lvl>`,
           )
           .join("")}</w:abstractNum>`,
     )
@@ -388,11 +390,330 @@ describe("Word custom list labels (#1037)", () => {
     );
   });
 
-  // protects=the two sample exported .docx files (EN and ZH, carrying custom list labels and a TOC listing headings inside table cells and list items) remain valid, open cleanly in Word, and round-trip with every label and bookmark intact (#1037); fails_when=either fixture loses its custom list labels or nested TOC bookmarks.
-  test("exported EN and ZH sample .docx fixtures carry custom list labels and nested TOC bookmarks", async () => {
+  // protects=w:isLgl is placed in ECMA-376 CT_Lvl order (after w:numFmt and before w:lvlText) so Word accepts exported legal lists ("Article I." / "1.1"); fails_when=w:isLgl appears after w:lvlText or is missing on export.
+  test("exports w:isLgl right after w:numFmt and before w:lvlText for legal lists (#1037)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const bytes = wordFile({
+      body: [
+        listPara(1, 0, "Scope of Work"),
+        listPara(1, 1, "Initial Deliverables"),
+        listPara(1, 1, "Change Requests"),
+        listPara(1, 0, "Payment Terms"),
+        listPara(1, 1, "Invoice Schedule"),
+      ].join(""),
+      numbering: numberingXml([
+        {
+          id: 0,
+          levels: [
+            { ilvl: 0, format: "upperRoman", text: "Article %1." },
+            { ilvl: 1, format: "decimal", text: "%1.%2", legal: true },
+          ],
+        },
+      ]),
+    });
+
+    const { client } = await importWordBytes(core, dataDir, bytes, {
+      name: "legal-list.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(client)).map((each) => each.marker)).toEqual([
+      "Article I.",
+      "1.1",
+      "1.2",
+      "Article II.",
+      "2.1",
+    ]);
+
+    const fresh = await core.createMind({ title: "Legal Export" });
+    const freshClient = await connectToMind(core, fresh.id);
+    writeMind(freshClient, readMind(client).toJSON().content ?? []);
+    await freshClient.settled();
+
+    const exported = await core.exportMind(fresh.id, { format: "docx" });
+    const numXml = part(unzip(exported.data), "word/numbering.xml");
+    const lvl1 =
+      [...numXml.matchAll(/<w:lvl w:ilvl="1">[\s\S]*?<\/w:lvl>/g)]
+        .map((match) => match[0])
+        .find((each) => each.includes('w:val="%1.%2"')) ?? "";
+    expect(lvl1).toContain('<w:numFmt w:val="decimal"/><w:isLgl/><w:lvlText w:val="%1.%2"/>');
+    expect(lvl1.indexOf("<w:numFmt")).toBeLessThan(lvl1.indexOf("<w:isLgl/>"));
+    expect(lvl1.indexOf("<w:isLgl/>")).toBeLessThan(lvl1.indexOf("<w:lvlText"));
+
+    const roundTrip = await importWordBytes(core, dataDir, Buffer.from(exported.data), {
+      name: "legal-roundtrip.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(roundTrip.client)).map((each) => each.marker)).toEqual([
+      "Article I.",
+      "1.1",
+      "1.2",
+      "Article II.",
+      "2.1",
+    ]);
+  });
+
+  // protects=sub-items nested under a single-level Word list ("%1、") draw the default scheme's "a.", "b." (and "i.") on screen, in AI context, in the patched export (with full w:lvl inside w:lvlOverride, leaving the file's w:abstractNum untouched), and in a fresh export; fails_when=sub-items repeat "1、" or lose their labels on export.
+  test("sub-items under a single-level Word list draw default scheme labels everywhere and export valid lvlOverride (#1037)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const origAbstract =
+      '<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/>' +
+      '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1、"/><w:lvlJc w:val="left"/></w:lvl>' +
+      "</w:abstractNum>";
+    const bytes = wordFile({
+      body: [listPara(1, 0, "甲"), listPara(1, 0, "乙")].join(""),
+      numbering: `${origAbstract}<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`,
+    });
+
+    const { mindId, client } = await importWordBytes(core, dataDir, bytes, {
+      name: "single-level.docx",
+      origin: "own",
+    });
+
+    // Nest two sub-items under "甲" (and a third level under the first sub-item to verify "i.").
+    editMind(client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      const firstItem = list?.content?.[0];
+      firstItem?.content?.push({
+        type: "orderedList",
+        content: [
+          {
+            type: "listItem",
+            content: [{ type: "paragraph", content: [{ type: "text", text: "子项一" }] }],
+          },
+          {
+            type: "listItem",
+            content: [{ type: "paragraph", content: [{ type: "text", text: "子项二" }] }],
+          },
+        ],
+      });
+      return next;
+    });
+    await client.settled();
+
+    const expected = ["1、", "a.", "b.", "2、"];
+    // 1. On screen
+    expect(drawnMarkers(readMind(client)).map((each) => each.marker)).toEqual(expected);
+
+    // 2. In the AI's copy
+    const md = client.blocks
+      .toArray()
+      .flatMap((each) => (each instanceof Y.XmlElement ? [elementMarkdown(each)] : []))
+      .filter(Boolean)
+      .join("\n\n");
+    expect(md).toContain("1、 甲");
+    expect(md).toContain("a. 子项一");
+    expect(md).toContain("b. 子项二");
+    expect(md).toContain("2、 乙");
+
+    // 3. In the patched export read back (leaving the file's w:abstractNum untouched)
+    const patched = await core.exportMind(mindId, { format: "docx" });
+    const patchedNum = part(unzip(patched.data), "word/numbering.xml");
+    expect(patchedNum).toContain(origAbstract);
+    expect(patchedNum).toMatch(
+      /<w:lvlOverride w:ilvl="1"><w:startOverride w:val="1"\/><w:lvl w:ilvl="1">[\s\S]*?<w:numFmt w:val="lowerLetter"\/><w:lvlText w:val="%2\."\/[\s\S]*?<\/w:lvl><\/w:lvlOverride>/,
+    );
+    const patchedBack = await importWordBytes(core, dataDir, Buffer.from(patched.data), {
+      name: "single-level-patched.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(patchedBack.client)).map((each) => each.marker)).toEqual(expected);
+
+    // 4. In a fresh export read back
+    const fresh = await core.createMind({ title: "Single level fresh" });
+    const freshClient = await connectToMind(core, fresh.id);
+    writeMind(freshClient, readMind(client).toJSON().content ?? []);
+    await freshClient.settled();
+    const freshExport = await core.exportMind(fresh.id, { format: "docx" });
+    const freshBack = await importWordBytes(core, dataDir, Buffer.from(freshExport.data), {
+      name: "single-level-fresh.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(freshBack.client)).map((each) => each.marker)).toEqual(expected);
+
+    // Also test indenting existing imported items under "甲" (imported items moved to an undefined level).
+    const bytesFour = wordFile({
+      body: [
+        listPara(1, 0, "甲"),
+        listPara(1, 0, "子项一"),
+        listPara(1, 0, "子项二"),
+        listPara(1, 0, "乙"),
+      ].join(""),
+      numbering: `${origAbstract}<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`,
+    });
+    const indented = await importWordBytes(core, dataDir, bytesFour, {
+      name: "single-level-indented.docx",
+      origin: "own",
+    });
+    editMind(indented.client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      const [first, second, third, fourth] = list?.content ?? [];
+      if (list && first && second && third && fourth) {
+        first.content?.push({ type: "orderedList", content: [second, third] });
+        list.content = [first, fourth];
+      }
+      return next;
+    });
+    await indented.client.settled();
+    const indentedExport = await core.exportMind(indented.mindId, { format: "docx" });
+    const indentedNum = part(unzip(indentedExport.data), "word/numbering.xml");
+    expect(indentedNum).toContain(origAbstract);
+    expect(indentedNum).toContain(
+      '<w:lvlOverride w:ilvl="1"><w:startOverride w:val="1"/><w:lvl w:ilvl="1">',
+    );
+    const indentedBack = await importWordBytes(core, dataDir, Buffer.from(indentedExport.data), {
+      name: "single-level-indented-back.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(indentedBack.client)).map((each) => each.marker)).toEqual(
+      expected,
+    );
+  });
+
+  // protects=choosing a numbering style on an imported list (custom -> default/outline, outline -> clauses) writes the chosen style to the exported .docx; undoing restores byte-equality, and an older import with neither numbering nor customNumbering stays byte-equal (#1037); fails_when=the export keeps the file's original numbering or rewrites an older import.
+  test("picking a numbering style on an imported list exports in that style, undoing and older imports stay byte-equal (#1037)", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    onTestFinished(() => core.close());
+
+    const customBytes = wordFile({
+      body: [listPara(1, 0, "总则"), listPara(1, 1, "适用范围"), listPara(1, 0, "附则")].join(""),
+      numbering: numberingXml([
+        {
+          id: 0,
+          levels: [
+            { ilvl: 0, format: "chineseCountingThousand", text: "第%1条" },
+            { ilvl: 1, format: "chineseCountingThousand", text: "第%1条（%2）" },
+          ],
+        },
+      ]),
+    });
+
+    // 1. Picked "default" on a custom list -> exports as "1.", "a.", "2."
+    const customDefault = await importWordBytes(core, dataDir, customBytes, {
+      name: "custom-to-default.docx",
+      origin: "own",
+    });
+    editMind(customDefault.client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      if (list) list.attrs = { ...list.attrs, numbering: "default", customNumbering: null };
+      return next;
+    });
+    await customDefault.client.settled();
+    const defaultExport = await core.exportMind(customDefault.mindId, { format: "docx" });
+    const defaultBack = await importWordBytes(core, dataDir, Buffer.from(defaultExport.data), {
+      name: "custom-to-default-back.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(defaultBack.client)).map((each) => each.marker)).toEqual([
+      "1.",
+      "a.",
+      "2.",
+    ]);
+
+    // 2. Picked "outline" on a custom list -> exports as "1.", "1.1.", "2."
+    const customOutline = await importWordBytes(core, dataDir, customBytes, {
+      name: "custom-to-outline.docx",
+      origin: "own",
+    });
+    const originalBlocks = readMind(customOutline.client).toJSON().content ?? [];
+    editMind(customOutline.client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      if (list) list.attrs = { ...list.attrs, numbering: "outline", customNumbering: null };
+      return next;
+    });
+    await customOutline.client.settled();
+    const outlineExport = await core.exportMind(customOutline.mindId, { format: "docx" });
+    const outlineBack = await importWordBytes(core, dataDir, Buffer.from(outlineExport.data), {
+      name: "custom-to-outline-back.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(outlineBack.client)).map((each) => each.marker)).toEqual([
+      "1.",
+      "1.1.",
+      "2.",
+    ]);
+
+    // 3. Picked then undone -> byte-equal again
+    editMind(customOutline.client, () => structuredClone(originalBlocks));
+    await customOutline.client.settled();
+    const undoneExport = await core.exportMind(customOutline.mindId, { format: "docx" });
+    expect(unzip(undoneExport.data)).toEqual(unzip(customBytes));
+
+    // 4. Older import (neither numbering nor customNumbering) -> byte-equal
+    const olderImport = await importWordBytes(core, dataDir, customBytes, {
+      name: "custom-older.docx",
+      origin: "own",
+    });
+    editMind(olderImport.client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      if (list?.attrs) {
+        delete list.attrs.numbering;
+        delete list.attrs.customNumbering;
+      }
+      return next;
+    });
+    await olderImport.client.settled();
+    const olderExport = await core.exportMind(olderImport.mindId, { format: "docx" });
+    expect(unzip(olderExport.data)).toEqual(unzip(customBytes));
+
+    // 5. Picked "clauses" on an imported "outline" list -> exports as "(a)", "(i)", "(b)"
+    const outlineBytes = wordFile({
+      body: [listPara(1, 0, "Scope"), listPara(1, 1, "Detail"), listPara(1, 0, "Fees")].join(""),
+      numbering: numberingXml([
+        {
+          id: 0,
+          levels: [
+            { ilvl: 0, format: "decimal", text: "%1." },
+            { ilvl: 1, format: "decimal", text: "%1.%2." },
+          ],
+        },
+      ]),
+    });
+    const outlineToClauses = await importWordBytes(core, dataDir, outlineBytes, {
+      name: "outline-to-clauses.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(outlineToClauses.client)).map((each) => each.marker)).toEqual([
+      "1.",
+      "1.1.",
+      "2.",
+    ]);
+    editMind(outlineToClauses.client, (blocks) => {
+      const next = structuredClone(blocks);
+      const list = next.find((b) => b.type === "orderedList");
+      if (list) list.attrs = { ...list.attrs, numbering: "clauses", customNumbering: null };
+      return next;
+    });
+    await outlineToClauses.client.settled();
+    const clausesExport = await core.exportMind(outlineToClauses.mindId, { format: "docx" });
+    const clausesBack = await importWordBytes(core, dataDir, Buffer.from(clausesExport.data), {
+      name: "outline-to-clauses-back.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(clausesBack.client)).map((each) => each.marker)).toEqual([
+      "(a)",
+      "(i)",
+      "(b)",
+    ]);
+  });
+
+  // protects=the three sample exported .docx files (EN, ZH, and legal list) remain valid, open cleanly in Word, and round-trip with every label and bookmark intact (#1037); fails_when=any fixture loses its custom list labels, w:isLgl order, or nested TOC bookmarks.
+  test("exported EN, ZH and legal sample .docx fixtures carry custom list labels and nested TOC bookmarks", async () => {
     const fixturesDir = join(process.cwd(), "tests/fixtures/word-look");
     const enPath = join(fixturesDir, "custom-lists-en-exported.docx");
     const zhPath = join(fixturesDir, "custom-lists-zh-exported.docx");
+    const legalPath = join(fixturesDir, "custom-lists-legal-exported.docx");
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
     onTestFinished(() => core.close());
@@ -523,6 +844,37 @@ describe("Word custom list labels (#1037)", () => {
       ]);
       await zh.client.settled();
       await writeFile(zhPath, (await core.exportMind(zh.mindId, { format: "docx" })).data);
+
+      const legalNum = numberingXml([
+        {
+          id: 0,
+          levels: [
+            { ilvl: 0, format: "upperRoman", text: "Article %1." },
+            { ilvl: 1, format: "decimal", text: "%1.%2", legal: true },
+          ],
+        },
+      ]);
+      const legal = await importWordBytes(
+        core,
+        dataDir,
+        wordFile({
+          body: [
+            paragraph("Commercial Lease Agreement", { style: "Heading1" }),
+            listPara(1, 0, "Premises and Term"),
+            listPara(1, 1, "The Landlord demises the Premises for a term of five years."),
+            listPara(1, 1, "Possession shall be delivered on the Commencement Date."),
+            listPara(1, 0, "Rent and Deposit"),
+            listPara(1, 1, "Base Rent is payable on the first day of each calendar month."),
+          ].join(""),
+          numbering: legalNum,
+        }),
+        { name: "Commercial Lease Agreement.docx", origin: "own" },
+      );
+      const legalFresh = await core.createMind({ title: "Commercial Lease Agreement" });
+      const legalClient = await connectToMind(core, legalFresh.id);
+      writeMind(legalClient, readMind(legal.client).toJSON().content ?? []);
+      await legalClient.settled();
+      await writeFile(legalPath, (await core.exportMind(legalFresh.id, { format: "docx" })).data);
     }
 
     const enBytes = await readFile(enPath);
@@ -562,6 +914,25 @@ describe("Word custom list labels (#1037)", () => {
       "第一条（二）",
       "1、",
       "2、",
+    ]);
+
+    const legalBytes = await readFile(legalPath);
+    const legalNum = part(unzip(legalBytes), "word/numbering.xml");
+    const legalLvl1 =
+      [...legalNum.matchAll(/<w:lvl w:ilvl="1">[\s\S]*?<\/w:lvl>/g)]
+        .map((match) => match[0])
+        .find((each) => each.includes('w:val="%1.%2"')) ?? "";
+    expect(legalLvl1).toContain('<w:numFmt w:val="decimal"/><w:isLgl/><w:lvlText w:val="%1.%2"/>');
+    const legalImported = await importWordBytes(core, dataDir, legalBytes, {
+      name: "legal-check.docx",
+      origin: "own",
+    });
+    expect(drawnMarkers(readMind(legalImported.client)).map((each) => each.marker)).toEqual([
+      "Article I.",
+      "1.1",
+      "1.2",
+      "Article II.",
+      "2.1",
     ]);
   });
 });

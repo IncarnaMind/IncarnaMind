@@ -35,7 +35,7 @@ import {
   type CustomListLevel,
   type CustomListNumbering,
 } from "../../../shared/customNumbering";
-import { type NumberingScheme, schemeOfWordLevels } from "../../../shared/numbering";
+import type { NumberingScheme } from "../../../shared/numbering";
 import { NODE_CHARACTER, targetHash } from "../../../shared/proposals";
 import { MAX_NOTE_START, readWordAtom } from "../../../shared/wordFiles";
 import { groupWordLists } from "../../../shared/wordLists";
@@ -75,6 +75,14 @@ import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { paragraphHeadingLevel, textIn } from "./docx";
 import { CommentPlaces } from "./docxCommentPlaces";
 import { readWordComments } from "./docxComments";
+import {
+  type ImportListInfo,
+  ImportListTracker,
+  type ImportNumbering,
+  type ImportStyles,
+  readImportNumbering,
+  readImportStyles,
+} from "./docxImportNumbering";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
   NS_STRICT,
@@ -86,14 +94,7 @@ import {
 } from "./docxPackage";
 import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
-import {
-  levelOf,
-  paragraphList,
-  readWordNumbering,
-  WordListCounter,
-  type WordNumbering,
-} from "./wordNumbering";
-import { readStyleTable, type WordStyleTable } from "./wordStyleTable";
+import { readStyleTable } from "./wordStyleTable";
 import {
   child,
   descendants,
@@ -294,15 +295,10 @@ export const decodePart = (bytes: Uint8Array): string =>
 // ---------------------------------------------------------------------------
 // Parts the document refers to
 
-interface Styles {
-  table: WordStyleTable;
-  /** The style of a paragraph that names none. */
-  defaultId: string | null;
-}
+type Styles = ImportStyles;
 
 function readStyles(xml: string | undefined): Styles {
-  const table = readStyleTable(xml ? parseXml(xml) : undefined);
-  return { table, defaultId: table.defaultOf("paragraph") };
+  return readImportStyles(readStyleTable(xml ? parseXml(xml) : undefined));
 }
 
 /** The text of a part, or of an element in it: its paragraphs, a line each; a table row's cells by tabs. */
@@ -516,14 +512,7 @@ interface OpenField {
   separated: boolean;
 }
 
-interface ListInfo {
-  abstract: string;
-  numId: string;
-  level: number;
-  ordered: boolean;
-  number: number;
-  numbers: number[];
-}
+type ListInfo = ImportListInfo;
 
 /** A Block mapped from the document, with its list numbering if it is a list's item. */
 interface Item {
@@ -699,7 +688,7 @@ class Reader {
   /** The content of the paragraph read last, which takes marks no paragraph follows. */
   private lastContent: NodeJSON[] | null = null;
   private readonly noteNumbers = { footnote: 0, endnote: 0 };
-  private readonly listCounter: WordListCounter;
+  private readonly listTracker: ImportListTracker;
   /** Someone's changes read as Proposals, by request (#108). */
   private readonly changes = new Map<string, WordChangeRequest>();
   /**
@@ -720,7 +709,7 @@ class Reader {
     private readonly document: XmlElement,
     private readonly rels: Map<string, Relationship>,
     private readonly styles: Styles,
-    private readonly numbering: WordNumbering,
+    numbering: ImportNumbering,
     /** Each comment's own id, by the file's `w:id` (#328): the mark on its words names it. */
     private readonly commentIds: Map<string, string>,
     /** Its comments, with their threads and resolved state (#328). */
@@ -747,7 +736,7 @@ class Reader {
       comments: review.comments,
       sections: 0,
     };
-    this.listCounter = new WordListCounter(numbering);
+    this.listTracker = new ImportListTracker(numbering, styles);
     this.numberElements(document);
   }
 
@@ -771,9 +760,9 @@ class Reader {
     const stylesXml = await read("/styles");
     const numberingXml = await read("/numbering");
     const styles = readStyles(stylesXml);
-    const numbering = readWordNumbering(
+    const numbering = readImportNumbering(
       numberingXml ? parseXml(numberingXml) : undefined,
-      styles.table,
+      styles,
     );
     const themeXml = await read("/theme");
     const settingsXml = await read("/settings");
@@ -1182,47 +1171,10 @@ class Reader {
     into.push(
       ...groupLists(
         items,
-        (numId, used, own) => this.schemeOf(numId, used, own),
-        (numId, used) => this.customLevelsOf(numId, used),
+        (numId, used, own) => this.listTracker.schemeOf(numId, used, own),
+        (numId, used) => this.listTracker.customLevelsOf(numId, used),
       ),
     );
-  }
-
-  private schemeOf(
-    numId: string,
-    used: readonly number[],
-    own: readonly number[],
-  ): { scheme: NumberingScheme; startLevel: number } | null {
-    const levels = new Map<number, { format: string; text: string }>();
-    for (let level = 0; level <= Math.max(...used); level++) {
-      const def = levelOf(this.numbering, numId, level);
-      levels.set(level, { format: def.format, text: def.text });
-    }
-    return schemeOfWordLevels(levels, used, own);
-  }
-
-  private customLevelsOf(numId: string, used: readonly number[]): CustomListLevel[] | null {
-    const num = this.numbering.nums.get(numId);
-    if (!num) return null;
-    const abstract = this.numbering.abstracts.get(num.abstract);
-    const highest = Math.min(
-      8,
-      Math.max(...used, ...(abstract ? [...abstract.keys()] : [0]), ...[...num.overrides.keys()]),
-    );
-    const levels: CustomListLevel[] = [];
-    for (let at = 0; at <= highest; at++) {
-      const def = levelOf(this.numbering, numId, at);
-      levels.push({
-        format: def.format,
-        text: def.text,
-        ...(def.legal && { legal: true as const }),
-      });
-    }
-    const hasLabel = used.some((at) => {
-      const lvl = levels[at];
-      return lvl && lvl.format !== "none" && lvl.format !== "bullet" && lvl.text.trim() !== "";
-    });
-    return hasLabel ? levels : null;
   }
 
   private collect(container: XmlElement, items: Item[], inCell: boolean): void {
@@ -1289,7 +1241,7 @@ class Reader {
   }
 
   /** The look a paragraph kept as is is drawn in: its own, with its first text's run. */
-  private keptLook(p: XmlElement): string {
+  private keptLook(p: XmlElement): string | null {
     const context = this.look.paragraph(p, this.tableLook);
     const first = descendants(p, "w:r").find((r) => descendants(r, "w:t").length > 0);
     const run = this.look.run(first && child(first, "w:rPr"), context, 0).key;
@@ -1306,20 +1258,7 @@ class Reader {
     pPr: XmlElement | undefined,
     asHeading: boolean,
   ): ListInfo | null {
-    const found = paragraphList(this.numbering, this.styles.table, pPr, styleId);
-    if (!found) return null;
-    const numbers = this.listCounter.count(found);
-    if (asHeading) return null;
-    const def = levelOf(this.numbering, found.numId, found.level);
-    if (def.format === "none") return null;
-    return {
-      abstract: found.abstract,
-      numId: found.numId,
-      level: found.level,
-      ordered: def.format !== "bullet",
-      number: numbers[found.level] ?? 1,
-      numbers,
-    };
+    return this.listTracker.listOf(styleId, pPr, asHeading);
   }
 
   private paragraph(p: XmlElement, inCell: boolean): Item {

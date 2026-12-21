@@ -81,7 +81,7 @@ export function customNumberingMarker(
   level: number,
   numbers: readonly number[],
 ): string | null {
-  const own = levels[Math.min(Math.max(level, 0), levels.length - 1)];
+  const own = level >= 0 && level < levels.length ? levels[level] : undefined;
   if (!own || own.format === "none" || own.format === "bullet") return null;
   const template = own.text.trim();
   if (template === "") return null;
