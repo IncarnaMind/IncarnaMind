@@ -4,6 +4,15 @@
 
 const MAX_TITLE_CHARS = 60;
 
+const KANGXI_RADICAL = /[\u2f00-\u2fdf]/g;
+
+/** Folds Kangxi radical codepoints (U+2F00–U+2FDF) into standard CJK ideographs while keeping full-width punctuation intact. */
+export function foldKangxiRadicals(text: string): string {
+  return KANGXI_RADICAL.test(text)
+    ? text.replace(KANGXI_RADICAL, (ch) => ch.normalize("NFKC"))
+    : text;
+}
+
 /**
  * Truncates a heading title over 60 characters at a word boundary with "…" (#1381).
  * For CJK text without spaces, cuts cleanly at the 60-character mark.
@@ -168,13 +177,21 @@ const MINOR_WORDS = new Set([
 
 /** Whether a short English or Chinese phrase reads as a heading title rather than prose. */
 export function looksLikeHeadingTitle(phrase: string): boolean {
-  const clean = phrase.replace(/[.:;]+$/, "").trim();
-  if (!clean || clean.length > 90 || /^\d/.test(clean) || /[?!]/.test(clean)) return false;
+  if (/[,;，；]\s*$/u.test(phrase)) return false;
+  const clean = phrase.replace(/[.:：]+$/u, "").trim();
+  if (!clean || clean.length > 90 || /[?!]/.test(clean)) return false;
+  if (/[\u4e00-\u9fff]/u.test(clean)) {
+    return (
+      clean.length <= 40 &&
+      !/[。！？]/.test(clean) &&
+      /^(?:[\u4e00-\u9fff("“]|[12]\d{3}年)/u.test(clean)
+    );
+  }
+  if (/^\d/.test(clean)) return false;
   const words = clean.split(/\s+/);
   if (words.length > 12) return false;
   const first = words[0] ?? "";
-  if (!/^[A-Z\u4e00-\u9fff("“]/u.test(first)) return false;
-  if (/[\u4e00-\u9fff]/u.test(clean)) return clean.length <= 40 && !/[。！？]/.test(clean);
+  if (!/^[A-Z("“]/u.test(first)) return false;
   const lowerWords = words.map((w) => w.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, "").toLowerCase());
   // Only reject lowercase prose verbs so Title Case nouns like "Means" stay valid.
   if (

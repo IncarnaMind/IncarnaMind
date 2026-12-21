@@ -35,11 +35,12 @@ import {
   parsePageFields,
   parseRequestedPage,
   sameStoredPageLocation,
+  withoutPageSection,
 } from "./sectionLabels";
 import { partStartOf, shownSpeaker, speakerOf } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
-export { formatSectionHeading, locationForDocument, sameStoredPageLocation };
+export { formatSectionHeading, locationForDocument, sameStoredPageLocation, withoutPageSection };
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
@@ -208,6 +209,8 @@ export interface SpeakerWording {
   speakers?: TranscriptSpeakers | null;
   /** The Citation's quote, which places it in the part of a line the User split (#138). */
   quote?: string | null;
+  /** True: prefix `kind: "section"` headings with `§ ` even when self-naming (keeps AI inputs identical to main). */
+  plainSection?: boolean;
 }
 
 /**
@@ -218,7 +221,7 @@ export interface SpeakerWording {
 export function formatLocation(
   location: CitationLocation,
   t: Translate,
-  { speaker = true, speakers = null, quote, language = "en" }: SpeakerWording = {},
+  { speaker = true, speakers = null, quote, language = "en", plainSection }: SpeakerWording = {},
 ): string {
   switch (location.kind) {
     case "page":
@@ -260,7 +263,9 @@ export function formatLocation(
       const section = location.notes
         ? t("location.section.notes")
         : location.heading
-          ? formatSectionHeading(location.heading, t)
+          ? plainSection
+            ? t("location.section", { heading: location.heading })
+            : formatSectionHeading(location.heading, t)
           : location.start
             ? t("location.section.start")
             : null;
@@ -337,13 +342,6 @@ export function formatLocationWithPdf(location: CitationLocation, t: Translate):
 
 const english: Translate = (key, params) => translate("en", key, params);
 
-/** Drops a PDF page's `section` when comparing whether a Citation stayed on the same page (#1381). */
-export const withoutPageSection = (location: CitationLocation): CitationLocation => {
-  if (location.kind !== "page" || location.section === undefined) return location;
-  const { section: _section, ...rest } = location;
-  return rest;
-};
-
 /** A PDF page by its number in the PDF, which is how a model cites it. */
 export const englishLocation = (location: CitationLocation, wording: SpeakerWording = {}): string =>
   formatLocation(
@@ -357,7 +355,7 @@ export const englishLocation = (location: CitationLocation, wording: SpeakerWord
         }
       : location,
     english,
-    wording,
+    { ...wording, plainSection: true },
   );
 
 /** The English label of a place, for a prompt: null where there is none to name. */

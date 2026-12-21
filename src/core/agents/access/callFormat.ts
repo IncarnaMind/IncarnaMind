@@ -1,5 +1,5 @@
-import { citedLocation } from "../../../shared/citations";
-import { withoutPageSection } from "../../../shared/locations";
+import { citedSpeakers } from "../../../shared/citations";
+import { agentCitedLocation } from "../../../shared/sectionLabels";
 import type { CitationLocation } from "../../api";
 import { isRecord, MindReadOnlyError } from "../../errors";
 import type { CallHears } from "../askedChecks";
@@ -20,17 +20,9 @@ export function createCallFormat(base: AccessStage1) {
     documentId?: string | null,
     quote?: string,
   ) => {
-    const where = citedLocation(
-      {
-        location: location ? withoutPageSection(location) : null,
-        pageFrom,
-        pageTo,
-        documentId,
-        ...(quote && { quote }),
-      },
-      t,
-      location?.kind === "time" && documentId ? deps.liveDocuments() : null,
-    );
+    const attrs = { location, pageFrom, pageTo, documentId, ...(quote && { quote }) };
+    const docs = location?.kind === "time" && documentId ? deps.liveDocuments() : null;
+    const where = agentCitedLocation(attrs, t, { speakers: citedSpeakers(attrs, docs) });
     // A heading is a Location's words, and one line with no breaks can be a whole Document (#3941).
     return where === null ? null : clip(where, LOCATION_CHARS);
   };

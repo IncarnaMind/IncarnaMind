@@ -1,7 +1,12 @@
 /**
  * Line-level parsing for PDF clause and section headings (#1381).
  */
-import { isTabularOrTocLine, looksLikeHeadingTitle, parseRoman } from "./numerals";
+import {
+  foldKangxiRadicals,
+  isTabularOrTocLine,
+  looksLikeHeadingTitle,
+  parseRoman,
+} from "./numerals";
 import { parseChineseHeading } from "./parseChinese";
 
 export interface ParsedCandidate {
@@ -29,7 +34,13 @@ function splitTitleAndBody(rest: string): {
   const bracketed = /^[【[（(]([^】\]）)。！？]{1,30})[】\]）)]/.exec(trimmed);
   if (bracketed?.[1]) {
     const after = trimmed.slice(bracketed[0].length).trim();
-    return { title: bracketed[1].trim(), standalone: after === "", bareBody: false };
+    if (after === "") return { title: bracketed[1].trim(), standalone: true, bareBody: false };
+    if (/^[,;)]|^[a-z]/.test(after)) return { title: "", standalone: false, bareBody: true };
+    const afterPunct = after.replace(/^[.:：]\s*/u, "");
+    if (/^[A-Z0-9("“\u4e00-\u9fff]/u.test(afterPunct)) {
+      return { title: bracketed[1].trim(), standalone: false, bareBody: false };
+    }
+    return { title: "", standalone: false, bareBody: true };
   }
   const withoutTrail = trimmed.replace(/[.:：]+$/u, "").trim();
   if (looksLikeHeadingTitle(withoutTrail)) {
@@ -52,7 +63,10 @@ function splitTitleAndBody(rest: string): {
 }
 
 const UNNUMBERED_BOUNDARY =
-  /^(?:References|Bibliography|Works\s+Cited|Acknowledg(?:e)?ments?|Certificate\s+of\s+compliance|Exhibits|Signatures?|Signature\s+Page|IN\s+WITNESS\s+WHEREOF\b.*|参考文献|致谢|签署页|签字盖章页)\s*:?$/iu;
+  /^(?:References|Bibliography|Works\s+Cited|Acknowledg(?:e)?ments?|Certificate\s+of\s+compliance|Exhibits|Signatures?|Signature\s+Page|IN\s+WITNESS\s+WHEREOF\b.*|Syllabus|Held|Opinion\s+of\s+the\s+Court|Concurring\s+Opinion|Dissenting\s+Opinion|参考文献|致谢|签署页|签字盖章页)\s*:?$/iu;
+
+const SENTENCE_TAIL =
+  /^(?:\([^)]+\)\s*(?:[,;)]|[a-z])|[A-Z][A-Za-z-]*,\s+(?:which|that|where|when|who|whose)\b)/;
 
 const KEYWORD_SPECS: Readonly<
   Record<string, { canonical: string; depth: number; boundary?: true }>
@@ -112,11 +126,11 @@ function parseNumberOrdinal(
 
 /** Fast pre-filter: skips >95% of ordinary prose lines before running full heading regexes. */
 const MAYBE_HEADING =
-  /^(?:[\d§(（\u4e00-\u9fff]|[A-Z][. ]|(?:Part|Ch|Art|Exh|Sch|App|Ann|Sec|Cl|Item|Note|Ref|Bib|Work|Ack|Cert|Sig|IN\s+WITNESS))/i;
+  /^(?:[\d§(（\u4e00-\u9fff]|[A-Z][. ]|(?:Part|Ch|Art|Exh|Sch|App|Ann|Sec|Cl|Item|Note|Ref|Bib|Work|Ack|Cert|Sig|Syl|Held|Op|Con|Dis|IN\s+WITNESS))/i;
 
 /** Parses one trimmed PDF line into a candidate heading, or null if it cannot be a heading. */
 export function parseHeadingLine(rawLine: string): ParsedCandidate | null {
-  const line = rawLine.trim();
+  const line = foldKangxiRadicals(rawLine.trim());
   if (!line || line.length > 260 || !MAYBE_HEADING.test(line) || isTabularOrTocLine(line))
     return null;
   if (UNNUMBERED_BOUNDARY.test(line)) {
@@ -181,7 +195,7 @@ export function parseHeadingLine(rawLine: string): ParsedCandidate | null {
   if (dotted?.[1] && dotted[2]) {
     const rawNum = dotted[1];
     const rest = dotted[2].trim();
-    if (/^[A-Z("“\u4e00-\u9fff]/u.test(rest) && !/^\d/.test(rest)) {
+    if (/^[A-Z("“\u4e00-\u9fff]/u.test(rest) && !/^\d/.test(rest) && !SENTENCE_TAIL.test(rest)) {
       const parts = rawNum.split(".");
       const isAlpha = /^[A-Z]$/.test(parts[0] ?? "");
       const seq = Number(parts.at(-1));
@@ -207,9 +221,15 @@ export function parseHeadingLine(rawLine: string): ParsedCandidate | null {
     const seq = Number(singleNum[1]);
     const hasDot = singleNum[2] === ".";
     const rest = singleNum[3].trim();
-    if (seq >= 1 && seq <= 60 && /^[A-Z\u4e00-\u9fff]/u.test(rest)) {
+    if (
+      seq >= 1 &&
+      seq <= 60 &&
+      /^[A-Z\u4e00-\u9fff]/u.test(rest) &&
+      !/[,;]\s*$/.test(rest) &&
+      !SENTENCE_TAIL.test(rest)
+    ) {
       const split = splitTitleAndBody(rest);
-      if (hasDot ? !split.bareBody || rest.length >= 25 : split.standalone && split.title !== "") {
+      if (hasDot ? !split.bareBody && split.title !== "" : split.standalone && split.title !== "") {
         return {
           scheme: hasDot ? "num:1." : "num:1",
           parentPath: "",

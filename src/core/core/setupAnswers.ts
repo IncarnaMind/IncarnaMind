@@ -1,5 +1,5 @@
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
-import { formatLocation } from "../../shared/locations";
+import { formatLocation, withoutPageSection } from "../../shared/locations";
 import { silentLogger } from "../activityLog";
 import { createAnswers } from "../answers";
 import { createAskedChanges } from "../answers/applyAsked";
@@ -215,11 +215,12 @@ export function setupAnswers(ctx: Stage7) {
         const lines = matches.map((match) => {
           const where = match.location
             ? formatLocation(
-                match.location,
+                withoutPageSection(match.location),
                 (key: MessageKey, params?: MessageParams) => translate("en", key, params),
                 {
                   speakers:
                     match.location.kind === "time" ? documents.speakersOf(match.documentId) : null,
+                  plainSection: true,
                 },
               )
             : "";

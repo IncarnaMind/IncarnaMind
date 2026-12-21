@@ -699,6 +699,321 @@
           "expected": "E.5 Efficiency Benchmark"
         }
       ]
+    },
+    {
+      "file": "eval/citations/documents/Biden v. Nebraska 600 U.S. (2023) 22-506.pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "The syllabus constitutes no part of the opinion of the Court",
+          "expected": null
+        },
+        {
+          "page": 2,
+          "quote": "Six States challenged the plan as exceeding the Secretary’s",
+          "expected": null
+        },
+        {
+          "page": 3,
+          "quote": "The authority to “modify” statutes and regulations allows the",
+          "expected": null
+        },
+        {
+          "page": 5,
+          "quote": "HEROES Act provides no authorization for the Secretary’s plan",
+          "expected": null
+        },
+        {
+          "page": 7,
+          "quote": "The Higher Education Act of 1965 (Education Act) was enacted",
+          "expected": null
+        },
+        {
+          "page": 10,
+          "quote": "One week later, then-Secretary of Education Betsy DeVos announced",
+          "expected": null
+        },
+        {
+          "page": 13,
+          "quote": "Missouri created MOHELA as a nonprofit government corporation",
+          "expected": null
+        },
+        {
+          "page": 17,
+          "quote": "We permitted Arkansas to bring an original suit all the same.",
+          "expected": null
+        },
+        {
+          "page": 21,
+          "quote": "Because the Secretary cannot waive a particular provision or provisions",
+          "expected": null
+        },
+        {
+          "page": 25,
+          "quote": "The Secretary has never previously claimed powers of this",
+          "expected": null
+        },
+        {
+          "page": 29,
+          "quote": "Among Congress’s most important authorities is its control of the purse.",
+          "expected": null
+        },
+        {
+          "page": 33,
+          "quote": "Substantive canons are rules of construction that advance values",
+          "expected": null
+        },
+        {
+          "page": 37,
+          "quote": "Background legal conventions, for instance, are part of the statute’s context.",
+          "expected": null
+        },
+        {
+          "page": 41,
+          "quote": "That is different from a normative rule that discourages Congress",
+          "expected": null
+        },
+        {
+          "page": 46,
+          "quote": "the routine statutory analysis set out in Part III–A.",
+          "expected": null
+        },
+        {
+          "page": 51,
+          "quote": "And critically here, the plaintiff cannot rest its claim on a third party’s rights and interests.",
+          "expected": null
+        },
+        {
+          "page": 56,
+          "quote": "The majority does not over-expend itself in defending that action.",
+          "expected": null
+        },
+        {
+          "page": 61,
+          "quote": "So the majority resorts, as is becoming the norm, to its so-called major-questions doctrine.",
+          "expected": null
+        },
+        {
+          "page": 67,
+          "quote": "The majority fares no better in claiming that the phrase",
+          "expected": null
+        },
+        {
+          "page": 75,
+          "quote": "In any event, the statute Congress passed does not say “no.”",
+          "expected": null
+        }
+      ]
+    },
+    {
+      "file": "eval/data/real/National Risk Register 2023.pdf",
+      "cases": [
+        {
+          "page": 4,
+          "quote": "Technologies such as artificial intelligence (AI) are transforming our world",
+          "expected": null
+        },
+        {
+          "page": 7,
+          "quote": "The NSRA is produced using a rigorous and well-tested methodology",
+          "expected": "Chapter 1"
+        },
+        {
+          "page": 9,
+          "quote": "Academics and experts from a wide range of disciplines",
+          "expected": "Chapter 1"
+        },
+        {
+          "page": 11,
+          "quote": "We use a scale of 1 to 5 for both malicious and non-malicious risks",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 14,
+          "quote": "The vertical axis shows the impact of each risk.",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 15,
+          "quote": "Disruption to global oil trade routes",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 16,
+          "quote": "Radiation release from overseas nuclear site",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 17,
+          "quote": "Acute risks on the other hand are risks that may require an emergency response",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 18,
+          "quote": "Climate change adaptation is a priority for government",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 19,
+          "quote": "Serious and organised crime persistently erodes the resilience of the UK’s economy",
+          "expected": "CHAPTER 2"
+        },
+        {
+          "page": 21,
+          "quote": "Taking a look at the Ready Scotland website, for information on preparing",
+          "expected": "Chapter 3"
+        },
+        {
+          "page": 22,
+          "quote": "Joining a community group or social club that is active in emergency preparedness.",
+          "expected": "Chapter 3"
+        },
+        {
+          "page": 23,
+          "quote": "In the recovery phase of an incident, members of the public who wish to help",
+          "expected": "Chapter 3"
+        },
+        {
+          "page": 26,
+          "quote": "organisations, by supporting business continuity planning",
+          "expected": "Chapter 3"
+        },
+        {
+          "page": 32,
+          "quote": "This scenario assumes that a non-state actor, likely a known terrorist group",
+          "expected": "Chapter 4"
+        },
+        {
+          "page": 41,
+          "quote": "Assassination of a high-profile public figure",
+          "expected": "Chapter 4"
+        },
+        {
+          "page": 56,
+          "quote": "Data loss would be widespread across the affected estate",
+          "expected": "Chapter 4"
+        },
+        {
+          "page": 69,
+          "quote": "The Care Quality Commission (CQC) Market Oversight Scheme",
+          "expected": "Chapter 4"
+        },
+        {
+          "page": 109,
+          "quote": "This supervisory framework covers FMIs and Other Systemically Important Institutions",
+          "expected": "Chapter 4"
+        },
+        {
+          "page": 190,
+          "quote": "The UK works within the Non-Proliferation Treaty to stop the spread of nuclear weapons",
+          "expected": "Chapter 4"
+        }
+      ]
+    },
+    {
+      "file": "resources/examples/reports/zh-CN/2025年政府工作报告.pdf",
+      "cases": [
+        {
+          "page": 1,
+          "quote": "现在，我代表国务院，向⼤会报告政府⼯作，请予审议",
+          "expected": null
+        },
+        {
+          "page": 1,
+          "quote": "国内⽣产总值达到134.9万亿元、增长5%",
+          "expected": "一、2024年工作回顾"
+        },
+        {
+          "page": 2,
+          "quote": "推动房地产市场⽌跌回稳，下调住房贷款利率和⾸付⽐例",
+          "expected": "一、2024年工作回顾"
+        },
+        {
+          "page": 3,
+          "quote": "启动全国温室⽓体⾃愿减排交易市场。",
+          "expected": "一、2024年工作回顾"
+        },
+        {
+          "page": 4,
+          "quote": "我国经济航船必将乘风破浪、⾏稳致远！",
+          "expected": "一、2024年工作回顾"
+        },
+        {
+          "page": 4,
+          "quote": "居民消费价格涨幅2%左右",
+          "expected": "二、2025年经济社会发展总体要求和政策取向"
+        },
+        {
+          "page": 5,
+          "quote": "保持⼈民币汇率在合理均衡⽔平上的基本稳定。",
+          "expected": "二、2025年经济社会发展总体要求和政策取向"
+        },
+        {
+          "page": 6,
+          "quote": "今年经济社会发展任务⼗分繁重。",
+          "expected": "三、2025年政府工作任务"
+        },
+        {
+          "page": 6,
+          "quote": "安排超长期特别国债3000亿元⽀持消费品以旧换新。",
+          "expected": "三、（一）大力提振消费、提高投资效益，全方位扩大国内需求"
+        },
+        {
+          "page": 6,
+          "quote": "加快国家⾼新区创新发展。",
+          "expected": "三、（二）因地制宜发展新质生产力，加快建设现代化产业体系"
+        },
+        {
+          "page": 7,
+          "quote": "扩⼤5G规模化应⽤，加快⼯业互联⽹创新发展",
+          "expected": "三、（二）因地制宜发展新质生产力，加快建设现代化产业体系"
+        },
+        {
+          "page": 7,
+          "quote": "制定实施教育强国建设三年⾏动计划。",
+          "expected": "三、（三）深入实施科教兴国战略，提升国家创新体系整体效能"
+        },
+        {
+          "page": 8,
+          "quote": "开展中央部门零基预算改⾰试点",
+          "expected": "三、（四）推动标志性改革举措加快落地，更好发挥经济体制改革牵引作用"
+        },
+        {
+          "page": 8,
+          "quote": "推进智慧海关建设与合作，提升通关便利化⽔平。",
+          "expected": "三、（五）扩大高水平对外开放，积极稳外贸稳外资"
+        },
+        {
+          "page": 9,
+          "quote": "发挥房地产融资协调机制作⽤，继续做好保交房⼯作",
+          "expected": "三、（六）有效防范化解重点领域风险，牢牢守住不发生系统性风险底线"
+        },
+        {
+          "page": 9,
+          "quote": "严守耕地红线，严格占补平衡管理。",
+          "expected": "三、（七）着力抓好“三农”工作，深入推进乡村全面振兴"
+        },
+        {
+          "page": 10,
+          "quote": "创新乡村振兴投融资机制。",
+          "expected": "三、（七）着力抓好“三农”工作，深入推进乡村全面振兴"
+        },
+        {
+          "page": 10,
+          "quote": "⾼标准⾼质量推进雄安新区建设。",
+          "expected": "三、（八）推进新型城镇化和区域协调发展，进一步优化发展空间格局"
+        },
+        {
+          "page": 11,
+          "quote": "扎实开展国家碳达峰第⼆批试点，建⽴⼀批零碳园区、零碳⼯⼚。",
+          "expected": "三、（九）协同推进降碳减污扩绿增长，加快经济社会发展全面绿色转型"
+        },
+        {
+          "page": 12,
+          "quote": "城乡居民基础养⽼⾦最低标准再提⾼20元",
+          "expected": "三、（十）加大保障和改善民生力度，提升社会治理效能"
+        }
+      ]
     }
   ]
 }

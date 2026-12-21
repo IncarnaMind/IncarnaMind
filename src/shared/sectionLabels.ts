@@ -7,11 +7,34 @@ import type { CitationAttributes, CitationLocation } from "../core/api";
 import {
   citationLocation,
   englishPrintedLocation,
+  formatLocation,
   parseLocation,
+  type SpeakerWording,
   type Translate,
-  withoutPageSection,
 } from "./locations";
 import { isPrintedName } from "./units";
+
+/** Drops a PDF page's `section` when comparing whether a Citation stayed on the same page (#1381). */
+export const withoutPageSection = (location: CitationLocation): CitationLocation => {
+  if (location.kind !== "page" || location.section === undefined) return location;
+  const { section: _section, ...rest } = location;
+  return rest;
+};
+
+/** Formats a Citation's Location for an AI tool or request: omits PDF `section` and keeps `§ ` on self-naming headings. */
+export function agentCitedLocation(
+  attributes: Partial<Pick<CitationAttributes, "location" | "pageFrom" | "pageTo" | "quote">>,
+  t: Translate,
+  wording: SpeakerWording = {},
+): string | null {
+  const location = citationLocation(attributes);
+  if (!location) return null;
+  return formatLocation(withoutPageSection(location), t, {
+    ...wording,
+    ...(typeof attributes.quote === "string" && { quote: attributes.quote }),
+    plainSection: true,
+  });
+}
 
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 1;

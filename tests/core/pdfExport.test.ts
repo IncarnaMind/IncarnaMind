@@ -143,7 +143,7 @@ describe("exporting a Mind to PDF", () => {
     ).toEqual(["1", "2", "1"]);
   });
 
-  test("Word and Markdown are as they were: a fingerprint of the bilingual fixture's", async () => {
+  test("Word and Markdown fingerprints of the bilingual fixture (Markdown shares one number per source and place, #1381)", async () => {
     const { core, mind, client, tides, chinese } = await setUp();
     writeBilingual(client, tides, chinese);
     await client.settled();

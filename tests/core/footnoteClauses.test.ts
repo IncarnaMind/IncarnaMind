@@ -9,6 +9,7 @@ import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
 import { renderPrintHtml } from "../../src/core/exports/printHtml";
 import { numberCitations } from "../../src/core/exports/sourcePack";
+import { repairOrphanedNoteRefs } from "../../src/core/exports/wordPatch/noteRefs";
 import { type Block, type Footnote, type Inline, NO_MARKS } from "../../src/core/mindText";
 import { openDatabase } from "../../src/core/storage";
 import { clusterCitations } from "../../src/renderer/src/editor/citationClusters";
@@ -32,12 +33,15 @@ import {
   parseLocation,
   parseRequestedLocation,
   quoteInUnits,
+  sameStoredPageLocation,
   type Translate,
 } from "../../src/shared/locations";
 import { findPdfSection, indexPdfSections, pdfSectionAt } from "../../src/shared/pdfSections";
 import { withPageChecked } from "../../src/shared/scanConfirmed";
 import { sourceParts, sourcesOf } from "../../src/shared/sources";
 import type { UnitText } from "../../src/shared/units";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { answerEnded } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import {
@@ -50,8 +54,10 @@ import {
 } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, readMind, writeMind } from "../helpers/minds";
+import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
+import { transcribingCore } from "../helpers/transcription";
 
 const tEn: Translate = (key, params) => translate("en", key, params);
 const tZh: Translate = (key, params) => translate("zh-CN", key, params);
@@ -1065,6 +1071,359 @@ describe("Word 7x p.1 + 3x p.2 reuse and deletion leaves no orphaned NOTEREF (#1
       expect(listed[0]?.location).toEqual(oldLocation);
     } finally {
       core.close();
+    }
+  });
+});
+
+describe("PDF heading precision guards and AI-input invariance (#1381)", () => {
+  const pageUnit = (page: number, content: string): UnitText => ({
+    page,
+    kind: "page",
+    text: content,
+  });
+
+  test("refuses syllabus items, figure lists, mid-page running CHAPTER headers, wrapped cross-references, inline clause lists, and untitled schedules; folds Kangxi radicals", () => {
+    // 1. Supreme Court syllabus ("Held: 1. ... 2. ...") never bleeds into the opinion.
+    const syllabusPages = [
+      pageUnit(
+        1,
+        [
+          "1 (Slip Opinion) OCTOBER TERM, 2022",
+          "Syllabus",
+          "Held:",
+          "1. At least Missouri has standing to challenge the Secretary's program.",
+          "2. The HEROES Act allows the Secretary to waive or modify provisions, not rewrite them.",
+        ].join("\n"),
+      ),
+      pageUnit(
+        2,
+        [
+          "Opinion of the Court",
+          "The Higher Education Act of 1965 established federal student loans.",
+        ].join("\n"),
+      ),
+    ];
+    const sylIdx = indexPdfSections(syllabusPages);
+    expect(pdfSectionAt(sylIdx, 1, syllabusPages[0]?.text.indexOf("HEROES Act") ?? 0)).toBeNull();
+    expect(
+      pdfSectionAt(sylIdx, 2, syllabusPages[1]?.text.indexOf("Higher Education") ?? 0),
+    ).toBeNull();
+
+    // 2. Risk-matrix figure list + mid-page running CHAPTER headers.
+    const riskPages = [
+      pageUnit(1, "Chapter 1\nIntroduction\nOverview prose of the register."),
+      pageUnit(
+        2,
+        "CHAPTER 2\nThe 2023 register is based directly on the government's internal assessment.",
+      ),
+      pageUnit(
+        3,
+        [
+          "CHAPTER 2 RISK ASSESSMENT",
+          "1. International terrorist attack",
+          "2. Northern Ireland related terrorism",
+          "3. Incident of a vessel",
+          "blocking a major port",
+          "4. Radiation exposure from transported,",
+          "stolen or lost goods",
+        ].join("\n"),
+      ),
+      pageUnit(4, "CHAPTER 2 RISK ASSESSMENT\nChronic risks are distinct from acute risks."),
+      pageUnit(5, "CHAPTER 2 RISK ASSESSMENT\nClimate change adaptation is a priority."),
+      pageUnit(6, "Individuals and communities\nChapter 3"),
+      pageUnit(
+        7,
+        [
+          "First column prose about flooding.",
+          "CHAPTER 3 INDIVIDUALS AND COMMUNITIES",
+          "Second column prose about preparedness.",
+        ].join("\n"),
+      ),
+      pageUnit(8, "CHAPTER 3 INDIVIDUALS AND COMMUNITIES\nVolunteering helps recovery."),
+      pageUnit(9, "CHAPTER 3 INDIVIDUALS AND COMMUNITIES\nMental health support matters."),
+      pageUnit(10, "CHAPTER 3 INDIVIDUALS AND COMMUNITIES\nCommunity resilience builds capacity."),
+    ];
+    const riskIdx = indexPdfSections(riskPages);
+    expect(pdfSectionAt(riskIdx, 4, riskPages[3]?.text.indexOf("Chronic risks") ?? 0)).toBe(
+      "CHAPTER 2",
+    );
+    expect(pdfSectionAt(riskIdx, 7, riskPages[6]?.text.indexOf("Second column") ?? 0)).toBe(
+      "Chapter 3",
+    );
+
+    // 3. Kangxi radicals (U+2F00–U+2FDF) in Chinese report headings fold via NFKC.
+    const kangxiPages = [
+      pageUnit(
+        1,
+        [
+          "⼀、2024年⼯作回顾",
+          "去年经济运行总体平稳。",
+          "⼆、2025年经济社会发展总体要求",
+          "今年发展主要预期目标是增长百分之五左右。",
+          "三、2025年政府⼯作任务",
+          "（⼀）⼤⼒提振消费。实施提振消费专项行动。",
+          "（⼆）发展新质⽣产⼒。加快建设现代化产业体系。",
+          "（⼋）推进新型城镇化和区域协调发展。坚持以人为本提高城镇化质量。",
+          "（⼗）加⼤保障和改善民⽣⼒度。完善社会保障和服务政策。",
+        ].join("\n"),
+      ),
+    ];
+    const kangxiIdx = indexPdfSections(kangxiPages);
+    expect(pdfSectionAt(kangxiIdx, 1, kangxiPages[0]?.text.indexOf("坚持以人为本") ?? 0)).toBe(
+      "三、（八）推进新型城镇化和区域协调发展",
+    );
+    expect(pdfSectionAt(kangxiIdx, 1, kangxiPages[0]?.text.indexOf("完善社会保障") ?? 0)).toBe(
+      "三、（十）加大保障和改善民生力度",
+    );
+
+    // 4. Wrapped cross-reference ("…except as provided in Section\n4.2 (Exceptions), which governs…").
+    const wrapText = [
+      "4.1 General Rule. All confidential data shall remain protected except as provided in Section",
+      "4.2 (Exceptions), which governs disclosures required by law.",
+      "4.2 Remedies. Injunctive relief is available for any breach.",
+      "4.3 Survival. Confidentiality duties survive termination.",
+    ].join("\n");
+    const wrapIdx = indexPdfSections([pageUnit(1, wrapText)]);
+    expect(pdfSectionAt(wrapIdx, 1, wrapText.indexOf("disclosures required by law"))).toBe(
+      "4.1 General Rule",
+    );
+
+    // 5. Numbered list inside a clause ("2.1 Scope. … the following:\n1. …;\n2. …;\n3. …;").
+    const listText = [
+      "2.1 Scope. The supplier shall perform the following:",
+      "1. Deliver all hardware components on schedule;",
+      "2. Provide installation manuals in English;",
+      "3. Maintain warranty records for five years;",
+      "All notices under this clause must be delivered in writing.",
+      "2.2 Fees. Invoices are payable within thirty days.",
+    ].join("\n");
+    const listIdx = indexPdfSections([pageUnit(1, listText)]);
+    expect(pdfSectionAt(listIdx, 1, listText.indexOf("All notices under this clause"))).toBe(
+      "2.1 Scope",
+    );
+
+    // 6. Schedule numbering from 1 again with untitled items never becomes "2.".
+    const schedPages = [
+      pageUnit(1, "1. Scope\nMain scope prose.\n2. Pricing\nMain pricing prose."),
+      pageUnit(
+        2,
+        [
+          "Schedule A: Delivery Terms",
+          "1. The supplier shall ship all units by air freight on Monday mornings.",
+          "2. The buyer shall inspect and confirm receipt within forty-eight hours.",
+        ].join("\n"),
+      ),
+      pageUnit(3, "Schedule B: Support Terms\nSupport operates during business hours."),
+    ];
+    const schedIdx = indexPdfSections(schedPages);
+    expect(pdfSectionAt(schedIdx, 2, schedPages[1]?.text.indexOf("confirm receipt") ?? 0)).toBe(
+      "Schedule A: Delivery Terms",
+    );
+  });
+
+  test("sameStoredPageLocation matches same-version page gaining section and rejects different version or page", () => {
+    const stored = JSON.stringify({ kind: "page", from: 1, to: 1 });
+    const withSection: CitationLocation = {
+      kind: "page",
+      from: 1,
+      to: 1,
+      section: "2. Confidentiality",
+    };
+    const otherPage: CitationLocation = {
+      kind: "page",
+      from: 2,
+      to: 2,
+      section: "2. Confidentiality",
+    };
+    expect(sameStoredPageLocation(stored, withSection, true)).toBe(true);
+    expect(sameStoredPageLocation(stored, withSection, false)).toBe(false);
+    expect(sameStoredPageLocation(stored, otherPage, true)).toBe(false);
+    expect(sameStoredPageLocation(JSON.stringify(withSection), withSection, false)).toBe(true);
+    expect(sameStoredPageLocation(null, withSection, true)).toBe(false);
+  });
+
+  test("repairOrphanedNoteRefs keeps w:fldLock NOTEREF displays unchanged while updating unlocked NOTEREFs", () => {
+    const bookmark = (id: number, name: string, noteId: string) =>
+      `<w:bookmarkStart w:id="${id}" w:name="${name}"/><w:r><w:footnoteReference w:id="${noteId}"/></w:r><w:bookmarkEnd w:id="${id}"/>`;
+    const noteRefField = (name: string, shown: string, locked: boolean) =>
+      `<w:r><w:fldChar w:fldCharType="begin"${locked ? ' w:fldLock="true"' : ""}/></w:r>` +
+      `<w:r><w:instrText xml:space="preserve"> NOTEREF ${name} \\h </w:instrText></w:r>` +
+      `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
+      `<w:r><w:t>${shown}</w:t></w:r>` +
+      `<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+    const baseXml =
+      `<w:body>` +
+      `<w:p>${bookmark(1, "_Ref1", "1")}</w:p>` +
+      `<w:p>${bookmark(2, "_Ref2", "2")}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", false)}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", false)}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", true)}</w:p>` +
+      `</w:body>`;
+    // Delete the first paragraph holding _Ref1's bookmark; _Ref2 becomes #1 and promoted _Ref1 becomes #2.
+    const nextXml =
+      `<w:body>` +
+      `<w:p>${bookmark(2, "_Ref2", "2")}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", false)}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", false)}</w:p>` +
+      `<w:p>${noteRefField("_Ref1", "1", true)}</w:p>` +
+      `</w:body>`;
+
+    let nextId = 10;
+    const repaired = repairOrphanedNoteRefs(baseXml, nextXml, () => nextId++);
+    expect(repaired.keptFootnotes.has("1")).toBe(true);
+    // Unlocked NOTEREF updated from "1" to "2"; locked NOTEREF kept its saved display "1".
+    const fields = [
+      ...repaired.text.matchAll(
+        /<w:fldChar w:fldCharType="begin"([^>]*)\/>[\s\S]*?<w:t>([^<]*)<\/w:t>/g,
+      ),
+    ];
+    expect(fields).toHaveLength(2);
+    expect(fields[0]?.[1]).toBe("");
+    expect(fields[0]?.[2]).toBe("2");
+    expect(fields[1]?.[1]).toContain('w:fldLock="true"');
+    expect(fields[1]?.[2]).toBe("1");
+  });
+
+  test("englishLocation, connected AI tools (callFormat), and highlightText stay identical to main", async () => {
+    expect(englishLocation({ kind: "section", heading: "Section 12" })).toBe("§ Section 12");
+    expect(englishLocation({ kind: "page", from: 1, to: 1, section: "2. Confidentiality" })).toBe(
+      "p. 1",
+    );
+
+    const searchOutputs: string[] = [];
+    const model = scriptedModel((call) => {
+      const searched = call.results.find((result) => result.tool === "search_documents");
+      if (!searched) {
+        return {
+          calls: [{ tool: "search_documents", input: { query: "Five-year duty" } }],
+        };
+      }
+      searchOutputs.push(searched.text);
+      return { text: "Confidentiality lasts five years." };
+    });
+    const { core } = await startAgentsCore(model);
+    try {
+      const sources = await createTempDataFolder();
+      const q =
+        "Recipient shall hold all Confidential Information in strict confidence for five years.";
+      const pdfBytes = buildPdf([
+        {
+          lines: [
+            "1. Definitions",
+            "Affiliate means any entity controlled by a party.",
+            "2. Confidentiality",
+            q,
+            "3. Term",
+            "This agreement remains in effect for three years.",
+          ],
+        },
+      ]);
+      const folder = await core.createLibraryGroup({ name: "Deals", description: "" });
+      const pdfPath = await writeSourceFile(sources, "Mutual NDA.pdf", Buffer.from(pdfBytes));
+      const [nda] = (await addAndProcess(core, [pdfPath])) as [Document];
+      await core.assignDocumentGroup(nda.id, folder.id);
+
+      // 1. Connected AI's search, cite and read_mind omit PDF `section` (callFormat withoutPageSection).
+      await core.setAgentsEnabled(true);
+      const connected = await core.connectAgent({
+        name: "Claude Code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(connected.launch);
+      try {
+        const searched = (
+          await agent.callTool({
+            name: "search",
+            arguments: { query: "Confidential Information", folderIds: [folder.id] },
+          })
+        ).structuredContent as {
+          passages: { passageId: string; location: string | null }[];
+        };
+        const passageId = searched.passages[0]?.passageId ?? "";
+        expect(passageId).not.toBe("");
+        expect(searched.passages[0]?.location).toBe("p. 1");
+
+        const cited = (
+          await agent.callTool({
+            name: "cite",
+            arguments: { citations: [{ passageId, quote: q }] },
+          })
+        ).structuredContent as { citations: { cite: string; location: string | null }[] };
+        expect(cited.citations[0]?.location).toBe("p. 1");
+
+        const created = (
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Deal memo",
+              markdown: `Duty ${cited.citations[0]?.cite}.`,
+              folderId: folder.id,
+            },
+          })
+        ).structuredContent as { mindId: string };
+        const read = (
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: created.mindId },
+          })
+        ).structuredContent as { markdown: string };
+        expect(read.markdown).toContain("Mutual NDA, p. 1");
+        expect(read.markdown).not.toContain("Confidentiality");
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      core.close();
+    }
+
+    // 2. highlightText sent to the in-app AI omits PDF `section` (setupAnswers.ts).
+    const { core: callCore } = await transcribingCore(await createTempDataFolder(), { model });
+    try {
+      await callCore.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+      const sources = await createTempDataFolder();
+      const q =
+        "Recipient shall hold all Confidential Information in strict confidence for five years.";
+      const pdfBytes = buildPdf([
+        {
+          lines: [
+            "1. Definitions",
+            "Affiliate means any entity controlled by a party.",
+            "2. Confidentiality",
+            q,
+            "3. Term",
+            "This agreement remains in effect for three years.",
+          ],
+        },
+      ]);
+      const pdfPath = await writeSourceFile(sources, "Mutual NDA.pdf", Buffer.from(pdfBytes));
+      const [nda] = (await addAndProcess(callCore, [pdfPath])) as [Document];
+      const hl = await callCore.createAnnotation({
+        documentId: nda.id,
+        parts: [{ text: q, unit: 1 }],
+        note: "Five-year duty",
+        colour: "yellow",
+      });
+      expect(hl.location).toEqual({
+        kind: "page",
+        from: 1,
+        to: 1,
+        section: "2. Confidentiality",
+      });
+      const meeting = await callCore.createMeeting();
+      await callCore.startMeeting({ meetingId: meeting.id });
+      const asked = await callCore.askMeetingQuestion({
+        meetingId: meeting.id,
+        text: "What is the five-year duty?",
+      });
+      expect(asked.asked).toBe(true);
+      if (asked.asked) await answerEnded(callCore, asked.answerId);
+      const sent = searchOutputs.join("\n");
+      expect(sent).toContain("Mutual NDA, p. 1:");
+      expect(sent).not.toContain("§ 2. Confidentiality");
+    } finally {
+      callCore.close();
     }
   });
 });

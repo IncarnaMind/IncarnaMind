@@ -5,6 +5,7 @@
  */
 import type { UnitText } from "../units";
 import {
+  ATTACHMENT_SCHEMES,
   corroborateCandidates,
   dropConsecutiveSiblingLists,
   type RawCandidate,
@@ -25,6 +26,9 @@ export interface PdfSectionIndex {
 
 const TOC_HEADER = /^(?:table\s+of\s+contents|contents|目录|目\s+录)$/iu;
 
+const WRAPPED_REF_ENDING =
+  /(?:§|\b(?:section|sec\.?|article|art\.?|clauses?|cl\.?|paragraph|para\.?|subsection|item|note|part|chapter|ch\.?|schedule|exhibit|appendix|annex|rule|regulation))$/iu;
+
 const WRAPPED_ENDING =
   /(?:,|—|–|\b(?:and|or|in|of|to|for|with|from|by|at|on|under|per|see|as|the|a|an|that|which|into|through|between|including|disclosed|described|discussed|shown|noted|stated|provided|listed|found|given|outlined|referenced|referred|cited))$/iu;
 
@@ -33,7 +37,10 @@ const EXPLICIT_HEADING_HEADER =
 
 function normalizeHeader(line: string): string {
   const trimmed = line.trim();
-  if (EXPLICIT_HEADING_HEADER.test(trimmed)) return trimmed.replace(/\s+/g, " ").toLowerCase();
+  if (EXPLICIT_HEADING_HEADER.test(trimmed)) {
+    const collapsed = trimmed.replace(/\s+/g, " ");
+    return collapsed === collapsed.toUpperCase() ? `UPPER:${collapsed}` : collapsed.toLowerCase();
+  }
   return trimmed
     .replace(/\bpage\s+\d+(?:\s+of\s+\d+)?\b/gi, "page #")
     .replace(/第\s*\d+\s*页/g, "第#页")
@@ -144,6 +151,8 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
   const running = runningHeadersOf(pdfPages);
   const raw: RawCandidate[] = [];
   let segment = 0;
+  let inAttachment = false;
+  let bodySentenceSinceCandidate = false;
 
   for (const unit of pdfPages) {
     const page = unit.page as number;
@@ -154,7 +163,6 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
     for (let i = 0; i < lines.length; i++) {
       if ((lines[i] ?? "").trim() !== "") nonEmpty.push(i);
     }
-    const edgeSet = new Set<number>([...nonEmpty.slice(0, 2), ...nonEmpty.slice(-2)]);
 
     let offset = 0;
     let prevNonEmpty = "";
@@ -170,7 +178,7 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
       }
       nonEmptyPos++;
       const prev = prevNonEmpty;
-      if (edgeSet.has(i) && running.has(normalizeHeader(trimmed))) {
+      if (running.has(normalizeHeader(trimmed))) {
         prevNonEmpty = "";
         continue;
       }
@@ -178,8 +186,14 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
         prevNonEmpty = "";
         continue;
       }
-      if (prev.length >= 30 && WRAPPED_ENDING.test(prev)) {
+      if (
+        (prev !== "" && WRAPPED_REF_ENDING.test(prev)) ||
+        (prev.length >= 30 && WRAPPED_ENDING.test(prev))
+      ) {
         prevNonEmpty = trimmed;
+        if (trimmed.length >= 25 && /[.!?。！？]["”’)]?$/u.test(trimmed)) {
+          bodySentenceSinceCandidate = true;
+        }
         continue;
       }
       if (page === 1 && nonEmptyPos < 3 && /^Exhibit\s+\d+(?:\.\d+)?$/i.test(trimmed)) {
@@ -189,10 +203,17 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
       const parsed = parseHeadingLine(trimmed);
       if (!parsed) {
         prevNonEmpty = trimmed;
+        if (trimmed.length >= 25 && /[.!?。！？]["”’)]?$/u.test(trimmed)) {
+          bodySentenceSinceCandidate = true;
+        }
         continue;
       }
       prevNonEmpty = "";
-      if (parsed.boundary) segment++;
+      if (parsed.boundary) {
+        segment++;
+        inAttachment =
+          ATTACHMENT_SCHEMES.has(parsed.scheme) || /^(?:syllabus|held)\b/i.test(parsed.numberText);
+      }
 
       let nextLineTitle = "";
       if (parsed.explicit && !parsed.title && !parsed.boundary) {
@@ -211,12 +232,16 @@ export function indexPdfSections(pages: readonly UnitText[]): PdfSectionIndex {
         nonEmptyPos,
         nonEmptyTotal: nonEmpty.length,
         segment,
+        inAttachment,
+        bodySentenceBefore: bodySentenceSinceCandidate,
+        rawLine: trimmed.replace(/\s+/g, " "),
         nextLineTitle,
       });
+      bodySentenceSinceCandidate = false;
     }
   }
 
-  const accepted = corroborateCandidates(dropConsecutiveSiblingLists(raw));
+  const accepted = corroborateCandidates(dropConsecutiveSiblingLists(raw, pdfPages.length));
   const entries: PdfSectionEntry[] = [];
   let activeChapter: string | null = null;
   let activeCjkTop: string | null = null;

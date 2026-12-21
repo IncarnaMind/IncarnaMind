@@ -15,11 +15,11 @@
  * open and the Search scope, as the in-app assistant is given them. The line names the Document in
  * front; the rest waits in the request. Only what the asked agent can read now is named or kept.
  */
-import { citedLocation } from "../../shared/citations";
 import type { MessageKey, MessageParams } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
+import { agentCitedLocation } from "../../shared/sectionLabels";
 import type { Logger } from "../adapters";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import {
@@ -714,7 +714,7 @@ export function createAgentAsk(options: AgentAskOptions) {
     if (ask.documentId !== undefined) {
       const name = options.nameOf("document", ask.documentId);
       if (name === null) throw new NotFoundError({ key: "error.agent.cantAskDocument" });
-      const where = citedLocation(
+      const where = agentCitedLocation(
         {
           location: ask.location ?? null,
           pageFrom: ask.pageFrom ?? null,
