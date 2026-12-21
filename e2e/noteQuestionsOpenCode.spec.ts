@@ -350,7 +350,7 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     );
     await expect(card.getByTestId("own-ask-show")).toHaveText("显示详情");
     await expect(card).toContainText("这个文件会改变 OpenCode 以后的行为。");
-    await expect.poll(() => answersOf(card)).toEqual(["Allow once", "Always allow", "Reject"]);
+    await expect.poll(() => answersOf(card)).toEqual(["允许", "始终允许", "拒绝"]);
     await pointAndClick(window, card.getByTestId("own-ask-option-reject"));
     await ended(window, mindId, before);
   } finally {

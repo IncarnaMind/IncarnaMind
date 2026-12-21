@@ -46,10 +46,10 @@ export function createFramingPartsReader(
     const {
       frame = {},
       openingScopes = [],
+      mergedAbove = "",
       row = "",
       column = "",
     } = sentenceContext(element, read.layouts, true, title, read.sections);
-    const mergedAbove = [frame.opening, frame.above].filter(Boolean).join("\n");
     const legacyCtx = JSON.stringify([
       titlePart,
       frame.heading ?? "",

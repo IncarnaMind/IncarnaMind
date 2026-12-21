@@ -5426,10 +5426,11 @@
        (#3942); Deny stays visible and reachable at any time, and open Grants stay readable (#3988). */
     &[data-unseen] {
       & .own-ask-covers,
-      & .own-ask-option-warning,
+      & .own-ask-option-warning[aria-hidden="true"],
       &
         .approval-button:not(
           [data-testid="own-ask-deny"],
+          [data-testid="own-ask-show-rest"],
           [data-option-kind="reject_once"],
           [data-option-kind="reject_always"]
         ) {
@@ -5483,6 +5484,7 @@
     cursor: default;
   }
   .own-ask-answers {
+    position: relative;
     display: flex;
     flex-wrap: nowrap;
     min-width: 0;
@@ -5492,6 +5494,16 @@
       flex: none;
       padding-inline: 10px;
       white-space: nowrap;
+    }
+    & .approval-button[data-replaced-by-show-rest] {
+      position: absolute;
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    & .approval-button[data-allow-slot] {
+      min-width: min(var(--own-ask-allow-slot, 0px), 100%);
     }
     & .approval-button--ghost {
       margin-left: 0;
@@ -5522,6 +5534,9 @@
         padding-block: 6px;
         white-space: normal;
         text-wrap: pretty;
+      }
+      & .approval-button[data-allow-slot] {
+        min-width: 0;
       }
     }
   }
@@ -5598,6 +5613,9 @@
       & .approval-button--primary,
       & .approval-button--ghost {
         padding-inline: 8px;
+      }
+      &:has([data-allow-slot]) .approval-button {
+        font-size: var(--text-small);
       }
     }
   }

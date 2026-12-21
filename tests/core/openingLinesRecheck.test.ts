@@ -606,6 +606,76 @@ describe("Opening-line framing ties (#4873)", () => {
     }
   });
 
+  // protects=results stored before opening lines were split off (#4873) stand after the update under an introduction longer than what is read above a sentence, tied as they were stored; fails_when=the text they were tied to is put together or cut otherwise
+  it("keeps results stored before #4873 under a long introduction, as they were tied then", async () => {
+    const intro = (part: string) =>
+      `This ${part} part of the introduction ${"sets out the harbours, their owners and the years they were built in, ".repeat(12)}and ends here.`;
+    const markdown = [
+      ...["first", "second", "third"].map(intro),
+      "## Berths",
+      "The two berths of the year:",
+      "- Berth 1 handled 450 thousand tonnes.\n- Berth 2 handled 620 thousand tonnes.",
+      "## Ferries",
+      "The ferry ran 310 days.",
+    ].join("\n\n");
+    // Written by the build before #4873, from this Note.
+    const stored: Record<string, string> = {
+      "Berth 1 handled 450 thousand tonnes.": "CtftJPqMfYmH4NLM2Bb1Gn",
+      "Berth 2 handled 620 thousand tonnes.": "CtftJPqMfYmH4NLM2Bb1Gn",
+      "The ferry ran 310 days.": "liRUwmotOxn_mAHSZAJqcV",
+    };
+    const env = await setupEnv(markdown);
+    try {
+      const drawn = structured<DrawnPage>(
+        await env.agent.callTool({
+          name: "check_mind_yourself",
+          arguments: { mindId: env.mindId },
+        }),
+      );
+      await env.agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: env.mindId,
+          task: drawn.task ?? "",
+          results: (drawn.sentences ?? []).map(({ n }) => ({
+            n,
+            verdict: "supported",
+            cites: [env.citeEn],
+          })),
+        },
+      });
+      const { marksByText } = await needsRecheckSentences(
+        env.core,
+        env.folderId,
+        env.mindId,
+        env.client,
+      );
+      const restore = (parent: Y.XmlFragment | Y.XmlElement) => {
+        for (const child of parent.toArray()) {
+          if (!(child instanceof Y.XmlElement)) continue;
+          const words = wordsOf(child);
+          const mark = marksByText.get(words);
+          const framing = stored[words];
+          const text = child.get(0);
+          if (child.nodeName === "paragraph" && mark && framing && text instanceof Y.XmlText) {
+            text.format(0, text.length, {
+              [CLAIM_CHECK_MARK]: { ...mark, judgedWith: { framing } },
+            });
+          } else restore(child);
+        }
+      };
+      env.client.doc.transact(() => restore(env.client.blocks));
+      const after = await needsRecheckSentences(env.core, env.folderId, env.mindId, env.client);
+      for (const [words, framing] of Object.entries(stored)) {
+        expect(after.marksByText.get(words)?.judgedWith).toEqual({ framing });
+        expect(after.supported).toContain(words);
+      }
+      expect(after.recheckContext).toEqual([]);
+    } finally {
+      await env.cleanup();
+    }
+  });
+
   // protects=mid-check edits to an ordinary intro never refuse report_check while mid-check edits to a tied opening line refuse stale results (#4873); fails_when=mid-check opening edits behave inconsistently
   it("handles mid-check opening edits without refusing untied checks while refusing tied ones", async () => {
     const intro = "This draft summarizes Q3 harbour traffic.";

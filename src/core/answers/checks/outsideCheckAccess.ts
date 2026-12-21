@@ -12,6 +12,7 @@ type OutsideChecks = Pick<
   | "giveBackOutside"
   | "trimOutside"
   | "keepTaskOnlyOutside"
+  | "onlyCheckOutside"
   | "markTooLongOutside"
 >;
 
@@ -40,6 +41,7 @@ export function outsideCheckAccess(
     trim: (...args: Parameters<OutsideChecks["trimOutside"]>) => checks.trimOutside(...args),
     keepTaskOnly: (...args: Parameters<OutsideChecks["keepTaskOnlyOutside"]>) =>
       checks.keepTaskOnlyOutside(...args),
+    onlyCheck: checks.onlyCheckOutside,
     markTooLong: (...args: Parameters<OutsideChecks["markTooLongOutside"]>) =>
       checks.markTooLongOutside(...args),
     workbookCellPageCap: adapters.workbookCellPageCap,

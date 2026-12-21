@@ -49,7 +49,6 @@ const THIRD_H2 = [
 interface Frame {
   id: number;
   heading?: string;
-  opening?: string;
   above?: string;
 }
 
@@ -197,8 +196,8 @@ describe("a heading that states a claim in someone else's file", () => {
     const file = await handedFile(body);
     const first = await file.check();
     expect(first.checked).toEqual([NORTH, OFFICE].sort());
-    expect(first.frames.get(NORTH)?.opening).toBe(COUNTED);
-    expect(first.frames.get(OFFICE)?.opening).toBe(COUNTED);
+    expect(first.frames.get(NORTH)?.above).toBe(COUNTED);
+    expect(first.frames.get(OFFICE)?.above).toBe(COUNTED);
     expect(await file.marks()).toEqual(BOTH);
 
     retype(file.client, COUNTED, RECOUNTED);
@@ -208,7 +207,7 @@ describe("a heading that states a claim in someone else's file", () => {
     });
     const again = await file.check();
     expect(again.checked).toEqual([NORTH, OFFICE].sort());
-    expect(again.frames.get(NORTH)?.opening).toBe(RECOUNTED);
+    expect(again.frames.get(NORTH)?.above).toBe(RECOUNTED);
     expect(await file.marks()).toEqual(BOTH);
   });
 
@@ -216,7 +215,7 @@ describe("a heading that states a claim in someone else's file", () => {
   it("a third H2 is framed by its H1's opening line, not by its sibling sections' lines", async () => {
     const file = await handedFile(THIRD_H2);
     const first = await file.check();
-    expect(first.frames.get(NORTH)?.opening).toBe(COUNTED);
+    expect(first.frames.get(NORTH)?.above).toBe(COUNTED);
     expect(await file.marks()).toEqual(BOTH);
 
     retype(file.client, PELLIN, "Pellin keeps a harbour diary.");

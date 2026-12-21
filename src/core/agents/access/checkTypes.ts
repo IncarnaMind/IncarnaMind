@@ -22,6 +22,8 @@ export interface AgentCheckYourselfInput extends AgentCheckMindInput {
   sheetsFrom?: number;
   /** Optional task id when reading remaining sheet parts with `sheetsFrom` (#3974). */
   task?: string;
+  /** Sentence texts copied from the Note when the User asked about specific sentences (#4036). */
+  only?: string[];
 }
 
 /** One part of a multi-part checked claim, strictly inside the agent's reach. */

@@ -96,6 +96,7 @@ import {
   type SingleSentenceCheckScope,
   updateOutsideMindCheck,
 } from "./narrowCheck";
+import { createOnlyCheck } from "./onlyScope";
 import { createOpeningTies } from "./openingTie";
 import {
   carriedMarkSignature,
@@ -233,6 +234,8 @@ export interface CheckTask {
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
+  /** True when that framing holds a Note's opening lines (#4873). */
+  opening?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
@@ -1576,12 +1579,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...resultOf(sentence),
           };
         });
+        const readFrames = draw !== undefined && !perCellWorkbook && !verification?.sheets;
         const framed =
           frames.length > 0 ||
-          (draw !== undefined &&
-            !perCellWorkbook &&
-            !verification?.sheets &&
-            open.some((sentence) => contextOf(sentence.element).frame !== undefined));
+          (readFrames && open.some((sentence) => contextOf(sentence.element).frame !== undefined));
+        const opening =
+          frames.some((each) => each.opening !== undefined) ||
+          (readFrames && open.some(({ element }) => contextOf(element).frame?.opening));
         return {
           ok: true,
           value: {
@@ -1594,6 +1598,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 .map(lineId),
             }),
             ...(framed && { framed: true }),
+            ...(opening && { opening: true }),
             ...(offer && !peek && { referenceOffer: offer }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
@@ -1710,6 +1715,17 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         numbers: known.numbers.slice(0, kept),
       });
     },
+
+    onlyCheck: createOnlyCheck({
+      requireMind: options.requireMind,
+      titleOf: options.titleOf,
+      keptOf: (task) => given.get(task),
+      idOf: lineId,
+      readNote: (mindId) => content.read(mindId, noteReadOf),
+      isPerCellWorkbook,
+      contextKeyOf: (n, t, l: Line) =>
+        contextKeyOf(contextReader(n.verification, n.tableCache, t)(l.element)),
+    }),
 
     /** Keeps only the sentences of `task` whose numbers are in `ns` (for bounded pages, #3941). */
     keepOnly(mindId: string, task: string, ns: readonly number[]): void {
@@ -1980,7 +1996,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   verification !== null,
                   reportedOpeningNs.has(n),
                   tieState,
-                  framing(sentence.element).scopes,
+                  () => framing(sentence.element).scopes,
                 )
               ) {
                 framingChanged.add(n);

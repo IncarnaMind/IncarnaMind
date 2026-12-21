@@ -84,14 +84,16 @@ export function createOpeningTies() {
       isFileCheck: boolean,
       reportedOpening: boolean,
       state: OpeningTieState,
-      liveScopes: readonly string[],
+      readLiveScopes: () => readonly string[],
     ): boolean {
       if (keptKey === liveKey) return false;
       if (isFileCheck) return true;
       const before = splitContextKey(keptKey);
       const after = splitContextKey(liveKey);
       if (before.structural !== after.structural) return true;
-      if (reportedOpening || isTied(state, liveScopes)) return true;
+      if (reportedOpening) return true;
+      const liveScopes = readLiveScopes();
+      if (isTied(state, liveScopes)) return true;
       return liveScopes.length === 0 && before.opening !== "" && state.tied.size > 0;
     },
     /** Applies current-batch opening flags, enriches marks to write, and ties earlier untied marks. */

@@ -30,12 +30,15 @@ function clipAboveLines(parts: readonly string[], max: number): string | undefin
   return kept.length > 0 ? kept.join("\n") : undefined;
 }
 
-/** Splits `sectionsAbove` lines into opening lines (top/outer) and lead-in lines (own section + nested lists, #4873). */
+/**
+ * Splits `sectionsAbove` lines into opening lines (top/outer) and lead-in lines (own section + nested
+ * lists, #4873). `merged` is both cut together at `max`, as results stored before #4873 were tied.
+ */
 export function splitSectionLines(
   sections: readonly SplitSection[],
   nestedLeads: readonly string[],
   max: number,
-): { opening?: string; above?: string; openingScopes?: readonly string[] } {
+): { opening?: string; above?: string; merged?: string; openingScopes?: readonly string[] } {
   const openingLines: string[] = [];
   const openingScopeSet = new Set<string>();
   const leadLines: string[] = [];
@@ -57,10 +60,12 @@ export function splitSectionLines(
   for (const lead of nestedLeads) if (lead) leadLines.push(lead);
   const opening = clipAboveLines(openingLines, max);
   const above = clipAboveLines(leadLines, max);
+  const merged = clipAboveLines([...openingLines, ...leadLines], max);
   const openingScopes = opening && openingScopeSet.size > 0 ? [...openingScopeSet] : undefined;
   return {
     ...(opening && { opening }),
     ...(above && { above }),
+    ...(merged && { merged }),
     ...(openingScopes && { openingScopes }),
   };
 }

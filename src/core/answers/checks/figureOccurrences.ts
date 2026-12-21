@@ -1104,6 +1104,8 @@ export interface SentenceContext {
   frame?: SentenceFrame;
   /** Scope keys of opening-line sections included in `frame.opening` ("root" or outer heading id). */
   openingScopes?: readonly string[];
+  /** `frame.opening` and `frame.above` as one text, which results stored before #4873 were tied to. */
+  mergedAbove?: string;
   row?: string;
   column?: string;
 }
@@ -1117,6 +1119,9 @@ export interface SentenceContext {
  *   at `ABOVE_CHARACTERS` (2,000) as `sectionsAbove` does; another Block's own section's lines
  *   aren't read and take none of it;
  * - table caption (non-heading, not excluded), header row, full current row, and cell row/column.
+ *
+ * Without `includeTable` the element is a line of a file, whose results are tied to all that frames
+ * it: its opening lines stay in `above` (#4873).
  *
  * `read`, when given, keeps what stands above a Block for the next sentence under it: a list's
  * items share their list's.
@@ -1145,19 +1150,21 @@ export function sentenceContext(
       .reverse()
       .map((section) => section.heading ?? ""),
   );
-  const { opening, above, openingScopes } = splitSectionLines(
+  const { opening, above, merged, openingScopes } = splitSectionLines(
     sections,
     outerList !== null ? listLeadIns(block, outerList).reverse() : [],
     ABOVE_CHARACTERS,
   );
+  if (!includeTable) {
+    return heading || merged
+      ? { frame: { ...(heading && { heading }), ...(merged && { above: merged }) } }
+      : {};
+  }
   const frame: SentenceFrame = {
     ...(heading && { heading }),
     ...(opening && { opening }),
     ...(above && { above }),
   };
-  if (!includeTable) {
-    return Object.keys(frame).length > 0 ? { frame, ...(openingScopes && { openingScopes }) } : {};
-  }
   const tbl = tableCellParts(element, layouts);
   if (tbl) {
     if (tbl.caption && !tbl.captionLeftOut) frame.table = clipLabel(tbl.caption);
@@ -1171,6 +1178,7 @@ export function sentenceContext(
   return {
     ...(Object.keys(frame).length > 0 && { frame }),
     ...(openingScopes && { openingScopes }),
+    ...(merged && { mergedAbove: merged }),
     ...(row && { row }),
     ...(column && { column }),
   };

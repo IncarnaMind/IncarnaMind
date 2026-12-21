@@ -1,6 +1,7 @@
 import type { messages as english } from "../en/ownAsk";
 
 export const messages = {
+  "ownAsk.allowReady": "现在可以选择“{answer}”。",
   "ownAsk.announce": "{agent} 请求：{title}。{value}。可选：{answers}。按 Shift+Tab 作答。",
   "ownAsk.answer.deny": "拒绝",
   "ownAsk.answer.once": "允许一次",
@@ -232,6 +233,7 @@ export const messages = {
   "ownAsk.scope.session-memory": "直到这次请求结束。",
   "ownAsk.showChange": "显示改动",
   "ownAsk.showDetails": "显示详情",
+  "ownAsk.showRest": "显示其余内容",
   "ownAsk.steers": "这个文件会改变 {agent} 以后的行为。",
   "ownAsk.steers.geminiShared": "Antigravity 和 Gemini CLI",
   "ownAsk.title.change": "修改文件",

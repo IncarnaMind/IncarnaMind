@@ -17,7 +17,7 @@ const buildReportCheckInputSchema = (
   });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
-    ? `Passage handles or { file, quote } in ${libraryDir}/ (short exact quotes, no duplicates).`
+    ? `Passage handles or { file, quote } in ${libraryDir}/ (short exact deciding quotes, no duplicates).`
     : "[:…] or [cite:…] handles.";
   const changeWithDesc = withFileQuotes
     ? "Replacement words (no handles)."
@@ -26,7 +26,7 @@ const buildReportCheckInputSchema = (
     ? "run_analysis id (sheets/CSV/Library only)."
     : "run_analysis id.";
   const workingDesc = withFileQuotes
-    ? "Calculation from <=12 cited numbers (larger aggregates: cite deciding quotes)."
+    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
     : "Worked calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
@@ -36,15 +36,15 @@ const buildReportCheckInputSchema = (
         n: z.number().int(),
         verdict: z.enum(OWN_VERDICT_WORDS),
         cites: z.array(citeEntry).optional().describe(citeDesc),
-        otherwise: z.array(citeEntry).optional().describe("Sources saying otherwise."),
-        replaced: z.array(citeEntry).optional().describe("Supported: replaced sources."),
+        otherwise: z.array(citeEntry).optional().describe("Sources whose quote says otherwise."),
+        replaced: z.array(citeEntry).optional().describe("On supported: older replaced sources."),
         change: z
           .object({
-            replace: z.string().describe("Exact words to replace."),
+            replace: z.string().describe("Exact sentence words to replace."),
             with: z.string().describe(changeWithDesc),
           })
           .optional()
-          .describe("Fix for overstated/partly supported/contradicted if quotes state it."),
+          .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
         run: z.string().optional().describe(runDesc),
         working: z
           .object({
@@ -53,11 +53,11 @@ const buildReportCheckInputSchema = (
                 z.object({
                   name: z.string(),
                   value: z.number(),
-                  cite: citeEntry.describe("Source of this number."),
+                  cite: citeEntry.describe("Source holding this number."),
                 }),
               )
               .min(1),
-            expression: z.string().describe("Formula over names."),
+            expression: z.string().describe("Formula over input names."),
             figure: z.string().describe("Result with unit."),
           })
           .optional()
@@ -65,17 +65,20 @@ const buildReportCheckInputSchema = (
         explanation: z
           .string()
           .optional()
-          .describe("One sentence in note's language (omit on supported unless replaced)."),
+          .describe("One sentence in the note's language (omit on supported unless replaced)."),
         opening: z
           .boolean()
           .optional()
-          .describe("True if opening lines set unit/scale/period/scope."),
+          .describe("True if its frame's opening lines set its unit, scale, period or scope."),
       }),
     ),
     // Any value is taken, so a malformed answer never refuses the report: what can't be read
     // is said back and counts for every figure (#3986).
-    rows: z.unknown().optional().describe('With sheets: non-figure row -> "all" or figure rows.'),
-    references: z.unknown().optional().describe("Reference b numbers."),
+    rows: z
+      .unknown()
+      .optional()
+      .describe('With sheets: map of non-figure row to "all" or figure rows.'),
+    references: z.unknown().optional().describe("Reference entry b numbers."),
   });
 };
 

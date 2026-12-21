@@ -904,6 +904,12 @@ export function createAgentServer(
           .describe("Re-judge every sentence when asked to check again."),
         sheetsFrom: z.number().int().min(0).optional().describe("Next workbook sheetsNext offset."),
         task: z.string().optional().describe("Task id."),
+        only: z
+          .array(z.string())
+          .optional()
+          .describe(
+            "Texts of the sentences, when the User asks to check only some. Just answer a question about a fact: it needs no check.",
+          ),
       }),
       outputSchema: z.object({
         mindId: z.string(),
