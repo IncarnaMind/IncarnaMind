@@ -92,6 +92,7 @@ import {
   recordNoteChange,
   recordProposeChangesCall,
 } from "./noteTurnChanges";
+import { enrichOurToolAction } from "./ourToolAskTarget";
 import { createClientState } from "./ownAiConversations/clientState";
 import {
   BEGUN,
@@ -3006,21 +3007,22 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         }
         const id = options.newId();
         const of = current ?? latest;
-        const { step } = ownStep(of, asked.step, asked.action);
+        const action = enrichOurToolAction(asked.action, {
+          currentMindId: mindId,
+          titleOf: options.titleOf,
+          documentNameOf: (docId) => {
+            const live = options.liveDocuments?.(pairing.id, mindId, [docId]);
+            return live?.readable.get(docId)?.name ?? live?.unreadable.get(docId)?.name ?? "";
+          },
+        });
+        const enrichedAsked = action === asked.action ? asked : { ...asked, action };
+        const { step } = ownStep(of, enrichedAsked.step, action);
         try {
           const at = options.now();
           db.run(
             `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [
-              id,
-              of.turnId,
-              asked.action.kind,
-              asked.action.value,
-              asked.action.server ?? null,
-              at,
-              at,
-            ],
+            [id, of.turnId, action.kind, action.value, action.server ?? null, at, at],
           );
         } catch (error) {
           options.log.warn("agents.ownAiConversation.questionNotKept", {
@@ -3048,7 +3050,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (of.askingSince === null) of.askingSince = Date.parse(options.now());
         waitingOn.set(id, {
           id,
-          asked,
+          asked: enrichedAsked,
           step,
           give(answer) {
             withdrawn.removeEventListener("abort", gone);

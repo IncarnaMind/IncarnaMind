@@ -780,7 +780,9 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     for (const lang of ["en", "zh-CN"] as const) {
       expect(translate(lang, "consent.data.note-requests.antigravity")).toContain("~/.gemini");
       expect(translate(lang, "consent.data.own-ai-context.antigravity")).toContain("GEMINI.md");
-      expect(translate(lang, "agents.connect.background.antigravity")).toContain("Antigravity");
+      expect(translate(lang, "agents.connect.noteRun", { agent: "Antigravity" })).toContain(
+        "Antigravity",
+      );
       expect(translate(lang, "agents.programs.consent.antigravity")).toContain("Antigravity");
       expect(translate(lang, "ownAsk.mode.accept-edits", { agent: "Antigravity" })).toContain(
         "Antigravity",

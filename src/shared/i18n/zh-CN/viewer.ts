@@ -196,6 +196,7 @@ export const messages = {
   "viewer.slide.notes": "演讲者备注",
   "viewer.slide.picture": "图片",
   "viewer.slide.untitled": "无标题幻灯片",
+  "viewer.textEmpty": "这个文件是空的。",
   "viewer.textLoadFailed": "无法打开此文件。",
   "viewer.textTooLarge": "这个文件太大，无法在此打开。",
   "viewer.textUnreadable": "无法将此文件作为文本读取。",

@@ -1,6 +1,7 @@
 import { type RefObject, useContext, useLayoutEffect, useRef } from "react";
 import { visibleGroupsOf } from "../layoutSlice";
 import { useFade } from "../motion";
+import { footClearanceIn, PAGE_FOOT_SELECTOR } from "../pageFoot";
 import { useAppStore } from "../store";
 import { lineShownAt, type UndoLineState, useUndo } from "../undo";
 import {
@@ -59,10 +60,18 @@ function usePillBands(
     const anchor = place.current;
     const card = anchor?.parentElement;
     if (!shown || lineId === null || !anchor || !card) {
+      if (anchor) anchor.style.bottom = "";
       setUndoPillBands({});
       return;
     }
+    const observed = new Set<Element>();
     const measure = () => {
+      const pillHorizontal = anchor.getBoundingClientRect();
+      const footClearance = footClearanceIn(card, {
+        left: pillHorizontal.left,
+        right: pillHorizontal.right,
+      });
+      anchor.style.bottom = footClearance > 0 ? `${footClearance + 8}px` : "";
       const pill = anchor.getBoundingClientRect();
       const cardLeft = card.getBoundingClientRect().left;
       const kept = useUndoPillBands.getState().bands;
@@ -84,16 +93,32 @@ function usePillBands(
       }
       setUndoPillBands(bandsUnderPill(pill, cardLeft, pages));
     };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(card);
-    watch.observe(anchor);
-    for (const group of card.querySelectorAll<HTMLElement>(".tab-group")) {
-      watch.observe(group);
-      const scroller = group.querySelector<HTMLElement>(".mind-scroller");
-      if (scroller) watch.observe(scroller);
-    }
-    return () => watch.disconnect();
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    const syncWatched = () => {
+      if (watch) {
+        for (const target of [
+          card,
+          anchor,
+          ...card.querySelectorAll<HTMLElement>(".tab-group, .mind-scroller"),
+          ...card.querySelectorAll<HTMLElement>(PAGE_FOOT_SELECTOR),
+        ]) {
+          if (!observed.has(target)) {
+            observed.add(target);
+            watch.observe(target);
+          }
+        }
+      }
+      measure();
+    };
+    syncWatched();
+    const mutated =
+      typeof MutationObserver === "undefined" ? null : new MutationObserver(syncWatched);
+    mutated?.observe(card, { childList: true, subtree: true });
+    return () => {
+      anchor.style.bottom = "";
+      watch?.disconnect();
+      mutated?.disconnect();
+    };
   }, [shown, lineId, onScreen, place.current]);
 }
 

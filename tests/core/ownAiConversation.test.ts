@@ -71,6 +71,7 @@ import { NO_SCOPE } from "../../src/shared/searchScope";
 import { agentSocketAnswers } from "../helpers/agentClients";
 import {
   agentsAdapter,
+  asOlderHostedConnection,
   buildAgentShim,
   connectLegacyAgent,
   connectModernAgent,
@@ -369,6 +370,7 @@ async function written(
     client: agentClient = "claude-code",
     pictures,
     conversationFiles,
+    olderConsent,
   }: {
     readOnly?: boolean;
     cited?: boolean;
@@ -379,6 +381,7 @@ async function written(
     client?: "claude-code" | "codex" | "opencode";
     pictures?: Pictures;
     conversationFiles?: boolean;
+    olderConsent?: "none" | "check-only";
   } = {},
 ) {
   const files = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
@@ -439,7 +442,9 @@ async function written(
     folderIds: [harbour.id],
     propose: !readOnly,
   });
-  // Connecting Codex or OpenCode doesn't pre-accept Note conversation consent: its first request asks, accepted here.
+  if (olderConsent) {
+    asOlderHostedConnection(started.dataDir, claude.pairing.id, olderConsent);
+  }
   const consents: ConsentRequest[] = [];
   core.on("consent.requested", (request) => {
     if (agentClient === "claude-code") return;
@@ -4973,7 +4978,10 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       request.progress?.({ kind: "mode", mode: "on-request" });
       return { kind: "finished", reply: "Counted." };
     });
-    const { core, mindId, ended, consents } = await written(run.adapter, { client: "codex" });
+    const { core, mindId, ended, consents } = await written(run.adapter, {
+      client: "codex",
+      olderConsent: "check-only",
+    });
     expect(await core.ownAiRunsHere()).toEqual([
       "claude-code",
       "codex",
@@ -5160,6 +5168,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     );
     const { core, mindId, turns, ended, consents } = await written(run.adapter, {
       client: "opencode",
+      olderConsent: "none",
     });
     const firstStart = await core.askInNote({ mindId, words: "count the late crossings" });
     expect(firstStart.kind).toBe("started");
@@ -5256,6 +5265,21 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
     expect(oldRun.runs).toEqual([]);
   });
 
+  it("starts a Note's first request without a second consent dialog for new Codex and OpenCode connections (#4850)", async () => {
+    for (const client of ["codex", "opencode"] as const) {
+      const run = runner(async () => ({ kind: "finished", reply: `Ready on ${client}.` }));
+      const { core, mindId, ended, consents } = await written(run.adapter, { client });
+      const started = await core.askInNote({ mindId, words: "count the late crossings" });
+      expect(started.kind, client).toBe("started");
+      expect(await ended(), client).toMatchObject({
+        state: "landed",
+        reply: `Ready on ${client}.`,
+      });
+      expect(consents, client).toEqual([]);
+      expect(run.runs).toHaveLength(1);
+    }
+  });
+
   // protects=choosing OpenCode is the consent: opencode/big-pickle sends straight through after the single OpenCode pairing consent with zero extra consent dialog, and OpenCode's working-line steps stay free of raw internals (#3653, #3918); fails_when=a second consent dialog appears for opencode/* or raw thinking/prose leaks into doing
   it("sends opencode/* straight through after pairing consent with zero extra dialog and clean working-line steps", async () => {
     let promptsSent = 0;
@@ -5304,10 +5328,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       reply: "Answered on opencode/big-pickle.",
     });
     expect(promptsSent).toBe(1);
-    // Only the one OpenCode pairing consent was ever asked; no second hosted-model consent dialog.
-    expect(consents).toHaveLength(1);
-    expect(consents[0]?.flow.id).toBe("hosted-agents");
-    expect(consents[0]?.flow.service.agentClient).toBe("opencode");
+    // Connecting OpenCode covers hosted-agents, so the first Note question sends with zero consent dialogs (#4850).
+    expect(consents).toHaveLength(0);
     // Working-line events never expose raw thinking summaries or intermediate prose (#3918).
     for (const working of turns.filter((each) => each.state === "working")) {
       if (working.doing?.kind === "thinking") expect(working.doing).toEqual({ kind: "thinking" });
@@ -5326,7 +5348,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       reply: "Answered on opencode/big-pickle.",
     });
     expect(promptsSent).toBe(2);
-    expect(consents).toHaveLength(1);
+    expect(consents).toHaveLength(0);
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid

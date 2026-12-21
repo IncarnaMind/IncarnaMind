@@ -4,7 +4,7 @@ import { clientInSentence } from "../../../../shared/agentNames";
 import { useAgentPairings } from "../../agentNote";
 import { writeClipboardText } from "../../clipboard";
 import { core } from "../../core";
-import { useGap, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { InlinePath } from "../PathText";
 import { ProblemMark } from "../ProblemLine";
@@ -20,6 +20,7 @@ import {
   useSecretStorage,
   useShareFolders,
 } from "./connectShared";
+import { HostedConnectDetails } from "./HostedConnectDetails";
 import { ProposeChoice } from "./ProposeChoice";
 
 /** The first line while the User has a Folder, by the Folders all leaves out (`leftOutOfAll`). */
@@ -94,7 +95,6 @@ export function ConnectAgentFields({
   actions(allow: { choice: AgentChoice; disabled: boolean }): ReactNode;
 }) {
   const t = useT();
-  const gap = useGap();
   const folders = useShareFolders();
   const secretState = useSecretStorage(client.id);
   const { canKeepKey } = secretState;
@@ -126,54 +126,22 @@ export function ConnectAgentFields({
     };
   }, [client.id, liveScope, reportError]);
 
-  const agent = name.trim() || clientInSentence(client, t);
+  const agentInSentence = name.trim() || clientInSentence(client, t);
   const { all, setAll, rows, leftOut, anyFolder, shared, chosen, toggle, allowed } = folders;
+  const readsKey = !anyFolder
+    ? propose
+      ? "agents.connect.reads.all.write"
+      : "agents.connect.reads.all"
+    : READS_WITH[leftOut];
 
   return (
     <>
       <p data-testid="connect-agent-reads" className={dialogTextClass}>
-        {t(!anyFolder ? "agents.connect.reads.all" : READS_WITH[leftOut], { agent })}
+        {t(readsKey, { agent: agentInSentence })}
       </p>
-      {client.id === "claude-code" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background", { agent })}
-        </p>
-      )}
-      {client.id === "codex" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.codex")}
-        </p>
-      )}
       {client.id === "opencode" && (
         <p data-testid="connect-agent-opencode-servers" className={dialogTextClass}>
           {t("agents.connect.opencodeServers")}
-        </p>
-      )}
-      {client.id === "qwen-code" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {client.sealedCheckBlocked === "managed-settings"
-            ? t("agents.connect.background.managedSettings", { agent })
-            : t("agents.connect.background.qwen")}
-        </p>
-      )}
-      {client.id === "kimi-code" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.kimi")}
-        </p>
-      )}
-      {client.id === "antigravity" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.antigravity")}
-        </p>
-      )}
-      {client.id === "gemini-cli" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.gemini")}
-        </p>
-      )}
-      {client.id === "goose" && (
-        <p data-testid="connect-agent-background" className={dialogTextClass}>
-          {t("agents.connect.background.goose")}
         </p>
       )}
       {client.id === "other" && (
@@ -212,28 +180,18 @@ export function ConnectAgentFields({
               {t("agents.connect.reads.later")}
             </p>
           )}
-          <p className={dialogTextClass}>{t("agents.connect.body", { agent })}</p>
+          <p className={dialogTextClass}>{t("agents.connect.body", { agent: agentInSentence })}</p>
           <p className={dialogTextClass}>{t("agents.propose.hint")}</p>
-          {client.id === "claude-code" && (
-            <p data-testid="connect-agent-background-details" className={dialogTextClass}>
-              {t("agents.connect.background.details")}
-            </p>
-          )}
-          {client.id === "codex" && (
-            <p data-testid="connect-agent-background-details" className={dialogTextClass}>
-              {t("agents.connect.background.codex.details")}
-              {gap(
-                t("agents.connect.background.codex.details"),
-                t("agents.connect.codexInstructions"),
-              )}
-              {t("agents.connect.codexInstructions")}
-            </p>
-          )}
+          <HostedConnectDetails
+            clients={[client]}
+            testIdPrefix="connect-agent"
+            includeOpenCodeServers={false}
+          />
           {preview && <FileChangePreview preview={preview} testIdPrefix="connect-agent" />}
           {client.skillPath && (
             <p data-testid="connect-agent-skill" className={dialogTextClass}>
               <Slotted
-                message={t("agents.connect.skill", { path: SLOT, agent })}
+                message={t("agents.connect.skill", { path: SLOT, agent: agentInSentence })}
                 slot={<InlinePath path={client.skillPath} />}
               />
             </p>

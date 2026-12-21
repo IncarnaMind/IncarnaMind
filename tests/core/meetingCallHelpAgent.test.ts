@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
 import type { CoreAdapters } from "../../src/core/adapters";
 import { prepareCallHelp } from "../../src/core/meetings/agentHelp";
+import { asOlderHostedConnection } from "../helpers/agents";
 import { startLiveAgentMeeting } from "../helpers/liveAgentMeeting";
 import { until } from "../helpers/transcription";
 
@@ -103,8 +104,9 @@ test("revoking access during an external answer cancels it before it reaches the
 
 test("summary consent does not enable Call Help, and an explicit press with no speech uses no AI", async () => {
   const run = vi.fn<Run>(async () => response);
-  const { core, pairing, meeting } = await startLiveAgentMeeting(run, true, [monday]);
+  const { dir, core, pairing, meeting } = await startLiveAgentMeeting(run, true, [monday]);
   try {
+    asOlderHostedConnection(dir, pairing.id, "check-only");
     expect(
       await core.askMeetingQuestion({ meetingId: meeting.id, text: "What did we decide?" }),
     ).toMatchObject({ asked: false });
@@ -120,6 +122,54 @@ test("summary consent does not enable Call Help, and an explicit press with no s
       citations: [],
     });
     expect(run).not.toHaveBeenCalled();
+  } finally {
+    core.close();
+  }
+});
+
+test("a new Codex connection answers a typed Call Help question without asking, while nothing in a meeting starts by itself (#4850)", async () => {
+  const run = vi.fn<Run>(async () => response);
+  const { core, pairing, meeting, push, summary } = await startLiveAgentMeeting(
+    run,
+    false,
+    [monday, corrections],
+    "codex",
+  );
+  try {
+    const consents: string[] = [];
+    core.on("consent.requested", (req) => consents.push(`${req.flow.id}:${req.flow.service.id}`));
+
+    // Pushing speech during the call starts nothing on its own (meetingSummaryRoute is null).
+    push(4500);
+    await until(core, meeting.id, (state) => state.lines >= 2);
+    expect(run).not.toHaveBeenCalled();
+    expect(await summary()).toBeUndefined();
+
+    // A typed Call Help question uses the new Codex connection with no consent dialog.
+    const press = await core.askMeetingQuestion({
+      meetingId: meeting.id,
+      text: "What was decided?",
+    });
+    expect(press.asked).toBe(true);
+    if (!press.asked) throw Error("missing answer");
+    expect(consents).toEqual([]);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0]?.[0]).toMatchObject({ client: "codex", purpose: "call-help" });
+    const { messages } = await core.getConversation(press.conversation.id);
+    expect(messages.find((each) => each.id === press.answerId)).toMatchObject({
+      status: "done",
+      steps: { meetingHelpAgent: { pairingId: pairing.id, meetingId: meeting.id } },
+    });
+
+    // Stopping the meeting starts no summary or notes fill on its own because of connecting.
+    await core.stopMeeting(meeting.id);
+    await until(core, meeting.id, (state) => state.state === "saved");
+    await vi.waitFor(async () => {
+      const fill = (await core.listMeetings()).find((each) => each.id === meeting.id)?.fill;
+      expect(fill?.state).toBe("own-ai");
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(await summary()).toBeUndefined();
   } finally {
     core.close();
   }

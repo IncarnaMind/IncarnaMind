@@ -321,7 +321,8 @@ describe.each(["en", "zh-CN"] as const)(
     };
     const localMode = (on: boolean) =>
       act(() => useAppStore.setState({ embedding: { localOnly: on } as never } as never));
-    const here = language === "en" ? "Private and free" : "私密、免费";
+    const here =
+      language === "en" ? "On this computer · Private and free" : "在这台电脑上 · 私密、免费";
     const whileLocal = (page: "ai" | "meetings") => (page === "meetings" ? here : undefined);
 
     describe.each(["deepgram", "qwen"] as const)("%s's key", (route) => {

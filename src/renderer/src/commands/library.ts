@@ -20,6 +20,6 @@ export const libraryCommands: readonly Command[] = [
     group: "open",
     top: 40,
     reversible: true,
-    run: () => useAppStore.getState().openLibrary(),
+    run: () => useAppStore.getState().openLibrary("all"),
   },
 ];

@@ -251,17 +251,15 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
     await expectInputRows(box);
 
-    // Send on Codex: Codex asks for consent on its first request, answers, and shows its model.
+    // Send on Codex: connecting Codex already covers hosted-agents (#4850), so it answers with no consent dialog and shows its model.
     await nextRun("explain");
     await pointAndClick(window, box.getByTestId("note-ask-input"));
     await window.keyboard.type("Note what Codex sees");
     await window.keyboard.press("Enter");
-    const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await expect(box.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
       timeout: 20_000,
     });
+    await expect(window.getByTestId("consent-dialog")).toBeHidden();
     await expect(box.getByTestId("note-ask-model-only")).toBeVisible();
 
     // Switch back to Claude Code via the shared popover menu: Claude Code's model and mode come back.

@@ -182,12 +182,25 @@ for (const language of ["en", "zh-CN"] as const) {
         await motionSettled(window);
 
         // In the card's bottom left corner: 16px from the window's left, and clear of the composer, the
-        // Check button and the Mind's text, whose foot the card keeps below the writing.
+        // Check button, any overlapping page foot (#4853), and the Mind's text.
         const size = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
         const box = await boxOf(pill);
         const card = await boxOf(window.getByTestId("card"));
         expect(Math.round(box.x)).toBe(16);
-        expect(Math.round(box.y + box.height)).toBe(Math.round(card.y + card.height - 8));
+        const askFoot = window.locator(".note-ask-foot:visible").first();
+        const askFootChild = askFoot.locator(":scope > *:visible").first();
+        const footOverlapsX =
+          (await askFootChild.count()) > 0 &&
+          (await (async () => {
+            const c = await boxOf(askFootChild);
+            return c.height > 0 && c.x < box.x + box.width && box.x < c.x + c.width;
+          })());
+        if (footOverlapsX) {
+          const footBox = await boxOf(askFoot);
+          expect(Math.round(box.y + box.height)).toBe(Math.round(footBox.y - 8));
+        } else {
+          expect(Math.round(box.y + box.height)).toBe(Math.round(card.y + card.height - 8));
+        }
         // Below the Mind's last line: the card keeps that line clear of its foot.
         const lastLine = await lastLineBoxOf(
           window.getByTestId("mind-editor").locator(":scope > *").last(),
@@ -195,10 +208,11 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(box.y).toBeGreaterThanOrEqual(lastLine.y + lastLine.height);
         const check = noteCheck(window);
         if ((await check.count()) > 0) expect(overlaps(box, await boxOf(check))).toBe(false);
-        // The assistant docked at the bottom leaves the card above its composer; docked on a side,
-        // the pill is 16px from the window's bottom edge too.
+        // The assistant docked at the bottom leaves the card above its composer; docked on a side
+        // with no overlapping page foot, the pill is 16px from the window's bottom edge too.
         const dock = await window.getByTestId("workbench").getAttribute("data-dock");
-        if (dock !== "bottom") expect(Math.round(size.height - (box.y + box.height))).toBe(16);
+        if (dock !== "bottom" && !footOverlapsX)
+          expect(Math.round(size.height - (box.y + box.height))).toBe(16);
         if (SCREENSHOTS) {
           await window.screenshot({
             path: join(SCREENSHOTS, `undo-pill-${language}-${width}.png`),
@@ -314,9 +328,20 @@ for (const language of ["en", "zh-CN"] as const) {
           const card = await boxOf(window.getByTestId("card"));
           const column = await boxOf(measure);
           const scroller = await boxOf(scrollerOf(window));
-          // 16px from the window's bottom left, as the line was, over the card's foot.
+          const gutter = column.x - card.x;
+          const fits = gutter >= pillBox.width + 8;
+          const foot = window.locator(".note-ask-foot:visible").first();
+          const footBox = (await foot.count()) > 0 ? await foot.boundingBox() : null;
+          const footTop = footBox ? footBox.y : Number.POSITIVE_INFINITY;
+          // 16px from the window's bottom left, or lifted above any overlapping Note foot (#4853).
           expect(Math.round(pillBox.x)).toBe(16);
-          expect(Math.round(pillBox.y + pillBox.height)).toBe(Math.round(card.y + card.height - 8));
+          if (!fits && footBox && footBox.height > 0) {
+            expect(Math.round(pillBox.y + pillBox.height)).toBe(Math.round(footTop - 8));
+          } else {
+            expect(Math.round(pillBox.y + pillBox.height)).toBe(
+              Math.round(card.y + card.height - 8),
+            );
+          }
           // The shell and its words let presses through; only Undo takes them.
           expect(await pill.evaluate((element) => getComputedStyle(element).pointerEvents)).toBe(
             "none",
@@ -338,11 +363,6 @@ for (const language of ["en", "zh-CN"] as const) {
           });
           expect(Math.abs(beyondPadding)).toBeLessThanOrEqual(1);
 
-          const gutter = column.x - card.x;
-          const fits = gutter >= pillBox.width + 8;
-          const foot = window.locator(".note-ask-foot:visible").first();
-          const footTop =
-            (await foot.count()) > 0 ? (await boxOf(foot)).y : Number.POSITIVE_INFINITY;
           // In the gutter, no text starts under the pill; otherwise the page ends above it (or at the Note's foot if higher).
           if (fits) {
             expect(pillBox.x + pillBox.width).toBeLessThanOrEqual(column.x + 0.5);

@@ -2,6 +2,7 @@ import { chmod, readdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
 import { processRunning } from "../tests/helpers/processRunning";
 import { openFromAllByKey } from "./all";
 import {
@@ -205,7 +206,6 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
     await setWindowSize(app, window, 900, 900);
-    let consented = false;
     for (const [language, narrow, laid, separator] of [
       ["en", null, "split", ": "],
       ["en", 200, "split", ": "],
@@ -220,12 +220,7 @@ test("on the User's own Codex, a command it offers both lasting answers for, its
       await cardWidth(window, narrow);
       const before = (await outcomesOf(window, mindId)).length;
       await send(window, "conv-both", "Write the late crossings report");
-      if (!consented) {
-        const consent = window.getByTestId("consent-dialog");
-        await expect(consent).toBeVisible({ timeout: 20_000 });
-        await pointAndClick(window, consent.getByTestId("consent-allow"));
-        consented = true;
-      }
+      await expect(window.getByTestId("consent-dialog")).toBeHidden();
       const card = await cardOf(window);
       await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(2);
       await expect(card.getByTestId("own-ask-covers")).toHaveCount(2);
@@ -330,7 +325,6 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
         mode: "conv-both" as const,
       })),
     ];
-    let consented = false;
     const laid = new Set<string>();
     const pressed: string[] = [];
     for (const [index, { factor, width, tall, language, mode }] of runs.entries()) {
@@ -342,12 +336,6 @@ test("on the User's own Codex, Details pressed and then pressed again where it w
       const before = (await outcomesOf(window, mindId)).length;
       await writeFile(join(bin, "answers.jsonl"), "");
       await send(window, mode, "Write the late crossings report");
-      if (!consented) {
-        const consent = window.getByTestId("consent-dialog");
-        await expect(consent).toBeVisible({ timeout: 20_000 });
-        await pointAndClick(window, consent.getByTestId("consent-allow"));
-        consented = true;
-      }
       const card = await cardOf(window);
       await expect(card.locator("[data-lasting]:not([hidden])")).toHaveCount(
         mode === "conv-both" ? 2 : 1,
@@ -411,11 +399,22 @@ test("on the User's own Codex: the first request asks in Codex's words; a comman
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
 
-    // The first request asks for what a request sends, in Codex's words, never Claude Code's.
+    // A pre-#4850 Codex connection (no hosted-agents row) asks once in Codex's words,
+    // never Claude Code's, with its full list under closed-by-default Details (#4850).
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
+    await expect(consent.getByTestId("consent-hosted-line")).toContainText("Codex");
+    const details = consent.getByTestId("consent-details");
+    await expect(details).not.toHaveAttribute("open", "");
+    await pointAndClick(window, details.locator("summary"));
     await expect(consent).toContainText("Codex keeps each conversation on this computer");
     await expect(consent).toContainText("your AGENTS.md in its own folder");
     await expect(consent).not.toContainText("Claude Code");
