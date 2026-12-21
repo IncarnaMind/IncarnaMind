@@ -169,8 +169,8 @@ export interface EditsOptions {
   content: Pick<MindContent, "read" | "edit" | "state" | "stateVector" | "apply">;
   /** Throws unless the Mind exists and this version may write to it. */
   requireMind(mindId: string): void;
-  /** The default chat model, used when the Mind has none of its own. */
-  defaultModel(): ChatModelChoice | null;
+  /** The model for the Mind, used when the request didn't name one: its own pick, else the default. */
+  defaultModel(mindId: string): ChatModelChoice | null;
   chat: {
     readiness(choice: ChatModelChoice | undefined, flow: "edits"): Promise<ChatReadiness>;
     prepareModel(choice: ChatModelChoice | undefined, flow: "edits"): Promise<PreparedChatModel>;
@@ -567,7 +567,7 @@ export function createEdits(options: EditsOptions) {
       return { kind: "block-too-long", cause: "cap" };
     }
 
-    const choice = ask.model ?? options.defaultModel();
+    const choice = ask.model ?? options.defaultModel(draft.mindId);
     const readiness = await readinessOf(choice);
     const blocked = notReady(readiness);
     if (blocked) return blocked;

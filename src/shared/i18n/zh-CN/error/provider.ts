@@ -9,6 +9,7 @@ export const messages = {
   "error.provider.keyCharacter": "密钥里有一个不该有的字符（{character}）。重新粘贴密钥。",
   "error.provider.keyMissing": "输入 {provider} 的 API 密钥。",
   "error.provider.modelMissing": "输入模型名称。",
+  "error.provider.notePicksRequest": "无法读取这份笔记模型列表。",
   "error.provider.ollamaCantOpen": "无法从这里打开 Ollama。请到 ollama.com 下载。",
   "error.provider.ollamaCloud": "{model} 在 ollama.com 上运行，不在本机。请选择本地模型。",
   "error.provider.ollamaNotRunning": "Ollama 没有在这台电脑上运行。",
