@@ -41,7 +41,7 @@ import {
   type ReviewReading,
   samePendings,
 } from "../../mindText";
-import { diffSteps, splitWords } from "../../proposals/diff";
+import { diffSteps } from "../../proposals/diff";
 import {
   closeTag,
   endOf,
@@ -64,6 +64,7 @@ import {
   withFileFormat,
 } from "./mind";
 import { marksOfRun, Properties, runPropertiesFor, withoutFormatChange } from "./properties";
+import { diffTokens } from "./tokenDiff";
 
 /** One thing in a paragraph's text: a character, a line break, something kept as is, or new. */
 export interface Token {
@@ -173,7 +174,15 @@ export function baseTokens(
       );
     } else if (node.type === "hardBreak")
       tokens.push({ ...lineBreak(run), pending: nodePendings(node, reading) });
-    else {
+    else if (node.type === "inlineMath" && run) {
+      const latex = typeof node.attrs?.latex === "string" ? node.attrs.latex : "";
+      tokens.push({
+        ...special({ kind: "math", latex }),
+        key: `\u0001math:${latex}`,
+        run,
+        pending: nodePendings(node, reading),
+      });
+    } else {
       const source = sourceOf(node);
       if (source) tokens.push(atom(source));
     }
@@ -260,8 +269,15 @@ export function currentTokens(
         tokens.push(...marked([{ ...atom(source), inline, node }], node, pending));
       } else {
         const inlines = specialOf(node);
-        if (inlines.length > 0) tokens.push(...inlines.map(special));
-        else tokens.push(...marked(textTokens(textOf(node), NO_MARKS, null), node, pending));
+        if (inlines.length > 0) {
+          tokens.push(
+            ...inlines.map((inline) =>
+              inline.kind === "math"
+                ? { ...special(inline), key: `\u0001math:${inline.latex}` }
+                : special(inline),
+            ),
+          );
+        } else tokens.push(...marked(textTokens(textOf(node), NO_MARKS, null), node, pending));
       }
     }
   }
@@ -798,54 +814,6 @@ export function writeParagraph(
 
   const open = element ? openTag(text, element) : "<w:p>";
   return { xml: `${open}${input.pPr}${out}</w:p>`, lost };
-}
-
-/**
- * The steps from one paragraph's tokens to another's, comparing text by words
- * (`splitWords`), so a word replaced is replaced whole rather than kept letter
- * by letter where the two happen to share some.
- */
-function diffTokens(a: readonly Token[], b: readonly Token[]): ReturnType<typeof diffSteps> {
-  const wordsOf = (tokens: readonly Token[]) => {
-    const words: { key: string; length: number }[] = [];
-    for (let index = 0; index < tokens.length; ) {
-      const token = tokens[index] as Token;
-      if (token.kind !== "char") {
-        words.push({ key: token.key, length: 1 });
-        index++;
-        continue;
-      }
-      let end = index;
-      let text = "";
-      for (; tokens[end]?.kind === "char"; end++) text += (tokens[end] as Token).char;
-      for (const word of splitWords(text))
-        words.push({ key: word, length: Array.from(word).length });
-      index = end;
-    }
-    return words;
-  };
-  const left = wordsOf(a);
-  const right = wordsOf(b);
-  const steps: ReturnType<typeof diffSteps> = [];
-  let x = 0;
-  let y = 0;
-  for (const step of diffSteps(
-    left.map((word) => word.key),
-    right.map((word) => word.key),
-  )) {
-    if (step === "equal") {
-      for (let at = 0; at < (left[x] as { length: number }).length; at++) steps.push("equal");
-      x++;
-      y++;
-    } else if (step === "delete") {
-      for (let at = 0; at < (left[x] as { length: number }).length; at++) steps.push("delete");
-      x++;
-    } else {
-      for (let at = 0; at < (right[y] as { length: number }).length; at++) steps.push("insert");
-      y++;
-    }
-  }
-  return steps;
 }
 
 /**

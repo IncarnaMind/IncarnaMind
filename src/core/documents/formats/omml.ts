@@ -16,7 +16,7 @@ import {
   OMML_NARY,
   OMML_SCRIPTS,
 } from "./ommlSymbols";
-import { child, elements, type XmlElement } from "./xml";
+import { child, descendants, elements, type XmlElement } from "./xml";
 
 class Unsupported extends Error {}
 
@@ -238,12 +238,17 @@ function convertElement(el: XmlElement): string {
     case "m:limLow": {
       const base = partOf(el, "m:e");
       const lim = partOf(el, "m:lim");
+      if (base.startsWith("\\underbrace{")) return `${base}_{${lim}}`;
       const plain = base.replace(/^\\mathrm\{([^}]+)\}$/, "$1").trim();
       const op = KNOWN_FUNCTIONS.has(plain) ? `\\${plain}` : base;
       return LIMIT_OPERATORS.has(op) ? `${op}_{${lim}}` : `\\underset{${lim}}{${op}}`;
     }
-    case "m:limUpp":
-      return `\\overset{${partOf(el, "m:lim")}}{${partOf(el, "m:e")}}`;
+    case "m:limUpp": {
+      const base = partOf(el, "m:e");
+      const lim = partOf(el, "m:lim");
+      if (base.startsWith("\\overbrace{")) return `${base}^{${lim}}`;
+      return `\\overset{${lim}}{${base}}`;
+    }
     case "m:groupChr":
       return convertGroupChr(el);
     case "m:eqArr": {
@@ -273,8 +278,11 @@ function convertElement(el: XmlElement): string {
  * Converts an OMML `<m:oMath>` or `<m:oMathPara>` element to LaTeX, or returns null if any
  * construct is unsupported or cannot round-trip cleanly through KaTeX and OMML export.
  */
+const TRACKED_IN_MATH = ["w:ins", "w:del", "w:moveFrom", "w:moveTo"] as const;
+
 export function ommlToLatex(element: XmlElement, display: boolean): string | null {
   try {
+    if (TRACKED_IN_MATH.some((tag) => descendants(element, tag).length > 0)) return null;
     let latex: string;
     if (element.name === "m:oMathPara") {
       const maths: XmlElement[] = [];

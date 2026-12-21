@@ -52,8 +52,13 @@ export interface ImportCheck {
   report?: WordImportReport;
 }
 
-/** Text compared without its spacing, and with the hyphens and breaks Word writes as characters. */
-const normal = (text: string) => text.replace(/[\s­]/g, "").replace(/‑/g, "-");
+/** Text compared without its spacing, with Word/KaTeX math character equivalents normalised. */
+const normal = (text: string) =>
+  text
+    .replace(/[\s­]/g, "")
+    .replace(/[‑−]/g, "-")
+    .replace(/∣/g, "|")
+    .replace(/[⏞⏟∑∏∐∫∬∭∮]/g, "");
 
 /**
  * The text a Mind's nodes keep, in order: atoms by what they show or hold.

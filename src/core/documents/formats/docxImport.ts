@@ -1713,14 +1713,18 @@ class Reader {
         case "m:oMath":
         case "m:oMathPara": {
           const latex = ommlToLatex(element, false);
-          out.push(
-            latex !== null
-              ? { type: "inlineMath", attrs: { latex } }
-              : this.atom("equation", this.place(element), {
-                  label: mathText(element),
-                  ...(element.name === "m:oMathPara" && { info: { display: true } }),
-                }),
-          );
+          if (latex !== null) {
+            const mathNode: NodeJSON = { type: "inlineMath", attrs: { latex } };
+            this.origins.set(mathNode, element);
+            out.push(mathNode);
+          } else {
+            out.push(
+              this.atom("equation", this.place(element), {
+                label: mathText(element),
+                ...(element.name === "m:oMathPara" && { info: { display: true } }),
+              }),
+            );
+          }
           break;
         }
         default:
