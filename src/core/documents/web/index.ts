@@ -366,7 +366,11 @@ export function createWebPages(options: WebPagesOptions) {
       const rows = db.all<{ path: string }>(
         "SELECT path FROM documents WHERE kind = 'web' AND purged_at IS NOT NULL",
       );
-      await Promise.all(rows.map((row) => rm(row.path, { force: true })));
+      const removed = await Promise.allSettled(rows.map((row) => rm(row.path, { force: true })));
+      const failed = removed.find(
+        (each): each is PromiseRejectedResult => each.status === "rejected",
+      );
+      if (failed) throw failed.reason;
       const files = await readdir(pictureFolder).catch(() => [] as string[]);
       // Checked and removed in one turn, with nothing awaited between: a save that holds a
       // picture, or has recorded it, meanwhile keeps it; one that holds it after finds it gone
