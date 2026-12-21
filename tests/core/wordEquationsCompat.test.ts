@@ -884,11 +884,8 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
           const handleMatch = /\[(?:kept|note|footnote|cite):[^\]]+\]/.exec(named.text);
           if (!handleMatch) throw new Error(`Expected marker handle in: ${named.text}`);
           const agentRewrite = `It costs 5$/h ${handleMatch[0]} and 10$/h in busy ports.`;
-          const outcome = proposeNamed(
-            client.blocks,
-            named,
-            [{ kind: "rewrite", at: 0, text: agentRewrite }],
-            {
+          const runPropose = () =>
+            proposeNamed(client.blocks, named, [{ kind: "rewrite", at: 0, text: agentRewrite }], {
               request: `req-${label}`,
               made: {
                 source: "outside-agent",
@@ -899,11 +896,19 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
               cited: () => null,
               notFound: "[not found]",
               newId: () => randomUUID(),
-            },
-          );
-          expect(outcome.waiting, `propose_changes ${label}`).toBeGreaterThan(0);
-          client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
-          await client.settled();
+            });
+          if (priorDollars) {
+            const outcome = runPropose();
+            expect(outcome.waiting, `propose_changes ${label}`).toBeGreaterThan(0);
+            client.doc.transact(() => resolveProposals(client.blocks, () => true, "accept"));
+            await client.settled();
+          } else {
+            // Without prior "$" in the paragraph, wrapping a marker in "$…$" is refused as a formula
+            // (matching main and agentChangesProperty.test.ts), keeping the marker intact.
+            expect(runPropose, `propose_changes refuses ${label}`).toThrow(
+              /agents\.propose\.formula/,
+            );
+          }
           const blocks = readMind(client).toJSON().content ?? [];
           expect(collectInline(blocks), `propose_changes formulas ${label}`).toEqual([]);
           expect(
