@@ -70,6 +70,58 @@ export const nothingToCheckView = (t: Translate, title: string): CheckButtonView
   widest: t("checkButton.checking.uncounted"),
 });
 
+/** Resting Check button when `checkButtonOf` returns null (waiting changes, no claims, app record, or empty). */
+export function restingCheckButtonView(
+  {
+    waitingChanges,
+    checkedNoClaims,
+    justChecked,
+    appRecord,
+    meeting,
+  }: {
+    waitingChanges: number;
+    checkedNoClaims: boolean;
+    justChecked: boolean;
+    appRecord: boolean;
+    meeting: boolean;
+  },
+  t: Translate,
+): CheckButtonView {
+  if (waitingChanges > 0) {
+    return {
+      kind: "said",
+      words: t("mindCheck.command"),
+      count: null,
+      short: null,
+      title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
+      tone: "neutral",
+      mark: "check",
+      fresh: false,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  if (checkedNoClaims) {
+    return {
+      kind: "checked",
+      words: t("health.state.checked.noTime"),
+      count: null,
+      short: null,
+      title: t("checks.problem.no-claims"),
+      tone: "neutral",
+      mark: "notChecked",
+      fresh: justChecked,
+      widest: t("checkButton.checking.uncounted"),
+    };
+  }
+  if (appRecord) {
+    return { ...nothingToCheckView(t, ""), disabled: false };
+  }
+  return nothingToCheckView(
+    t,
+    t(meeting ? "checkButton.meetingEmpty" : "checkButton.nothingToCheck"),
+  );
+}
+
 export interface CheckButtonInput {
   /** The item's resting state; null when no sentence is checkable yet. */
   state: NoteState | null;

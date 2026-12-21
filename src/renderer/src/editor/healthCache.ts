@@ -10,6 +10,7 @@ import {
   type KeptCitationText,
 } from "../../../core/api";
 import { liveVersions, tableShownIn } from "../../../shared/analysisTables";
+import { appRecordLinesOf } from "../../../shared/appRecordLines";
 import { citationState } from "../../../shared/citations";
 import { keptBinding } from "../../../shared/figureRuns";
 import { verificationOf } from "../../../shared/verification";
@@ -67,6 +68,7 @@ interface HealthCacheInputs {
   unexamined: ReadonlySet<string>;
   unchecked: ReadonlySet<string>;
   uncheckedBlocks: ReadonlySet<string>;
+  appRecordLines: ReadonlySet<string>;
   keptInside: (documentId: string) => string | null;
 }
 
@@ -99,7 +101,8 @@ function sameKey(a: HealthCacheKey, b: HealthCacheKey): boolean {
     sameSet(a.skipped, b.skipped) &&
     sameSet(a.unexamined, b.unexamined) &&
     sameSet(a.unchecked, b.unchecked) &&
-    sameSet(a.uncheckedBlocks, b.uncheckedBlocks)
+    sameSet(a.uncheckedBlocks, b.uncheckedBlocks) &&
+    sameSet(a.appRecordLines, b.appRecordLines)
   );
 }
 
@@ -159,6 +162,7 @@ export function useHealth(
         unexamined,
         unchecked,
         uncheckedBlocks,
+        appRecordLines: appRecordLinesOf(doc),
         keptInside,
       }),
     );
@@ -171,7 +175,7 @@ export function useHealth(
   }, [drawn]);
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const inputs: HealthCacheInputs = {
+    const inputs = {
       documents,
       kept,
       skipped,
@@ -183,6 +187,7 @@ export function useHealth(
     const count = () => {
       timer = undefined;
       if (editor.isDestroyed) return;
+      const appRecordLines = appRecordLinesOf(doc);
       const claims = shownClaims(editor.state);
       const spans = keptSpans(editor.state);
       const goneCitations = goneCitationPositions(editor.view);
@@ -196,6 +201,7 @@ export function useHealth(
         unexamined,
         unchecked,
         uncheckedBlocks,
+        appRecordLines,
         omitted: opinionSentenceRanges(editor.state.doc, doc),
         kept: spans,
         tableShown: (table) =>
@@ -205,7 +211,12 @@ export function useHealth(
         headings: verificationOf(doc) !== null,
       });
       if (goneCitations.size === 0) {
-        rememberHealth(editor, doc, keyOf(editor, claims, spans, inputs), health);
+        rememberHealth(
+          editor,
+          doc,
+          keyOf(editor, claims, spans, { ...inputs, appRecordLines }),
+          health,
+        );
       }
       setDrawn({ through: seen.current, health });
     };
@@ -236,7 +247,10 @@ export function useHealth(
     };
     const cached = editor.isDestroyed
       ? null
-      : cachedHealthOf(editor, keyOf(editor, lastClaims, lastKept, inputs));
+      : cachedHealthOf(
+          editor,
+          keyOf(editor, lastClaims, lastKept, { ...inputs, appRecordLines: appRecordLinesOf(doc) }),
+        );
     if (cached) {
       setDrawn((prev) =>
         prev.health === cached && prev.through === seen.current
