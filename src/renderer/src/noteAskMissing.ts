@@ -36,12 +36,30 @@ export function clearStalePairingRefusals(): void {
   }
 }
 
-/** Picks the Note's preferred pairing when still readable, else the first available one. */
+/**
+ * Picks the Note's preferred pairing when still readable, else a readable pairing that already
+ * holds an active conversation in this window (so connecting a second AI never yanks an open Note
+ * away from its active AI), else the first available one.
+ */
 export const preferredAgentFor = <T extends { id: string }>(
   agents: readonly T[],
   preferredId: string,
+  activeByPairing?: Readonly<Record<string, string | null>>,
 ): T | null =>
-  (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ?? agents[0] ?? null;
+  (preferredId ? agents.find((each) => each.id === preferredId) : undefined) ??
+  (activeByPairing ? agents.find((each) => Boolean(activeByPairing[each.id])) : undefined) ??
+  agents[0] ??
+  null;
+
+export const activeAgentFor = <T extends { id: string }>(
+  agents: readonly T[],
+  mindId: string,
+  columns: {
+    selectedPairingByMind: Readonly<Record<string, string>>;
+    activeByPairing: Readonly<Record<string, string | null>>;
+  },
+): T | null =>
+  preferredAgentFor(agents, columns.selectedPairingByMind[mindId] ?? "", columns.activeByPairing);
 
 /** Keeps a missing-program refusal attached to the Note where it happened across refreshes (#4442). */
 export function keepMissingProgramProblem(

@@ -7,7 +7,7 @@
 import { resolve } from "node:path";
 import type { OwnAiAsk } from "../core/adapters";
 import { plainAllowOnceOption } from "../core/agents/noteAskOptions";
-import { AGENT_TOOLS, type NoteAction, type NoteAnswer } from "../core/api";
+import { AGENT_TOOLS, type AgentToolName, type NoteAction, type NoteAnswer } from "../core/api";
 import {
   type AcpDiffEntry,
   diffsOf,
@@ -17,7 +17,12 @@ import {
 } from "./acpFileActions";
 import { withLastingScopes } from "./acpLastingScope";
 import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
-import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
+import {
+  inputEntriesOf,
+  isQuestionAcpCall,
+  ourToolCard,
+  QUESTION_TOOL_NAMES,
+} from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
 import { searchActionOf } from "./ownSearch";
@@ -424,12 +429,6 @@ function mcpToolName(name: string, ourServer: string): { server: string; tool: s
   return null;
 }
 
-const inputEntriesOf = (input: Record<string, unknown>) =>
-  Object.entries(input).map(([key, value]) => ({
-    name: key,
-    value: typeof value === "string" ? value : JSON.stringify(value),
-  }));
-
 function hasWriteOrCommandFields(
   toolCall: Record<string, unknown>,
   input: Record<string, unknown>,
@@ -542,9 +541,7 @@ export function actionOfOpenCodeTool(
   // Under our own server's name, a known IncarnaMind Tool (e.g. `hand_over_file` or `cite` with a
   // `path` parameter) keeps its tool card with the whole input once commands are ruled out above;
   // an unknown name under our prefix (a lookalike) falls through to the file card branches below.
-  if (forCard && directOwn !== null) {
-    return { kind: "tool", value: directOwn, server, input: inputEntriesOf(input) };
-  }
+  if (forCard && directOwn !== null) return ourToolCard(directOwn as AgentToolName, server, input);
 
   // OpenCode 2.4.2 names an ask by its tool when one is attached; a standalone `external_directory`
   // ask carries no name or input, only kind "other" and its locations (or that title).

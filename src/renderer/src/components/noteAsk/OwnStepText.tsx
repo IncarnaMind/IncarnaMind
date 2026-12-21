@@ -4,6 +4,7 @@ import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import { libraryLookText } from "./libraryLookWords";
 import { SLOT } from "./ownAskWords";
+import { ourToolStepText } from "./ownToolCardWords";
 
 const NOT_RUN: ReadonlySet<NoteAnswered> = new Set(["deny", "refused", "stopped", "closed"]);
 
@@ -24,6 +25,20 @@ export function OwnStepText({
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
   if (action.library) {
     const text = libraryLookText(action.library, tense, t);
+    return (
+      <span
+        data-testid="own-step"
+        data-by={by}
+        className={`${className} own-step-parts`}
+        title={`${text}${answered ? ` · ${answered}` : ""}`}
+      >
+        <span className="own-step-fixed">{text}</span>
+        {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
+      </span>
+    );
+  }
+  if (action.kind === "tool" && action.ourTool) {
+    const text = ourToolStepText(t, action.ourTool, tense);
     return (
       <span
         data-testid="own-step"

@@ -5304,10 +5304,8 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       reply: "Answered on opencode/big-pickle.",
     });
     expect(promptsSent).toBe(1);
-    // Only the one OpenCode pairing consent was ever asked; no second hosted-model consent dialog.
-    expect(consents).toHaveLength(1);
-    expect(consents[0]?.flow.id).toBe("hosted-agents");
-    expect(consents[0]?.flow.service.agentClient).toBe("opencode");
+    // Connecting OpenCode covers hosted-agents, so the first Note question sends with zero consent dialogs (#4850).
+    expect(consents).toHaveLength(0);
     // Working-line events never expose raw thinking summaries or intermediate prose (#3918).
     for (const working of turns.filter((each) => each.state === "working")) {
       if (working.doing?.kind === "thinking") expect(working.doing).toEqual({ kind: "thinking" });
@@ -5326,7 +5324,7 @@ describe("what the User's own AI asks in a Note's conversation, and does with it
       reply: "Answered on opencode/big-pickle.",
     });
     expect(promptsSent).toBe(2);
-    expect(consents).toHaveLength(1);
+    expect(consents).toHaveLength(0);
   });
 
   // protects=the AI's own mode is heard and kept with the request, so the conversation can say once that it asks nothing; fails_when=a mode that asks nothing goes unsaid

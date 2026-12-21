@@ -296,6 +296,11 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     madeBefore();
     await checkNote(window);
 
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("consent-hosted-line")).toContainText("Claude Code");
+    const details = dialog.getByTestId("consent-details");
+    await expect(details).not.toHaveAttribute("open", "");
+    await pointAndClick(window, details.locator("summary"));
     await expect(dialog).toContainText(
       "To start your own AI on this computer when you press Check, ask in a note, or ask call help",
     );
@@ -315,18 +320,25 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     const settings = await openSettings(window, "ai");
     await openAgentConnectDialog(settings, "claude-code");
     const sheet = window.getByTestId("connect-agent-dialog");
-    await expect(sheet.getByTestId("connect-agent-background")).toHaveText(
-      "Checks and note requests run Claude Code in the background on your Claude plan or API key.",
+    await sheet.getByTestId("connect-agent-details").locator("summary").first().click();
+    await expect(sheet.getByTestId("connect-agent-note-run")).toHaveText(
+      "When you ask in a note, Claude Code runs on this computer with its own settings and tools.",
+    );
+    await expect(sheet.getByTestId("connect-agent-background")).toContainText(
+      "Checks run Claude Code in the background on your Claude plan or API key.",
     );
     await expect(sheet.getByTestId("connect-agent-background-details")).toHaveText(
-      "Only while no AI model is set up here: nothing opens and no chat is added. A check works only through IncarnaMind; in a note’s conversation it also uses its own tools, as its own settings allow.",
+      "Only while no AI model is set up here: nothing opens, no chat is added, and a check works only through IncarnaMind.",
     );
     await both(app, window, "background-connect-sheet", async () => {
-      await expect(sheet.getByTestId("connect-agent-background")).toHaveText(
-        "核对和笔记请求在后台运行 Claude Code，用你的订阅或 API 密钥。",
+      await expect(sheet.getByTestId("connect-agent-note-run")).toHaveText(
+        "在笔记里提问时，Claude Code 会在这台电脑上按自己的设置和工具运行。",
+      );
+      await expect(sheet.getByTestId("connect-agent-background")).toContainText(
+        "核对会在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。",
       );
       await expect(sheet.getByTestId("connect-agent-background-details")).toHaveText(
-        "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。核对只通过 IncarnaMind 工作；在笔记的对话里，它还会按自己的设置使用自己的工具。",
+        "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话，核对只通过 IncarnaMind 工作。",
       );
     });
   } finally {
@@ -509,6 +521,10 @@ test("with no model, a press checks the Note on the User's own Codex in the back
     await nextRun("check");
     await checkNote(window);
     const dialog = window.getByTestId("consent-dialog");
+    await expect(dialog).toBeVisible();
+    const codexDetails = dialog.getByTestId("consent-details");
+    await expect(codexDetails).not.toHaveAttribute("open", "");
+    await pointAndClick(window, codexDetails.locator("summary"));
     await expect(dialog.getByTestId("consent-codex-note")).toHaveText(
       "In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
     );
@@ -531,18 +547,19 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       .getByTestId("agent-connect")
       .click();
     const sheet = window.getByTestId("connect-agent-dialog");
-    await expect(sheet.getByTestId("connect-agent-background")).toHaveText(
-      "Checks run Codex in the background on your ChatGPT plan or API key.",
+    await sheet.getByTestId("connect-agent-details").locator("summary").first().click();
+    await expect(sheet.getByTestId("connect-agent-note-run")).toHaveText(
+      "When you ask in a note, Codex runs on this computer with its own settings and tools.",
     );
-    await expect(sheet.getByTestId("connect-agent-background-details")).toHaveText(
-      "Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else. In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
+    await expect(sheet.getByTestId("connect-agent-background-codex")).toHaveText(
+      "Checks run Codex in the background on your ChatGPT plan or API key. Only while no AI model is set up here: nothing opens, no chat is added, and it may use only IncarnaMind, which stops it at anything else. In these runs Codex also reads your own instructions file, AGENTS.md in your Codex folder (or AGENTS.override.md, if you have one).",
     );
     await both(app, window, "codex-connect-sheet", async () => {
-      await expect(sheet.getByTestId("connect-agent-background")).toHaveText(
-        "核对在后台运行你的 Codex，用你的 ChatGPT 订阅或 API 密钥。",
+      await expect(sheet.getByTestId("connect-agent-note-run")).toHaveText(
+        "在笔记里提问时，Codex 会在这台电脑上按自己的设置和工具运行。",
       );
-      await expect(sheet.getByTestId("connect-agent-background-details")).toHaveText(
-        "只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
+      await expect(sheet.getByTestId("connect-agent-background-codex")).toHaveText(
+        "核对在后台运行你的 Codex，用你的 ChatGPT 订阅或 API 密钥。只在没设置 AI 模型时这样运行：不打开窗口，也不新增对话。它只能使用 IncarnaMind，做其他事会被 IncarnaMind 停下。这样运行时，Codex 也会读取你自己的说明文件，即 Codex 文件夹里的 AGENTS.md（如有 AGENTS.override.md，则改读它）。",
       );
     });
   } finally {

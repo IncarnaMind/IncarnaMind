@@ -12,8 +12,11 @@ import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ALL_SHARED_ID, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
-import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { HOSTED_CHECK_SENDS } from "../../src/core/agents";
+import type { NoteTurnEvent } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { cliSearchFolders, normalizePathEntry } from "../../src/main/cliPresence";
 import { agentsAdapter, buildAgentShim, connectLegacyAgent } from "../helpers/agents";
 import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
@@ -151,7 +154,19 @@ async function setupEnv(files = false) {
       .toBeGreaterThanOrEqual(count);
   };
 
-  return { core, home, commands, doc, folder, note, run, turns, consentAsked, waitForTurns };
+  return {
+    core,
+    dataDir,
+    home,
+    commands,
+    doc,
+    folder,
+    note,
+    run,
+    turns,
+    consentAsked,
+    waitForTurns,
+  };
 }
 
 describe("PATH + login-shell PATH presence discovery (Orca model)", () => {
@@ -481,9 +496,23 @@ describe("tick to use, nothing installed, and optional external setup", () => {
 
   // protects=a legacy check-only Codex setup reports checksOnly with switch Off so Note use still asks for consent on first request; fails_when=legacy Codex appears ticked on or lacks checksOnly
   it("reports legacy check-only Codex as switch Off with checksOnly and still asks consent on first Note ask (#4088 #5)", async () => {
-    const { core, note, consentAsked } = await setupEnv();
+    const { core, dataDir, note, consentAsked } = await setupEnv();
     await core.setAgentsEnabled(true);
-    await core.setUpAgent({ client: "codex", folderIds: [ALL_SHARED_ID], propose: true });
+    const { pairing } = await core.setUpAgent({
+      client: "codex",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
+    // Simulate a pre-#4850 Codex connection whose stored hosted-agents consent covered Check only.
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        "UPDATE data_flow_consents SET data_kinds = ? WHERE flow = 'hosted-agents' AND service_id = ?",
+        [JSON.stringify(HOSTED_CHECK_SENDS), `agent:${pairing.id}`],
+      );
+    } finally {
+      db.close();
+    }
 
     const state = await core.getAgents();
     expect(state.hostedEnabled).not.toContain("codex");

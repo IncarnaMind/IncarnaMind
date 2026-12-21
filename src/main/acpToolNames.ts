@@ -1,7 +1,7 @@
 /**
  * Built-in tool name sets and structured MCP metadata helpers for `./acpAsks`.
  */
-import { AGENT_TOOLS } from "../core/api";
+import { AGENT_TOOLS, type AgentToolName, type NoteAction } from "../core/api";
 import { object } from "./agentCommand";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
@@ -170,4 +170,73 @@ export function resolveConversationOurTool(
     return null;
   }
   return { name: wrapped.tool, input: wrapped.args };
+}
+
+export const inputEntriesOf = (input: Record<string, unknown>) =>
+  Object.entries(input).map(([key, value]) => ({
+    name: key,
+    value: typeof value === "string" ? value : JSON.stringify(value),
+  }));
+
+export const ourToolCard = (
+  tool: AgentToolName,
+  server: string,
+  input: Record<string, unknown>,
+): NoteAction => ({
+  kind: "tool",
+  value: tool,
+  server,
+  input: inputEntriesOf(input),
+  ourTool: { tool },
+});
+
+export function textContentOf(toolCall: Record<string, unknown>): string {
+  const content = Array.isArray(toolCall.content) ? toolCall.content : [];
+  const parts: string[] = [];
+  for (const raw of content) {
+    const part = object(raw);
+    if (part.type === "content") {
+      const inner = object(part.content);
+      if (inner.type === "text" && typeof inner.text === "string" && inner.text.trim() !== "") {
+        parts.push(inner.text.trim());
+      }
+    }
+  }
+  return parts.join("\n");
+}
+
+export function mcpCardOf(
+  mcp: { server: string; tool: string },
+  name: string,
+  title: string,
+  input: Record<string, unknown>,
+  toolCall: Record<string, unknown>,
+  ourTool?: AgentToolName,
+): NoteAction {
+  const entries = inputEntriesOf(input);
+  const detailParts: string[] = [];
+  const trimmedTitle = title.trim();
+  if (
+    entries.length === 0 &&
+    trimmedTitle !== "" &&
+    trimmedTitle !== "{}" &&
+    title !== name &&
+    title !== mcp.tool &&
+    title !== `${mcp.tool} (${mcp.server} MCP Server)`
+  ) {
+    detailParts.push(title);
+  }
+  const extraText = textContentOf(toolCall);
+  if (extraText !== "" && extraText.trim() !== "{}" && !detailParts.includes(extraText)) {
+    detailParts.push(extraText);
+  }
+  const content = detailParts.join("\n");
+  return {
+    kind: "tool",
+    value: mcp.tool,
+    server: mcp.server,
+    input: entries,
+    ...(ourTool !== undefined && { ourTool: { tool: ourTool } }),
+    ...(content !== "" && { content }),
+  };
 }

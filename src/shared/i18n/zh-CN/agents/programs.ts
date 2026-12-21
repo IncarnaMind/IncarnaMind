@@ -20,23 +20,23 @@ export const messages = {
   "agents.customAcp.use": "检查并使用",
   "agents.programs.checksOnly": "仅用于核对",
   "agents.programs.consent.antigravity":
-    "笔记请求在笔记的对话里运行 Antigravity；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Antigravity；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Antigravity 使用的 AI 模型。",
   "agents.programs.consent.claude":
-    "核对和笔记请求在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "核对和笔记请求在后台运行 Claude Code，用你的 Claude 订阅或 API 密钥。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Claude Code 使用的 AI 模型。",
   "agents.programs.consent.codex":
-    "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的文档和笔记、写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "核对和笔记请求在后台运行 Codex，用你的 ChatGPT 订阅或 API 密钥。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Codex 使用的 AI 模型。",
   "agents.programs.consent.gemini":
-    "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。Gemini CLI 会在它自己的文件夹（~/.gemini，或 GEMINI_CLI_HOME 指向的文件夹）里保留会话文件，在这里删除对话不会清除它们。",
+    "笔记请求在笔记的对话里运行 Gemini CLI；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Gemini CLI 使用的 AI 模型。Gemini CLI 会在它自己的文件夹（~/.gemini，或 GEMINI_CLI_HOME 指向的文件夹）里保留会话文件，在这里删除对话不会清除它们。",
   "agents.programs.consent.goose":
-    "笔记请求在笔记的对话里运行 Goose；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Goose；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Goose 使用的 AI 模型。",
   "agents.programs.consent.customAcp":
-    "你选择了这个程序。笔记请求会在笔记的对话里运行它；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "你选择了这个程序。笔记请求会在笔记的对话里运行它；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给它使用的 AI 模型。",
   "agents.programs.consent.kimi":
-    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Kimi Code；可以直接在对话里让它核对。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Kimi Code 使用的 AI 模型。",
   "agents.programs.consent.opencode":
-    "笔记请求在笔记的对话里运行 OpenCode，可读取你的文档并写入或编辑笔记。未在 OpenCode 中设置 AI 模型时，你发送的内容和它读取的内容会发往 OpenCode 自己的服务器（opencode.ai）。",
+    "笔记请求在笔记的对话里运行 OpenCode。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 OpenCode 使用的 AI 模型；未在 OpenCode 中设置 AI 模型时，会发往 OpenCode 自己的服务器（opencode.ai）。",
   "agents.programs.consent.qwen":
-    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。它可以读取你的文档并写入或编辑笔记，读取的内容会发给它的 AI 模型。",
+    "笔记请求在笔记的对话里运行 Qwen Code；可以直接在对话里让它核对，后台核对仅在已验证版本且有 API 密钥时可用。它可以读取你的全部文档和笔记，也可以新建笔记和提出修改。你提的问题和它读取的内容会发给 Qwen Code 使用的 AI 模型。",
   "agents.programs.external.configured": "已配置",
   "agents.programs.external.detail": "将 IncarnaMind 添加到 {agent} 设置并安装技能。",
   "agents.programs.external.setupButton": "在 {agent} 中配置…",

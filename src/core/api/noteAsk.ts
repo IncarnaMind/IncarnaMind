@@ -17,6 +17,20 @@ import type {
   NoteTurnProblem,
   NoteTurnReading,
 } from "./noteCheckEvents";
+import type { AgentToolName } from "./noteTurns";
+
+/**
+ * When a tool ask card targets IncarnaMind's own MCP server with a known Tool name (#4850),
+ * carries the Tool and its resolved target so the card uses plain words matching the step list.
+ * Never set for another server or an unknown tool name.
+ */
+export interface NoteActionOurTool {
+  tool: AgentToolName;
+  /** True when the target Note is the Note this conversation is in ("this note"). */
+  thisNote?: true;
+  /** Target Note title, Document name, file name, or search query when not "this note". */
+  target?: string;
+}
 
 /**
  * What the User's own AI does, or asks to do, with a tool of its own in a Note's conversation
@@ -58,6 +72,8 @@ export interface NoteAction {
   /** For a tool: the server it is on, and the input it would send, one row per field. */
   server?: string;
   input?: { name: string; value: string }[];
+  /** Present only for a known IncarnaMind Tool on IncarnaMind's own run server (#4850). */
+  ourTool?: NoteActionOurTool;
   /**
    * For a file it writes or changes: a new file, a whole file written again, or lines changed, in
    * `count` lines; a text changed everywhere it appears; a notebook's cell added, written again, or

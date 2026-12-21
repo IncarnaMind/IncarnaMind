@@ -2,6 +2,7 @@ import { chmod, readdir, readFile, realpath, rm, utimes, writeFile } from "node:
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
 import { processRunning } from "../tests/helpers/processRunning";
 import { openFromAllByKey } from "./all";
 import {
@@ -167,35 +168,41 @@ test("on the User's own OpenCode: first-request consent in OpenCode's words; Den
     await setWindowSize(app, window, 1440, 900);
     const mindId = await harbourNotes(window);
 
-    // 1. First request asks consent in OpenCode's own words, never Claude Code's or Codex's.
+    // 1. A pre-#4850 OpenCode connection (no hosted-agents row) asks once in OpenCode's
+    // own words, with one sentence visible and the full list under closed-by-default Details (#4850).
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-command", "Mark the late crossings");
     const consent = window.getByTestId("consent-dialog");
     await expect(consent).toBeVisible({ timeout: 20_000 });
-    // Title, purpose line, OpenCode server disclosure, and both actions stay pinned and unclipped when the 5-item list scrolls.
     const consentGeometry = await consent.evaluate((dialog) => {
       const box = dialog.getBoundingClientRect();
       const title = dialog.querySelector("#consent-title")?.getBoundingClientRect();
-      const note = dialog
-        .querySelector('[data-testid="consent-opencode-note"]')
+      const line = dialog
+        .querySelector('[data-testid="consent-hosted-line"]')
         ?.getBoundingClientRect();
       const allow = dialog.querySelector('[data-testid="consent-allow"]')?.getBoundingClientRect();
-      const list = dialog.querySelector("ul")?.parentElement;
       return {
         dialogScrollTop: dialog.scrollTop,
-        listScrollTop: list?.scrollTop ?? 0,
         titleInView: Boolean(title && title.top >= box.top && title.bottom <= box.bottom),
-        noteInView: Boolean(note && note.top >= box.top && note.bottom <= box.bottom),
+        lineInView: Boolean(line && line.top >= box.top && line.bottom <= box.bottom),
         allowInView: Boolean(allow && allow.top >= box.top && allow.bottom <= box.bottom),
       };
     });
     expect(consentGeometry).toEqual({
       dialogScrollTop: 0,
-      listScrollTop: 0,
       titleInView: true,
-      noteInView: true,
+      lineInView: true,
       allowInView: true,
     });
+    const details = consent.getByTestId("consent-details");
+    await expect(details).not.toHaveAttribute("open", "");
+    await pointAndClick(window, details.locator("summary"));
     await expect(consent).toContainText("start OpenCode on this computer when you ask in a note");
     await expect(consent.getByTestId("consent-opencode-note")).toHaveText(
       "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
@@ -395,16 +402,11 @@ test("OpenCode hosted model (opencode/*): connect sheet and pairing consent disc
 
     const mindId = await harbourNotes(window);
 
-    // 2. Default opencode/big-pickle asks ONLY the single OpenCode pairing consent (which discloses opencode.ai),
-    // then sends session/prompt straight through with NO extra hosted-model consent dialog.
+    // 2. Connecting OpenCode already covers hosted-agents (#4850): the first request on
+    // opencode/big-pickle sends session/prompt straight through with ZERO consent dialogs.
     let before = (await outcomesOf(window, mindId)).length;
     await send(window, "conv-hosted-default", "Check the crossings");
     const consent = window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await expect(consent.getByTestId("consent-opencode-note")).toHaveText(
-      "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
-    );
-    await pointAndClick(window, consent.getByTestId("consent-allow"));
     await ended(window, mindId, before);
     await expect(consent).toBeHidden();
     expect((await sentMethods()).filter((method) => method === "session/prompt")).toHaveLength(1);

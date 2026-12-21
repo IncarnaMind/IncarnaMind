@@ -122,17 +122,14 @@ const turnsOf = (window: Page, mindId: string) =>
     }));
   }, mindId);
 
-/** Sends `words` at the Note's foot, allows the first request's consent, and waits for its end. */
+/** Sends `words` at the Note's foot and waits for its end (no consent dialog after connect, #4850). */
 async function asked(window: Page, mindId: string, send: () => Promise<unknown>) {
   const before = await turnsOf(window, mindId);
   await writeFile(join(bin, "mode"), "explain");
   await send();
-  const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
-        if (await consent.isVisible())
-          await pointAndClick(window, consent.getByTestId("consent-allow"));
         const turns = await turnsOf(window, mindId);
         return (
           JSON.stringify(turns) !== JSON.stringify(before) && turns.at(-1)?.outcome !== "working"
@@ -141,6 +138,7 @@ async function asked(window: Page, mindId: string, send: () => Promise<unknown>)
       { timeout: 30_000 },
     )
     .toBe(true);
+  await expect(window.getByTestId("consent-dialog")).toBeHidden();
   return (await turnsOf(window, mindId)).at(-1);
 }
 

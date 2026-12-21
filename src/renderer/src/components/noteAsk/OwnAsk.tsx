@@ -53,31 +53,12 @@ import {
   lastingWords,
   steersWords,
 } from "./ownAskWords";
+import { firstLine, shownOf, titleText } from "./ownToolCardWords";
 
 export { OwnStepText, WaitingLine } from "./OwnStepText";
 export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
-
-function titleText(t: Translate, action: NoteAction): string {
-  if (action.question) return t("ownAsk.title.question");
-  if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
-  if (action.kind === "tool") {
-    return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
-  }
-  if (action.kind === "skill") return t("ownAsk.title.skill", { skill: visible(action.value) });
-  return t(`ownAsk.title.${action.kind === "other" ? "command" : action.kind}` as MessageKey);
-}
-
-/** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
-function firstLine(t: Translate, action: NoteAction, agent: string): string {
-  if (action.question) return t("ownAsk.wants.question", { agent });
-  if (action.kind === "skill")
-    return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
-  return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {
-    agent,
-  });
-}
 
 /**
  * Calls `measure` now, and again whenever `element` changes size or a font finishes loading: a
@@ -100,20 +81,6 @@ function useMeasured(element: RefObject<HTMLElement | null>, measure: () => void
       observer.disconnect();
     };
   }, [key]);
-}
-
-/**
- * The thing itself, as its box shows it (#3942): what runs, exactly as it will, every character of
- * it seen; the path or address; a tool's or a skill's inputs, a line each. Null for what the card's
- * lines say.
- */
-function shownOf(action: NoteAction): string | null {
-  if (action.kind === "tool" || action.kind === "skill") {
-    if (!action.input?.length) return null;
-    return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
-  }
-  if (action.kind === "search" || action.kind === "other") return null;
-  return visibleExactly(action.value).replace(/\n+$/, "");
 }
 
 /**
@@ -2576,7 +2543,12 @@ export function useAnnounce(question: NoteQuestion | undefined, agent: string): 
   return t("ownAsk.announce", {
     agent,
     title: titleText(t, action),
-    value: action.kind === "tool" ? visible(action.server ?? "") : visibleExactly(action.value),
+    value:
+      action.kind === "tool"
+        ? action.ourTool
+          ? t("ownAsk.facts.ourStep")
+          : visible(action.server ?? "")
+        : visibleExactly(action.value),
     answers: (question.options && question.options.length > 0
       ? question.options.map((each) => offeredOptionLabel(t, each))
       : question.answers.map((kind) =>

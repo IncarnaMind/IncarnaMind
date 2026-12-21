@@ -1,8 +1,12 @@
+import { join } from "node:path";
 import { expect, test, vi } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import type { SystemCalendarEvent } from "../../src/core/adapters";
+import { HOSTED_CHECK_SENDS } from "../../src/core/agents";
 import { createFakeSystemCalendar } from "../../src/core/calendars/fakeSystem";
 import { createEventHub } from "../../src/core/events";
 import { createBriefPreparation } from "../../src/core/meetings/prepareBrief";
+import { openDatabase } from "../../src/core/storage";
 import { captureLog } from "../helpers/agents";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -453,7 +457,8 @@ test("upcoming brief fallback enforces hosted-agents consent, prefers the first 
   });
   const calls: { client: string }[] = [];
   const clock = manualClock();
-  const core = startCore(await createTempDataFolder(), {
+  const dataDir = await createTempDataFolder();
+  const core = startCore(dataDir, {
     now: clock.now,
     systemCalendar: calendar,
     summarizeWithMeetingAgent: async (request) => {
@@ -480,12 +485,21 @@ test("upcoming brief fallback enforces hosted-agents consent, prefers the first 
     await core.assignDocumentGroup(doc.id, group.id);
     await core.setAgentsEnabled(true);
 
-    // 1. Codex connected the outside way has Check-only consent -> no fallback route, nothing sent.
+    // 1. A pre-#4850 Codex pairing with Check-only consent -> no fallback route, nothing sent.
     const { pairing: codexOnly } = await core.connectAgent({
       name: "Codex",
       client: "codex",
       folderIds: [group.id],
     });
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.run(
+        "UPDATE data_flow_consents SET data_kinds = ? WHERE flow = 'hosted-agents' AND service_id = ?",
+        [JSON.stringify(HOSTED_CHECK_SENDS), `agent:${codexOnly.id}`],
+      );
+    } finally {
+      db.close();
+    }
     expect((await core.getMeetingBriefPreparation(mindId))?.route).toBeNull();
     const withoutRoute = await core.prepareMeetingBrief(mindId, null);
     expect(withoutRoute.questions).toEqual([]);

@@ -1003,17 +1003,17 @@ describe("a Check run on the User's own Codex in the background (#3639)", () => 
     expect(asked[0]).toBe("codex");
   });
 
-  // protects=connecting Codex agrees to its check alone, as its connect sheet says: the check runs with no dialog, and a request typed at a Note's foot would still ask; fails_when=connecting Codex counts as the consent to kinds its sheet never named
-  it("takes connecting Codex as the consent to its check, and no more", async () => {
+  // protects=connecting Codex covers both Check and Note conversations with nothing held back (#4850); fails_when=connecting Codex leaves hosted-agents incomplete so the first Note question asks again
+  it("takes connecting Codex as full hosted-agents consent with nothing held back (#4850)", async () => {
     const { core, chatgpt } = await written(runner().adapter, { codex: true });
     const hosted = (await core.listDataFlows()).find(
       ({ flow }) =>
         flow.id === "hosted-agents" && flow.service.id === `agent:${chatgpt?.pairing.id}`,
     );
     expect(hosted).toMatchObject({
-      consent: "not-asked",
-      added: ["note-requests", "selection", "own-ai-context"],
+      consent: "accepted",
     });
+    expect(hosted?.added).toBeUndefined();
   });
 });
 
@@ -1371,7 +1371,7 @@ describe("example Notes and outside-scope refusals on the User's own Claude Code
     });
     expect((await started.ended())?.outcome).toBe("landed");
     expect(receivedWait).toEqual([true]);
-    expect(asked.length).toBeGreaterThan(0);
+    expect(asked).toHaveLength(0);
 
     // Unsupported OpenCode never falls back to a link (OpenCode has no prompt link); it reports check-unsupported.
     status = { kind: "unsupported" };

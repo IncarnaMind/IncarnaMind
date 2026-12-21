@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { chmod, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, type TestInfo, test } from "@playwright/test";
+import { openDatabase } from "../src/core/storage";
 import { appLink } from "../src/shared/appLinks";
 import { buildPdf } from "../tests/helpers/pdf";
 import { processRunning } from "../tests/helpers/processRunning";
@@ -683,7 +684,13 @@ test("A Note's OpenCode conversation shares live state across two windows and st
     const win2 = await waitForAppWindow(app, () => runCommand(win1, "window.new", "New Window"));
     await openKestrelNote(win2, noteId);
 
-    // 1. First request in Window 1: consent approved in Window 1 dismisses in Window 2 too, and both show the same reply.
+    // 1. Pre-#4850 OpenCode pairing (no hosted-agents row): consent approved in Window 1 dismisses in Window 2 too, and both show the same reply.
+    const db = openDatabase(join(dataDir, "incarnamind.db"));
+    try {
+      db.run("DELETE FROM data_flow_consents WHERE flow = 'hosted-agents'");
+    } finally {
+      db.close();
+    }
     await writeFile(join(bin, "mode"), "conv-planted");
     await pointAndClick(
       win1,
