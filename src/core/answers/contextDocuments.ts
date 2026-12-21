@@ -86,6 +86,7 @@ const SAFE_ELEMENT_ATTRS = new Set<string>([
   "answerId",
   "questionId",
   "numbering",
+  "customNumbering",
   "caption",
   "textAlign",
   "indent",

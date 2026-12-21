@@ -1,7 +1,7 @@
 import type { Migration } from "./types";
 
 export const migration: Migration = {
-  version: 202,
+  version: 203,
   description:
     "Track Obsidian vault root and aliases on Documents, and keep prior readings of cited Units (#576)",
   sql: `

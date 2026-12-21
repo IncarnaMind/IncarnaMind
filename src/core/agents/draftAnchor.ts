@@ -1,4 +1,4 @@
-import type { NoteDraftAnchor } from "../api";
+import type { NoteDraftAnchor, NoteDraftSnapshot } from "../api";
 import {
   type AskedChange,
   createChangePlacer,
@@ -10,7 +10,72 @@ import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { resolveVersionedChanges, type ValidNoteVersion } from "./noteWriteVersion";
 import type { NamedChange } from "./proposals";
 import { AgentRefusedError } from "./refusals";
-import type { DraftTargetResolver } from "./streamedDraftTypes";
+import type { ActiveDraft, DraftTargetResolver, StoredPart } from "./streamedDraftTypes";
+
+/** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
+export const overUserEdit = (
+  draft: Pick<ActiveDraft, "changedBlocks" | "removedBlocks">,
+  anchor: NoteDraftAnchor,
+): boolean =>
+  "blockId" in anchor &&
+  (draft.removedBlocks.has(anchor.blockId) ||
+    (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
+
+/**
+ * Advances `part.shownText` from its accumulated raw `part.text` through `showText` and returns
+ * the new suffix to emit, or `undefined` when nothing new is ready to show yet (#4864).
+ * With no `showText`, appends `addedDelta` straight through in O(delta) without rescanning.
+ */
+export function advanceShownDraftPart(
+  part: StoredPart,
+  addedDelta?: string,
+  showText?: (raw: string) => string,
+): string | undefined {
+  if (!showText) {
+    if (addedDelta !== undefined) {
+      if (addedDelta === "") return undefined;
+      part.shownText += addedDelta;
+      return addedDelta;
+    }
+    if (part.text === part.shownText) return undefined;
+    const delta = part.text.slice(part.shownText.length);
+    part.shownText = part.text;
+    return delta;
+  }
+  const next = showText(part.text);
+  if (next === part.shownText) return undefined;
+  if (next.startsWith(part.shownText)) {
+    const delta = next.slice(part.shownText.length);
+    part.shownText = next;
+    return delta;
+  }
+  part.shownText = next;
+  return undefined;
+}
+
+export function snapshotDrafts(drafts: Iterable<ActiveDraft>): NoteDraftSnapshot[] {
+  const out: NoteDraftSnapshot[] = [];
+  for (const draft of drafts) {
+    if (!draft.emitted || draft.parts.size === 0) continue;
+    const parts = [...draft.parts.values()]
+      .sort((a, b) => a.index - b.index)
+      .map(({ index, anchor, remove, shownText }) => ({
+        index,
+        anchor,
+        remove,
+        text: shownText,
+      }));
+    out.push({
+      draftId: draft.draftId,
+      conversationId: draft.conversationId,
+      mindId: draft.mindId,
+      mode: draft.mode,
+      revision: draft.revision,
+      parts,
+    });
+  }
+  return out;
+}
 
 const NOOP_SAY: Say = () => "";
 

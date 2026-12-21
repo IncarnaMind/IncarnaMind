@@ -16,10 +16,11 @@
 
 import { deflateRawSync } from "node:zlib";
 import { footnoteSubjectKey } from "../../shared/citations";
+import { type CustomListNumbering, sameCustomNumbering } from "../../shared/customNumbering";
 import type { PrintedMarks } from "../../shared/exportMarks";
 import { FootnoteNumbering, sharedMarkOf } from "../../shared/footnoteNumbers";
 import type { TableAlign } from "../../shared/markdownTables";
-import { NUMBERING_SCHEMES, type NumberingScheme, wordLevel } from "../../shared/numbering";
+import type { NumberingScheme } from "../../shared/numbering";
 import type { CitedWork, MindComment, ParagraphFormat, StyledRun } from "../api";
 import { writeZip } from "../documents/formats/zip";
 import {
@@ -47,8 +48,20 @@ import {
 import * as tableXml from "../tableDimensions";
 import { type ChartSource, chartSourcesCaption } from "./chartCaption";
 import { changeKey, isBlank, markRun } from "./citations";
+import {
+  HANGING,
+  INDENT,
+  type List,
+  type ListKind,
+  listDefinition,
+  listInstance,
+  numberingPart,
+} from "./docxNumbering";
 import type { ExportLabels } from "./labels";
 import { latexToOmml, MATH_NAMESPACE } from "./math";
+
+export { INDENT, type List, type ListKind, listDefinition, listInstance };
+
 import { noteChecks } from "./noteChecks";
 import { changedElement, formatChanges } from "./paragraphFormat";
 import { type DecodedImage, decodeImage, PICTURE_TYPES } from "./pictureData";
@@ -156,10 +169,6 @@ const NUMBER_MARK = new RegExp(`${NUMBER_OPEN}(\\d+)${NUMBER_CLOSE}`, "g");
 const NOTE_MARK =
   /<w:r><w:rPr><w:rStyle w:val="[^"]*"\/><\/w:rPr><w:footnoteReference w:id="(\d+)"\/><\/w:r>/g;
 
-/** One level of a list, or of a quote, indents this much (half an inch). */
-export const INDENT = 720;
-/** A list item's number or bullet hangs this far left of its text. */
-const HANGING = 360;
 /** A to-do's box is at the text edge, its text 28px in; a nested to-do steps in 24px, as in the editor. */
 const TODO_TEXT = 420;
 const TODO_STEP = 360;
@@ -302,7 +311,7 @@ export function renderDocx(
         data: styles(options.language, comments.length > 0, options.font, options.lineSpacing),
       },
       { name: "word/settings.xml", data: settings(header !== null) },
-      { name: "word/numbering.xml", data: numbering(target.lists) },
+      { name: "word/numbering.xml", data: numberingPart(target.lists) },
       { name: "word/footnotes.xml", data: footnotesPart(writer.footnotes) },
       ...(header !== null ? [{ name: "word/header1.xml", data: header }] : []),
       ...(footer !== null ? [{ name: "word/footer1.xml", data: footer }] : []),
@@ -397,7 +406,13 @@ export interface DocxTarget {
    * A numbering instance for a list of bullets or in a scheme, its items at Word level `level`
    * and starting at `start`, drawn from `from` of its scheme: its numId.
    */
-  list(kind: ListKind, level: number, start: number, from?: number): number;
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number;
   /**
    * Another numbering instance of `numId`'s definition, which Word counts on with it, its items at
    * `level` starting again at `start`: a nested list keeps its parent's numbers ("1.1.") and its
@@ -447,8 +462,20 @@ class NewDocxTarget implements DocxTarget {
     return { id, name };
   }
 
-  list(kind: ListKind, level: number, start: number, from?: number): number {
-    this.lists.push({ kind, level, start, ...(from !== undefined && from !== level && { from }) });
+  list(
+    kind: ListKind,
+    level: number,
+    start: number,
+    from?: number,
+    custom?: CustomListNumbering,
+  ): number {
+    this.lists.push({
+      kind,
+      level,
+      start,
+      ...(from !== undefined && from !== level && { from }),
+      ...(custom && { custom }),
+    });
     return this.lists.length;
   }
 
@@ -474,7 +501,7 @@ interface Context {
   /** The level the outermost list they are in starts at, so its nested lists sit under it. */
   listStart?: number;
   /** The numbered list they are in, whose nested numbered lists share its Word numbering. */
-  numbered?: { id: number; scheme: NumberingScheme };
+  numbered?: { id: number; scheme: NumberingScheme; custom?: CustomListNumbering };
   /** All their text is bold, e.g. in a table's header row. */
   bold: boolean;
   /** The width available, in twips. */
@@ -490,23 +517,6 @@ interface Context {
   note?: boolean;
   /** In a Block a change still waiting gives or takes away, whose Citations share no note. */
   pending?: boolean;
-}
-
-export type ListKind = "bullet" | NumberingScheme;
-
-export interface List {
-  kind: ListKind;
-  /** Where its items sit in Word's levels, from 0: how deep the list is. */
-  level: number;
-  start: number;
-  /**
-   * The level of its scheme its items draw from, when it isn't their Word level: a numbered list
-   * under a bullet starts its own numbering a level in, and draws the scheme's first format there
-   * (#1419).
-   */
-  from?: number;
-  /** The list whose definition it is an instance of, when it is nested in it. */
-  of?: number;
 }
 
 /** The context of a Block a change still waiting gives or takes away: its Citations share no note. */
@@ -563,6 +573,11 @@ export class DocxWriter {
         name: `_Toc${String(90000001 + at)}`,
       });
     });
+  }
+
+  /** Registers a bookmark for a heading Block written into a patched Word document. */
+  anchor(block: object, bookmark: { id: number; name: string }): void {
+    this.anchors.set(block, bookmark);
   }
 
   /** XML written for content that changes still waiting add or remove: their tracked changes. */
@@ -866,21 +881,27 @@ export class DocxWriter {
   private list(block: Extract<Block, { kind: "list" }>, context: Context): string {
     if (block.checked) return this.todos(block, block.checked, context);
     const scheme = block.ordered ? (block.numbering?.scheme ?? "default") : null;
+    const custom = block.ordered ? block.numbering?.custom : undefined;
     // How far in its items sit, and the level of its scheme they draw: the same, except a numbered
     // list whose numbering starts again under an unnumbered list, which draws a level up from where it sits.
     const level = block.numbering?.level ?? null;
     const depth = Math.min(context.listDepth + (context.listStart ?? level ?? 0), 8);
     const from = Math.min(level ?? depth, 8);
-    const shared = scheme !== null && context.numbered?.scheme === scheme ? context.numbered : null;
+    const shared =
+      scheme !== null &&
+      context.numbered?.scheme === scheme &&
+      sameCustomNumbering(context.numbered.custom, custom)
+        ? context.numbered
+        : null;
     const id = shared
       ? this.target.restart(shared.id, shared.scheme, depth, block.start)
-      : this.target.list(scheme ?? "bullet", depth, block.start, from);
+      : this.target.list(scheme ?? "bullet", depth, block.start, from, custom);
     const numbering = { id, level: depth };
     const inside: Context = {
       ...context,
       listDepth: context.listDepth + 1,
       listStart: depth - context.listDepth,
-      numbered: scheme === null ? undefined : { id, scheme },
+      numbered: scheme === null ? undefined : { id, scheme, ...(custom && { custom }) },
     };
     const textIndent = context.indent + INDENT * (depth + 1);
     const numbered = (content: string) =>
@@ -1469,55 +1490,6 @@ const settings = (watermark = false) =>
   '<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' +
   '<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>' +
   "</w:settings>";
-
-const BULLETS = ["•", "◦", "▪"];
-
-/**
- * A list definition (`w:abstractNum`) of bullets, or of numbers in a scheme, each level as it
- * draws: `shift` levels down the scheme's first format, for a list that starts its numbering
- * deeper than its scheme's first level.
- */
-export function listDefinition(id: number, kind: ListKind, shift = 0): string {
-  let levels = "";
-  for (let level = 0; level < 9; level++) {
-    const { format, text } =
-      kind === "bullet"
-        ? { format: "bullet", text: BULLETS[level % 3] ?? "•" }
-        : wordLevel(kind, Math.max(level - shift, 0), level);
-    levels += `<w:lvl w:ilvl="${level}"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="${escapeXml(text)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${INDENT * (level + 1)}" w:hanging="${HANGING}"/></w:pPr></w:lvl>`;
-  }
-  // Outline's "1.1." is one numbering through its levels, not a list of lists.
-  const type = kind === "outline" ? "multilevel" : "hybridMultilevel";
-  return `<w:abstractNum w:abstractNumId="${id}"><w:multiLevelType w:val="${type}"/>${levels}</w:abstractNum>`;
-}
-
-/**
- * A list (`w:num`) of a definition: an ordered one starts at its own number,
- * rather than going on from the last list of the same definition.
- */
-export function listInstance(numId: number, definition: number, list: List): string {
-  return `<w:num w:numId="${numId}"><w:abstractNumId w:val="${definition}"/>${list.kind !== "bullet" ? `<w:lvlOverride w:ilvl="${list.level}"><w:startOverride w:val="${list.start}"/></w:lvlOverride>` : ""}</w:num>`;
-}
-
-function numbering(lists: readonly List[]): string {
-  const kinds: ListKind[] = ["bullet", ...NUMBERING_SCHEMES];
-  // LibreOffice treats instances of one definition as one list, so a list that starts deeper,
-  // which draws the levels above it ("1.1."), counts them on from the list before: it gets its own.
-  const definitions = kinds.map((kind, id) => listDefinition(id, kind));
-  const definitionOf: number[] = [];
-  const instances = lists.map((list, index) => {
-    const nested = list.of === undefined ? undefined : definitionOf[list.of - 1];
-    const own = nested === undefined && list.kind !== "bullet" && list.level > 0;
-    const definition = nested ?? (own ? definitions.length : kinds.indexOf(list.kind));
-    if (own)
-      definitions.push(
-        listDefinition(definition, list.kind, list.level - (list.from ?? list.level)),
-      );
-    definitionOf.push(definition);
-    return listInstance(index + 1, definition, list);
-  });
-  return `${XML_DECLARATION}<w:numbering xmlns:w="${NS.w}">${definitions.join("")}${instances.join("")}</w:numbering>`;
-}
 
 const CODE_FONT = '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>';
 

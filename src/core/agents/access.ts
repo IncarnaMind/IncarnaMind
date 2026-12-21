@@ -5122,6 +5122,7 @@ export function createAgentAccess(
           t,
         );
         const madeFor = activeFront && activeFront.mindId === mind.id ? { ...activeFront } : null;
+        const userName = activeFront?.userName?.() ?? null;
         const reviseTarget = madeFor?.reviseProposal ?? null;
         const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
         const visuals = await visualsFor(rawTexts);
@@ -5257,6 +5258,10 @@ export function createAgentAccess(
           newId: deps.newId,
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
+          ...(userName !== null && {
+            userName,
+            ...(!activeFront?.meetingNotes && { userNameOptions: { exactOnly: true as const } }),
+          }),
         };
         // Check >50% User-text rewrite (#3839) or named words past the sentence (#4637) before committing.
         let held = false;

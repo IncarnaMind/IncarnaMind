@@ -8,7 +8,8 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type { Core, Document, ImportWordFileInput } from "../../src/core";
+import { type Core, DATABASE_FILE, type Document, type ImportWordFileInput } from "../../src/core";
+import { openDatabase } from "../../src/core/storage";
 import { wordFileOf } from "../../src/shared/wordFiles";
 import { checkingModel } from "../helpers/checks";
 import { shownPassages, unaskedModel } from "../helpers/citations";
@@ -315,4 +316,166 @@ describe("deleting one", () => {
     expect((await core.listMinds()).map((mind) => mind.id)).toContain(second.mindId);
     expect(wordFileOf(second.client.doc)?.documentId).toBe(second.document.id);
   });
+});
+
+describe("copy lineage across Folders (#1037)", () => {
+  // protects=copies of an imported Note made before the upgrade, and copies of those, get the Note's original Document when it is added after the upgrade, and a separate import of the same file in another Folder doesn't; fails_when=migration 202 leaves older copies without their lineage, or finds it by content hash.
+  test("copies made before the upgrade still take the original added after it", async () => {
+    const { core, dataDir, sources } = await setUp();
+    const other = await core.createLibraryGroup({ name: "Client Y", description: "" });
+    const path = await saveContract(join(sources, "a"));
+    const note = await importWordMind(core, { path, origin: "own" });
+    const separate = await importWordMind(core, { path, origin: "own", folderId: other.id });
+    const copy = await core.duplicateMind(note.mindId);
+    const copyOfCopy = await core.duplicateMind(copy.id);
+    await core.close();
+
+    const before = openDatabase(join(dataDir, DATABASE_FILE));
+    before.exec(`
+      DROP INDEX word_packages_by_copied_from;
+      ALTER TABLE word_packages DROP COLUMN copied_from_package_id;
+      DELETE FROM schema_migrations WHERE version = 202;
+    `);
+    before.close();
+
+    const upgraded = startCore(dataDir);
+    expect(await upgraded.addWordOriginal(note.mindId, path)).toBe(true);
+    const [original] = await upgraded.listDocuments();
+    const linked = Object.fromEntries(
+      queryDatabase<{ mind_id: string; source_document_id: string | null }>(
+        dataDir,
+        "SELECT mind_id, source_document_id FROM word_packages",
+      ).map((row) => [row.mind_id, row.source_document_id]),
+    );
+    expect(linked).toEqual({
+      [note.mindId]: original?.id,
+      [copy.id]: original?.id,
+      [copyOfCopy.id]: original?.id,
+      [separate.mindId]: null,
+    });
+  });
+
+  // protects=importing the same .docx into two Folders and giving one its original Document links only that Note and its copies (even copies made before addWordOriginal), so the other Folder's Note still searches that Document and its newer versions (EN and ZH titles); fails_when=linkSourceDocument matches by sha256 across Folders and cross-links the unrelated Note.
+  test.each([
+    {
+      lang: "en",
+      folderA: "Client X",
+      folderB: "Client Y",
+      fileName: "Master Services Template.docx",
+      v2Name: "Master Services Template v2.docx",
+      claim: "The deposit is held in escrow for 45 days after completion.",
+      v2Fact:
+        "Under the revised schedule, the deposit is held in escrow for 45 days after completion.",
+    },
+    {
+      lang: "zh",
+      folderA: "甲公司项目",
+      folderB: "乙公司项目",
+      fileName: "技术服务模板合同.docx",
+      v2Name: "技术服务模板合同修订版.docx",
+      claim: "质保金在竣工验收后四十五日内退还。",
+      v2Fact: "修订条款明确约定，质保金在竣工验收后四十五日内退还。",
+    },
+  ])(
+    "giving one Folder's Note its original links only that Note and its copies, leaving the other Folder's Note checking that Document (%s)",
+    async ({ folderA, folderB, fileName, v2Name, claim, v2Fact }) => {
+      const calls: ModelCall[] = [];
+      const model = checkingModel({ [claim]: { verdict: "supported", quote: v2Fact } }, calls);
+      const { core, dataDir, sources } = await setUp(model);
+      const groupA = await core.createLibraryGroup({ name: folderA, description: "" });
+      const groupB = await core.createLibraryGroup({ name: folderB, description: "" });
+
+      const templateBytes = wordFile({
+        body: [
+          paragraph("Agreement", { style: "Heading1" }),
+          paragraph(PAYMENT),
+          paragraph(claim),
+        ].join(""),
+      });
+      const dirA = join(sources, "a");
+      const dirB = join(sources, "b");
+      await mkdir(dirA, { recursive: true });
+      await mkdir(dirB, { recursive: true });
+      const pathA = join(dirA, fileName);
+      const pathB = join(dirB, fileName);
+      await writeFile(pathA, templateBytes);
+      await writeFile(pathB, templateBytes);
+
+      const noteA = await importWordMind(core, {
+        path: pathA,
+        origin: "own",
+        folderId: groupA.id,
+      });
+      const noteB = await importWordMind(core, {
+        path: pathB,
+        origin: "own",
+        folderId: groupB.id,
+      });
+      // Duplicate Note B (and duplicate the copy) BEFORE adding Note B's original Document.
+      const copyB1 = await core.duplicateMind(noteB.mindId);
+      const copyB2 = await core.duplicateMind(copyB1.id);
+
+      expect(await core.addWordOriginal(noteB.mindId, pathB)).toBe(true);
+      const [docB] = await core.listDocuments();
+      if (!docB) throw new Error("Original Document was not added.");
+      await waitForProcessing(core, [docB.id]);
+
+      const sourceOf = (mindId: string) =>
+        queryDatabase<{ source_document_id: string | null }>(
+          dataDir,
+          "SELECT source_document_id FROM word_packages WHERE mind_id = ? AND deleted_at IS NULL",
+          [mindId],
+        )[0]?.source_document_id ?? null;
+
+      expect(sourceOf(noteB.mindId)).toBe(docB.id);
+      expect(sourceOf(copyB1.id)).toBe(docB.id);
+      expect(sourceOf(copyB2.id)).toBe(docB.id);
+      expect(sourceOf(noteA.mindId)).toBeNull();
+
+      // Update docB to a newer version holding the evidence fact and assign it to Folder A too
+      // so both Notes' default checks can reach it if not excluded as their own source.
+      const v2Path = join(dirB, v2Name);
+      await writeFile(v2Path, wordFile({ body: paragraph(v2Fact) }));
+      await importWordMind(core, {
+        path: v2Path,
+        origin: "own",
+        folderId: groupB.id,
+        addOriginal: true,
+        newVersionOf: docB.id,
+      });
+      await waitForProcessing(core, [docB.id]);
+      const updatedDocB = (await core.listDocuments()).find((each) => each.id === docB.id);
+      if (!updatedDocB) throw new Error("Updated Document missing.");
+
+      // Check Note A across all Documents: Note A MUST search docB and find its passages.
+      const beforeA = calls.length;
+      const resultA = await core.checkSentences({
+        requestId: crypto.randomUUID(),
+        mindId: noteA.mindId,
+        action: "check-against-documents",
+        allDocuments: true,
+        ...selected(noteA.client, claim),
+      });
+      expect(resultA).toMatchObject({ kind: "checked", sentences: 1 });
+      const shownToA = calls
+        .slice(beforeA)
+        .flatMap((call) =>
+          call.results
+            .filter((r) => r.tool === "search_documents")
+            .flatMap((r) => shownPassages(r.text).map((p) => p.document)),
+        );
+      expect(shownToA).toContain(updatedDocB.name);
+
+      // Check Note B's copy (duplicated before addWordOriginal): docB and its v2 MUST stay excluded.
+      const copyB2Client = await connectToMind(core, copyB2.id);
+      const resultB2 = await core.checkSentences({
+        requestId: crypto.randomUUID(),
+        mindId: copyB2.id,
+        action: "check-against-documents",
+        allDocuments: true,
+        ...selected(copyB2Client, claim),
+      });
+      expect(resultB2).toMatchObject({ kind: "no-documents" });
+    },
+  );
 });

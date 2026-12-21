@@ -36,8 +36,8 @@
  * (`locate`) takes its Documents with it.
  */
 import { randomUUID } from "node:crypto";
-import { realpathSync, type Stats } from "node:fs";
-import { lstat, realpath, rm } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { realpath, rm } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join } from "node:path";
 import type {
   DocumentKind,
@@ -78,6 +78,7 @@ import {
   canOpen,
   closeInSize,
   emptyRequest,
+  entryAt,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
   fileTimeMoved,
@@ -226,18 +227,6 @@ export interface LibraryOptions {
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
   owner: LinkedFolderRow | null;
-}
-
-/**
- * What is at `path` itself, a link not followed, for why it was skipped (#4032): null when
- * nothing is there, which the reason already says.
- */
-async function entryAt(path: string): Promise<Stats | null> {
-  try {
-    return await lstat(path);
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -628,13 +617,17 @@ export function createLibrary(options: LibraryOptions) {
     if (file.onlineOnly || !mustHash) {
       // Back after being out of reach, or unreadable: it can be opened again, or still waits.
       if (row.file_status !== "available" && !file.onlineOnly && !(await canOpen(row.path))) {
+        if (closed) return true;
         setFileStatus(row, "unavailable", changes);
         return true;
       }
-      if (placeChanged || vault.changed || row.file_status !== "available") {
+      if (closed) return true;
+      const vaultUpdate = vault.changed && !file.onlineOnly;
+      const nextVaultRoot = file.onlineOnly ? row.vault_root : vault.next;
+      if (placeChanged || vaultUpdate || row.file_status !== "available") {
         db.run(
           `UPDATE documents SET ${PLACE_COLUMNS}, vault_root = ?, file_status = 'available', updated_at = ? WHERE id = ?`,
-          [...placeValues(place), vault.next, now(), row.id],
+          [...placeValues(place), nextVaultRoot, now(), row.id],
         );
         changes.announced.add(row.id);
       }
@@ -649,12 +642,15 @@ export function createLibrary(options: LibraryOptions) {
     try {
       hashed = await hashFile(row.path);
     } catch (error) {
+      if (closed) return true;
       if (isGone(error)) return false;
       setFileStatus(row, "unavailable", changes);
       return true;
     }
+    if (closed) return true;
     hashedAtMs.set(row.id, hashStartMs);
     const identity = await identify(row.path);
+    if (closed) return true;
     const current = documentById(row.id);
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
@@ -696,7 +692,7 @@ export function createLibrary(options: LibraryOptions) {
   /** Records which file a Document's is on this computer's disks, unless it moved meanwhile. */
   async function noteIdentity(row: FileRow): Promise<void> {
     const identity = await identify(row.path);
-    if (!identity) return;
+    if (!identity || closed) return;
     db.run(`UPDATE documents SET ${IDENTITY_COLUMNS} WHERE id = ? AND path = ?`, [
       ...identityValues(identity),
       row.id,
@@ -1237,10 +1233,12 @@ export function createLibrary(options: LibraryOptions) {
       try {
         info = await statFile(row.path);
       } catch {
+        if (closed) return;
         known.delete(row.path);
         setFileStatus(row, "unavailable", changes);
         continue;
       }
+      if (closed) return;
       if (info) {
         found.set(row.path, {
           path: row.path,
@@ -1936,13 +1934,14 @@ export function createLibrary(options: LibraryOptions) {
         } catch {
           return false;
         }
-        if (!info || documentAt(real) || ownerOf(real)) return false;
+        if (closed || !info || documentAt(real) || ownerOf(real)) return false;
         let hashed: Awaited<ReturnType<typeof hashFile>>;
         try {
           hashed = await hashFile(real);
         } catch {
           return false;
         }
+        if (closed) return false;
         const changes: Changes = { announced: new Set(), moved: new Set(), folders: new Set() };
         const file: Found = {
           path: real,
@@ -1957,7 +1956,9 @@ export function createLibrary(options: LibraryOptions) {
           identity: await identify(real),
           newVersion: hashed.contentHash !== row.content_hash,
         };
+        if (closed) return false;
         const moved = await relocate(row, file, seen, changes);
+        if (closed) return false;
         finish(changes, new Set());
         return moved;
       })().finally(end);
@@ -1966,6 +1967,8 @@ export function createLibrary(options: LibraryOptions) {
     noteHashed(id: string, atMs: number): void {
       hashedAtMs.set(id, atMs);
     },
+
+    closing: (): Promise<void> | null => (outstanding === 0 ? null : idle()),
 
     close(): void {
       closed = true;

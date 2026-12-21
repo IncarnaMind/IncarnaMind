@@ -1,4 +1,5 @@
-import { open } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { lstat, open } from "node:fs/promises";
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
 import type { Database } from "../storage";
@@ -271,6 +272,18 @@ export function queryDocumentsUnder<Row>(db: Database, columns: string, path: st
      WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
     [key, from, to],
   );
+}
+
+/**
+ * What is at `path` itself, a link not followed, for why it was skipped (#4032): null when
+ * nothing is there, which the reason already says.
+ */
+export async function entryAt(path: string): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch {
+    return null;
+  }
 }
 
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */

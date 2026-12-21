@@ -98,3 +98,37 @@ export function delimiterRow(text: string): TableAlign[] | null {
           : null,
   );
 }
+
+const CELL_BREAK = /<br[ \t]*\/?>/gi;
+
+/** Escapes pipe separators and line breaks for one Markdown pipe-table cell (#3918). */
+export const escapeTableCell = (text: string): string =>
+  text.replace(/\r?\n/g, "<br>").replace(/\|/g, "\\|");
+
+/**
+ * Unescapes table-cell `<br>` breaks and `\|` pipe escapes left-to-right before `rewriteText`
+ * (#3918): keeps `\\` pairs intact so downstream `emphasisOf`/`withoutEmphasisEscapes` turns
+ * `\\|` into a single literal `\|` without gaining a backslash, while turning `\|` into `|` even
+ * beside code spans or links where `emphasisOf` falls back to `withoutEmphasisEscapes`.
+ */
+export function unescapeTableCell(text: string): string {
+  const withBreaks = text.replace(CELL_BREAK, "\n");
+  let out = "";
+  for (let i = 0; i < withBreaks.length; i++) {
+    if (withBreaks[i] === "\\" && i + 1 < withBreaks.length) {
+      const next = withBreaks[i + 1];
+      if (next === "\\") {
+        out += "\\\\";
+        i++;
+        continue;
+      }
+      if (next === "|") {
+        out += "|";
+        i++;
+        continue;
+      }
+    }
+    out += withBreaks[i];
+  }
+  return out;
+}
