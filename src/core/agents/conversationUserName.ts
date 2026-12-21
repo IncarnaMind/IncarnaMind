@@ -5,12 +5,7 @@
  */
 import * as Y from "yjs";
 import { CHART_NODE, type NoteStep, PICTURE_NODE } from "../api";
-import {
-  bracedUserTokensIn,
-  createUserNameStream,
-  shownWithUserName,
-  type UserNameOptions,
-} from "../meetings/userName";
+import { bracedUserTokensIn, shownWithUserName, type UserNameOptions } from "../meetings/userName";
 import * as noteAskPurpose from "./noteAskPurpose";
 
 /** Collects normalized braced User-placeholder words already present in non-code text of `blocks`. */
@@ -116,50 +111,30 @@ export function createConversationUserName(deps: ConversationUserNameDeps) {
     ...(preserve && preserve.size > 0 && { preserve }),
   });
 
-  const replyStream = createUserNameStream();
-  const stepStreams = new Map<number, ReturnType<typeof createUserNameStream>>();
-
   const shown = (text: string, growing: boolean): string =>
-    replyStream.update(text, active(), growing, optionsFor(turnPreserve));
+    shownWithUserName(text, active(), growing, optionsFor(turnPreserve));
 
   const shownPlain = (text: string, growing: boolean): string =>
     shownWithUserName(text, active(), growing, { ...optionsFor(turnPreserve), format: "plain" });
 
   const shownSteps = (steps: readonly NoteStep[], growing: boolean): NoteStep[] =>
-    steps.map((step, index) => {
-      if (step.kind !== "said") return { ...step };
-      let stream = stepStreams.get(index);
-      if (!stream) {
-        stream = createUserNameStream();
-        stepStreams.set(index, stream);
-      }
-      return {
-        ...step,
-        text: stream.update(step.text, active(), growing, optionsFor(turnPreserve)),
-      };
-    });
+    steps.map((step) =>
+      step.kind === "said" ? { ...step, text: shown(step.text, growing) } : { ...step },
+    );
 
-  const draftShowText = (
-    targetMindId: string,
-  ): ((raw: string, partIndex?: number) => string) | undefined => {
+  const draftShowText = (targetMindId: string): ((raw: string) => string) | undefined => {
     if (!namesUser) return undefined;
     const exactOnly = !deps.isMeetingNotes();
-    const streams = new Map<number, ReturnType<typeof createUserNameStream>>();
     let preserve: ReadonlySet<string> | undefined;
     let loaded = false;
-    return (raw: string, partIndex = 0) => {
+    return (raw: string) => {
       const name = active();
       if (name === null) return raw;
       if (!loaded) {
         loaded = true;
         preserve = tokensIn(targetMindId);
       }
-      let stream = streams.get(partIndex);
-      if (!stream) {
-        stream = createUserNameStream();
-        streams.set(partIndex, stream);
-      }
-      return stream.update(raw, name, true, { exactOnly, preserve });
+      return shownWithUserName(raw, name, true, { exactOnly, preserve });
     };
   };
 

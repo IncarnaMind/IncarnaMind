@@ -49,7 +49,7 @@ export interface ActiveDraft {
   changedBlocks: Set<string>;
   removedBlocks: Set<string>;
   /** Transforms accumulated raw part text into what the live draft shows (#4864). */
-  showText?: (raw: string, partIndex?: number) => string;
+  showText?: (raw: string) => string;
 }
 
 export interface StreamedDraftDeltaInput {
@@ -59,7 +59,7 @@ export interface StreamedDraftDeltaInput {
   version?: string;
   versionlessInsert?: boolean;
   changes: readonly OwnAiDraftChangeDelta[];
-  showText?: (raw: string, partIndex?: number) => string;
+  showText?: (raw: string) => string;
   resolveTarget: (
     mindId: string,
     version?: string,

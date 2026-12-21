@@ -31,7 +31,7 @@ export type ShownDraftUpdate = { kind: "delta"; delta: string } | { kind: "repla
 export function advanceShownDraftPart(
   part: StoredPart,
   addedDelta?: string,
-  showText?: (raw: string, partIndex?: number) => string,
+  showText?: (raw: string) => string,
 ): ShownDraftUpdate | undefined {
   if (!showText) {
     if (addedDelta !== undefined) {
@@ -44,7 +44,7 @@ export function advanceShownDraftPart(
     part.shownText = part.text;
     return { kind: "delta", delta };
   }
-  const next = showText(part.text, part.index);
+  const next = showText(part.text);
   if (next === part.shownText) return undefined;
   if (next.startsWith(part.shownText)) {
     const delta = next.slice(part.shownText.length);
@@ -71,7 +71,7 @@ export const draftPartFromUpdate = (
 export function untouchedDraftUpdates(
   parts: Iterable<StoredPart>,
   touched: ReadonlySet<number>,
-  showText: ((raw: string, partIndex?: number) => string) | undefined,
+  showText: ((raw: string) => string) | undefined,
 ): NoteDraftPart[] {
   if (!showText) return [];
   const out: NoteDraftPart[] = [];

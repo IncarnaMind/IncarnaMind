@@ -1,10 +1,6 @@
 import { expect, test } from "vitest";
-import {
-  createUserNameStream,
-  htmlWithUserName,
-  shownWithUserName,
-  withUserName,
-} from "../../src/core/meetings/userName";
+import { withCanvasUserName } from "../../src/core/canvases/markers";
+import { shownWithUserName, withUserName } from "../../src/core/meetings/userName";
 import type { NodeJSON } from "../../src/shared/blockJson";
 
 const text = (value: string, ...marks: string[]): NodeJSON => ({
@@ -135,8 +131,8 @@ test("Chinese and Latin spacing, exactOnly, preserve, and raw Markdown skips", (
   ).toBe("Dear {{user}}, welcome to {{me}}.");
 });
 
-// protects=#4893: cleared possessive becomes my/我的, Markdown names escape in replies/drafts, single-brace {me} replaces outside math/code, HTML replaces text nodes only, and createUserNameStream matches shownWithUserName incrementally and across mid-stream name changes
-test("possessive fallback, Markdown/HTML formats, and incremental stream equivalence (#4893)", () => {
+// protects=#4893: cleared possessive becomes my/我的, Markdown names escape in replies/drafts, single-brace {me} replaces outside math/code, and Canvas HTML replaces text nodes only while leaving pages with no placeholder byte for byte
+test("possessive fallback, Markdown escaping, and Canvas HTML replacement (#4893)", () => {
   expect(shownWithUserName("{{me}}'s draft and {{me}}’s notes; {{me}}的草稿", "", false)).toBe(
     "my draft and my notes; 我的草稿",
   );
@@ -154,37 +150,16 @@ test("possessive fallback, Markdown/HTML formats, and incremental stream equival
   );
 
   expect(
-    htmlWithUserName(
+    withCanvasUserName(
       '<p data-x="{{me}}">{{me}}\'s plan &amp; {{me}}</p><code>{{me}}</code><pre>{{me}}</pre><!-- {{me}} --><script>const a="{{me}}";</script>',
       "A <B> & C",
     ),
   ).toBe(
     '<p data-x="{{me}}">A &lt;B&gt; &amp; C\'s plan &amp; A &lt;B&gt; &amp; C</p><code>{{me}}</code><pre>{{me}}</pre><!-- {{me}} --><script>const a="{{me}}";</script>',
   );
-  expect(htmlWithUserName("<p>{{me}}'s draft and {{me}}’s notes</p>", "")).toBe(
+  expect(withCanvasUserName("<p>{{me}}'s draft and {{me}}’s notes</p>", "")).toBe(
     "<p>my draft and my notes</p>",
   );
-
-  const sample = [
-    "Intro for {{me}} and **{{me}}**.",
-    "",
-    "```ts",
-    "const x = '{{me}}';",
-    "",
-    "const y = '{{me}}';",
-    "```",
-    "",
-    "由**{{me}}**负责，and $x_{me}$ stays.",
-    "",
-    "Last paragraph for {{me}}.",
-  ].join("\n");
-
-  const stream = createUserNameStream();
-  let acc = "";
-  for (let i = 0; i < sample.length; i += 7) {
-    acc += sample.slice(i, i + 7);
-    const name = i < sample.length / 2 ? "Dana" : "Morgan";
-    expect(stream.update(acc, name, true)).toBe(shownWithUserName(acc, name, true));
-  }
-  expect(stream.update(acc, "Morgan", false)).toBe(shownWithUserName(acc, "Morgan", false));
+  const unchanged = "<!doctype html><html><body><p>Plain page.</p></body></html>";
+  expect(withCanvasUserName(unchanged, "Dana")).toBe(unchanged);
 });
