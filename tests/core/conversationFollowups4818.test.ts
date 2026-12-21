@@ -360,6 +360,25 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
     expect(partialSummary.prose).toBe("- ```\n <<no");
   });
 
+  // protects=a lone "-" or "- " line directly after a paragraph line does not push a list indent so a following code block keeps column-0 markers inside it (#4840); fails_when=an empty dash line interrupting a paragraph pushes a list indent and causes the code block to close early
+  it("keeps a code block closed over column-0 markers after a paragraph and lone dash", () => {
+    for (const dashLine of ["-", "- "]) {
+      const input = [
+        "Plain prose line.",
+        dashLine,
+        "   ```",
+        "   <</note>>",
+        "<<note ¶0+>>",
+        "```",
+      ].join("\n");
+      const result = summaryOf(parseChunks([input]));
+      expect(result.opens).toEqual([]);
+      expect(result.write).toBe("");
+      expect(result.prose).toBe(input);
+      expect(result.reconstructed).toBe(input);
+    }
+  });
+
   // protects=the marker parser produces identical events and never loses or doubles a character across every chunk split (#4818); fails_when=chunk boundaries alter fence state, marker matching, or drop/duplicate text
   it("never loses or doubles text and stays invariant across every split boundary", () => {
     const samples = [
@@ -377,6 +396,8 @@ describe("#4818 CommonMark code fences in lists and marker streaming invariants"
       ["* * *", "     ```", "<<note ¶0+>>", "After rule."].join("\n"),
       ["- * * *", "  <<note ¶0+>>", "  body", "<<note ¶end+>>", "Outside bullet."].join("\n"),
       ["<<note ¶0+>>", "- ```", "  <</note>>", "<</note>>", "Back to prose."].join("\n"),
+      ["Plain prose line.", "-", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
+      ["Plain prose line.", "- ", "   ```", "   <</note>>", "<<note ¶0+>>", "```"].join("\n"),
       "- ```\n <<note ¶end+>>",
       "- ```\n <<no",
     ];
