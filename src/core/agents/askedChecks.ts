@@ -267,6 +267,8 @@ export interface CallHears {
   checkNumbering?(mindId: string): CheckNumbering | undefined;
   /** Records a task drawn on `mindId`'s share so only this turn's tasks are released on end (#4057). */
   onShareTask?(mindId: string, task: string): void;
+  /** Whether this conversation request changed `mindId` (checking its own write, #4036). */
+  changedMind?(mindId: string): boolean;
   /** Called when a check in this turn hits a repeated whole-call refusal (#4057). */
   onCheckRepeated?(mindId: string, detail?: RepeatedRefusalDetail): void;
   /** Signals that `propose_changes` is about to commit `requestId` into `mindId` (#4046). */

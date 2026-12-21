@@ -13,6 +13,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type * as Y from "yjs";
+import { isAppRecordNote } from "../../../shared/appRecordLines";
 import { useAskedAgent } from "../askedAgent";
 import { askedRunOf, checkCardOpensItself } from "../askedInConversation";
 import { useNoModel } from "../askYourAi";
@@ -51,7 +52,7 @@ import {
   type CheckButtonView,
   checkButtonOf,
   isStaleNotReadyProblem,
-  nothingToCheckView,
+  restingCheckButtonView,
 } from "./checkButtonState";
 import {
   CARD_MARGIN,
@@ -223,38 +224,16 @@ function MindBadge({ editor, doc, mindId }: { editor: Editor; doc: Y.Doc; mindId
   );
   const view: CheckButtonView =
     baseView ??
-    (waitingChanges > 0
-      ? {
-          kind: "said",
-          words: t("mindCheck.command"),
-          count: null,
-          short: null,
-          title: t(waitingChanges === 1 ? "checks.decideWaiting.one" : "checks.decideWaiting"),
-          tone: "neutral",
-          mark: "check",
-          fresh: false,
-          widest: t("checkButton.checking.uncounted"),
-        }
-      : checkedNoClaims
-        ? {
-            kind: "checked",
-            words: t("health.state.checked.noTime"),
-            count: null,
-            short: null,
-            title: t("checks.problem.no-claims"),
-            tone: "neutral",
-            mark: "notChecked",
-            fresh: justChecked,
-            widest: t("checkButton.checking.uncounted"),
-          }
-        : nothingToCheckView(
-            t,
-            t(
-              meeting?.kind === "meeting"
-                ? "checkButton.meetingEmpty"
-                : "checkButton.nothingToCheck",
-            ),
-          ));
+    restingCheckButtonView(
+      {
+        waitingChanges,
+        checkedNoClaims,
+        justChecked,
+        appRecord: isAppRecordNote(doc),
+        meeting: meeting?.kind === "meeting",
+      },
+      t,
+    );
   // Once the Note's check is done its card offers to check again, quietly: the new and edited
   // sentences when there are any. A question, a problem's line or the User's own AI's line holds
   // the next step instead.
@@ -631,7 +610,7 @@ function BadgeFrame({
     setCheckCardOpen(place, true);
   };
   const press = () => {
-    if (view?.kind === "check") onCheck();
+    if (view?.kind === "check" || (view?.kind === "unavailable" && !view.disabled)) onCheck();
     else toggle();
   };
   // The card is placed from this box's right edge, which the button growing left never moves, so
