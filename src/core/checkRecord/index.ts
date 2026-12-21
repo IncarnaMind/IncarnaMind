@@ -86,6 +86,8 @@ export interface CheckRecordDependencies {
   walledDocumentTexts?(mindId: string): readonly WalledDocumentText[];
   /** Name and text of a single open Document, loaded lazily only when a walled shingle hits (#4837). */
   documentText?(documentId: string): WalledDocumentText | null;
+  /** Whether any live Document in `candidateIds` holds `phrase` in the FTS5 index (#4837). */
+  anyDocumentHoldsPhrase?(phrase: string, candidateIds: ReadonlySet<string>): boolean;
 }
 
 const GONE: Record<ScopeKind, MessageKey> = {
@@ -209,7 +211,7 @@ export function createCheckRecord(deps: CheckRecordDependencies) {
         ...(hasWall !== undefined && { hasWall }),
         gate: loadedGate,
       });
-      applyWalledTextGate(record.sentences, loadedGate, mind.id, deps);
+      applyWalledTextGate(record.sentences, loadedGate, mind.id, fragment.doc, deps);
       const rawUnread = fragment.doc ? checkUnreadOf(fragment.doc, record.requests) : [];
       const gatedUnread: UnreadFile[] = [];
       let unnamed = 0;

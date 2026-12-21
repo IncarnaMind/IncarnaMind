@@ -2326,7 +2326,6 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               text: sentence.text,
               scope: scope.check.marked,
               checkedAt: at,
-              ...(standingReach !== undefined && { reachableDocuments: standingReach }),
               judgedWith: verification
                 ? {
                     file:
@@ -2580,6 +2579,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               request,
               sessionReadIds,
               options.unread?.(scope.check.wanted),
+              standingReach,
             );
 
           if (runPrevInvalid && runPrevInvalid.size === 0) prevInvalidByRun.delete(effectiveRunKey);

@@ -357,11 +357,6 @@ export interface ClaimCheckBasis {
   /** Checked by an outside agent (`check_mind`) under its scoped grant (#2525). */
   outside?: true;
   /**
-   * Document ids a standing connection could reach when this outside mark landed (#4837).
-   * Absent on marks made before this or on scoped runs (which record exact reads in `checkRead`).
-   */
-  reachableDocuments?: string[];
-  /**
    * What the result was judged with beyond the sentence's own words, by kind (`JudgedWith`): read
    * against the line as it is now, a reading that knows it says whether the result still stands
    * there. Absent on a check that kept none, as on one made before #3986, which stands until its

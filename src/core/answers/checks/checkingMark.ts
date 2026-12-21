@@ -12,7 +12,6 @@ type CheckingInput = Pick<
   | "checkedAt"
   | "agent"
   | "outside"
-  | "reachableDocuments"
   | "judgedWith"
 >;
 

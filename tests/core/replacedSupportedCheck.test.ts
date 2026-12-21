@@ -889,12 +889,6 @@ describe("Supported marks with confirmed replaced quotes (#4376)", () => {
         const marks = markedSentences(client.blocks);
         const reqs = marks.map((m) => m.check.request);
         const req = reqs[0] ?? "";
-        client.doc.transact(() => {
-          for (const m of marks) {
-            const { reachableDocuments: _reach, ...rest } = m.check;
-            markSentence(m.element, m.from, m.to, rest);
-          }
-        });
         recordCheckRead(client.doc, req, [amendDoc.id, oldDoc.id], new Set(reqs));
         await client.settled();
       } finally {

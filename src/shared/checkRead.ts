@@ -1,14 +1,15 @@
 /**
- * The Document ids a connected AI was handed or read through our Tools in that session up to
- * reporting check marks (`outside: true` with `providerId: null`), kept beside a Mind's Blocks
- * (`MIND_CHECK_READ_FIELD`) by `ClaimCheckAttributes.request` (#4050). Ids only (no hashes),
- * interned once per unique set across batches.
+ * Document ids a connected AI read or could reach when reporting check marks (`outside: true` with
+ * `providerId: null`), kept beside a Mind's Blocks (`MIND_CHECK_READ_FIELD`) by
+ * `ClaimCheckAttributes.request` (#4050, #4837). Ids only (no hashes), interned once per unique set
+ * across batches and shared between `req:` (reads) and `reach:` (standing-connection reach).
  */
 import type * as Y from "yjs";
 import { MIND_CHECK_READ_FIELD } from "../core/api";
 import { isLibraryDocumentId } from "./libraryFacts";
 
 const REQ_PREFIX = "req:";
+const REACH_PREFIX = "reach:";
 const SET_PREFIX = "set:";
 
 const readMapOf = (doc: Y.Doc): Y.Map<unknown> => doc.getMap(MIND_CHECK_READ_FIELD);
@@ -32,12 +33,9 @@ function readStoredIds(value: unknown): string[] | null {
   return parsed;
 }
 
-/**
- * Records the Document ids a connected AI read or was handed up to `request` and drops entries for
- * requests no longer referenced by any live outside-reported mark in `liveRequests`.
- */
-export function recordCheckRead(
+function recordEntry(
   doc: Y.Doc,
+  prefix: typeof REQ_PREFIX | typeof REACH_PREFIX,
   request: string,
   documentIds: readonly string[],
   liveRequests: ReadonlySet<string>,
@@ -57,18 +55,22 @@ export function recordCheckRead(
       }
     }
     if (setKey === null) {
-      setKey = `${SET_PREFIX}${request}`;
+      setKey = `${SET_PREFIX}${prefix === REACH_PREFIX ? "r:" : ""}${request}`;
       map.set(setKey, normalized);
     }
-    map.set(`${REQ_PREFIX}${request}`, setKey);
+    map.set(`${prefix}${request}`, setKey);
 
     const usedSets = new Set<string>([setKey]);
     for (const key of [...map.keys()]) {
-      if (!key.startsWith(REQ_PREFIX)) continue;
-      const reqId = key.slice(REQ_PREFIX.length);
-      if (reqId !== request && !liveRequests.has(reqId)) {
-        map.delete(key);
-        continue;
+      const isOwn = key.startsWith(prefix);
+      const isOther = key.startsWith(prefix === REQ_PREFIX ? REACH_PREFIX : REQ_PREFIX);
+      if (!isOwn && !isOther) continue;
+      if (isOwn) {
+        const reqId = key.slice(prefix.length);
+        if (reqId !== request && !liveRequests.has(reqId)) {
+          map.delete(key);
+          continue;
+        }
       }
       const target = map.get(key);
       if (typeof target === "string") usedSets.add(target);
@@ -81,16 +83,58 @@ export function recordCheckRead(
   });
 }
 
-/**
- * The Document ids the reporting connected AI read or was handed up to `request`, or null when none
- * was recorded (an older mark, or a resumed session whose earlier reads are unknown).
- */
-export function checkReadOf(doc: Y.Doc | null | undefined, request: string): string[] | null {
+function readEntry(
+  doc: Y.Doc | null | undefined,
+  prefix: typeof REQ_PREFIX | typeof REACH_PREFIX,
+  request: string,
+): string[] | null {
   if (!doc || request === "") return null;
   const map = readMapOf(doc);
-  const target = map.get(`${REQ_PREFIX}${request}`);
+  const target = map.get(`${prefix}${request}`);
   if (typeof target === "string") {
     return readStoredIds(map.get(target));
   }
   return readStoredIds(target);
+}
+
+/**
+ * Records the Document ids a connected AI read or was handed up to `request` and drops `req:`
+ * entries for requests no longer referenced by any live outside-reported mark in `liveRequests`.
+ */
+export function recordCheckRead(
+  doc: Y.Doc,
+  request: string,
+  documentIds: readonly string[],
+  liveRequests: ReadonlySet<string>,
+): void {
+  recordEntry(doc, REQ_PREFIX, request, documentIds, liveRequests);
+}
+
+/**
+ * Records the Document ids a standing connection could reach when `request` landed marks and drops
+ * `reach:` entries for requests no longer referenced by any live outside-reported mark (#4837).
+ */
+export function recordCheckReach(
+  doc: Y.Doc,
+  request: string,
+  documentIds: readonly string[],
+  liveRequests: ReadonlySet<string>,
+): void {
+  recordEntry(doc, REACH_PREFIX, request, documentIds, liveRequests);
+}
+
+/**
+ * The Document ids the reporting connected AI read or was handed up to `request`, or null when none
+ * was recorded (an older mark, a standing connection, or a resumed session with unknown reads).
+ */
+export function checkReadOf(doc: Y.Doc | null | undefined, request: string): string[] | null {
+  return readEntry(doc, REQ_PREFIX, request);
+}
+
+/**
+ * The Document ids a standing connection could reach when `request` landed marks, or null when none
+ * was recorded or its interned set is missing (#4837).
+ */
+export function checkReachOf(doc: Y.Doc | null | undefined, request: string): string[] | null {
+  return readEntry(doc, REACH_PREFIX, request);
 }

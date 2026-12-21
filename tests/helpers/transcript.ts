@@ -54,30 +54,12 @@ export function stable(steps: unknown[]): string {
       if (key === "passageId" || key === "ref" || key === "cite") return name(key, value);
       return kept(text(value));
     }
-    if (Array.isArray(value)) {
-      return key === "reachableDocuments" ? value : value.map((each) => walk(each));
-    }
+    if (Array.isArray(value)) return value.map((each) => walk(each));
     if (typeof value === "object" && value !== null)
       return Object.fromEntries(Object.entries(value).map(([k, each]) => [k, walk(each, k)]));
     return value;
   };
-  const fillReachable = (value: unknown, key?: string): unknown => {
-    if (Array.isArray(value)) {
-      if (key === "reachableDocuments") {
-        return value
-          .map((each) => (typeof each === "string" ? kept(text(each)) : fillReachable(each)))
-          .sort((a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
-      }
-      return value.map((each) => fillReachable(each));
-    }
-    if (typeof value === "object" && value !== null) {
-      return Object.fromEntries(
-        Object.entries(value).map(([k, each]) => [k, fillReachable(each, k)]),
-      );
-    }
-    return value;
-  };
-  return `${JSON.stringify(fillReachable(walk(steps)), null, 2)}\n`;
+  return `${JSON.stringify(walk(steps), null, 2)}\n`;
 }
 
 /** A Tool's answer as the agent reads it: what it was given, or the refusal's words. */

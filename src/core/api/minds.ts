@@ -385,13 +385,8 @@ export const DEFAULT_MIND_KIND: MindKind = "mind";
  *   explanation, #4376). A version-70 build's `claimCheck` mark schema and `readCheckBasis` don't
  *   know `replaced` and would strip it on write, so it opens these Notes read-only. Older content
  *   is version 70 content as it is: supported marks without `replaced` show no explanation.
- * - 72: `claimCheck` marks landed over a standing connection may carry `reachableDocuments` (the
- *   Document ids the connection could reach when the mark landed, #4837). A version-71 build's
- *   `claimCheck` mark schema and `readCheckBasis` don't know `reachableDocuments` and would strip
- *   it on write, so it opens these Notes read-only. Older content is version 71 content as it is:
- *   standing-connection marks without `reachableDocuments` keep the safe side under any wall.
  */
-export const CONTENT_SCHEMA_VERSION = 72;
+export const CONTENT_SCHEMA_VERSION = 71;
 
 /**
  * The key, in the Mind's settings map (`MIND_SETTINGS_FIELD`), of the content

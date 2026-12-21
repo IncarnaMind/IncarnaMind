@@ -57,7 +57,6 @@ const ID_ARRAY_KEYS = new Set([
   "documentIds",
   "readDocuments",
   "readBeyondEvidence",
-  "reachableDocuments",
   "excluded",
   "verdictDocuments",
   "read",
@@ -217,6 +216,7 @@ export function collectDocumentRefs(fragment: Y.XmlFragment): DocumentRefs | nul
         const map = shared instanceof Y.Map ? shared : doc.getMap(field);
         const readField = field === MIND_CHECK_READ_FIELD;
         for (const value of map.values()) {
+          if (readField && typeof value === "string" && value.startsWith("set:")) continue;
           if (!collectFromValue(value, ids, hashes, readField, 0)) return null;
         }
         continue;

@@ -6,7 +6,10 @@
  * still finds every such sentence.
  */
 
-import { normaliseText, rawForms } from "../../shared/text";
+import { rawForms } from "../../shared/text";
+import { matchable, tokenisePlain, WORD_UNIT, type WordToken, wordsOf } from "../../shared/words";
+
+export { matchable };
 
 /** The most phrases one search takes. */
 export const MAX_PHRASES = 8;
@@ -18,21 +21,11 @@ export const MAX_PHRASE_CHARS = 400;
 export const SHOWN_PER_PHRASE = 3;
 /** The most words between two of a phrase's in a sentence that holds it: a figure, a name. */
 const MAX_GAP = 4;
-/** One word in gap units: CJK particles (`的`, `了`) take half a word so `了 南通 市 的 6` fits beside English `-ed` and `'s`. */
-const WORD_UNIT = 2;
 const MAX_GAP_UNITS = MAX_GAP * WORD_UNIT;
 /** Max word-unit gap when a dropped slot caused two separate words to segment as one word in the phrase (e.g. `每股` vs `每10股`). */
 const MAX_SPLIT_WORD_GAP = 2 * WORD_UNIT;
 
-/** A word, a number with its separators (84,871 or 79.6), or one Chinese or Japanese character. */
-const WORD =
-  /\p{Script=Han}|(?:(?!\p{Script=Han})[\p{L}\p{N}])+(?:[.,'’](?:(?!\p{Script=Han})[\p{L}\p{N}])+)*/gu;
-const HAN_ANY = /\p{Script=Han}/u;
 const HAN_CHARACTER = /^\p{Script=Han}$/u;
-const NON_SPACED =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const CJK_PARTICLES = new Set(["的", "了"]);
-const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
 /** Words a phrase needn't find in a sentence. */
 const STOP_WORDS = new Set(
   (
@@ -43,94 +36,6 @@ const STOP_WORDS = new Set(
 /** Where a phrase is taken apart: the end of a sentence it holds. */
 const PHRASE_ENDS = /(?<=[.!?])\s+|[。！？；;\n]+/u;
 const TRAILING = /[\s.!?。！？;；,，:：]+$/u;
-
-/**
- * What `normaliseText` may change in text besides folding its white space: anything but printable
- * ASCII and white space, the backtick, which becomes a quote mark, and a hyphen that ends a line.
- */
-const RENORMALISED = /[^\t\n\v\f\r\x20-\x5f\x61-\x7e]|-[ \t]*[\n\r\v\f]/;
-
-/**
- * Text as a phrase is matched in it, by the one normaliser quotes are matched by: full-width forms,
- * quote marks and runs of white space folded, case set aside ("O’Brien" reads "o'brien", "２０２５"
- * "2025"). Only matching reads it so: what is shown stays word for word.
- */
-export function matchable(text: string): string {
-  // Normalising every Passage was most of a phrase search over a large Library (#3970).
-  if (!RENORMALISED.test(text)) return text.replace(/\s+/g, " ").trim().toLowerCase();
-  return normaliseText(text).toLowerCase();
-}
-
-interface WordToken {
-  word: string;
-  wordStart: number;
-  wordEnd: number;
-  startsWord: boolean;
-  endsWord: boolean;
-  segment: number;
-}
-
-function tokenisePlain(plain: string): WordToken[] {
-  if (!NON_SPACED.test(plain)) {
-    const matched = plain.match(WORD) ?? [];
-    return matched.map((word, index) => ({
-      word,
-      wordStart: index * WORD_UNIT,
-      wordEnd: (index + 1) * WORD_UNIT,
-      startsWord: true,
-      endsWord: true,
-      segment: index,
-    }));
-  }
-  const tokens: WordToken[] = [];
-  let units = 0;
-  let segIndex = 0;
-  for (const part of segmenter.segment(plain)) {
-    if (!part.isWordLike) continue;
-    const text = part.segment;
-    if (HAN_ANY.test(text)) {
-      const pieces = text.match(WORD) ?? [];
-      if (pieces.length === 0) continue;
-      const cost = CJK_PARTICLES.has(text) ? 1 : WORD_UNIT;
-      const wordStart = units;
-      const wordEnd = units + cost;
-      units = wordEnd;
-      const segment = segIndex++;
-      for (let i = 0; i < pieces.length; i += 1) {
-        const word = pieces[i];
-        if (word === undefined) continue;
-        tokens.push({
-          word,
-          wordStart,
-          wordEnd,
-          startsWord: i === 0,
-          endsWord: i === pieces.length - 1,
-          segment,
-        });
-      }
-      continue;
-    }
-    const pieces = text.includes("_") ? (text.match(WORD) ?? []) : [text];
-    for (const word of pieces) {
-      const wordStart = units;
-      const wordEnd = units + WORD_UNIT;
-      units = wordEnd;
-      tokens.push({
-        word,
-        wordStart,
-        wordEnd,
-        startsWord: true,
-        endsWord: true,
-        segment: segIndex++,
-      });
-    }
-  }
-  return tokens;
-}
-
-function wordsOf(text: string): string[] {
-  return tokenisePlain(matchable(text)).map((token) => token.word);
-}
 
 /** A phrase as it is matched: its words in a row, and those a sentence must hold in order. */
 export interface Phrase {

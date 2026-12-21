@@ -257,16 +257,16 @@ function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean
   if (versions.length === 0) return true;
   const blockedId = (id: unknown): boolean =>
     typeof id === "string" && id !== "" && isWallBlocked(gate.checkId(id));
-  const blockedCite = (value: unknown): boolean =>
-    Boolean(value && typeof value === "object" && !Array.isArray(value)) &&
-    citationBlockedOrCrossWalled(value as Partial<CitationAttributes>, gate);
+  const blockedCite = (value: unknown): boolean => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+    return citationBlockedOrCrossWalled(value as Partial<CitationAttributes>, gate);
+  };
   for (const version of versions) {
     if (!version || typeof version !== "object" || Array.isArray(version)) return true;
     const docId = (version as Record<string, unknown>).documentId;
     if (typeof docId !== "string" || docId === "" || blockedId(docId)) return true;
   }
-  if ([rec.readBeyondEvidence, rec.reachableDocuments].some((v) => listOf(v).some(blockedId)))
-    return true;
+  if (Array.isArray(rec.readBeyondEvidence) && rec.readBeyondEvidence.some(blockedId)) return true;
   if (blockedCite(rec.evidence)) return true;
   if (Array.isArray(rec.parts)) {
     for (const part of rec.parts) {

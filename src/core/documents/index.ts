@@ -180,6 +180,7 @@ import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import {
+  anyDocumentHoldsPhrase,
   type CheckRecordDocument,
   listCheckRecordDocuments,
   loadDocumentTexts,
@@ -3671,6 +3672,8 @@ export function createDocuments(options: DocumentsOptions) {
       hashes: readonly string[];
     }): CheckRecordDocument[] => listCheckRecordDocuments(db, refs),
     documentTextsFor: (ids: readonly string[]) => loadDocumentTexts(db, ids),
+    anyDocumentHoldsPhrase: (phrase: string, candidateIds: ReadonlySet<string>) =>
+      anyDocumentHoldsPhrase(db, phrase, candidateIds),
     rows,
     names,
     speakersOf,

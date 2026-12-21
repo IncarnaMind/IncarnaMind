@@ -153,6 +153,8 @@ export function setupExports(ctx: Stage12) {
       return documents.documentTextsFor(ids);
     },
     documentText: (documentId) => documents.documentTextsFor([documentId])[0] ?? null,
+    anyDocumentHoldsPhrase: (phrase, candidateIds) =>
+      documents.anyDocumentHoldsPhrase(phrase, candidateIds),
   });
   const verificationOfNote = (mindId: string) =>
     content.read(mindId, (blocks) => (blocks.doc ? verificationOf(blocks.doc) : null));

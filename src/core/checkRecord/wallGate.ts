@@ -6,7 +6,6 @@
  */
 
 import type * as Y from "yjs";
-import { checkReadOf } from "../../shared/checkRead";
 import { liveDocumentOf } from "../../shared/citations";
 import { partCitations, restsOnPassage } from "../../shared/claimParts";
 import { partQuotes } from "../../shared/claimReason";
@@ -22,6 +21,7 @@ import type {
   FigureScheduleRow,
   RecordCiteResult,
 } from "../api";
+import { cachedOutsideForRequest } from "./outsideWall";
 
 /**
  * Fixed `not-checked` reasons that involve no Document or Passage reading and carry no detail
@@ -259,7 +259,6 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
     replaced?: readonly Partial<CitationAttributes>[];
     versions?: readonly CheckedVersion[];
     readBeyondEvidence?: readonly string[];
-    reachableDocuments?: readonly string[];
     readDocuments?: readonly { documentId: string }[];
     working?: { rows: readonly { citation: Partial<CitationAttributes> }[] };
   }) => {
@@ -268,8 +267,7 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
     for (const version of basis.versions ?? []) {
       addRef(refs, version.documentId, version.contentHash);
     }
-    for (const id of [...(basis.readBeyondEvidence ?? []), ...(basis.reachableDocuments ?? [])])
-      addRef(refs, id);
+    for (const id of basis.readBeyondEvidence ?? []) addRef(refs, id);
     for (const read of basis.readDocuments ?? []) addRef(refs, read.documentId);
     for (const row of basis.working?.rows ?? []) {
       addRef(refs, row.citation.documentId, row.citation.contentHash);
@@ -394,15 +392,11 @@ export function evaluateSentenceMarkWall(
 ): SentenceMarkWall {
   const solePart = check.parts?.length === 1 ? (check.parts[0] ?? null) : null;
   const reportedOutside = isReportedOutside(check);
-  const reportedReadIds =
-    reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
-  const outsideReadRefs: ExtraReadRef[] = (reportedReadIds ?? []).map((id) => ({ id }));
+  const outside =
+    reportedOutside && !fixedNoReading ? cachedOutsideForRequest(doc, check.request, gate) : null;
+  const outsideReadRefs = outside?.blockedRefs ?? [];
   const hidden = gate.hidesUnknownReads;
-  const outsideUnknown =
-    reportedOutside &&
-    !fixedNoReading &&
-    reportedReadIds === null &&
-    (gate.restrictedReach || check.reachableDocuments === undefined);
+  const outsideUnknown = outside?.outsideUnknown ?? false;
   const unproven =
     hidden && (outsideUnknown || (check.fromAnswer !== undefined && !check.readBeyondEvidence));
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];

@@ -15,6 +15,7 @@ import type {
 import { referencesOfDocuments } from "../referenceRecords/store";
 import { foundSourcesOfDocuments } from "../sources/store";
 import type { Database } from "../storage";
+import { keywordText } from "./keywords";
 import { type WebPageRow, webPageFromRows } from "./web/store";
 
 /** Above this many rows, scanning live side-table rows beats passing a JSON id list. */
@@ -281,4 +282,42 @@ export function loadDocumentTexts(
     if (row.text) entry.parts.push(row.text);
   }
   return [...byId.values()].map(({ id, name, parts }) => ({ id, name, text: parts.join("\n") }));
+}
+
+const PASSAGE_PHRASE_SQL =
+  "SELECT p.document_id FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid JOIN documents d ON d.id = p.document_id WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0";
+
+const NAME_PHRASE_SQL =
+  "SELECT n.document_id FROM document_names_fts n JOIN documents d ON d.id = n.document_id WHERE document_names_fts MATCH ?1 AND d.deleted_at IS NULL";
+
+/**
+ * Whether any live Document in `candidateIds` holds `phrase` in its indexed Passage text or name
+ * via FTS5, without loading those Documents' text into memory (#4837).
+ */
+export function anyDocumentHoldsPhrase(
+  db: Database,
+  phrase: string,
+  candidateIds: ReadonlySet<string>,
+): boolean {
+  if (candidateIds.size === 0) return false;
+  const indexed = keywordText(phrase);
+  if (!indexed) return false;
+  const ftsQuery = `"${indexed.replaceAll('"', '""')}"`;
+  const holds = (sql: string): boolean => {
+    if (db.eachRow) {
+      let found = false;
+      db.eachRow(sql, [ftsQuery], (row) => {
+        if (typeof row[0] === "string" && candidateIds.has(row[0])) {
+          found = true;
+          return false;
+        }
+        return undefined;
+      });
+      return found;
+    }
+    return db
+      .all<{ document_id: string }>(sql, [ftsQuery])
+      .some((row) => candidateIds.has(row.document_id));
+  };
+  return holds(PASSAGE_PHRASE_SQL) || holds(NAME_PHRASE_SQL);
 }
