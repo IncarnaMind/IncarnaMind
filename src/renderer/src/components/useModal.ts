@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useSyncExternalStore } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { endLeavingCopies } from "../motion";
 import { useFocusReturn } from "./useFocusReturn";
@@ -123,7 +123,7 @@ export function useModal(
 ) {
   const dialog = useRef<HTMLDialogElement>(null);
   const focus = useFocusReturn();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     // Gone with the thing that showed it, before React takes it off the page: whatever takes
@@ -134,12 +134,12 @@ export function useModal(
       focus.giveBack(element);
     };
   }, [focus]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     return watchEscClose(element, () => focus.giveBack(element));
   }, [focus]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

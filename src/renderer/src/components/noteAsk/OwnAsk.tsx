@@ -1830,7 +1830,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     const active = document.activeElement;
     if (live && active === target) return;
     const deny = buttons.current.get("deny");
-    if (live && (!active || active === document.body || active === deny)) {
+    if (live && (!active || active === document.body)) {
       refocusing.current = true;
       try {
         target.focus({ preventScroll: true });
@@ -1840,6 +1840,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
       return;
     }
     if (!live && (!active || active === document.body)) {
+      refocus.current = null;
       if (deny) {
         refocusing.current = true;
         try {
@@ -1848,12 +1849,11 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
           refocusing.current = false;
         }
       } else {
-        refocus.current = null;
         focusNoteAsk(mindId, card.current);
       }
       return;
     }
-    if (active && active !== document.body && active !== deny) {
+    if (active && active !== document.body) {
       refocus.current = null;
     }
   });
