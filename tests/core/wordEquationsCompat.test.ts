@@ -1004,9 +1004,9 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         const eq = next[0]?.content?.find(
           (n) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
         );
-        if (!eq) throw new Error("Missing equation node");
-        next[0].content = (next[0]?.content ?? []).filter((n) => n !== eq);
-        next[1].content = [...(next[1]?.content ?? []), eq];
+        if (!eq || !next[0] || !next[1]) throw new Error("Missing equation node");
+        next[0].content = (next[0].content ?? []).filter((n) => n !== eq);
+        next[1].content = [...(next[1].content ?? []), eq];
         return next;
       });
       await client.settled();
@@ -1057,8 +1057,8 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         const eq = next[0]?.content?.find(
           (n) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
         );
-        if (!eq) throw new Error("Missing equation node");
-        next[1].content = [...(next[1]?.content ?? []), structuredClone(eq)];
+        if (!eq || !next[1]) throw new Error("Missing equation node");
+        next[1].content = [...(next[1].content ?? []), structuredClone(eq)];
         return next;
       });
       await client.settled();
@@ -1114,9 +1114,10 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         const next = structuredClone(blocks);
         const itemPara = next[0]?.content?.[0]?.content?.[0];
         const eq = itemPara?.content?.find((n: JSONContent) => n.type === "inlineMath");
-        if (!eq || !itemPara?.content) throw new Error("Missing inlineMath from list item");
+        if (!eq || !itemPara?.content || !next[1])
+          throw new Error("Missing inlineMath from list item");
         itemPara.content = itemPara.content.filter((n: JSONContent) => n !== eq);
-        next[1].content = [...(next[1]?.content ?? []), eq];
+        next[1].content = [...(next[1].content ?? []), eq];
         return next;
       });
       await client.settled();
@@ -1172,9 +1173,10 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
 
       editMind(client, (blocks) => {
         const next = structuredClone(blocks);
-        const first = next[0]?.content?.[0] as JSONContent;
-        next[0].content = (next[0]?.content ?? []).slice(1);
-        next[1].content = [...(next[1]?.content ?? []), first];
+        const first = next[0]?.content?.[0];
+        if (!first || !next[0] || !next[1]) throw new Error("Missing equation node");
+        next[0].content = (next[0].content ?? []).slice(1);
+        next[1].content = [...(next[1].content ?? []), first];
         return next;
       });
       await client.settled();
@@ -1201,7 +1203,9 @@ describe("Word equations compatibility, display patching, AI rewrites, and guard
         const eqNodes = (next[0]?.content ?? []).filter(
           (n: JSONContent) => n.type === "inlineMath" || n.type === WORD_ATOM_NODE,
         );
-        next[1].content = [...(next[1]?.content ?? []), structuredClone(eqNodes[1] as JSONContent)];
+        const second = eqNodes[1];
+        if (!second || !next[1]) throw new Error("Missing second equation node");
+        next[1].content = [...(next[1].content ?? []), structuredClone(second)];
         return next;
       });
       await client.settled();

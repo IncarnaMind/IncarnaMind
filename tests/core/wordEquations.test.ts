@@ -309,7 +309,7 @@ describe("Word equations import and export (#1037)", () => {
       const insidePara = new Set(paras.flatMap((p) => descendants(p, "m:oMath")));
       const inline = descendants(root, "m:oMath").filter((m) => !insidePara.has(m));
       if (paras.length + inline.length > 0) {
-        const doc = await readWordDocument(pkg, reviewOf(pkg));
+        const doc = await readWordDocument(pkg, await reviewOf(pkg));
         for (const block of doc.structure.blocks) countImported(block);
       }
       for (const el of [...paras, ...inline]) {
