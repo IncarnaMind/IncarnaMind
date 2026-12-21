@@ -40,15 +40,16 @@ export const SAME_PERSON = 0.65;
  */
 const ROUGH_PRINT_SAME = MIN_PROFILE_MATCH;
 const SOLID_SOLO_SECONDS = 5;
-/** A voice with less of the speech than this (or less than `MIN_SPEAKER_SOLO_SECONDS` solo) is stray. */
+/** A voice with less of the speech than this (or less than `MIN_KEPT_SPEAKER_SOLO_SECONDS` solo) is stray. */
 const STRAY_SHARE = 0.02;
-const MIN_SOLO_SECONDS = 0.5;
+/** Minimum solo speech needed to build a voiceprint from solo stretches alone and to floor merge weights. */
+const MIN_VOICEPRINT_SOLO_SECONDS = 0.5;
 /**
  * A separate voice needs at least this much solo speech to stay its own speaker: a single clipped
  * word produces an unstable voiceprint and would otherwise invent a phantom speaker in a short
  * recording (#3708).
  */
-const MIN_SPEAKER_SOLO_SECONDS = 1.0;
+const MIN_KEPT_SPEAKER_SOLO_SECONDS = 1.0;
 const MIN_SOLO_STRETCH_SECONDS = 0.3;
 /** A voiceprint is taken from a voice's longest solo stretches, up to this much of them. */
 const PRINT_SECONDS = 30;
@@ -137,6 +138,17 @@ export function toMeetingTime(
   return meetingTurns(segments, spans).turns;
 }
 
+/** Maps segments through `joined`, omitting any unmapped stray voice so it produces no turn (#3708). */
+export function mapVoiceSegments(
+  segments: readonly Segment[],
+  joined: ReadonlyMap<number, number>,
+): Segment[] {
+  return segments.flatMap((segment) => {
+    const speaker = joined.get(segment.speaker);
+    return speaker === undefined ? [] : [{ ...segment, speaker }];
+  });
+}
+
 export interface Segment {
   start: number;
   end: number;
@@ -191,8 +203,8 @@ interface Group extends Voice {
 }
 
 function mergeGroup(into: Group, from: Group): void {
-  const intoWeight = Math.max(MIN_SOLO_SECONDS, into.soloSeconds);
-  const fromWeight = Math.max(MIN_SOLO_SECONDS, from.soloSeconds);
+  const intoWeight = Math.max(MIN_VOICEPRINT_SOLO_SECONDS, into.soloSeconds);
+  const fromWeight = Math.max(MIN_VOICEPRINT_SOLO_SECONDS, from.soloSeconds);
   const combined = new Float32Array(Math.max(into.print.length, from.print.length));
   for (let i = 0; i < combined.length; i++) {
     combined[i] = (into.print[i] ?? 0) * intoWeight + (from.print[i] ?? 0) * fromWeight;
@@ -285,7 +297,7 @@ function joinVoiceGroups(
   const speech = solids.reduce((sum, group) => sum + group.seconds, 0);
   const kept = solids.filter(
     (group) =>
-      group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_SPEAKER_SOLO_SECONDS,
+      group.seconds >= STRAY_SHARE * speech && group.soloSeconds >= MIN_KEPT_SPEAKER_SOLO_SECONDS,
   );
   const final = kept.length > 0 ? kept : solids;
   for (const stray of solids.filter((group) => !final.includes(group))) {
@@ -331,7 +343,7 @@ function voiceprintsOf(
   for (const [speaker, own] of bySpeaker) {
     const solo = soloIntervalsOf(segments, speaker);
     const soloSeconds = solo.reduce((sum, interval) => sum + interval.end - interval.start, 0);
-    const stretches = (soloSeconds >= MIN_SOLO_SECONDS ? solo : own)
+    const stretches = (soloSeconds >= MIN_VOICEPRINT_SOLO_SECONDS ? solo : own)
       .slice()
       .sort((a, b) => b.end - b.start - (a.end - a.start));
     const stream = extractor.createStream();
@@ -454,13 +466,7 @@ export async function createSherpaSeparator({
       voiceprintsOf(extractor, samples, segments),
       samePerson,
     );
-    const { turns, voiceOf } = meetingTurns(
-      segments.flatMap((segment) => {
-        const speaker = joined.get(segment.speaker);
-        return speaker === undefined ? [] : [{ ...segment, speaker }];
-      }),
-      partSpans,
-    );
+    const { turns, voiceOf } = meetingTurns(mapVoiceSegments(segments, joined), partSpans);
     if (!request.spans?.length || prints.size < 2) return turns;
     const voicePrints = new Map<number, Float32Array>();
     for (const [speaker, print] of prints) {
