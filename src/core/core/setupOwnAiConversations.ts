@@ -142,6 +142,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     liveMeeting: meetingNotesContext.liveMeeting,
     meetingTemplate: meetingNotesContext.meetingTemplate,
     language: () => LANGUAGE_NAMES[settings.get().language],
+    authorName: () => settings.get().user.authorName,
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,

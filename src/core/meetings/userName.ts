@@ -14,17 +14,27 @@ export const USER_TOKEN = "{{me}}";
 const WRITTEN_TOKEN = /[{｛]+\s*(?:me|我)\s*[}｝]+/giu;
 // The User by another word, left after that: {{user}}, {{用户}}. Other braced text stays as written.
 const LEFTOVER = /[{｛]+\s*(?:user|用户)\s*[}｝]+/giu;
+const COMPLETE_USER_TOKEN = new RegExp(`^(?:${WRITTEN_TOKEN.source}|${LEFTOVER.source})$`, "iu");
+// Any prefix of WRITTEN_TOKEN or LEFTOVER (including a complete token that may still take more closing braces).
+const USER_TOKEN_PREFIX =
+  /^[{｛]+(?:\s*(?:m|me|我|u|us|use|user|用|用户)?|\s*(?:me|我|user|用户)\s*[}｝]*)$/iu;
+
+/** Whether `text` is a complete User placeholder written by a model (`WRITTEN_TOKEN` or `LEFTOVER`). */
+export const isUserToken = (text: string): boolean => COMPLETE_USER_TOKEN.test(text);
+
+/** Whether `text` is a valid prefix of a User placeholder, or a complete one that may still grow with closing braces. */
+export const isUserTokenPrefix = (text: string): boolean => USER_TOKEN_PREFIX.test(text);
 
 const HAN_END = /\p{Script=Han}$/u;
 const HAN_START = /^\p{Script=Han}/u;
 
 /** A space where a Latin name meets Chinese, as Chinese text writes one (docs/agents/zh-CN.md). */
-const between = (left: string, right: string) =>
+export const gapBetweenName = (left: string, right: string) =>
   HAN_END.test(left) || HAN_START.test(right) ? gap("zh-CN", left, right) : "";
 
 /** `name` in place of `match`, within `text`. */
 const nameFor = (name: string, match: RegExpExecArray, text: string) =>
-  `${between(text.slice(0, match.index), name)}${name}${between(name, text.slice(match.index + match[0].length))}`;
+  `${gapBetweenName(text.slice(0, match.index), name)}${name}${gapBetweenName(name, text.slice(match.index + match[0].length))}`;
 
 /**
  * `run`, adjacent text nodes, with each match of `pattern` in their joined text replaced in the

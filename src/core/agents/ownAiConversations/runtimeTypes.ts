@@ -67,6 +67,7 @@ export interface SentMeta {
   reviseProposal?: NoteReviseProposal;
   purpose?: NoteRequestPurpose;
   meetingTemplate?: NonNullable<OwnAiLiveMeeting["template"]>;
+  meetingUserName?: string | null;
   checkAtSend?: OwnAiNoteCheck;
 }
 

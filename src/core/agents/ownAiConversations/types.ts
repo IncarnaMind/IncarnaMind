@@ -187,6 +187,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   ): Promise<NonNullable<OwnAiLiveMeeting["template"]> | null>;
   /** The interface's language, by its English name, for the lines the User reads. */
   language?(): string;
+  /** The User's name from Settings › General, used locally for meeting-notes placeholders (#4864). */
+  authorName?(): string | null;
   /** Whether Settings › AI checks what the AI writes as it lands. */
   checksWritten?(): boolean;
   checkThisNote?(mindId: string): OwnAiNoteCheck;

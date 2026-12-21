@@ -245,6 +245,7 @@ import {
 } from "./inlineCitations";
 import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
+import { replaceChangesUserName } from "./meetingUserName";
 import { changeEndOf, nextKnownNames, resolveChangeEnd } from "./namedNotePlaces";
 import {
   buildCheckReportUsage,
@@ -5111,8 +5112,14 @@ export function createAgentAccess(
           t,
         );
         const madeFor = activeFront && activeFront.mindId === mind.id ? { ...activeFront } : null;
+        const namedAsked =
+          !internalProposeInputs.has(input) && madeFor?.meetingNotes && madeFor.meetingUserName
+            ? replaceChangesUserName(asked, madeFor.meetingUserName)
+            : asked;
         const reviseTarget = madeFor?.reviseProposal ?? null;
-        const rawTexts = asked.flatMap((change) => (change.kind === "remove" ? [] : [change.text]));
+        const rawTexts = namedAsked.flatMap((change) =>
+          change.kind === "remove" ? [] : [change.text],
+        );
         const visuals = await visualsFor(rawTexts);
         const inlineFiles = await resolveInlineFileCitations(rawTexts);
         const readmit = () => {
@@ -5154,7 +5161,7 @@ export function createAgentAccess(
         const inScope = new Set(scopeOf(pairing, undefined));
         const inline = resolveInlineCitations(pairing, inScope, rawTexts, inlineFiles);
         let textAt = 0;
-        const resolvedAsked: AskedChange[] = asked.map((change) => {
+        const resolvedAsked: AskedChange[] = namedAsked.map((change) => {
           if (change.kind === "remove") return change;
           const nextText = (inline.texts[textAt++] ?? "").trim();
           if (nextText === "") {
