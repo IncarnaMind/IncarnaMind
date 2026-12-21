@@ -75,6 +75,11 @@ test.beforeEach(async () => {
     `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
   );
   await chmod(join(bin, "opencode"), 0o755);
+  await writeFile(
+    join(bin, "codex"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeCodex.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "codex"), 0o755);
 });
 test.afterEach(async () => {
   await app?.close();
@@ -141,6 +146,7 @@ async function launch(
   options: {
     installer?: InstallerStandIn;
     ownOpenCode?: boolean;
+    ownCodex?: boolean;
     commandClients?: readonly string[];
     prepareHome?: () => Promise<void>;
   } = {},
@@ -163,6 +169,7 @@ async function launch(
     agentApps: [apps],
     ownAi: join(bin, "claude"),
     ...(options.ownOpenCode && { ownOpenCode: join(bin, "opencode") }),
+    ...(options.ownCodex && { ownCodex: join(bin, "codex") }),
     extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
     ...(options.installer && { claudeInstaller: options.installer.origin }),
   });
@@ -1005,4 +1012,39 @@ test("capability rule covers Claude Code and Codex CLI copy fallbacks while keep
     apps = prev.apps;
     for (const folder of [openclawData, openclawHome, openclawApps]) await removeDataFolder(folder);
   }
+});
+
+// protects=first run -> connect Codex -> type a question in a note -> reply lands with no consent window between (#4850); fails_when=a second consent dialog appears before the first Note reply lands
+test("first run: connect Codex, type a question in a note, reply lands with no consent window between (#4850)", async () => {
+  test.setTimeout(180_000);
+  const window = await launch(["codex"], "en", {
+    ownCodex: true,
+    commandClients: ["codex"],
+  });
+  const ai = await yourAi(window);
+  expect(await listed(ai)).toEqual(["codex"]);
+  await expect(ai.getByTestId("setup-consent")).toContainText(
+    "What you ask and what it reads go to",
+  );
+  await ai.getByTestId("setup-connect").click();
+  const meetings = await atStep(window, "meetings");
+  await meetings.getByTestId("setup-next").click();
+  await expect(window.getByTestId("setup-panel")).toHaveCount(0);
+
+  const note = frontMind(window);
+  await expect(note).toBeVisible();
+  const input = window.locator(
+    '[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]',
+  );
+  await expect(input).toBeVisible();
+
+  await nextRun("explain");
+  await pointAndClick(window, input);
+  await window.keyboard.type("Summarize this for me");
+  await window.keyboard.press("Enter");
+  const group = window.locator('[data-testid="tab-group"][data-focused]');
+  await expect(group.getByTestId("note-ask-pill")).toHaveAttribute("data-state", "landed", {
+    timeout: 30_000,
+  });
+  await expect(window.getByTestId("consent-dialog")).toBeHidden();
 });

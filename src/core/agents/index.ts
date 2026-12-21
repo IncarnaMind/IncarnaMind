@@ -140,17 +140,6 @@ export const HOSTED_FLOW_SENDS: readonly DataKind[] = [
 /** The agents IncarnaMind can start in the background, by the client their pairing was set up for. */
 export const HOSTED_CLIENTS: readonly string[] = NOTE_CONVERSATION_CLIENTS;
 
-/** Agents whose connect sheet agrees to running them in the background at connect time. */
-const HOSTED_ON_CONNECT: readonly string[] = ["claude-code", "codex"];
-
-/**
- * What connecting each of them agrees to, by the line its connect sheet shows: Codex's names the
- * check alone, so a request typed at a Note's foot still asks (#3639).
- */
-const HOSTED_UNNAMED: Readonly<Record<string, readonly DataKind[]>> = {
-  codex: ["note-requests", "selection", "own-ai-context"],
-};
-
 /** The device setting that turns connecting agents on. */
 const ENABLED_KEY = "agentsEnabled";
 /** The device setting remembering pairings that last connected with a legacy v1 shim (ADR-0036). */
@@ -657,17 +646,13 @@ export function createAgents(options: AgentsOptions) {
 
   /**
    * The User confirmed what the agent may read and where that goes before this is called, and, for
-   * an agent IncarnaMind can start for a check, that it may (the connect sheet says so).
+   * an agent that can hold a Note's conversation, that IncarnaMind may run it on this computer.
    */
   const chooseFlows = (pairing: { id: string; name: string }, client: string | null) => {
     const service = serviceOf(pairing);
-    const alreadyHosted = options.consent.status("hosted-agents", service) === "accepted";
     return options.consent.choose(
-      HOSTED_ON_CONNECT.includes(client ?? "") || alreadyHosted
-        ? ["agents", "hosted-agents"]
-        : ["agents"],
+      HOSTED_CLIENTS.includes(client ?? "") ? ["agents", "hosted-agents"] : ["agents"],
       service,
-      alreadyHosted ? [] : HOSTED_UNNAMED[client ?? ""],
     );
   };
 
@@ -1545,8 +1530,8 @@ export function createAgents(options: AgentsOptions) {
     /**
      * Takes back what `connectAgain` changed on a connection that stays: what it reads and writes,
      * and each decision on its data flows as it stood before the press, or, for a flow with none,
-     * the press's taken back (`consent.putBack`). A renewed token stays new: the one before it
-     * works nowhere.
+     * deletes the row the press wrote if it is still live (`consent.putBack`), leaving any revoked
+     * row or newer agreement untouched. A renewed token stays new: the one before it works nowhere.
      */
     putBack(pairingId: string, before: ConnectedBefore): AgentPairing {
       const pairing = requirePairing(pairingId);

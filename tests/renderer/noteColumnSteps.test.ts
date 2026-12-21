@@ -2913,4 +2913,53 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
       expect(stepText(batchStep, t, true)).toBe("Reading “Harbour” · 3 Documents");
     }
   });
+
+  // protects=NoteConversationBody provides the front note id to step rows via FrontMindContext so own-Tool steps say "this note" when matching the front note and name the note when another note is in front; fails_when=FrontMindContext.Provider is removed or stops passing mindId
+  test("passes the front note id through FrontMindContext to own-Tool step rows", async () => {
+    const turn = makeTurn("turn-front-context", {
+      outcome: "failed",
+      steps: [
+        {
+          kind: "own",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            ourTool: {
+              tool: "propose_changes",
+              mindId: MIND_ID,
+              thisNote: true,
+              target: "Budget note",
+            },
+          },
+          by: "once",
+          failed: true,
+        },
+      ],
+    });
+    await renderTurns([turn]);
+    expect(
+      container.querySelector('[data-testid="own-step"]')?.textContent,
+      "front note matches",
+    ).toBe("Asked to change this note · allowed once");
+
+    // Rendering the same turn with another note in front names the target note instead.
+    await act(async () => {
+      root.render(
+        createElement(NoteConversationBody as never, {
+          mindId: "other-mind-in-front",
+          pairingId: PAIRING_ID,
+          conversationId: CONV_ID,
+          editor,
+          agent: "Claude Code",
+          turns: [turn],
+          className: "note-ask-panel-body",
+        }),
+      );
+    });
+    expect(
+      container.querySelector('[data-testid="own-step"]')?.textContent,
+      "other note in front",
+    ).toBe("Asked to change “Budget note” · allowed once");
+  });
 });
