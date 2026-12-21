@@ -46,6 +46,7 @@ export const messages = {
   "checks.head.checked.reach.one": "1 sentence checked against the Documents {agent} could read.",
   "checks.head.done": "Check done",
   "checks.head.notChecked": "Not checked yet",
+  "checks.head.partly": "Partly checked",
   "checks.head.progress": "{done} of {total}",
   "checks.head.sentences": "{count} sentences",
   "checks.head.sentences.one": "1 sentence",

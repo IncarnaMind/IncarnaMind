@@ -91,14 +91,14 @@ export function SetupPanel({
     const sync = () => setStuck(el.scrollHeight - el.scrollTop - el.clientHeight > 1);
     sync();
     el.addEventListener("scroll", sync, { passive: true });
-    const resized = new ResizeObserver(sync);
-    resized.observe(el);
-    const mutated = new MutationObserver(sync);
-    mutated.observe(el, { childList: true, subtree: true, characterData: true });
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    resized?.observe(el);
+    const mutated = typeof MutationObserver === "undefined" ? null : new MutationObserver(sync);
+    mutated?.observe(el, { childList: true, subtree: true, characterData: true });
     return () => {
       el.removeEventListener("scroll", sync);
-      resized.disconnect();
-      mutated.disconnect();
+      resized?.disconnect();
+      mutated?.disconnect();
     };
   }, []);
   const focusFirstChoice = useCallback(() => {

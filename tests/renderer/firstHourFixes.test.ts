@@ -312,13 +312,15 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
     ).toBe("none");
   });
 
-  // protects=#4853 item 7: CheckCardHead on a partly-checked Note with edited sentences shows Checked + what changed since, never Not checked yet; fails_when=the card head says Not checked yet or omits the changed-since line
+  // protects=#4853 item 7: CheckCardHead shows Partly checked / 部分已核对 when unchecked sentences remain beside edited ones, and Checked / 已核对 when only edited sentences wait, never Not checked yet; fails_when=either head says Not checked yet or omits the changed-since line
   test.each(["en", "zh-CN"] as const)(
-    "item 7: CheckCardHead shows Checked and changed-since count on partly-checked Notes (%s)",
+    "item 7: CheckCardHead distinguishes Partly checked and Checked on partly-checked Notes (%s)",
     async (language) => {
       await setLanguage(language);
       const { CheckCardHead } = await import("../../src/renderer/src/editor/CheckCardHead");
       const doc = new Y.Doc();
+
+      // Some waiting sentences were never checked (1 edited, 6 never checked): Partly checked / 部分已核对.
       act(() => {
         root?.render(
           createElement(CheckCardHead, {
@@ -335,11 +337,37 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
           }),
         );
       });
-      const head = container.querySelector('[data-testid="check-card-head"]');
-      expect(head?.textContent).toContain(translate(language, "health.state.checked.noTime"));
-      expect(head?.textContent).not.toContain(translate(language, "checks.head.notChecked"));
+      const partlyHead = container.querySelector('[data-testid="check-card-head"]');
+      expect(partlyHead?.textContent).toContain(translate(language, "checks.head.partly"));
+      expect(partlyHead?.textContent).not.toContain(translate(language, "checks.head.notChecked"));
       const changed = container.querySelector('[data-testid="check-card-changed"]');
       expect(changed?.textContent).toBe(translate(language, "checks.head.changed.one"));
+
+      // Only edited sentences wait (1 edited of 1 waiting): Checked / 已核对 with the changed-since line.
+      act(() => {
+        root?.render(
+          createElement(CheckCardHead, {
+            stage: {
+              kind: "partly-checked",
+              at: "2026-11-02T21:00:00.000Z",
+              edited: 1,
+              sentences: 1,
+            },
+            doc,
+            mindId: "mind-1",
+            checkedBy: null,
+            onNext: () => undefined,
+          }),
+        );
+      });
+      const checkedHead = container.querySelector('[data-testid="check-card-head"]');
+      expect(checkedHead?.textContent).toContain(
+        translate(language, "health.state.checked.noTime"),
+      );
+      expect(checkedHead?.textContent).not.toContain(translate(language, "checks.head.notChecked"));
+      expect(container.querySelector('[data-testid="health-toCheck"]')?.textContent).toContain(
+        translate(language, "checks.head.changed.one"),
+      );
     },
   );
 

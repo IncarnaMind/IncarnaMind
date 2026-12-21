@@ -140,7 +140,14 @@ export function cardHeadWords(
     case "not-checked":
       return { words: t("checks.head.notChecked"), aside: null };
     case "partly-checked":
-      return { words: t("health.state.checked.noTime"), aside: when(stage.at) };
+      return {
+        words: t(
+          stage.edited > 0 && stage.edited === stage.sentences
+            ? "health.state.checked.noTime"
+            : "checks.head.partly",
+        ),
+        aside: when(stage.at),
+      };
     case "done":
       return { words: t("checks.head.done"), aside: when(stage.at) };
     case "clean":

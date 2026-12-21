@@ -99,6 +99,7 @@ export function ExportResultLine({ mindId }: { mindId: string }) {
   const result = useExports((state) => (state.result?.mindId === mindId ? state.result : null));
   const dismiss = useExports((state) => state.dismiss);
   const line = useRef<HTMLDivElement>(null);
+  // Judged when the line mounts, so a line the pointer is on isn't dropped by a later render.
   const [stale] = useState(() =>
     result?.state === "saved" && isPlainSaved(result, t) && Date.now() - result.at >= SAVED_SHOWN_MS
       ? result

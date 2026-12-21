@@ -45,6 +45,7 @@ export const messages = {
   "checks.head.checked.reach.one": "已对照 {agent} 可读取的文档核对 1 句。",
   "checks.head.done": "核对完成",
   "checks.head.notChecked": "尚未核对",
+  "checks.head.partly": "部分已核对",
   "checks.head.progress": "{done}/{total}",
   "checks.head.sentences": "共 {count} 句",
   "checks.head.sentences.one": "共 1 句",

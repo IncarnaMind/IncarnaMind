@@ -93,17 +93,19 @@ function usePillBands(
       }
       setUndoPillBands(bandsUnderPill(pill, cardLeft, pages));
     };
-    const watch = new ResizeObserver(measure);
+    const watch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     const syncWatched = () => {
-      for (const target of [
-        card,
-        anchor,
-        ...card.querySelectorAll<HTMLElement>(".tab-group, .mind-scroller"),
-        ...card.querySelectorAll<HTMLElement>(PAGE_FOOT_SELECTOR),
-      ]) {
-        if (!observed.has(target)) {
-          observed.add(target);
-          watch.observe(target);
+      if (watch) {
+        for (const target of [
+          card,
+          anchor,
+          ...card.querySelectorAll<HTMLElement>(".tab-group, .mind-scroller"),
+          ...card.querySelectorAll<HTMLElement>(PAGE_FOOT_SELECTOR),
+        ]) {
+          if (!observed.has(target)) {
+            observed.add(target);
+            watch.observe(target);
+          }
         }
       }
       measure();
@@ -114,7 +116,7 @@ function usePillBands(
     mutated?.observe(card, { childList: true, subtree: true });
     return () => {
       anchor.style.bottom = "";
-      watch.disconnect();
+      watch?.disconnect();
       mutated?.disconnect();
     };
   }, [shown, lineId, onScreen, place.current]);
