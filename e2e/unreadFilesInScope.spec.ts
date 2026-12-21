@@ -358,6 +358,45 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a damaged file in All offers Retry in place and clears once fixed (${language})`, async () => {
+    test.setTimeout(120_000);
+    const damagedPath = join(library, "Damaged.pdf");
+    await writeFile(damagedPath, "not a pdf");
+    const { app, window } = await launchApp(dataDir, { home: library });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await window.getByTestId("add-documents-input").setInputFiles([damagedPath]);
+
+      await openAll(window);
+      const unread = window.getByTestId("all-unread");
+      await expect(unread).toContainText(
+        language === "en" ? "1 file couldn’t be read" : "1 个文件未能读取",
+      );
+      await unread.getByTestId("all-unread-show").click();
+
+      const row = unread.getByTestId("unread-file");
+      await expect(row).toHaveAttribute("data-reason", "damaged");
+      await expect(row).toContainText(
+        language === "en"
+          ? "The file is damaged or couldn’t be opened."
+          : "文件已损坏，或无法打开。",
+      );
+      const retry = row.getByTestId("unread-file-retry");
+      await expect(retry).toHaveText(language === "en" ? "Retry" : "重试");
+
+      await writeFile(damagedPath, buildPdf([{ lines: ["Harbour maintenance schedule."] }]));
+      await retry.click();
+      await expect(unread).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await app.close();
+    }
+  });
+}
+
 test("nothing shows in All or Checks when everything in scope was read", async () => {
   test.setTimeout(120_000);
   const { app, window } = await startWithOwnAi("en", {

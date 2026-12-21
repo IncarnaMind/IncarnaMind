@@ -33,21 +33,21 @@ xattr -dr com.apple.quarantine /Applications/IncarnaMind.app
 
 ## A file couldn't be read
 
-- **What you see:** `1 file couldn’t be read` (which opens `What couldn’t be read`), or `Failed: the file couldn’t be read` / `The scanned pages couldn’t be read` on the Document.
-- **What to do** depends on the reason shown beside the file:
+- **What you see:** in `All` or beside a check, `1 file couldn’t be read` with `Show` (expanding the list in place), or `Failed: the file couldn’t be read` / `The scanned pages couldn’t be read` on the Document. Files skipped when added directly appear at the bottom of the sidebar as `Skipped 1 file` with `Show`.
+- **What to do** depends on the reason shown:
   - `Locked with a password.`: click `Unlock…` and enter the PDF password.
-  - `Password-protected. Remove the password and add it again.`: save an unprotected copy in its own app, then add it again.
-  - `An older Office file: save it as .docx, then add it again.` (or .xlsx / .pptx): save it in the modern Office format and add it again.
-  - `Format not read yet (.pages). Convert it to PDF, Word, PowerPoint or Excel.`: export to one of those formats first.
+  - `Password-protected. Remove the password and add it again.`: save an unprotected copy and add it again.
+  - `An older Office file: save it as .docx, then add it again.` (or .xlsx / .pptx): save in the modern Office format, or click `Convert with LibreOffice` in `Skipped 1 file`.
+  - `Export it as PDF from Pages, then add it` (`Skipped 1 file`) or `Format not read yet (.pages). Convert it to PDF, Word, PowerPoint or Excel.` (linked folder): export first.
   - `A scan with no text that could be recognized (handwriting or a picture, say).`: click `Read with OCR` if OCR has not run yet; pages with only pictures or unreadable handwriting cannot be searched as text.
-  - `The file is damaged or couldn’t be opened.`: verify the file opens in another app, then click `Retry`.
+  - `The file is damaged or couldn’t be opened.`: confirm it opens in another app, then click `Retry`.
 
 ## An AI program isn't found or isn't signed in
 
 - **Not found — what you see:** `Claude Code wasn’t found on this computer`, `Claude Code isn’t installed on this computer.`, or `Not found on this computer.` under `Available to install` in `Settings` › `AI` (with your program's name).
 - **What to do:** install the program (or click `Install` beside it), confirm its command runs from a terminal on your login shell's PATH, then click `Refresh` in `Settings` › `AI`. If it uses a custom command name, add it under `Another program…` and click `Check and use`.
 - **Not signed in — what you see:** `Claude Code isn’t signed in on this computer.` or `Claude Code isn’t signed in on this computer. Sign in to Claude Code in a terminal.` (with your program's name).
-- **What to do:** click `Sign in` when offered, or sign in directly in that program's terminal or desktop app, then click `Try again`.
+- **What to do:** click `Sign in` when offered, or sign in directly in that program's terminal or desktop app, then send your message again (or click `Try again` when shown).
 
 ## See also
 
