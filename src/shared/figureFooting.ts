@@ -6,6 +6,8 @@ export interface FootingEntry {
   label: string;
   figure: Figure | null;
   role?: "detail" | "subtotal" | "total" | "grand-total";
+  /** False when `role` came from automatic extended-label matching rather than the User (#2994). */
+  userMarked?: boolean;
 }
 
 export interface FigureFooting {
@@ -100,8 +102,72 @@ export function singleCellTotalRole(
 }
 
 const STRICT_SUBTRACT = /^(?:less(?=\s|[:：]|$)|减(?=\s|[:：]|$))/iu;
-const DEDUCTION_LABEL =
-  /(?:\b(?:less|discounts?|deductions?|rebates?|credits?|refunds?)\b|(?:^|[\s（(])减(?=\s|[:：）)]|$)|折扣|扣除|优惠)/iu;
+
+const EXACT_DEDUCTION_LABELS: ReadonlySet<string> = new Set([
+  "discount",
+  "discounts",
+  "discount given",
+  "discounts given",
+  "discount allowed",
+  "discounts allowed",
+  "trade discount",
+  "trade discounts",
+  "cash discount",
+  "cash discounts",
+  "deduction",
+  "deductions",
+  "rebate",
+  "rebates",
+  "rebate given",
+  "rebates given",
+  "credit",
+  "credits",
+  "credit note",
+  "credit notes",
+  "credit memo",
+  "credit memos",
+  "refund",
+  "refunds",
+  "allowance",
+  "allowances",
+  "returns",
+  "returns and allowances",
+  "减",
+  "扣除",
+  "扣减",
+  "扣款",
+  "减免",
+  "折扣",
+  "商业折扣",
+  "现金折扣",
+  "优惠",
+  "返利",
+  "回扣",
+  "退款",
+  "退货",
+  "折让",
+  "销售折让",
+  "贷项通知单",
+]);
+
+/**
+ * Whether a row's entire label names a deduction ("Discount", "Credit note", "折扣", etc.) or
+ * opens with "Less:", "Less " + such a word, "减：" or "减去" (#2994). Ordinary category labels
+ * that happen to contain one of those words ("Discount stores", "Credit sales", "Less than 5
+ * years", "折扣店") return false.
+ */
+export function isDeductionLabel(raw: string): boolean {
+  const trimmed = raw.trim().replace(/\s+/gu, " ");
+  if (trimmed === "") return false;
+  if (/^(?:less\s*[:：]|减\s*[:：]|减去)/iu.test(trimmed)) return true;
+  const bare = trimmed
+    .replace(/[:：]\s*$/u, "")
+    .trim()
+    .toLowerCase();
+  if (EXACT_DEDUCTION_LABELS.has(bare)) return true;
+  const afterLess = /^less\s+(.+)$/iu.exec(bare);
+  return afterLess?.[1] !== undefined && EXACT_DEDUCTION_LABELS.has(afterLess[1]);
+}
 
 function roleOf(entry: FootingEntry): NonNullable<FootingEntry["role"]> {
   return entry.role ?? labelRole(entry.label);
@@ -134,13 +200,13 @@ function sumReading(
   facts: FigureFooting,
   components: readonly FootingEntry[],
   statedFigure: Figure,
-  subtractLabel: RegExp,
+  shouldSubtract: (label: string) => boolean,
 ): FigureFooting {
   const stated = input("stated", statedFigure);
   let acc = { ...stated, name: "acc", value: 0 };
   for (const each of components) {
     if (!each.figure) return { ...facts, inability: "missing-figure" };
-    const subtract = each.figure.value > 0 && subtractLabel.test(each.label.trim());
+    const subtract = each.figure.value > 0 && shouldSubtract(each.label.trim());
     const sum = evaluateFormula(subtract ? "SUM(acc, -next)" : "SUM(acc, next)", [
       acc,
       input("next", each.figure),
@@ -177,7 +243,7 @@ function footing(
   entry: FootingEntry,
   role: FigureFooting["role"],
   candidates: readonly FootingEntry[],
-): FigureFooting | null {
+): FigureFooting {
   const components: FootingEntry[] = [];
   const excludedIds: string[] = [];
   for (const candidate of candidates) {
@@ -210,17 +276,26 @@ function footing(
     return { ...facts, inability: "unsettled-figure" };
   if (components.length === 0) return { ...facts, inability: "no-components" };
 
-  const primary = sumReading(facts, components, entry.figure, STRICT_SUBTRACT);
+  const primary = sumReading(facts, components, entry.figure, (label) =>
+    STRICT_SUBTRACT.test(label),
+  );
   if (primary.agrees !== false) return primary;
+  if (entry.role !== undefined && entry.userMarked !== false) return primary;
 
-  // Before saying "doesn't add up", try subtracting positive rows labelled as deductions (#2994).
   const hasDeduction = components.some(
-    (each) => each.figure && each.figure.value > 0 && DEDUCTION_LABEL.test(each.label.trim()),
+    (each) => each.figure && each.figure.value > 0 && isDeductionLabel(each.label),
   );
   if (!hasDeduction) return primary;
-  const deducted = sumReading(facts, components, entry.figure, DEDUCTION_LABEL);
-  if (deducted.agrees === true) return deducted;
-  return null;
+  const subtracted = sumReading(
+    facts,
+    components,
+    entry.figure,
+    (label) => STRICT_SUBTRACT.test(label) || isDeductionLabel(label),
+  );
+  if (subtracted.agrees === true) return subtracted;
+  const added = sumReading(facts, components, entry.figure, () => false);
+  if (added.agrees === true) return added;
+  return primary;
 }
 
 /** Footing for an ordered row or column axis; differences are sum minus stated, in base units. */
@@ -240,8 +315,7 @@ export function figureFooting(entries: readonly FootingEntry[]): FigureFooting[]
         components.push(previous.entry);
       }
       components.reverse();
-      const result = footing(entry, role, components);
-      if (result) facts.push(result);
+      facts.push(footing(entry, role, components));
     }
     frontier.push({ entry, rank });
   }

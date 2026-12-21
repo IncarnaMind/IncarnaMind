@@ -5,9 +5,10 @@ import {
   type FigureFooting,
   type FootingEntry,
   figureFooting,
+  labelRole,
   singleCellTotalRole,
 } from "../shared/figureFooting";
-import type { Figure } from "../shared/figures";
+import { type Figure, readFigures } from "../shared/figures";
 import type { FigureOccurrence } from "./answers/checks/figureOccurrences";
 import { figuresAt } from "./figureScheduleLookups";
 
@@ -192,6 +193,7 @@ function extendedEntries(
           label: rowFootingLabel(grid, row, span?.start ?? column) || slot.text,
           figure: readingOf(merged.occurrence),
           role: merged.role,
+          userMarked: roleOf(merged.occurrence, column) !== undefined,
         });
         continue;
       }
@@ -212,6 +214,7 @@ function extendedEntries(
         !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
       figure: occurrence ? readingOf(occurrence) : null,
       role: resolved,
+      userMarked: explicit !== undefined,
     });
   }
   return entries;
@@ -220,13 +223,51 @@ function extendedEntries(
 const hasMarkedHeader = (grid: SourceGrid): boolean =>
   grid.some((row) => row.some((slot) => slot?.header === true));
 
+function hasExtendedAxisFeatures(input: AxisInput): boolean {
+  const { grid, spans, axis, fixed, labelAbove } = input;
+  const width = grid[0]?.length ?? 0;
+  const count = axis === "row" ? grid.length : width;
+  for (let pos = 0; pos < count; pos++) {
+    const row = axis === "row" ? pos : fixed;
+    const col = axis === "row" ? fixed : pos;
+    const slot = grid[row]?.[col];
+    if (!slot || slot.header) continue;
+    if (axis === "row") {
+      const span = spans[row]?.[col];
+      if (span && span.span > 1) return true;
+      if (grid[row]?.[0]?.continued) return true;
+    }
+    const label = axis === "row" ? (grid[row]?.[0]?.text ?? "") : labelAbove(row, col);
+    if (extendedLabelRole(label) !== labelRole(label)) return true;
+  }
+  return false;
+}
+
+function firstRowHasFigure(input: AxisInput): boolean {
+  const slot = input.grid[0]?.[input.fixed];
+  if (!slot) return false;
+  if (figuresAt(input.occurrences, input.tableId, 0, input.fixed).length > 0) return true;
+  if (/^\s*\d{4}\s*$/u.test(slot.text)) return true;
+  return readFigures(slot.text).length > 0;
+}
+
+function firstRowHasTotalColumn(grid: SourceGrid): boolean {
+  const row0 = grid[0];
+  if (!row0) return false;
+  for (let col = 1; col < row0.length; col++) {
+    const text = row0[col]?.text ?? "";
+    if (extendedLabelRole(text) !== "detail") return true;
+  }
+  return false;
+}
+
 /**
  * Foots one row or column axis of a table:
- * - Pass A runs the strict baseline entries (with deduction fallback), so "doesn't add up" is only
- *   emitted where baseline footing emits it.
- * - Pass B runs extended entries (unmarked first row skipped, extended total labels, vertical-merge
- *   first-column labels, single merged cells) in confirm-only mode: agreeing sums confirm, while
- *   non-agreeing ones stay silent (#2994).
+ * - Pass A runs the strict baseline entries (with exact-label deduction fallback), so "doesn't add
+ *   up" is only emitted where baseline footing emits it and never lost unless the table adds up.
+ * - Pass B runs extended entries (unmarked figureless row 0 skipped, extended total labels,
+ *   vertical-merge first-column labels, single merged cells) in confirm-only mode: agreeing sums
+ *   confirm, while non-agreeing ones stay silent (#2994).
  */
 export function footTableAxis(input: AxisInput): FigureFooting[] {
   const baseline = figureFooting(strictEntries(input));
@@ -234,11 +275,19 @@ export function footTableAxis(input: AxisInput): FigureFooting[] {
   for (const fact of baseline) results.set(fact.id, fact);
 
   const unmarked = !hasMarkedHeader(input.grid);
-  const candidates: FigureFooting[][] = [figureFooting(extendedEntries(input, {}))];
-  if (unmarked && input.axis === "row" && input.grid.length >= 2) {
+  const candidates: FigureFooting[][] = [];
+  if (hasExtendedAxisFeatures(input)) {
+    candidates.push(figureFooting(extendedEntries(input, {})));
+  }
+  if (unmarked && input.axis === "row" && input.grid.length >= 2 && !firstRowHasFigure(input)) {
     candidates.push(figureFooting(extendedEntries(input, { skipFirstRow: true })));
   }
-  if (unmarked && input.axis === "column" && input.fixed > 0) {
+  if (
+    unmarked &&
+    input.axis === "column" &&
+    input.fixed > 0 &&
+    firstRowHasTotalColumn(input.grid)
+  ) {
     candidates.push(figureFooting(extendedEntries(input, { firstRowColumnHeadings: true })));
   }
 

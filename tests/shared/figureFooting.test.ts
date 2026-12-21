@@ -3,6 +3,7 @@ import {
   extendedLabelRole,
   type FootingEntry,
   figureFooting,
+  isDeductionLabel,
   labelRole,
   singleCellTotalRole,
 } from "../../src/shared/figureFooting";
@@ -460,17 +461,23 @@ test.each([
 describe("deduction fallback before disagreeing (#2994)", () => {
   test.each([
     ["Less: fee", "Total"],
+    ["Less discount", "Total"],
     ["Discount", "Total"],
+    ["Discount given", "Total"],
     ["Discounts", "Total"],
     ["Deduction", "Total"],
     ["Deductions", "Total"],
     ["Rebate", "Total"],
     ["Credit", "Total"],
+    ["Credit note", "Total"],
     ["Refund", "Total"],
     ["减：税", "合计"],
+    ["减：折扣", "合计"],
+    ["减去折扣", "合计"],
     ["折扣", "合计"],
     ["扣除", "合计"],
     ["优惠", "合计"],
+    ["退款", "合计"],
   ] as const)("subtracts %s when that agrees with %s", (deduction, total) => {
     expect(
       figureFooting([
@@ -481,18 +488,89 @@ describe("deduction fallback before disagreeing (#2994)", () => {
     ).toMatchObject([{ id: "t", sum: 900, difference: 0, agrees: true }]);
   });
 
-  test.each(["Discount", "Deductions", "Rebate", "Credit", "Refund", "折扣", "扣除", "优惠"])(
-    "stays silent when a group has %s and neither adding nor subtracting agrees",
-    (deduction) => {
+  test.each([
+    ["Less discount", "Total", "950", 900],
+    ["减：折扣", "合计", "950", 900],
+    ["Discount", "Total", "850", 1100],
+    ["Credit note", "Total", "850", 1100],
+    ["Refund", "Total", "850", 1100],
+    ["Rebate", "Total", "850", 1100],
+    ["Deductions", "Total", "850", 1100],
+    ["折扣", "合计", "850", 1100],
+    ["扣除", "合计", "850", 1100],
+    ["优惠", "合计", "850", 1100],
+  ] as const)(
+    "keeps main's flag when a group has %s and neither adding nor subtracting gives %s",
+    (deduction, total, stated, expectedSum) => {
       expect(
         figureFooting([
           entry("a", "Gross", "1000"),
           entry("d", deduction, "100"),
-          entry("t", "Total", "850"),
+          entry("t", total, stated),
         ]),
-      ).toEqual([]);
+      ).toMatchObject([{ id: "t", sum: expectedSum, agrees: false }]);
     },
   );
+
+  test.each([
+    "Credit sales",
+    "Credit cards",
+    "Discount stores",
+    "Discount store sales",
+    "Less than 5 years",
+    "Letters of credit",
+    "Refund processing fees",
+    "R&D tax credits",
+    "Credit control staff",
+    "Rebate income",
+    "Expected credit losses",
+    "More or less certain",
+    "Revolving credit facility",
+    "折扣店",
+    "折扣店销售",
+    "优惠券收入",
+  ])(
+    "treats ordinary label %s as an ordinary row, never silencing or flipping a wrong total",
+    (label) => {
+      expect(isDeductionLabel(label)).toBe(false);
+      // 200 + 100 != 350 -> stays flagged (sum 300, or 100 for "Less than 5 years" which main already subtracts).
+      expect(
+        figureFooting([
+          entry("a", "Cash sales", "200"),
+          entry("b", label, "100"),
+          entry("t", "Total", "350"),
+        ]),
+      ).toMatchObject([{ id: "t", agrees: false }]);
+      // 500 + 100 != 400 -> ordinary category labels never sign-flip to confirm 400 (except main's "Less than 5 years").
+      if (!/^less\s/iu.test(label)) {
+        expect(
+          figureFooting([
+            entry("a", "Department stores", "500"),
+            entry("b", label, "100"),
+            entry("t", "Total", "400"),
+          ]),
+        ).toMatchObject([{ id: "t", sum: 600, difference: 200, agrees: false }]);
+      }
+    },
+  );
+
+  test("User-marked totals keep their result whatever the labels say", () => {
+    expect(
+      figureFooting([
+        entry("a", "Cash sales", "200"),
+        entry("b", "Credit sales", "100"),
+        entry("t", "Income", "350", { language: "en" }, "total"),
+      ]),
+    ).toMatchObject([{ id: "t", sum: 300, difference: -50, agrees: false }]);
+
+    expect(
+      figureFooting([
+        entry("a", "Gross", "1000"),
+        entry("b", "Discount", "100"),
+        entry("t", "Income", "900", { language: "en" }, "total"),
+      ]),
+    ).toMatchObject([{ id: "t", sum: 1100, difference: 200, agrees: false }]);
+  });
 
   test("still flags a real mismatch when no deduction row is present", () => {
     expect(
