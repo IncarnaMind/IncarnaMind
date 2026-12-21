@@ -233,7 +233,13 @@ import {
 } from "./askedChecks";
 import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
-import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
+import {
+  type CheckHolds,
+  checkRulesCallbacks,
+  createCheckRulesTracker,
+  frameHolds,
+  type RulesWay,
+} from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
 import { citationOf } from "./citationAttributes";
 import { CITATION_TOKEN, citeTag, randomCiteCode } from "./citations";
@@ -331,6 +337,7 @@ import { directLookups, referencesBeside } from "./referencesBeside";
 import { AgentRefusedError, NotReachedError, StoppedCall, text, whole } from "./refusals";
 import { NEWER_VERSION_WRITE_TOOLS, type ReplyWritingLandControl } from "./replyWritingTypes";
 import {
+  parseOpeningFlag,
   parseWorkedCiteInput,
   type ReportCiteInput,
   resolveReportResultCites,
@@ -2239,7 +2246,7 @@ export function createAgentAccess(
     every: boolean,
     build: (part: DrawnPart) => object,
     page: (part: DrawnPart) => object,
-    howOf: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => string,
+    howOf: (holds: CheckHolds) => string,
     includeUnchangedSheets = false,
     onTask?: (task: string) => void,
     conversation?: {
@@ -2256,7 +2263,7 @@ export function createAgentAccess(
         taskSuffix: string;
         onPlainFallback: (plainTask: object) => void;
       };
-      givenHow?: (holds: { framed: boolean; sheets: boolean; rows: boolean }) => {
+      givenHow?: (holds: CheckHolds) => {
         how: string;
         commit: () => void;
       };
@@ -2334,7 +2341,7 @@ export function createAgentAccess(
         const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
         const sentSheetFraming = sentSheets ? sheetFraming : undefined;
         const how = howOf({
-          framed: peeked.value.framed === true,
+          ...frameHolds(peeked.value),
           sheets: sheets !== undefined && sheets.length > 0,
           rows: rowsAsked(sentSheets, sentSheetFraming),
         });
@@ -2604,7 +2611,7 @@ export function createAgentAccess(
                 },
                 givenHow: () =>
                   givenHow({
-                    framed: peeked.value.framed === true,
+                    ...frameHolds(peeked.value),
                     sheets: false,
                     rows: false,
                   }),
@@ -2687,7 +2694,7 @@ export function createAgentAccess(
       const sentFramingSheets = sentSheets ? (framingSheets ?? sentSheets) : undefined;
       const sentSheetFraming = sentSheets ? sheetFraming : undefined;
       const how = howOf({
-        framed: drawn.value.framed === true,
+        ...frameHolds(drawn.value),
         sheets: sheets !== undefined && sheets.length > 0,
         rows: rowsAsked(sentSheets, sentSheetFraming),
       });
@@ -2910,7 +2917,6 @@ export function createAgentAccess(
       sheets,
       framingSheets,
       sheetFraming,
-      framed,
     } = found.value;
     const check = directCheck(pairing.id, mind.id);
     const doneInAgain = every ? check.again : undefined;
@@ -3027,7 +3033,7 @@ export function createAgentAccess(
         {
           given: false,
           folderId: mind.folderId,
-          framed: framed === true,
+          ...frameHolds(found.value),
           sheets: sheets !== undefined && sheets.length > 0,
           notRead: notRead !== null,
           rows: rowsAsked(initialSentSheets, initialSentSheets ? sheetFraming : undefined),
@@ -6551,6 +6557,7 @@ export function createAgentAccess(
                 ...(replaced.length > 0 && { replaced }),
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
+                ...(parseOpeningFlag(each.opening) === true && { opening: true }),
                 ...(rowsApply && { rowsApply }),
               },
             ];

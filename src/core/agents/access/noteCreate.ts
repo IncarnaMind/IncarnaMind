@@ -70,7 +70,7 @@ export function createNoteCreate(
         typeof input?.title === "string" ? input.title.trim() : "",
         userNameForCall(),
         false,
-        userNameOptionsForCall(),
+        { ...userNameOptionsForCall(), format: "plain" },
       );
       const unmade: Effect = { action: "write", scope: { kind: "mind", mindId: "" } };
       return call("create_mind", named, [READ_DOCUMENTS, unmade], async (admitted, hears) => {
@@ -109,7 +109,10 @@ export function createNoteCreate(
         const tokens = tokensIn(pairing, inScope, [written]);
         const userName = userNameForCall();
         const nameOptions = userNameOptionsForCall();
-        const title = shownWithUserName(rawTitle, userName, false, nameOptions);
+        const title = shownWithUserName(rawTitle, userName, false, {
+          ...nameOptions,
+          format: "plain",
+        });
         const made = draftBlocks(written, tokens, visuals, userName, nameOptions);
         const placed = underItsTitle(title, made.nodes);
         const mind = deps.createMind(placed.named ? title : "", folder.id);

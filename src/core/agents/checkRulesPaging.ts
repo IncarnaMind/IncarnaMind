@@ -150,7 +150,13 @@ export interface CheckRulesTracker {
   }): { result: T; rules: RulesDeliveryOutcome<JudgingRules> };
 }
 
-type CheckHolds = { framed: boolean; sheets: boolean; rows: boolean };
+export type CheckHolds = Pick<JudgingRules, "framed" | "opening" | "sheets" | "rows">;
+
+/** What a page's frames hold, for the rules it needs. */
+export const frameHolds = (page: { framed?: boolean; opening?: boolean }) => ({
+  framed: page.framed === true,
+  ...(page.opening && { opening: true }),
+});
 
 /**
  * Builds the plain `howOf` and optional Passage-attached `givenHow` callbacks for a shared draw
@@ -246,6 +252,7 @@ export function createCheckRulesTracker(deps: {
       const covers =
         same &&
         (!need.framed || last.framed) &&
+        (!need.opening || last.opening) &&
         (!need.sheets || last.sheets) &&
         (!need.notRead || last.notRead) &&
         (!need.rows || last.rows);
@@ -254,6 +261,7 @@ export function createCheckRulesTracker(deps: {
           ? {
               ...need,
               framed: need.framed || last.framed,
+              ...((need.opening || last.opening) && { opening: true }),
               sheets: need.sheets || last.sheets,
               notRead: need.notRead || last.notRead,
               rows: need.rows || last.rows,
