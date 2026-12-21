@@ -27,6 +27,7 @@ import {
   type RequestTraceChannel,
 } from "../../src/core/agents/requestTrace";
 import { sweepCodexRuns } from "../../src/main/codex";
+import { parseProviderAuth, serializeCodexProviderConfig } from "../../src/main/codexProvider";
 import { createOwnAi } from "../../src/main/ownAi";
 import { requestTraceLine } from "../../src/main/requestTraceStore";
 import { processRunning } from "../helpers/processRunning";
@@ -588,6 +589,12 @@ describe("whether Codex can run a check", () => {
       unknown
     >[];
     const execModels = JSON.parse(exec.catalog ?? "{}").models as Record<string, unknown>[];
+    expect(JSON.parse(value(preflight.args, "model_catalog_json") ?? '""')).toMatch(
+      /[/\\]catalog\.json$/,
+    );
+    expect(JSON.parse(value(exec.args, "model_catalog_json") ?? '""')).toMatch(
+      /[/\\]catalog-exec\.json$/,
+    );
     expect(preflightModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(true);
     expect(execModels.find((m) => m.slug === "deepseek-flash")?.use_responses_lite).toBe(false);
 
@@ -602,6 +609,81 @@ describe("whether Codex can run a check", () => {
     // Auth failure after turn start reports signed-out.
     await mode("auth-failed");
     await expect(run()).resolves.toEqual({ kind: "failed", reason: "signed-out" });
+  });
+
+  // protects=OpenAI runs with an unbundled custom model slug share one verified Responses Lite catalog between preflight and exec without writing a separate catalog-exec.json (#4110); fails_when=OpenAI custom-model runs diverge preflight and exec onto separate catalogs
+  it("uses one verified Responses Lite catalog for both preflight and exec on OpenAI custom model slugs (#4110)", async () => {
+    await writeFile(
+      join(bin, "user-config.json"),
+      JSON.stringify({ model: "gpt-next-preview", model_provider: null, model_providers: {} }),
+    );
+    await mode("check");
+    starts = [];
+    await expect(run()).resolves.toEqual({ kind: "finished", reply: "Checked." });
+    const preflight = starts.find((start) => start.args[1] === "prompt-input");
+    const exec = execOf();
+    if (!preflight || !exec) throw new Error("expected preflight and exec");
+    const preflightPath = JSON.parse(value(preflight.args, "model_catalog_json") ?? '""') as string;
+    const execPath = JSON.parse(value(exec.args, "model_catalog_json") ?? '""') as string;
+    expect(preflightPath).toMatch(/[/\\]catalog\.json$/);
+    expect(execPath).toBe(preflightPath);
+    const models = JSON.parse(exec.catalog ?? "{}").models as Record<string, unknown>[];
+    expect(models.find((m) => m.slug === "gpt-next-preview")).toMatchObject({
+      use_responses_lite: true,
+      tool_mode: "direct",
+      apply_patch_tool_type: null,
+    });
+  });
+
+  // protects=parseProviderAuth and serializeCodexProviderConfig fail closed on non-JSON-unrepresentable TOML edge cases (NaN, Infinity, lone surrogates, circular refs, non-plain objects) while quoting dotted keys cleanly (#4110); fails_when=an unserializable auth value produces invalid TOML instead of failing closed
+  it("fails closed on unserializable provider auth values and preserves valid TOML structures (#4110)", () => {
+    const circular: Record<string, unknown> = { command: "/bin/tok" };
+    circular.self = circular;
+    for (const bad of [
+      "string",
+      [],
+      {},
+      { command: null },
+      { command: "/bin/tok", timeout_ms: Number.NaN },
+      { command: "/bin/tok", timeout_ms: Number.POSITIVE_INFINITY },
+      { command: "/bin/tok", args: ["\uD800"] },
+      { command: "/bin/tok", when: new Date() },
+      circular,
+    ]) {
+      expect(parseProviderAuth(bad)).toEqual({ ok: false });
+    }
+    expect(
+      serializeCodexProviderConfig({
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: {} },
+      }),
+    ).toBeNull();
+    expect(
+      serializeCodexProviderConfig({
+        model: "m",
+        modelProvider: "corp",
+        provider: { auth: { timeout_ms: Number.NaN } },
+      }),
+    ).toBeNull();
+    const toml = serializeCodexProviderConfig({
+      model: "m",
+      modelProvider: "my.corp",
+      provider: {
+        base_url: "https://corp.test/v1",
+        auth: {
+          command: "/bin/tok",
+          args: ["--a", "1"],
+          "extra.flag": true,
+          nested: { "k.1": "v" },
+        },
+      },
+    });
+    expect(toml).toContain('[model_providers."my.corp".auth]');
+    expect(toml).toContain('command = "/bin/tok"');
+    expect(toml).toContain('args = ["--a", "1"]');
+    expect(toml).toContain('"extra.flag" = true');
+    expect(toml).toContain('nested = { "k.1" = "v" }');
   });
 
   // protects=the codex inside the ChatGPT app's bundle is never started, even when the login shell's PATH reaches it through a link; one installed on its own is; fails_when=IncarnaMind starts the copy an app ships for itself
