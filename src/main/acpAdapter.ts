@@ -4,12 +4,12 @@
  * and environment, server attachment, version floor, error classification, permission/tool mapping,
  * and optional child-session updates) beside this module.
  */
-import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import type { Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 import {
   type OwnAiAsk,
+  type OwnAiDeliverPrompt,
   type OwnAiEnd,
   type OwnAiFailure,
   type OwnAiModel,
@@ -53,6 +53,7 @@ import {
   UnreadableLineError,
   wholeTree,
 } from "./agentCommand";
+import { canonicalFolder } from "./conversationsFolder";
 import { keptBytes, told } from "./keptBytes";
 import { extractOwnAiLimit } from "./ownAiLimit";
 import {
@@ -149,7 +150,7 @@ export interface AcpConversationRun {
   instructions: string;
   prompt: string;
   trace?: import("../core/agents/requestTrace").RequestTraceChannel;
-  deliverPrompt?: () => string;
+  deliverPrompt?: OwnAiDeliverPrompt | (() => string);
   /** Optional deferred prompt builder invoked after `initialize` reports the program's version (#4043). */
   buildPrompt?(): string;
   /** Called once `initialize` reports the program's version when the run configured its output limit (#4043). */
@@ -375,9 +376,11 @@ export interface AcpWarmServerHandle {
  */
 export async function runAcpConversation<TRun extends AcpConversationRun>(
   program: AcpProgram<TRun>,
-  run: TRun,
+  input: TRun,
   warm?: AcpWarmServerHandle,
 ): Promise<OwnAiEnd> {
+  const realCwd = await canonicalFolder(input.cwd);
+  const run = realCwd === input.cwd ? input : { ...input, cwd: realCwd };
   const { agent, asks, serverName } = program;
   const recording = traceProgram("acp", run.trace);
   recording?.instructions(run.instructions);
@@ -424,7 +427,7 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
 
   try {
     const places: Places = {
-      folders: [run.cwd, await realpath(run.cwd).catch(() => run.cwd)],
+      folders: [input.cwd, realCwd],
       home: environment.HOME || "",
       codexHome: codexHomeOf(environment),
       opencodeConfig: opencodeConfigOf(environment),
@@ -958,7 +961,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
     };
 
     const rawPromptText = () =>
-      run.deliverPrompt ? run.deliverPrompt() : run.buildPrompt ? run.buildPrompt() : run.prompt;
+      run.deliverPrompt
+        ? resolveOwnAiPrompt(run.deliverPrompt, run.prompt, agent)
+        : (run.buildPrompt?.() ?? run.prompt);
 
     const finishSetupAndPrompt = (
       openedId: string,
