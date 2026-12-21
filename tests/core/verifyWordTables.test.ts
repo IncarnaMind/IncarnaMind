@@ -4,10 +4,11 @@
  * - Whatever this change foots that baseline did not may only confirm (`agrees: true`);
  *   mismatches stay silent (never "Doesn't add up").
  * - Deductions (exact whole-label names such as "Discount", "Discount given", "Credit note",
- *   "Refund", "Rebate", 折扣, 优惠, 退款, or labels starting with "Less:", "Less " + such a word,
- *   减： or 减去) are tried both added and subtracted before flagging "Doesn't add up"; if neither
- *   agrees, main's flag stays. Ordinary category labels ("Discount stores", "Credit sales",
- *   "Less than 5 years", 折扣店) stay ordinary rows, and User-marked totals keep their result.
+ *   "Refund", "Rebate", "Returns and allowances", 折扣, 优惠, 退款, or labels starting with "Less:",
+ *   "Less " + such a word, 减： or 减去) are tried subtracted before flagging "Doesn't add up"; if that
+ *   doesn't agree, main's flag stays. Ordinary category labels ("Allowances", "Credit", "Credits",
+ *   "Returns", "Discount stores", "Credit sales", "Less than 5 years", 折扣店) stay ordinary rows,
+ *   and User-marked totals keep their result.
  * - Row 0 of an unmarked table is left out only when its cell in that column holds no figure.
  * - A total label in a later column applies only when column 0 is vertically merged from above.
  * - Merged-cell total claims ("Total — 400", "合计 400") and grid-accurate column headings after
@@ -123,6 +124,7 @@ async function verifyDocx(
     await client.settled();
     const schedule = await core.getFigureSchedule(start.targetId);
     return {
+      targetId: start.targetId,
       result: appResult(start),
       schedule,
       sorted,
@@ -379,6 +381,58 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
           { header: true, cells: ["Item", "Amount"] },
           { cells: ["Cash sales", "500"] },
           { cells: ["Credit sales", "100"] },
+          { cells: ["Total", "400"] },
+        ],
+        stated: "400",
+        expectedSum: 600,
+      },
+      {
+        rows: [
+          { header: true, cells: ["Item", "Amount"] },
+          { cells: ["Gross", "1000"] },
+          { cells: ["Less discount", "100"] },
+          { cells: ["Total", "1100"] },
+        ],
+        stated: "1100",
+        expectedSum: 900,
+      },
+      {
+        rows: [
+          { header: true, cells: ["项目", "金额"] },
+          { cells: ["毛额", "1000"] },
+          { cells: ["减：折扣", "100"] },
+          { cells: ["合计", "1100"] },
+        ],
+        stated: "1100",
+        expectedSum: 900,
+        language: "zh-CN" as const,
+      },
+      {
+        rows: [
+          { header: true, cells: ["Item", "Amount"] },
+          { cells: ["Basic pay", "3000"] },
+          { cells: ["Allowances", "200"] },
+          { cells: ["Total", "2800"] },
+        ],
+        stated: "2800",
+        expectedSum: 3200,
+      },
+      {
+        rows: [
+          { header: true, cells: ["Item", "Amount"] },
+          { cells: ["Cash", "500"] },
+          { cells: ["Card", "300"] },
+          { cells: ["Credit", "100"] },
+          { cells: ["Total", "700"] },
+        ],
+        stated: "700",
+        expectedSum: 900,
+      },
+      {
+        rows: [
+          { header: true, cells: ["Item", "Amount"] },
+          { cells: ["Interest", "500"] },
+          { cells: ["Returns", "100"] },
           { cells: ["Total", "400"] },
         ],
         stated: "400",
@@ -719,6 +773,34 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
         ?.footing.some((f) => f.agrees === true),
     ).toBe(false);
 
+    // First row with a separate four-digit number beside words/symbols ("about 2000", "c. 2000", "约2000", "2000 pa", "2000*", "(2000)", "2000 + VAT"): must NOT skip row 0.
+    for (const amount of [
+      "about 2000",
+      "c. 2000",
+      "约2000",
+      "2000 pa",
+      "2000*",
+      "(2000)",
+      "2000 + VAT",
+    ]) {
+      const approxYearFirst = await verifyDocx(
+        wordFile({
+          body: table([
+            ["Rent", amount],
+            ["Rates", "300"],
+            ["Cleaning", "100"],
+            ["Total", "400"],
+          ]),
+        }),
+      );
+      expect(
+        approxYearFirst.schedule.rows
+          .find((r) => r.reading.chars === "400")
+          ?.footing.some((f) => f.agrees === true),
+        `row 0 "${amount}"`,
+      ).toBe(false);
+    }
+
     // Minor: in a marked table (w:tblHeader present), row 0 as an unmarked data row is NEVER skipped.
     const markedNotRow0 = await verifyDocx(
       wordFile({
@@ -734,6 +816,54 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
     expect(
       markedNotRow0.schedule.rows
         .find((r) => r.reading.chars === "350")
+        ?.footing.some((f) => f.agrees === true),
+    ).toBe(false);
+
+    // Minor fault guards: first-row column headings pass, blank unmerged first cell, merged total over two figure columns, and file-scoped schedule lookup.
+    const colHeadings = await verifyDocx(
+      wordFile({
+        body: table([
+          ["Item", "Q1", "Q2", "Total"],
+          ["North", "100", "50", "150"],
+        ]),
+      }),
+    );
+    expect(colHeadings.targetId.startsWith("file:")).toBe(true);
+    expect(colHeadings.schedule.rows.find((r) => r.reading.chars === "150")?.footing).toMatchObject(
+      [{ axis: "column", role: "total", sum: 150, agrees: true }],
+    );
+
+    const blankUnmergedCol0 = await verifyDocx(
+      wordFile({
+        body: table([
+          ["Group", "Item", "Amount"],
+          ["Ops", "North", "100"],
+          ["Ops", "South", "100"],
+          ["", "Total", "200"],
+        ]),
+      }),
+    );
+    expect(
+      blankUnmergedCol0.schedule.rows
+        .find((r) => r.reading.chars === "200")
+        ?.footing.some((f) => f.agrees === true),
+    ).toBe(false);
+
+    const mergedTwoFigureCols = await verifyDocx(
+      wordFile({
+        body: rawTable([
+          { header: true, cells: ["Item", "Q1", "Q2"] },
+          { cells: ["North", "100", "50"] },
+          { cells: ["South", "50", "50"] },
+          {
+            cells: ["Summary", spanCell("Total 150", 2)],
+          },
+        ]),
+      }),
+    );
+    expect(
+      mergedTwoFigureCols.schedule.rows
+        .find((r) => r.reading.chars === "150")
         ?.footing.some((f) => f.agrees === true),
     ).toBe(false);
   });
@@ -1371,6 +1501,10 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
     // MUST stay flagged (agrees === false), so throwing away flags turns this property test red.
     const wrongLabels = [
       "Rent",
+      "Allowances",
+      "Credit",
+      "Credits",
+      "Returns",
       "Credit sales",
       "Discount stores",
       "Credit cards",
@@ -1387,7 +1521,11 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
     ];
     let checkedWrongTables = 0;
     for (const secondLabel of wrongLabels) {
-      for (const stated of ["950", "850", "1250"]) {
+      const statedList =
+        secondLabel === "Less discount" || secondLabel === "减：折扣"
+          ? ["950", "850", "1250", "1100"]
+          : ["950", "850", "1250"];
+      for (const stated of statedList) {
         const rows = [
           { header: true, cells: [{ text: "Item" }, { text: "Amount" }] },
           { cells: [{ text: "Gross" }, { text: "1000" }] },
@@ -1421,6 +1559,6 @@ describe("Word tables in Verify: confirm-only footing and no inferred headings (
       }
     }
     expect(checkedTables).toBeGreaterThanOrEqual(250);
-    expect(checkedWrongTables).toBe(wrongLabels.length * 3);
+    expect(checkedWrongTables).toBe(wrongLabels.length * 3 + 2);
   });
 });

@@ -247,7 +247,7 @@ function firstRowHasFigure(input: AxisInput): boolean {
   const slot = input.grid[0]?.[input.fixed];
   if (!slot) return false;
   if (figuresAt(input.occurrences, input.tableId, 0, input.fixed).length > 0) return true;
-  if (/^\s*\d{4}\s*$/u.test(slot.text)) return true;
+  if (/\b\d{4}\b/u.test(slot.text)) return true;
   return readFigures(slot.text).length > 0;
 }
 

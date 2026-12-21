@@ -120,17 +120,12 @@ const EXACT_DEDUCTION_LABELS: ReadonlySet<string> = new Set([
   "rebates",
   "rebate given",
   "rebates given",
-  "credit",
-  "credits",
   "credit note",
   "credit notes",
   "credit memo",
   "credit memos",
   "refund",
   "refunds",
-  "allowance",
-  "allowances",
-  "returns",
   "returns and allowances",
   "减",
   "扣除",
@@ -292,10 +287,7 @@ function footing(
     entry.figure,
     (label) => STRICT_SUBTRACT.test(label) || isDeductionLabel(label),
   );
-  if (subtracted.agrees === true) return subtracted;
-  const added = sumReading(facts, components, entry.figure, () => false);
-  if (added.agrees === true) return added;
-  return primary;
+  return subtracted.agrees === true ? subtracted : primary;
 }
 
 /** Footing for an ordered row or column axis; differences are sum minus stated, in base units. */

@@ -468,8 +468,8 @@ describe("deduction fallback before disagreeing (#2994)", () => {
     ["Deduction", "Total"],
     ["Deductions", "Total"],
     ["Rebate", "Total"],
-    ["Credit", "Total"],
     ["Credit note", "Total"],
+    ["Returns and allowances", "Total"],
     ["Refund", "Total"],
     ["减：税", "合计"],
     ["减：折扣", "合计"],
@@ -490,7 +490,9 @@ describe("deduction fallback before disagreeing (#2994)", () => {
 
   test.each([
     ["Less discount", "Total", "950", 900],
+    ["Less discount", "Total", "1100", 900],
     ["减：折扣", "合计", "950", 900],
+    ["减：折扣", "合计", "1100", 900],
     ["Discount", "Total", "850", 1100],
     ["Credit note", "Total", "850", 1100],
     ["Refund", "Total", "850", 1100],
@@ -513,6 +515,11 @@ describe("deduction fallback before disagreeing (#2994)", () => {
   );
 
   test.each([
+    "Credit",
+    "Credits",
+    "Allowance",
+    "Allowances",
+    "Returns",
     "Credit sales",
     "Credit cards",
     "Discount stores",
