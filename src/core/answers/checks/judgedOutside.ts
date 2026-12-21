@@ -97,6 +97,7 @@ import {
   updateOutsideMindCheck,
 } from "./narrowCheck";
 import { createOnlyCheck } from "./onlyScope";
+import { createOpeningTies } from "./openingTie";
 import {
   carriedMarkSignature,
   createBasisCache,
@@ -114,6 +115,7 @@ import {
   forgetAsked,
   referenceQuestionsOf,
 } from "./referenceQuestions";
+import { contextKeyOf, frameKeyOf } from "./sentenceFraming";
 import {
   claimTextOf,
   everySentence,
@@ -125,7 +127,7 @@ import {
 } from "./sentences";
 import {
   fileCheckLines,
-  framingReader,
+  framingPartsReader,
   isPerCellWorkbook,
   judgedWithOf,
   liveSheetText,
@@ -197,6 +199,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   evidenceProblem?: "no-cite" | "unknown-cite" | "changed-cite";
   /** Lookup reasons on cites that could not be checked (`unsure-word`, `no-text`, `document-removed`, #4346). */
   cantCheckCites?: CantCheckCites;
+  /** True when the sentence cannot be read without its frame's `opening` lines (#4873). */
+  opening?: boolean;
 }
 
 /** Deduplicated structural frame shared by one or more sentences in a check task (#3973). */
@@ -230,6 +234,8 @@ export interface CheckTask {
   skippedIds?: string[];
   /** True when any open sentence carries structural framing in `frames` (#3973). */
   framed?: boolean;
+  /** True when that framing holds a Note's opening lines (#4873). */
+  opening?: boolean;
   /** The entries of a file's reference list a page of these sentences may ask about (#4244). */
   referenceOffer?: OfferedEntry[];
   /** For a workbook, each sheet's text (titles, units, notes and headings) as context (#3506). */
@@ -778,27 +784,6 @@ interface LineContext extends SentenceContext {
   cell?: string;
 }
 
-const frameKeyOf = (frame: SentenceFrame | undefined): string =>
-  frame
-    ? JSON.stringify([
-        frame.heading ?? "",
-        frame.above ?? "",
-        frame.table ?? "",
-        frame.headers ?? "",
-        frame.rowLine ?? "",
-      ])
-    : "";
-
-const contextKeyOf = (ctx: LineContext): string => {
-  const frameKey = frameKeyOf(ctx.frame);
-  return frameKey !== "" ||
-    ctx.cell !== undefined ||
-    ctx.row !== undefined ||
-    ctx.column !== undefined
-    ? JSON.stringify([frameKey, ctx.cell ?? "", ctx.row ?? "", ctx.column ?? ""])
-    : "";
-};
-
 function contextReader(
   verification: Verification | null,
   tableCache: TableCache,
@@ -1231,6 +1216,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
         stands(check),
     );
   const unkeptByRun = new Map<string, { mindId: string; ids: Set<string> }>();
+  const openingTies = createOpeningTies();
   const capMap = <V>(map: Map<string, V>) => {
     while (map.size > TASKS_KEPT) {
       const oldest = map.keys().next().value;
@@ -1593,12 +1579,13 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             ...resultOf(sentence),
           };
         });
+        const readFrames = draw !== undefined && !perCellWorkbook && !verification?.sheets;
         const framed =
           frames.length > 0 ||
-          (draw !== undefined &&
-            !perCellWorkbook &&
-            !verification?.sheets &&
-            open.some((sentence) => contextOf(sentence.element).frame !== undefined));
+          (readFrames && open.some((sentence) => contextOf(sentence.element).frame !== undefined));
+        const opening =
+          frames.some((each) => each.opening !== undefined) ||
+          (readFrames && open.some(({ element }) => contextOf(element).frame?.opening));
         return {
           ok: true,
           value: {
@@ -1611,6 +1598,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                 .map(lineId),
             }),
             ...(framed && { framed: true }),
+            ...(opening && { opening: true }),
             ...(offer && !peek && { referenceOffer: offer }),
             ...(sheets.length > 0 && { sheets }),
             ...(framingSheets.length > 0 && { framingSheets }),
@@ -1966,7 +1954,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const isOpen = isPending(blocks, skipped, scope.reader, liveResolved, verified);
           const title = options.titleOf?.(mindId) ?? "";
           const contextOf = contextReader(verification, tableCache, title);
-          const framing = framingReader(title);
+          const framing = framingPartsReader(title);
+          const tieState = openingTies.stateFor(share, effectiveRunKey);
           const kept = given.get(task);
           const givenAt = kept?.givenAt;
           const taskLines = sentencesOf(
@@ -1994,14 +1983,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           // only when it was open before this report.
           const openIds = new Set(sentences.filter(isOpen).map(lineId));
           // Framing edits refuse only the sentences whose own framing changed, never the whole task (#3973).
-          const framingChanged = new Set<number>();
-          if (kept?.mindId === mindId) {
-            for (const { sentence, n, contextKey } of matches) {
-              if (contextKey !== contextKeyOf(contextOf(sentence.element))) {
-                framingChanged.add(n);
-              }
-            }
-          }
+          const framingChanged = openingTies.changedOnReport({
+            state: tieState,
+            matches,
+            judged,
+            isFileCheck: verification !== null,
+            hasKept: kept?.mindId === mindId,
+            liveContextKey: (sentence) => contextKeyOf(contextOf(sentence.element)),
+            framing,
+            owned: (sentence) => !share || share.held.get(lineId(sentence)) === task,
+          });
           let handoutEval: ResolvedWorkbookBasis | undefined;
           if (perCellWorkbook && verification && liveTables && liveBases && liveResolved) {
             const batchNewSkips = new Set<string>();
@@ -2349,7 +2340,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                         ),
                       }),
                   }
-                : { framing: framing(sentence.element) },
+                : { frame: framing(sentence.element).frame },
             });
             const { fullMark, givenChangeVal } = finishOutsideMark({
               ...resolved,
@@ -2448,6 +2439,14 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             !options.keepEvidence || allVersions.length === 0
               ? true
               : options.keepEvidence(mindId, allVersions).ok;
+          if (!verification)
+            openingTies.applyPlanned(
+              blocks,
+              tieState,
+              planned,
+              framing,
+              kept?.mindId === mindId ? matches : undefined,
+            );
 
           for (const item of planned) {
             if (item.kind === "unmark") {
@@ -2948,6 +2947,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       prevInvalidByRun.delete(runKey);
       unrepairedByRun.delete(runKey);
       unkeptByRun.delete(runKey);
+      openingTies.clearRun(runKey);
     },
   };
 }
