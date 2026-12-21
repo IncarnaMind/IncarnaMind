@@ -206,7 +206,6 @@ function CommandStepRow({
   const t = useT();
   const [expanded, setExpanded] = useState(false);
   const status = stepStatus(step, going);
-  const failed = status === "failed";
   const parts = commandStepParts(step, going, t);
   const fullLabel = parts.suffix ? `${parts.label}${parts.suffix}` : parts.label;
   const command = visible(step.action.value);
@@ -220,7 +219,7 @@ function CommandStepRow({
         data-by={step.by}
         data-kind="command"
         title={fullLabel}
-        className={`note-column-step-row${failed ? " note-column-step-row--failed" : ""}`}
+        className={`note-column-step-row${status === "failed" ? " note-column-step-row--failed" : ""}`}
       >
         <StepIcon kind={iconKind} />
         <span className="note-column-step-label">{parts.label}</span>
@@ -244,7 +243,7 @@ function CommandStepRow({
         title={fullLabel}
         onClick={() => setExpanded((was) => !was)}
         className={`note-column-step-row note-column-step-toggle${
-          failed ? " note-column-step-row--failed" : ""
+          status === "failed" ? " note-column-step-row--failed" : ""
         }`}
       >
         <StepIcon kind={iconKind} />
@@ -307,6 +306,7 @@ export function StepLine({
             action={step.action}
             by={step.by}
             going={going || step.going || step.stopped}
+            failed={failed}
             className="note-column-step-label"
           />
         }
@@ -398,9 +398,9 @@ const isUnaskedOwnRow = (row: GroupedStepRow) =>
   row.kind === "step" && row.step.kind === "own" && row.step.by === undefined;
 
 const isUnaskedOpenableCommand = (row: GroupedStepRow) =>
+  isUnaskedOwnRow(row) &&
   row.kind === "step" &&
   row.step.kind === "own" &&
-  row.step.by === undefined &&
   row.step.action.kind === "command" &&
   visible(row.step.action.value) !== "";
 

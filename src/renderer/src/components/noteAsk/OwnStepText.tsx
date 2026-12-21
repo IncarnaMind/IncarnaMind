@@ -1,29 +1,59 @@
+import { createContext, useContext } from "react";
 import type { NoteAction, NoteAnswered } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
 import { visible } from "../../visibleText";
 import { libraryLookText } from "./libraryLookWords";
 import { SLOT } from "./ownAskWords";
+import { ourToolStepText } from "./ownToolCardWords";
 
 const NOT_RUN: ReadonlySet<NoteAnswered> = new Set(["deny", "refused", "stopped", "closed"]);
+
+/** The Note currently in front, so step rows say "this note" only when it matches (#4850). */
+export const FrontMindContext = createContext<string | undefined>(undefined);
 
 /** A step of the AI's own, as one line: what it did, or didn't, and how its question was answered. */
 export function OwnStepText({
   action,
   by,
   going,
+  failed,
+  frontMindId,
   className,
 }: {
   action: NoteAction;
   by?: NoteAnswered | undefined;
   going?: boolean | undefined;
+  failed?: boolean | undefined;
+  frontMindId?: string | undefined;
   className: string;
 }) {
   const t = useT();
+  const front = useContext(FrontMindContext);
+  const resolvedFront = frontMindId ?? front;
   const tense = by && NOT_RUN.has(by) ? "didnt" : going ? "doing" : "did";
   const answered = by ? t(`ownAsk.by.${by}` as MessageKey) : null;
   if (action.library) {
     const text = libraryLookText(action.library, tense, t);
+    return (
+      <span
+        data-testid="own-step"
+        data-by={by}
+        className={`${className} own-step-parts`}
+        title={`${text}${answered ? ` · ${answered}` : ""}`}
+      >
+        <span className="own-step-fixed">{text}</span>
+        {answered && <span className="own-step-fixed own-step-by">{` · ${answered}`}</span>}
+      </span>
+    );
+  }
+  if (action.kind === "tool" && action.ourTool) {
+    const text = ourToolStepText(
+      t,
+      action.ourTool,
+      tense === "did" && failed ? "failed" : tense,
+      resolvedFront,
+    );
     return (
       <span
         data-testid="own-step"

@@ -1487,6 +1487,7 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
       server: GOOSE_NOTE_SERVER,
       value: "hand_over_file",
       input: [{ name: "path", value: "/Users/x/out.pptx" }],
+      ourTool: { tool: "hand_over_file" },
     });
 
     const fileCard = GOOSE_ACP_ASKS.question(
@@ -1530,6 +1531,7 @@ describe("Goose CLI over ACP v1 (#4049)", () => {
       server: GOOSE_NOTE_SERVER,
       value: "list_minds",
       input: [],
+      ourTool: { tool: "list_minds" },
     });
 
     // Item 1: pick Acts ("auto") -> shell ask 1 gets 0 cards; switch back to "default" -> ask 2 is a card.

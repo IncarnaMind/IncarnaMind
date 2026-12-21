@@ -115,19 +115,16 @@ async function outcomesOf(window: Page, mindId: string): Promise<string[]> {
 }
 
 async function ended(window: Page, mindId: string, before: number): Promise<void> {
-  const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
-        if (await consent.isVisible()) {
-          await pointAndClick(window, consent.getByTestId("consent-allow"));
-        }
         const outcomes = await outcomesOf(window, mindId);
         return outcomes.length > before && outcomes.at(-1) !== "working";
       },
       { timeout: 30_000 },
     )
     .toBe(true);
+  await expect(window.getByTestId("consent-dialog")).toBeHidden();
   const outcomes = await outcomesOf(window, mindId);
   expect(outcomes.at(-1)).toBe("landed");
 }

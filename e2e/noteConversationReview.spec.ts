@@ -547,10 +547,8 @@ test("unseen other-Note notices across Claude Code and Codex survive reload and 
     await pointAndClick(running.window, input());
     await running.window.keyboard.type("Check pier capacity");
     await running.window.keyboard.press("Enter");
-    const consent = running.window.getByTestId("consent-dialog");
-    await expect(consent).toBeVisible({ timeout: 20_000 });
-    await pointAndClick(running.window, consent.getByTestId("consent-allow"));
     await expect(group().getByTestId("note-ask-stop")).toBeVisible({ timeout: 20_000 });
+    await expect(running.window.getByTestId("consent-dialog")).toBeHidden();
 
     await openNoteById(running.window, noteC);
     await stepTo(1);

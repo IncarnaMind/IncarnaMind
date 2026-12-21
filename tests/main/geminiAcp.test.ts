@@ -599,7 +599,9 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
     for (const lang of ["en", "zh-CN"] as const) {
       expect(translate(lang, "consent.data.note-requests.gemini-cli")).toContain("~/.gemini");
       expect(translate(lang, "consent.data.own-ai-context.gemini-cli")).toContain("GEMINI.md");
-      expect(translate(lang, "agents.connect.background.gemini")).toContain("Gemini CLI");
+      expect(translate(lang, "agents.connect.noteRun", { agent: "Gemini CLI" })).toContain(
+        "Gemini CLI",
+      );
       expect(translate(lang, "agents.programs.consent.gemini")).toContain("Gemini CLI");
     }
     expect(translate("en", "consent.data.own-ai-context.gemini-cli")).toContain(
@@ -894,6 +896,7 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
       server: GEMINI_NOTE_SERVER,
       value: "hand_over_file",
       input: [{ name: "path", value: "/Users/x/out.pptx" }],
+      ourTool: { tool: "hand_over_file" },
     });
     expect(
       actionOfAcpTool(
@@ -932,7 +935,13 @@ describe("Gemini CLI ACP Note conversations (real 0.71.1 wire fixtures)", () => 
         GEMINI_NOTE_SERVER,
         { forCard: true },
       ),
-    ).toEqual({ kind: "tool", value: "list_minds", server: GEMINI_NOTE_SERVER, input: [] });
+    ).toEqual({
+      kind: "tool",
+      value: "list_minds",
+      server: GEMINI_NOTE_SERVER,
+      input: [],
+      ourTool: { tool: "list_minds" },
+    });
 
     // Item 1: pick Acts ("auto" -> yolo) gives 0 cards; switch back ("default") -> next ask is a card.
     const stdOptions = geminiAcpWire.shellAsk.permissionParams.options;

@@ -54,6 +54,7 @@ import {
   lastingWords,
   steersWords,
 } from "./ownAskWords";
+import { firstLine, shownOf, titleText } from "./ownToolCardWords";
 import {
   AllowReadyAnnouncement,
   commandNeedsMore,
@@ -71,40 +72,6 @@ export { OwnStepText, WaitingLine } from "./OwnStepText";
 export { ASKS_NOTHING };
 
 type Translate = ReturnType<typeof useT>;
-
-function titleText(t: Translate, action: NoteAction): string {
-  if (action.question) return t("ownAsk.title.question");
-  if (action.kind === "web") return t("ownAsk.title.web", { host: visible(action.host ?? "") });
-  if (action.kind === "tool") {
-    return t("ownAsk.title.tool", { tool: action.value, server: action.server ?? "" });
-  }
-  if (action.kind === "skill") return t("ownAsk.title.skill", { skill: visible(action.value) });
-  return t(`ownAsk.title.${action.kind === "other" ? "command" : action.kind}` as MessageKey);
-}
-
-/** The card's first line (#3942): who asks, and the kind of thing it wants to do. */
-function firstLine(t: Translate, action: NoteAction, agent: string): string {
-  if (action.question) return t("ownAsk.wants.question", { agent });
-  if (action.kind === "skill")
-    return t("ownAsk.wants.skill", { agent, skill: visible(action.value) });
-  return t(`ownAsk.wants.${action.kind === "other" ? "tool" : action.kind}` as MessageKey, {
-    agent,
-  });
-}
-
-/**
- * The thing itself, as its box shows it (#3942): what runs, exactly as it will, every character of
- * it seen; the path or address; a tool's or a skill's inputs, a line each. Null for what the card's
- * lines say.
- */
-function shownOf(action: NoteAction): string | null {
-  if (action.kind === "tool" || action.kind === "skill") {
-    if (!action.input?.length) return null;
-    return action.input.map(({ name, value }) => `${visible(name)}: ${visible(value)}`).join("\n");
-  }
-  if (action.kind === "search" || action.kind === "other") return null;
-  return visibleExactly(action.value).replace(/\n+$/, "");
-}
 
 /** `text` before its last word, and its last word with what follows it. */
 function lastWord(text: string, language: string): [string, string] {
@@ -1510,7 +1477,7 @@ function PlainCard({ question, agent, mindId, conversationId }: CardProps) {
         <div className="approval-head">
           <p id={titleId} className="approval-title">
             <span className="approval-title-text own-ask-headline">
-              {firstLine(t, action, agent)}
+              {firstLine(t, action, agent, mindId)}
             </span>
           </p>
           {facts && (
@@ -1999,7 +1966,7 @@ function FittedCard({ question, agent, mindId, conversationId }: CardProps) {
     ...(action.background ? [t("ownAsk.runs.background")] : []),
     ...(action.unsandboxed ? [t("ownAsk.runs.unsandboxed", { agent })] : []),
   ];
-  const line = firstLine(t, action, agent);
+  const line = firstLine(t, action, agent, mindId);
   const facts = factsWords(t, language, action, agent);
   const showable = shown !== null || content !== "";
   // A command of one line says nothing of its length: one line it wraps past its box is not "1 line".
@@ -2503,15 +2470,24 @@ const lastingSaid = ({ label, grants }: { label: string; grants: string | null }
   grants ? `${label} (${grants})` : label;
 
 /** What a screen reader hears as a question arrives, said by the live line it joins. */
-export function useAnnounce(question: NoteQuestion | undefined, agent: string): string {
+export function useAnnounce(
+  question: NoteQuestion | undefined,
+  agent: string,
+  mindId?: string,
+): string {
   const t = useT();
   const language = useLanguage();
   if (!question) return "";
   const { action } = question;
   return t("ownAsk.announce", {
     agent,
-    title: titleText(t, action),
-    value: action.kind === "tool" ? visible(action.server ?? "") : visibleExactly(action.value),
+    title: titleText(t, action, mindId),
+    value:
+      action.kind === "tool"
+        ? action.ourTool
+          ? t("ownAsk.facts.ourStep").replace(/[.。]+$/, "")
+          : visible(action.server ?? "")
+        : visibleExactly(action.value),
     answers: (question.options && question.options.length > 0
       ? question.options.map((each) => offeredOptionLabel(t, each))
       : question.answers.map((kind) =>

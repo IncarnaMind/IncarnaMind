@@ -848,6 +848,7 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       server: "incarnamind_note",
       value: "hand_over_file",
       input: [{ name: "path", value: "/Users/x/out.pptx" }],
+      ourTool: { tool: "hand_over_file" },
     });
     expect(
       card({
@@ -863,6 +864,7 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
         { name: "path", value: "/Users/x/report.pdf" },
         { name: "quote", value: "revenue grew" },
       ],
+      ourTool: { tool: "cite" },
     });
     expect(
       card({
@@ -926,6 +928,7 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       server: "incarnamind_note",
       value: "list_minds",
       input: [],
+      ourTool: { tool: "list_minds" },
     });
   });
 
