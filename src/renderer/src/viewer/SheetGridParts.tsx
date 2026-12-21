@@ -179,7 +179,14 @@ export function SheetDrawingsLayer({
           ? HEADER_HEIGHT + rows.start(drawing.to.row) + drawing.to.y
           : top + (drawing.size?.height ?? 0);
         const raised = drawing.from.row <= frozen.rows || drawing.from.column < frozen.columns;
-        if (!raised && (right < minX || left > maxX || bottom < minY || top > maxY)) return null;
+        if (
+          !raised &&
+          view.width > 0 &&
+          view.height > 0 &&
+          (right < minX || left > maxX || bottom < minY || top > maxY)
+        ) {
+          return null;
+        }
         return (
           <Drawing
             // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder

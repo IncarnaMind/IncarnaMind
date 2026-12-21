@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 import { formatNumber } from "../../../../core/documents/formats/numbers";
 import type { ChartData } from "../../../../core/documents/formats/officeChart";
-import { axisChart, type ChartArea, type ChartStyle, chartTextWidth } from "./axisChart";
+import { axisChart, type ChartArea, type ChartStyle } from "./axisChart";
+import { chartTextWidth } from "./chartLabels";
 
 /** Chart text: Office's default 10 pt, in CSS pixels, and its title's 14 pt. */
 const TEXT = 13.3;
@@ -107,6 +108,7 @@ export function OfficeChartView({
   /** Fallback name when a series has no title (`"Series 1"` / `"系列 1"`). */
   seriesLabel?: (index: number) => string;
 }) {
+  const clipId = useId();
   const style = chartStyle(chart);
   const { colour, size } = style;
   const pad = 8;
@@ -188,7 +190,7 @@ export function OfficeChartView({
 
   const plot = round
     ? roundChart(chart, { left, top, right, bottom }, style)
-    : axisChart(chart, { left, top, right, bottom }, style);
+    : axisChart(chart, { left, top, right, bottom }, style, clipId);
   return (
     <svg
       className={className}

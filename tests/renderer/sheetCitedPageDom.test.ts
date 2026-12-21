@@ -250,7 +250,7 @@ describe("SheetView real DOM capture regressions (#3963)", () => {
       ],
       parts: [{ name: "xl/drawings/drawing1.xml", data: drawingXml }],
     });
-    const interactive = await renderCapture(bytes, null, "148");
+    const interactive = await renderCapture(bytes, null, "100");
     expect(interactive.root.querySelectorAll('[data-testid="viewer-sheet-shape"]')).toHaveLength(1);
     await cleanup?.();
     cleanup = null;

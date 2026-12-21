@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Workbook } from "../../../core/documents/formats/grid";
-import type { ChartReadResult } from "../../../core/documents/formats/officeChart";
+import {
+  type ChartReadResult,
+  readChartWithFallback,
+} from "../../../core/documents/formats/officeChart";
 import type { SheetDrawing } from "../../../core/documents/formats/sheetLayout";
 import {
+  createWorkbookCellIndex,
+  createWorkbookChartResolver,
   MAX_CHART_PART_BYTES,
-  readWorkbookChart,
   type WorkedCellMap,
+  workbookColourContext,
 } from "../../../core/documents/formats/xlsxChartSource";
 import { openPackage, type ZipArchive } from "../../../core/documents/formats/zip";
 import type { SheetWorked } from "./WorkedValues";
@@ -98,14 +103,27 @@ export function useSheetCharts(
     };
   }, [bytes, parts]);
 
+  const hasCharts = parts.length > 0;
+  const cellIndex = useMemo(
+    () => (hasCharts ? createWorkbookCellIndex(workbook) : null),
+    [workbook, hasCharts],
+  );
+  const colourContext = useMemo(
+    () => (hasCharts ? workbookColourContext(workbook.layout?.themeXml) : null),
+    [workbook.layout?.themeXml, hasCharts],
+  );
+  const resolver = useMemo(
+    () => (cellIndex ? createWorkbookChartResolver(workbook, worked, cellIndex) : null),
+    [workbook, worked, cellIndex],
+  );
+
   return useMemo(() => {
     // Depend on xmlVersion so freshly read parts resolve immediately.
     void xmlVersion;
-    if (!bytes || parts.length === 0) return EMPTY_RESULTS;
+    if (!bytes || !resolver || !colourContext || parts.length === 0) return EMPTY_RESULTS;
     const cache = xmlCacheRef.current?.bytes === bytes ? xmlCacheRef.current.map : null;
     if (!cache) return EMPTY_RESULTS;
     const resolved = new Map<string, ChartReadResult>();
-    const themeXml = workbook.layout?.themeXml;
     for (const part of parts) {
       if (!cache.has(part)) continue;
       const xml = cache.get(part);
@@ -120,7 +138,7 @@ export function useSheetCharts(
         continue;
       }
       try {
-        resolved.set(part, readWorkbookChart(xml, workbook, worked, themeXml));
+        resolved.set(part, readChartWithFallback(xml, colourContext, { resolver }));
       } catch {
         resolved.set(part, {
           kind: "unsupported",
@@ -132,5 +150,5 @@ export function useSheetCharts(
       }
     }
     return resolved;
-  }, [bytes, parts, workbook, worked, xmlVersion]);
+  }, [bytes, parts, resolver, colourContext, xmlVersion]);
 }

@@ -1,5 +1,6 @@
 import { cloneElement, type ReactElement, type ReactNode } from "react";
 import type { ChartData } from "../../../../core/documents/formats/officeChart";
+import { chartTextWidth, fitLabel, planCategoryLabels } from "./chartLabels";
 import { axisScaleFor } from "./chartScale";
 
 /** How a chart's text and lines look: the file's own sizes, colours and number formats, else Office's. */
@@ -21,16 +22,17 @@ export interface ChartArea {
   bottom: number;
 }
 
-/** Roughly how wide a label is, for the space it takes: a chart isn't measured. */
-export const chartTextWidth = (text: string, size: number) => text.length * size * 0.55;
+const formatPercentFraction = (value: number) => {
+  const pct = Math.round(value * 100 * 1e6) / 1e6;
+  return `${Math.abs(pct) >= 1000 ? pct.toLocaleString("en-US") : pct}%`;
+};
 
-function fitLabel(text: string, maxWidth: number, size: number): string {
-  if (chartTextWidth(text, size) <= maxWidth) return text;
-  const maxChars = Math.max(2, Math.floor(maxWidth / (size * 0.55)) - 1);
-  return text.length > maxChars ? `${text.slice(0, maxChars).trimEnd()}…` : text;
-}
-
-export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle): ReactNode {
+export function axisChart(
+  chart: ChartData,
+  area: ChartArea,
+  style: ChartStyle,
+  clipId: string,
+): ReactNode {
   const horizontal = chart.kind === "bar";
   const stacked = chart.grouping === "stacked" || chart.grouping === "percentStacked";
   const percent = chart.grouping === "percentStacked";
@@ -43,7 +45,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
   const rawAt = (series: number, at: number): number | null => {
     const raw = chart.series[series]?.values[at] ?? null;
     if (raw === null) return blanks === "zero" || blanks === undefined ? 0 : null;
-    return percent ? (totals[at] ? (raw / (totals[at] as number)) * 100 : 0) : raw;
+    return percent ? (totals[at] ? raw / (totals[at] as number) : 0) : raw;
   };
   const valueAt = (series: number, at: number): number => rawAt(series, at) ?? 0;
 
@@ -73,7 +75,13 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
   if (!Number.isFinite(lowest)) lowest = 0;
   const scale = axisScaleFor(lowest, highest, chart.valueAxis);
   const ticks = scale.ticks;
-  const tickLabels = ticks.map((value) => (percent ? `${style.tick(value)}%` : style.tick(value)));
+  const tickLabels = ticks.map((value) =>
+    percent
+      ? chart.axisFormat
+        ? style.tick(value)
+        : formatPercentFraction(value)
+      : style.tick(value),
+  );
 
   const valueLabelWidth =
     Math.max(...tickLabels.map((label) => chartTextWidth(label, style.size))) + 8;
@@ -120,6 +128,25 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
 
   const parts: ReactElement[] = [];
   const push = (node: ReactElement) => parts.push(cloneElement(node, { key: parts.length }));
+  const plotted: ReactElement[] = [];
+  const pushPlot = (node: ReactElement) =>
+    plotted.push(cloneElement(node, { key: plotted.length }));
+  const dataLabels: ReactElement[] = [];
+  const pushLabel = (node: ReactElement) =>
+    dataLabels.push(cloneElement(node, { key: dataLabels.length }));
+
+  push(
+    <defs>
+      <clipPath id={clipId}>
+        <rect
+          x={plot.left}
+          y={plot.top}
+          width={plot.right - plot.left}
+          height={plot.bottom - plot.top}
+        />
+      </clipPath>
+    </defs>,
+  );
   ticks.forEach((value, at) => {
     const position = valuePos(value);
     if (chart.gridlines || value === 0) {
@@ -170,10 +197,19 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
     );
   });
 
-  const maxCategoryWidth = horizontal ? categoryLabelWidth - 8 : Math.max(24, bandSize - 6);
-  chart.categories.forEach((label, at) => {
+  const labelPlan = planCategoryLabels(
+    chart.categories,
+    horizontal,
+    bandSize,
+    horizontal ? plot.bottom - plot.top : plot.right - plot.left,
+    categoryLabelWidth,
+    style.size,
+    chart.categoryLabelSkip,
+  );
+  for (let at = 0; at < count; at += labelPlan.step) {
+    const label = chart.categories[at] ?? "";
     const middle = bandStart(at) + bandSize / 2;
-    const shown = fitLabel(label, maxCategoryWidth, style.size);
+    const shown = fitLabel(label, labelPlan.maxWidth, style.size);
     push(
       horizontal ? (
         <text
@@ -197,7 +233,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
         </text>
       ),
     );
-  });
+  }
 
   push(
     horizontal ? (
@@ -220,6 +256,8 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
       />
     ),
   );
+
+  const inScaleRange = (v: number) => v >= scale.min - 1e-9 && v <= scale.max + 1e-9;
 
   if (chart.kind === "column" || chart.kind === "bar") {
     const seriesCount = chart.series.length;
@@ -247,15 +285,22 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
         const b = valuePos(to);
         const fill = series.pointColours[at] ?? series.colour;
         const along = bandStart(at) + offset;
+        const pLo = horizontal
+          ? Math.max(plot.left, Math.min(a, b))
+          : Math.max(plot.top, Math.min(a, b));
+        const pHi = horizontal
+          ? Math.min(plot.right, Math.max(a, b))
+          : Math.min(plot.bottom, Math.max(a, b));
+        if (pHi <= pLo) return;
         const rect = horizontal
-          ? { x: Math.min(a, b), y: along, width: Math.abs(b - a), height: barSize }
-          : { x: along, y: Math.min(a, b), width: barSize, height: Math.abs(b - a) };
-        push(<rect {...rect} fill={fill} />);
-        if (chart.dataLabels && series.values[at] !== null) {
-          push(
+          ? { x: pLo, y: along, width: pHi - pLo, height: barSize }
+          : { x: along, y: pLo, width: barSize, height: pHi - pLo };
+        pushPlot(<rect {...rect} fill={fill} />);
+        if (chart.dataLabels && series.values[at] !== null && inScaleRange(to)) {
+          pushLabel(
             horizontal ? (
               <text
-                x={Math.max(a, b) + 4}
+                x={pHi + 4}
                 y={along + barSize / 2 + style.labelSize / 3}
                 fontSize={style.labelSize}
                 fill={style.labelColour}
@@ -265,7 +310,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
             ) : (
               <text
                 x={along + barSize / 2}
-                y={Math.min(a, b) - 4}
+                y={pLo - 4}
                 textAnchor="middle"
                 fontSize={style.labelSize}
                 fill={style.labelColour}
@@ -280,8 +325,8 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
   } else {
     const running = chart.categories.map(() => 0);
     chart.series.forEach((series, s) => {
-      const segments: [number, number, number][][] = [];
-      let current: [number, number, number][] = [];
+      const segments: [number, number, number, number][][] = [];
+      let current: [number, number, number, number][] = [];
       chart.categories.forEach((_, at) => {
         const raw = rawAt(s, at);
         if (raw === null && !stacked) {
@@ -297,7 +342,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
         const value = raw ?? 0;
         const level = stacked ? (running[at] as number) + value : value;
         if (stacked) running[at] = level;
-        current.push([bandStart(at) + bandSize / 2, valuePos(level), at]);
+        current.push([bandStart(at) + bandSize / 2, valuePos(level), at, level]);
       });
       if (current.length > 0) segments.push(current);
 
@@ -307,7 +352,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
           const first = points[0];
           const last = points[points.length - 1];
           if (first && last) {
-            push(
+            pushPlot(
               <path
                 d={`${line} L${last[0]} ${zero} L${first[0]} ${zero} Z`}
                 fill={series.colour}
@@ -317,7 +362,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
           }
         } else {
           if (points.length > 1) {
-            push(
+            pushPlot(
               <path
                 d={line}
                 fill="none"
@@ -327,13 +372,24 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
               />,
             );
           }
-          for (const [x, y] of points) {
-            push(<circle cx={x} cy={y} r={3.5} fill={series.colour} />);
+          const drawDots = series.markers !== false && (bandSize >= 10 || points.length === 1);
+          if (drawDots) {
+            for (const [x, y] of points) {
+              if (
+                x >= plot.left - 0.5 &&
+                x <= plot.right + 0.5 &&
+                y >= plot.top - 0.5 &&
+                y <= plot.bottom + 0.5
+              ) {
+                pushPlot(<circle cx={x} cy={y} r={3.5} fill={series.colour} />);
+              }
+            }
           }
         }
         if (chart.dataLabels) {
-          for (const [x, y, at] of points) {
-            push(
+          for (const [x, y, at, level] of points) {
+            if (!inScaleRange(level)) continue;
+            pushLabel(
               <text
                 x={x}
                 y={y - 8}
@@ -349,5 +405,7 @@ export function axisChart(chart: ChartData, area: ChartArea, style: ChartStyle):
       }
     });
   }
+  push(<g clipPath={`url(#${clipId})`}>{plotted}</g>);
+  if (dataLabels.length > 0) push(<g>{dataLabels}</g>);
   return <g>{parts}</g>;
 }

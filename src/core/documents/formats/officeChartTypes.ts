@@ -21,6 +21,8 @@ export interface ChartSeries {
   colour: string;
   /** Per-point colours (a pie's slices, or points coloured by hand). */
   pointColours: (string | null)[];
+  /** False when the file explicitly suppresses line markers (`<c:marker><c:symbol val="none"/>`). */
+  markers?: boolean;
 }
 
 export interface ChartAxisScale {
@@ -62,6 +64,8 @@ export interface ChartData {
   valueAxis?: ChartAxisScale;
   /** Category axis in reverse order (`orientation="maxMin"`). */
   categoryReversed?: boolean;
+  /** Explicit category-label interval (`<c:tickLblSkip val="N"/>`). */
+  categoryLabelSkip?: number;
   /** Whether serial dates in number formats use the 1904 epoch. */
   date1904?: boolean;
 }
@@ -83,6 +87,7 @@ export interface ChartValueResolver {
   resolveCategories(
     formula: string,
     plotVisOnly: boolean,
+    orientation?: "rows" | "columns",
   ): { labels: string[]; range: ChartSourceRange | null } | null;
   resolveValues(
     formula: string,
@@ -91,6 +96,8 @@ export interface ChartValueResolver {
     values: (number | null)[];
     formatCode: string | null;
     range: ChartSourceRange | null;
+    orientation?: "rows" | "columns";
+    unreadable?: boolean;
   } | null;
   sourceRangeOf(formula: string): ChartSourceRange | null;
 }
@@ -151,14 +158,15 @@ export function accentColour(index: number, context: ColourContext): string {
   return css({ r: rgb.r * factor, g: rgb.g * factor, b: rgb.b * factor, a: 1 });
 }
 
-export function cached(element: XmlElement | undefined): string[] {
+export function cached(element: XmlElement | undefined, maxPoints?: number): string[] {
   if (!element) return [];
   const count = numberAttr(descendants(element, "ptCount")[0], "val", 0);
-  const values: string[] = Array.from({ length: Math.min(count, MAX_CHART_POINTS + 1) }, () => "");
+  const length = maxPoints !== undefined ? Math.min(count, maxPoints + 1) : count;
+  const values: string[] = Array.from({ length }, () => "");
   const level = descendants(element, "lvl")[0] ?? element;
   for (const point of descendants(level, "pt")) {
     const index = numberAttr(point, "idx", values.length);
-    if (index > MAX_CHART_POINTS) continue;
+    if (maxPoints !== undefined && index > maxPoints) continue;
     values[index] = textOf(child(point, "v") ?? point);
   }
   return values;
@@ -267,6 +275,38 @@ export function defaultTextColour(context: ColourContext): string {
   const back = context.theme.colours[context.map.bg1 ?? "lt1"] ?? { r: 255, g: 255, b: 255 };
   const mix = (a: number, b: number) => a * 0.65 + b * 0.35;
   return css({ r: mix(text.r, back.r), g: mix(text.g, back.g), b: mix(text.b, back.b), a: 1 });
+}
+
+export function validateValueAxis(
+  axis: ChartAxisScale | undefined,
+  grouping: ChartData["grouping"],
+  series: readonly ChartSeries[],
+  strict: boolean,
+): { scale: ChartAxisScale | undefined; invalid: boolean } {
+  let valueAxis = axis;
+  if (valueAxis?.logBase !== undefined) {
+    const invalidLog =
+      valueAxis.logBase <= 1 ||
+      grouping === "stacked" ||
+      grouping === "percentStacked" ||
+      (valueAxis.min !== undefined && valueAxis.min <= 0) ||
+      series.some((s) => s.values.some((v) => v !== null && v <= 0));
+    if (invalidLog) {
+      if (strict) return { scale: undefined, invalid: true };
+      const { logBase: _drop, ...rest } = valueAxis;
+      valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
+    }
+  }
+  if (
+    valueAxis?.min !== undefined &&
+    valueAxis?.max !== undefined &&
+    valueAxis.min >= valueAxis.max
+  ) {
+    if (strict) return { scale: undefined, invalid: true };
+    const { min: _min, max: _max, ...rest } = valueAxis;
+    valueAxis = Object.keys(rest).length > 0 ? rest : undefined;
+  }
+  return { scale: valueAxis, invalid: false };
 }
 
 export function chartKindName(group: XmlElement | undefined): string | null {

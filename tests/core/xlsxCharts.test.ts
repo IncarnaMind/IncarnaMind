@@ -7,11 +7,14 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { describe, expect, test } from "vitest";
+import type { Workbook } from "../../src/core/documents/formats/grid";
 import { formatNumber } from "../../src/core/documents/formats/numbers";
 import { readChartWithFallback } from "../../src/core/documents/formats/officeChart";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";
 import {
+  createWorkbookCellIndex,
+  createWorkbookChartResolver,
   readWorkbookChart,
   readWorkbookChartPart,
   workbookColourContext,
@@ -390,5 +393,197 @@ describe("workbook charts (#2079)", () => {
     // Slide-mode call without resolver still reads cached values unchanged.
     const slideRes = readChartWithFallback(chartXml, workbookColourContext());
     expect(slideRes.kind).toBe("unsupported");
+  });
+
+  test("reads multi-level categories (multiLvlStrRef) from the level nearest the axis, vertically and horizontally", async () => {
+    // Vertical: A1:B3 has year in A and quarter in B; values run down C1:C3.
+    const vSheet = [
+      `<sheetData>`,
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>2025</t></is></c><c r="B1" t="inlineStr"><is><t>Q1</t></is></c><c r="C1"><v>10</v></c></row>`,
+      `<row r="2"><c r="B2" t="inlineStr"><is><t>Q2</t></is></c><c r="C2"><v>20</v></c></row>`,
+      `<row r="3"><c r="A3" t="inlineStr"><is><t>2026</t></is></c><c r="B3" t="inlineStr"><is><t>Q1</t></is></c><c r="C3"><v>30</v></c></row>`,
+      `</sheetData>`,
+    ].join("");
+    const vChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:multiLvlStrRef><c:f>Data!$A$1:$B$3</c:f></c:multiLvlStrRef></c:cat><c:val><c:numRef><c:f>Data!$C$1:$C$3</c:f></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    const vWb = await readWorkbook(
+      workbookWithChart({ sheetXml: vSheet, chartXml: vChart }),
+      undefined,
+      {},
+    );
+    const vRes = readWorkbookChart(vChart, vWb);
+    expect(vRes.kind).toBe("chart");
+    if (vRes.kind === "chart") {
+      expect(vRes.data.categories).toEqual(["Q1", "Q2", "Q1"]);
+      expect(vRes.data.series[0]?.values).toEqual([10, 20, 30]);
+    }
+
+    // Horizontal: A1:C2 has year in row 1 and quarter in row 2; values run across A3:C3.
+    const hSheet = [
+      `<sheetData>`,
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>2025</t></is></c><c r="C1" t="inlineStr"><is><t>2026</t></is></c></row>`,
+      `<row r="2"><c r="A2" t="inlineStr"><is><t>Q1</t></is></c><c r="B2" t="inlineStr"><is><t>Q2</t></is></c><c r="C2" t="inlineStr"><is><t>Q1</t></is></c></row>`,
+      `<row r="3"><c r="A3"><v>10</v></c><c r="B3"><v>20</v></c><c r="C3"><v>30</v></c></row>`,
+      `</sheetData>`,
+    ].join("");
+    const hChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:multiLvlStrRef><c:f>Data!$A$1:$C$2</c:f></c:multiLvlStrRef></c:cat><c:val><c:numRef><c:f>Data!$A$3:$C$3</c:f></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    const hWb = await readWorkbook(
+      workbookWithChart({ sheetXml: hSheet, chartXml: hChart }),
+      undefined,
+      {},
+    );
+    const hRes = readWorkbookChart(hChart, hWb);
+    expect(hRes.kind).toBe("chart");
+    if (hRes.kind === "chart") {
+      expect(hRes.data.categories).toEqual(["Q1", "Q2", "Q1"]);
+      expect(hRes.data.series[0]?.values).toEqual([10, 20, 30]);
+    }
+  });
+
+  test("parses worked formula values with custom units through the cell format, keeps pure text as 0, and rejects unreadable digit text", async () => {
+    const styles = [
+      `<numFmts count="4">`,
+      `<numFmt numFmtId="164" formatCode="0&quot; 人&quot;"/>`,
+      `<numFmt numFmtId="165" formatCode="0.0&quot;x&quot;"/>`,
+      `<numFmt numFmtId="166" formatCode="0.0,,&quot;M&quot;"/>`,
+      `<numFmt numFmtId="167" formatCode="0.0%"/>`,
+      `</numFmts>`,
+      `<fonts count="1"><font><sz val="11"/></font></fonts>`,
+      `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>`,
+      `<borders count="1"><border/></borders>`,
+      `<cellXfs count="5">`,
+      `<xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>`,
+      `<xf numFmtId="164" fontId="0" fillId="0" borderId="0"/>`,
+      `<xf numFmtId="165" fontId="0" fillId="0" borderId="0"/>`,
+      `<xf numFmtId="166" fontId="0" fillId="0" borderId="0"/>`,
+      `<xf numFmtId="167" fontId="0" fillId="0" borderId="0"/>`,
+      `</cellXfs>`,
+    ].join("");
+    const sheetXml = [
+      `<sheetData>`,
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>Headcount</t></is></c><c r="B1" s="1"><f>6+6</f></c></row>`,
+      `<row r="2"><c r="A2" t="inlineStr"><is><t>Multiple</t></is></c><c r="B2" s="2"><f>3/2</f></c></row>`,
+      `<row r="3"><c r="A3" t="inlineStr"><is><t>Revenue</t></is></c><c r="B3" s="3"><f>3200000</f></c></row>`,
+      `<row r="4"><c r="A4" t="inlineStr"><is><t>Share</t></is></c><c r="B4" s="4"><f>0.425</f></c></row>`,
+      `<row r="5"><c r="A5" t="inlineStr"><is><t>Note</t></is></c><c r="B5" s="0"><f>&quot;TBD&quot;</f></c></row>`,
+      `</sheetData>`,
+    ].join("");
+    const chartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:ser><c:idx val="0"/><c:cat><c:strRef><c:f>Data!$A$1:$A$5</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$5</c:f><c:numCache><c:ptCount val="5"/><c:pt idx="0"><c:v>99</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    const wb = await readWorkbook(workbookWithChart({ sheetXml, chartXml, styles }), undefined, {});
+    const worked = new Map<string, ReadonlyMap<number, string>>([
+      [
+        "Data",
+        new Map([
+          [cellIndex(1, 1), "12 人"],
+          [cellIndex(2, 1), "1.5x"],
+          [cellIndex(3, 1), "3.2M"],
+          [cellIndex(4, 1), "42.5%"],
+          [cellIndex(5, 1), "TBD"],
+        ]),
+      ],
+    ]);
+    const res = readWorkbookChart(chartXml, wb, worked);
+    expect(res.kind).toBe("chart");
+    if (res.kind === "chart") {
+      expect(res.data.series[0]?.values).toEqual([12, 1.5, 3_200_000, 0.425, 0]);
+    }
+
+    // A worked text holding a digit that cannot be read through its cell format must not become 0
+    // or fall back to stale cache: show the "data couldn't be read here" box instead.
+    const unreadableWorked = new Map<string, ReadonlyMap<number, string>>([
+      [
+        "Data",
+        new Map([
+          [cellIndex(1, 1), "12 人"],
+          [cellIndex(2, 1), "1.5x"],
+          [cellIndex(3, 1), "3.2M"],
+          [cellIndex(4, 1), "42.5%"],
+          [cellIndex(5, 1), "12 人"], // cell B5 has General format, so "12 人" cannot be inverted
+        ]),
+      ],
+    ]);
+    expect(readWorkbookChart(chartXml, wb, unreadableWorked)).toMatchObject({
+      kind: "unsupported",
+      reason: "no-data",
+      source: { sheet: "Data", top: 1, bottom: 5, left: 1, right: 1 },
+    });
+  });
+
+  test("reads 100% stacked axis format/max, tickLblSkip, and line marker suppression", async () => {
+    const sheetXml = `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Q1</t></is></c><c r="B1"><v>30</v></c><c r="C1"><v>70</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Q2</t></is></c><c r="B2"><v>60</v></c><c r="C2"><v>40</v></c></row></sheetData>`;
+    const pctChart = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="percentStacked"/><c:ser><c:idx val="0"/><c:cat><c:strRef><c:f>Data!$A$1:$A$2</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser><c:ser><c:idx val="1"/><c:val><c:numRef><c:f>Data!$C$1:$C$2</c:f></c:numRef></c:val></c:ser></c:barChart><c:catAx><c:tickLblSkip val="3"/></c:catAx><c:valAx><c:scaling><c:max val="1"/></c:scaling><c:numFmt formatCode="0%" sourceLinked="0"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+    const wb = await readWorkbook(
+      workbookWithChart({ sheetXml, chartXml: pctChart }),
+      undefined,
+      {},
+    );
+    const pctRes = readWorkbookChart(pctChart, wb);
+    expect(pctRes.kind).toBe("chart");
+    if (pctRes.kind === "chart") {
+      expect(pctRes.data.grouping).toBe("percentStacked");
+      expect(pctRes.data.axisFormat).toBe("0%");
+      expect(pctRes.data.valueAxis).toEqual({ max: 1 });
+      expect(pctRes.data.categoryLabelSkip).toBe(3);
+    }
+
+    const lineNoMarkers = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:f>Data!$A$1:$A$2</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Data!$B$1:$B$2</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    const lineRes = readWorkbookChart(lineNoMarkers, wb);
+    expect(lineRes.kind).toBe("chart");
+    if (lineRes.kind === "chart") {
+      expect(lineRes.data.series[0]?.markers).toBe(false);
+    }
+  });
+
+  test("shares one workbook cell index and resolver cleanly across 20 charts and worked-value refreshes", () => {
+    const cells = [];
+    for (let r = 1; r <= 200; r++) {
+      for (let c = 0; c < 10; c++) {
+        cells.push({
+          row: r,
+          column: c,
+          value: String(r * 10 + c),
+          raw: r * 10 + c,
+          numeric: true,
+        });
+      }
+    }
+    const workbook: Workbook = {
+      sheets: [
+        {
+          name: "Data",
+          rowCount: 200,
+          columnCount: 10,
+          cells,
+          merges: [],
+          columnWidths: [],
+        },
+      ],
+      truncated: false,
+      hiddenSheets: [],
+      rowsCut: [],
+      sheetsNotRead: [],
+      unreadable: [],
+    };
+    const index = createWorkbookCellIndex(workbook);
+    const context = workbookColourContext();
+    const resolverA = createWorkbookChartResolver(workbook, null, index);
+    const makeChart = (col: string) =>
+      `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$${col}$1:$${col}$5</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`;
+    const cols = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    for (let i = 0; i < 20; i++) {
+      const col = cols[i % cols.length] as string;
+      const res = readChartWithFallback(makeChart(col), context, { resolver: resolverA });
+      expect(res.kind).toBe("chart");
+      if (res.kind === "chart") expect(res.data.series[0]?.values[0]).toBe(10 + (i % cols.length));
+    }
+    // Reusing the same index with a new worked map picks up worked values without re-indexing.
+    const worked = new Map<string, ReadonlyMap<number, string>>([
+      ["Data", new Map([[cellIndex(1, 0), "999"]])],
+    ]);
+    workbook.sheets[0]?.cells.shift();
+    const freshIndex = createWorkbookCellIndex(workbook);
+    const resolverB = createWorkbookChartResolver(workbook, worked, freshIndex);
+    const resB = readChartWithFallback(makeChart("A"), context, { resolver: resolverB });
+    expect(resB.kind).toBe("chart");
+    if (resB.kind === "chart") expect(resB.data.series[0]?.values[0]).toBe(999);
   });
 });

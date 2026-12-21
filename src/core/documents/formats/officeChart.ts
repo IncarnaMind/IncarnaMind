@@ -37,6 +37,7 @@ import {
   type ReadChartOptions,
   readAxisScale,
   textStyle,
+  validateValueAxis,
 } from "./officeChartTypes";
 import { child, descendants, elements, local, parseXml, textOf, type XmlElement } from "./xml";
 
@@ -85,17 +86,25 @@ export function readChartWithFallback(
   const plot = chart && child(chart, "plotArea");
   if (!chart || !plot) return unsupported(null, null, "no-data", null);
 
+  const isWorkbook = resolver !== undefined;
   const explicitTitle = chartTitleOf(chart, resolver);
   const sourceFallback = firstSourceRange(plot, resolver);
   const chartGroups = elements(plot).filter((each) => /Chart$/.test(local(each.name)));
   const firstType = chartKindName(chartGroups[0]);
   const valAxes = elements(plot).filter((each) => local(each.name) === "valAx");
-  if (chartGroups.length !== 1 || valAxes.length > 1) {
+  let group: XmlElement | undefined;
+  if (isWorkbook) {
+    if (chartGroups.length !== 1 || valAxes.length > 1) {
+      return unsupported(explicitTitle, firstType, "unsupported-kind", sourceFallback);
+    }
+    group = chartGroups[0];
+  } else {
+    group = elements(plot).find((each) => local(each.name) in KINDS);
+  }
+  let kind = group ? KINDS[local(group.name)] : undefined;
+  if (!group || !kind) {
     return unsupported(explicitTitle, firstType, "unsupported-kind", sourceFallback);
   }
-  const group = chartGroups[0] as XmlElement;
-  let kind = KINDS[local(group.name)];
-  if (!kind) return unsupported(explicitTitle, firstType, "unsupported-kind", sourceFallback);
   if (kind === "column" && child(group, "barDir")?.attrs.val === "bar") kind = "bar";
   const groupingValue = child(group, "grouping")?.attrs.val;
   const grouping: ChartData["grouping"] =
@@ -112,6 +121,8 @@ export function readChartWithFallback(
   const date1904 = resolver?.date1904 === true;
 
   const allSeries = elements(group).filter((each) => local(each.name) === "ser");
+  const groupNoMarkers = kind === "line" && child(group, "marker")?.attrs.val === "0";
+  const maxPoints = isWorkbook ? MAX_CHART_POINTS : undefined;
   const varyAttribute = child(group, "varyColors")?.attrs.val;
   const varyColours = round
     ? varyAttribute !== "0"
@@ -129,33 +140,26 @@ export function readChartWithFallback(
     if (tx) {
       const txFormula = formulaIn(tx);
       const fromCell = txFormula && resolver ? resolver.resolveText(txFormula) : null;
-      name = fromCell ?? (cached(tx)[0] ?? textOf(descendants(tx, "v")[0] ?? tx)).trim();
-    }
-    const cat = child(ser, "cat");
-    if (categories.length === 0 && cat) {
-      const catFormula = formulaIn(cat);
-      const resolvedCat =
-        catFormula && resolver ? resolver.resolveCategories(catFormula, plotVisOnly) : null;
-      if (resolvedCat) {
-        categories = resolvedCat.labels;
-        sourceRange ??= resolvedCat.range;
-      } else {
-        categories = formatCachedCategories(cat, cached(cat), date1904);
-      }
+      name = fromCell ?? (cached(tx, maxPoints)[0] ?? textOf(descendants(tx, "v")[0] ?? tx)).trim();
     }
     const val = child(ser, "val");
     const valFormula = formulaIn(val);
     let values: (number | null)[] | null = null;
+    let valOrientation: "rows" | "columns" | undefined;
     if (valFormula && resolver) {
       const resolvedVal = resolver.resolveValues(valFormula, plotVisOnly);
       if (resolvedVal) {
+        if (resolvedVal.unreadable) {
+          return unsupported(explicitTitle, kind, "no-data", resolvedVal.range ?? sourceRange);
+        }
         values = resolvedVal.values;
+        valOrientation = resolvedVal.orientation;
         sourceRange = resolvedVal.range ?? sourceRange;
         if (!inferredFormat && resolvedVal.formatCode) inferredFormat = resolvedVal.formatCode;
       }
     }
     if (values === null) {
-      const rawCached = cached(val);
+      const rawCached = cached(val, maxPoints);
       if (rawCached.length === 0 && valFormula && resolver) {
         return unsupported(explicitTitle, kind, "no-data", sourceRange);
       }
@@ -165,8 +169,22 @@ export function readChartWithFallback(
       });
     }
     totalPoints += values.length;
-    if (totalPoints > MAX_CHART_POINTS) {
+    if (isWorkbook && totalPoints > MAX_CHART_POINTS) {
       return unsupported(explicitTitle, kind, "too-many-points", sourceRange);
+    }
+    const cat = child(ser, "cat");
+    if (categories.length === 0 && cat) {
+      const catFormula = formulaIn(cat);
+      const resolvedCat =
+        catFormula && resolver
+          ? resolver.resolveCategories(catFormula, plotVisOnly, valOrientation)
+          : null;
+      if (resolvedCat) {
+        categories = resolvedCat.labels;
+        sourceRange ??= resolvedCat.range;
+      } else {
+        categories = formatCachedCategories(cat, cached(cat, maxPoints), date1904);
+      }
     }
 
     const order = numberAttr(child(ser, "idx"), "val", index);
@@ -191,14 +209,18 @@ export function readChartWithFallback(
         pointColours[at] = pointFill.colour;
       }
     }
-    series.push({ name, values, colour, pointColours });
+    const markerEl = child(ser, "marker");
+    const markerSymbol = markerEl ? child(markerEl, "symbol")?.attrs.val : undefined;
+    const hideMarkers =
+      kind === "line" && (markerSymbol !== undefined ? markerSymbol === "none" : groupNoMarkers);
+    series.push({ name, values, colour, pointColours, ...(hideMarkers && { markers: false }) });
   }
 
   if (series.length === 0 || totalPoints === 0) {
     return unsupported(explicitTitle, kind, "no-data", sourceRange);
   }
   const hasAnyNumber = series.some((each) => each.values.some((v) => v !== null));
-  if (!hasAnyNumber && dispBlanksAs !== "zero") {
+  if (isWorkbook && !hasAnyNumber && dispBlanksAs !== "zero") {
     return unsupported(explicitTitle, kind, "no-data", sourceRange);
   }
 
@@ -217,39 +239,20 @@ export function readChartWithFallback(
 
   const valueAxisEl = valAxes[0];
   const categoryAxisEl = child(plot, "catAx") ?? child(plot, "dateAx");
-  const valueAxis = readAxisScale(valueAxisEl);
-  if (valueAxis?.logBase !== undefined) {
-    const invalidLog =
-      valueAxis.logBase <= 1 ||
-      grouping === "stacked" ||
-      grouping === "percentStacked" ||
-      (valueAxis.min !== undefined && valueAxis.min <= 0) ||
-      series.some((s) => s.values.some((v) => v !== null && v <= 0));
-    if (invalidLog) return unsupported(title, kind, "unsupported-axis", sourceRange);
-  }
-  if (
-    valueAxis?.min !== undefined &&
-    valueAxis?.max !== undefined &&
-    valueAxis.min >= valueAxis.max
-  ) {
-    return unsupported(title, kind, "unsupported-axis", sourceRange);
-  }
+  const validated = validateValueAxis(readAxisScale(valueAxisEl), grouping, series, isWorkbook);
+  if (validated.invalid) return unsupported(title, kind, "unsupported-axis", sourceRange);
+  const valueAxis = validated.scale;
   const categoryReversed =
     categoryAxisEl !== undefined &&
     child(child(categoryAxisEl, "scaling") ?? categoryAxisEl, "orientation")?.attrs.val ===
       "maxMin";
+  const skipRaw = Number(categoryAxisEl && child(categoryAxisEl, "tickLblSkip")?.attrs.val);
+  const categoryLabelSkip = Number.isInteger(skipRaw) && skipRaw >= 1 ? skipRaw : undefined;
 
-  const legendElement = child(chart, "legend");
-  const position = child(legendElement ?? chart, "legendPos")?.attrs.val ?? "r";
-  const legend: ChartData["legend"] = legendElement
-    ? position === "b"
-      ? "bottom"
-      : position === "t"
-        ? "top"
-        : position === "l"
-          ? "left"
-          : "right"
-    : null;
+  const legendEl = child(chart, "legend");
+  const pos = legendEl ? (child(legendEl, "legendPos")?.attrs.val ?? "r") : null;
+  const legend: ChartData["legend"] =
+    pos === "b" ? "bottom" : pos === "t" ? "top" : pos === "l" ? "left" : pos ? "right" : null;
   const labelEls = descendants(group, "dLbls");
   const showVal = labelEls.some((each) => child(each, "showVal")?.attrs.val === "1");
   const showPercent = labelEls.some((each) => child(each, "showPercent")?.attrs.val === "1");
@@ -286,10 +289,13 @@ export function readChartWithFallback(
       gridColour: lineColour(valueAxisEl && child(valueAxisEl, "majorGridlines"), context),
       axisColour: lineColour(categoryAxisEl, context),
       labelFormat: ownFormat(labelHolder) ?? sourceFormat,
-      axisFormat: ownFormat(valueAxisEl) ?? (axisSourceLinked ? sourceFormat : null),
-      ...(resolver !== undefined && { dispBlanksAs }),
+      axisFormat:
+        ownFormat(valueAxisEl) ??
+        (grouping !== "percentStacked" && axisSourceLinked ? sourceFormat : null),
+      ...(isWorkbook && { dispBlanksAs }),
       ...(valueAxis !== undefined && { valueAxis }),
       ...(categoryReversed && { categoryReversed: true }),
+      ...(categoryLabelSkip !== undefined && { categoryLabelSkip }),
       ...(date1904 && { date1904: true }),
     },
   };

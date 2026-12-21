@@ -3,15 +3,91 @@
  * (#2079): bar/line/pie geometry, axis bounds & log scale, blank handling (`gap`/`span`/`zero`),
  * reverse axes, fallback series labels, accessible `aria-label`, and unsupported-chart placeholder.
  */
-import { createElement } from "react";
+
+import { parseHTML } from "linkedom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test } from "vitest";
-import type { ChartData } from "../../src/core/documents/formats/officeChart";
+import { describe, expect, test, vi } from "vitest";
+import type { Workbook } from "../../src/core/documents/formats/grid";
+import type { ChartData, ChartReadResult } from "../../src/core/documents/formats/officeChart";
+import { cellIndex, type SheetDrawing } from "../../src/core/documents/formats/sheetLayout";
+import * as xlsxChartSource from "../../src/core/documents/formats/xlsxChartSource";
+import { chartTextWidth } from "../../src/renderer/src/viewer/charts/chartLabels";
 import { axisScaleFor } from "../../src/renderer/src/viewer/charts/chartScale";
 import { OfficeChartView } from "../../src/renderer/src/viewer/charts/OfficeChartView";
 import { SheetChartDrawing } from "../../src/renderer/src/viewer/SheetChartDrawing";
+import { useSheetCharts } from "../../src/renderer/src/viewer/useSheetCharts";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
+import { buildZip } from "../helpers/zip";
+
+interface PlotBox {
+  clipId: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function parseSvg(svgHtml: string) {
+  const { document } = parseHTML(`<!doctype html><html><body>${svgHtml}</body></html>`);
+  const svg = document.querySelector("svg");
+  if (!svg) throw new Error("Missing <svg> element");
+  return svg;
+}
+
+function parsePlotBox(svgHtml: string): PlotBox {
+  const svg = parseSvg(svgHtml);
+  const clip = svg.querySelector("clipPath");
+  const rect = clip?.querySelector("rect");
+  if (!clip || !rect) throw new Error("Missing plot clipPath rect in SVG");
+  const clipId = clip.getAttribute("id") ?? "";
+  const left = Number(rect.getAttribute("x"));
+  const top = Number(rect.getAttribute("y"));
+  const width = Number(rect.getAttribute("width"));
+  const height = Number(rect.getAttribute("height"));
+  return { clipId, left, top, right: left + width, bottom: top + height };
+}
+
+function parseClippedGroup(svgHtml: string, clipId: string) {
+  const svg = parseSvg(svgHtml);
+  const group = [...svg.querySelectorAll("g")].find(
+    (g) => g.getAttribute("clip-path") === `url(#${clipId})`,
+  );
+  if (!group) throw new Error(`Missing clipped group for #${clipId}`);
+  return group;
+}
+
+function parseRects(el: Element): { x: number; y: number; width: number; height: number }[] {
+  return [...el.querySelectorAll("rect")].map((r) => ({
+    x: Number(r.getAttribute("x")),
+    y: Number(r.getAttribute("y")),
+    width: Number(r.getAttribute("width")),
+    height: Number(r.getAttribute("height")),
+  }));
+}
+
+function parseCircles(el: Element): { cx: number; cy: number; r: number }[] {
+  return [...el.querySelectorAll("circle")].map((c) => ({
+    cx: Number(c.getAttribute("cx")),
+    cy: Number(c.getAttribute("cy")),
+    r: Number(c.getAttribute("r")),
+  }));
+}
+
+function parseTexts(
+  svgHtml: string,
+): { x: number; y: number; anchor: string | null; fontSize: number; text: string }[] {
+  const svg = parseSvg(svgHtml);
+  return [...svg.querySelectorAll("text")].map((t) => ({
+    x: Number(t.getAttribute("x") ?? "NaN"),
+    y: Number(t.getAttribute("y") ?? "NaN"),
+    anchor: t.getAttribute("text-anchor"),
+    fontSize: Number(t.getAttribute("font-size") ?? "13.3"),
+    text: t.textContent ?? "",
+  }));
+}
 
 const translator =
   (dict: Record<string, string>) =>
@@ -83,8 +159,9 @@ describe("OfficeChartView and SheetChartDrawing", () => {
     expect(html).toContain(">Cost by item<");
     expect(html).toContain(">$30,000.00<");
     expect(html).toContain(">Cost<");
-    // 4 bars + 1 legend swatch = 5 <rect> elements.
-    expect(html.match(/<rect /g)?.length).toBe(5);
+    // 4 bars inside the clipped plot group.
+    const plot = parsePlotBox(html);
+    expect(parseRects(parseClippedGroup(html, plot.clipId))).toHaveLength(4);
   });
 
   test("handles dispBlanksAs gap vs span and falls back to localized Series 1 / 系列 1", () => {
@@ -202,5 +279,420 @@ describe("OfficeChartView and SheetChartDrawing", () => {
     );
     expect(zhHtml).toContain("这类图表暂不在此显示。");
     expect(zhHtml).toContain("选中源单元格");
+  });
+
+  test("100% stacked chart with max=1 and 0% format works in fractions with one percent sign and bars inside the plot", () => {
+    const html = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          grouping: "percentStacked",
+          title: "Mix",
+          categories: ["Q1", "Q2"],
+          series: [
+            { name: "A", values: [30, 60], colour: "#4472C4", pointColours: [null, null] },
+            { name: "B", values: [70, 40], colour: "#ED7D31", pointColours: [null, null] },
+          ],
+          valueAxis: { max: 1 },
+          axisFormat: "0%",
+          labelFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    expect(html).not.toContain("%%");
+    for (const tick of ["0%", "20%", "40%", "60%", "80%", "100%"]) {
+      expect(html).toContain(`>${tick}<`);
+    }
+    const plot = parsePlotBox(html);
+    const bars = parseRects(parseClippedGroup(html, plot.clipId));
+    expect(bars).toHaveLength(4);
+    for (const bar of bars) {
+      expect(bar.y).toBeGreaterThanOrEqual(plot.top - 0.5);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(plot.bottom + 0.5);
+    }
+  });
+
+  test("clips bars, lines, areas and dots to the plot and starts stacked columns with min > 0 at the axis", () => {
+    // Max 150 with value 210: bar stops at plot.top and never enters the title.
+    const barMaxHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          grouping: "clustered",
+          title: "Capped",
+          categories: ["A", "B"],
+          series: [
+            { name: "S", values: [210, 120], colour: "#4472C4", pointColours: [null, null] },
+          ],
+          valueAxis: { min: 0, max: 150 },
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const barPlot = parsePlotBox(barMaxHtml);
+    const bars = parseRects(parseClippedGroup(barMaxHtml, barPlot.clipId));
+    expect(bars).toHaveLength(2);
+    expect(bars[0]?.y).toBeCloseTo(barPlot.top, 4);
+    for (const bar of bars) {
+      expect(bar.y).toBeGreaterThanOrEqual(barPlot.top - 0.5);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(barPlot.bottom + 0.5);
+    }
+
+    // Min 100 with a line at 80: line path is clipped by clipPath and out-of-range dot is omitted.
+    const lineMinHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "line",
+          grouping: "standard",
+          categories: ["A", "B", "C"],
+          series: [
+            {
+              name: "S",
+              values: [140, 80, 160],
+              colour: "#4472C4",
+              pointColours: [null, null, null],
+            },
+          ],
+          valueAxis: { min: 100, max: 200 },
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const linePlot = parsePlotBox(lineMinHtml);
+    const clippedLine = parseClippedGroup(lineMinHtml, linePlot.clipId);
+    expect(clippedLine.querySelectorAll("path")).toHaveLength(1);
+    const circles = parseCircles(clippedLine);
+    expect(circles).toHaveLength(2);
+    for (const dot of circles) {
+      expect(dot.cy).toBeGreaterThanOrEqual(linePlot.top - 0.5);
+      expect(dot.cy).toBeLessThanOrEqual(linePlot.bottom + 0.5);
+    }
+
+    // Min 100 with stacked columns: bars start at plot.bottom (the axis), never below it.
+    const stackedMinHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          grouping: "stacked",
+          categories: ["A", "B"],
+          series: [
+            { name: "Base", values: [120, 60], colour: "#4472C4", pointColours: [null, null] },
+            { name: "Top", values: [60, 80], colour: "#ED7D31", pointColours: [null, null] },
+          ],
+          valueAxis: { min: 100, max: 200 },
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const stackedPlot = parsePlotBox(stackedMinHtml);
+    const stackedBars = parseRects(parseClippedGroup(stackedMinHtml, stackedPlot.clipId));
+    // Category B's first series (0..60) is wholly below min=100 so omitted; 3 visible segments remain.
+    expect(stackedBars).toHaveLength(3);
+    for (const bar of stackedBars) {
+      expect(bar.y).toBeGreaterThanOrEqual(stackedPlot.top - 0.5);
+      expect(bar.y + bar.height).toBeLessThanOrEqual(stackedPlot.bottom + 0.5);
+    }
+  });
+
+  test("skips dense category labels cleanly (60 months, 365 days, tickLblSkip) with no adjacent overlap", () => {
+    const months = Array.from({ length: 60 }, (_, i) => {
+      const y = 2021 + Math.floor(i / 12);
+      const m = String((i % 12) + 1).padStart(2, "0");
+      return `${y}-${m}`;
+    });
+    const monthsHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "line",
+          grouping: "standard",
+          title: "60 Months",
+          categories: months,
+          series: [
+            {
+              name: "Monthly",
+              values: months.map((_, i) => 50 + (i % 12) * 5),
+              colour: "#4472C4",
+              pointColours: [],
+            },
+          ],
+          legend: null,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const plot60 = parsePlotBox(monthsHtml);
+    const xLabels60 = parseTexts(monthsHtml).filter(
+      (t) => t.anchor === "middle" && t.y > plot60.bottom,
+    );
+    expect(xLabels60.length).toBeGreaterThanOrEqual(4);
+    expect(xLabels60.length).toBeLessThan(15);
+    for (const lbl of xLabels60) expect(lbl.text).not.toContain("…");
+    for (let i = 1; i < xLabels60.length; i++) {
+      const prev = xLabels60[i - 1];
+      const curr = xLabels60[i];
+      if (!prev || !curr) continue;
+      const prevRight = prev.x + chartTextWidth(prev.text, prev.fontSize) / 2;
+      const currLeft = curr.x - chartTextWidth(curr.text, curr.fontSize) / 2;
+      expect(currLeft).toBeGreaterThanOrEqual(prevRight);
+    }
+
+    // 365 days: skipped labels never overlap, and 0 line markers drawn because points are < 10 px apart.
+    const days = Array.from({ length: 365 }, (_, i) => `D${String(i + 1).padStart(3, "0")}`);
+    const daysHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "line",
+          grouping: "standard",
+          title: null,
+          categories: days,
+          series: [
+            {
+              name: "Daily",
+              values: days.map((_, i) => 100 + Math.sin(i / 10) * 20),
+              colour: "#4472C4",
+              pointColours: [],
+            },
+          ],
+          legend: null,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const plot365 = parsePlotBox(daysHtml);
+    const xLabels365 = parseTexts(daysHtml).filter(
+      (t) => t.anchor === "middle" && t.y > plot365.bottom,
+    );
+    expect(xLabels365.length).toBeGreaterThanOrEqual(4);
+    expect(xLabels365.length).toBeLessThan(20);
+    for (let i = 1; i < xLabels365.length; i++) {
+      const prev = xLabels365[i - 1];
+      const curr = xLabels365[i];
+      if (!prev || !curr) continue;
+      const prevRight = prev.x + chartTextWidth(prev.text, prev.fontSize) / 2;
+      const currLeft = curr.x - chartTextWidth(curr.text, curr.fontSize) / 2;
+      expect(currLeft).toBeGreaterThanOrEqual(prevRight);
+    }
+    expect(parseCircles(parseClippedGroup(daysHtml, plot365.clipId))).toHaveLength(0);
+
+    // Explicit tickLblSkip=12 shows every 12th month.
+    const skipHtml = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "line",
+          grouping: "standard",
+          title: null,
+          categories: months,
+          series: [
+            {
+              name: "Monthly",
+              values: months.map((_, i) => i + 1),
+              colour: "#4472C4",
+              pointColours: [],
+            },
+          ],
+          categoryLabelSkip: 12,
+          legend: null,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const plotSkip = parsePlotBox(skipHtml);
+    const skipLabels = parseTexts(skipHtml)
+      .filter((t) => t.anchor === "middle" && t.y > plotSkip.bottom)
+      .map((t) => t.text);
+    expect(skipLabels).toEqual(["2021-01", "2022-01", "2023-01", "2024-01", "2025-01"]);
+  });
+
+  test("measures full-width Chinese labels and legend entries at 1 em so none overlap", () => {
+    const categories = [
+      "华东地区季度营收",
+      "华北地区季度营收",
+      "华南地区季度营收",
+      "西南地区季度营收",
+      "海外业务季度营收",
+    ];
+    const html = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "column",
+          grouping: "clustered",
+          title: "部门季度对比",
+          categories,
+          series: [
+            {
+              name: "甲部门",
+              values: [120, 95, 110, 85, 140],
+              colour: "#4472C4",
+              pointColours: [],
+            },
+            {
+              name: "乙部门",
+              values: [100, 115, 90, 95, 130],
+              colour: "#ED7D31",
+              pointColours: [],
+            },
+          ],
+          legend: "bottom",
+          textSize: 13.3,
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 280,
+      }),
+    );
+    const plot = parsePlotBox(html);
+    const texts = parseTexts(html);
+    const xLabels = texts.filter((t) => t.anchor === "middle" && t.y > plot.bottom && t.y < 250);
+    expect(xLabels).toHaveLength(5);
+    for (let i = 1; i < xLabels.length; i++) {
+      const prev = xLabels[i - 1];
+      const curr = xLabels[i];
+      if (!prev || !curr) continue;
+      const prevRight = prev.x + chartTextWidth(prev.text, prev.fontSize) / 2;
+      const currLeft = curr.x - chartTextWidth(curr.text, curr.fontSize) / 2;
+      expect(currLeft).toBeGreaterThanOrEqual(prevRight);
+    }
+
+    // Legend entries "甲部门" and "乙部门": first entry's full-width text ends well before second swatch.
+    const jia = texts.find((t) => t.text === "甲部门");
+    const yi = texts.find((t) => t.text === "乙部门");
+    expect(jia).toBeDefined();
+    expect(yi).toBeDefined();
+    if (jia && yi) {
+      const jiaRight = jia.x + 3 * jia.fontSize;
+      const swatch = yi.fontSize * 0.7;
+      const yiSwatchLeft = yi.x - 6 - swatch;
+      expect(yiSwatchLeft - jiaRight).toBeGreaterThanOrEqual(12);
+    }
+  });
+
+  test("suppresses line dots when series.markers is false even with wide point spacing", () => {
+    const html = renderToStaticMarkup(
+      createElement(OfficeChartView, {
+        chart: baseChart({
+          kind: "line",
+          grouping: "standard",
+          categories: ["Q1", "Q2", "Q3", "Q4"],
+          series: [
+            {
+              name: "Trend",
+              values: [10, 20, 15, 25],
+              colour: "#4472C4",
+              pointColours: [],
+              markers: false,
+            },
+          ],
+          axisFormat: null,
+        }),
+        width: 480,
+        height: 260,
+      }),
+    );
+    const plot = parsePlotBox(html);
+    expect(parseCircles(parseClippedGroup(html, plot.clipId))).toHaveLength(0);
+  });
+
+  test("useSheetCharts builds one cell index per workbook and one resolver per worked-values update across 20 charts", async () => {
+    const indexSpy = vi.spyOn(xlsxChartSource, "createWorkbookCellIndex");
+    const resolverSpy = vi.spyOn(xlsxChartSource, "createWorkbookChartResolver");
+    const { window: domWindow, document: domDocument } = parseHTML(
+      "<!doctype html><html><body></body></html>",
+    );
+    const prevWin = globalThis.window;
+    const prevDoc = globalThis.document;
+    const prevAct = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+    Object.assign(globalThis, {
+      window: domWindow,
+      document: domDocument,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    });
+    const host = domDocument.createElement("div");
+    domDocument.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      const zipEntries = Array.from({ length: 20 }, (_, i) => ({
+        name: `xl/charts/chart${i + 1}.xml`,
+        data: `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:val><c:numRef><c:f>Data!$A$1:$A$2</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx/></c:plotArea></c:chart></c:chartSpace>`,
+      }));
+      const bytes = new Uint8Array(buildZip(zipEntries));
+      const drawings: SheetDrawing[] = zipEntries.map((e, i) => ({
+        kind: "chart",
+        chartPart: e.name,
+        from: { row: i + 1, column: 0, x: 0, y: 0 },
+      }));
+      const workbook: Workbook = {
+        sheets: [
+          {
+            name: "Data",
+            rowCount: 2,
+            columnCount: 1,
+            cells: [{ row: 2, column: 0, value: "20", raw: 20, numeric: true }],
+            merges: [],
+            columnWidths: [],
+          },
+        ],
+        truncated: false,
+        hiddenSheets: [],
+        rowsCut: [],
+        sheetsNotRead: [],
+        unreadable: [],
+      };
+
+      let latest: ReadonlyMap<string, ChartReadResult> = new Map();
+      function Harness({ worked }: { worked: xlsxChartSource.WorkedCellMap | null }) {
+        latest = useSheetCharts(bytes, workbook, drawings, worked);
+        return null;
+      }
+
+      await act(async () => {
+        root.render(createElement(Harness, { worked: null }));
+      });
+      for (let wait = 0; wait < 20 && latest.size < 20; wait++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 25));
+        });
+      }
+      expect(latest.size).toBe(20);
+      expect(indexSpy).toHaveBeenCalledTimes(1);
+      expect(resolverSpy).toHaveBeenCalledTimes(1);
+
+      const worked = new Map<string, ReadonlyMap<number, string>>([
+        ["Data", new Map([[cellIndex(1, 0), "15"]])],
+      ]);
+      await act(async () => {
+        root.render(createElement(Harness, { worked }));
+      });
+      // Still only 1 cell index built for the workbook, and 1 new resolver for all 20 charts!
+      expect(indexSpy).toHaveBeenCalledTimes(1);
+      expect(resolverSpy).toHaveBeenCalledTimes(2);
+      const first = latest.get("xl/charts/chart1.xml");
+      expect(first?.kind).toBe("chart");
+      if (first?.kind === "chart") expect(first.data.series[0]?.values).toEqual([15, 20]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      Object.assign(globalThis, {
+        window: prevWin,
+        document: prevDoc,
+        IS_REACT_ACT_ENVIRONMENT: prevAct,
+      });
+      indexSpy.mockRestore();
+      resolverSpy.mockRestore();
+    }
   });
 });

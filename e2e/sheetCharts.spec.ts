@@ -112,6 +112,86 @@ function buildMultiChartWorkbook(): Buffer {
   });
 }
 
+function buildDenseAndChineseWorkbooks(): { months60: Buffer; zhColumns: Buffer } {
+  const anchor = (
+    c1: number,
+    r1: number,
+    c2: number,
+    r2: number,
+    id: number,
+    name: string,
+    rId: string,
+  ) =>
+    `<xdr:twoCellAnchor><xdr:from><xdr:col>${c1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${c2}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${r2}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="${id}" name="${name}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="${rId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+  const title = (t: string) =>
+    `<c:title><c:tx><c:rich><a:p xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>`;
+
+  const monthRows = [
+    `<row r="1"><c r="A1" t="inlineStr"><is><t>Month</t></is></c><c r="B1" t="inlineStr"><is><t>Output</t></is></c></row>`,
+    ...Array.from({ length: 60 }, (_, i) => {
+      const y = 2021 + Math.floor(i / 12);
+      const m = String((i % 12) + 1).padStart(2, "0");
+      const val = Math.round(120 + i * 1.4 + Math.sin(i / 3) * 18);
+      return `<row r="${i + 2}"><c r="A${i + 2}" t="inlineStr"><is><t>${y}-${m}</t></is></c><c r="B${i + 2}"><v>${val}</v></c></row>`;
+    }),
+  ].join("");
+  const monthsLineXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${title("60-Month Output Trend")}<c:plotArea><c:lineChart><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Series!$B$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>Series!$A$2:$A$61</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>Series!$B$2:$B$61</c:f></c:numRef></c:val></c:ser></c:lineChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const monthsDrawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${anchor(3, 1, 12, 19, 2, "60 Months", "rId1")}</xdr:wsDr>`;
+  const months60 = xlsxPackage({
+    sheets: [
+      {
+        name: "Series",
+        xml: `<sheetData>${monthRows}</sheetData><drawing r:id="rId1"/>`,
+        rels: rel("rId1", "drawing", "../drawings/drawing1.xml"),
+      },
+    ],
+    parts: [
+      { name: "xl/drawings/drawing1.xml", data: monthsDrawing },
+      {
+        name: "xl/drawings/_rels/drawing1.xml.rels",
+        data: relsXml(rel("rId1", "chart", "../charts/chart1.xml")),
+      },
+      { name: "xl/charts/chart1.xml", data: monthsLineXml },
+    ],
+  });
+
+  const zhNames = [
+    "华东地区季度营收",
+    "华北地区季度营收",
+    "华南地区季度营收",
+    "西南地区季度营收",
+    "海外业务季度营收",
+  ];
+  const zhRows = [
+    `<row r="1"><c r="A1" t="inlineStr"><is><t>大区</t></is></c><c r="B1" t="inlineStr"><is><t>甲部门</t></is></c><c r="C1" t="inlineStr"><is><t>乙部门</t></is></c></row>`,
+    ...zhNames.map(
+      (name, i) =>
+        `<row r="${i + 2}"><c r="A${i + 2}" t="inlineStr"><is><t>${name}</t></is></c><c r="B${i + 2}"><v>${[120, 95, 110, 85, 140][i]}</v></c><c r="C${i + 2}"><v>${[100, 115, 90, 95, 130][i]}</v></c></row>`,
+    ),
+  ].join("");
+  const zhChartXml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${title("各地区季度营收对比")}<c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>部门!$B$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>部门!$A$2:$A$6</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>部门!$B$2:$B$6</c:f></c:numRef></c:val></c:ser><c:ser><c:idx val="1"/><c:tx><c:strRef><c:f>部门!$C$1</c:f></c:strRef></c:tx><c:cat><c:strRef><c:f>部门!$A$2:$A$6</c:f></c:strRef></c:cat><c:val><c:numRef><c:f>部门!$C$2:$C$6</c:f></c:numRef></c:val></c:ser></c:barChart><c:catAx/><c:valAx><c:majorGridlines/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const zhDrawing = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">${anchor(3, 1, 11, 18, 2, "ZH Columns", "rId1")}</xdr:wsDr>`;
+  const zhColumns = xlsxPackage({
+    sheets: [
+      {
+        name: "部门",
+        xml: `<sheetData>${zhRows}</sheetData><drawing r:id="rId1"/>`,
+        rels: rel("rId1", "drawing", "../drawings/drawing1.xml"),
+      },
+    ],
+    parts: [
+      { name: "xl/drawings/drawing1.xml", data: zhDrawing },
+      {
+        name: "xl/drawings/_rels/drawing1.xml.rels",
+        data: relsXml(rel("rId1", "chart", "../charts/chart1.xml")),
+      },
+      { name: "xl/charts/chart1.xml", data: zhChartXml },
+    ],
+  });
+
+  return { months60, zhColumns };
+}
+
 let dataDir: string;
 let sources: string;
 test.beforeEach(async () => {
@@ -126,8 +206,13 @@ test.afterEach(async () => {
 test("draws Field Station Budget and multi-chart workbooks with accessible labels, Select source cells button, EN/ZH, light/dark, and 900 px width", async () => {
   const budgetPath = join(sources, "Field Station Budget.xlsx");
   const multiPath = join(sources, "Regional Charts.xlsx");
+  const monthsPath = join(sources, "Sixty Months Trend.xlsx");
+  const zhColsPath = join(sources, "Chinese Region Columns.xlsx");
+  const { months60, zhColumns } = buildDenseAndChineseWorkbooks();
   await copyFile(join(FIXTURES, "Field Station Budget.xlsx"), budgetPath);
   await writeFile(multiPath, buildMultiChartWorkbook());
+  await writeFile(monthsPath, months60);
+  await writeFile(zhColsPath, zhColumns);
 
   const { app, window } = await launchApp(dataDir);
   try {
@@ -156,8 +241,8 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
     await expect(budgetSvg).toHaveAttribute("aria-label", /Cost by item/);
     await expect(budgetSvg).toContainText("Cost by item");
     await expect(budgetSvg).toContainText("$30,000.00");
-    // 4 bars + 1 legend swatch = 5 rects (row 8 is hidden and excluded by plotVisOnly).
-    await expect(budgetSvg.locator("rect")).toHaveCount(5);
+    // 4 bars inside the clipped plot group (row 8 is hidden and excluded by plotVisOnly).
+    await expect(budgetSvg.locator("g[clip-path] rect")).toHaveCount(4);
 
     await snap(window, "charts-budget-en-light");
     if (SCREENSHOTS) {
@@ -220,6 +305,28 @@ test("draws Field Station Budget and multi-chart workbooks with accessible label
       await setWindowSize(app, window, 1280, 860);
       await snap(window, "charts-multi-en-dark");
     }
+
+    // 3. 60-month line chart in light theme: spaced x-axis labels, no markers (bandSize < 10).
+    await setAppearance(window, "light");
+    await setLanguage(window, "en");
+    await openAll(window);
+    await expect(documentInAll(window, "Sixty Months Trend")).toBeVisible({ timeout: 20_000 });
+    await openDocumentFromAll(window, "Sixty Months Trend");
+    const monthsSvg = viewer.getByTestId("viewer-sheet-chart").locator("svg");
+    await expect(monthsSvg).toContainText("60-Month Output Trend");
+    await expect(monthsSvg.locator("g[clip-path] circle")).toHaveCount(0);
+    await snap(window, "charts-60-months-light");
+
+    // 4. Five long Chinese column names + 甲部门/乙部门 legend in light theme: no overlaps.
+    await setLanguage(window, "zh-CN");
+    await openAll(window);
+    await expect(documentInAll(window, "Chinese Region Columns")).toBeVisible({ timeout: 20_000 });
+    await openDocumentFromAll(window, "Chinese Region Columns");
+    const zhSvg = viewer.getByTestId("viewer-sheet-chart").locator("svg");
+    await expect(zhSvg).toContainText("各地区季度营收对比");
+    await expect(zhSvg).toContainText("甲部门");
+    await expect(zhSvg).toContainText("乙部门");
+    await snap(window, "charts-zh-long-columns-light");
   } finally {
     await app.close();
   }
