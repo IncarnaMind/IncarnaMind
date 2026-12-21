@@ -51,22 +51,54 @@ export interface WorkWallOptions {
 }
 
 const NO_WALL = () => null;
+const NO_OWNERS: readonly string[] = [];
+
+export interface DiskFolderMeta {
+  readonly id: string;
+  readonly linkedFolderId: string;
+  readonly relativePath: string;
+}
+
+export interface LibraryFolderMeta {
+  readonly id: string;
+  readonly parentId?: string | null;
+  readonly keepInside: boolean;
+  readonly boundFolderId?: string | null;
+}
+
+export interface DiskFolderOwnership {
+  readonly diskById: ReadonlyMap<string, DiskFolderMeta>;
+  /** Deepest bound Library Folder ids owning `file` on disk (empty when none is bound above it). */
+  ownersOf(file: { linkedFolderId: string; relativeFolder: string }): readonly string[];
+  /** Distinct kept-inside walls among `ownersOf(file)`. */
+  wallsOf(file: { linkedFolderId: string; relativeFolder: string }): readonly string[];
+  /** Character length of the deepest bound disk folder owning `file`, or -1 if unowned. */
+  ownerDepthOf(file: { linkedFolderId: string; relativeFolder: string }): number;
+  /** First kept-inside wall among `ownersOf(file)`, or null. */
+  wallOf(file: { linkedFolderId: string; relativeFolder: string }): string | null;
+  /** Deepest bound Library Folder ids owning disk folder `diskId`. */
+  diskOwners(diskId: string): readonly string[];
+  /** Distinct kept-inside walls owning disk folder `diskId`. */
+  diskWalls(diskId: string): readonly string[];
+}
+
+interface BoundEntry {
+  readonly relativePath: string;
+  readonly owners: readonly string[];
+  readonly walls: readonly string[];
+}
 
 /**
- * Builds a single-snapshot lookup for the wall an unsupported file on disk sits behind (#4853):
- * reads Folders, walls and folders on disk once, returning a fast lookup that assigns each file
- * to the deepest folder on disk above it (or holding it) that a Library Folder is bound to, and
- * sits it behind that Folder's wall. Returns a constant null lookup without touching walls or
- * folders on disk when no Folder keeps its work inside.
+ * Builds a single-snapshot ownership lookup for folders on disk (#4866, #4863): assigns every
+ * file or disk folder to the deepest disk folder at or above it in the same Linked folder that
+ * one or more Library Folders are bound to, carrying all owning Library Folders and their walls.
  */
-export function createUnsupportedFileWalls(
-  folders: readonly { id: string; keepInside: boolean; boundFolderId?: string | null }[],
-  readDiskFolders: () =>
-    | readonly { id: string; linkedFolderId: string; relativePath: string }[]
-    | undefined,
-  readWalls: () => ReadonlyMap<string, string | null>,
-): (file: { linkedFolderId: string; relativeFolder: string }) => string | null {
-  if (!folders.some((folder) => folder.keepInside)) return NO_WALL;
+export function createDiskFolderOwnership(
+  folders: readonly LibraryFolderMeta[],
+  diskFolders: readonly DiskFolderMeta[],
+  walls: ReadonlyMap<string, string | null>,
+): DiskFolderOwnership {
+  const diskById = new Map<string, DiskFolderMeta>(diskFolders.map((disk) => [disk.id, disk]));
   const boundByDiskId = new Map<string, string[]>();
   for (const folder of folders) {
     if (!folder.boundFolderId) continue;
@@ -74,52 +106,82 @@ export function createUnsupportedFileWalls(
     if (list) list.push(folder.id);
     else boundByDiskId.set(folder.boundFolderId, [folder.id]);
   }
-  if (boundByDiskId.size === 0) return NO_WALL;
-  const walls = readWalls();
-  const diskFolders = readDiskFolders();
-  if (!diskFolders || diskFolders.length === 0) return NO_WALL;
-  const byLinked = new Map<string, { relativePath: string; wall: string | null }[]>();
-  let anyBoundWall = false;
+  const byLinked = new Map<string, BoundEntry[]>();
   for (const disk of diskFolders) {
-    const ids = boundByDiskId.get(disk.id);
-    if (!ids) continue;
-    let wall: string | null = null;
-    for (const id of ids) {
+    const owners = boundByDiskId.get(disk.id);
+    if (!owners) continue;
+    const entryWalls: string[] = [];
+    for (const id of owners) {
       const found = walls.get(id) ?? null;
-      if (found !== null) {
-        wall = found;
-        break;
-      }
+      if (found !== null && !entryWalls.includes(found)) entryWalls.push(found);
     }
-    if (wall !== null) anyBoundWall = true;
     const list = byLinked.get(disk.linkedFolderId);
-    const entry = { relativePath: disk.relativePath, wall };
+    const entry: BoundEntry = { relativePath: disk.relativePath, owners, walls: entryWalls };
     if (list) list.push(entry);
     else byLinked.set(disk.linkedFolderId, [entry]);
   }
-  if (!anyBoundWall) return NO_WALL;
   for (const list of byLinked.values()) {
     list.sort((a, b) => b.relativePath.length - a.relativePath.length);
   }
-  const cache = new Map<string, string | null>();
-  return (file) => {
+  const cache = new Map<string, BoundEntry | null>();
+  const match = (file: { linkedFolderId: string; relativeFolder: string }): BoundEntry | null => {
     const entries = byLinked.get(file.linkedFolderId);
     if (!entries) return null;
     const key = `${file.linkedFolderId}\0${file.relativeFolder}`;
     const cached = cache.get(key);
     if (cached !== undefined) return cached;
-    let wall: string | null = null;
+    let found: BoundEntry | null = null;
     for (const entry of entries) {
       if (
         entry.relativePath === "" ||
         file.relativeFolder === entry.relativePath ||
         file.relativeFolder.startsWith(`${entry.relativePath}/`)
       ) {
-        wall = entry.wall;
+        found = entry;
         break;
       }
     }
-    cache.set(key, wall);
-    return wall;
+    cache.set(key, found);
+    return found;
   };
+  const ownersOf = (file: { linkedFolderId: string; relativeFolder: string }) =>
+    match(file)?.owners ?? NO_OWNERS;
+  const wallsOf = (file: { linkedFolderId: string; relativeFolder: string }) =>
+    match(file)?.walls ?? NO_OWNERS;
+  const ownerDepthOf = (file: { linkedFolderId: string; relativeFolder: string }) =>
+    match(file)?.relativePath.length ?? -1;
+  const wallOf = (file: { linkedFolderId: string; relativeFolder: string }) =>
+    match(file)?.walls[0] ?? null;
+  const diskOwners = (diskId: string) => {
+    const disk = diskById.get(diskId);
+    return disk
+      ? ownersOf({ linkedFolderId: disk.linkedFolderId, relativeFolder: disk.relativePath })
+      : NO_OWNERS;
+  };
+  const diskWalls = (diskId: string) => {
+    const disk = diskById.get(diskId);
+    return disk
+      ? wallsOf({ linkedFolderId: disk.linkedFolderId, relativeFolder: disk.relativePath })
+      : NO_OWNERS;
+  };
+  return { diskById, ownersOf, wallsOf, ownerDepthOf, wallOf, diskOwners, diskWalls };
+}
+
+/**
+ * Builds a single-snapshot lookup for the wall an unsupported file on disk sits behind (#4853):
+ * returns a constant null lookup without touching walls or folders on disk when no Folder keeps
+ * its work inside.
+ */
+export function createUnsupportedFileWalls(
+  folders: readonly LibraryFolderMeta[],
+  readDiskFolders: () => readonly DiskFolderMeta[] | undefined,
+  readWalls: () => ReadonlyMap<string, string | null>,
+): (file: { linkedFolderId: string; relativeFolder: string }) => string | null {
+  if (!folders.some((folder) => folder.keepInside)) return NO_WALL;
+  if (!folders.some((folder) => Boolean(folder.boundFolderId))) return NO_WALL;
+  const walls = readWalls();
+  const diskFolders = readDiskFolders();
+  if (!diskFolders || diskFolders.length === 0) return NO_WALL;
+  const ownership = createDiskFolderOwnership(folders, diskFolders, walls);
+  return ownership.wallOf;
 }

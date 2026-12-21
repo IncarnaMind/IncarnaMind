@@ -3,7 +3,7 @@ import type { Language } from "../../../core/language";
 import { formatDateTime } from "../../../shared/dates";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import type { NoteState } from "../noteState";
-import { type CheckRow, healthSummary, type NoteHealth } from "./healthCounts";
+import { type CheckRow, checkRows, healthSummary, type NoteHealth } from "./healthCounts";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -37,6 +37,14 @@ export const wholeCheckStands = (
   health.unexamined.length === 0 &&
   health.unchecked.length === 0;
 
+const newestCheckAt = (health: Pick<NoteHealth, "checkedAt" | "lastCheckedAt">): string | null => {
+  const a = health.checkedAt;
+  const b = health.lastCheckedAt ?? null;
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+};
+
 export function cardStageOf({
   progress,
   state,
@@ -55,20 +63,22 @@ export function cardStageOf({
   if (progress) return { kind: "checking", ...progress };
   if (health.checking.length > 0) return { kind: "checking", words: null, done: 0, total: 0 };
   if (state === null) return null;
-  if ((!wholeCheck || problem) && state.notChecked > 0) {
-    const hadCheckAt = health.checkedAt ?? health.lastCheckedAt ?? null;
-    if (hadCheckAt !== null || health.edited.length > 0) {
+  const waiting = new Set(checkRows(health).find((each) => each.row === "toCheck")?.places ?? []);
+  if ((!wholeCheck || problem) && waiting.size > 0) {
+    const hadCheckAt = newestCheckAt(health);
+    const editedWaiting = new Set(health.edited.filter((pos) => waiting.has(pos))).size;
+    if (hadCheckAt !== null || editedWaiting > 0) {
       return {
         kind: "partly-checked",
         at: hadCheckAt,
-        edited: health.edited.length,
-        sentences: state.notChecked,
+        edited: editedWaiting,
+        sentences: waiting.size,
       };
     }
-    return { kind: "not-checked", sentences: state.notChecked, inRow: false };
+    return { kind: "not-checked", sentences: waiting.size, inRow: false };
   }
   // When the newest check ended, as Home and the Saved line say it.
-  const at = health.checkedAt;
+  const at = newestCheckAt(health);
   return allSupported(health, state, problem)
     ? { kind: "clean", at, sentences: health.supported }
     : { kind: "done", at };

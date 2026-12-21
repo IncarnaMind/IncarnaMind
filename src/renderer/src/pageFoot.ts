@@ -3,6 +3,10 @@ import { type RefObject, useLayoutEffect, useState } from "react";
 /** Marks a tab or viewer's bottom foot bar so floating toasts and pills always stand above it (#4853). */
 export const PAGE_FOOT_SELECTOR = "[data-page-foot], [data-deck-ask-foot]";
 
+/** Content subtrees where typing and list edits happen: never observed for foot changes (#4863). */
+const SKIP_SUBTREE_SELECTOR =
+  ".mind-scroller, .ProseMirror, [contenteditable], .review-slot, [data-testid='all-page']";
+
 const visibleFootOverlap = (
   foot: HTMLElement,
   horizontal: { left: number; right: number },
@@ -44,43 +48,165 @@ export function footClearanceIn(
   return clearance;
 }
 
-/** Live clearance above any visible page foot inside `anchor`'s containing block. */
+/** Clamps a floating bar's `bottom` offset so a tall foot never pushes it past `container`'s top. */
+export function clampedFootBottom(
+  clearance: number,
+  gap: number,
+  containerHeight: number,
+  floatingHeight: number,
+): number {
+  if (clearance <= 0) return 0;
+  const wanted = clearance + gap;
+  if (containerHeight <= 0) return wanted;
+  const ceiling = Math.max(gap, Math.floor(containerHeight - floatingHeight - gap));
+  return Math.min(wanted, ceiling);
+}
+
+/**
+ * Walks only the structural shell of `container` (stopping before editor/scroller subtrees) to
+ * collect the feet and the ancestor elements above them so typing, pastes and list changes inside
+ * a Note never trigger a MutationObserver or layout measurement (#4863).
+ */
+function collectFootShell(
+  container: HTMLElement,
+  keptParents: Set<HTMLElement>,
+): { feet: Set<HTMLElement>; ancestors: Set<HTMLElement> } {
+  const feet = new Set<HTMLElement>();
+  const ancestors = new Set<HTMLElement>([container]);
+
+  const walk = (node: HTMLElement) => {
+    for (const child of Array.from(node.children)) {
+      if (!(child instanceof HTMLElement)) continue;
+      if (child.matches(PAGE_FOOT_SELECTOR)) {
+        feet.add(child);
+        for (
+          let up: HTMLElement | null = child.parentElement;
+          up && up !== container;
+          up = up.parentElement
+        ) {
+          ancestors.add(up);
+          keptParents.add(up);
+        }
+        continue;
+      }
+      if (child.matches(SKIP_SUBTREE_SELECTOR)) continue;
+      ancestors.add(child);
+      walk(child);
+    }
+  };
+  walk(container);
+
+  // Drop parents of tabs that closed; keep connected parents whose foot went away so a returning foot is seen.
+  for (const parent of [...keptParents]) {
+    if (!parent.isConnected || !container.contains(parent)) keptParents.delete(parent);
+    else ancestors.add(parent);
+  }
+  return { feet, ancestors };
+}
+
+/**
+ * Watches only page feet and their structural shell ancestors inside `container`, unobserving
+ * closed tabs and removed feet automatically (#4863).
+ */
+export function watchPageFeet(
+  container: HTMLElement,
+  onMeasure: () => void,
+  extraResizeTargets: () => readonly Element[] = () => [],
+): () => void {
+  const observedResize = new Set<Element>();
+  const keptParents = new Set<HTMLElement>();
+  let observedMutateKey = "";
+  const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(onMeasure);
+  const mutated =
+    typeof MutationObserver === "undefined" ? null : new MutationObserver(() => sync());
+
+  const sync = () => {
+    const { feet, ancestors } = collectFootShell(container, keptParents);
+    if (resized) {
+      const nextResize = new Set<Element>([container, ...extraResizeTargets(), ...feet]);
+      for (const el of [...observedResize]) {
+        if (!nextResize.has(el) || !el.isConnected) {
+          resized.unobserve(el);
+          observedResize.delete(el);
+        }
+      }
+      for (const el of nextResize) {
+        if (el.isConnected && !observedResize.has(el)) {
+          resized.observe(el);
+          observedResize.add(el);
+        }
+      }
+    }
+    if (mutated) {
+      // Re-attach only when the watched shell set changes (e.g. a foot/tab mounted or closed).
+      const nextAncestors = [...ancestors].filter((el) => el.isConnected);
+      const nextFeet = [...feet].filter((el) => el.isConnected);
+      const key = `${nextAncestors.length}:${nextFeet.length}`;
+      const needsReattach =
+        observedMutateKey === "" ||
+        key !== observedMutateKey ||
+        nextAncestors.some((el) => !watchedSet.has(el)) ||
+        nextFeet.some((el) => !watchedFeet.has(el));
+      if (needsReattach) {
+        mutated.disconnect();
+        watchedSet.clear();
+        watchedFeet.clear();
+        for (const el of nextAncestors) {
+          mutated.observe(el, { childList: true });
+          watchedSet.add(el);
+        }
+        for (const foot of nextFeet) {
+          mutated.observe(foot, {
+            childList: true,
+            attributes: true,
+            attributeFilter: ["hidden", "style", "class"],
+          });
+          watchedFeet.add(foot);
+        }
+        observedMutateKey = key;
+      }
+    }
+    onMeasure();
+  };
+
+  const watchedSet = new Set<Element>();
+  const watchedFeet = new Set<Element>();
+  sync();
+  return () => {
+    resized?.disconnect();
+    mutated?.disconnect();
+    observedResize.clear();
+    watchedSet.clear();
+    watchedFeet.clear();
+    keptParents.clear();
+  };
+}
+
+/** Live clamped `bottom` offset (px, or 0 when no foot is visible) above any visible page foot. */
 export function usePageFootClearance(
   anchor: RefObject<HTMLElement | null>,
   enabled: boolean,
+  gap = 12,
 ): number {
-  const [clearance, setClearance] = useState(0);
+  const [bottom, setBottom] = useState(0);
   useLayoutEffect(() => {
-    const container = anchor.current?.parentElement;
-    if (!enabled || !container) {
-      setClearance(0);
+    const floating = anchor.current;
+    const container = floating?.parentElement;
+    if (!enabled || !floating || !container) {
+      setBottom(0);
       return;
     }
-    const observed = new Set<Element>();
-    const resized =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(() => setClearance(footClearanceIn(container)));
-    const syncObserved = () => {
-      if (resized) {
-        for (const foot of container.querySelectorAll(PAGE_FOOT_SELECTOR)) {
-          if (!observed.has(foot)) {
-            observed.add(foot);
-            resized.observe(foot);
-          }
-        }
-      }
-      setClearance(footClearanceIn(container));
+    const measure = () => {
+      const clearance = footClearanceIn(container);
+      const next = clampedFootBottom(
+        clearance,
+        gap,
+        container.getBoundingClientRect().height,
+        floating.getBoundingClientRect().height,
+      );
+      setBottom((current) => (current === next ? current : next));
     };
-    resized?.observe(container);
-    syncObserved();
-    const mutated =
-      typeof MutationObserver === "undefined" ? null : new MutationObserver(syncObserved);
-    mutated?.observe(container, { childList: true, subtree: true, attributes: true });
-    return () => {
-      resized?.disconnect();
-      mutated?.disconnect();
-    };
-  }, [anchor, enabled]);
-  return clearance;
+    return watchPageFeet(container, measure, () => [floating]);
+  }, [anchor, enabled, gap]);
+  return bottom;
 }

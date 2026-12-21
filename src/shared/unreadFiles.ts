@@ -472,33 +472,32 @@ export function unreadAskKey(
   linkedFolders: readonly Pick<LinkedFolder, "id" | "unsupportedFiles">[],
   library: Pick<LibrarySnapshot, "groups" | "assignments"> | null,
 ): string {
-  const holdingUnread = new Set(
-    linkedFolders.filter((each) => each.unsupportedFiles > 0).map((each) => each.id),
+  const holding = new Set(linkedFolders.filter((f) => f.unsupportedFiles > 0).map((f) => f.id));
+  const unreadDocs = documents.filter(
+    (d) =>
+      d.status === "failed" ||
+      d.status === "no-text" ||
+      d.unreadParts !== null ||
+      d.unreadPartsUnknown,
   );
-  const unreadDocuments = documents.filter(
-    (each) =>
-      each.status === "failed" ||
-      each.status === "no-text" ||
-      each.unreadParts !== null ||
-      each.unreadPartsUnknown,
+  const beside = documents.filter(
+    (d) => d.linkedFolderId !== null && holding.has(d.linkedFolderId),
   );
-  const besideUnread = documents.filter(
-    (each) => each.linkedFolderId !== null && holdingUnread.has(each.linkedFolderId),
+  const filedIn = new Map(
+    unreadDocs.length + beside.length > 0
+      ? library?.assignments.map((a) => [a.documentId, a.groupId ?? ""])
+      : [],
   );
-  const filedIn =
-    unreadDocuments.length + besideUnread.length > 0
-      ? new Map(library?.assignments.map((each) => [each.documentId, each.groupId ?? ""]))
-      : new Map<string, string>();
   return [
-    ...unreadDocuments.map(
-      (each) =>
-        `${each.id}:${each.status}:${each.failure?.reason ?? ""}:${each.fileStatus}:${
-          each.unreadParts ? JSON.stringify(each.unreadParts) : each.unreadPartsUnknown ? "?" : ""
-        }:${filedIn.get(each.id) ?? ""}`,
+    ...unreadDocs.map(
+      (d) =>
+        `${d.id}:${d.status}:${d.failure?.reason ?? ""}:${d.fileStatus}:${d.unreadParts ? JSON.stringify(d.unreadParts) : d.unreadPartsUnknown ? "?" : ""}:${filedIn.get(d.id) ?? ""}`,
     ),
-    ...linkedFolders.map((each) => `${each.id}:${each.unsupportedFiles}`),
+    ...linkedFolders.map((f) => `${f.id}:${f.unsupportedFiles}`),
     documents.length,
-    ...besideUnread.map((each) => `${each.id}>${filedIn.get(each.id) ?? ""}`),
-    ...(library?.groups.map((each) => `${each.id}>${each.parentId ?? ""}`) ?? []),
+    ...beside.map((d) => `${d.id}>${filedIn.get(d.id) ?? ""}`),
+    ...(library?.groups.map(
+      (g) => `${g.id}>${g.parentId ?? ""}:${Number(g.keepInside)}:${g.boundFolderId ?? ""}`,
+    ) ?? []),
   ].join("|");
 }

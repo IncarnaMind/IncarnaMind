@@ -1347,7 +1347,7 @@ export function createChecks(given: ChecksOptions) {
           content,
           input,
           scope,
-          unread: options.unread(check.wanted),
+          unread: options.unread(check.wanted, mindId),
           signal,
           select: (blocks) => selectedSentences(blocks, stretches),
           ownerOf: (blocks) => (input.part ? partOwner(blocks, input.part) : null),
@@ -1372,7 +1372,7 @@ export function createChecks(given: ChecksOptions) {
     if (read.sentences.length === 0) return { kind: "waiting", waiting: read.waiting };
 
     const startedAt = options.now().toISOString();
-    const unread = options.unread(check.wanted);
+    const unread = options.unread(check.wanted, mindId);
     let { waiting } = read;
     const queued = content.edit(mindId, (blocks: Y.XmlFragment) => {
       const again = selectedSentences(blocks, stretches);

@@ -88,6 +88,7 @@ import { pendingWaits, REPLY_WAIT_LIMIT_MS, waitingOnLimits } from "../runs/requ
 import { type PaceTimers, realTimers } from "../sources/pace";
 import { inFlow } from "../timing/flows";
 import { DOCUMENT_TOOLS, type ToolProviderKind } from "../tools";
+import type { AnswerUnreadPlace } from "../unreadFilesRule";
 import type { WorkWall } from "../workWall";
 import { contentHash, type NodeJSON, textAttribute, topLevelBlocks } from "./blocks";
 import { answerLanguage, whole } from "./calculations";
@@ -562,7 +563,7 @@ export interface DocumentsForAnswers
   /** The languages the Documents to search are in, the most common first, with how many are in each. */
   searchableLanguages(documentIds: readonly string[] | null): DocumentLanguage[];
   /** The Documents among these (null: every Document) whose text couldn't be read, or some of it. */
-  unread(documentIds: readonly string[] | null): UnreadFile[];
+  unread(documentIds: readonly string[] | null, place?: AnswerUnreadPlace): UnreadFile[];
   /** The Documents among these (null: every Document) whose text is still being read: nothing a search finds is from them yet. */
   reading(documentIds: readonly string[] | null): { name: string }[];
   search(
@@ -1076,15 +1077,14 @@ export function createAnswers(options: AnswersOptions) {
     // live transcript once it has one; without one it searches nothing.
     const callDocuments = helpDocuments === null ? ([] as string[]) : null;
     const scoped = callDocuments !== null || (input.scoped ?? input.documentIds !== null);
+    const docs = options.documents;
     const library: LibraryDocuments | undefined = outside
       ? undefined
-      : { total: options.documents.libraryCount(), unread: options.documents.unread(null) };
+      : { total: docs.libraryCount(), unread: docs.unread(null, input.conversation ?? home.place) };
     const coverageSized =
-      input.outside === true || callDocuments !== null
-        ? []
-        : options.documents.searchableBySize(input.documentIds);
+      outside || callDocuments !== null ? [] : docs.searchableBySize(input.documentIds);
     const asked =
-      input.outside === true || callDocuments !== null
+      outside || callDocuments !== null
         ? { each: false, main: null }
         : documentsAsked(context.question, () => coverageSized.map((each) => each.name));
     const coverage = asked.each || asked.main !== null ? coverageOf(asked, coverageSized) : null;

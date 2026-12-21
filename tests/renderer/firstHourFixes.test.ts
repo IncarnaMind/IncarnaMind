@@ -11,10 +11,13 @@ import { pickFiles } from "../../src/renderer/src/filePicker";
 import { footClearanceIn } from "../../src/renderer/src/pageFoot";
 import { translate } from "../../src/shared/i18n";
 
+let bridgeOverrides: Record<string, unknown> = {};
+
 const bridge = new Proxy(
   {},
   {
     get: (_target, name) => {
+      if (typeof name === "string" && name in bridgeOverrides) return bridgeOverrides[name];
       if (name === "getAiUseStatus") return async () => ({ entries: 0 });
       if (name === "on") return () => () => undefined;
       return async () => undefined;
@@ -41,6 +44,7 @@ function installDom() {
     Node: win.Node,
     Event: win.Event,
     MouseEvent: win.MouseEvent,
+    MutationObserver: win.MutationObserver,
     IS_REACT_ACT_ENVIRONMENT: true,
     ResizeObserver: class {
       observe() {}
@@ -55,6 +59,7 @@ function installDom() {
 }
 
 beforeEach(() => {
+  bridgeOverrides = {};
   installDom();
 });
 
@@ -443,5 +448,249 @@ describe("first-hour alpha.10 fixes (#4853)", () => {
     expect(translate("en", "skipped.next.unreadable")).toBe(
       "It couldn’t be opened: check that it opens, then add it again.",
     );
+  });
+
+  // protects=#4863: changing Folder never flashes the previous Folder's unread files while the new list is loading; fails_when=useUnreadFiles returns stale files from the previous scope
+  test("useUnreadFiles hides previous Folder's unread files immediately on Folder change (#4863)", async () => {
+    const { useUnreadFiles } = await import("../../src/renderer/src/unreadFiles");
+    let resolveSecond!: (files: UnreadFile[]) => void;
+    const secondPromise = new Promise<UnreadFile[]>((resolve) => {
+      resolveSecond = resolve;
+    });
+    let calls = 0;
+    bridgeOverrides.listUnreadFiles = () => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve([
+          {
+            id: "a",
+            name: "alpha.doc",
+            reason: "format",
+            extension: ".doc",
+            documentId: null,
+            pages: [],
+          },
+        ] satisfies UnreadFile[]);
+      }
+      return secondPromise;
+    };
+
+    let latest: UnreadFile[] = [];
+    function Probe({ folderId }: { folderId: string }) {
+      latest = useUnreadFiles({ folderIds: [folderId], tagIds: [], documentIds: [] });
+      return null;
+    }
+
+    act(() => {
+      root?.render(createElement(Probe, { folderId: "folder-a" }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest.map((f) => f.name)).toEqual(["alpha.doc"]);
+
+    // Switch to folder-b while its list is still pending: must immediately show nothing, never alpha.doc.
+    act(() => {
+      root?.render(createElement(Probe, { folderId: "folder-b" }));
+    });
+    expect(latest).toEqual([]);
+
+    await act(async () => {
+      resolveSecond([
+        {
+          id: "b",
+          name: "beta.doc",
+          reason: "format",
+          extension: ".doc",
+          documentId: null,
+          pages: [],
+        },
+      ]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(latest.map((f) => f.name)).toEqual(["beta.doc"]);
+  });
+
+  // protects=#4863: a Meeting's Transcript that can't be read is listed on All (and under Unfiled); fails_when=filterUnreadFiles drops Meeting Transcripts because All lists the Meeting Mind instead of the Transcript Document
+  test("allUnreadScope and filterUnreadFiles list unreadable Meeting Transcripts (#4863)", async () => {
+    const { allUnreadScope, filterUnreadFiles } = await import("../../src/renderer/src/allUnread");
+    const { NO_FOLDER_FILTER } = await import("../../src/renderer/src/allItems");
+    const meetingItem = {
+      key: "mind:m-1",
+      ref: { kind: "mind" as const, id: "m-1" },
+      name: "Weekly Standup",
+      kind: "meeting" as const,
+      folderId: null,
+      linkedFolderId: null,
+      placeId: null,
+      madeBy: null,
+      added: false,
+      contentHash: null,
+      canvasVersion: null,
+      addedAt: "2026-05-01T00:00:00.000Z",
+      changedAt: "2026-05-01T00:00:00.000Z",
+      meetingMs: 60_000,
+      status: null,
+    };
+    const docs = [{ id: "tr-1", meetingMindId: "m-1" }];
+    const scope = allUnreadScope(
+      new Set([NO_FOLDER_FILTER]),
+      new Set([NO_FOLDER_FILTER]),
+      [],
+      [],
+      [meetingItem],
+      docs,
+    );
+    expect(scope).toEqual({ folderIds: [], tagIds: [], documentIds: ["tr-1"] });
+
+    const unread: UnreadFile[] = [
+      {
+        id: "tr-1",
+        name: "Transcript.vtt",
+        reason: "damaged",
+        extension: null,
+        documentId: "tr-1",
+        pages: [],
+      },
+    ];
+    expect(
+      filterUnreadFiles(unread, {
+        shown: [meetingItem],
+        documents: docs,
+        batchIds: null,
+        filter: "all",
+        folderIds: new Set(),
+        kinds: new Set(),
+        search: "",
+      }).map((f) => f.name),
+    ).toEqual(["Transcript.vtt"]);
+  });
+
+  // protects=#4863: watchPageFeet watches only feet and their shell ancestors (typing/Enter/paste/list edits in a long Note measure nothing), reacts when a foot grows or leaves and returns, stops watching closed tabs, and clamps Saved line when foot exceeds container height; fails_when=editor edits trigger measurements, closed tabs stay observed, or a tall foot pushes PageFootToast off screen
+  test("pageFoot watches only feet/shell, measures nothing on Note edits, handles foot grow/remove/return and closed tabs, and clamps tall feet (#4863)", async () => {
+    const { clampedFootBottom, watchPageFeet } = await import("../../src/renderer/src/pageFoot");
+    expect(clampedFootBottom(600, 12, 500, 40)).toBe(448);
+    expect(clampedFootBottom(60, 12, 500, 40)).toBe(72);
+    expect(clampedFootBottom(0, 12, 500, 40)).toBe(0);
+
+    const observed = new Set<Element>();
+    const unobserved: Element[] = [];
+    const resizeCbs: (() => void)[] = [];
+    class StubResizeObserver {
+      constructor(cb: () => void) {
+        resizeCbs.push(cb);
+      }
+      observe(el: Element) {
+        observed.add(el);
+      }
+      unobserve(el: Element) {
+        observed.delete(el);
+        unobserved.push(el);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", StubResizeObserver);
+
+    const tab = document.createElement("div");
+    const row = document.createElement("div");
+    const col = document.createElement("div");
+    const scroller = document.createElement("div");
+    scroller.className = "mind-scroller";
+    const editor = document.createElement("div");
+    editor.className = "ProseMirror";
+    scroller.appendChild(editor);
+    const foot = document.createElement("div");
+    foot.setAttribute("data-page-foot", "");
+    col.append(scroller, foot);
+    row.appendChild(col);
+    tab.appendChild(row);
+    container.appendChild(tab);
+
+    let measures = 0;
+    const stop = watchPageFeet(tab, () => {
+      measures += 1;
+    });
+    expect(measures).toBe(1);
+    expect(observed.has(foot)).toBe(true);
+
+    // Typing, pressing Enter, pasting, and adding a list inside the Note must trigger ZERO measurements.
+    measures = 0;
+    for (let i = 0; i < 10; i += 1) {
+      const p = document.createElement("p");
+      p.textContent = `Paragraph ${i}`;
+      editor.appendChild(p);
+    }
+    const ul = document.createElement("ul");
+    ul.appendChild(document.createElement("li"));
+    editor.appendChild(ul);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(0);
+
+    // Foot grows -> ResizeObserver fires measure.
+    for (const cb of resizeCbs) cb();
+    expect(measures).toBe(1);
+
+    // Foot goes away -> measured and unobserved; foot comes back -> measured and re-observed.
+    measures = 0;
+    foot.remove();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(1);
+    expect(unobserved).toContain(foot);
+
+    measures = 0;
+    const foot2 = document.createElement("div");
+    foot2.setAttribute("data-page-foot", "");
+    col.appendChild(foot2);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(1);
+    expect(observed.has(foot2)).toBe(true);
+
+    // Closing the tab (removing its shell row) unobserves foot2 and stops measuring mutations inside it.
+    measures = 0;
+    row.remove();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(observed.has(foot2)).toBe(false);
+    measures = 0;
+    col.appendChild(document.createElement("div"));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(measures).toBe(0);
+
+    stop();
+  });
+
+  // protects=#4863: Settings -> Privacy does not render the "not available" wording while choices are still loading; fails_when=privacy.intro or privacy.aiUse.private appears when choices is null
+  test("PrivacySettings and AiUseSettings do not flash 'not available' wording while choices load (#4863)", async () => {
+    await setLanguage("en");
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { AiUseSettings } = await import("../../src/renderer/src/components/AiUseSettings");
+    const { PrivacySettings } = await import("../../src/renderer/src/components/PrivacySettings");
+
+    act(() => {
+      root?.render(createElement(AiUseSettings, { usageDataAvailable: null }));
+    });
+    expect(container.textContent).not.toContain(translate("en", "privacy.aiUse.private"));
+    expect(container.textContent).not.toContain(translate("en", "privacy.aiUse.private.usageData"));
+
+    act(() => {
+      root?.render(createElement(AiUseSettings, { usageDataAvailable: true }));
+    });
+    expect(container.textContent).toContain(translate("en", "privacy.aiUse.private.usageData"));
+
+    useAppStore.setState({ privacy: null });
+    const never = () => new Promise(() => {});
+    bridgeOverrides.listRegisteredDataFlows = never;
+    bridgeOverrides.listNetworkTraffic = never;
+    bridgeOverrides.getPrivacySettings = never;
+    bridgeOverrides.listTranscriptionServices = never;
+    act(() => {
+      root?.render(createElement(PrivacySettings));
+    });
+    expect(container.textContent).not.toContain(translate("en", "privacy.intro"));
+    expect(container.textContent).not.toContain(translate("en", "privacy.intro.usageData"));
+    expect(container.textContent).not.toContain(translate("en", "privacy.aiUse.private"));
   });
 });
