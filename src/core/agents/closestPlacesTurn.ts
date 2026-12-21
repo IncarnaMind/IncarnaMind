@@ -114,8 +114,7 @@ export function startClosestPlacesForTurn(
     if (cancelled || !layoutDone || snapshot === null) return null;
     const saved = deps.savedLayout();
     const liveReach = deps.reachNow?.() ?? input.reach;
-    const result = resolveClosestPlaces(snapshot, saved, liveReach, deps, limit);
-    return result.places.length > 0 ? result : null;
+    return resolveClosestPlaces(snapshot, saved, liveReach, deps, limit);
   };
 
   void Promise.resolve()
@@ -136,8 +135,10 @@ export function startClosestPlacesForTurn(
           error: error instanceof Error ? error.name : "unknown",
         });
         snapshot = {
+          mindId: input.mindId,
           candidates: [],
-          unsearchedCount: 0,
+          searchedDocumentIds: new Set(),
+          searchedMindIds: new Set(),
           durationMs: Math.max(0, now() - startedAt),
         };
       },
@@ -149,7 +150,8 @@ export function startClosestPlacesForTurn(
     },
 
     peekIfReady() {
-      return resolveNow();
+      const result = resolveNow();
+      return result && result.places.length > 0 ? result : null;
     },
 
     takeIfReady() {
@@ -163,11 +165,12 @@ export function startClosestPlacesForTurn(
         });
         return null;
       }
-      const result = resolveNow();
+      const resolved = resolveNow();
+      const result = resolved && resolved.places.length > 0 ? resolved : null;
       logOnce({
         ready: true,
         places: result?.places.length ?? 0,
-        unsearched: snapshot.unsearchedCount,
+        unsearched: resolved?.unsearchedCount ?? 0,
         durationMs: Math.round(snapshot.durationMs),
       });
       return result;
@@ -216,7 +219,7 @@ export function createClosestPlacesStarter(
         ...(deps.speakersOf && { speakersOf: deps.speakersOf }),
         ...(deps.readFallbackPassages && { readFallbackPassages: deps.readFallbackPassages }),
         ...(deps.currentDocumentHash && { currentDocumentHash: deps.currentDocumentHash }),
-        readNoteText: deps.readNoteText,
+        readNoteCopy: deps.readNoteCopy,
         savedLayout: () => deps.savedLayout(request.conversationId),
         reachNow: reachAt,
         ...(deps.log && { log: deps.log }),

@@ -29,6 +29,7 @@ export interface ClosestMindBlockHit {
 export interface ClosestMindBlocksResult {
   readonly hits: readonly ClosestMindBlockHit[];
   readonly unsearchedMinds: number;
+  readonly searchedMindIds: readonly string[];
 }
 
 /** Each Mind's best Block for an FTS5 query, best Mind first. */
@@ -100,14 +101,27 @@ export function searchScopedMindBlocks(
   query: string,
   mindIds: readonly string[],
   limit: number,
-  unsearchedMinds = 0,
+  unsearchedMindIds: ReadonlySet<string> = new Set(),
 ): ClosestMindBlocksResult {
-  if (mindIds.length === 0 || limit <= 0) return { hits: [], unsearchedMinds };
+  const unsearchedMinds = unsearchedMindIds.size;
+  if (mindIds.length === 0 || limit <= 0) {
+    return { hits: [], unsearchedMinds, searchedMindIds: [] };
+  }
+  const scopedIds = [...new Set(mindIds)];
+  const searchedMindIds = db
+    .all<{ id: string }>(
+      `SELECT id FROM minds
+       WHERE id ${IN} AND deleted_at IS NULL AND kind = 'mind'`,
+      [JSON.stringify(scopedIds)],
+    )
+    .map((row) => row.id)
+    .filter((id) => !unsearchedMindIds.has(id));
   const terms = keywordTerms(query);
   const match = keywordQuery(query);
-  if (!match || terms.length === 0) return { hits: [], unsearchedMinds };
+  if (!match || terms.length === 0 || searchedMindIds.length === 0) {
+    return { hits: [], unsearchedMinds, searchedMindIds };
+  }
 
-  const scopedIds = [...new Set(mindIds)];
   const rows = db.all<{
     mind_id: string;
     block_id: string;
@@ -127,9 +141,9 @@ export function searchScopedMindBlocks(
        AND b.mind_id ${IN}
      ORDER BY score, b.position, b.seq
      LIMIT ?`,
-    [match, JSON.stringify(scopedIds), BigInt(Math.max(limit * 4, 20))],
+    [match, JSON.stringify(searchedMindIds), BigInt(Math.max(limit * 4, 20))],
   );
-  if (rows.length === 0) return { hits: [], unsearchedMinds };
+  if (rows.length === 0) return { hits: [], unsearchedMinds, searchedMindIds };
 
   const totalBlocks = Number(
     db.get<{ c: number }>("SELECT count(*) AS c FROM mind_blocks WHERE deleted_at IS NULL")?.c ?? 0,
@@ -143,7 +157,7 @@ export function searchScopedMindBlocks(
         queryTermCount: terms.length,
         bm25Score: row.score,
         corpusRows: totalBlocks,
-        scopedDocuments: scopedIds.length,
+        scopedDocuments: searchedMindIds.length,
       })
     ) {
       continue;
@@ -162,5 +176,5 @@ export function searchScopedMindBlocks(
     });
     if (hits.length >= limit) break;
   }
-  return { hits, unsearchedMinds };
+  return { hits, unsearchedMinds, searchedMindIds };
 }

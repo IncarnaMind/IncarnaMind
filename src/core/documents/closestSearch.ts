@@ -40,6 +40,7 @@ export interface ClosestPassageHit {
 export interface ClosestPassagesResult {
   readonly hits: readonly ClosestPassageHit[];
   readonly unsearchedDocuments: number;
+  readonly searchedDocumentIds: readonly string[];
 }
 
 interface ScopedKeywordHit {
@@ -166,19 +167,20 @@ function loadPassages(db: Database, seqs: readonly number[]): Map<number, Passag
   return new Map(rows.map((row) => [row.seq, row]));
 }
 
-function countUnsearched(db: Database, documentIds: readonly string[]): number {
-  if (documentIds.length === 0) return 0;
-  const row = db.get<{ live: number; ready: number | null }>(
-    `SELECT count(*) AS live,
-       sum(CASE WHEN d.file_status <> 'missing' AND d.processing_version != 0
+function readinessOf(
+  db: Database,
+  documentIds: readonly string[],
+): { live: number; readyIds: string[] } {
+  if (documentIds.length === 0) return { live: 0, readyIds: [] };
+  const rows = db.all<{ id: string; ready: number }>(
+    `SELECT d.id, CASE WHEN d.file_status <> 'missing' AND d.processing_version != 0
          AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-         THEN 1 ELSE 0 END) AS ready
+         THEN 1 ELSE 0 END AS ready
      FROM documents d
      WHERE d.deleted_at IS NULL AND d.id IN (SELECT value FROM json_each(?))`,
     [JSON.stringify([...new Set(documentIds)])],
   );
-  if (!row) return 0;
-  return Math.max(0, Number(row.live) - Number(row.ready ?? 0));
+  return { live: rows.length, readyIds: rows.filter((r) => r.ready === 1).map((r) => r.id) };
 }
 
 export async function searchClosestPassages(deps: {
@@ -192,12 +194,19 @@ export async function searchClosestPassages(deps: {
   searchVectors(query: Float32Array, limit: number, documentIds?: readonly string[]): VectorHit[];
 }): Promise<ClosestPassagesResult> {
   const { db, query, documentIds, limit } = deps;
+  const inputReadiness = readinessOf(db, documentIds);
   if (documentIds.length === 0 || query.trim() === "" || limit <= 0) {
-    return { hits: [], unsearchedDocuments: countUnsearched(db, documentIds) };
+    return {
+      hits: [],
+      unsearchedDocuments: Math.max(0, inputReadiness.live - inputReadiness.readyIds.length),
+      searchedDocumentIds: [],
+    };
   }
-  const unsearchedDocuments = countUnsearched(db, documentIds);
   const scope = deps.searchScope(documentIds, false) ?? [];
-  if (scope.length === 0) return { hits: [], unsearchedDocuments };
+  const scopeSet = new Set(scope);
+  const searchedDocumentIds = inputReadiness.readyIds.filter((id) => scopeSet.has(id));
+  const unsearchedDocuments = Math.max(0, inputReadiness.live - searchedDocumentIds.length);
+  if (scope.length === 0) return { hits: [], unsearchedDocuments, searchedDocumentIds: [] };
 
   // When scope covers every non-missing Document, skip the json_each join without widening reach.
   const allNonMissing =
@@ -242,7 +251,7 @@ export async function searchClosestPassages(deps: {
   const closeVector = filterCloseVectorHits(rawVector);
 
   if (closeKeyword.length === 0 && closeVector.length === 0) {
-    return { hits: [], unsearchedDocuments };
+    return { hits: [], unsearchedDocuments, searchedDocumentIds };
   }
 
   const keywordScoreBySeq = new Map(closeKeyword.map((each) => [each.seq, each.score]));
@@ -277,7 +286,7 @@ export async function searchClosestPassages(deps: {
       vectorScore: vectorScoreBySeq.get(seq) ?? null,
     });
   }
-  return { hits, unsearchedDocuments };
+  return { hits, unsearchedDocuments, searchedDocumentIds };
 }
 
 /** Factory used by `createDocuments` for local scoped closest-Passage search (#4854). */

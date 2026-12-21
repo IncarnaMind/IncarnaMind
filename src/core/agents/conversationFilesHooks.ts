@@ -5,6 +5,7 @@ import type { Document, Mind, SearchScope, TranscriptSpeakers } from "../api";
 import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
+import type { NoteMarkdownCopy } from "./closestPlaces";
 import { type ClosestPlacesCoreDeps, wireClosestPlaces } from "./closestPlacesWiring";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
@@ -84,6 +85,10 @@ export function createCoreConversationFilesHooks(
       mindId: string,
       footnote: (attributes: Record<string, unknown>) => Footnote,
     ): string;
+    mindMarkdownCopy?(
+      mindId: string,
+      footnote: (attributes: Record<string, unknown>) => Footnote,
+    ): NoteMarkdownCopy;
     nowMs?: () => number;
     activeConversationIds?: () => ReadonlySet<string>;
     /** Whether a program may hold copies now: consent given and Local mode off. */
@@ -208,7 +213,14 @@ export function createCoreConversationFilesHooks(
     sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   if (sync && store && !deps.lifetime?.aborted)
     void removeTypedOnlyAtStart(store, deps.db, sync, deps.adapters.log);
-  const startClosestPlaces = wireClosestPlaces(deps, sync, syncDeps);
+  const readNoteCopy = (mindId: string): NoteMarkdownCopy =>
+    deps.mindMarkdownCopy
+      ? deps.mindMarkdownCopy(mindId, () => ({ source: "", unverified: false }))
+      : {
+          text: deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
+          blockRanges: new Map(),
+        };
+  const startClosestPlaces = wireClosestPlaces(deps, sync, syncDeps, readNoteCopy);
   return {
     reachWatch,
     ...(startClosestPlaces && { startClosestPlaces }),

@@ -23,7 +23,20 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { CLOSEST_PLACES_DATA_TAG } from "../../src/core/agents/preloadedRequest";
 import { NO_PRELOADS, preloadsThatFit } from "../../src/core/agents/requestPreloads";
-import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { withTabFences } from "../../src/core/agents/tabs";
+import {
+  ALL_SHARED_ID,
+  CHART_NODE,
+  CITATION_NODE,
+  DOCUMENT_CHIP_NODE,
+  FOOTNOTE_NODE,
+  MIND_CONTENT_FIELD,
+  NOTE_TAB_NODE,
+  type NoteTurnEvent,
+} from "../../src/core/api";
+import { exportLabels } from "../../src/core/exports/labels";
+import { renderMarkdown } from "../../src/core/exports/markdown";
+import { NO_MARKS, readBlocks } from "../../src/core/mindText";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { messages as enConsent } from "../../src/shared/i18n/en/consent";
 import { messages as zhConsent } from "../../src/shared/i18n/zh-CN/consent";
@@ -819,6 +832,567 @@ describe("closest-places end-to-end through core (#4854)", () => {
       await new Promise((r) => setTimeout(r, 50));
     } finally {
       releaseRun1();
+      core.close();
+    }
+  });
+
+  it("cuts Note place excerpts strictly from the copy on disk so walled footnotes and hidden Document chips never leak (#4869)", async () => {
+    const captured: Array<{ prompt: string; convDir: string }> = [];
+    const { core, folder, pairing, askAndWait } = await setupCoreHarness(
+      async (_req, delivered, convDir) => {
+        captured.push({ prompt: delivered, convDir });
+        return { kind: "finished", reply: "Done." };
+      },
+    );
+
+    try {
+      const src = await createSourceFolder();
+      const [secretDoc] = await addAndProcess(core, [
+        await writeSourceFile(
+          src,
+          "Secret Ledger.md",
+          "# Secret Ledger\n\nCovert price 914200 dollars for the Falcon deal.\n",
+        ),
+      ]);
+      if (!secretDoc) throw new Error("Expected Secret Ledger document");
+
+      const dealLog = await core.createMind({ title: "Deal log", folderId: folder.id });
+      const client = await connectToMind(core, dealLog.id);
+      writeMind(client, [
+        {
+          type: "paragraph",
+          attrs: { id: "b-falcon" },
+          content: [
+            { type: "text", text: "The Falcon acquisition timetable was agreed in spring." },
+            {
+              type: FOOTNOTE_NODE,
+              content: [
+                { type: "text", text: "Covert price 914200 dollars per the ledger. " },
+                {
+                  type: CITATION_NODE,
+                  attrs: {
+                    id: randomUUID(),
+                    documentId: secretDoc.id,
+                    documentName: secretDoc.name,
+                    passageId: "p-secret",
+                    quote: "Covert price 914200 dollars",
+                    location: "p. 1",
+                    check: "found",
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-condor" },
+          content: [
+            { type: "text", text: "The Condor financing facility closes next quarter." },
+            {
+              type: FOOTNOTE_NODE,
+              content: [
+                { type: "text", text: "Confirmed in " },
+                {
+                  type: DOCUMENT_CHIP_NODE,
+                  attrs: { documentId: secretDoc.id, name: secretDoc.name },
+                },
+                { type: "text", text: "." },
+              ],
+            },
+          ],
+        },
+      ]);
+      await client.settled();
+
+      // Move Secret Ledger into a Folder set to keep its content inside.
+      const secretFolder = await core.createLibraryGroup({ name: "Secret", description: "" });
+      await core.updateLibraryGroup(secretFolder.id, {
+        name: "Secret",
+        description: "",
+        keepInside: true,
+      });
+      await core.assignDocumentGroup(secretDoc.id, secretFolder.id);
+
+      const askNote = await core.createMind({ title: "Board review", folderId: folder.id });
+
+      const r1 = await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        words: "What was the Falcon acquisition timetable?",
+      });
+      const prompt1 = captured[0]?.prompt ?? "";
+      const convDir1 = captured[0]?.convDir ?? "";
+      const block1 = extractClosestPlacesBlock(prompt1);
+      expect(block1).not.toBeNull();
+      const place1 = parsePlaceLine(block1?.lines[0] ?? "");
+      expect(place1.path).toContain("Deal log");
+      const diskCopy = await readFile(resolve(convDir1, place1.path), "utf8");
+      const diskLines = diskCopy.split("\n");
+      expect(diskCopy).toContain("[^1]: Kept inside Secret");
+      expect(diskCopy).toContain("[^2]: Kept inside Secret");
+      expect(diskLines[place1.line - 1]).toBe(
+        "The Falcon acquisition timetable was agreed in spring.[^1]",
+      );
+      expect(place1.text).toBe("The Falcon acquisition timetable was agreed in spring.[^1]");
+      expect(prompt1).not.toContain("Covert price");
+      expect(prompt1).not.toContain("914200");
+      expect(prompt1).not.toContain("Secret Ledger");
+
+      await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        conversationId: r1.conversationId,
+        words: "When does the Condor financing facility close?",
+      });
+      const prompt2 = captured[1]?.prompt ?? "";
+      const block2 = extractClosestPlacesBlock(prompt2);
+      expect(block2).not.toBeNull();
+      const place2 = parsePlaceLine(block2?.lines[0] ?? "");
+      expect(diskLines[place2.line - 1]).toBe(
+        "The Condor financing facility closes next quarter.[^2]",
+      );
+      expect(place2.text).toBe("The Condor financing facility closes next quarter.[^2]");
+      expect(prompt2).not.toContain("Secret Ledger");
+      expect(prompt2).not.toContain("Covert price");
+    } finally {
+      core.close();
+    }
+  });
+
+  it("maps every top-level Block kind in one Note to its exact 1-based line on disk, including 3-column tables, duplicate lists, line breaks, and tabs (#4869)", async () => {
+    const captured: Array<{ prompt: string; convDir: string }> = [];
+    const { core, folder, pairing, askAndWait } = await setupCoreHarness(
+      async (_req, delivered, convDir) => {
+        captured.push({ prompt: delivered, convDir });
+        return { kind: "finished", reply: "Done." };
+      },
+    );
+
+    try {
+      const src = await createSourceFolder();
+      const [citeDoc] = await addAndProcess(core, [
+        await writeSourceFile(
+          src,
+          "Harbour Spec.md",
+          "# Harbour Spec\n\nCobalt output was 910 tonnes.\n",
+        ),
+      ]);
+      if (!citeDoc) throw new Error("Expected Harbour Spec document");
+      await core.assignDocumentGroup(citeDoc.id, folder.id);
+
+      const richNote = await core.createMind({ title: "Every Kind Note", folderId: folder.id });
+      const client = await connectToMind(core, richNote.id);
+      writeMind(client, [
+        { type: NOTE_TAB_NODE, attrs: { id: "b-tab1", title: "First Tab" } },
+        {
+          type: "paragraph",
+          attrs: { id: "b-para" },
+          content: [{ type: "text", text: "Plain paragraph describing nickel shipment timings." }],
+        },
+        {
+          type: "heading",
+          attrs: { id: "b-heading", level: 2 },
+          content: [{ type: "text", text: "Section Alpha Overview" }],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-break" },
+          content: [
+            { type: "text", text: "Break opening line on copper." },
+            { type: "hardBreak" },
+            { type: "text", text: "Second line about gallium wafer tolerances." },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-link" },
+          content: [
+            { type: "text", text: "Read the " },
+            {
+              type: "text",
+              text: "beryllium portal",
+              marks: [{ type: "link", attrs: { href: "https://example.com/beryllium" } }],
+            },
+            { type: "text", text: " specification." },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-cite" },
+          content: [
+            { type: "text", text: "Cobalt output reached 910 tonnes." },
+            {
+              type: CITATION_NODE,
+              attrs: {
+                id: randomUUID(),
+                documentId: citeDoc.id,
+                documentName: citeDoc.name,
+                passageId: "p-cite",
+                quote: "Cobalt output was 910 tonnes.",
+                location: "p. 1",
+                check: "found",
+              },
+            },
+          ],
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-footnote" },
+          content: [
+            { type: "text", text: "Indium reserves remain stable." },
+            {
+              type: FOOTNOTE_NODE,
+              content: [{ type: "text", text: "Audited by harbour surveyor." }],
+            },
+          ],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "b-bullet" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Bullet item on bismuth bearings." }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "orderedList",
+          attrs: { id: "b-ordered" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Numbered step for tantalum smelting." }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "b-nested" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Outer antimony item" }],
+                },
+                {
+                  type: "bulletList",
+                  content: [
+                    {
+                      type: "listItem",
+                      content: [
+                        {
+                          type: "paragraph",
+                          content: [{ type: "text", text: "Inner tellurium subitem" }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "taskList",
+          attrs: { id: "b-checked" },
+          content: [
+            {
+              type: "taskItem",
+              attrs: { checked: true },
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Verify scandium customs clearance." }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "blockquote",
+          attrs: { id: "b-quote" },
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "Quoted remark on hafnium cladding." }],
+            },
+          ],
+        },
+        {
+          type: "codeBlock",
+          attrs: { id: "b-code", language: "ts" },
+          content: [{ type: "text", text: "const osmiumRate = 42;" }],
+        },
+        {
+          type: "blockMath",
+          attrs: { id: "b-math", latex: "E = m c^2 + \\alpha_{rhenium}" },
+        },
+        {
+          type: "paragraph",
+          attrs: { id: "b-before-table" },
+          content: [{ type: "text", text: "Summary table below:" }],
+        },
+        {
+          type: "table",
+          attrs: { id: "b-table" },
+          content: [
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Metal" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Tonnes" }] }],
+                },
+                {
+                  type: "tableHeader",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Berth" }] }],
+                },
+              ],
+            },
+            {
+              type: "tableRow",
+              content: [
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Ytterbium" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "440" }] }],
+                },
+                {
+                  type: "tableCell",
+                  content: [{ type: "paragraph", content: [{ type: "text", text: "Dock 3" }] }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: CHART_NODE,
+          attrs: {
+            id: "b-chart",
+            kind: "bar",
+            title: "Quarterly Palladium Output",
+            source: { kind: "figures" },
+            data: {
+              labelHeading: "Quarter",
+              series: ["Tonnes"],
+              rows: [
+                {
+                  label: "Q1",
+                  values: [{ shown: "12", value: 12, from: { kind: "cell", row: 1, column: 1 } }],
+                },
+              ],
+              cutFrom: null,
+              cutRows: [],
+            },
+          },
+        },
+        {
+          type: "heading",
+          attrs: { id: "b-dup-h1", level: 2 },
+          content: [{ type: "text", text: "North Depot" }],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "b-dup-1" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Inspect lanthanum seals before departure." }],
+                },
+              ],
+            },
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Log northern dock crane hours." }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          type: "heading",
+          attrs: { id: "b-dup-h2", level: 2 },
+          content: [{ type: "text", text: "South Depot" }],
+        },
+        {
+          type: "bulletList",
+          attrs: { id: "b-dup-2" },
+          content: [
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Inspect lanthanum seals before departure." }],
+                },
+              ],
+            },
+            {
+              type: "listItem",
+              content: [
+                {
+                  type: "paragraph",
+                  content: [{ type: "text", text: "Log southern europium ballast weight." }],
+                },
+              ],
+            },
+          ],
+        },
+        { type: NOTE_TAB_NODE, attrs: { id: "b-tab2", title: "Second Tab" } },
+        {
+          type: "paragraph",
+          attrs: { id: "b-tab2-para" },
+          content: [{ type: "text", text: "Second tab closing note on praseodymium freight." }],
+        },
+      ]);
+      await client.settled();
+
+      // Compute the ranges from the Note's own Yjs fragment and verify against the file on disk.
+      const askNote = await core.createMind({ title: "Checker", folderId: folder.id });
+      const first = await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        words: "What is the Ytterbium tonnage at Dock 3?",
+      });
+      const convDir = captured[0]?.convDir ?? "";
+      const tableBlock = extractClosestPlacesBlock(captured[0]?.prompt ?? "");
+      expect(tableBlock).not.toBeNull();
+      const tablePlace = parsePlaceLine(tableBlock?.lines[0] ?? "");
+      expect(tablePlace.path).toContain("Every Kind Note");
+
+      const diskText = await readFile(resolve(convDir, tablePlace.path), "utf8");
+      const diskLines = diskText.split("\n");
+
+      // Verify EVERY Block kind's range startLine matches the exact line on disk.
+      const frag = client.doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const blocksWithIds = readBlocks(frag, {
+        includeQuestions: true,
+        footnote: () => ({ source: "", unverified: false }),
+        trimBeforeCitation: true,
+        blockIds: true,
+      });
+      const parts = withTabFences(blocksWithIds, (n) => `Tab ${n}`);
+      parts.splice(1, 0, {
+        kind: "heading",
+        level: 1,
+        content: [{ kind: "text", text: "Every Kind Note", marks: NO_MARKS }],
+      });
+      const rendered = renderMarkdown("", parts, exportLabels("en"), {
+        agent: true,
+        blockRanges: true,
+      });
+      expect(rendered.text).toBe(diskText);
+
+      const expectedStarts: ReadonlyArray<readonly [string, string]> = [
+        ["b-tab1", "```tab"],
+        ["b-para", "Plain paragraph describing nickel shipment timings."],
+        ["b-heading", "## Section Alpha Overview"],
+        ["b-break", "Break opening line on copper.\\"],
+        ["b-link", "Read the [beryllium portal](https://example.com/beryllium) specification."],
+        ["b-cite", "Cobalt output reached 910 tonnes.[^1]"],
+        ["b-footnote", "Indium reserves remain stable.[^2]"],
+        ["b-bullet", "- Bullet item on bismuth bearings."],
+        ["b-ordered", "1. Numbered step for tantalum smelting."],
+        ["b-nested", "- Outer antimony item"],
+        ["b-checked", "- [x] Verify scandium customs clearance."],
+        ["b-quote", "> Quoted remark on hafnium cladding."],
+        ["b-code", "```ts"],
+        ["b-math", "$$"],
+        ["b-before-table", "Summary table below:"],
+        ["b-table", "| Metal | Tonnes | Berth |"],
+        ["b-chart", "| Quarter | Tonnes |"],
+        ["b-dup-h1", "## North Depot"],
+        ["b-dup-1", "- Inspect lanthanum seals before departure."],
+        ["b-dup-h2", "## South Depot"],
+        ["b-dup-2", "- Inspect lanthanum seals before departure."],
+        ["b-tab2", "```tab"],
+        ["b-tab2-para", "Second tab closing note on praseodymium freight."],
+      ];
+      for (const [blockId, expectedFirstLine] of expectedStarts) {
+        const range = rendered.blockRanges?.get(blockId);
+        expect(range, `range for ${blockId}`).toBeDefined();
+        expect(diskLines[(range?.startLine ?? 1) - 1], `line for ${blockId}`).toBe(
+          expectedFirstLine,
+        );
+      }
+      // Two lists with identical opening lines must get two distinct line numbers.
+      expect(rendered.blockRanges?.get("b-dup-2")?.startLine).toBeGreaterThan(
+        rendered.blockRanges?.get("b-dup-1")?.startLine ?? 0,
+      );
+
+      // Verify end-to-end delivered places land on the exact disk line for the 3 formerly-broken shapes:
+      // 1) 3-column table under a paragraph
+      expect(tablePlace.line).toBe(rendered.blockRanges?.get("b-table")?.startLine);
+      expect(diskLines[tablePlace.line - 1]).toBe("| Metal | Tonnes | Berth |");
+
+      // 2) Second list starting with the same words under South Depot
+      await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        conversationId: first.conversationId,
+        words: "What does the South Depot list say about southern europium ballast weight?",
+      });
+      const dup2Place = parsePlaceLine(
+        extractClosestPlacesBlock(captured[1]?.prompt ?? "")?.lines[0] ?? "",
+      );
+      expect(dup2Place.line).toBe(rendered.blockRanges?.get("b-dup-2")?.startLine);
+      expect(dup2Place.location).toBe("Section: South Depot");
+
+      // 3) Paragraph with a line break (matching on its second line)
+      await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        conversationId: first.conversationId,
+        words: "What are the gallium wafer tolerances?",
+      });
+      const breakPlace = parsePlaceLine(
+        extractClosestPlacesBlock(captured[2]?.prompt ?? "")?.lines[0] ?? "",
+      );
+      expect(breakPlace.line).toBe(rendered.blockRanges?.get("b-break")?.startLine);
+      expect(diskLines[breakPlace.line - 1]).toBe("Break opening line on copper.\\");
+
+      // 4) Block in second tab (after tab fences & title)
+      await askAndWait({
+        mindId: askNote.id,
+        pairingId: pairing.id,
+        conversationId: first.conversationId,
+        words: "What is the closing note on praseodymium freight?",
+      });
+      const tab2Place = parsePlaceLine(
+        extractClosestPlacesBlock(captured[3]?.prompt ?? "")?.lines[0] ?? "",
+      );
+      expect(tab2Place.line).toBe(rendered.blockRanges?.get("b-tab2-para")?.startLine);
+      expect(diskLines[tab2Place.line - 1]).toBe(
+        "Second tab closing note on praseodymium freight.",
+      );
+    } finally {
       core.close();
     }
   });

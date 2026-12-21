@@ -3,6 +3,7 @@ import type { NoteRequestPurpose, SearchScope } from "../api";
 import type { ClosestPassagesResult } from "../documents/closestSearch";
 import type { ClosestMindBlocksResult } from "../mindIndexSearch";
 import type { Database } from "../storage";
+import type { NoteMarkdownCopy } from "./closestPlaces";
 import { type ClosestPlacesTurnHandle, createClosestPlacesStarter } from "./closestPlacesTurn";
 import type { ConversationFilesSyncDeps, HeldLayout } from "./conversationFilesPublish";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
@@ -30,6 +31,7 @@ export function wireClosestPlaces(
   deps: { db: Database; adapters: { log?: Logger } } & ClosestPlacesCoreDeps,
   sync: { saved(conversationId: string): HeldLayout | undefined } | null,
   syncDeps: ConversationFilesSyncDeps | null,
+  readNoteCopy?: (mindId: string, inScopeDocumentIds: ReadonlySet<string>) => NoteMarkdownCopy,
 ) {
   if (!sync || !syncDeps || !deps.documents.closestPassages) return undefined;
   return createClosestPlacesStarter({
@@ -43,7 +45,12 @@ export function wireClosestPlaces(
         "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL AND file_status <> 'missing'",
         [documentId],
       )?.content_hash ?? null,
-    readNoteText: syncDeps.readNoteText,
+    readNoteCopy:
+      readNoteCopy ??
+      ((mindId, inScope) => ({
+        text: syncDeps.readNoteText(mindId, inScope),
+        blockRanges: new Map(),
+      })),
     reach: syncDeps.reach,
     savedLayout: (conversationId) => sync.saved(conversationId),
     ...(deps.adapters.log && { log: deps.adapters.log }),

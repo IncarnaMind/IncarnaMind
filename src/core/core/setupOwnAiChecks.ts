@@ -28,6 +28,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const {
     adapters,
     agentMarkdown,
+    agentMarkdownCopy,
     agents,
     bind,
     canvases,
@@ -264,6 +265,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
       }),
     minds,
     mindMarkdown: agentMarkdown,
+    mindMarkdownCopy: agentMarkdownCopy,
     activeConversationIds: () => late.ownAiConversations.activeConversationIds(),
     mayHoldFiles: (pairingId) =>
       !embedding.localOnly() &&

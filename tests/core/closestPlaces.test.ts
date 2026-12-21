@@ -15,6 +15,11 @@ import {
 import { foldFileKey } from "../../src/core/agents/conversationFilesFormat";
 import type { ConversationReachSnapshot } from "../../src/core/agents/conversationFilesGather";
 import {
+  capPlaceHeading,
+  MAX_PLACE_HEADING_CHARS,
+} from "../../src/core/agents/conversationFilesLocate";
+import { transcriptTextKey } from "../../src/core/agents/conversationFilesMeeting";
+import {
   copyTextOf,
   documentTextInPages,
   formatDocumentUnitBlocks,
@@ -22,8 +27,10 @@ import {
 } from "../../src/core/agents/conversationFilesPagedText";
 import { planConversationFiles } from "../../src/core/agents/conversationFilesPlan";
 import type { HeldLayout } from "../../src/core/agents/conversationFilesPublish";
-import { MIND_CONTENT_FIELD, type TranscriptSpeakers } from "../../src/core/api";
+import { withTabFences } from "../../src/core/agents/tabs";
+import { MIND_CONTENT_FIELD, NOTE_TAB_NODE, type TranscriptSpeakers } from "../../src/core/api";
 import {
+  createClosestPassages,
   filterCloseVectorHits,
   isKeywordHitClose,
   searchClosestPassages,
@@ -34,8 +41,11 @@ import { buildPassages } from "../../src/core/documents/passages";
 import { createDocumentReadCache } from "../../src/core/documents/searchableCache";
 import { createVectorIndex, encodeVector } from "../../src/core/documents/vectors";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
+import { exportLabels } from "../../src/core/exports/labels";
+import { renderMarkdown } from "../../src/core/exports/markdown";
 import { createMindContent } from "../../src/core/mindContent";
 import { createMindIndex } from "../../src/core/mindIndex";
+import { NO_MARKS, readBlocks } from "../../src/core/mindText";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { targetHash } from "../../src/shared/proposals";
 import { lineKey } from "../../src/shared/speakers";
@@ -72,6 +82,7 @@ interface SeedDoc {
   readonly fallbackPassages?: readonly { page: number | null; text: string }[];
   readonly speakers?: TranscriptSpeakers | null;
   readonly notRead?: string;
+  readonly contentKey?: string;
   readonly status?: "ready" | "queued" | "failed" | "no-text";
   readonly fileStatus?: "available" | "missing";
   readonly embeddingModel?: string;
@@ -170,7 +181,7 @@ function makeLayout(
         kind: d.kind,
         folderId: null,
         contentHash: d.contentHash,
-        contentKey: `doc:${d.contentHash}`,
+        contentKey: d.contentKey ?? `doc:${d.contentHash}`,
         size: 100,
         ...(d.notRead && { notRead: d.notRead }),
       })),
@@ -446,11 +457,25 @@ describe("closestPlaces (#4854)", () => {
       p.setAttribute("id", "b-p1");
       p.insert(0, [new Y.XmlText("Contact Priya for tungsten delivery schedules.")]);
       blocks.push([h, p]);
+      const renderedNote = renderMarkdown(
+        "",
+        readBlocks(blocks, {
+          includeQuestions: true,
+          footnote: () => ({ source: "", unverified: false }),
+          trimBeforeCitation: true,
+          blockIds: true,
+        }),
+        exportLabels("en"),
+        { agent: true, blockRanges: true },
+      );
       mindContent.apply(noteId, Y.encodeStateAsUpdate(ydoc));
       ydoc.destroy();
       mindIndex.contentStored(noteId);
-      const noteMarkdown =
-        "# Supplier Escalation\n\nContact Priya for tungsten delivery schedules.";
+      const noteMarkdown = renderedNote.text;
+      const noteCopy = {
+        text: noteMarkdown,
+        blockRanges: renderedNote.blockRanges ?? new Map(),
+      };
 
       const byId = new Map(docs.map((d) => [d.id, d]));
       const readCache = makeReadCache(db);
@@ -487,7 +512,7 @@ describe("closestPlaces (#4854)", () => {
           speakersOf: (id) => byId.get(id)?.speakers ?? null,
           readFallbackPassages: (id) => byId.get(id)?.fallbackPassages ?? [],
           currentDocumentHash: (id) => byId.get(id)?.contentHash ?? null,
-          readNoteText: () => noteMarkdown,
+          readNoteCopy: () => noteCopy,
         });
       };
 
@@ -684,7 +709,7 @@ describe("closestPlaces (#4854)", () => {
         readUnits: (id) => byId.get(id)?.units ?? [],
         currentDocumentHash: (id) =>
           id === "d-version-drift" ? "h2-newer" : (byId.get(id)?.contentHash ?? null),
-        readNoteText: () => "",
+        readNoteCopy: () => ({ text: "", blockRanges: new Map() }),
       });
       expect(resolved.places).toHaveLength(1);
       expect(resolved.places[0]?.path).toContain("Good");
@@ -1127,10 +1152,11 @@ describe("closestPlaces (#4854)", () => {
               },
             ],
             unsearchedDocuments: 0,
+            searchedDocumentIds: ["d1"],
           };
         },
         readUnits: () => doc.units ?? [],
-        readNoteText: () => "",
+        readNoteCopy: () => ({ text: "", blockRanges: new Map() }),
         savedLayout: () => layout,
         log,
       },
@@ -1168,9 +1194,10 @@ describe("closestPlaces (#4854)", () => {
             },
           ],
           unsearchedDocuments: 0,
+          searchedDocumentIds: ["d1"],
         }),
         readUnits: () => doc.units ?? [],
-        readNoteText: () => "",
+        readNoteCopy: () => ({ text: "", blockRanges: new Map() }),
         savedLayout: () => layout,
         log,
       },
@@ -1183,5 +1210,582 @@ describe("closestPlaces (#4854)", () => {
     expect(logged[1]?.fields?.ready).toBe(true);
     expect(logged[1]?.fields?.places).toBe(1);
     expect(JSON.stringify(logged)).not.toContain("secret-token-xyz");
+  });
+
+  it("renderMarkdown with blockRanges is byte-for-byte identical to without ranges, unaffected by tab fences, title, and footnotes", () => {
+    const ydoc = new Y.Doc();
+    const frag = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+
+    const tab1 = new Y.XmlElement(NOTE_TAB_NODE);
+    tab1.setAttribute("id", "b-tab1");
+    tab1.setAttribute("title", "Overview");
+
+    const p1 = new Y.XmlElement("paragraph");
+    p1.setAttribute("id", "b-p1");
+    const fn = new Y.XmlElement("footnote");
+    fn.insert(0, [new Y.XmlText("User footnote text.")]);
+    p1.insert(0, [new Y.XmlText("First paragraph with a footnote"), fn]);
+
+    const tab2 = new Y.XmlElement(NOTE_TAB_NODE);
+    tab2.setAttribute("id", "b-tab2");
+    tab2.setAttribute("title", "Numbers");
+
+    const p2 = new Y.XmlElement("paragraph");
+    p2.setAttribute("id", "b-p2");
+    const br = new Y.XmlElement("hardBreak");
+    p2.insert(0, [new Y.XmlText("Line one"), br, new Y.XmlText("Line two")]);
+
+    frag.push([tab1, p1, tab2, p2]);
+
+    const readOpts = {
+      includeQuestions: true,
+      footnote: () => ({ source: "", unverified: false }),
+      trimBeforeCitation: true,
+    };
+    const withoutIds = readBlocks(frag, readOpts);
+    const withIds = readBlocks(frag, { ...readOpts, blockIds: true });
+
+    // Simulate agentMarkdown's tab fences and synthetic in-tab title heading.
+    const wrapTabs = (raw: ReturnType<typeof readBlocks>) => {
+      const parts = withTabFences(raw, (n) => `Tab ${n}`);
+      parts.splice(1, 0, {
+        kind: "heading",
+        level: 1,
+        content: [{ kind: "text", text: "Quarterly Brief", marks: NO_MARKS }],
+      });
+      return parts;
+    };
+
+    const labels = exportLabels("en");
+    const plain = renderMarkdown("", wrapTabs(withoutIds), labels, { agent: true });
+    const ranged = renderMarkdown("", wrapTabs(withIds), labels, {
+      agent: true,
+      blockRanges: true,
+    });
+    expect(ranged.text).toBe(plain.text);
+    expect(plain.blockRanges).toBeUndefined();
+    expect(ranged.blockRanges).toBeDefined();
+
+    const lines = ranged.text.split("\n");
+    const rP1 = ranged.blockRanges?.get("b-p1");
+    const rP2 = ranged.blockRanges?.get("b-p2");
+    expect(rP1).toBeDefined();
+    expect(rP2).toBeDefined();
+    expect(lines[(rP1?.startLine ?? 1) - 1]).toBe("First paragraph with a footnote[^1]");
+    expect(lines.slice((rP2?.startLine ?? 1) - 1, rP2?.endLine)).toEqual([
+      "Line one\\",
+      "Line two",
+    ]);
+
+    // Also prove with a top-level title (non-tabbed Note): title + footnote list don't shift ranges.
+    const ydoc2 = new Y.Doc();
+    const frag2 = ydoc2.getXmlFragment(MIND_CONTENT_FIELD);
+    const bodyP = new Y.XmlElement("paragraph");
+    bodyP.setAttribute("id", "b-body");
+    const fn2 = new Y.XmlElement("footnote");
+    fn2.insert(0, [new Y.XmlText("Trailing footnote.")]);
+    bodyP.insert(0, [new Y.XmlText("Body under title"), fn2]);
+    frag2.push([bodyP]);
+    const titledPlain = renderMarkdown("Main Title", readBlocks(frag2, readOpts), labels, {
+      agent: true,
+    });
+    const titledRanged = renderMarkdown(
+      "Main Title",
+      readBlocks(frag2, { ...readOpts, blockIds: true }),
+      labels,
+      { agent: true, blockRanges: true },
+    );
+    expect(titledRanged.text).toBe(titledPlain.text);
+    const rBody = titledRanged.blockRanges?.get("b-body");
+    expect(rBody).toEqual({ startLine: 3, endLine: 3 });
+    expect(titledRanged.text.split("\n")[2]).toBe("Body under title[^1]");
+    ydoc.destroy();
+    ydoc2.destroy();
+  });
+
+  it("caps headings in place locations at 80 characters ending with an ellipsis for both Notes and Word Documents", () => {
+    const longHeading = `${"A".repeat(40)} ${"B".repeat(1360)}`;
+    expect(longHeading.length).toBeGreaterThan(1300);
+    const capped = capPlaceHeading(longHeading);
+    expect(capped.length).toBeLessThanOrEqual(MAX_PLACE_HEADING_CHARS);
+    expect(capped.endsWith("…")).toBe(true);
+
+    const doc: SeedDoc = {
+      id: "d-word",
+      name: "Spec.docx",
+      kind: "docx",
+      contentHash: "h-word",
+      units: [
+        {
+          page: 1,
+          label: { path: [longHeading] },
+          kind: "section",
+          text: "Magnesium casing thickness is 4.2 millimetres.",
+        },
+      ],
+    };
+    const noteMd = `# ${longHeading}\n\nTitanium hinge torque is 18 newton metres.\n`;
+    const layout = makeLayout([doc], [{ id: "m-other", title: "Long Note", markdown: noteMd }]);
+    const reach: ConversationReachSnapshot = {
+      nothingShared: false,
+      documentIds: new Set(["d-word"]),
+      mindIds: new Set(["m-other"]),
+      notSharedCount: 0,
+    };
+
+    const resolved = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [
+          {
+            kind: "document",
+            rank: 0,
+            hit: {
+              seq: 1,
+              passageId: "p1",
+              documentId: "d-word",
+              documentName: "Spec.docx",
+              contentHash: "h-word",
+              pageFrom: null,
+              pageTo: null,
+              position: 0,
+              text: "Magnesium casing thickness is 4.2 millimetres.",
+              keywordScore: -4,
+              vectorScore: null,
+            },
+          },
+          {
+            kind: "note",
+            rank: 1,
+            hit: {
+              mindId: "m-other",
+              blockId: "b-p1",
+              kind: "paragraph",
+              position: 1,
+              text: "Titanium hinge torque is 18 newton metres.",
+              heading: longHeading,
+              keywordScore: -3.5,
+            },
+          },
+        ],
+        searchedDocumentIds: new Set(["d-word"]),
+        searchedMindIds: new Set(["m-other"]),
+        durationMs: 1,
+      },
+      layout,
+      reach,
+      {
+        readUnits: () => doc.units ?? [],
+        readNoteCopy: () => ({
+          text: noteMd,
+          blockRanges: new Map([["b-p1", { startLine: 3, endLine: 3 }]]),
+        }),
+      },
+    );
+
+    expect(resolved.places).toHaveLength(2);
+    for (const place of resolved.places) {
+      expect(place.location?.startsWith("Section: ")).toBe(true);
+      const heading = (place.location ?? "").slice("Section: ".length);
+      expect(heading.length).toBeLessThanOrEqual(MAX_PLACE_HEADING_CHARS);
+      expect(heading.endsWith("…")).toBe(true);
+    }
+  });
+
+  it("drops a Note Block with no range in the copy", () => {
+    const noteMd = "# Notes\n\nVisible paragraph.\n";
+    const layout = makeLayout([], [{ id: "m-other", title: "Notes", markdown: noteMd }]);
+    const reach: ConversationReachSnapshot = {
+      nothingShared: false,
+      documentIds: new Set(),
+      mindIds: new Set(["m-other"]),
+      notSharedCount: 0,
+    };
+    const resolved = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [
+          {
+            kind: "note",
+            rank: 0,
+            hit: {
+              mindId: "m-other",
+              blockId: "b-dropped",
+              kind: "paragraph",
+              position: 2,
+              text: "Dropped paragraph not present in copy.",
+              heading: "Notes",
+              keywordScore: -3.5,
+            },
+          },
+        ],
+        searchedDocumentIds: new Set(),
+        searchedMindIds: new Set(["m-other"]),
+        durationMs: 1,
+      },
+      layout,
+      reach,
+      {
+        readUnits: () => [],
+        readNoteCopy: () => ({
+          text: noteMd,
+          blockRanges: new Map([["b-visible", { startLine: 3, endLine: 3 }]]),
+        }),
+      },
+    );
+    expect(resolved.places).toEqual([]);
+  });
+
+  it("computes unsearchedCount at delivery from live reach: counts added files, drops removed files, and never counts a live Transcript as searched", () => {
+    const d1: SeedDoc = {
+      id: "d1",
+      name: "Indexed.pdf",
+      kind: "pdf",
+      contentHash: "h1",
+      units: [{ page: 1, kind: "page", text: "Vanadium turbine blade spec." }],
+    };
+    const liveBody = "[0:01 A] Vanadium turbine live line.\n";
+    const dLive: SeedDoc = {
+      id: "d-live",
+      name: "Transcript · Standup",
+      kind: "transcript",
+      contentHash: "h-live",
+      contentKey: `live-transcript:1:${transcriptTextKey(liveBody)}`,
+      units: [{ page: null, kind: "cues", text: "[0:01 A] Vanadium turbine live line." }],
+    };
+    const liveLayout = makeLayout([d1, dLive]);
+
+    const hitD1 = {
+      kind: "document" as const,
+      rank: 0,
+      hit: {
+        seq: 1,
+        passageId: "p1",
+        documentId: "d1",
+        documentName: "Indexed.pdf",
+        contentHash: "h1",
+        pageFrom: 1,
+        pageTo: 1,
+        position: 0,
+        text: "Vanadium turbine blade spec.",
+        keywordScore: -4,
+        vectorScore: null,
+      },
+    };
+    const hitLive = {
+      kind: "document" as const,
+      rank: 1,
+      hit: {
+        seq: 2,
+        passageId: "p2",
+        documentId: "d-live",
+        documentName: "Transcript · Standup",
+        contentHash: "h-live",
+        pageFrom: null,
+        pageTo: null,
+        position: 0,
+        text: "[0:01 A] Vanadium turbine live line.",
+        keywordScore: -3.8,
+        vectorScore: null,
+      },
+    };
+    const deps = {
+      readUnits: (id: string) => (id === "d1" ? (d1.units ?? []) : (dLive.units ?? [])),
+      readNoteCopy: () => ({ text: "", blockRanges: new Map() }),
+    };
+
+    // 1. Live Transcript in reach: skipped as a place AND counted as unsearched even if searchedDocumentIds had it.
+    const withLive = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [hitD1, hitLive],
+        searchedDocumentIds: new Set(["d1", "d-live"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      liveLayout,
+      {
+        nothingShared: false,
+        documentIds: new Set(["d1", "d-live"]),
+        mindIds: new Set(),
+        notSharedCount: 0,
+      },
+      deps,
+    );
+    expect(withLive.places.map((p) => p.path)).toEqual(["library/Unfiled/Indexed.pdf.txt"]);
+    expect(withLive.unsearchedCount).toBe(1);
+    expect(formatClosestPlacesLines(withLive)[0]).not.toContain("every file");
+
+    // 2. Document added after search started: not in searchedDocumentIds, so counted as unsearched.
+    const withAdded = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [hitD1],
+        searchedDocumentIds: new Set(["d1"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      makeLayout([d1]),
+      {
+        nothingShared: false,
+        documentIds: new Set(["d1", "d-added-late"]),
+        mindIds: new Set(),
+        notSharedCount: 0,
+      },
+      deps,
+    );
+    expect(withAdded.unsearchedCount).toBe(1);
+    expect(formatClosestPlacesLines(withAdded)[0]).not.toContain("every file");
+
+    // 3. Unindexed Document left reach before delivery: no longer in reach, so count drops to 0 ("every file").
+    const afterLeft = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [hitD1],
+        searchedDocumentIds: new Set(["d1"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      makeLayout([d1]),
+      {
+        nothingShared: false,
+        documentIds: new Set(["d1"]),
+        mindIds: new Set(),
+        notSharedCount: 0,
+      },
+      deps,
+    );
+    expect(afterLeft.unsearchedCount).toBe(0);
+    expect(formatClosestPlacesLines(afterLeft)[0]).toContain("every file");
+  });
+
+  it("enforces every delivery and search guard (Document reach, Note reach, live reachNow, live Transcript skip, isLocal skip, unread Note count, and search-vs-copy contentHash)", async () => {
+    const doc: SeedDoc = {
+      id: "d1",
+      name: "GuardDoc.pdf",
+      kind: "pdf",
+      contentHash: "h1",
+      units: [{ page: 1, kind: "page", text: "Molybdenum reactor coolant pressure." }],
+    };
+    const noteMd = "# Guard Note\n\nMolybdenum reactor valve spec.\n";
+    const layout = makeLayout([doc], [{ id: "m-other", title: "Guard Note", markdown: noteMd }]);
+    const docCandidate = {
+      kind: "document" as const,
+      rank: 0,
+      hit: {
+        seq: 1,
+        passageId: "p1",
+        documentId: "d1",
+        documentName: "GuardDoc.pdf",
+        contentHash: "h1",
+        pageFrom: 1,
+        pageTo: 1,
+        position: 0,
+        text: "Molybdenum reactor coolant pressure.",
+        keywordScore: -4,
+        vectorScore: null,
+      },
+    };
+    const noteCandidate = {
+      kind: "note" as const,
+      rank: 1,
+      hit: {
+        mindId: "m-other",
+        blockId: "b-1",
+        kind: "paragraph",
+        position: 1,
+        text: "Molybdenum reactor valve spec.",
+        heading: "Guard Note",
+        keywordScore: -3.5,
+      },
+    };
+    const resolveDeps = {
+      readUnits: () => doc.units ?? [],
+      currentDocumentHash: () => "h1",
+      readNoteCopy: () => ({
+        text: noteMd,
+        blockRanges: new Map([["b-1", { startLine: 3, endLine: 3 }]]),
+      }),
+    };
+
+    // Guard 1: Document reach check at delivery (layout still has d1, reach does not).
+    const docRemoved = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [docCandidate],
+        searchedDocumentIds: new Set(["d1"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      layout,
+      { nothingShared: false, documentIds: new Set(), mindIds: new Set(), notSharedCount: 0 },
+      resolveDeps,
+    );
+    expect(docRemoved.places).toEqual([]);
+
+    // Guard 2: Note reach check at delivery (layout still has m-other, reach does not).
+    const noteRemoved = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [noteCandidate],
+        searchedDocumentIds: new Set(),
+        searchedMindIds: new Set(["m-other"]),
+        durationMs: 1,
+      },
+      layout,
+      { nothingShared: false, documentIds: new Set(), mindIds: new Set(), notSharedCount: 0 },
+      resolveDeps,
+    );
+    expect(noteRemoved.places).toEqual([]);
+
+    // Guard 3: Live reach read (`reachNow`) in startClosestPlacesForTurn drops a Doc that left reach before takeIfReady.
+    let liveReach: ConversationReachSnapshot = {
+      nothingShared: false,
+      documentIds: new Set(["d1"]),
+      mindIds: new Set(),
+      notSharedCount: 0,
+    };
+    const turnHandle = startClosestPlacesForTurn(
+      { query: "molybdenum reactor", mindId: "m0", quote: "", reach: liveReach },
+      {
+        searchDocuments: async () => ({
+          hits: [docCandidate.hit],
+          unsearchedDocuments: 0,
+          searchedDocumentIds: ["d1"],
+        }),
+        ...resolveDeps,
+        savedLayout: () => layout,
+        reachNow: () => liveReach,
+      },
+    );
+    turnHandle.layoutReady();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(turnHandle.peekIfReady()?.places).toHaveLength(1);
+    liveReach = {
+      nothingShared: false,
+      documentIds: new Set(),
+      mindIds: new Set(),
+      notSharedCount: 0,
+    };
+    expect(turnHandle.takeIfReady()).toBeNull();
+
+    // Guard 4: Live Transcript skip in resolveClosestPlaces (entry exists with matching hash & in reach, but live contentKey).
+    const liveLayout = makeLayout([
+      {
+        ...doc,
+        name: "Transcript · Live",
+        kind: "transcript",
+        contentKey: `live-transcript:1:${transcriptTextKey("Molybdenum reactor coolant pressure.")}`,
+      },
+    ]);
+    const liveSkipped = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [docCandidate],
+        searchedDocumentIds: new Set(["d1"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      liveLayout,
+      { nothingShared: false, documentIds: new Set(["d1"]), mindIds: new Set(), notSharedCount: 0 },
+      resolveDeps,
+    );
+    expect(liveSkipped.places).toEqual([]);
+    expect(liveSkipped.unsearchedCount).toBe(1);
+
+    // Guard 5: Search's contentHash against the copy's (`entry.contentHash !== hit.contentHash`) when both copy and DB moved to h2.
+    const newerDoc: SeedDoc = { ...doc, contentHash: "h2" };
+    const newerLayout = makeLayout([newerDoc]);
+    const staleSearchHit = resolveClosestPlaces(
+      {
+        mindId: "m0",
+        candidates: [docCandidate], // hit.contentHash is still "h1"
+        searchedDocumentIds: new Set(["d1"]),
+        searchedMindIds: new Set(),
+        durationMs: 1,
+      },
+      newerLayout,
+      { nothingShared: false, documentIds: new Set(["d1"]), mindIds: new Set(), notSharedCount: 0 },
+      {
+        readUnits: () => newerDoc.units ?? [],
+        currentDocumentHash: () => "h2",
+        readNoteCopy: () => ({ text: "", blockRanges: new Map() }),
+      },
+    );
+    expect(staleSearchHit.places).toEqual([]);
+
+    // Guard 6: `isLocal` skip in createClosestPassages (cloud embedder must never be called).
+    const dir = await createTempDataFolder();
+    const db = openMigratedDb(`${dir}/guards.db`);
+    try {
+      seedDocument(db, doc);
+      const readCache = makeReadCache(db);
+      const queryVectorSpy = vi.fn(async () => new Float32Array([1, 0, 0]));
+      const closestCloud = createClosestPassages({
+        db,
+        searchScope: (ids, sources) => readCache.searchScope(ids, sources),
+        vectors: { search: () => [] },
+        queryVector: queryVectorSpy,
+        state: () => ({ model: { id: "cloud-emb", isLocal: () => false }, closed: false }),
+      });
+      const cloudRes = await closestCloud("molybdenum reactor coolant", ["d1"], 5);
+      expect(queryVectorSpy).not.toHaveBeenCalled();
+      expect(cloudRes.hits).toHaveLength(1);
+      expect(cloudRes.searchedDocumentIds).toEqual(["d1"]);
+
+      // Guard 7: Count of unread Notes (> MAX_SYNC_READ_SCOPED = 20 unread Notes leaves remainder unsearched).
+      const mindContent = createMindContent(db, nowIso, () => undefined);
+      const mindIndex = createMindIndex({
+        db,
+        now: nowIso,
+        content: mindContent,
+        reportError: (e) => {
+          throw e;
+        },
+      });
+      const unreadIds: string[] = [];
+      for (let i = 0; i < 23; i += 1) {
+        const id = `unread-note-${i}`;
+        unreadIds.push(id);
+        db.run(
+          "INSERT INTO minds (id, kind, title, created_at, updated_at) VALUES (?, 'mind', ?, ?, ?)",
+          [id, `Note ${i}`, nowIso(), nowIso()],
+        );
+        const ydoc = new Y.Doc();
+        const frag = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", `b-${i}`);
+        p.insert(0, [new Y.XmlText(`Unrelated background text ${i}.`)]);
+        frag.push([p]);
+        mindContent.apply(id, Y.encodeStateAsUpdate(ydoc));
+        ydoc.destroy();
+      }
+      const noteSearch = mindIndex.searchScoped("molybdenum reactor", unreadIds, 5);
+      expect(noteSearch.unsearchedMinds).toBe(3);
+      expect(noteSearch.searchedMindIds).toHaveLength(20);
+      const deliveryWithUnreadNotes = resolveClosestPlaces(
+        {
+          mindId: "m0",
+          candidates: [docCandidate],
+          searchedDocumentIds: new Set(["d1"]),
+          searchedMindIds: new Set(noteSearch.searchedMindIds),
+          durationMs: 1,
+        },
+        layout,
+        {
+          nothingShared: false,
+          documentIds: new Set(["d1"]),
+          mindIds: new Set(unreadIds),
+          notSharedCount: 0,
+        },
+        resolveDeps,
+      );
+      expect(deliveryWithUnreadNotes.unsearchedCount).toBe(3);
+      expect(formatClosestPlacesLines(deliveryWithUnreadNotes)[0]).not.toContain("every file");
+      mindIndex.close();
+      for (const id of unreadIds) mindContent.close(id);
+    } finally {
+      db.close();
+    }
   });
 });
