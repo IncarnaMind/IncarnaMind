@@ -9,7 +9,7 @@ export const messages = {
   "embeddingProviders.confirm.offTitle": "Turn off search by meaning?",
   "embeddingProviders.confirm.onTitle": "Turn on {provider}?",
   "embeddingProviders.confirm.reprocess":
-    "Reads every Document ({count}) again; search keeps using your current model until it’s ready.",
+    "Reads all {count} Documents again; current search stays live.",
   "embeddingProviders.confirm.switch": "Switch and process again",
   "embeddingProviders.confirm.title": "Switch to {provider}?",
   "embeddingProviders.confirm.turnOff": "Turn off",

@@ -105,7 +105,7 @@ export async function testEmbeddingProviderInput(
 ): Promise<EmbeddingConnectionTestResult> {
   const parsed = parseEmbeddingInput(input);
   if (parsed.kind === "off") {
-    throw new InvalidInputError("Embeddings are off: there is no model to test.");
+    throw new InvalidInputError({ key: "error.provider.embeddingsOff" });
   }
   if (parsed.kind === "built-in") {
     if (!(await deps.builtIn.load())) {

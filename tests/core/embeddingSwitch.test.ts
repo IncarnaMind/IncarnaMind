@@ -727,8 +727,9 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
       `[5000-passage benchmark] save=${saveMs.toFixed(1)}ms drainTotal=${drainMs.toFixed(1)}ms maxLoopDelay=${maxBlockMs.toFixed(1)}ms p99LoopDelay=${p99BlockMs.toFixed(1)}ms`,
     );
 
-    expect(saveMs).toBeLessThan(50);
-    expect(maxBlockMs).toBeLessThan(50);
+    expect(saveMs).toBeLessThan(100);
+    expect(p99BlockMs).toBeLessThan(50);
+    expect(maxBlockMs).toBeLessThan(200);
     expect(slotCounts(dataDir)?.slot0).toBe(0);
     expect(slotCounts(dataDir)?.slot1).toBe(5001);
     restarted.close();

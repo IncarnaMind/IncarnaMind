@@ -6,8 +6,8 @@
 import type { Database } from "../storage";
 import { type EmbeddingSlot, SLOT_COLUMNS } from "./embeddingSlots";
 
-const DOCUMENT_BATCH = 200;
-const PASSAGE_BATCH = 200;
+const DOCUMENT_BATCH = 100;
+const PASSAGE_BATCH = 100;
 
 export interface SlotDrainer {
   /** Starts (or continues) draining `readDrainSlot()`, if one is recorded. */
