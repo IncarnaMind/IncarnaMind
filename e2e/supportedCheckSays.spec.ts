@@ -83,6 +83,9 @@ const COPY = {
     replacedLabel: translate("en", "claim.group.replaced"),
     contradicted: translate("en", "claim.state.contradicted"),
     contradictedCsv: translate("en", "claim.why.contradicted"),
+    vaultName: "Secret",
+    keptInside: translate("en", "citation.reason.kept-inside", { folder: "Secret" }),
+    documentRemoved: translate("en", "citation.reason.document-removed"),
   },
   "zh-CN": {
     noteTitle: "港区预算",
@@ -111,6 +114,9 @@ const COPY = {
     replacedLabel: translate("zh-CN", "claim.group.replaced"),
     contradicted: translate("zh-CN", "claim.state.contradicted"),
     contradictedCsv: translate("zh-CN", "claim.why.contradicted"),
+    vaultName: "机密文件夹",
+    keptInside: translate("zh-CN", "citation.reason.kept-inside", { folder: "机密文件夹" }),
+    documentRemoved: translate("zh-CN", "citation.reason.document-removed"),
   },
 } as const;
 
@@ -404,6 +410,243 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(rowFor(copy.plainSentence)?.[copy.colSays]).toBe("");
       expect(rowFor(copy.contradictedSentence)?.[copy.colResult]).toBe(copy.contradictedCsv);
       expect(rowFor(copy.contradictedSentence)?.[copy.colSays]).toBe(copy.contradictedSays);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`walled and deleted Document cards match Contradicted and ADR-0012 (${language})`, async () => {
+    const copy = COPY[language];
+    const amendPath = join(sources, `${copy.docName}.pdf`);
+    const oldPath = join(sources, `${copy.oldDocName}.pdf`);
+    await writeFile(amendPath, AMENDMENT_PDF);
+    await writeFile(oldPath, ESTIMATE_PDF);
+    const { app, window } = await launchApp(dataDir);
+    await useOutputLocation(window, out);
+    try {
+      await dismissChatSetup(window);
+      await assertNoBuiltInChatModel(window);
+      await setLanguage(window, language);
+      await addDocuments(window, [amendPath, oldPath]);
+      const docs = await window.evaluate(() =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
+      );
+      const doc = docs.find((d) => d.name.includes(copy.docName));
+      const oldDoc = docs.find((d) => d.name.includes(copy.oldDocName));
+      if (!doc || !oldDoc) throw new Error("Documents were not added.");
+
+      const vault = await window.evaluate(async (name) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return bridge.createLibraryGroup({ name, description: "", keepInside: true });
+      }, copy.vaultName);
+
+      await newMind(window);
+      await nameMind(window, copy.noteTitle);
+
+      const citeFor = (target: typeof doc, id: string, documentName: string, quote: string) => ({
+        id,
+        passageId: `passage-${id}`,
+        documentId: target.id,
+        documentName,
+        contentHash: target.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote,
+        check: "found",
+        checkReason: null,
+      });
+
+      const makeMark = (
+        id: string,
+        state: "supported" | "contradicted",
+        text: string,
+        quote: string,
+        says: string | null,
+        replaced?: ReturnType<typeof citeFor>[],
+      ) => ({
+        type: "claimCheck",
+        attrs: {
+          id,
+          request: "check-4376-wall",
+          action: "check-against-documents",
+          state,
+          text,
+          evidence: citeFor(doc, id, copy.docName, quote),
+          ...(replaced ? { replaced } : {}),
+          says,
+          unsupported: null,
+          calculation: null,
+          reason: null,
+          detail: null,
+          providerId: null,
+          modelId: "claude-sonnet-5-5",
+          agent: "Claude Code",
+          citedCaseUnchecked: false,
+          citedCaseFound: false,
+          scope: { folderId: null, widened: false },
+          versions: [{ documentId: doc.id, contentHash: doc.contentHash }],
+          excluded: [],
+          checkedAt: CHECKED_AT,
+        },
+      });
+
+      await window.getByTestId("mind-editor").evaluate(
+        (dom, content) => {
+          (dom as unknown as { editor: Editor }).editor.commands.setContent(content);
+        },
+        {
+          type: "doc",
+          content: [
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: copy.replacedSentence,
+                  marks: [
+                    makeMark(
+                      "sup-with-replaced",
+                      "supported",
+                      copy.replacedSentence,
+                      copy.replacedQuote,
+                      copy.replacedSays,
+                      [citeFor(oldDoc, "old-2025", copy.oldDocName, copy.oldQuote)],
+                    ),
+                  ],
+                },
+              ],
+            },
+            {
+              type: "paragraph",
+              content: [
+                {
+                  type: "text",
+                  text: copy.contradictedSentence,
+                  marks: [
+                    makeMark(
+                      "contra",
+                      "contradicted",
+                      copy.contradictedSentence,
+                      copy.contradictedQuote,
+                      copy.contradictedSays,
+                    ),
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      );
+
+      const marks = window.getByTestId("claim-mark");
+      await expect(marks).toHaveCount(2);
+      const replacedMark = marks.nth(0);
+      const contradictedMark = marks.nth(1);
+      const card = window.getByTestId("claim-card");
+
+      const viewports: readonly { width: number; height: number }[] = SCREENSHOTS
+        ? [
+            { width: 1440, height: 900 },
+            { width: 900, height: 720 },
+          ]
+        : [{ width: 1280, height: 860 }];
+      const themes: readonly ("light" | "dark")[] = SCREENSHOTS ? ["light", "dark"] : ["light"];
+
+      // Item 4: Replaced Document kept inside walled Folder, supporting Document open.
+      await window.evaluate(
+        async ({ docId, groupId }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.assignDocumentGroup(docId, groupId);
+        },
+        { docId: oldDoc.id, groupId: vault.id },
+      );
+      for (const vp of viewports) {
+        await setWindowSize(app, window, vp.width, vp.height);
+        for (const theme of themes) {
+          await setTheme(window, theme);
+          await markShownFor(window, replacedMark);
+          await pointAndClick(window, replacedMark);
+          await expect(card).toBeVisible();
+          await expect(card.getByTestId("claim-says")).toHaveText(copy.replacedSays);
+          await expect(card.getByTestId("claim-replaced-quote")).toContainText(copy.oldQuote);
+          await expect(card.getByTestId("claim-kept-inside")).toHaveText(copy.keptInside);
+          await expect(card.getByTestId("claim-replaced-open-quote")).toBeVisible();
+          await screenshot(window, `replaced-walled-${language}-${theme}-${vp.width}`);
+          await window.keyboard.press("Escape");
+          await expect(card).toBeHidden();
+        }
+      }
+      // Still openable on click.
+      await setTheme(window, "light");
+      await markShownFor(window, replacedMark);
+      await pointAndClick(window, replacedMark);
+      await pointAndClick(window, card.getByTestId("claim-replaced-open-quote"));
+      await expect(window.getByTestId("viewer-title")).toHaveText(copy.oldDocName);
+
+      // Item 6: Supporting Document kept inside walled Folder, replaced Document open (Supported + Contradicted).
+      await window.evaluate(
+        async ({ supId, oldId, groupId }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.assignDocumentGroup(oldId, null);
+          await bridge.assignDocumentGroup(supId, groupId);
+        },
+        { supId: doc.id, oldId: oldDoc.id, groupId: vault.id },
+      );
+      for (const vp of viewports) {
+        await setWindowSize(app, window, vp.width, vp.height);
+        for (const theme of themes) {
+          await setTheme(window, theme);
+          await markShownFor(window, replacedMark);
+          await pointAndClick(window, replacedMark);
+          await expect(card).toBeVisible();
+          await expect(card.getByTestId("claim-says")).toHaveText(copy.replacedSays);
+          await expect(card.getByTestId("claim-quote")).toContainText(copy.replacedQuote);
+          await expect(card.getByTestId("claim-kept-inside")).toHaveText(copy.keptInside);
+          await expect(card.getByTestId("claim-open-quote")).toBeVisible();
+          await screenshot(window, `supporting-walled-${language}-${theme}-${vp.width}`);
+          await window.keyboard.press("Escape");
+          await expect(card).toBeHidden();
+
+          await markShownFor(window, contradictedMark);
+          await pointAndClick(window, contradictedMark);
+          await expect(card).toBeVisible();
+          await expect(card.getByTestId("claim-says")).toHaveText(copy.contradictedSays);
+          await expect(card.getByTestId("claim-quote")).toContainText(copy.contradictedQuote);
+          await expect(card.getByTestId("claim-kept-inside")).toHaveText(copy.keptInside);
+          await expect(card.getByTestId("claim-open-quote")).toBeVisible();
+          await screenshot(window, `contradicted-walled-${language}-${theme}-${vp.width}`);
+          await window.keyboard.press("Escape");
+          await expect(card).toBeHidden();
+        }
+      }
+
+      // Item 5: Replaced Document deleted, supporting Document live.
+      await window.evaluate(
+        async ({ supId, oldId }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.assignDocumentGroup(supId, null);
+          await bridge.deleteDocument(oldId);
+        },
+        { supId: doc.id, oldId: oldDoc.id },
+      );
+      for (const vp of viewports) {
+        await setWindowSize(app, window, vp.width, vp.height);
+        for (const theme of themes) {
+          await setTheme(window, theme);
+          await markShownFor(window, replacedMark);
+          await pointAndClick(window, replacedMark);
+          await expect(card).toBeVisible();
+          await expect(card.getByTestId("claim-badge")).toHaveText(copy.supported);
+          await expect(card.getByTestId("claim-says")).toHaveText(copy.replacedSays);
+          await expect(card.getByTestId("claim-replaced-quote")).toContainText(copy.oldQuote);
+          await expect(card.getByTestId("claim-replaced-open-quote")).toHaveCount(0);
+          await expect(card.getByTestId("claim-replaced-deleted")).toHaveText(copy.documentRemoved);
+          await screenshot(window, `replaced-deleted-${language}-${theme}-${vp.width}`);
+          await window.keyboard.press("Escape");
+          await expect(card).toBeHidden();
+        }
+      }
     } finally {
       await app.close();
     }

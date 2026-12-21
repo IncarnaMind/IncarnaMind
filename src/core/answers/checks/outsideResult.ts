@@ -127,7 +127,13 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     unsure,
     ...(backing?.workedOut && { workedOut: backing.workedOut }),
   });
-  return { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result };
+  return {
+    confirmedItem,
+    confirmedOtherwise,
+    evidence,
+    candidateReplaced,
+    result,
+  };
 }
 
 /**

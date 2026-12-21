@@ -103,7 +103,7 @@ import {
   type VerifiedStanding,
 } from "./outsideCache";
 import { outsidePendingMark } from "./outsideMark";
-import { attachOutsideMarkExtras, changeOf } from "./outsideReplaced";
+import { finishOutsideMark, type OutsidePlannedAction } from "./outsideReplaced";
 import { resolveOutsideSentenceResult } from "./outsideResult";
 import { recordOutsideMeta, type UnreadInScope } from "./recordOutsideMeta";
 import type { OfferedEntry } from "./referenceEntries";
@@ -188,6 +188,8 @@ export interface JudgedSentence extends WorkbookRowsApplying {
   otherwise?: readonly Citation[];
   /** On `supported` only, older-Document Citations whose quotes a newer dated Document replaced (#4376). */
   replaced?: readonly Citation[];
+  /** True when any `replaced` entry on this result failed cite lookup (#4376). */
+  replacedUnconfirmed?: boolean;
   /** The change the agent gave, kept only where its verdict takes one and its words can be (#3715). */
   change?: ClaimChange | null;
   /** Why a supported/contradicted result lacked a confirmed Citation (#4040). */
@@ -2214,36 +2216,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             evidenceUnkept.push({ n, cite, reason, ended: true });
           };
 
-          type PlannedAction =
-            | {
-                kind: "unmark";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-              }
-            | {
-                kind: "unkept";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-                mark: ClaimCheckAttributes;
-                workbookItem: { sentenceIndex: number } | undefined;
-                cite: EvidenceUnkeptResult["cite"];
-                reason: string;
-              }
-            | {
-                kind: "mark";
-                each: JudgedSentence;
-                sentence: Line;
-                id: string;
-                mark: ClaimCheckAttributes;
-                fullMark: ClaimCheckAttributes;
-                result: ClaimCheckResult;
-                workbookItem: { sentenceIndex: number } | undefined;
-                givenChangeVal: ReturnType<typeof changeOf>;
-                versions: RetainVersion[];
-              };
-          const planned: PlannedAction[] = [];
+          const planned: OutsidePlannedAction<Line>[] = [];
 
           for (const each of judged) {
             const index = numbers.indexOf(each.n);
@@ -2282,7 +2255,8 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             if (
               worked === null ||
               (worked?.ok &&
-                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId)))
+                !worked.backing.documentIds.every((docId) => scope.documentIds.has(docId))) ||
+              (each.verdict === "supported" && each.replacedUnconfirmed)
             ) {
               unconfirmed.push(each.n);
               runPrevInvalid?.delete(id);
@@ -2307,21 +2281,21 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             }
             const values =
               sentence.element.nodeName === CHART_NODE ? (sentence.figures ?? []) : null;
-            const { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result } =
-              resolveOutsideSentenceResult({
-                item: decision.entry,
-                otherwise: each.otherwise,
-                replaced: each.replaced,
-                worked,
-                scopeDocumentIds: scope.documentIds,
-                scopeAllDocumentIds: scope.scopeAllDocumentIds,
-                citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
-                citedOutside: options.citedOutside,
-                length: sentence.said.length,
-                sentence: sentence.said,
-                values,
-                libraryVersions,
-              });
+            const resolved = resolveOutsideSentenceResult({
+              item: decision.entry,
+              otherwise: each.otherwise,
+              replaced: each.replaced,
+              worked,
+              scopeDocumentIds: scope.documentIds,
+              scopeAllDocumentIds: scope.scopeAllDocumentIds,
+              citesItself: new Set(sentence.cited.map((quote) => quote.documentId)),
+              citedOutside: options.citedOutside,
+              length: sentence.said.length,
+              sentence: sentence.said,
+              values,
+              libraryVersions,
+            });
+            const { result } = resolved;
             const workbookItem =
               sentence.inWorkbookCell && handoutEval
                 ? handoutEval.items.get(
@@ -2362,18 +2336,22 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
                   }
                 : { framing: framing(sentence.element) },
             });
-            const givenChangeVal = changeOf(confirmedItem, result, sentence.text, values !== null);
-            const change =
-              givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
-            const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said, givenAt, reach),
-              result,
-              change,
-              confirmedOtherwise,
-              candidateReplaced,
-              evidence,
+            const { fullMark, givenChangeVal } = finishOutsideMark({
+              ...resolved,
+              base: options.withResult(
+                mark,
+                result,
+                at,
+                blocks,
+                mindId,
+                sentence.said,
+                givenAt,
+                reach,
+              ),
+              sentenceText: sentence.text,
+              chart: values !== null,
               worked,
-            );
+            });
             // Validate each result before ITS mark is written: one bad cite never blocks the rest (#3961).
             const badEvidence = rawEvidenceProblem(fullMark);
             if (badEvidence) {

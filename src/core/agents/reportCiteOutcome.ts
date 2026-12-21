@@ -135,6 +135,7 @@ export interface ClassifiedReportEvidence {
   readonly evidence: readonly Citation[];
   readonly worked: Worked | null | undefined;
   readonly evidenceProblem?: JudgedSentence["evidenceProblem"];
+  readonly replacedUnconfirmed?: boolean;
   readonly cantCheckCites?: CantCheckCites;
   readonly changedDocs: readonly string[];
   readonly suppressWorkingProblem: boolean;
@@ -149,6 +150,8 @@ export function classifyReportEvidence(input: {
   readonly verdict: JudgedVerdict;
   readonly cited: readonly Citation[];
   readonly outcomes: readonly ReportCiteOutcome[];
+  readonly replacedOutcomes?: readonly ReportCiteOutcome[];
+  readonly replacedMalformed?: boolean;
   readonly workingOutcomes: readonly { outcome: ReportCiteOutcome; isHandle: boolean }[];
   readonly workingFailed: boolean;
   readonly run: Worked | null | undefined;
@@ -249,6 +252,34 @@ export function classifyReportEvidence(input: {
           suppressRunProblem: false,
         };
       }
+    }
+  }
+
+  if (verdict === "supported") {
+    const replacedOutcomes = input.replacedOutcomes ?? [];
+    const replacedRetry = unresolvedRetryProblem(replacedOutcomes);
+    if (replacedRetry) {
+      return {
+        evidence: cited,
+        worked: run,
+        evidenceProblem: replacedRetry.problem,
+        changedDocs: replacedRetry.changedDocs,
+        suppressWorkingProblem: false,
+        suppressRunProblem: false,
+      };
+    }
+    if (
+      input.replacedMalformed === true ||
+      replacedOutcomes.some((item) => item.kind !== "found")
+    ) {
+      return {
+        evidence: cited,
+        worked: run,
+        replacedUnconfirmed: true,
+        changedDocs: [],
+        suppressWorkingProblem: false,
+        suppressRunProblem: false,
+      };
     }
   }
 

@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { translate } from "../../../shared/i18n";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
+import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfBlocks } from "../../../shared/mindState";
 import { mindName } from "../../../shared/naming";
 import { ANALYSIS_TABLE_ATTRIBUTE, type Mind, type SearchScope } from "../../api";
@@ -28,6 +29,8 @@ export interface FigureScheduleReaderDeps {
 export interface KnownFigureScheduleVersions {
   documents: readonly { id: string; contentHash: string }[];
   libraryVersion: string | (() => string | null | undefined) | null;
+  /** Already-decoded Note blocks when the caller has them open (#4376). */
+  blocks?: Y.XmlFragment;
 }
 
 export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
@@ -64,9 +67,8 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
 
   function readFigureSchedule(mindId: string, known?: KnownFigureScheduleVersions) {
     const mind = deps.getMind(mindId);
-    const scope = deps.readMindScope(mind.id);
     const language = deps.language();
-    return deps.readBlocks(mind.id, (blocks) => {
+    const run = (blocks: Y.XmlFragment, scope: SearchScope | null) => {
       const hasFigures =
         figuresInMind(blocks).length > 0 ||
         blocks
@@ -111,7 +113,12 @@ export function createFigureScheduleReader(deps: FigureScheduleReaderDeps) {
             : (deps.walledFolderName(documentId) ?? documentId),
         documents: deps.scheduleDocuments,
       });
-    });
+    };
+    if (known?.blocks) {
+      return run(known.blocks, known.blocks.doc ? mindScopeOf(known.blocks.doc) : null);
+    }
+    const scope = deps.readMindScope(mind.id);
+    return deps.readBlocks(mind.id, (blocks) => run(blocks, scope));
   }
 
   return { wallFigureWritingFor, gatedAutoTitle, readFigureSchedule };

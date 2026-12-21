@@ -122,6 +122,19 @@ export function setupExports(ctx: Stage12) {
             quote,
           })
         : null,
+    readableQuoteReader: () => {
+      const read = documents.readableQuoteReader();
+      return ({ documentId, contentHash, pageFrom, pageTo, quote }) =>
+        documentId && quote
+          ? read({
+              documentId,
+              contentHash: contentHash ?? null,
+              pageFrom: pageFrom ?? null,
+              pageTo: pageTo ?? null,
+              quote,
+            })
+          : null;
+    },
     scopeItemName,
     localMode: () => embedding.localOnly(),
     language: () => settings.get().language,

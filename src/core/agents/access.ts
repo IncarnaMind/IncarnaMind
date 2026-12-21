@@ -6364,8 +6364,8 @@ export function createAgentAccess(
               return [];
             const verdict = OWN_VERDICTS[each.verdict as OwnVerdict];
             if (verdict === undefined) return [];
-            const { otherwise, replaced, cited, outcomes, workingOutcomes } =
-              resolveReportResultCites(each, resolveReportCite);
+            const resolvedCites = resolveReportResultCites(each, resolveReportCite);
+            const { otherwise, replaced, cited, outcomes, workingOutcomes } = resolvedCites;
             const change = givenChange(each.change);
             const working = isRecord(each.working)
               ? workedFrom(each.working, citationsOfToken, cited)
@@ -6382,6 +6382,8 @@ export function createAgentAccess(
               verdict,
               cited,
               outcomes,
+              replacedOutcomes: resolvedCites.replacedOutcomes,
+              replacedMalformed: resolvedCites.replacedMalformed,
               workingOutcomes,
               workingFailed: Boolean(working && !working.ok),
               run,
@@ -6404,7 +6406,7 @@ export function createAgentAccess(
             }
             if (classified.changedDocs.length > 0) {
               changedDocsByN.set(each.n, [...classified.changedDocs]);
-              moved.sentence(each.n, outcomes);
+              moved.sentence(each.n, [...outcomes, ...resolvedCites.replacedOutcomes]);
             }
             return [
               {
@@ -6424,6 +6426,7 @@ export function createAgentAccess(
                     : null,
                 otherwise,
                 ...(replaced.length > 0 && { replaced }),
+                ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
                 ...(rowsApply && { rowsApply }),
               },

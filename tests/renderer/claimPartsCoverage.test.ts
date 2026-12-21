@@ -88,7 +88,7 @@ beforeEach(() => {
   Object.defineProperty(document, "styleSheets", { value: [] });
   const window = document.defaultView;
   const bridge = new Proxy(
-    { on: () => () => undefined },
+    { on: () => () => undefined, listConversations: () => Promise.resolve([]) },
     {
       get: (each, name) =>
         name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
