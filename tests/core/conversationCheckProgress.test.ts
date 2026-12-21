@@ -444,6 +444,13 @@ describe("Note-conversation Check progress, one-page-at-a-time, and only (#4036)
         }),
       );
       zhMatchTexts = zhMatch.sentences.map((s) => s.text);
+      // Plain check_mind_yourself before reporting an `only` draw replays that same `only` page, not the whole Note.
+      const replayedZh = structured<DrawnTaskResult>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      expect(replayedZh.task).toBe(zhMatch.task);
+      expect(replayedZh.sentences.map((s) => s.text)).toEqual(zhMatchTexts);
+      expect(replayedZh.how).toContain("Report these sentences with report_check first");
       const afterZh = await reportAllSupported(agent, mindId, zhMatch.task, zhMatch.sentences);
       expect(afterZh.sentences).toBeUndefined();
 

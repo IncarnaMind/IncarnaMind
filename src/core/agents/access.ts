@@ -6000,8 +6000,9 @@ export function createAgentAccess(
             let onlyQueries: readonly string[] | undefined;
             let onlyNarrow: SingleSentenceCheckScope | undefined;
             let onlyMatchedIds: readonly string[] | undefined;
+            let rulesOnly = false;
             if (isConversation && !silentPreload) {
-              const rulesOnly = input?.only === undefined;
+              rulesOnly = input?.only === undefined;
               if (input?.only !== undefined) {
                 if (
                   !Array.isArray(input.only) ||
@@ -6033,7 +6034,6 @@ export function createAgentAccess(
                     ),
                   );
                 }
-                if (rulesOnly) conversationHeld.deleteRulesOnly(carried);
                 onlyNarrow = matched.narrow;
                 onlyMatchedIds = matched.ids;
               }
@@ -6147,6 +6147,7 @@ export function createAgentAccess(
             );
             notStopped(hears);
             if (!drawn.ok) throw notJudged(drawn.reason, mind, pairing);
+            if (rulesOnly) conversationHeld.deleteRulesOnly(carried);
             if (!silentPreload) workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages } = drawn.value;
             if (drawn.value.waits) {
@@ -6259,8 +6260,8 @@ export function createAgentAccess(
             }
             return nothingLeft;
           }
-          // A check of every sentence again that is going on goes on for any call of this AI, so a
           if (!silentPreload) preloadOffer.clearPendingFor(mind.id);
+          // A check of every sentence again that is going on goes on for any call of this AI, so a
           // plain call from another chat gets what is left of it instead of dropping it, unless it
           // has landed nothing yet and began over a plain check: that one goes on (#3948).
           // Otherwise a plain call goes on with a plain check not ended, and any other begins one.
