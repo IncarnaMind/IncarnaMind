@@ -28,6 +28,7 @@ import {
   prepareLifecycleApps,
   printedDevToolsPort,
   startLifecycleCopy,
+  waitForHelpersToEnd,
   windowsOf,
   windowsOfCopy,
 } from "./lifecycle";
@@ -488,6 +489,7 @@ test("a data folder kept busy by a stuck copy starts nothing, and says so once t
   try {
     const [code] = await exited(copy);
     expect(code).toBe(0);
+    await waitForHelpersToEnd(dataDir);
     const shown = (await readFile(boxes, "utf8"))
       .trim()
       .split("\n")

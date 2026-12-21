@@ -275,6 +275,7 @@ async function expectRepair(
   download = false,
 ) {
   await expect.poll(() => copy.exitCode, { timeout: 30_000 }).toBe(0);
+  await waitForHelpersToEnd(data);
   expect(await windowsOfCopy(copy)).toBe(0);
   const recorded = (await entries()).filter((entry) => entry.pid === copy.pid);
   const problem = recorded.filter((entry) => entry.kind === "startup-problem");
