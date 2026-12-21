@@ -174,6 +174,11 @@ export function createCoreConversationFilesHooks(deps: {
         minds: () => deps.minds.list(),
         readUnits: (documentId) =>
           unitsUnlessDeleted(() => deps.documents.readUnits(documentId).units),
+        currentDocumentHash: (documentId) =>
+          deps.db.get<{ content_hash: string }>(
+            "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
+            [documentId],
+          )?.content_hash ?? null,
         ...(deps.documents.readUnitsInPages && {
           readUnitsInPages: deps.documents.readUnitsInPages,
         }),
@@ -233,6 +238,8 @@ export function createCoreConversationFilesHooks(deps: {
       sync?.lookupPlace(conversationId, rawPath, options) ?? null,
     fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     documentsLaidOut: (conversationId) => sync?.documentsLaidOut(conversationId) ?? [],
+    documentText: (conversationId, documentId, contentHash) =>
+      sync?.documentText(conversationId, documentId, contentHash) ?? null,
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
