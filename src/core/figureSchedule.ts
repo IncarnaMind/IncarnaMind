@@ -75,7 +75,7 @@ import {
 } from "./api";
 import { scheduleModelOf } from "./chatModelNames";
 import { type Cell, headerRow } from "./documents/formats/grid";
-import { axisFootingEntries, horizontalSpans } from "./figureScheduleFooting";
+import { footTableAxis, horizontalSpans } from "./figureScheduleFooting";
 import {
   headersAbove,
   inheritedColumnRoles,
@@ -611,7 +611,7 @@ function tableFooting(
         ? layout.places.get(occurrence.locator.from.blockId)
         : undefined;
     const run = (axis: Axis, fixed: number) => {
-      const entries = axisFootingEntries({
+      for (const footing of footTableAxis({
         tableId,
         grid,
         spans,
@@ -621,8 +621,7 @@ function tableFooting(
         labelAbove,
         readingOf: (o) => footedReading(o.reading, findings.get(o.id)?.reading),
         roleOf: (o, column) => roleOf(placeOf(o), axis, inherited, column),
-      });
-      for (const footing of figureFooting(entries)) {
+      })) {
         if (!findings.has(footing.id)) continue;
         found.set(footing.id, [...(found.get(footing.id) ?? []), { ...footing, axis }]);
       }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  extendedLabelRole,
   type FootingEntry,
   figureFooting,
   labelRole,
@@ -413,6 +414,28 @@ describe("figureFooting", () => {
 test.each([
   ["Total", "total"],
   [" TOTAL ", "total"],
+  ["Subtotal", "subtotal"],
+  ["Grand total", "grand-total"],
+  ["Grand-total", "grand-total"],
+  ["合计", "total"],
+  ["小计", "subtotal"],
+  ["总计", "grand-total"],
+  ["Total:", "detail"],
+  ["Net total", "detail"],
+  ["Sub-total", "detail"],
+  ["Sub total", "detail"],
+  ["Total Energy plc", "detail"],
+  ["Total Energy plc 400", "detail"],
+  ["Total revenue", "detail"],
+  ["合计收入", "detail"],
+  ["Other", "detail"],
+])('strict labelRole("%s") is %s', (label, role) => {
+  expect(labelRole(label)).toBe(role);
+});
+
+test.each([
+  ["Total", "total"],
+  [" TOTAL ", "total"],
   ["Total:", "total"],
   ["Subtotal", "subtotal"],
   ["Sub-total", "subtotal"],
@@ -430,8 +453,56 @@ test.each([
   ["Total revenue", "detail"],
   ["合计收入", "detail"],
   ["Other", "detail"],
-])('a row labelled "%s" is a %s row by its label', (label, role) => {
-  expect(labelRole(label)).toBe(role);
+])('extendedLabelRole("%s") is %s', (label, role) => {
+  expect(extendedLabelRole(label)).toBe(role);
+});
+
+describe("deduction fallback before disagreeing (#2994)", () => {
+  test.each([
+    ["Less: fee", "Total"],
+    ["Discount", "Total"],
+    ["Discounts", "Total"],
+    ["Deduction", "Total"],
+    ["Deductions", "Total"],
+    ["Rebate", "Total"],
+    ["Credit", "Total"],
+    ["Refund", "Total"],
+    ["减：税", "合计"],
+    ["折扣", "合计"],
+    ["扣除", "合计"],
+    ["优惠", "合计"],
+  ] as const)("subtracts %s when that agrees with %s", (deduction, total) => {
+    expect(
+      figureFooting([
+        entry("a", "Gross", "1000"),
+        entry("d", deduction, "100"),
+        entry("t", total, "900"),
+      ]),
+    ).toMatchObject([{ id: "t", sum: 900, difference: 0, agrees: true }]);
+  });
+
+  test.each(["Discount", "Deductions", "Rebate", "Credit", "Refund", "折扣", "扣除", "优惠"])(
+    "stays silent when a group has %s and neither adding nor subtracting agrees",
+    (deduction) => {
+      expect(
+        figureFooting([
+          entry("a", "Gross", "1000"),
+          entry("d", deduction, "100"),
+          entry("t", "Total", "850"),
+        ]),
+      ).toEqual([]);
+    },
+  );
+
+  test("still flags a real mismatch when no deduction row is present", () => {
+    expect(
+      figureFooting([
+        entry("a", "Rent", "1000"),
+        entry("b", "Tax", "100"),
+        entry("t", "Total", "900"),
+      ]),
+    ).toMatchObject([{ id: "t", sum: 1100, difference: 200, agrees: false }]);
+  });
 });
 
 test.each([

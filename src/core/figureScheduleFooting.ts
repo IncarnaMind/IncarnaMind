@@ -1,6 +1,12 @@
 import * as Y from "yjs";
 import type { SourceGrid } from "../shared/charts";
-import { type FootingEntry, labelRole, singleCellTotalRole } from "../shared/figureFooting";
+import {
+  extendedLabelRole,
+  type FigureFooting,
+  type FootingEntry,
+  figureFooting,
+  singleCellTotalRole,
+} from "../shared/figureFooting";
 import type { Figure } from "../shared/figures";
 import type { FigureOccurrence } from "./answers/checks/figureOccurrences";
 import { figuresAt } from "./figureScheduleLookups";
@@ -11,22 +17,21 @@ export interface HorizontalSpan {
 }
 
 /**
- * The label naming a row for column-wise footing: prefers a non-continued cell left of `column`
- * whose text names a total/subtotal (e.g. a blank or vertically-merged first column), falling
- * back to the leftmost non-continued non-empty cell left of `column` and then col 0.
+ * The label naming a row for confirm-only column-wise footing: when col 0 is vertically merged
+ * from the row above (`continued: true`), reads the first non-continued non-empty cell left of
+ * `column`; otherwise uses col 0 alone so a later column's "Total" value is never misread (#2994).
  */
 export function rowFootingLabel(grid: SourceGrid, row: number, column: number): string {
   const slots = grid[row] ?? [];
-  let fallback: string | null = null;
-  for (let c = 0; c < column; c++) {
+  const first = slots[0];
+  if (!first) return "";
+  if (!first.continued) return first.text;
+  for (let c = 1; c < column; c++) {
     const slot = slots[c];
     if (!slot || slot.continued) continue;
-    const text = slot.text.trim();
-    if (!text) continue;
-    if (fallback === null) fallback = slot.text;
-    if (labelRole(text) !== "detail") return slot.text;
+    if (slot.text.trim()) return slot.text;
   }
-  return fallback ?? slots[0]?.text ?? "";
+  return "";
 }
 
 /**
@@ -82,6 +87,7 @@ function mergedTotalSlot(
   span: HorizontalSpan | undefined,
   occurrences: readonly FigureOccurrence[],
   explicitRole: (occurrence: FigureOccurrence) => FootingEntry["role"],
+  startRow: number,
 ): {
   targetColumn: number;
   occurrence: FigureOccurrence;
@@ -95,14 +101,14 @@ function mergedTotalSlot(
   const occurrence = values[0];
   const explicit = explicitRole(occurrence);
   if (explicit === "detail") return null;
-  const leftRole = labelRole(rowFootingLabel(grid, row, span.start));
+  const leftRole = extendedLabelRole(rowFootingLabel(grid, row, span.start));
   const resolvedRole =
     explicit ?? (leftRole !== "detail" ? leftRole : singleCellTotalRole(origin.text));
   if (!resolvedRole) return null;
   const figureCols: number[] = [];
   for (let c = span.start; c < span.start + span.span; c++) {
     let hasAbove = false;
-    for (let above = 0; above < row; above++) {
+    for (let above = startRow; above < row; above++) {
       const slot = grid[above]?.[c];
       if (!slot || slot.header || slot.continued) continue;
       if (figuresAt(occurrences, tableId, above, c).length === 1) {
@@ -116,8 +122,7 @@ function mergedTotalSlot(
   return { targetColumn: figureCols[0], occurrence, role: resolvedRole };
 }
 
-/** Builds footing entries along one row or column axis of a table, including horizontally merged totals. */
-export function axisFootingEntries(input: {
+interface AxisInput {
   tableId: string;
   grid: SourceGrid;
   spans: readonly (readonly (HorizontalSpan | undefined)[])[];
@@ -127,8 +132,10 @@ export function axisFootingEntries(input: {
   labelAbove: (row: number, column: number) => string;
   readingOf: (occurrence: FigureOccurrence) => Figure;
   roleOf: (occurrence: FigureOccurrence | undefined, column: number) => FootingEntry["role"];
-}): FootingEntry[] {
-  const { tableId, grid, spans, occurrences, axis, fixed, labelAbove, readingOf, roleOf } = input;
+}
+
+function strictEntries(input: AxisInput): FootingEntry[] {
+  const { tableId, grid, occurrences, axis, fixed, labelAbove, readingOf, roleOf } = input;
   const width = grid[0]?.length ?? 0;
   const count = axis === "row" ? grid.length : width;
   const entries: FootingEntry[] = [];
@@ -136,11 +143,47 @@ export function axisFootingEntries(input: {
     const row = axis === "row" ? position : fixed;
     const column = axis === "row" ? fixed : position;
     const slot = grid[row]?.[column];
+    if (!slot || slot.header || slot.continued) continue;
+    const values = figuresAt(occurrences, tableId, row, column);
+    if (axis === "column" && column === 0 && values.length === 0) continue;
+    const occurrence = values.length === 1 ? values[0] : undefined;
+    const label = axis === "row" ? (grid[row]?.[0]?.text ?? "") : labelAbove(row, column);
+    entries.push({
+      id: occurrence?.id ?? JSON.stringify(["cell", tableId, row, column]),
+      label:
+        !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
+      figure: occurrence ? readingOf(occurrence) : null,
+      role: roleOf(occurrence, column),
+    });
+  }
+  return entries;
+}
+
+function extendedEntries(
+  input: AxisInput,
+  options: { skipFirstRow?: boolean; firstRowColumnHeadings?: boolean },
+): FootingEntry[] {
+  const { tableId, grid, spans, occurrences, axis, fixed, labelAbove, readingOf, roleOf } = input;
+  const width = grid[0]?.length ?? 0;
+  const count = axis === "row" ? grid.length : width;
+  const startRow = options.skipFirstRow ? 1 : 0;
+  const entries: FootingEntry[] = [];
+  for (let position = 0; position < count; position++) {
+    const row = axis === "row" ? position : fixed;
+    if (axis === "row" && row < startRow) continue;
+    const column = axis === "row" ? fixed : position;
+    const slot = grid[row]?.[column];
     if (!slot || slot.header) continue;
     if (axis === "row") {
       const span = spans[row]?.[column];
-      const merged = mergedTotalSlot(tableId, grid, row, span, occurrences, (o) =>
-        roleOf(o, column),
+      const merged = mergedTotalSlot(
+        tableId,
+        grid,
+        row,
+        span,
+        occurrences,
+        (o) => roleOf(o, column),
+        startRow,
       );
       if (merged) {
         if (merged.targetColumn !== column) continue;
@@ -157,14 +200,55 @@ export function axisFootingEntries(input: {
     const values = figuresAt(occurrences, tableId, row, column);
     if (axis === "column" && column === 0 && values.length === 0) continue;
     const occurrence = values.length === 1 ? values[0] : undefined;
-    const label = axis === "row" ? rowFootingLabel(grid, row, column) : labelAbove(row, column);
+    const colLabel = options.firstRowColumnHeadings
+      ? (grid[0]?.[column]?.text ?? "")
+      : labelAbove(row, column);
+    const label = axis === "row" ? rowFootingLabel(grid, row, column) : colLabel;
+    const explicit = roleOf(occurrence, column);
+    const resolved = explicit ?? extendedLabelRole(label);
     entries.push({
       id: occurrence?.id ?? JSON.stringify(["cell", tableId, row, column]),
       label:
         !occurrence && slot.text.trim() === "" && label.trim() === "" ? "" : label || slot.text,
       figure: occurrence ? readingOf(occurrence) : null,
-      role: roleOf(occurrence, column),
+      role: resolved,
     });
   }
   return entries;
+}
+
+const hasMarkedHeader = (grid: SourceGrid): boolean =>
+  grid.some((row) => row.some((slot) => slot?.header === true));
+
+/**
+ * Foots one row or column axis of a table:
+ * - Pass A runs the strict baseline entries (with deduction fallback), so "doesn't add up" is only
+ *   emitted where baseline footing emits it.
+ * - Pass B runs extended entries (unmarked first row skipped, extended total labels, vertical-merge
+ *   first-column labels, single merged cells) in confirm-only mode: agreeing sums confirm, while
+ *   non-agreeing ones stay silent (#2994).
+ */
+export function footTableAxis(input: AxisInput): FigureFooting[] {
+  const baseline = figureFooting(strictEntries(input));
+  const results = new Map<string, FigureFooting>();
+  for (const fact of baseline) results.set(fact.id, fact);
+
+  const unmarked = !hasMarkedHeader(input.grid);
+  const candidates: FigureFooting[][] = [figureFooting(extendedEntries(input, {}))];
+  if (unmarked && input.axis === "row" && input.grid.length >= 2) {
+    candidates.push(figureFooting(extendedEntries(input, { skipFirstRow: true })));
+  }
+  if (unmarked && input.axis === "column" && input.fixed > 0) {
+    candidates.push(figureFooting(extendedEntries(input, { firstRowColumnHeadings: true })));
+  }
+
+  for (const group of candidates) {
+    for (const fact of group) {
+      if (fact.agrees !== true) continue;
+      const existing = results.get(fact.id);
+      if (existing && existing.agrees !== null) continue;
+      results.set(fact.id, fact);
+    }
+  }
+  return [...results.values()];
 }
