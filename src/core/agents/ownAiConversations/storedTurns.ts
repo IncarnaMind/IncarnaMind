@@ -5,6 +5,7 @@ import * as noteAskPayload from "../noteAskPayload";
 import * as noteAskPurpose from "../noteAskPurpose";
 import type { TurnRow } from "../ownAiTurnHydrate";
 import { parseResultMeta } from "../ownAiTurnPersist";
+import { parseTurnSteps } from "../persistedSteps";
 import { unseenEndedWhere } from "../unseenEnd";
 import { MAX_WORDS, toCheckDoc } from "./constants";
 import { parseProblemDetail } from "./problemDetail";
@@ -151,16 +152,19 @@ export function createStoredTurns(ctx: StoredTurnsContext) {
           | "check_doc"
           | "outcome"
           | "problem"
+          | "steps"
         > & { pairing_id: string }
       >(
         `SELECT t.id, t.conversation_id, t.mind_id, t.reply, t.reply_citations, t.check_doc,
-                t.outcome, t.problem, c.pairing_id
+                t.outcome, t.problem, t.steps, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
          WHERE t.id = ? AND t.deleted_at IS NULL`,
         [turnId],
       );
-      if (row === undefined || !replyCheckable(row)) return null;
+      if (row === undefined || !replyCheckable({ ...row, steps: parseTurnSteps(row.steps) })) {
+        return null;
+      }
       const tokens = tokensOfReply(row.reply);
       const stored =
         tokens.length > 0 && options.citationsOf
