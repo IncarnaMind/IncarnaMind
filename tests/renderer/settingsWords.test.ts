@@ -99,6 +99,8 @@ const CONSENT_FACTS = [
   // plus genuine program differences (background checks, Codex instructions, OpenCode servers, Qwen).
   "agents.connect.noteRun",
   "agents.connect.noteRun.many",
+  "agents.connect.outsideOnly",
+  "agents.connect.outsideOnly.many",
   "agents.connect.background",
   "agents.connect.background.askCheck",
   "agents.connect.background.askCheck.many",

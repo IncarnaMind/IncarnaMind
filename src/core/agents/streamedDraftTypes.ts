@@ -19,6 +19,7 @@ export interface StoredPart {
   anchor: NoteDraftAnchor;
   remove: boolean;
   text: string;
+  shownText: string;
 }
 
 export interface HeldPart {
@@ -47,6 +48,8 @@ export interface ActiveDraft {
   /** Blocks the User changed or removed since `resolver` read the Note (#4392). */
   changedBlocks: Set<string>;
   removedBlocks: Set<string>;
+  /** Transforms accumulated raw part text into what the live draft shows (#4864). */
+  showText?: (raw: string) => string;
 }
 
 export interface StreamedDraftDeltaInput {
@@ -56,6 +59,7 @@ export interface StreamedDraftDeltaInput {
   version?: string;
   versionlessInsert?: boolean;
   changes: readonly OwnAiDraftChangeDelta[];
+  showText?: (raw: string) => string;
   resolveTarget: (
     mindId: string,
     version?: string,

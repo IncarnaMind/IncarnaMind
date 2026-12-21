@@ -1089,4 +1089,68 @@ describe("QuestionCard plain words for IncarnaMind's own Tools (#4850)", () => {
     container.remove();
     container = null;
   });
+
+  // protects=#4887: a failed step of the AI's own says "Asked to …" only when the User was asked (by is set); when nobody was asked (by is undefined), it reads "Didn’t …" / "未…" in en and zh-CN; fails_when=an unasked failed step says "Asked to write …" or "请求写入 …"
+  it("says 'Asked to …' on a failed step only when the User was asked (#4887)", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { FrontMindContext } = await import(
+      "../../src/renderer/src/components/noteAsk/OwnStepText"
+    );
+    const { StepLine } = await import("../../src/renderer/src/components/noteAsk/StepRows");
+    type OwnStep = Extract<Parameters<typeof StepLine>[0]["step"], { kind: "own" }>;
+
+    const renderStep = async (step: OwnStep, language: "en" | "zh-CN") => {
+      useAppStore.setState({ settings: { language }, minds: [] } as never);
+      container = document.createElement("div");
+      document.body.append(container);
+      root = createRoot(container);
+      await act(async () => {
+        root?.render(
+          createElement(
+            FrontMindContext.Provider,
+            { value: "m-front" },
+            createElement(StepLine, { step, going: false }),
+          ),
+        );
+      });
+      const text = container.textContent ?? "";
+      await act(() => root?.unmount());
+      root = null;
+      container.remove();
+      container = null;
+      return text;
+    };
+
+    const unaskedFailedWrite: OwnStep = {
+      kind: "own",
+      action: { kind: "write", value: "notes.txt" },
+      failed: true,
+    };
+    expect(await renderStep(unaskedFailedWrite, "en")).toBe("Didn’t write notes.txt");
+    expect(await renderStep(unaskedFailedWrite, "zh-CN")).toBe("未写入 notes.txt");
+
+    const askedFailedWrite: OwnStep = {
+      kind: "own",
+      action: { kind: "write", value: "notes.txt" },
+      by: "once",
+      failed: true,
+    };
+    expect(await renderStep(askedFailedWrite, "en")).toBe(
+      "Asked to write notes.txt · allowed once",
+    );
+    expect(await renderStep(askedFailedWrite, "zh-CN")).toBe("请求写入 notes.txt · 已允许一次");
+
+    const unaskedFailedOurTool: OwnStep = {
+      kind: "own",
+      action: {
+        kind: "tool",
+        value: "propose_changes",
+        server: SERVER,
+        ourTool: { tool: "propose_changes", mindId: "m-front", thisNote: true },
+      },
+      failed: true,
+    };
+    expect(await renderStep(unaskedFailedOurTool, "en")).toBe("Didn’t change this note");
+    expect(await renderStep(unaskedFailedOurTool, "zh-CN")).toBe("未修改这篇笔记");
+  });
 });

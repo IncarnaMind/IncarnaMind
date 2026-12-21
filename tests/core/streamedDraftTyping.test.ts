@@ -83,6 +83,34 @@ describe("a streamed draft while the User types in its Note (#4392)", () => {
     typed(["b3"]);
     expect(drafts.snapshots()).toHaveLength(1);
   });
+
+  // protects=#4864: with no name to replace (no showText), streaming a 100,000-character block appends each piece in O(delta) without rescanning the accumulated draft
+  it("streams a 100,000-character block in linear time when no showText is set", () => {
+    const events: NoteDraftEvent[] = [];
+    const drafts = createStreamedDrafts((event) => events.push(event));
+    const chunk = "0123456789";
+    const start = performance.now();
+    for (let i = 0; i < 10_000; i += 1) {
+      drafts.applyDelta({
+        conversationId: "c",
+        callId: "big",
+        mindId: "m",
+        version: "v1",
+        changes: [{ index: 0, ...(i === 0 ? { paragraph: "¶0+" } : {}), textDelta: chunk }],
+        resolveTarget: resolver,
+      });
+    }
+    const elapsedMs = performance.now() - start;
+    const total = events
+      .filter((event) => event.kind === "delta")
+      .reduce(
+        (sum, event) => sum + event.parts.reduce((s, p) => s + (p.textDelta?.length ?? 0), 0),
+        0,
+      );
+    expect(total).toBe(100_000);
+    expect(drafts.snapshots()[0]?.parts[0]?.text?.length).toBe(100_000);
+    expect(elapsedMs).toBeLessThan(500);
+  });
 });
 
 describe("the Blocks an editor change touches (#4392)", () => {

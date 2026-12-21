@@ -50,3 +50,15 @@ test("a build that reads only one of the fakes is refused", () => {
 test("a checkout that was never built is refused", () => {
   expect(() => assertTestBuild(checkoutBuiltAs(null))).toThrow(NOT_A_TEST_BUILD);
 });
+
+test("a test build whose fakes live in lazy main chunks is accepted", () => {
+  const checkout = checkoutBuiltAs(
+    'Promise.resolve().then(() => require("./chunks/platform.js"));\n',
+  );
+  mkdirSync(join(checkout, "out", "main", "chunks"), { recursive: true });
+  writeFileSync(
+    join(checkout, "out", "main", "chunks", "platform.js"),
+    'if (process.env.INCARNAMIND_TEST_AUDIO === "fake") fake();\nif (process.env.INCARNAMIND_TEST_TRANSCRIBER === "fake") fake();\n',
+  );
+  expect(() => assertTestBuild(checkout)).not.toThrow();
+});

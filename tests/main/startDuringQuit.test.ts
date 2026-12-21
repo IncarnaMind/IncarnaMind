@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   reopenAfterQuit,
   restartAfterFailedUpdate,
+  showHostLoadFailure,
   startAgainIfStalled,
 } from "../../src/main/startDuringQuit";
 
@@ -189,5 +190,58 @@ describe("a copy that took Electron’s single-instance lock", () => {
     app.emit("before-quit", quitEvent());
     startCame();
     expect(app.relaunch).toHaveBeenCalledWith({ args: argv.slice(1) });
+  });
+});
+
+describe("when the deferred main host fails to load", () => {
+  test("hides windows, shows the startup dialog, relaunches on Relaunch, and quits with startFailed", async () => {
+    const calls: string[] = [];
+    const logged: unknown[] = [];
+    const showErrorBox = vi.fn();
+    await showHostLoadFailure(new Error("damaged coreHost"), {
+      hideWindows: () => calls.push("hideWindows"),
+      logger: { exception: (...entry: unknown[]) => logged.push(entry) },
+      language: () => "en",
+      loadStartupError: () => import("../../src/main/startupError"),
+      showMessageBox: async (options) => {
+        calls.push(`messageBox:${options.title}`);
+        return { response: 0 };
+      },
+      showErrorBox,
+      app: {
+        releaseSingleInstanceLock: () => calls.push("releaseLock"),
+        relaunch: () => calls.push("relaunch"),
+      },
+      quit: () => calls.push("quit"),
+    });
+    expect(showErrorBox).not.toHaveBeenCalled();
+    expect(calls).toEqual([
+      "hideWindows",
+      "messageBox:IncarnaMind couldn’t start",
+      "releaseLock",
+      "relaunch",
+      "quit",
+    ]);
+    expect(logged[0]).toEqual(["app.hostLoadFailed", expect.any(Error)]);
+  });
+
+  test("falls back to showErrorBox when startupError itself fails to load, then quits", async () => {
+    const calls: string[] = [];
+    const showErrorBox = vi.fn();
+    await showHostLoadFailure(new Error("cannot load bundle"), {
+      hideWindows: () => calls.push("hideWindows"),
+      logger: { exception: () => undefined },
+      language: () => "en",
+      loadStartupError: () => Promise.reject(new Error("startupError missing")),
+      showMessageBox: vi.fn(),
+      showErrorBox,
+      app: {
+        releaseSingleInstanceLock: () => calls.push("releaseLock"),
+        relaunch: () => calls.push("relaunch"),
+      },
+      quit: () => calls.push("quit"),
+    });
+    expect(showErrorBox).toHaveBeenCalledWith("IncarnaMind", "cannot load bundle");
+    expect(calls).toEqual(["hideWindows", "quit"]);
   });
 });

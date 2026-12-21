@@ -35,6 +35,10 @@ export const messages = {
     "When you ask in a note, {agent} runs on this computer with its own settings and tools.",
   "agents.connect.noteRun.many":
     "When you ask in a note, {agents} run on this computer with their own settings and tools.",
+  "agents.connect.outsideOnly":
+    "This connects {agent} outside IncarnaMind only; it stays switched off for notes.",
+  "agents.connect.outsideOnly.many":
+    "This connects {agents} outside IncarnaMind only; they stay switched off for notes.",
   "agents.connect.opencodeServers":
     "With no model set up in OpenCode, what you send and what it reads go to OpenCode’s own servers (opencode.ai).",
   "agents.connect.pickOne": "Choose at least one Folder.",
