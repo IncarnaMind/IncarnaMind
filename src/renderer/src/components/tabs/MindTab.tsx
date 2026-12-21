@@ -253,6 +253,7 @@ export function MindTab({ mindId }: { mindId: string }) {
           {/* The input where the User asks their own AI to change the Note stays at the page's foot (#3627). */}
           <div
             ref={setFoot}
+            data-page-foot=""
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >

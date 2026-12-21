@@ -12,10 +12,12 @@ import { type CheckPlace, useCheckEditor } from "./checkEditor";
 export function FileAskAll({
   file,
   place,
+  neutralCount = false,
   onAsked,
 }: {
   file: FileCheckView;
   place: CheckPlace;
+  neutralCount?: boolean;
   onAsked(): void;
 }) {
   const { editor, targetId } = useCheckEditor(file, place, true);
@@ -36,6 +38,7 @@ export function FileAskAll({
             ask={ask}
             primary
             disabled={false}
+            neutralCount={neutralCount}
             onAsked={onAsked}
           />
         </div>

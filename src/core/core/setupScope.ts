@@ -26,6 +26,7 @@ export function setupScope(ctx: Stage6) {
     resolveScope,
     folderIdsInScope,
     walledFolderId,
+    unsupportedFileWalls,
     walledDocument,
     walledDocuments,
     walledFolderName,
@@ -64,13 +65,20 @@ export function setupScope(ctx: Stage6) {
   const foldersOnDisk = (folderIds: readonly string[]) => {
     const all = folders.list();
     if (all.length === 0) return [];
-    const named = all.filter((folder) => folderIds.includes(folder.id));
-    const filed = documents.folderIdsOf(
-      folderIds
-        .filter((id) => !named.some((folder) => folder.id === id))
-        .flatMap((id) => late.library.treeDocumentIds(id)),
+    const named = new Set(all.filter((folder) => folderIds.includes(folder.id)).map((f) => f.id));
+    const bound = new Set(
+      late.library
+        .folders()
+        .flatMap((folder) =>
+          folderIds.includes(folder.id) && folder.boundFolderId ? [folder.boundFolderId] : [],
+        ),
     );
-    return [...named, ...all.filter((folder) => filed.has(folder.id))];
+    const filed = documents.folderIdsOf(
+      folderIds.filter((id) => !named.has(id)).flatMap((id) => late.library.treeDocumentIds(id)),
+    );
+    return all.filter(
+      (folder) => named.has(folder.id) || bound.has(folder.id) || filed.has(folder.id),
+    );
   };
   const unreadIn = (wanted: SearchScope | null): UnreadFile[] => {
     const inScope = scopeDocuments(wanted);
@@ -78,19 +86,30 @@ export function setupScope(ctx: Stage6) {
     // Files in a format not read belong to folders on disk only: a Tag or a Document can't name
     // them. A folder holds those in it and under it, even where no Document is.
     const named = wanted ? foldersOnDisk(wanted.folderIds) : null;
-    const files = documents.linkedFolders
-      .unsupportedFiles()
-      .filter(
-        (file) =>
-          named === null ||
-          named.some(
-            (folder) =>
-              folder.linkedFolderId === file.linkedFolderId &&
-              (folder.relativePath === "" ||
-                file.relativeFolder === folder.relativePath ||
-                file.relativeFolder.startsWith(`${folder.relativePath}/`)),
-          ),
-      )
+    const scopeWalls = wanted
+      ? new Set(
+          wanted.folderIds.flatMap((id) => {
+            const found = walledFolderId(id);
+            return found === null ? [] : [found];
+          }),
+        )
+      : null;
+    const unsupported = documents.linkedFolders.unsupportedFiles();
+    const wallOfFile = named !== null && unsupported.length > 0 ? unsupportedFileWalls() : null;
+    const files = unsupported
+      .filter((file) => {
+        if (named === null) return true;
+        const inFolder = named.some(
+          (folder) =>
+            folder.linkedFolderId === file.linkedFolderId &&
+            (folder.relativePath === "" ||
+              file.relativeFolder === folder.relativePath ||
+              file.relativeFolder.startsWith(`${folder.relativePath}/`)),
+        );
+        if (!inFolder) return false;
+        const fileWall = wallOfFile?.(file) ?? null;
+        return fileWall === null || scopeWalls?.has(fileWall) === true;
+      })
       .map(
         (file): UnreadFile => ({
           id: file.path,
