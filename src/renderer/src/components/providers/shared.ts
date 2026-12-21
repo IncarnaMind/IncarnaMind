@@ -3,7 +3,9 @@ import type {
   ChatProvider,
   ChatReadiness,
   EmbeddingProvider,
+  EmbeddingRebuild,
   ProviderErrorKind,
+  SaveEmbeddingProviderInput,
 } from "../../../../core/api";
 import type { Language } from "../../../../core/language";
 import type { Endpoint } from "../../../../core/providers/catalog";
@@ -153,6 +155,44 @@ export function embeddingProviderLabel(provider: EmbeddingProvider, t: Translate
         })
       : kind;
   return `${named} · ${provider.modelId}`;
+}
+
+/** Rebuilds the `saveEmbeddingProvider` input needed to switch back to `provider`. */
+export function embeddingProviderInput(provider: EmbeddingProvider): SaveEmbeddingProviderInput {
+  if (provider.kind === "built-in") return { kind: "built-in" };
+  if (provider.kind === "off") return { kind: "off" };
+  return {
+    kind: provider.kind,
+    modelId: provider.modelId,
+    ...(provider.baseUrl ? { baseUrl: provider.baseUrl } : {}),
+  };
+}
+
+/** Whether a picker option points to the same model as `previous` (so reverting needs no confirm). */
+export function sameEmbeddingInput(
+  input: SaveEmbeddingProviderInput,
+  previous: EmbeddingProvider,
+): boolean {
+  if (input.kind !== previous.kind) return false;
+  if (input.kind === "built-in" || input.kind === "off") return true;
+  return (input.modelId ?? "") === previous.modelId && (input.baseUrl ?? null) === previous.baseUrl;
+}
+
+/** Tooltip body for a Document search rebuild row in the sidebar. */
+export function embeddingRebuildTooltip(rebuild: EmbeddingRebuild, t: Translate): string {
+  const title = t("embeddingProviders.rebuild.title", { done: rebuild.done, total: rebuild.total });
+  const reason =
+    rebuild.reason === "local-mode"
+      ? `${t("embeddingProviders.rebuild.localMode")}\n`
+      : rebuild.reason === "key-removed"
+        ? `${t("embeddingProviders.rebuild.keyRemoved")}\n`
+        : "";
+  const note = rebuild.previous
+    ? t("embeddingProviders.rebuild.using", {
+        provider: embeddingProviderLabel(rebuild.previous, t),
+      })
+    : t("embeddingProviders.rebuild.note");
+  return `${reason}${title}\n${note}`;
 }
 
 /** Who receives the data, for messages like "Questions are off: you chose not to send to {service}". */

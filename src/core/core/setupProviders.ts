@@ -45,8 +45,15 @@ export function setupProviders(ctx: Stage4) {
     let rebuild: EmbeddingSettings["rebuild"] = null;
     if (reason) {
       const progress = documents.embeddingProgress();
-      if (progress.done >= progress.total) embedding.endRebuild();
-      else rebuild = { reason, ...progress };
+      if (progress.done >= progress.total) {
+        if (embedding.isSwitching()) await embedding.completeSwitch();
+        else embedding.endRebuild();
+      } else if (embedding.isSwitching()) {
+        const previous = await embedding.previousProvider();
+        rebuild = { reason, ...progress, previous, canRevert: embedding.canRevert() };
+      } else {
+        rebuild = { reason, ...progress };
+      }
     }
     return {
       provider: await embedding.provider(),
@@ -57,6 +64,7 @@ export function setupProviders(ctx: Stage4) {
   };
   bind({
     embeddingChanged: () => {
+      if (!embedding.rebuildReason()) reportedProgress = "";
       embeddingSettings().then(
         (current) => {
           if (!lifetime.signal.aborted) events.emit("embedding.changed", current);
@@ -72,7 +80,10 @@ export function setupProviders(ctx: Stage4) {
   let reportedProgress = "";
   bind({
     rebuildMayHaveProgressed: () => {
-      if (!embedding.rebuildReason()) return;
+      if (!embedding.rebuildReason()) {
+        reportedProgress = "";
+        return;
+      }
       const { total, done } = documents.embeddingProgress();
       const progress = `${done}/${total}`;
       if (progress === reportedProgress) return;

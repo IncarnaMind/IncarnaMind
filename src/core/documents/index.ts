@@ -100,6 +100,8 @@ import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper, type DocumentMapperRow } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
+import { SLOT_COLUMNS } from "./embeddingSlots";
+import { createEmbeddingCoordinator } from "./embeddingSwitch";
 import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
@@ -314,7 +316,7 @@ const versionMomentOf = (row: Pick<DocumentRow, "file_mtime_ms">, readAt: string
 
 const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
   failure_reason, failure_message, unread_parts, read_hidden_sheets, indexed_read_hidden_sheets, folder_id,
-  embedding_model, path, linked_folder_id, file_status,
+  embedding_model, embedding_model_b, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
   file_created_ns, file_properties, speakers, text_encoding, created_at,
@@ -560,6 +562,8 @@ export interface DocumentsOptions {
   linkedFoldersChanged: LibraryHooks["linkedFoldersChanged"];
   /** A Document just became ready, i.e. searchable: called before its status is pushed. */
   onReady?: (documentId: string) => void;
+  /** A switch rebuild advanced (a Document finished, was added, or was removed). */
+  onRebuildProgress?: () => void;
   /** A scan found a new Document, announced but not yet queued for processing. */
   onFound?: (documentId: string) => void;
   /** See `LibraryHooks.handedCopyAt`. */
@@ -714,9 +718,12 @@ export function createDocuments(options: DocumentsOptions) {
    * none while it waits its turn after a switch, holding another model's vectors.
    */
   const progressOf = (row: DocumentRow): number => {
-    if (row.embedding_model !== model.id) return 0;
+    const slot = model.activeSlot ?? 0;
+    const cols = SLOT_COLUMNS[slot];
+    const rowModel = slot === 0 ? row.embedding_model : row.embedding_model_b;
+    if (rowModel !== model.id) return 0;
     const counts = db.get<{ total: number; embedded: number }>(
-      `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
+      `SELECT count(*) AS total, count(${cols.embedding}) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
       [row.id],
     );
@@ -1002,6 +1009,8 @@ export function createDocuments(options: DocumentsOptions) {
     reportError,
   });
 
+  let rebuildProgress = () => {};
+  let resumeSwitch = () => {};
   const embedding = createEmbeddingQueue({
     db,
     now,
@@ -1010,8 +1019,28 @@ export function createDocuments(options: DocumentsOptions) {
     announce,
     onReady: options.onReady,
     onEmbedded: (id, ms) => reading.embedded(id, ms),
+    onRebuildProgress: () => rebuildProgress(),
+    onResumeSwitch: () => resumeSwitch(),
     isPaused: (id) => isPaused(id),
+    reportError,
   });
+  const coordinator = createEmbeddingCoordinator({
+    db,
+    model,
+    vectors,
+    embedding,
+    reembedding,
+    setStatus,
+    announce,
+    onReady: options.onReady,
+    onRebuildProgress: options.onRebuildProgress,
+    isClosed: () => closed,
+    reportError,
+  });
+  rebuildProgress = coordinator.onRebuildProgress;
+  resumeSwitch = () => {
+    coordinator.embedWithCurrentModel(true);
+  };
 
   const { index, reindexPassages } = createPassageIndex(db);
 
@@ -1163,14 +1192,17 @@ export function createDocuments(options: DocumentsOptions) {
    */
   function indexedStatus(row: DocumentRow): DocumentStatus | null {
     if (row.processing_version === 0) return null;
+    const slot = model.activeSlot ?? 0;
+    const cols = SLOT_COLUMNS[slot];
     const counts = db.get<{ total: number; embedded: number }>(
-      `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
+      `SELECT count(*) AS total, count(${cols.embedding}) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
       [row.id],
     );
     if (!counts || counts.total === 0) return null;
-    if (!model.enabled()) return "ready";
-    if (counts.embedded === counts.total && row.embedding_model === model.id) return "ready";
+    if (!model.enabled() || model.isSwitching?.()) return "ready";
+    const rowModel = slot === 0 ? row.embedding_model : row.embedding_model_b;
+    if (counts.embedded === counts.total && rowModel === model.id) return "ready";
     return model.isReady() ? "embedding" : "waiting-for-model";
   }
 
@@ -1399,7 +1431,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (!unchanged && !staged) {
         reembedding.delete(job.documentId);
         db.run(
-          `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
+          `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
@@ -1436,7 +1468,7 @@ export function createDocuments(options: DocumentsOptions) {
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
           ? (indexedStatus(row) ?? "ready")
-          : !model.enabled()
+          : !model.enabled() || model.isSwitching?.()
             ? "ready"
             : model.isReady()
               ? "embedding"
@@ -1457,10 +1489,22 @@ export function createDocuments(options: DocumentsOptions) {
       const parts =
         result.outcome === "failed" || result.parts == null ? null : JSON.stringify(result.parts);
       const textEncoding = result.outcome === "ready" ? (result.textEncoding ?? null) : null;
+      const activeSlot = model.activeSlot ?? 0;
+      const nextModel0 = unchanged
+        ? row.embedding_model
+        : !model.isSwitching?.() && status === "embedding" && activeSlot === 0
+          ? model.id
+          : null;
+      const nextModel1 = unchanged
+        ? row.embedding_model_b
+        : !model.isSwitching?.() && status === "embedding" && activeSlot === 1
+          ? model.id
+          : null;
       db.run(
         `UPDATE documents SET status = ?, page_count = ?, failure_reason = ?, failure_message = ?,
-           unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?, embedding_model = ?,
-           embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
+           unread_parts = ?, indexed_read_hidden_sheets = ?, processing_version = ?, keywords_version = ?,
+           embedding_model = ?, embedding_dimensions = CASE WHEN ? THEN embedding_dimensions END,
+           embedding_model_b = ?, embedding_dimensions_b = CASE WHEN ? THEN embedding_dimensions_b END,
            content_hash = ?, size = ?, file_status = 'available', creation_date = ?,
            title = ?, file_properties = ?, metadata_version = ?, text_encoding = ?, updated_at = ?
          WHERE id = ?`,
@@ -1475,7 +1519,9 @@ export function createDocuments(options: DocumentsOptions) {
           result.outcome === "ready" && job.readHiddenSheets ? 1 : 0,
           BigInt(PROCESSING_VERSION),
           BigInt(PROCESSING_VERSION),
-          unchanged ? row.embedding_model : status === "embedding" ? model.id : null,
+          nextModel0,
+          unchanged ? 1 : 0,
+          nextModel1,
           unchanged ? 1 : 0,
           result.contentHash,
           result.size,
@@ -1937,6 +1983,13 @@ export function createDocuments(options: DocumentsOptions) {
       announce(job.documentId);
     }
     if (status === "waiting-for-model") model.ensure();
+    if (model.isSwitching?.() && status === "ready") {
+      if (!isPaused(job.documentId)) {
+        if (model.isReady()) embedding.enqueue(job.documentId);
+        else model.ensure();
+      }
+      coordinator.onRebuildProgress();
+    }
   }
 
   function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
@@ -2261,6 +2314,7 @@ export function createDocuments(options: DocumentsOptions) {
     // Pushed first, so a Citation quoting what is kept never shows "can't check" meanwhile.
     if (keep) options.emitKept?.(keptCitationTexts());
     options.emitRemoved([...ids]);
+    if (model.isSwitching?.()) coordinator.onRebuildProgress();
   }
 
   // Startup: Documents copied into the data folder by the old layout (before
@@ -2555,81 +2609,9 @@ export function createDocuments(options: DocumentsOptions) {
    *
    * Returns the Documents whose status changed.
    */
-  function embedWithCurrentModel(thorough = false, only?: readonly string[]): string[] {
-    const filter = only === undefined ? "" : " AND id IN (SELECT value FROM json_each(?))";
-    const ids = only === undefined ? [] : [JSON.stringify(only)];
-    if (!model.enabled()) {
-      const readied = db.transaction(() => {
-        const rows = db.all<{ id: string }>(
-          `SELECT id FROM documents
-           WHERE deleted_at IS NULL AND status IN ('embedding', 'waiting-for-model')${filter}
-           ORDER BY created_at, rowid`,
-          ids,
-        );
-        for (const { id } of rows) setStatus(id, "ready");
-        return rows.map((row) => row.id);
-      });
-      for (const id of readied) {
-        try {
-          options.onReady?.(id);
-        } catch (error) {
-          reportError(error); // the Document is ready all the same
-        }
-      }
-      return readied;
-    }
-    const ready = model.isReady();
-    const changed = db.transaction(() => {
-      const rows = db.all<{ id: string; status: string }>(
-        `SELECT d.id, d.status FROM documents d
-         WHERE d.deleted_at IS NULL AND d.status IN ('ready', 'embedding', 'waiting-for-model')
-           AND (d.status <> 'ready' OR d.embedding_model IS NOT ?${
-             thorough
-               ? ` OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
-                     AND p.deleted_at IS NULL AND p.embedding IS NULL)`
-               : ""
-           })
-           ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
-         ORDER BY d.created_at, d.rowid`,
-        [model.id, ...ids],
-      );
-      for (const row of rows) reembedding.add(row.id);
-      const target = ready ? "embedding" : "waiting-for-model";
-      return rows.filter((row) => {
-        if (row.status === target) return false;
-        setStatus(row.id, target);
-        return true;
-      });
-    });
-    if (ready) {
-      const embeddingRows = db.all<{ id: string }>(
-        `SELECT id FROM documents WHERE deleted_at IS NULL AND status = 'embedding'
-         ORDER BY created_at, rowid`,
-      );
-      for (const { id } of embeddingRows) embedding.enqueue(id);
-    } else if (
-      db.get("SELECT 1 FROM documents WHERE deleted_at IS NULL AND status = 'waiting-for-model'")
-    ) {
-      model.ensure();
-    }
-    return changed.map((row) => row.id);
-  }
-
-  // Embedding carries on where it stopped, or waits for the model; Documents
-  // embedded with a model other than the current one are embedded again.
-  // With embeddings off, what was waiting is ready (an install that had the
-  // built-in model on by default, say).
-  embedWithCurrentModel();
-  model.onReady(() => embedding.resumeWaiting());
-  // The User switched model, or turned embeddings on or off: what is under way
-  // stops, and every Document without the model's vectors is embedded, or,
-  // turned off, is ready.
-  model.onSwitch(() => {
-    embedding.restart();
-    vectors.reset();
-    // Queued, but for one whose turn came at once, which the queue announced.
-    for (const id of embedWithCurrentModel(true)) if (!embedding.isEmbedding(id)) announce(id);
-  });
+  const embedWithCurrentModel = (thorough = false, only?: readonly string[]): string[] =>
+    coordinator.embedWithCurrentModel(thorough, only);
+  coordinator.start();
 
   /** The live Documents a filter keeps, as SQL conditions on `documents`, with their parameters. */
   const filterWhere = ({
@@ -2777,7 +2759,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
       return null;
     }
-    if (!(await model.load())) return unavailable();
+    if (!(await (model.loadForQuery ? model.loadForQuery() : model.load()))) return unavailable();
     try {
       return await model.embedQuery(query, background);
     } catch (error) {
@@ -2824,7 +2806,7 @@ export function createDocuments(options: DocumentsOptions) {
         const lists = distinctPassages(db, [keyword, similar]);
         const keywordOnly =
           similar.length > 0
-            ? keywordOnlyPassages(db, lists[0] ?? [], model.id)
+            ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
             : new Set<number>();
         return { lists, keywordOnly };
       },
@@ -2930,7 +2912,7 @@ export function createDocuments(options: DocumentsOptions) {
         const fused = fuseRankings(
           lists,
           Number.POSITIVE_INFINITY,
-          keywordOnlyPassages(db, lists[0] ?? [], model.id),
+          keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0),
         );
         const documentOf = new Map(
           windowedPassagesBySeq(db, fused).map((passage) => [passage.seq, passage.documentId]),
@@ -3033,20 +3015,11 @@ export function createDocuments(options: DocumentsOptions) {
       passagesBetween(db, documentId, from, to),
 
     /**
-     * How far embedding with the current model has got: the live Documents
+     * How far embedding with the target model has got: the live Documents
      * with Passages to search, and of those, the ones whose Passages are all
      * embedded with it.
      */
-    embeddingProgress(): { total: number; done: number } {
-      const counts = db.get<{ total: number; done: number | null }>(
-        `SELECT count(*) AS total,
-           sum(status = 'ready' AND embedding_model IS ?) AS done
-         FROM documents
-         WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model')`,
-        [model.id],
-      );
-      return { total: counts?.total ?? 0, done: counts?.done ?? 0 };
-    },
+    embeddingProgress: coordinator.embeddingProgress,
 
     /** How many live Documents have Passages to search: of all of them, or only of these. */
     searchableCount,
@@ -4191,6 +4164,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
       for (const id of embedWithCurrentModel(true, ids))
         if (!embedding.isEmbedding(id)) announce(id, true);
+      if (model.isSwitching?.()) coordinator.onRebuildProgress();
       for (const linkedFolderId of linkedFolders) library.documentsChanged(linkedFolderId);
       const copies = db
         .all<{ path: string; relative_path: string }>(
@@ -4412,7 +4386,9 @@ export function createDocuments(options: DocumentsOptions) {
         : [];
       const lists = distinctPassages(db, [keyword, similar]);
       const keywordOnly =
-        similar.length > 0 ? keywordOnlyPassages(db, lists[0] ?? [], model.id) : undefined;
+        similar.length > 0
+          ? keywordOnlyPassages(db, lists[0] ?? [], model.id, model.activeSlot ?? 0)
+          : undefined;
       return passagesBySeq(db, fuseRankings(lists, limit, keywordOnly));
     },
 
@@ -4572,6 +4548,7 @@ export function createDocuments(options: DocumentsOptions) {
       if (fingerprintTurn) clearTimeout(fingerprintTurn);
       fingerprintsFilled = null;
       library.close();
+      coordinator.close();
       embedding.close();
       processor.close();
       reading.close();

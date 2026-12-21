@@ -19,7 +19,7 @@ import {
   queryDatabase,
   startCore,
 } from "../helpers/core";
-import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
 import { mockEmbeddingModels, startEmbeddingsServer } from "../helpers/embeddingProviders";
 import { startOllamaStub } from "../helpers/ollama";
@@ -113,11 +113,24 @@ function waitForStatus(core: Core, id: string, status: Document["status"]): Prom
   });
 }
 
-const recordedModels = (dataDir: string) =>
-  queryDatabase<{ name: string; embedding_model: string | null; embedding_dimensions: number }>(
+const recordedModels = (dataDir: string) => {
+  const slotRow = queryDatabase<{ value: string }>(
     dataDir,
-    "SELECT name, embedding_model, embedding_dimensions FROM documents ORDER BY name",
+    "SELECT value FROM device_settings WHERE key = 'embeddingActiveSlot' AND deleted_at IS NULL",
+  )[0];
+  const slot = slotRow && JSON.parse(slotRow.value) === 1 ? 1 : 0;
+  const modelCol = slot === 1 ? "embedding_model_b" : "embedding_model";
+  const dimsCol = slot === 1 ? "embedding_dimensions_b" : "embedding_dimensions";
+  return queryDatabase<{
+    name: string;
+    embedding_model: string | null;
+    embedding_dimensions: number;
+  }>(
+    dataDir,
+    `SELECT name, ${modelCol} AS embedding_model, ${dimsCol} AS embedding_dimensions
+     FROM documents ORDER BY name`,
   );
+};
 
 const documentNamesOf = (results: { documentName: string }[]) =>
   [...new Set(results.map((result) => result.documentName))].sort();
@@ -169,9 +182,10 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
     const done = await finished;
     expect(done).toMatchObject({ rebuild: null, error: null, provider: { dimensions: 64 } });
 
-    // Plants (added first) is embedded at once; Markets is queued until its turn.
-    expect(statusesOf(plants.id)).toEqual(["embedding", "ready"]);
-    expect(statusesOf(markets.id)).toEqual(["queued", "embedding", "ready"]);
+    // Documents stay ready while the new model builds in the background slot (#2879).
+    expect(statusesOf(plants.id)).toEqual([]);
+    expect(statusesOf(markets.id)).toEqual([]);
+    expect((await core.listDocuments()).map((each) => each.status)).toEqual(["ready", "ready"]);
     // The overall progress went up a Document at a time.
     const progress = settings.flatMap((each) => (each.rebuild ? [each.rebuild.done] : []));
     expect(progress).toContain(1);
@@ -200,9 +214,9 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
     expect(embeddings.queries()).toEqual(["chlorophyll light"]);
   });
 
-  test("vectors from different models are never compared: during a switch, vector search covers only Documents already embedded again", async () => {
-    // The same size as the built-in model's vectors, in another space: only the recorded model keeps them apart.
-    const { core, dataDir, embeddings, embedder, plants, markets } = await setUp({
+  test("vectors from different models are never compared: during a switch, vector search keeps using the old model until the flip", async () => {
+    // The same size as the built-in model's vectors, in another space: only the active slot keeps them apart.
+    const { core, dataDir, embeddings, embedder } = await setUp({
       dimensions: 384,
     });
     embeddings.hold();
@@ -213,11 +227,11 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
       baseUrl: LOCAL_SERVER,
       modelId: "mirror-embed",
     });
-    // Plants (added first) is being embedded again; Markets waits its turn, queued, with its old vectors.
+    // Plants is being embedded into the inactive slot; both Documents stay ready with their old vectors intact.
     await embeddings.passageRequests(1);
     expect((await core.listDocuments()).map((each) => [each.name, each.status])).toEqual([
-      ["Markets", "queued"],
-      ["Plants", "embedding"],
+      ["Markets", "ready"],
+      ["Plants", "ready"],
     ]);
     const passages = (name: string) =>
       queryDatabase<{ embedded: number }>(
@@ -227,32 +241,34 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
         [name],
       )[0]?.embedded;
     expect(passages("Markets")).toBe(1);
-    expect(passages("Plants")).toBe(0);
+    expect(passages("Plants")).toBe(1);
 
-    // Neither Document has vectors from the new model yet: vector search finds nothing,
-    // although Markets still has the built-in model's, of the same size.
-    expect(await core.searchPassages("interest rates", { mode: "vector" })).toEqual([]);
-    // Keyword search still finds everything, so hybrid search keeps working.
+    // The old model's full index still answers vector search during the rebuild.
     expect(
-      documentNamesOf(await core.searchPassages("interest rates inflation", { mode: "hybrid" })),
-    ).toEqual(["Markets"]);
+      (await core.searchPassages("interest rates", { mode: "vector", limit: 1 }))[0]?.documentName,
+    ).toBe("Markets");
+    expect(embeddings.queries()).toEqual([]);
 
-    // Plants is done; Markets is next.
+    // Plants finishes in slot 1, Markets is still building: the old model still answers both.
     embeddings.release(1);
-    await waitForStatus(core, plants.id, "ready");
     await embeddings.passageRequests(2);
-    const vector = await core.searchPassages("interest rates", { mode: "vector", limit: 50 });
-    expect(documentNamesOf(vector)).toEqual(["Plants"]);
+    expect(
+      (await core.searchPassages("interest rates", { mode: "vector", limit: 1 }))[0]?.documentName,
+    ).toBe("Markets");
+    expect(embeddings.queries()).toEqual([]);
 
+    // Once Markets finishes too, the pointer flips and the new model answers queries.
+    const finished = rebuildFinished(core);
     embeddings.release();
-    await waitForStatus(core, markets.id, "ready");
+    await finished;
     const after = await core.searchPassages("interest rates", { mode: "vector", limit: 1 });
     expect(after[0]?.documentName).toBe("Markets");
-    // The built-in model embedded nothing more.
-    expect(embedder.texts.length).toBe(embeddedBefore);
+    expect(embeddings.queries()).toEqual(["interest rates"]);
+    // The built-in model embedded no Passages again (only search queries while it was active).
+    expect(embedder.texts.slice(embeddedBefore).every((t) => t.startsWith("query:"))).toBe(true);
   });
 
-  test("switching back before a Document's turn costs nothing for it", async () => {
+  test("switching back before a rebuild finishes embeds nothing again", async () => {
     const { core, embeddings, embedder, plants, markets } = await setUp();
     embeddings.hold();
     const embeddedBefore = embedder.texts.length;
@@ -263,18 +279,15 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
       modelId: "mock-embed",
     });
     await embeddings.passageRequests(1);
-    const finished = rebuildFinished(core);
     const back = await core.saveEmbeddingProvider({ kind: "built-in" });
     expect(back.provider.kind).toBe("built-in");
+    expect(back.rebuild).toBeNull();
     embeddings.release();
-    await finished;
 
     const documents = await core.listDocuments();
     expect(documents.map((each) => each.status)).toEqual(["ready", "ready"]);
-    // Only Plants, whose old vectors were dropped, was embedded again with the built-in model.
-    const again = embedder.texts.slice(embeddedBefore);
-    expect(again).toHaveLength(1);
-    expect(again.every((text) => text.includes("Plants"))).toBe(true);
+    // Neither Document lost its old vectors, so switching back re-embeds nothing.
+    expect(embedder.texts.slice(embeddedBefore)).toEqual([]);
     expect(markets.id).not.toBe(plants.id);
     const found = await core.searchPassages("interest rates", { mode: "vector", limit: 1 });
     expect(found[0]?.documentName).toBe("Markets");
@@ -321,11 +334,12 @@ describe("Switching the embedding provider", { timeout: 30_000 }, () => {
     embeddings.release();
 
     const restarted = start();
+    const finished = rebuildFinished(restarted);
     const settings = await restarted.getEmbeddingSettings();
     expect(settings.provider.modelId).toBe("mock-embed");
     expect(settings.rebuild).toMatchObject({ reason: "provider-changed", total: 2 });
-    const ids = (await restarted.listDocuments()).map((each) => each.id);
-    const documents = await waitForProcessing(restarted, ids);
+    await finished;
+    const documents = await restarted.listDocuments();
     expect(documents.map((each) => each.status)).toEqual(["ready", "ready"]);
     expect((await restarted.getEmbeddingSettings()).rebuild).toBeNull();
   });
@@ -416,12 +430,14 @@ describe("One key per company (#2835)", { timeout: 30_000 }, () => {
     const reasons: (string | undefined)[] = [];
     core.on("embedding.changed", (settings) => reasons.push(settings.rebuild?.reason));
 
+    const backToBuiltIn = rebuildFinished(core);
     await core.deleteChatProvider(openai.id);
 
     expect((await core.getEmbeddingSettings()).provider.kind).toBe("built-in");
     expect(reasons).toContain("key-removed");
     const sent = embeddings.calls.length;
     await core.saveChatProvider({ kind: "openai", apiKey: "sk-again", modelId: "gpt-6-luna" });
+    await backToBuiltIn;
     await core.searchPassages("light", { mode: "vector" });
     expect(embeddings.calls).toHaveLength(sent);
     expect((await core.getEmbeddingSettings()).provider.kind).toBe("built-in");
@@ -728,8 +744,8 @@ describe("Consent for cloud embeddings", { timeout: 30_000 }, () => {
 });
 
 describe("Embedding provider errors", { timeout: 30_000 }, () => {
-  test("a failing provider leaves Documents waiting with its error; search still finds words; retrying carries on", async () => {
-    const { core, embeddings, plants, markets } = await setUp();
+  test("a failing provider reports its error while keeping Documents ready and search working; retrying carries on", async () => {
+    const { core, embeddings } = await setUp();
     embeddings.fail({ status: 429, message: "Rate limit reached for requests." });
 
     await core.saveEmbeddingProvider({
@@ -737,17 +753,18 @@ describe("Embedding provider errors", { timeout: 30_000 }, () => {
       baseUrl: LOCAL_SERVER,
       modelId: "mock-embed",
     });
-    await waitForStatus(core, markets.id, "waiting-for-model");
-    await waitForStatus(core, plants.id, "waiting-for-model");
-    const settings = await core.getEmbeddingSettings();
-    expect(settings.error).toEqual({
-      kind: "rate-limit",
-      message: "Rate limit reached for requests.",
+    await vi.waitFor(async () => {
+      expect((await core.getEmbeddingSettings()).error).toEqual({
+        kind: "rate-limit",
+        message: "Rate limit reached for requests.",
+      });
     });
+    const settings = await core.getEmbeddingSettings();
     expect(settings.rebuild).toMatchObject({ total: 2, done: 0 });
+    expect((await core.listDocuments()).map((each) => each.status)).toEqual(["ready", "ready"]);
     expect(
-      documentNamesOf(await core.searchPassages("photosynthesis", { mode: "hybrid" })),
-    ).toEqual(["Plants"]);
+      (await core.searchPassages("photosynthesis", { mode: "hybrid", limit: 1 }))[0]?.documentName,
+    ).toBe("Plants");
 
     embeddings.fail(null);
     const finished = rebuildFinished(core);
@@ -886,10 +903,10 @@ describe("Local mode", { timeout: 30_000 }, () => {
     });
     expect(keychain.secrets.has("embedding-provider:api-key")).toBe(false);
     await finished;
-    // Newest first: Markets waited, queued, while Plants (added first) was embedded.
+    // Documents stay ready throughout the switch back to the built-in model (#2879).
     const [markets, plants] = await core.listDocuments();
-    expect(statusesOf(plants?.id as string)).toEqual(["embedding", "ready"]);
-    expect(statusesOf(markets?.id as string)).toEqual(["queued", "embedding", "ready"]);
+    expect(statusesOf(plants?.id as string)).toEqual([]);
+    expect(statusesOf(markets?.id as string)).toEqual([]);
     expect(recordedModels(dataDir).map((row) => row.embedding_model)).toEqual([
       BUILT_IN_ID,
       BUILT_IN_ID,
@@ -1026,7 +1043,9 @@ describe("Embedding keys", { timeout: 30_000 }, () => {
       expect((await readFile(join(dataDir, name))).includes(OPENAI_KEY)).toBe(false);
     }
 
+    const back = rebuildFinished(core);
     await core.saveEmbeddingProvider({ kind: "built-in" });
+    await back;
     expect(keychain.secrets.has("embedding-provider:api-key")).toBe(false);
   });
 });

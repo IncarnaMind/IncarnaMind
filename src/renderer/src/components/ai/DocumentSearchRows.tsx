@@ -11,17 +11,17 @@ import {
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
-import { ProblemMark } from "../ProblemLine";
 import {
   cloudServiceOf,
   EmbeddingServerForm,
   SwitchConfirmation,
 } from "../providers/EmbeddingSettings";
 import { BuiltInModelState, RerankKeyForm } from "../providers/RerankSettings";
-import { testErrorKey } from "../providers/shared";
+import { embeddingProviderInput, sameEmbeddingInput } from "../providers/shared";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
-import { buttonStyle, errorTextClass, noticeClass } from "../ui";
+import { buttonStyle, noticeClass } from "../ui";
+import { DocumentSearchDetail } from "./DocumentSearchDetail";
 import { popUpWidth } from "./RoleSelect";
 
 const OFF = "off";
@@ -118,18 +118,20 @@ export function DocumentSearchRows({
   const own = provider.kind === "openai-compatible";
   const value = off ? OFF : own ? CURRENT : provider.kind;
 
-  const switchTo = async (choice: SearchChoice | "off") => {
+  const saveProvider = async (input: SaveEmbeddingProviderInput) => {
     setAsking(null);
     try {
       useAppStore.setState({
-        embedding: await core.saveEmbeddingProvider(
-          choice === "off" ? { kind: "off" } : choice.input,
-        ),
+        embedding: await core.saveEmbeddingProvider(input),
       });
     } catch (failure) {
       useAppStore.getState().reportError(failure);
     }
   };
+  const switchTo = (choice: SearchChoice | "off") =>
+    saveProvider(choice === "off" ? { kind: "off" } : choice.input);
+  const previous = rebuild?.previous ?? null;
+  const canRevert = Boolean(rebuild?.canRevert && previous);
   const asked = asking === null || asking === "off" ? null : asking;
   const keys = offered.filter((each) => each.where === "keys");
   const local = offered.filter((each) => each.where === "local");
@@ -143,35 +145,15 @@ export function DocumentSearchRows({
         data-testid="ai-document-search"
         label={t("ai.jobs.search")}
         htmlFor={off ? undefined : id}
+        align={rebuild ? "start" : "center"}
         detail={
-          <>
-            <span data-testid="embedding-state" className="block">
-              {off
-                ? t("ai.jobs.search.offLine")
-                : provider.service
-                  ? t("embeddingProviders.settings.stateSent", { service: provider.service.name })
-                  : t("ai.jobs.search.line")}
-            </span>
-            {rebuild && (
-              <span data-testid="embedding-rebuild" className="block">
-                {t("embeddingProviders.rebuild.title", {
-                  done: rebuild.done,
-                  total: rebuild.total,
-                })}
-              </span>
-            )}
-            {rebuild?.reason === "key-removed" && (
-              <span data-testid="embedding-rebuild-reason" className="block">
-                {t("embeddingProviders.rebuild.keyRemoved")}
-              </span>
-            )}
-            {error && (
-              <span role="alert" className={`block ${errorTextClass}`} title={error.message}>
-                <ProblemMark />
-                {t("embeddingProviders.settings.error", { reason: t(testErrorKey(error.kind)) })}
-              </span>
-            )}
-          </>
+          <DocumentSearchDetail
+            off={off}
+            provider={provider}
+            rebuild={rebuild}
+            error={error}
+            onRevert={(target) => void saveProvider(embeddingProviderInput(target))}
+          />
         }
         control={
           <>
@@ -207,7 +189,13 @@ export function DocumentSearchRows({
                   else if (next === OFF) setAsking("off");
                   else {
                     const choice = offered.find((each) => each.value === next);
-                    if (choice) setAsking(choice);
+                    if (choice) {
+                      if (canRevert && previous && sameEmbeddingInput(choice.input, previous)) {
+                        void saveProvider(choice.input);
+                      } else {
+                        setAsking(choice);
+                      }
+                    }
                   }
                 }}
               >

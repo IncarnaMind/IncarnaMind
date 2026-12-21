@@ -1,0 +1,193 @@
+/**
+ * Coordinates dual-slot Document embedding, switch rebuild progress, completion flips, and
+ * background draining of retired slots (#2879).
+ */
+import type { DocumentStatus } from "../api";
+import type { EmbeddingSwitchEvent, SearchEmbedder } from "../embedding/active";
+import type { Database } from "../storage";
+import type { EmbeddingQueue } from "./embedding";
+import { SLOT_COLUMNS } from "./embeddingSlots";
+import { createSlotDrainer } from "./slotDrain";
+import type { VectorIndex } from "./vectors";
+
+export interface EmbeddingCoordinatorDeps {
+  db: Database;
+  model: SearchEmbedder;
+  vectors: VectorIndex;
+  embedding: EmbeddingQueue;
+  reembedding: Set<string>;
+  setStatus(id: string, status: DocumentStatus): void;
+  announce(id: string): void;
+  onReady?: (id: string) => void;
+  onRebuildProgress?: () => void;
+  isClosed(): boolean;
+  reportError(error: unknown): void;
+}
+
+export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
+  const { db, model, vectors, embedding, reembedding, setStatus, announce, reportError } = deps;
+
+  const embeddingProgress = (): { total: number; done: number } => {
+    const slot = model.buildSlot ?? model.activeSlot ?? 0;
+    const cols = SLOT_COLUMNS[slot];
+    const targetId = model.buildId ?? model.id;
+    const counts = db.get<{ total: number; done: number | null }>(
+      `SELECT count(*) AS total,
+         sum(
+           status = 'ready'
+           AND ${cols.model} IS ?
+           AND NOT EXISTS (
+             SELECT 1 FROM passages p
+             WHERE p.document_id = documents.id AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL
+           )
+         ) AS done
+       FROM documents
+       WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model')`,
+      [targetId],
+    );
+    return { total: counts?.total ?? 0, done: counts?.done ?? 0 };
+  };
+
+  const onRebuildProgress = () => {
+    if (deps.isClosed()) return;
+    if (model.isSwitching?.()) {
+      const { total, done } = embeddingProgress();
+      if (done >= total) {
+        void model.completeSwitch?.().catch(reportError);
+        return;
+      }
+    }
+    deps.onRebuildProgress?.();
+  };
+
+  const slotDrainer = createSlotDrainer({
+    db,
+    readDrainSlot: () => model.drainSlot?.() ?? null,
+    clearDrainSlot: (slot) => model.clearDrainSlot?.(slot),
+    reportError,
+  });
+
+  function readyDocuments(filter: string, ids: string[]): string[] {
+    const readied = db.transaction(() => {
+      const rows = db.all<{ id: string }>(
+        `SELECT id FROM documents
+         WHERE deleted_at IS NULL AND status IN ('embedding', 'waiting-for-model')${filter}
+         ORDER BY created_at, rowid`,
+        ids,
+      );
+      for (const { id } of rows) setStatus(id, "ready");
+      return rows.map((row) => row.id);
+    });
+    for (const id of readied) {
+      try {
+        deps.onReady?.(id);
+      } catch (error) {
+        reportError(error);
+      }
+    }
+    return readied;
+  }
+
+  function embedWithCurrentModel(thorough = false, only?: readonly string[]): string[] {
+    const filter = only === undefined ? "" : " AND id IN (SELECT value FROM json_each(?))";
+    const ids = only === undefined ? [] : [JSON.stringify(only)];
+    if (!model.enabled()) return readyDocuments(filter, ids);
+    if (model.isSwitching?.()) {
+      const cols = SLOT_COLUMNS[model.buildSlot ?? model.activeSlot ?? 0];
+      const targetId = model.buildId ?? model.id;
+      const readied = readyDocuments(filter, ids);
+      const pending = db.all<{ id: string }>(
+        `SELECT d.id FROM documents d
+         WHERE d.deleted_at IS NULL AND d.status = 'ready'
+           AND (d.${cols.model} IS NOT ?
+                OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
+                           AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL))
+           ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
+         ORDER BY d.created_at, d.rowid`,
+        [targetId, ...ids],
+      );
+      if (model.isReady()) {
+        for (const { id } of pending) embedding.enqueue(id);
+      } else if (pending.length > 0) {
+        model.ensure();
+      }
+      if (only === undefined && pending.length === 0) onRebuildProgress();
+      return readied;
+    }
+    const cols = SLOT_COLUMNS[model.activeSlot ?? 0];
+    const ready = model.isReady();
+    const changed = db.transaction(() => {
+      const rows = db.all<{ id: string; status: string }>(
+        `SELECT d.id, d.status FROM documents d
+         WHERE d.deleted_at IS NULL AND d.status IN ('ready', 'embedding', 'waiting-for-model')
+           AND (d.status <> 'ready' OR d.${cols.model} IS NOT ?${
+             thorough
+               ? ` OR EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id
+                     AND p.deleted_at IS NULL AND p.${cols.embedding} IS NULL)`
+               : ""
+           })
+           ${only === undefined ? "" : "AND d.id IN (SELECT value FROM json_each(?))"}
+         ORDER BY d.created_at, d.rowid`,
+        [model.id, ...ids],
+      );
+      for (const row of rows) reembedding.add(row.id);
+      const target = ready ? "embedding" : "waiting-for-model";
+      return rows.filter((row) => {
+        if (row.status === target) return false;
+        setStatus(row.id, target);
+        return true;
+      });
+    });
+    if (ready) {
+      const embeddingRows = db.all<{ id: string }>(
+        `SELECT id FROM documents WHERE deleted_at IS NULL AND status = 'embedding'
+         ORDER BY created_at, rowid`,
+      );
+      for (const { id } of embeddingRows) embedding.enqueue(id);
+    } else if (
+      db.get("SELECT 1 FROM documents WHERE deleted_at IS NULL AND status = 'waiting-for-model'")
+    ) {
+      model.ensure();
+    }
+    return changed.map((row) => row.id);
+  }
+
+  function handleSwitch(kind?: EmbeddingSwitchEvent): void {
+    if (kind === "start-switch") {
+      slotDrainer.cancel();
+      embedding.restart();
+      const cols = SLOT_COLUMNS[model.buildSlot ?? model.activeSlot ?? 0];
+      db.run(
+        `UPDATE documents SET ${cols.model} = NULL, ${cols.dimensions} = NULL
+         WHERE ${cols.model} IS NOT NULL OR ${cols.dimensions} IS NOT NULL`,
+      );
+      for (const id of embedWithCurrentModel(true)) announce(id);
+      return;
+    }
+    if (kind === "cancel-switch") {
+      embedding.restart();
+      slotDrainer.start();
+      for (const id of embedWithCurrentModel(true)) if (!embedding.isEmbedding(id)) announce(id);
+      return;
+    }
+    embedding.restart();
+    vectors.reset();
+    slotDrainer.start();
+    for (const id of embedWithCurrentModel(true)) if (!embedding.isEmbedding(id)) announce(id);
+  }
+
+  return {
+    embeddingProgress,
+    onRebuildProgress,
+    embedWithCurrentModel,
+    start() {
+      embedWithCurrentModel(model.isSwitching?.() === true);
+      slotDrainer.start();
+      model.onReady(() => embedding.resumeWaiting());
+      model.onSwitch(handleSwitch);
+    },
+    close() {
+      slotDrainer.close();
+    },
+  };
+}
