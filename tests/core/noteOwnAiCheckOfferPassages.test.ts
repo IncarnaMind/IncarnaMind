@@ -203,7 +203,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
                 arguments: { mindId, task: offerTask.task, results },
               }),
             );
-            expect(reported.counts).toMatchObject({ supported: 2, needLook: 0, notChecked: 0 });
+            expect(reported.counts).toEqual({ supported: 2 });
             return { kind: "finished", reply: "Checked directly from offered Passages." };
           },
           "antigravity",
@@ -342,11 +342,9 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
             },
           }),
         );
-        expect(reported.counts).toMatchObject({
+        expect(reported.counts).toEqual({
           supported: 1,
           canBeCited: 1,
-          needLook: 0,
-          notChecked: 0,
         });
         return { kind: "finished", reply: "Checked both sentences." };
       },

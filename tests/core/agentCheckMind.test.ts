@@ -398,7 +398,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
     // 1. Grant [Coast, Harbour]: counts granted Documents (4, including Not cited OwnWorking), Folders (4) and Notes (2).
     calls.length = 0;
     const first = structured<Checked>(await check(agent, mindId));
-    expect(first).toMatchObject({ status: "checked", supported: 1, needLook: 0, notChecked: 0 });
+    expect(first).toMatchObject({ status: "checked", supported: 1 });
+    expect(first.needLook).toBeUndefined();
+    expect(first.notChecked).toBeUndefined();
     expect(runtime.jobs).toHaveLength(1);
     const job1 = runtime.jobs[0];
     expect(job1?.inputs).toMatchObject([
@@ -438,7 +440,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const repeated = structured<Checked>(await check(agent, mindId));
     expect(calls).toEqual([]);
     expect(runtime.jobs).toHaveLength(1);
-    expect(repeated).toMatchObject({ status: "checked", supported: 1, needLook: 0 });
+    expect(repeated).toMatchObject({ status: "checked", supported: 1 });
+    expect(repeated.needLook).toBeUndefined();
 
     // 2. Grant narrowed to [Coast]: invalidates the prior Library count and re-checks under [Coast].
     await core.updateAgent(pairing.id, { folderIds: [coast.id] });
@@ -449,7 +452,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(job2?.inputs.map((input) => (input.kind === "table" ? input.rows.length : -1))).toEqual([
       3, 2, 1,
     ]);
-    expect(narrowed).toMatchObject({ status: "checked", supported: 0, needLook: 1, notChecked: 0 });
+    expect(narrowed).toMatchObject({ status: "checked", needLook: 1 });
+    expect(narrowed.supported).toBeUndefined();
+    expect(narrowed.notChecked).toBeUndefined();
     expect(narrowed.claims[0]).toMatchObject({
       sentence: CLAIM,
       group: "needLook",
@@ -467,7 +472,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
     calls.length = 0;
     const expanded = structured<Checked>(await check(agent, mindId));
     expect(runtime.jobs).toHaveLength(3);
-    expect(expanded).toMatchObject({ status: "checked", supported: 1, needLook: 0 });
+    expect(expanded).toMatchObject({ status: "checked", supported: 1 });
+    expect(expanded.needLook).toBeUndefined();
     assertNoLeak(calls, expanded);
 
     // 4. The User runs their own Check (seeing full non-walled Library + left-out wall count),
@@ -482,8 +488,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(runtime.jobs).toHaveLength(4);
     expect(afterOwn).toMatchObject({
       status: "checked",
-      supported: 0,
-      needLook: 0,
       notChecked: 1,
       claims: [
         {
@@ -666,8 +670,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     calls.length = 0;
     expect(structured<Checked>(await check(agent, userNote))).toMatchObject({
       status: "checked",
-      supported: 0,
-      needLook: 0,
       notChecked: 1,
       claims: [
         {
@@ -704,7 +706,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     );
     expect(structured<Checked>(await check(agent, agentNote))).toMatchObject({
       status: "checked",
-      supported: 0,
       needLook: 1,
     });
     const [extraPub] = await addAndProcess(core, [
@@ -715,7 +716,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(structured<Checked>(await check(agent, agentNote))).toMatchObject({
       status: "checked",
       supported: 1,
-      needLook: 0,
     });
 
     // An agent's own Library mark written via check_mind_yourself + run_analysis + report_check
@@ -768,7 +768,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     await core.assignDocumentGroup(thirdPub.id, pub.id);
     expect(structured<Checked>(await check(agent, ownCheckedNote))).toMatchObject({
       status: "checked",
-      supported: 0,
       needLook: 1,
     });
 
@@ -896,7 +895,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     expect(structured<Checked>(await check(agent, supportedNote))).toMatchObject({
       status: "checked",
       supported: 1,
-      needLook: 0,
     });
 
     // Editor view:
@@ -1011,12 +1009,12 @@ describe("an outside agent has its Note checked (#3317)", () => {
       title: "Tide notes",
       status: "checked",
       stopped: null,
-      supported: 0,
       needLook: 2,
-      notChecked: 0,
       canBeCited: 1,
-      ownViews: 0,
     });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.notChecked).toBeUndefined();
+    expect(checked.ownViews).toBeUndefined();
     expect(checked.models).toHaveLength(1);
     expect(checked.claims).toEqual([
       {
@@ -1090,7 +1088,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     // Asked again with nothing changed, it sends nothing and gives the same result.
     expect(structured<Checked>(await check(agent, mindId))).toMatchObject({
       status: "checked",
-      supported: 0,
       needLook: 2,
       canBeCited: 1,
     });
@@ -1433,7 +1430,6 @@ describe("an outside agent has its Note checked (#3317)", () => {
     await core.allowDataFlow("checks", saved.service.id);
     expect(structured<Checked>(await check(agent, mindId))).toMatchObject({
       status: "checked",
-      supported: 0,
       needLook: 2,
       canBeCited: 1,
     });
@@ -1480,12 +1476,12 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const checked = structured<Checked>(await check(agent, mindId));
     expect(checked).toMatchObject({
       status: "checked",
-      supported: 0,
-      needLook: 0,
       notChecked: 3,
-      canBeCited: 0,
-      ownViews: 0,
     });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.needLook).toBeUndefined();
+    expect(checked.canBeCited).toBeUndefined();
+    expect(checked.ownViews).toBeUndefined();
     expect(
       checked.claims.map(({ group, result, reason, says, document, quote, cite }) => [
         group,
@@ -1521,7 +1517,8 @@ describe("an outside agent has its Note checked (#3317)", () => {
 
     const checked = structured<Checked>(await check(agent, mindId));
     expect(new Set(calls.filter(isCheckRun).map(sentenceOf))).toEqual(new Set([SPRING, NEAP]));
-    expect(checked).toMatchObject({ supported: 0, canBeCited: 0 });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.canBeCited).toBeUndefined();
     expect(JSON.stringify(checked)).not.toContain("Tides says");
   });
 
@@ -1559,12 +1556,12 @@ describe("an outside agent has its Note checked (#3317)", () => {
 
     expect(checked).toMatchObject({
       status: "checked",
-      supported: 0,
-      needLook: 0,
       notChecked: 1,
-      canBeCited: 0,
-      ownViews: 0,
     });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.needLook).toBeUndefined();
+    expect(checked.canBeCited).toBeUndefined();
+    expect(checked.ownViews).toBeUndefined();
     expect(
       checked.claims.map(({ group, result, reason, says, document, quote, cite }) => [
         group,
@@ -1672,7 +1669,10 @@ describe("an outside agent has its Note checked (#3317)", () => {
     const checked = structured<Checked>(await check(agent, mindId));
 
     expect(calls).toEqual([]);
-    expect(checked).toMatchObject({ supported: 0, needLook: 0, notChecked: 0, canBeCited: 1 });
+    expect(checked).toMatchObject({ canBeCited: 1 });
+    expect(checked.supported).toBeUndefined();
+    expect(checked.needLook).toBeUndefined();
+    expect(checked.notChecked).toBeUndefined();
     const [claim] = checked.claims;
     expect(claim).toMatchObject({
       sentence,
@@ -1709,7 +1709,9 @@ describe("an outside agent has its Note checked (#3317)", () => {
     );
     expect(added.status).toBe("applied");
     const again = structured<Checked>(await check(agent, mindId));
-    expect(again).toMatchObject({ status: "checked", needLook: 0, canBeCited: 0, supported: 1 });
+    expect(again).toMatchObject({ status: "checked", supported: 1 });
+    expect(again.needLook).toBeUndefined();
+    expect(again.canBeCited).toBeUndefined();
   });
 
   // protects=an agent can't spend the User's model on, or mark, a Note that isn't its own, and one that may only read checks nothing; fails_when=check_mind runs on the User's own Note or for a read-only pairing
