@@ -3,9 +3,17 @@
  * and a temporary HOME, moving and typing like a person, and the probes the
  * audit reads (contrast, focus, frames, long tasks, memory). Not a test suite.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   type CDPSession,
@@ -14,12 +22,15 @@ import {
   expect,
   type Locator,
   type Page,
+  test,
 } from "@playwright/test";
 // Vite's own source-map reader (the audit adds no dependency of its own).
 import { SourceMapConsumer } from "source-map-js";
 import { APP_ARGS, homeEnv, KEYCHAIN_ARGS } from "../../tests/helpers/home";
 import { launchEnvironment, standIns } from "../launchEnvironment";
 import { assertTestBuild } from "../testBuild";
+import { classifyFocusIndicator, type FocusStyleSample } from "./focusCheck";
+import { type BlockedRecord, summarizeAudit } from "./summary";
 
 const appDir = resolve(__dirname, "..", "..");
 
@@ -39,9 +50,19 @@ export const tempDir = (prefix: string) =>
 export const removeDir = (path: string) =>
   rmSync(path, { recursive: true, force: true, maxRetries: 3 });
 
-/** Measurements, merged into AUDIT_OUT/results.json under `key`. */
-export function record(key: string, value: unknown): void {
-  const file = join(AUDIT_OUT, "results.json");
+function currentRepetition(): { id: string; dir: string; shots: string } | null {
+  try {
+    const info = test.info();
+    const id = `repeat-${info.repeatEachIndex}-worker-${info.workerIndex}`;
+    const dir = ensureDir(join(AUDIT_OUT, "runs", id));
+    const shots = ensureDir(join(dir, "screenshots"));
+    return { id, dir, shots };
+  } catch {
+    return null;
+  }
+}
+
+function writeResultsFile(file: string, key: string, value: unknown): Record<string, unknown> {
   let all: Record<string, unknown> = {};
   try {
     all = JSON.parse(readFileSync(file, "utf8"));
@@ -49,7 +70,52 @@ export function record(key: string, value: unknown): void {
     all = {};
   }
   all[key] = value;
+  all["audit.summary"] = summarizeAudit(all);
   writeFileSync(file, JSON.stringify(all, null, 2));
+  return all;
+}
+
+/**
+ * Measurements, merged into AUDIT_OUT/results.json under `key` and also retained
+ * independently per Playwright repetition under `AUDIT_OUT/runs/<id>/results.json`
+ * so repeated runs never overwrite an earlier repetition's results (#1741).
+ */
+export function record(key: string, value: unknown): void {
+  const rep = currentRepetition();
+  const topFile = join(AUDIT_OUT, "results.json");
+  const top = writeResultsFile(topFile, key, value);
+  if (rep) {
+    const repData = writeResultsFile(join(rep.dir, "results.json"), key, value);
+    const reps =
+      typeof top["audit.repetitions"] === "object" &&
+      top["audit.repetitions"] !== null &&
+      !Array.isArray(top["audit.repetitions"])
+        ? (top["audit.repetitions"] as Record<string, unknown>)
+        : {};
+    reps[rep.id] = {
+      resultsPath: `runs/${rep.id}/results.json`,
+      screenshotsPath: `runs/${rep.id}/screenshots`,
+      summary: repData["audit.summary"],
+    };
+    top["audit.repetitions"] = reps;
+    writeFileSync(topFile, JSON.stringify(top, null, 2));
+  }
+}
+
+/** Records an explicitly blocked audit prerequisite while preserving any partial measurements. */
+export function recordBlocked(caseId: string, recordEntry: BlockedRecord): void {
+  const rep = currentRepetition();
+  const file = rep ? join(rep.dir, "results.json") : join(AUDIT_OUT, "results.json");
+  let existing: Record<string, BlockedRecord> = {};
+  try {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    if (typeof parsed["audit.blocked"] === "object" && parsed["audit.blocked"] !== null) {
+      existing = parsed["audit.blocked"] as Record<string, BlockedRecord>;
+    }
+  } catch {
+    existing = {};
+  }
+  record("audit.blocked", { ...existing, [caseId]: recordEntry });
 }
 
 export interface Launched {
@@ -210,10 +276,17 @@ export async function allItemNamed(window: Page, name: string): Promise<Locator>
 
 export async function shot(target: Page | Locator, name: string, fullPage = false) {
   const path = join(SHOTS, `${name}.png`);
+  ensureDir(dirname(path));
   if ("screenshot" in target && "mouse" in target) {
     await (target as Page).screenshot({ path, fullPage });
   } else {
     await (target as Locator).screenshot({ path });
+  }
+  const rep = currentRepetition();
+  if (rep) {
+    const repPath = join(rep.shots, `${name}.png`);
+    ensureDir(dirname(repPath));
+    copyFileSync(path, repPath);
   }
   return path;
 }
@@ -231,11 +304,20 @@ export interface ContrastIssue {
   where: string;
 }
 
+export interface ContrastResult {
+  checked: number;
+  issues: ContrastIssue[];
+  exclusions: { placeholders: number; disabled: number };
+  placeholderExclusionsApplied: boolean;
+}
+
 /**
  * WCAG contrast of every visible text (and of icons, against 3:1) on the page:
  * the text's colour, with opacity, over the nearest opaque background behind it.
+ * Records known WCAG 1.4.3 placeholder/disabled exclusions explicitly so they
+ * never look like product contrast passes (#1741).
  */
-export function contrastScan(window: Page): Promise<{ checked: number; issues: ContrastIssue[] }> {
+export function contrastScan(window: Page): Promise<ContrastResult> {
   return window.evaluate(() => {
     const parse = (value: string): [number, number, number, number] | null => {
       const m = value.match(/rgba?\(([^)]+)\)/);
@@ -305,6 +387,7 @@ export function contrastScan(window: Page): Promise<{ checked: number; issues: C
     };
     const issues: ContrastIssue[] = [];
     let checked = 0;
+    let excludedDisabled = 0;
     const seen = new Set<Element>();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -315,7 +398,10 @@ export function contrastScan(window: Page): Promise<{ checked: number; issues: C
       if (!visible(parent) || parent.closest("[aria-hidden='true'],canvas,svg,.katex")) continue;
       if (opacityOf(parent) < 0.1) continue;
       // Placeholders and disabled text are exempt from 4.5:1 (WCAG 1.4.3).
-      if (parent.closest("[disabled],[aria-disabled='true']")) continue;
+      if (parent.closest("[disabled],[aria-disabled='true']")) {
+        excludedDisabled += 1;
+        continue;
+      }
       const style = getComputedStyle(parent);
       const fg = parse(style.color);
       if (!fg) continue;
@@ -339,6 +425,28 @@ export function contrastScan(window: Page): Promise<{ checked: number; issues: C
           weight: style.fontWeight,
           where: describe(parent),
         });
+      }
+    }
+    // Count visible placeholder texts that are outside DOM text nodes (input/textarea placeholders
+    // and empty TipTap editor placeholders) so exclusions are always explicit in audit summaries.
+    let excludedPlaceholders = 0;
+    for (const field of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+      "input[placeholder], textarea[placeholder]",
+    )) {
+      if (
+        visible(field) &&
+        !field.disabled &&
+        field.value === "" &&
+        field.placeholder.trim() !== ""
+      ) {
+        excludedPlaceholders += 1;
+      }
+    }
+    for (const empty of document.querySelectorAll<HTMLElement>(
+      ".is-empty[data-placeholder], .is-editor-empty[data-placeholder]",
+    )) {
+      if (visible(empty) && (empty.getAttribute("data-placeholder") ?? "").trim() !== "") {
+        excludedPlaceholders += 1;
       }
     }
     // Icons that carry meaning (buttons' only content): 3:1 against their background.
@@ -372,7 +480,12 @@ export function contrastScan(window: Page): Promise<{ checked: number; issues: C
         });
       }
     }
-    return { checked, issues };
+    return {
+      checked,
+      issues,
+      exclusions: { placeholders: excludedPlaceholders, disabled: excludedDisabled },
+      placeholderExclusionsApplied: excludedPlaceholders > 0,
+    };
   });
 }
 
@@ -391,45 +504,65 @@ export async function focusWalk(
   shotPrefix?: string,
 ): Promise<FocusStop[]> {
   const stops: FocusStop[] = [];
+  const rep = currentRepetition();
   for (let step = 1; step <= count; step++) {
     await window.keyboard.press("Tab");
     await window.waitForTimeout(90);
-    const stop = await window.evaluate((n) => {
+    const sampled = await window.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) {
-        return { step: n, what: "(body)", visibleFocus: false, indicator: "none", box: null };
+        return { what: "(body)", box: null, sample: null as FocusStyleSample | null };
       }
-      // The accent colour as the browser computes it, to recognise a rule that turns accent.
       const probe = document.createElement("span");
       probe.style.color = "var(--color-accent)";
       document.body.append(probe);
       const accent = getComputedStyle(probe).color;
       probe.remove();
-      // The ring may be drawn on the element, on its ::before or ::after, or on a child
-      // (a tab draws it on its inner shape), or on the row a sidebar row's main button is
-      // in; a divider turns accent instead.
+
+      const readBox = (s: CSSStyleDeclaration) => ({
+        outlineStyle: s.outlineStyle,
+        outlineWidth: s.outlineWidth,
+        outlineColor: s.outlineColor,
+        boxShadow: s.boxShadow,
+        backgroundColor: s.backgroundColor,
+        backgroundImage: s.backgroundImage,
+        borderTopColor: s.borderTopColor,
+        borderTopWidth: s.borderTopWidth,
+        borderRightColor: s.borderRightColor,
+        borderRightWidth: s.borderRightWidth,
+        borderBottomColor: s.borderBottomColor,
+        borderBottomWidth: s.borderBottomWidth,
+        borderLeftColor: s.borderLeftColor,
+        borderLeftWidth: s.borderLeftWidth,
+      });
+      const readPseudo = (pseudo: "::before" | "::after") => {
+        const s = getComputedStyle(el, pseudo);
+        return {
+          ...readBox(s),
+          content: s.content,
+          opacity: Number.parseFloat(s.opacity || "1"),
+          width: Number.parseFloat(s.width || "0") || 0,
+          height: Number.parseFloat(s.height || "0") || 0,
+        };
+      };
       const style = getComputedStyle(el);
       const row = el.matches(".row-main") ? el.closest(".group") : null;
-      const styles = [
-        style,
-        getComputedStyle(el, "::before"),
-        getComputedStyle(el, "::after"),
-        ...[...el.children].slice(0, 4).map((child) => getComputedStyle(child)),
-        ...(row ? [getComputedStyle(row)] : []),
-      ];
-      const ringed = styles.find(
-        (s) => s.outlineStyle !== "none" && Number.parseFloat(s.outlineWidth) > 0,
-      );
-      const outline = ringed ? `outline ${ringed.outlineWidth} ${ringed.outlineColor}` : "";
-      // A shadow counts on the element only: a pseudo-element or child may carry one at rest.
-      const shadow = style.boxShadow !== "none" ? `shadow ${style.boxShadow.slice(0, 50)}` : "";
-      const filled = style.backgroundColor === accent ? `fill ${accent}` : "";
-      // A text field shows its caret (and, by DESIGN.md, an accent edge).
-      const textField =
+      const isTextField =
         el.isContentEditable ||
         el instanceof HTMLTextAreaElement ||
         (el instanceof HTMLInputElement &&
           !["button", "checkbox", "radio", "submit", "reset", "range", "file"].includes(el.type));
+      const isSeparator =
+        el.tagName === "HR" ||
+        el.getAttribute("role") === "separator" ||
+        el.classList.contains("pane-divider");
+      const cssHighlights = (
+        globalThis as { CSS?: { highlights?: { get(name: string): { size: number } | undefined } } }
+      ).CSS?.highlights;
+      const cssHighlight = Boolean(
+        el.classList.contains("citation-marker--hidden") &&
+          (cssHighlights?.get("cited-words-focus")?.size ?? 0) > 0,
+      );
       const rect = el.getBoundingClientRect();
       const label =
         el.getAttribute("aria-label") ||
@@ -441,25 +574,38 @@ export async function focusWalk(
         el.getAttribute("data-testid") ||
         el.closest("[data-testid]")?.getAttribute("data-testid") ||
         "";
+      const sample: FocusStyleSample = {
+        accent,
+        isTextField,
+        isSeparator,
+        element: readBox(style),
+        before: readPseudo("::before"),
+        after: readPseudo("::after"),
+        children: [...el.children].slice(0, 4).map((child) => readBox(getComputedStyle(child))),
+        row: row ? readBox(getComputedStyle(row)) : null,
+        cssHighlight,
+      };
       return {
-        step: n,
         what: `${el.tagName.toLowerCase()}${el.getAttribute("role") ? `[role=${el.getAttribute("role")}]` : ""} ${testid ? `[${testid}]` : ""} "${label}"`,
-        visibleFocus: Boolean(outline || shadow || filled) || textField,
-        indicator:
-          outline ||
-          shadow ||
-          filled ||
-          (textField
-            ? `caret, edge ${style.borderColor === accent ? "accent" : "unchanged"}`
-            : "none"),
         box: {
           x: Math.round(rect.x),
           y: Math.round(rect.y),
           w: Math.round(rect.width),
           h: Math.round(rect.height),
         },
+        sample,
       };
-    }, step);
+    });
+    const classified = sampled.sample
+      ? classifyFocusIndicator(sampled.sample)
+      : { visibleFocus: false, indicator: "none" };
+    const stop: FocusStop = {
+      step,
+      what: sampled.what,
+      visibleFocus: classified.visibleFocus,
+      indicator: classified.indicator,
+      box: sampled.box,
+    };
     stops.push(stop);
     if (shotPrefix && stop.box && step <= 40) {
       const pad = 24;
@@ -469,10 +615,17 @@ export async function focusWalk(
         width: Math.max(10, stop.box.w + pad * 2),
         height: Math.max(10, stop.box.h + pad * 2),
       };
+      const fileName = `${shotPrefix}-${String(step).padStart(2, "0")}.png`;
+      const topShot = join(SHOTS, fileName);
+      ensureDir(dirname(topShot));
       await window
-        .screenshot({
-          path: join(SHOTS, `${shotPrefix}-${String(step).padStart(2, "0")}.png`),
-          clip,
+        .screenshot({ path: topShot, clip })
+        .then(() => {
+          if (rep) {
+            const repShot = join(rep.shots, fileName);
+            ensureDir(dirname(repShot));
+            copyFileSync(topShot, repShot);
+          }
         })
         .catch(() => undefined);
     }
