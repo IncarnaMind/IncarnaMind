@@ -298,7 +298,6 @@
   "tests/core/longSpeech.test.ts": 0.7,
   "tests/core/longerAsAsked.test.ts": 3.3,
   "tests/core/manyRenames.test.ts": 0.9,
-  "tests/core/mappedWalStartup.test.ts": 0.3,
   "tests/core/markKeysMigration.test.ts": 0.4,
   "tests/core/markdownEmphasis.test.ts": 0,
   "tests/core/markdownMath.test.ts": 1.4,

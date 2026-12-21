@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type NoteSelectionBlock } from "../api";
 import { namedNumbersIn, namedUnitsOf, type PipeTableSpan } from "./namedNotePlaces";
+import { MAX_CARET } from "./ownAiConversations/constants";
 import { MAX_PRELOADED_NOTE_CHARS } from "./preloadedRequest";
 import type { NamedNote } from "./proposals";
 
@@ -195,4 +196,28 @@ export function liveCaretWords(blocks: Y.XmlFragment, blockId: string, length: n
     return normalizeMatch(shownText(child)).slice(0, length).trim();
   }
   return "";
+}
+
+/** The cursor's Block as a request is sent, and its opening words as they are once its AI takes it. */
+export function createLiveCaret(
+  mindBlocks: (<T>(mindId: string, look: (blocks: Y.XmlFragment) => T) => T) | undefined,
+) {
+  return {
+    caretBlockOf(mindId: string, caret: string): string | undefined {
+      if (caret === "" || !mindBlocks) return undefined;
+      try {
+        return mindBlocks(mindId, (blocks) => findCaretBlockId(blocks, caret));
+      } catch {
+        return undefined;
+      }
+    },
+    liveCaretOf(mindId: string, caret: string, caretBlockId?: string): string {
+      if (caretBlockId === undefined || !mindBlocks) return caret;
+      try {
+        return mindBlocks(mindId, (blocks) => liveCaretWords(blocks, caretBlockId, MAX_CARET));
+      } catch {
+        return "";
+      }
+    },
+  };
 }

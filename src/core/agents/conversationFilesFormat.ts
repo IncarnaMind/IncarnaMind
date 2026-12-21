@@ -1,12 +1,6 @@
-import { clockTime } from "../../shared/clock";
-import type { UnitText } from "../../shared/units";
-import { sheetOutOfViewAt } from "../answers/sheetRows";
-import { sheetWorkedAt } from "../answers/workedCells";
-import type { TranscriptSpeakers } from "../api";
 import {
   formatIndexReadyDocLine,
   formatIndexUnreadyDocLine,
-  formatUnitBodyText,
   type LiveTranscriptStatus,
   type UNREADY_REASON_TEXT,
 } from "./conversationFilesMeeting";
@@ -16,6 +10,8 @@ import {
   formatConversationScopeLine,
   unavailableDocumentsIndexLine,
 } from "./conversationFilesScopeNotice";
+
+export { formatDocumentUnitsText } from "./conversationFilesPagedText";
 
 export {
   assertHandedPathAllowed,
@@ -262,69 +258,4 @@ export function formatConversationIndex(input: {
     for (const doc of input.unready) lines.push(formatIndexUnreadyDocLine(doc));
   }
   return `${lines.join("\n")}\n`;
-}
-
-function labelForUnit(unit: UnitText, fallbackIndex: number): string {
-  const page = unit.page ?? fallbackIndex + 1;
-  const label = unit.label;
-  switch (unit.kind) {
-    case "page": {
-      const printed = label?.printed?.trim();
-      return printed && printed !== String(page) ? `[Page ${page} (${printed})]` : `[Page ${page}]`;
-    }
-    case "slide": {
-      const title = label?.title?.trim();
-      return title ? `[Slide ${page}: ${title}]` : `[Slide ${page}]`;
-    }
-    case "rows": {
-      const sheet = label?.sheet?.trim() || "Table";
-      const rows =
-        label?.from !== undefined && label?.to !== undefined
-          ? `, rows ${label.from}–${label.to}`
-          : "";
-      return `[Sheet: ${sheet}${rows}]`;
-    }
-    case "cues": {
-      if (label?.from !== undefined) {
-        const start = clockTime(label.from);
-        const range =
-          label.to !== undefined && label.to > label.from
-            ? `${start}–${clockTime(label.to)}`
-            : start;
-        return `[${range}]`;
-      }
-      return `[Transcript ${page}]`;
-    }
-    case "section": {
-      if (label?.notes) return "[Notes]";
-      const heading = label?.path?.filter((each) => each.trim() !== "").join(" / ");
-      if (heading) {
-        const part = label?.part !== undefined ? ` (part ${label.part})` : "";
-        return `[Section: ${heading}${part}]`;
-      }
-      return `[Section ${page}]`;
-    }
-    case "lines": {
-      if (label?.from !== undefined && label?.to !== undefined) {
-        return `[Lines ${label.from}–${label.to}]`;
-      }
-      return `[Part ${page}]`;
-    }
-    default:
-      return `[Part ${page}]`;
-  }
-}
-
-/** Formats stored Document Units into plain text with short labels and verbatim Unit text. */
-export function formatDocumentUnitsText(
-  units: readonly UnitText[],
-  speakers?: TranscriptSpeakers | null,
-): string {
-  if (units.length === 0) return "";
-  return units
-    .map(
-      (unit, index) =>
-        `${labelForUnit(unit, index)}\n${sheetWorkedAt(units, index)}${sheetOutOfViewAt(units, index)}${formatUnitBodyText(unit, speakers)}`,
-    )
-    .join("\n\n");
 }

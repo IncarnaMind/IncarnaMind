@@ -1,5 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { catalogModels, catalogProvider } from "../src/core/providers/catalog";
 import {
   acceptPlainTextKeys,
   createDataFolder,
@@ -134,16 +135,22 @@ test("first Settings open waits for the model catalog before mounting a refused 
     const { window } = launched;
     await dismissChatSetup(window);
     await acceptPlainTextKeys(window);
-    // Save a refused Anthropic key using a real catalog model outside the 3 default role models,
-    // without ever opening Settings first.
-    await window.evaluate(async () => {
+    // Only the catalog names a model that isn't one of the default role models. It is read from the
+    // catalog, whose weekly update drops the models a provider withdraws.
+    const defaults = Object.values(catalogProvider("anthropic")?.roles ?? {});
+    const model = catalogModels("anthropic").find(
+      ({ id, name }) => !defaults.includes(id) && !name.includes("("),
+    );
+    if (!model) throw new Error("The catalog has no Anthropic model outside the default roles.");
+    // Save a refused Anthropic key without ever opening Settings first.
+    await window.evaluate(async (modelId) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.saveChatProvider({
         kind: "anthropic",
         apiKey: "sk-ant-refused-0000",
-        modelId: "claude-sonnet-4-5",
+        modelId,
       });
-    });
+    }, model.id);
 
     const beforeSettings = await parsedScripts(window);
     expect(beforeSettings.some((name) => /^SettingsDialog-.*\.js$/.test(name))).toBe(false);
@@ -155,7 +162,7 @@ test("first Settings open waits for the model catalog before mounting a refused 
     expect(afterSettings.some((name) => /^SettingsDialog-.*\.js$/.test(name))).toBe(true);
     expect(afterSettings.some((name) => /^models-.*\.js$/.test(name))).toBe(true);
     const answers = settings.getByTestId("model-default-chatModel");
-    await expect(answers).toContainText("Claude Sonnet 4.5");
+    await expect(answers).toContainText(model.name);
   } finally {
     await launched.app.close();
   }

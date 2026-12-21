@@ -38,7 +38,7 @@ No check runs the smoke specs on macOS or Windows: run the ones a change needs t
 
 **Packaged startup, quit and updates** packages one built main twice, at the old and updated versions in `tests/fixtures/lifecycle-versions.json`, and checks both hold the same main before it runs the specs. Only these test packages start through `e2e/lifecycleMain.cjs`, which loads the test fixtures before the unchanged main; release builds keep `out/main/index.js`. Every launch gets temporary home and app-data folders, and cleanup touches only processes with the run's own tag. Installers and native dialogs are still fixtures.
 
-The Windows mapped-SHM probe is an expected failure for [#2067](https://github.com/IncarnaMind/IncarnaMind/issues/2067). Check it on each Electron update: an unexpected pass may mean the runtime has the upstream SQLite fix, and the marker can go once that is verified. A crash handover without the mapping helper must capture extended code `1546` before it is called that bug.
+The Windows mapped-SHM probe (`e2e/singleInstance.spec.ts`) proves that opening a WAL database while another process still maps its `-shm` file succeeds with the saved text and one data owner ([#2067](https://github.com/IncarnaMind/IncarnaMind/issues/2067), fixed in Electron 44.13.3 / Node 24.24.0 / SQLite 3.54.1). Check it on each Electron update so a runtime regression is caught at once.
 
 ## The real-model night
 
