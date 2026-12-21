@@ -194,18 +194,21 @@ test.each(["Stop", "a restart"] as const)(
   "an item's original speech waits for the saved Transcript to be read, right after %s (#1741)",
   async (moment) => {
     const { held, release, dir, core, adapters, meeting, quoted } = await heldAtStop();
-    try {
-      if (moment === "Stop") {
+    if (moment === "Stop") {
+      try {
         const asked = core.getMeetingSummaryItemSources(meeting.id, 1);
         release();
         expect(await quoted(asked)).toEqual([monday, friday]);
         return;
+      } finally {
+        release();
+        await core.close();
       }
-    } finally {
-      core.close();
     }
     // A quit while that reading waited: the next start takes the file in again.
-    held.waiting.splice(0);
+    const closed = core.close();
+    for (const go of held.waiting.splice(0)) go();
+    await closed;
     const next = startCore(dir, adapters);
     try {
       await vi.waitFor(() => expect(held.waiting).not.toHaveLength(0));

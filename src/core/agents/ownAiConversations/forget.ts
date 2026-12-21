@@ -121,6 +121,7 @@ export function createForget(ctx: ForgetContext) {
         for (const each of going) each.stop.abort();
         await Promise.all(going.map((each) => each.ended));
       }
+      if (recheck && options.lifetime.aborted) return [];
       const at = options.now();
       const deletedTurnIds: string[] = [];
       deletedIds = db.transaction(() => {

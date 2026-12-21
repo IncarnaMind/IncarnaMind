@@ -185,7 +185,7 @@ export function setupHandOver(ctx: Stage27) {
   const documentLive = (documentId: string) =>
     db.get("SELECT 1 AS one FROM documents WHERE id = ? AND purged_at IS NULL", [documentId]) !==
     undefined;
-  ctx.closingWork.track(
+  ctx.startupWork.track(
     keptDecks
       .dropGone(documentLive, Date.now(), lifetime.signal)
       .catch((error: unknown) => console.error("The kept decks couldn't be tidied.", error)),

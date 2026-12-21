@@ -115,8 +115,8 @@ export function setupReferences(ctx: Stage16) {
   });
   bind({ wordImports });
   wordImports.resume();
-  ctx.closingWork.track(wordImports.dropPurged().catch((error: unknown) => console.error(error)));
-  ctx.closingWork.track(
+  ctx.startupWork.track(wordImports.dropPurged().catch((error: unknown) => console.error(error)));
+  ctx.startupWork.track(
     wordImports
       .addLooks()
       .catch((error: unknown) =>

@@ -103,4 +103,17 @@ describe("core.close() waits for in-flight work before resolving (#1741)", () =>
       errorSpy.mockRestore();
     }
   });
+
+  // protects=closing an idle core closes SQLite synchronously before close() returns so -wal and -shm are gone without awaiting; fails_when=db.close() waits on non-DB teardown when nothing DB-using is running
+  it("closes the database before close() returns when nothing is under way", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
+    await core.createMind({ title: "Idle close note" });
+
+    const closed = core.close();
+    expect(existsSync(join(dataDir, "incarnamind.db"))).toBe(true);
+    expect(existsSync(join(dataDir, "incarnamind.db-wal"))).toBe(false);
+    expect(existsSync(join(dataDir, "incarnamind.db-shm"))).toBe(false);
+    await closed;
+  });
 });

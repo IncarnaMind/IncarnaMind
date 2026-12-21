@@ -281,7 +281,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
   bind({ clearMindsFiles: convFilesLifecycle.clearMinds });
   bind({ clearFilesOnLocalMode: convFilesLifecycle.onLocalMode });
   convFilesLifecycle.resumeLocalMode(embedding.localOnly());
-  ctx.closingWork.track(
+  ctx.startupWork.track(
     ownAiConversations
       .dropPurged()
       .catch((error: unknown) =>

@@ -78,6 +78,7 @@ export function apiLifecycle(
     retention,
     skills,
     speakerModel,
+    startupWork,
     stopTrackingUsage,
     suggestions,
     textRecognitionModel,
@@ -186,26 +187,37 @@ export function apiLifecycle(
       // The Word import screen's temporary .docx copies go with the app.
       const conversionDirs = [...wordConversions.values()];
       wordConversions.clear();
-      const pending: Promise<unknown>[] = [warmDone, agentsDone, signInDone, fetcherDone];
-      if (filesDone) pending.push(filesDone);
-      if (decksBeingWritten.size > 0) pending.push(Promise.allSettled([...decksBeingWritten]));
+      const dbPending: Promise<unknown>[] = [];
+      if (filesDone) dbPending.push(filesDone);
+      if (decksBeingWritten.size > 0) dbPending.push(Promise.allSettled([...decksBeingWritten]));
       const docsDone = documents.closing();
-      if (docsDone) pending.push(docsDone);
+      if (docsDone) dbPending.push(docsDone);
       const handOverDone = handOver.closing();
-      if (handOverDone) pending.push(handOverDone);
-      const startupDone = closingWork.settled();
-      if (startupDone) pending.push(startupDone);
+      if (handOverDone) dbPending.push(handOverDone);
+      const workDone = closingWork.settled();
+      if (workDone) dbPending.push(workDone);
+      const otherPending: Promise<unknown>[] = [warmDone, agentsDone, signInDone, fetcherDone];
+      const startupDone = startupWork.settled();
+      if (startupDone) otherPending.push(startupDone);
+      const handOverSettling = handOver.settling();
+      if (handOverSettling) otherPending.push(handOverSettling);
       for (const folder of conversionDirs) {
-        pending.push(rm(folder, { recursive: true, force: true }).catch(() => undefined));
+        otherPending.push(rm(folder, { recursive: true, force: true }).catch(() => undefined));
       }
-      closing = (async () => {
-        await Promise.allSettled(pending);
-        const lateFiles = filesClosing.closingFiles();
-        if (lateFiles) await lateFiles.catch(() => undefined);
-        const lateWork = closingWork.settled();
-        if (lateWork) await lateWork.catch(() => undefined);
+      if (dbPending.length === 0) {
         db.close();
-      })();
+        closing = Promise.allSettled(otherPending).then(() => undefined);
+      } else {
+        closing = (async () => {
+          await Promise.allSettled(dbPending);
+          const lateFiles = filesClosing.closingFiles();
+          if (lateFiles) await lateFiles.catch(() => undefined);
+          const lateWork = closingWork.settled();
+          if (lateWork) await lateWork.catch(() => undefined);
+          db.close();
+          await Promise.allSettled(otherPending);
+        })();
+      }
       return closing;
     },
   };

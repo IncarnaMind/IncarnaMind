@@ -363,8 +363,13 @@ export function createHandOver(deps: HandOverDeps) {
   const cardUnreads = new Map<string, string>();
   const unreadTracker = createUnreadTracker(deps);
   // The turn starts with the start, called now: it reads the tables before the core can close, and
-  // every hand-over and hand edit waits for it.
-  let queueDepth = 1;
+  // every hand-over and hand edit waits for it. Only a cut-short take-back touches the database
+  // after yielding; ordinary start-up cleanup finishes on disk only and doesn't hold db.close().
+  let dbTurns = 0;
+  let startPending = true;
+  const finishDbTurn = () => {
+    dbTurns -= 1;
+  };
   let queue: Promise<unknown> = start()
     .catch((error: unknown) =>
       deps.log.error("handedFile.startUp.failed", {
@@ -372,13 +377,11 @@ export function createHandOver(deps: HandOverDeps) {
       }),
     )
     .finally(() => {
-      queueDepth -= 1;
+      startPending = false;
     });
   const inTurn = <T>(run: () => Promise<T>): Promise<T> => {
-    queueDepth += 1;
-    const next = queue.then(run).finally(() => {
-      queueDepth -= 1;
-    });
+    dbTurns += 1;
+    const next = queue.then(run).finally(finishDbTurn);
     queue = next.catch(() => undefined);
     return next;
   };
@@ -768,9 +771,10 @@ export function createHandOver(deps: HandOverDeps) {
       return Promise.reject(error);
     }
     if (cut.length === 0) return deps.startUp([]);
-    return finishTakeBacks(cut).then((keep) =>
-      deps.signal.aborted ? undefined : deps.startUp(keep),
-    );
+    dbTurns += 1;
+    return finishTakeBacks(cut)
+      .then((keep) => (deps.signal.aborted ? undefined : deps.startUp(keep)))
+      .finally(finishDbTurn);
   }
 
   /**
@@ -1442,8 +1446,11 @@ export function createHandOver(deps: HandOverDeps) {
       };
     },
 
-    /** Settles once any in-flight start-up or hand-over turn has finished (#1741). */
-    closing: (): Promise<void> | null => (queueDepth === 0 ? null : queue.then(() => undefined)),
+    /** Settles once any in-flight database-using hand-over or take-back turn has finished (#1741). */
+    closing: (): Promise<void> | null => (dbTurns === 0 ? null : queue.then(() => undefined)),
+
+    /** Settles once the start-up disk cleanup has finished (#1741). */
+    settling: (): Promise<void> | null => (startPending ? queue.then(() => undefined) : null),
 
     /** The item a check's Note is of, its version, and every version, for the window. */
     ofMind: store.ofMind,

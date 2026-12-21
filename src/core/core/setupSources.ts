@@ -109,7 +109,7 @@ export function setupSources(ctx: Stage5) {
     sendsTo: (serviceId) => sources.sendsTo(serviceId),
     services: async () => [],
   });
-  ctx.closingWork.track(sources.dropPurged().catch((error: unknown) => console.error(error)));
+  ctx.startupWork.track(sources.dropPurged().catch((error: unknown) => console.error(error)));
   /** The User's Documents searched as an Answer searches them: the search Tool, reranked as the User chose unless `rerank` is false. */
   const timedRerank = (reranker: Reranker | undefined): Reranker | undefined =>
     reranker &&

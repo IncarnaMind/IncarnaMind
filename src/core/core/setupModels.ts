@@ -56,6 +56,7 @@ export function setupModels(ctx: Stage2) {
   bind({ lifetime });
   const filesClosing = createFilesClosing(adapters.conversationFilesStore);
   const closingWork = createFilesWork();
+  const startupWork = createFilesWork();
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -275,6 +276,7 @@ export function setupModels(ctx: Stage2) {
     closingWork,
     filesClosing,
     lifetime,
+    startupWork,
     missingFigureRecord,
     modelCopies,
     modelRuntimeFolder,
