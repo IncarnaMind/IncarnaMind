@@ -509,7 +509,11 @@ function lookOfCell(
   const format = style?.numberFormat;
   if (cell.number !== undefined) {
     const width = look.columns.get(column)?.width ?? look.defaultColumnWidth;
-    const shown = displayNumber(cell.number, format?.code, {
+    const code =
+      cell.type === "d" && (!format?.code || /^general$/i.test(format.code.trim()))
+        ? "yyyy-mm-dd"
+        : format?.code;
+    const shown = displayNumber(cell.number, code, {
       date1904: options.date1904,
       ...(format?.builtIn !== undefined ? { builtIn: format.builtIn } : {}),
       ...(options.shortDate ? { shortDate: options.shortDate } : {}),

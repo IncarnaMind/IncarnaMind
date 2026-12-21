@@ -7,32 +7,30 @@
  * reference cannot be resolved in the workbook. External links are never fetched.
  */
 import type { ColourContext } from "./drawingml";
+import { isDateFormat } from "./numbers";
 import {
   buildDateAxis,
   buildSecondaryAxis,
+  isSourceLinked,
   readAxisScale,
   resolvePlotAxes,
   validateValueAxis,
 } from "./officeChartAxes";
+import { readChartLabelOptions } from "./officeChartLabels";
 import { readChartSeries } from "./officeChartSeries";
-import { chartLines, chartText } from "./officeChartText";
+import { chartLines, chartText, refineCategoryDates } from "./officeChartText";
 import {
-  type ChartAxisScale,
   type ChartData,
-  type ChartDateAxis,
   type ChartReadResult,
-  type ChartSecondaryAxis,
   type ChartSeries,
   type ChartSeriesKind,
   type ChartSourceRange,
-  type ChartTimeUnit,
   type ChartUnsupportedReason,
-  type ChartValueResolver,
-  MAX_CHART_POINTS,
   MAX_FORMULA_LENGTH,
   type ReadChartOptions,
 } from "./officeChartTypes";
 import {
+  boolElementOn,
   chartKindName,
   chartTitleOf,
   defaultTextColour,
@@ -45,7 +43,7 @@ import {
   pickLabelFormat,
   textStyle,
 } from "./officeChartXml";
-import { child, parseXml, type XmlElement } from "./xml";
+import { child, parseXml } from "./xml";
 
 export {
   type ChartAxisScale,
@@ -59,12 +57,10 @@ export {
   type ChartTimeUnit,
   type ChartUnsupportedReason,
   type ChartValueResolver,
-  chartLines,
-  chartText,
   MAX_CHART_POINTS,
-  pickLabelFormat,
   type ReadChartOptions,
-};
+} from "./officeChartTypes";
+export { chartLines, chartText, pickLabelFormat };
 
 const unsupported = (
   title: string | null,
@@ -72,11 +68,6 @@ const unsupported = (
   reason: ChartUnsupportedReason,
   source: ChartSourceRange | null,
 ): ChartReadResult => ({ kind: "unsupported", title, chartType, reason, source });
-
-const isSourceLinked = (axisEl: XmlElement | undefined, hasResolver: boolean): boolean => {
-  const numFmt = axisEl ? child(axisEl, "numFmt") : undefined;
-  return numFmt === undefined ? hasResolver : numFmt.attrs.sourceLinked === "1";
-};
 
 /** Reads a DrawingML chart part, returning either drawable `ChartData` or a structured fallback. */
 export function readChartWithFallback(
@@ -112,13 +103,15 @@ export function readChartWithFallback(
   const blanksAttr = child(chart, "dispBlanksAs")?.attrs.val;
   const dispBlanksAs: ChartData["dispBlanksAs"] =
     blanksAttr === "zero" || blanksAttr === "span" ? blanksAttr : "gap";
-  const chartDate1904 = child(root, "date1904")?.attrs.val;
-  const date1904 = isWorkbook
-    ? resolver.date1904 === true
-    : chartDate1904 === "1" || chartDate1904 === "true";
+  const chartDate1904 = boolElementOn(child(root, "date1904"));
+  const date1904 = isWorkbook ? resolver.date1904 === true || chartDate1904 : chartDate1904;
+  const catAxisOwnFormat = ownFormat(categoryAxisEl);
+  const wantDateSerials =
+    isDateAxis || (catAxisOwnFormat !== null && isDateFormat(catAxisOwnFormat));
 
   const series: ChartSeries[] = [];
   let categories: string[] = [];
+  let hasCategoryRange = false;
   let dateSerials: (number | null)[] = [];
   let categoryFormat: string | null = null;
   let sourceRange: ChartSourceRange | null = sourceFallback;
@@ -142,6 +135,7 @@ export function readChartWithFallback(
       axisOwnFormat: ownFormat(grp.valAxisEl),
       axisSourceLinked: isSourceLinked(grp.valAxisEl, isWorkbook),
       isDateAxis,
+      wantDateSerials,
       seriesIndexOffset: series.length,
       priorPoints: totalPoints,
       ...(isCombo && {
@@ -153,18 +147,18 @@ export function readChartWithFallback(
     }
     sourceRange = read.sourceRange;
     totalPoints = read.totalPoints;
+    if (read.hasCategoryRange) hasCategoryRange = true;
     if (categories.length === 0 && read.categories.length > 0) categories = read.categories;
-    if (isDateAxis) {
-      if (dateSerials.length === 0 && read.dateSerials.length > 0) {
-        dateSerials = read.dateSerials;
-        categoryFormat = read.categoryFormat;
-      } else if (
-        read.dateSerials.length > 0 &&
-        (read.dateSerials.length !== dateSerials.length ||
-          read.dateSerials.some((d, i) => d !== dateSerials[i]))
-      ) {
-        for (const s of read.series) s.dates = read.dateSerials;
-      }
+    if (dateSerials.length === 0 && read.dateSerials.length > 0) {
+      dateSerials = read.dateSerials;
+      categoryFormat = read.categoryFormat;
+    } else if (
+      isDateAxis &&
+      read.dateSerials.length > 0 &&
+      (read.dateSerials.length !== dateSerials.length ||
+        read.dateSerials.some((d, i) => d !== dateSerials[i]))
+    ) {
+      for (const s of read.series) s.dates = read.dateSerials;
     }
     if (grp.axisRole === "secondary") {
       if (!hasSecondaryFmt) {
@@ -191,8 +185,21 @@ export function readChartWithFallback(
 
   const longest = Math.max(...series.map((each) => each.values.length));
   if (categories.length < longest) {
-    categories = Array.from({ length: longest }, (_, at) => categories[at] || String(at + 1));
+    categories = Array.from({ length: longest }, (_, at) =>
+      hasCategoryRange ? (categories[at] ?? "") : String(at + 1),
+    );
   }
+  const refinedDates =
+    !isDateAxis && !round
+      ? refineCategoryDates({
+          categories,
+          dateSerials,
+          categoryFormat,
+          catAxisOwnFormat,
+          date1904,
+        })
+      : { categories, dedupeCategoryLabels: false };
+  categories = refinedDates.categories;
 
   const titleElement = child(chart, "title");
   const deleted = child(chart, "autoTitleDeleted")?.attrs.val === "1";
@@ -245,22 +252,15 @@ export function readChartWithFallback(
   const pos = legendEl ? (child(legendEl, "legendPos")?.attrs.val ?? "r") : null;
   const legend: ChartData["legend"] =
     pos === "b" ? "bottom" : pos === "t" ? "top" : pos === "l" ? "left" : pos ? "right" : null;
-  const allDirectSer = groups.flatMap((g) => directSeries(g.element));
-  const labelEls = [
-    ...groups.map((g) => child(g.element, "dLbls")),
-    ...allDirectSer.map((ser) => child(ser, "dLbls")),
-  ].filter((each): each is XmlElement => each !== undefined);
-  const showVal = labelEls.some((each) => child(each, "showVal")?.attrs.val === "1");
-  const showPercent = labelEls.some((each) => child(each, "showPercent")?.attrs.val === "1");
-  const gridlines = primaryValAxisEl
-    ? child(primaryValAxisEl, "majorGridlines") !== undefined
-    : false;
+  const labels = readChartLabelOptions({
+    groups: groups.map((g) => g.element),
+    allDirectSer: groups.flatMap((g) => directSeries(g.element)),
+    round,
+  });
+  const majorGridlines = primaryValAxisEl && child(primaryValAxisEl, "majorGridlines");
   const axisText = textStyle(primaryValAxisEl, context);
   const categoryText = textStyle(categoryAxisEl, context);
-  const labelHolder =
-    allDirectSer.map((ser) => child(ser, "dLbls")).find((each) => each !== undefined) ??
-    groups.map((g) => child(g.element, "dLbls")).find((each) => each !== undefined);
-  const labelText = textStyle(labelHolder, context);
+  const labelText = textStyle(labels.labelHolder, context);
 
   return {
     kind: "chart",
@@ -272,22 +272,22 @@ export function readChartWithFallback(
       categories,
       series,
       legend,
-      dataLabels: showVal || showPercent,
-      ...(round && showPercent && !showVal && { dataLabelPercent: true }),
-      gridlines,
+      dataLabels: labels.showVal || labels.showPercent,
+      ...(round && labels.showPercent && { dataLabelPercent: true }),
+      ...(round && labels.showVal && { dataLabelValue: true }),
+      ...(labels.percentLabelFormat !== null && { percentLabelFormat: labels.percentLabelFormat }),
+      ...(labels.dataLabelSeparator && { dataLabelSeparator: labels.dataLabelSeparator }),
+      gridlines: majorGridlines !== undefined,
       textColour: axisText.colour ?? categoryText.colour ?? defaultTextColour(context),
       textSize: axisText.size ?? categoryText.size,
       labelSize: labelText.size,
       labelColour: labelText.colour,
-      gridColour: lineColour(
-        primaryValAxisEl && child(primaryValAxisEl, "majorGridlines"),
-        context,
-      ),
+      gridColour: lineColour(majorGridlines, context),
       axisColour: lineColour(categoryAxisEl, context),
       labelFormat:
         series[0]?.labelFormat ??
         pickLabelFormat({
-          label: ownFormat(labelHolder),
+          label: labels.valueOwnFormat,
           axis: firstGrouping === "percentStacked" ? null : primaryAxisFormat,
         }),
       axisFormat: primaryAxisFormat,
@@ -298,6 +298,7 @@ export function readChartWithFallback(
       ...(dateAxis !== undefined && { dateAxis }),
       ...(categoryReversed && { categoryReversed: true }),
       ...(categoryLabelSkip !== undefined && { categoryLabelSkip }),
+      ...(refinedDates.dedupeCategoryLabels && { dedupeCategoryLabels: true }),
       ...(date1904 && { date1904: true }),
     },
   };

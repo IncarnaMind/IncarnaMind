@@ -48,6 +48,14 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
   const cy = (area.top + area.bottom) / 2;
   const radius = Math.max(4, Math.min(area.right - area.left, area.bottom - area.top) / 2 - 4);
   const hole = chart.kind === "doughnut" ? radius * 0.5 : 0;
+  const showPercent = chart.dataLabelPercent === true;
+  const showVal = chart.dataLabelValue ?? !showPercent;
+  const separator = chart.dataLabelSeparator ?? ", ";
+  const date1904 = chart.date1904 === true;
+  const formatPercent = (fraction: number, at: number) => {
+    const fmt = series.pointPercentFormats?.[at] ?? chart.percentLabelFormat ?? "0%";
+    return displayNumber(fraction, fmt, { date1904, generalWidth: 11 }).text;
+  };
   let angle = -Math.PI / 2;
   return values.map((value, at) => {
     const sweep = (value / total) * Math.PI * 2;
@@ -64,6 +72,12 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
           : `M${cx} ${cy} L${point(radius, start)} A${radius} ${radius} 0 ${large} 1 ${point(radius, end)} Z`;
     const mid = (start + end) / 2;
     const labelRadius = hole > 0 ? (radius + hole) / 2 : radius * 0.65;
+    const sliceText = () => {
+      const parts: string[] = [];
+      if (showVal) parts.push(style.label(rawValues[at] ?? 0, series, at));
+      if (showPercent) parts.push(formatPercent(value / total, at));
+      return parts.join(separator);
+    };
     return (
       // biome-ignore lint/suspicious/noArrayIndexKey: slices never reorder
       <g key={at}>
@@ -81,9 +95,7 @@ function roundChart(chart: ChartData, area: ChartArea, style: ChartStyle) {
             fontSize={style.labelSize}
             fill={style.labelColour}
           >
-            {chart.dataLabelPercent
-              ? `${Math.round((value / total) * 100)}%`
-              : style.label(rawValues[at] ?? 0, series, at)}
+            {sliceText()}
           </text>
         )}
       </g>

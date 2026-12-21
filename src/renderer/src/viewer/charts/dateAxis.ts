@@ -205,16 +205,37 @@ export function planDateAxis(input: {
   const stepPx = unique.length >= 2 ? (minStep / domainSpan) * plotSpan : plotSpan / 3;
   const dateFormat =
     dateAxis.format && isDateFormat(dateAxis.format) ? dateAxis.format : "yyyy-mm-dd";
-  const formatTick = (serial: number) =>
-    displayNumber(serial, dateFormat, { date1904, generalWidth: 11 }).text;
+  const formatWith = (serial: number, fmt: string) =>
+    displayNumber(serial, fmt, { date1904, generalWidth: 11 }).text;
 
-  const rawTicks = buildDateTicks(
+  const tickSerials = buildDateTicks(
     rawMin,
     rawMax,
     date1904,
     dateAxis.majorUnit,
     dateAxis.majorTimeUnit,
-  ).map((serial) => ({ serial, pos: posForDate(serial), label: formatTick(serial) }));
+  );
+  let rawTicks = tickSerials.map((serial) => ({
+    serial,
+    pos: posForDate(serial),
+    label: formatWith(serial, dateFormat),
+  }));
+  // When a coarse format such as `yyyy-mm` collapses daily ticks into one repeated string,
+  // switch to `yyyy-mm-dd`; when labels change across periods, show each label once per change (#4925).
+  if (rawTicks.length >= 2) {
+    const distinctLabels = new Set(rawTicks.map((tick) => tick.label));
+    if (distinctLabels.size === 1 && dateFormat !== "yyyy-mm-dd") {
+      rawTicks = tickSerials.map((serial) => ({
+        serial,
+        pos: posForDate(serial),
+        label: formatWith(serial, "yyyy-mm-dd"),
+      }));
+    } else if (distinctLabels.size < rawTicks.length) {
+      rawTicks = rawTicks.filter(
+        (tick, idx) => idx === 0 || tick.label !== rawTicks[idx - 1]?.label,
+      );
+    }
+  }
 
   // Thin ticks cleanly when adjacent labels would collide.
   const ticks: { serial: number; pos: number; label: string }[] = [];

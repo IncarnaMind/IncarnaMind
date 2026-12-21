@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   ChartReadResult,
   ChartSourceRange,
@@ -7,14 +7,52 @@ import type { SheetDrawing } from "../../../core/documents/formats/sheetLayout";
 import type { useT } from "../i18n";
 import { SheetChartDrawing } from "./SheetChartDrawing";
 
+const ChartSheetItem = memo(function ChartSheetItem({
+  drawing,
+  result,
+  left,
+  top,
+  width,
+  height,
+  t,
+  onSelectSource,
+}: {
+  drawing: SheetDrawing;
+  result: ChartReadResult | undefined;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  t: ReturnType<typeof useT>;
+  onSelectSource: (source: ChartSourceRange) => void;
+}) {
+  const box = useMemo<CSSProperties>(
+    () => ({ left, top, width, height }),
+    [left, top, width, height],
+  );
+  return (
+    <SheetChartDrawing
+      drawing={drawing}
+      result={result}
+      box={box}
+      width={width}
+      height={height}
+      t={t}
+      onSelectSource={onSelectSource}
+    />
+  );
+});
+
+const NONE_DRAWINGS: readonly SheetDrawing[] = [];
+
 /** Displays a dedicated Excel chart sheet (`xl/chartsheets/sheet*.xml`) sized to the viewer pane. */
-export function SheetChartSheet({
-  drawings,
+export const SheetChartSheet = memo(function SheetChartSheet({
+  drawings = NONE_DRAWINGS,
   charts,
   t,
   onSelectSource,
 }: {
-  drawings: readonly SheetDrawing[];
+  drawings?: readonly SheetDrawing[];
   charts: ReadonlyMap<string, ChartReadResult>;
   t: ReturnType<typeof useT>;
   onSelectSource: (source: ChartSourceRange) => void;
@@ -28,7 +66,11 @@ export function SheetChartSheet({
     const measure = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        setSize({ width: rect.width, height: rect.height });
+        setSize((prev) =>
+          prev.width === rect.width && prev.height === rect.height
+            ? prev
+            : { width: rect.width, height: rect.height },
+        );
       }
     };
     measure();
@@ -55,12 +97,13 @@ export function SheetChartSheet({
         const height = Math.max(120, (rel.y1 - rel.y0) * innerH);
         const result = drawing.chartPart ? charts.get(drawing.chartPart) : undefined;
         return (
-          <SheetChartDrawing
+          <ChartSheetItem
             // biome-ignore lint/suspicious/noArrayIndexKey: chart sheet drawings never reorder
             key={index}
             drawing={drawing}
             result={result}
-            box={{ left, top, width, height }}
+            left={left}
+            top={top}
             width={width}
             height={height}
             t={t}
@@ -70,4 +113,4 @@ export function SheetChartSheet({
       })}
     </div>
   );
-}
+});

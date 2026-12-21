@@ -13,7 +13,13 @@ import type {
   ChartSeriesKind,
   ChartTimeUnit,
 } from "./officeChartTypes";
-import { directChartGroups, lineColour, ownFormat, textStyle } from "./officeChartXml";
+import {
+  boolElementOn,
+  directChartGroups,
+  lineColour,
+  ownFormat,
+  textStyle,
+} from "./officeChartXml";
 import { child, elements, local, type XmlElement } from "./xml";
 
 export const KINDS: Record<string, Exclude<ChartData["kind"], "combo">> = {
@@ -290,14 +296,20 @@ export function buildSecondaryAxis(input: {
   };
 }
 
+/** Whether an axis' `<c:numFmt>` links back to cell formats (true by default for workbooks). */
+export function isSourceLinked(axisEl: XmlElement | undefined, hasResolver: boolean): boolean {
+  const numFmt = axisEl ? child(axisEl, "numFmt") : undefined;
+  return numFmt === undefined ? hasResolver : numFmt.attrs.sourceLinked === "1";
+}
+
 /** Whether data labels are enabled for one series, honouring series-level over group-level flags. */
 export function seriesShowsDataLabels(ser: XmlElement, group: XmlElement): boolean {
   const serDLbls = child(ser, "dLbls");
   const groupDLbls = child(group, "dLbls");
   const flagOf = (tag: "showVal" | "showPercent"): boolean => {
     const serFlag = serDLbls && child(serDLbls, tag);
-    if (serFlag) return serFlag.attrs.val === "1";
-    return groupDLbls ? child(groupDLbls, tag)?.attrs.val === "1" : false;
+    if (serFlag) return boolElementOn(serFlag);
+    return groupDLbls ? boolElementOn(child(groupDLbls, tag)) : false;
   };
   return flagOf("showVal") || flagOf("showPercent");
 }

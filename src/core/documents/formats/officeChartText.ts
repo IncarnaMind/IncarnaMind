@@ -3,7 +3,8 @@
  * shared by PowerPoint search/AI indexing (`pptx.ts`) and slide fallback boxes (`pptxDrawing.ts`),
  * inheriting categories across combo groups and formatting date serials (#4908). Pure.
  */
-import { isoDateToSerial } from "./numbers";
+import { displayNumber } from "./numberDisplay";
+import { isDateFormat, isoDateToSerial, serialToIso } from "./numbers";
 import {
   type ChartSourceRange,
   type ChartUnsupportedReason,
@@ -12,6 +13,7 @@ import {
   MAX_SLIDE_POINTS,
 } from "./officeChartTypes";
 import {
+  boolElementOn,
   cached,
   cachedEntries,
   cachedFormat,
@@ -33,12 +35,13 @@ export function parseDateSerial(raw: string, date1904: boolean): number | null {
   return isoDateToSerial(trimmed, date1904);
 }
 
-/** Resolves a `<c:cat>` element's labels, date serials (for `<c:dateAx>`) and cell/cache format. */
+/** Resolves a `<c:cat>` element's labels, date serials and cell/cache format. */
 export function resolveCategoryData(input: {
   cat: XmlElement;
   plotVisOnly: boolean;
   date1904: boolean;
   isDateAxis: boolean;
+  wantDateSerials?: boolean;
   maxPoints: number;
   valOrientation: "rows" | "columns" | undefined;
   resolver: ChartValueResolver | undefined;
@@ -53,6 +56,7 @@ export function resolveCategoryData(input: {
     }
   | { ok: false; reason: ChartUnsupportedReason; sourceRange: ChartSourceRange | null } {
   const { cat, plotVisOnly, date1904, isDateAxis, maxPoints, valOrientation, resolver } = input;
+  const forceSerials = isDateAxis || input.wantDateSerials === true;
   let sourceRange = input.sourceRange;
   const catFormula = formulaIn(cat);
   if (resolver !== undefined && catFormula && catFormula.length > MAX_FORMULA_LENGTH) {
@@ -65,13 +69,15 @@ export function resolveCategoryData(input: {
   if (resolvedCat) {
     sourceRange ??= resolvedCat.range;
     if (resolvedCat.status === "ok") {
+      const fmt = resolvedCat.format ?? cachedFormat(cat);
+      const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
       return {
         ok: true,
         categories: resolvedCat.labels,
-        dateSerials: isDateAxis
+        dateSerials: wantSerials
           ? (resolvedCat.serials ?? resolvedCat.labels.map((s) => parseDateSerial(s, date1904)))
           : [],
-        categoryFormat: isDateAxis ? (resolvedCat.format ?? cachedFormat(cat)) : null,
+        categoryFormat: fmt,
         sourceRange,
       };
     }
@@ -81,11 +87,13 @@ export function resolveCategoryData(input: {
       if (!saved) {
         return { ok: false, reason: "no-data", sourceRange: resolvedCat.range ?? sourceRange };
       }
+      const fmt = cachedFormat(cat);
+      const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
       return {
         ok: true,
         categories: formatCachedCategories(cat, saved, date1904, isDateAxis),
-        dateSerials: isDateAxis ? saved.map((s) => parseDateSerial(s, date1904)) : [],
-        categoryFormat: isDateAxis ? cachedFormat(cat) : null,
+        dateSerials: wantSerials ? saved.map((s) => parseDateSerial(s, date1904)) : [],
+        categoryFormat: fmt,
         sourceRange,
       };
     }
@@ -96,13 +104,74 @@ export function resolveCategoryData(input: {
     };
   }
   const rawCat = cached(cat, maxPoints);
+  const fmt = cachedFormat(cat);
+  const wantSerials = forceSerials || (fmt !== null && isDateFormat(fmt));
   return {
     ok: true,
     categories: formatCachedCategories(cat, rawCat, date1904, isDateAxis),
-    dateSerials: isDateAxis ? rawCat.map((s) => parseDateSerial(s, date1904)) : [],
-    categoryFormat: isDateAxis ? cachedFormat(cat) : null,
+    dateSerials: wantSerials ? rawCat.map((s) => parseDateSerial(s, date1904)) : [],
+    categoryFormat: fmt,
     sourceRange,
   };
+}
+
+/**
+ * Refines daily-date labels on a `<c:catAx>` when a coarse format such as `yyyy-mm` makes
+ * distinct dates read the same (#4925): switches to `yyyy-mm-dd` if every date collapses to one
+ * string, or flags consecutive repeats so the axis draws a label once per change.
+ */
+export function refineCategoryDates(input: {
+  categories: string[];
+  dateSerials: readonly (number | null)[];
+  categoryFormat: string | null;
+  catAxisOwnFormat: string | null;
+  date1904: boolean;
+}): { categories: string[]; dedupeCategoryLabels: boolean } {
+  const { categories, dateSerials, categoryFormat, catAxisOwnFormat, date1904 } = input;
+  const effectiveFmt = catAxisOwnFormat ?? categoryFormat;
+  if (
+    categories.length < 2 ||
+    dateSerials.length === 0 ||
+    !effectiveFmt ||
+    !isDateFormat(effectiveFmt)
+  ) {
+    return { categories, dedupeCategoryLabels: false };
+  }
+  const serialSet = new Set<number>();
+  for (const s of dateSerials) {
+    if (s !== null && Number.isFinite(s)) serialSet.add(s);
+  }
+  if (serialSet.size < 2) return { categories, dedupeCategoryLabels: false };
+
+  const formatted =
+    catAxisOwnFormat && isDateFormat(catAxisOwnFormat)
+      ? categories.map((raw, at) => {
+          const s = dateSerials[at];
+          return s !== null && s !== undefined && Number.isFinite(s)
+            ? displayNumber(s, catAxisOwnFormat, { date1904, generalWidth: 11 }).text
+            : raw;
+        })
+      : categories;
+
+  const labelSet = new Set<string>();
+  let hasConsecutiveRepeat = false;
+  for (let at = 0; at < formatted.length; at++) {
+    const s = dateSerials[at];
+    if (s === null || s === undefined || !Number.isFinite(s)) continue;
+    const label = formatted[at] ?? "";
+    if (label !== "") labelSet.add(label);
+    if (at > 0 && label !== "" && label === formatted[at - 1] && s !== dateSerials[at - 1]) {
+      hasConsecutiveRepeat = true;
+    }
+  }
+  if (labelSet.size === 1) {
+    const refined = formatted.map((raw, at) => {
+      const s = dateSerials[at];
+      return s !== null && s !== undefined && Number.isFinite(s) ? serialToIso(s, date1904) : raw;
+    });
+    return { categories: refined, dedupeCategoryLabels: false };
+  }
+  return { categories: formatted, dedupeCategoryLabels: hasConsecutiveRepeat };
 }
 
 /** Reads raw date serials from a category cache (numeric serials or ISO date strings). */
@@ -125,8 +194,7 @@ function readSeriesLines(xml: string): {
   const title = chartTitleOf(chart);
   const plot = child(chart, "plotArea");
   if (!plot) return { title, series: [] };
-  const date1904Attr = child(root, "date1904")?.attrs.val;
-  const date1904 = date1904Attr === "1" || date1904Attr === "true";
+  const date1904 = boolElementOn(child(root, "date1904"));
   const hasDateAx = elements(plot).some((each) => local(each.name) === "dateAx");
   let firstLabels: string[] = [];
   const series: { name: string; pairs: string }[] = [];

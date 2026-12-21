@@ -9,7 +9,13 @@ import {
   type PlotBox,
   plotAxisSeries,
 } from "./axisSeries";
-import { chartTextWidth, fitLabel, planCategoryLabels } from "./chartLabels";
+import {
+  chartTextWidth,
+  fitLabel,
+  measureHorizontalCategoryWidth,
+  planCategoryLabels,
+  planDedupedCategoryIndices,
+} from "./chartLabels";
 import { type AxisTicks, axisScaleFor, formatPercentFraction } from "./chartScale";
 import { planDateAxis } from "./dateAxis";
 
@@ -118,10 +124,15 @@ export function axisChart(
     Math.max(...primaryTickLabels.map((label) => chartTextWidth(label, style.size))) + 8;
   const totalWidth = area.right - area.left;
   const maxHorizontalCategoryWidth = Math.max(48, totalWidth - Math.min(96, totalWidth * 0.35) - 4);
-  const categoryLabelWidth = Math.min(
-    maxHorizontalCategoryWidth,
-    Math.max(...chart.categories.map((label) => chartTextWidth(label, style.size))) + 8,
-  );
+  const categoryLabelWidth = horizontal
+    ? measureHorizontalCategoryWidth(
+        chart.categories,
+        Math.max(10, area.bottom - style.size * 1.6 - (area.top + 4)),
+        maxHorizontalCategoryWidth,
+        style.size,
+        chart.categoryLabelSkip,
+      )
+    : 0;
   const plot: PlotBox = {
     left: area.left + (horizontal ? categoryLabelWidth : valueLabelWidth),
     right: area.right - (secondaryScale ? secondaryLabelWidth : 4),
@@ -298,30 +309,14 @@ export function axisChart(
       );
     }
   } else {
-    const labelPlan = planCategoryLabels(
-      chart.categories,
-      horizontal,
-      bandSize,
-      horizontal ? plot.bottom - plot.top : plot.right - plot.left,
-      categoryLabelWidth,
-      style.size,
-      chart.categoryLabelSkip,
-      horizontal
-        ? undefined
-        : {
-            plotLeft: plot.left,
-            areaLeft: area.left,
-            areaRight: secondaryScale ? plot.right : area.right,
-            reversed: catReversed,
-          },
-    );
-    for (let at = 0; at < count; at += labelPlan.step) {
+    const rightBound = secondaryScale ? plot.right : area.right;
+    const drawCatLabel = (at: number, budget: number) => {
       const label = chart.categories[at] ?? "";
-      const middle = bandStart(at) + bandSize / 2;
-      const budget = labelPlan.maxWidthFor ? labelPlan.maxWidthFor(at) : labelPlan.maxWidth;
+      if (!label) return;
       const shown = fitLabel(label, budget, style.size);
-      const halfWidth = chartTextWidth(shown, style.size) / 2;
-      const rightBound = secondaryScale ? plot.right : area.right;
+      if (!shown) return;
+      const middle = bandStart(at) + bandSize / 2;
+      const halfWidth = horizontal ? 0 : chartTextWidth(shown, style.size) / 2;
       push(
         horizontal ? (
           <text
@@ -345,6 +340,38 @@ export function axisChart(
           </text>
         ),
       );
+    };
+    if (chart.dedupeCategoryLabels) {
+      const hBudget = horizontal ? Math.max(style.size * 2, categoryLabelWidth - 6) : Infinity;
+      for (const at of planDedupedCategoryIndices(
+        chart.categories,
+        horizontal,
+        bandSize,
+        style.size,
+      )) {
+        drawCatLabel(at, hBudget);
+      }
+    } else {
+      const labelPlan = planCategoryLabels(
+        chart.categories,
+        horizontal,
+        bandSize,
+        horizontal ? plot.bottom - plot.top : plot.right - plot.left,
+        categoryLabelWidth,
+        style.size,
+        chart.categoryLabelSkip,
+        horizontal
+          ? undefined
+          : {
+              plotLeft: plot.left,
+              areaLeft: area.left,
+              areaRight: rightBound,
+              reversed: catReversed,
+            },
+      );
+      for (let at = 0; at < count; at += labelPlan.step) {
+        drawCatLabel(at, labelPlan.maxWidthFor ? labelPlan.maxWidthFor(at) : labelPlan.maxWidth);
+      }
     }
   }
 
