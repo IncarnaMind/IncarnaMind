@@ -9,6 +9,7 @@ import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
 import {
   CHECK_PASSAGE_SEARCH_PARAMETERS,
+  CHECK_SEARCHED_PASSAGES,
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
 } from "./diversePassages";
@@ -17,7 +18,9 @@ import {
   passageHoldsRow,
   selectPassagesForWorkbookCell,
   stripCiteMarkers,
+  textCoversWorkbookCell,
   textHoldsRow,
+  workbookFigureQueryTerms,
   workbookPassagesCoverCell,
 } from "./workbookCellCover";
 import { hasWorkbookCells } from "./workbookPageSize";
@@ -166,7 +169,12 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
   let turnStarted = Date.now();
-  const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
+  const queries = sentences.map((sentence) => {
+    const base = searchTextForSentence(sentence, deps.frameById);
+    if (!sentence.cell || base === "") return base;
+    const extra = workbookFigureQueryTerms(sentence.text);
+    return extra.length > 0 ? `${base} ${extra.join(" ")}` : base;
+  });
   const byQuery = new Map<string, readonly P[]>();
   const found: (readonly P[])[] = [];
   for (const query of queries) {
@@ -218,8 +226,10 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     const formatted: FormattedPassageWithSpan[] = basePicked.map(formatItem);
     // Keep every in-scope Document that holds this row's label even when the generic 3-Passage
     // selector filled its slots from earlier Documents (e.g. 2 from A + 1 from B, correction in C).
+    // Without a row label, rescue lower-ranked Passages holding the cell's figure (up to the
+    // searched-Passage limit) so header-noise Passages never crowd out the figure's own Passage.
+    const pickedIds = new Set(basePicked.map((each) => each.passageId));
     if (sentence.row?.trim()) {
-      const pickedIds = new Set(basePicked.map((each) => each.passageId));
       const docsWithRow = new Set(
         formatted
           .filter((item) => passageHoldsRow(item.passage, sentence))
@@ -239,13 +249,43 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
           docsWithRow.add(candidate.documentId);
         }
       }
+    } else if (sentence.cell) {
+      const coveredDocs = new Set(
+        formatted
+          .filter((item) => workbookPassagesCoverCell(sentence, [item.passage]))
+          .map((item) => item.passage.documentId),
+      );
+      if (coveredDocs.size < CHECK_SEARCHED_PASSAGES) {
+        const sortedRest = [...inScopeCandidates]
+          .filter((each) => !pickedIds.has(each.passageId) && !coveredDocs.has(each.documentId))
+          .sort(
+            (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+          );
+        for (const candidate of sortedRest) {
+          if (coveredDocs.size >= CHECK_SEARCHED_PASSAGES) break;
+          if (coveredDocs.has(candidate.documentId)) continue;
+          if (candidate.text !== undefined && !textCoversWorkbookCell(candidate.text, sentence))
+            continue;
+          const item = formatItem(candidate);
+          if (workbookPassagesCoverCell(sentence, [item.passage])) {
+            formatted.push(item);
+            coveredDocs.add(candidate.documentId);
+          }
+        }
+      }
     }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     const required = new Set<AgentPassage>();
     for (const item of selected) {
       spans.set(item.passage, item.span);
-      if (passageHoldsRow(item.passage, sentence)) required.add(item.passage);
+      if (
+        sentence.row?.trim()
+          ? passageHoldsRow(item.passage, sentence)
+          : sentence.cell !== undefined && workbookPassagesCoverCell(sentence, [item.passage])
+      ) {
+        required.add(item.passage);
+      }
     }
     const entry = ofCitations[at];
     for (const cited of entry?.cited ?? []) required.add(cited);
