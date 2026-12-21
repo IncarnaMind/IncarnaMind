@@ -20,21 +20,16 @@ import { gap } from "../../shared/i18n/join";
 import type { HeardWord } from "../../shared/wordTimes";
 import { MEETING_SAMPLE_RATE, type SpeechSegment } from "../adapters";
 import { createLeveler, quietestCut, toFloat } from "./speechAudio";
-import { readyStretches, relativeHeardWords } from "./speechRecovery";
+import {
+  readyStretches,
+  relativeHeardWords,
+  speechStartOf,
+  type VoiceDetector,
+} from "./speechRecovery";
 import { cleanSpeech } from "./speechText";
 
+export type { VoiceDetector };
 export { createLeveler, quietestCut, toFloat };
-
-/** Finds speech in one stream. Samples are in [-1, 1], at `MEETING_SAMPLE_RATE`. */
-export interface VoiceDetector {
-  accept(samples: Float32Array): void;
-  /** Speech has started and hasn't ended yet. */
-  speaking(): boolean;
-  /** The next stretch of speech that has ended: where it starts in the stream, in samples, and its samples. */
-  next(): { start: number; samples: Float32Array } | null;
-  /** Ends the speech in progress, so `next` returns it. */
-  flush(): void;
-}
 
 export interface Recognizer {
   /**
@@ -515,7 +510,7 @@ export function createSpeechHost(
       if (!stream.speech) {
         stream.speech = {
           id: stream.nextId++,
-          start: Math.max(stream.cutAt, stream.received - samplesOf(LEAD_IN_MS)),
+          start: speechStartOf(stream, samplesOf(LEAD_IN_MS)),
           lastPartial: stream.received,
         };
         if (reads && engine.live) {
