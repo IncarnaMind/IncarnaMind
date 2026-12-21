@@ -31,7 +31,6 @@ import {
   IMAGE_NODE,
   type MindComment,
   PAGE_BREAK_NODE,
-  TABLE_OF_CONTENTS_NODE,
   WORD_ATOM_NODE,
   type WordExportLoss,
   type WordExportReport,
@@ -61,7 +60,7 @@ import {
   readInlineNodes,
 } from "../../mindText";
 import { withholdWalledTextFigures } from "../citations";
-import { type ContentsEntry, DocxWriter } from "../docx";
+import { DocxWriter } from "../docx";
 import { figureWithheldText } from "../figures";
 import type { ExportLabels } from "../labels";
 import { noteChecks } from "../noteChecks";
@@ -109,6 +108,7 @@ import {
   RELATIONSHIP_TYPES,
   reserveIds,
 } from "./parts";
+import { prepareWordToc } from "./toc";
 
 export interface WordPatchInput {
   /** The package kept when the Mind was imported. */
@@ -303,40 +303,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     () => target.styles.comment,
     input.comments ?? [],
   );
-  // The headings the file now holds, an added table of contents' entries. Each gets a bookmark
-  // in its paragraph, with a name that can't take one the file already has; the field's links
-  // name those bookmarks without asking Word to update fields on opening.
-  const headingOf = (node: NodeJSON) => {
-    if (node.type !== "heading") return null;
-    const text = (node.content ?? [])
-      .flatMap((each) => (each.type === "text" ? [each.text ?? ""] : []))
-      .join("")
-      .trim();
-    if (text === "") return null;
-    const level = Math.min(Math.max(Number(node.attrs?.level) || 1, 1), 6);
-    return { level, text };
-  };
-  const hasContents = (nodes: readonly NodeJSON[]): boolean =>
-    nodes.some(
-      (node) =>
-        node.type === TABLE_OF_CONTENTS_NODE ||
-        (Array.isArray(node.content) && hasContents(node.content)),
-    );
-  let nextToc = 90000001;
-  const contents: ContentsEntry[] = [];
-  const bookmarksOf = new Map<string, { id: number; name: string }>();
-  for (const node of hasContents(current) ? current : []) {
-    const heading = headingOf(node);
-    if (!heading) continue;
-    let name = "";
-    do name = `_Toc${nextToc++}`;
-    while (bookmarks.has(name));
-    bookmarks.add(name);
-    const bookmark = { id: target.ids.take("annotation"), name };
-    const id = node.attrs?.id;
-    if (typeof id === "string") bookmarksOf.set(id, bookmark);
-    contents.push({ ...heading, name });
-  }
+  const { contents, bookmarkOf, registerHeadings } = prepareWordToc(current, bookmarks, target.ids);
   const docxWriter = new DocxWriter(
     input.labels,
     textWidthOf(base.root),
@@ -346,10 +313,6 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     contents,
     noteChecks(readBlocks(input.blocks, input.readOptions)),
   );
-  const bookmarkOf = (node: NodeJSON) => {
-    const id = node.attrs?.id;
-    return typeof id === "string" ? (bookmarksOf.get(id) ?? null) : null;
-  };
 
   // What is written new, read as the native export reads it, then its Citations styled together.
   const options = input.readOptions;
@@ -419,7 +382,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
         }
       } else if (counterpart.kind === "other" || counterpart.kind === "table") {
         const element = yOf.get(counterpart.node);
-        const each: Written = { blocks: element ? readBlock(element, options) : [] };
+        const blocks = element ? readBlock(element, options) : [];
+        registerHeadings(counterpart.node, blocks, docxWriter);
+        const each: Written = { blocks };
         written.set(counterpart.node, each);
         order.push(each);
       }
@@ -465,7 +430,9 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       const known = written.get(node)?.blocks;
       if (known) return known;
       const element = yOf.get(node);
-      return element ? readBlock(element, options) : [];
+      const blocks = element ? readBlock(element, options) : [];
+      registerHeadings(node, blocks, docxWriter);
+      return blocks;
     },
     firstNumberOf: (list, nested) => {
       const element = yOf.get(list);
