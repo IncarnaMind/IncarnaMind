@@ -232,7 +232,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
           task: again.task ?? "",
         }),
       );
-      expect(own.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      expect(own.counts).toEqual({ ownViews: 1 });
       expect(own.next ?? "").not.toContain(translate("en", "agents.check.againUntracked"));
       expect((await states()).get(only)).toBe("own-view");
     } finally {
@@ -263,7 +263,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       expect(late.sentences?.[0]?.text).toBe(second.sentences?.[0]?.text);
       const { last, ends } = await judgeAll(agent, mindId, true, "own view", late);
       expect(ends).toBe(1);
-      expect(last.counts).toMatchObject({ needLook: 0, ownViews: note.length });
+      expect(last.counts).toEqual({ ownViews: note.length });
       const after = await states();
       expect([...after.values()].filter((state) => state !== "own-view")).toEqual([]);
     } finally {
@@ -284,7 +284,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
         task: again.task,
         results: all(again, "own view"),
       });
-      expect(own.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      expect(own.counts).toEqual({ ownViews: 1 });
       const late = await page(agent, "report_check", {
         mindId,
         task: plain.task,
@@ -296,7 +296,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
         translate("en", "agents.check.againStands.one", { sentences: "1" }),
       );
       expect(late.next ?? "").not.toContain(translate("en", "agents.check.againUntracked"));
-      expect(late.counts).toMatchObject({ needLook: 0, ownViews: 1 });
+      expect(late.counts).toEqual({ ownViews: 1 });
       expect((await states()).get(only)).toBe("own-view");
     } finally {
       await agent.close();
@@ -329,7 +329,7 @@ describe("where a check of every sentence again begins and ends (#3948)", () => 
       expect((late.sentences ?? []).length).toBeGreaterThan(0);
       const { last, ends } = await judgeAll(agent, mindId, true, "own view", late);
       expect(ends).toBe(1);
-      expect(last.counts).toMatchObject({ needLook: 0, ownViews: note.length });
+      expect(last.counts).toEqual({ ownViews: note.length });
       const after = await states();
       expect([...after.values()].filter((state) => state !== "own-view")).toEqual([]);
     } finally {
