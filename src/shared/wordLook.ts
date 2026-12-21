@@ -47,6 +47,31 @@ export function runLookOf(node: NodeJSON): string | null {
   return typeof key === "string" ? key : null;
 }
 
+/** True when a run look carries no inline-only properties (underline, strike, shade, highlight, vertical). */
+export const isParagraphSafeRun = (look: WordRunLook | undefined): boolean =>
+  !(
+    look?.underline ||
+    look?.strike ||
+    look?.doubleStrike ||
+    look?.highlight ||
+    look?.shade ||
+    look?.vertical
+  );
+
+/** Strips inline-only properties from a run look so its font, size, color and spacing can sit on a paragraph. */
+export function paragraphSafeRun(entry: WordRunLook): WordRunLook {
+  const {
+    underline: _u,
+    strike: _s,
+    doubleStrike: _ds,
+    highlight: _h,
+    shade: _sh,
+    vertical: _v,
+    ...base
+  } = entry;
+  return base;
+}
+
 const KEY = /^[prtc][0-9a-z]{1,16}$/;
 const HEX = /^[0-9A-F]{6}$/i;
 const WORD_NAME = /^[A-Za-z]{1,32}$/;
