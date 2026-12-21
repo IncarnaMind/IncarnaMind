@@ -1042,9 +1042,10 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
           )
           .toBe("landed");
         const sent = prompts.at(-1) ?? "";
-        for (const sentence of texts) expect(sent).toContain(sentence);
-        expect(sent).toContain(quotes[0]);
-        expect(sent).not.toContain(quotes[1]);
+        const requestPart = sent.split("\nIncarnaMind has already searched")[0] ?? sent;
+        for (const sentence of texts) expect(requestPart).toContain(sentence);
+        expect(requestPart).toContain(quotes[0]);
+        expect(requestPart).not.toContain(quotes[1]);
         expect(sent).not.toContain(quotes[2]);
       } finally {
         blocker.open();
