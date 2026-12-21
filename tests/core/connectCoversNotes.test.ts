@@ -634,7 +634,7 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
         },
         ctx,
       ).ourTool,
-    ).toEqual({ tool: "read_passages", target: "Q3 Report.pdf" });
+    ).toEqual({ tool: "read_passages", documentIds: ["doc-1"], target: "Q3 Report.pdf" });
 
     const lookalike = {
       kind: "tool" as const,
@@ -776,11 +776,16 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
 
     expect(
       readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "d-2", "d-3"]) }]),
-    ).toEqual({ tool: "read_passages", target: "Alpha", more: 2 });
+    ).toEqual({
+      tool: "read_passages",
+      documentIds: ["d-1", "d-2", "d-3"],
+      target: "Alpha",
+      more: 2,
+    });
 
     expect(
       readInput([{ name: "documentIds", value: JSON.stringify(["d-1", "d-1", "d-2"]) }]),
-    ).toEqual({ tool: "read_passages", target: "Alpha", more: 1 });
+    ).toEqual({ tool: "read_passages", documentIds: ["d-1", "d-2"], target: "Alpha", more: 1 });
 
     // Any unresolved entry (missing id or exact Document name) falls back to plain { tool }.
     expect(
@@ -1357,6 +1362,273 @@ describe("connecting any note-conversation AI covers its use in Notes (#4850)", 
       } finally {
         dbAfter.close();
       }
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4887: a question closed by an older version (our_tool IS NULL) recovers IncarnaMind's own Tool for plain words (never third-party servers), a closed question refreshes a renamed Note title and renamed Document name, and drops a Document name once the program may no longer see that Document; fails_when=legacy row shows raw tool name, renamed Note/Document keeps old name, or unshared Document name leaks
+  it("hydrates legacy closed questions without our_tool and refreshes or hides renamed/unshared Note and Document targets (#4887)", async () => {
+    const releases: (() => void)[] = [];
+    let docId = "";
+    let otherMindId = "";
+
+    const env = await createEnv(async (request) => {
+      void request.own
+        ?.ask(
+          {
+            step: "ask-note-1",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: "incarnamind_note",
+              input: [{ name: "mindId", value: otherMindId }],
+              ourTool: { tool: "propose_changes" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        )
+        .catch(() => undefined);
+      void request.own
+        ?.ask(
+          {
+            step: "ask-doc-1",
+            action: {
+              kind: "tool",
+              value: "read_passages",
+              server: "incarnamind_note",
+              input: [{ name: "documentId", value: docId }],
+              ourTool: { tool: "read_passages" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        )
+        .catch(() => undefined);
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+        request.signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return { kind: "finished", reply: "" };
+    });
+
+    try {
+      const folderA = await env.core.createLibraryGroup({ name: "Shared A", description: "" });
+      const folderB = await env.core.createLibraryGroup({ name: "Other B", description: "" });
+      const sourceDir = await createSourceFolder();
+      const docPath = await writeSourceFile(
+        sourceDir,
+        "Old Report.txt",
+        "Quarterly numbers for Q3.\n",
+      );
+      const [added] = await addAndProcess(env.core, [docPath]);
+      if (!added) throw new Error("Expected added Document");
+      await env.core.assignDocumentGroup(added.id, folderA.id);
+      docId = added.id;
+      otherMindId = env.otherNote.id;
+
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "gemini-cli",
+        folderIds: [ALL_SHARED_ID],
+        propose: false,
+      });
+
+      const started = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Check the report and memo",
+        pairingId: pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") throw new Error("expected started");
+      await expect
+        .poll(
+          () => env.turns.some((t) => t.turnId === started.turnId && t.questions.length === 2),
+          { timeout: 5_000 },
+        )
+        .toBe(true);
+
+      // Simulate app close while both questions are open.
+      env.core.close();
+      for (const release of releases) release();
+
+      // Also insert a pre-0201 legacy closed row (our_tool IS NULL) for our server and one for a third-party server.
+      const dbLegacy = openDatabase(join(env.dataDir, DATABASE_FILE));
+      try {
+        const at = "2026-12-21T10:00:00.000Z";
+        dbLegacy.run(
+          `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, answer, our_tool, created_at, updated_at)
+           VALUES (?, ?, 'tool', 'read_mind', 'incarnamind_note', 'closed', NULL, ?, ?)`,
+          ["legacy-ours", started.turnId, at, at],
+        );
+        dbLegacy.run(
+          `INSERT INTO own_ai_questions (id, turn_id, kind, value, server, answer, our_tool, created_at, updated_at)
+           VALUES (?, ?, 'tool', 'read_mind', 'other_server', 'closed', NULL, ?, ?)`,
+          ["legacy-other", started.turnId, at, at],
+        );
+      } finally {
+        dbLegacy.close();
+      }
+
+      const reopened = env.start();
+      try {
+        // Rename both the Note and the Document before reading closed questions.
+        await reopened.renameMind(otherMindId, "Renamed memo");
+        await reopened.renameDocument(docId, "New Report.txt");
+
+        const turns = await reopened.noteConversation(started.conversationId);
+        const closed = turns[0]?.closed ?? [];
+        const noteClosed = closed.find((a) => a.ourTool?.mindId === otherMindId);
+        const docClosed = closed.find((a) => a.ourTool?.documentIds?.includes(docId));
+        const legacyOurs = closed.find(
+          (a) => a.server === "incarnamind_note" && a.value === "read_mind",
+        );
+        const legacyOther = closed.find((a) => a.server === "other_server");
+
+        expect(noteClosed?.ourTool).toEqual({
+          tool: "propose_changes",
+          mindId: otherMindId,
+          target: "Renamed memo",
+        });
+        expect(docClosed?.ourTool).toEqual({
+          tool: "read_passages",
+          documentIds: [docId],
+          target: "New Report.txt",
+        });
+        expect(legacyOurs?.ourTool).toEqual({ tool: "read_mind" });
+        expect(legacyOther?.ourTool).toBeUndefined();
+
+        // Restrict the program to folderB so it may no longer see the Document in folderA.
+        await reopened.updateAgent(pairing.id, { folderIds: [folderB.id] });
+        const afterUnshare = await reopened.noteConversation(started.conversationId);
+        const docHidden = (afterUnshare[0]?.closed ?? []).find((a) =>
+          a.ourTool?.documentIds?.includes(docId),
+        );
+        expect(docHidden?.ourTool).toEqual({
+          tool: "read_passages",
+          documentIds: [docId],
+        });
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      env.core.close();
+    }
+  });
+
+  // protects=#4887: end-to-end turn where step 1 is denied and a later call of the same Tool is refused by IncarnaMind; the denied step stays denied with failed undefined while only the later allowed-and-refused step is marked failed; fails_when=a later refusal marks an earlier denied step as failed
+  it("never marks an earlier denied step as failed when a later call of the same Tool is refused (#4887)", async () => {
+    let goodId = "";
+    const badId = "missing-note-denied-test";
+    const env = await createEnv(async (request) => {
+      const mcp = await connectModernAgent(request.server);
+      try {
+        const ans1 = await request.own?.ask(
+          {
+            step: "denied-1",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: "incarnamind_note",
+              input: [{ name: "mindId", value: goodId }],
+              ourTool: { tool: "propose_changes" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        );
+        expect(ans1).toBe("deny");
+
+        const ans2 = await request.own?.ask(
+          {
+            step: "refused-2",
+            action: {
+              kind: "tool",
+              value: "propose_changes",
+              server: "incarnamind_note",
+              input: [{ name: "mindId", value: badId }],
+              ourTool: { tool: "propose_changes" },
+            },
+            suggested: [],
+          },
+          request.signal,
+        );
+        expect(ans2).toBe("once");
+        await mcp.callTool({
+          name: "propose_changes",
+          arguments: { mindId: badId, changes: [{ paragraph: "¶0+", text: "Bad" }] },
+        });
+        request.progress?.({
+          kind: "own",
+          id: "refused-2",
+          state: "done",
+          action: {
+            kind: "tool",
+            value: "propose_changes",
+            server: "incarnamind_note",
+            ourTool: { tool: "propose_changes" },
+          },
+        });
+      } finally {
+        await mcp.close();
+      }
+      return { kind: "finished", reply: "Done." };
+    });
+
+    try {
+      goodId = env.note.id;
+      await env.core.setAgentsEnabled(true);
+      const { pairing } = await env.core.setUpAgent({
+        client: "goose",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const started = await env.core.askInNote({
+        mindId: env.note.id,
+        words: "Try both edits",
+        pairingId: pairing.id,
+      });
+      expect(started.kind).toBe("started");
+      if (started.kind !== "started") throw new Error("expected started");
+
+      const answerNext = async (seen: Set<string>, answer: "deny" | "once") => {
+        let qId: string | undefined;
+        await expect
+          .poll(
+            () => {
+              const latest = [...env.turns]
+                .reverse()
+                .find((t) => t.turnId === started.turnId && t.questions.length > 0);
+              qId = latest?.questions.find((q) => !seen.has(q.id))?.id;
+              return qId;
+            },
+            { timeout: 5_000 },
+          )
+          .toBeTruthy();
+        if (!qId) throw new Error("missing question");
+        seen.add(qId);
+        await env.core.answerInNote(started.conversationId, qId, answer);
+      };
+
+      const seen = new Set<string>();
+      await answerNext(seen, "deny");
+      await answerNext(seen, "once");
+
+      await expect
+        .poll(() => env.turns.some((t) => t.turnId === started.turnId && t.state !== "working"), {
+          timeout: 5_000,
+        })
+        .toBe(true);
+      const ended = env.turns.find((t) => t.turnId === started.turnId && t.state !== "working");
+      const ownSteps = (ended?.steps ?? []).filter(
+        (s): s is Extract<NoteStep, { kind: "own" }> => s.kind === "own",
+      );
+      expect(ownSteps).toHaveLength(2);
+      expect(ownSteps[0]?.by).toBe("deny");
+      expect(ownSteps[0]?.failed).toBeUndefined();
+      expect(ownSteps[1]?.by).toBe("once");
+      expect(ownSteps[1]?.failed).toBe(true);
     } finally {
       env.core.close();
     }

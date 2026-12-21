@@ -143,6 +143,7 @@ function installDom(core: ReturnType<typeof startCore>) {
     },
     requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
     cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+    CSS: { escape: (value: string) => value },
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   restoreGlobals();
@@ -865,5 +866,122 @@ describe("NoteAskInput AI program control and persisted models (#4442)", () => {
     });
     expect(activeAgentFor(agents, "mind-2", useNoteColumns.getState())?.id).toBe("p-b");
     expect(useNoteColumns.getState().activeByPairing["p-b"]).toBe("conv-b-2");
+  });
+
+  // protects=#4887: after a restart, pressing New conversation in one note leaves every other note's AI unchanged, and New conversation (menu, + button, ⌘K) and Send each pin the note's own mindId; fails_when=other notes jump to a newly connected unused AI or New conversation / Send omit mindId
+  it("keeps other notes on the same AI after restart on New conversation, and pins mindId from menu, ⌘K, and Send (#4887)", async () => {
+    const env = await createEnv();
+    const host = await env.startHost();
+    const noteA = await host.core.createMind({ title: "Note A" });
+    const noteB = await host.core.createMind({ title: "Note B" });
+    await host.core.setOwnAiProgram("claude-code", true);
+    await host.core.setOwnAiProgram("codex", true);
+    const pairings = (await host.core.getAgents()).pairings;
+    const claudeId = pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    const codexId = pairings.find((p) => p.client === "codex")?.id ?? "";
+
+    const { activeAgentFor } = await import("../../src/renderer/src/noteAskMissing");
+    const { startNewConversation, useNoteColumns } = await import(
+      "../../src/renderer/src/noteConversations"
+    );
+    const { ConversationMenu } = await import(
+      "../../src/renderer/src/components/noteAsk/ConversationMenu"
+    );
+    const { askYourAiCommands } = await import("../../src/renderer/src/commands/askYourAi");
+    const { noteHandle } = await import("../../src/renderer/src/commands/handles");
+
+    // 1. After restart: selectedPairingByMind is empty, p-first is seeded with a conversation,
+    //    p-new is an unused unseeded pairing at agents[0]. New conversation on noteA leaves noteB on p-first.
+    const restartAgents = [
+      { id: codexId, lastUsedAt: null },
+      { id: claudeId, lastUsedAt: "2026-12-21T10:00:00.000Z" },
+    ];
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-before-restart" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    expect(activeAgentFor(restartAgents, noteA.id, useNoteColumns.getState())?.id).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteB.id, useNoteColumns.getState())?.id).toBe(claudeId);
+
+    startNewConversation(claudeId, noteA.id);
+    expect(useNoteColumns.getState().activeByPairing[claudeId]).toBeNull();
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteA.id, useNoteColumns.getState())?.id).toBe(claudeId);
+    expect(activeAgentFor(restartAgents, noteB.id, useNoteColumns.getState())?.id).toBe(claudeId);
+
+    // 2. ConversationMenu (menu item and + button) passes mindId to startNewConversation.
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-1" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(ConversationMenu, {
+          mindId: noteA.id,
+          pairingId: claudeId,
+          conversationId: "conv-1",
+          place: "upward",
+          canMove: true,
+          onHide: () => undefined,
+        }),
+      );
+    });
+    await act(async () => {
+      host.openMenu("conversation-menu");
+    });
+    await flush(2);
+    const menuNew = container.querySelector('[data-testid="conversation-new"]') as HTMLElement;
+    expect(menuNew).not.toBeNull();
+    await act(async () => {
+      menuNew.click();
+    });
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+
+    useNoteColumns.setState({ selectedPairingByMind: {} });
+    const plusBtn = container.querySelector(
+      '[data-testid="conversation-new-button"]',
+    ) as HTMLElement;
+    await act(async () => {
+      plusBtn.click();
+    });
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
+
+    // 3. ⌘K command mind.newNoteConversation passes the active note's mindId.
+    await host.preloadAgentsToAsk(noteB.id);
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: "conv-1" },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    noteHandle.current = { mindId: noteB.id } as never;
+    const newCmd = askYourAiCommands.find((cmd) => cmd.id === "mind.newNoteConversation");
+    expect(newCmd).toBeDefined();
+    expect(newCmd?.when?.({} as never)).toBe(true);
+    newCmd?.run({} as never);
+    expect(useNoteColumns.getState().selectedPairingByMind[noteB.id]).toBe(claudeId);
+    noteHandle.current = null;
+
+    // 4. Send in NoteAskInput pins mindId to the pairing that ran.
+    await host.preloadAgentsToAsk(noteA.id);
+    useNoteColumns.setState({
+      activeByPairing: { [claudeId]: null },
+      selectedPairingByMind: {},
+      seeded: { [claudeId]: true },
+    });
+    await act(async () => {
+      root?.render(createElement(host.Harness, { mindId: noteA.id, noteTitle: "Note A" }));
+    });
+    await flush();
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await host.waitForTurns(1);
+    await flush(2);
+    expect(useNoteColumns.getState().selectedPairingByMind[noteA.id]).toBe(claudeId);
   });
 });
