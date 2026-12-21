@@ -133,10 +133,11 @@ const passageOut = z.object({
 const checkFrame = z.object({
   id: z.number(),
   heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
-  above: z
+  opening: z
     .string()
     .optional()
-    .describe("Opening or lead-in lines from the Note framing these sentences."),
+    .describe("Opening lines from the Note's top or outer sections above these sentences."),
+  above: z.string().optional().describe("Lead-in lines framing a list or table."),
   table: z.string().optional().describe("Non-heading caption of the table."),
   headers: z.string().optional().describe("Table column header row."),
   rowLine: z.string().optional().describe("Full table row containing the cell."),

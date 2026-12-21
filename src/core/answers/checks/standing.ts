@@ -37,13 +37,12 @@ import {
 } from "../../api";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { skippedIn } from "../../referenceChecks/list";
+import { framesAbove } from "./figureOccurrences";
 import {
-  framesAbove,
-  type SectionsRead,
-  sectionsRead,
-  sentenceContext,
-  type TableLayout,
-} from "./figureOccurrences";
+  createFramingPartsReader,
+  framingNowFor,
+  type SentenceFramingParts,
+} from "./sentenceFraming";
 import {
   checkText,
   claimTextOf,
@@ -392,58 +391,18 @@ export const TITLE_FRAMES = false;
 /** What of a Note's title frames its sentences: the whole of it once `TITLE_FRAMES` says so. */
 export const framingTitle = (title: string) => (TITLE_FRAMES ? title.trim() : "");
 
-/** What one reading of a Note keeps while it works out its sentences' framings. */
-interface FramingRead {
-  layouts: Map<Y.XmlElement, TableLayout>;
-  sections: SectionsRead;
-  digests: Map<string, string>;
-}
+export type { SentenceFramingParts };
 
-/**
- * What frames a sentence of `element` in its Note beyond its own words (`sentenceContext`), as a
- * result records it (`JudgedWith.framing`, #3986): the headings it is under, the lines that lead
- * into it, a table's caption, header row, its row and its column. A sentence nothing frames has
- * one too, so a heading put above it later reads otherwise.
- */
-function framingOf(element: Y.XmlElement, read: FramingRead, title: string): string {
-  const {
-    frame = {},
-    row = "",
-    column = "",
-  } = sentenceContext(element, read.layouts, true, "", read.sections);
-  const context = JSON.stringify([
-    framingTitle(title),
-    frame.heading ?? "",
-    frame.above ?? "",
-    frame.table ?? "",
-    frame.headers ?? "",
-    frame.rowLine ?? "",
-    row,
-    column,
-  ]).normalize("NFC");
-  let digest = read.digests.get(context);
-  if (digest === undefined) {
-    digest = fingerprintOf({ claim: "framing:v1", context });
-    read.digests.set(context, digest);
-  }
-  return digest;
-}
+/** Two-part framing reader for one Note as it is now (#4873). */
+export const framingPartsReader = (
+  title: string,
+): ((element: Y.XmlElement) => SentenceFramingParts) =>
+  createFramingPartsReader("", framingTitle(title), fingerprintOf);
 
-/**
- * `framingOf` for the sentences of one Note as it is now. The figure schedule reads every
- * sentence's at each change (#3986): what stands above a list is read once for its items.
- */
+/** Legacy combined framing reader (`framing:v1`), kept for frozen in-app checks (#3986, #4873). */
 export function framingReader(title: string): (element: Y.XmlElement) => string {
-  const read: FramingRead = { layouts: new Map(), sections: sectionsRead(), digests: new Map() };
-  const known = new Map<Y.XmlElement, string>();
-  return (element) => {
-    let framing = known.get(element);
-    if (framing === undefined) {
-      framing = framingOf(element, read, title);
-      known.set(element, framing);
-    }
-    return framing;
-  };
+  const parts = framingPartsReader(title);
+  return (element) => parts(element).legacy;
 }
 
 /** A letter or digit: a line with none states nothing to sort. */
@@ -569,7 +528,7 @@ function* judgedEach(
 ): Generator<{ id: string; recorded: JudgedWith; now: JudgedWith }> {
   const marks = markedSentences(blocks).filter(({ check }) => check.judgedWith !== undefined);
   if (marks.length === 0) return;
-  const framing = framingReader(title);
+  const framing = framingPartsReader(title);
   let fileOf: ((mark: (typeof marks)[number], recorded: JudgedWith) => JudgedWith) | undefined;
   const fileReader = () => {
     const verification = verificationIn(blocks);
@@ -603,7 +562,7 @@ function* judgedEach(
       fileOf ??= fileReader();
       Object.assign(now, fileOf(mark, check.judgedWith));
     }
-    if (check.judgedWith.framing !== undefined) now.framing = framing(mark.element);
+    Object.assign(now, framingNowFor(check.judgedWith, mark.element, framing));
     if (Object.keys(now).length > 0) {
       seen.add(check.id);
       yield { id: check.id, recorded: check.judgedWith, now };
@@ -660,7 +619,7 @@ export function readingOf(
     return resolvedBasis;
   };
   let judged: Map<string, JudgedWith> | undefined;
-  const framing = framingReader(reader.title);
+  const framing = framingPartsReader(reader.title);
   const now = {
     footing: reader.footing ?? NO_FOOTING,
     versions: reader.versions,
@@ -681,7 +640,7 @@ export function readingOf(
         judgedWith: () => ({
           ...(check.judgedWith &&
             fileNow(sentence, check.judgedWith, verification, skipped, basis(), tableCache)),
-          ...(check.judgedWith?.framing !== undefined && { framing: framing(sentence.element) }),
+          ...framingNowFor(check.judgedWith, sentence.element, framing),
         }),
       }),
     /** A result at its mark, read with the sentences its mark is in. */

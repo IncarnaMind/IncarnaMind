@@ -6428,6 +6428,7 @@ export function createAgentAccess(
                 ...(replaced.length > 0 && { replaced }),
                 ...(classified.replacedUnconfirmed && { replacedUnconfirmed: true }),
                 change,
+                ...(each.opening === true && { opening: true }),
                 ...(rowsApply && { rowsApply }),
               },
             ];
