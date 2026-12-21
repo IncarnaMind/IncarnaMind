@@ -1327,6 +1327,29 @@ async function run(message) {
       });
       return;
     }
+    if (mode === "two-writes-gated") {
+      const read1 = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read1?.version,
+        changes: [{ paragraph: "¶end+", text: "First AI block to delete while running." }],
+      });
+      const read2 = await use("read_mind", { mindId, named: true });
+      await use("propose_changes", {
+        mindId,
+        version: read2?.version,
+        changes: [{ paragraph: "¶end+", text: "Second AI block kept until turn end." }],
+      });
+      await gate(1);
+      await agent.close();
+      say({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Added two blocks.",
+      });
+      return;
+    }
     if (mode === "remove-paragraph") {
       const read = await use("read_mind", { mindId, named: true });
       await use("propose_changes", {
