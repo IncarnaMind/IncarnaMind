@@ -70,7 +70,12 @@ export function windowNamedNote(
   if (selectedIds.size > 0) {
     const indices: number[] = [];
     for (const paragraph of note.paragraphs) {
-      if (!selectedIds.has(paragraph.blockId)) continue;
+      if (
+        !selectedIds.has(paragraph.blockId) &&
+        (paragraph.containerId === undefined || !selectedIds.has(paragraph.containerId))
+      ) {
+        continue;
+      }
       const idx = unitIndexForParagraph(units, Number(paragraph.name.slice(1)));
       if (idx >= 0) indices.push(idx);
     }
@@ -89,6 +94,35 @@ export function windowNamedNote(
       start = idx;
       end = idx;
       around = "selection";
+    } else {
+      const lines = focus.quote
+        .split(/\r?\n/u)
+        .map(normalizeMatch)
+        .filter((line) => line !== "");
+      if (lines.length >= 2) {
+        const firstLine = lines[0] ?? "";
+        for (let i = 0; i < units.length; i += 1) {
+          const u = units[i];
+          if (!u || !normalizeMatch(markdown.slice(u.start, u.end)).includes(firstLine)) continue;
+          let matched = 1;
+          let lastIdx = i;
+          for (let j = i + 1; j < units.length && matched < lines.length; j += 1) {
+            const next = units[j];
+            if (!next) break;
+            const target = lines[matched] ?? "";
+            if (normalizeMatch(markdown.slice(next.start, next.end)).includes(target)) {
+              matched += 1;
+              lastIdx = j;
+            }
+          }
+          if (matched === lines.length) {
+            start = i;
+            end = lastIdx;
+            around = "selection";
+            break;
+          }
+        }
+      }
     }
   }
   if (around === "start" && focus?.caret && focus.caret.trim() !== "") {
@@ -103,14 +137,25 @@ export function windowNamedNote(
     }
   }
 
-  const sliceLen = (a: number, b: number): number => {
+  const tablePrefix = (a: number, repeatHeader: boolean): string => {
+    const first = units[a];
+    if (!first || first.tableHeader === null) return "";
+    const repeated = repeatHeader ? first.tableHeader : (first.tableName ?? "");
+    return repeated ? `${repeated}\n` : "";
+  };
+  let repeatHeader = true;
+  const sliceLen = (a: number, b: number, withHeader = repeatHeader): number => {
     const first = units[a];
     const last = units[b];
-    return first && last ? last.end - first.start : Number.POSITIVE_INFINITY;
+    if (!first || !last) return Number.POSITIVE_INFINITY;
+    return tablePrefix(a, withHeader).length + (last.end - first.start);
   };
-  if (sliceLen(start, end) > maxChars) {
+  if (sliceLen(start, end, true) > maxChars) {
     end = start;
-    if (sliceLen(start, end) > maxChars) return null;
+    if (sliceLen(start, end, true) > maxChars) {
+      repeatHeader = false;
+      if (sliceLen(start, end, false) > maxChars) return null;
+    }
     around = "start";
   }
 
@@ -128,7 +173,7 @@ export function windowNamedNote(
   const firstUnit = units[start];
   const lastUnit = units[end];
   if (!firstUnit || !lastUnit) return null;
-  const part = markdown.slice(firstUnit.start, lastUnit.end);
+  const part = `${tablePrefix(start, repeatHeader)}${markdown.slice(firstUnit.start, lastUnit.end)}`;
   const readNumbers = namedNumbersIn(part);
   const spanned = units.slice(start, end + 1);
   const firstNamed = spanned.find((u) => u.firstName !== null)?.firstName;

@@ -25,7 +25,7 @@ export function createNoteTold(
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
   const { reaches } = notePagingMod;
-  const realReads = new Set<string>();
+  const realReads = new Map<string, Set<number> | null>();
   const conversationId = grant?.kind === "conversation" ? grant.front.conversationId : undefined;
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
   const told = (
@@ -69,7 +69,19 @@ export function createNoteTold(
             readNumbers: update.readNumbers,
           })
         : { known: update.known, movedFrom: update.movedFrom };
-    if (update.act === "read") realReads.add(`${key}\u0001${note.version}`);
+    if (update.act === "read") {
+      const rk = `${key}\u0001${note.version}`;
+      if (update.readNumbers === null) {
+        realReads.set(rk, null);
+      } else {
+        const existingReal = realReads.get(rk);
+        if (existingReal !== null) {
+          const nextReal = existingReal ?? new Set<number>();
+          for (const n of update.readNumbers) nextReal.add(n);
+          realReads.set(rk, nextReal);
+        }
+      }
+    }
     const existing = kept?.told.find((each) => each.version === note.version);
     const createdEntry = {
       version: note.version,
@@ -141,13 +153,28 @@ export function createNoteTold(
     const version = note.version;
     told(key, note, settled, { act: "given", readNumbers });
     return () => {
-      if (realReads.has(`${key}\u0001${version}`)) return;
+      const real = realReads.get(`${key}\u0001${version}`);
+      if (real === null) return;
       const state = deps.versions.get(key);
       if (!state) return;
       const idx = state.told.findIndex((each) => each.version === version);
       if (idx < 0) return;
       const current = state.told[idx];
       if (!current) return;
+      if (real !== undefined && real.size > 0) {
+        const restoredKnown =
+          hadEntry && prevKnown === null
+            ? null
+            : new Set<number>([
+                ...(prevKnown ?? []),
+                ...[...real].filter((n) => current.blocks.has(n)),
+              ]);
+        const nextTold = state.told.map((each, i) =>
+          i === idx ? { ...each, known: restoredKnown, movedFrom: prevMovedFrom } : each,
+        );
+        deps.versions.set(key, { ...state, told: nextTold });
+        return;
+      }
       if (!hadEntry) {
         if (current.act !== "given") return;
         const nextTold = state.told.filter((_, i) => i !== idx);

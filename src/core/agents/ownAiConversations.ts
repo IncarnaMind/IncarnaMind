@@ -2284,6 +2284,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       endedAtAsk = false,
       newest?: string,
     ) => {
+      grant.settlePreloadedNote?.(outcome.state === "landed", of.turnId);
       const finalReply = shown(reply, false);
       const finalNewest = newest !== undefined ? shown(newest, false).trim() : undefined;
       trace?.finish(of.turnId, outcome.state, { ...outcome, reply: finalReply });
@@ -2412,7 +2413,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             () => (signal.aborted ? before.written.trim() : ""),
           );
           close(before, outcome, reply);
-          grant.settlePreloadedNote?.(outcome.state === "landed", before.turnId);
         };
         if (finishingBefore) {
           trackPendingTurnEnd(
@@ -4146,7 +4146,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             cleanlyLanded,
           ),
       );
-      grant.settlePreloadedNote?.(outcome.state === "landed");
       close(
         finishedTurn,
         outcome,

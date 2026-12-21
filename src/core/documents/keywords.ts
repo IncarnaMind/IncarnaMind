@@ -75,26 +75,43 @@ const POSSESSIVE = /^(.+)'s$/;
  */
 export function keywordTerms(query: string): string[] {
   const terms: string[] = [];
+  const seen = new Set<string>();
+  const pushTerm = (term: string) => {
+    if (seen.has(term) || seen.size >= MAX_TERMS) return;
+    seen.add(term);
+    terms.push(term);
+  };
   let run: string[] = [];
   const endRun = () => {
-    if (run.length > 0) terms.push(run.join(" "));
+    if (run.length > 0) pushTerm(run.join(" "));
     run = [];
   };
   for (const segment of segmenter.segment(simplified(normaliseText(query)))) {
     if (!segment.isWordLike) {
       endRun();
+      if (seen.size >= MAX_TERMS) break;
       continue;
     }
     const word = segment.segment.toLowerCase().replace(POSSESSIVE, "$1");
-    if (STOPWORDS.has(word)) endRun();
-    else if (SINGLE_HAN.test(word)) run.push(word);
-    else {
+    if (STOPWORDS.has(word)) {
       endRun();
-      terms.push(word);
+      if (seen.size >= MAX_TERMS) break;
+    } else if (SINGLE_HAN.test(word)) {
+      run.push(word);
+    } else {
+      endRun();
+      pushTerm(word);
+      if (seen.size >= MAX_TERMS) break;
     }
   }
   endRun();
-  return [...new Set(terms)].slice(0, MAX_TERMS);
+  return terms;
+}
+
+/** Bounds a pasted search query to head + tail so Chinese segmentation stays fast (#4915). */
+export function boundClosestQuery(query: string, maxChars = 600, edgeChars = 300): string {
+  if (query.length <= maxChars) return query;
+  return `${query.slice(0, edgeChars)}\n${query.slice(-edgeChars)}`;
 }
 
 /**
