@@ -78,7 +78,8 @@ export function visualUserNameReplacer(options: {
 }): ((text: string) => string) | undefined {
   const { userName, userNameOptions } = options;
   if (userName == null) return undefined;
-  return (text: string) => shownWithUserName(text, userName, false, userNameOptions);
+  return (text: string) =>
+    shownWithUserName(text, userName, false, { ...userNameOptions, format: "plain" });
 }
 
 export interface ConversationUserNameDeps {
@@ -113,18 +114,22 @@ export function createConversationUserName(deps: ConversationUserNameDeps) {
   const shown = (text: string, growing: boolean): string =>
     shownWithUserName(text, active(), growing, optionsFor(turnPreserve));
 
+  const shownPlain = (text: string, growing: boolean): string =>
+    shownWithUserName(text, active(), growing, { ...optionsFor(turnPreserve), format: "plain" });
+
   const shownSteps = (steps: readonly NoteStep[], growing: boolean): NoteStep[] =>
     steps.map((step) =>
       step.kind === "said" ? { ...step, text: shown(step.text, growing) } : { ...step },
     );
 
   const draftShowText = (targetMindId: string): ((raw: string) => string) | undefined => {
-    const name = active();
-    if (name === null) return undefined;
+    if (!namesUser) return undefined;
     const exactOnly = !deps.isMeetingNotes();
     let preserve: ReadonlySet<string> | undefined;
     let loaded = false;
     return (raw: string) => {
+      const name = active();
+      if (name === null) return raw;
       if (!loaded) {
         loaded = true;
         preserve = tokensIn(targetMindId);
@@ -141,6 +146,7 @@ export function createConversationUserName(deps: ConversationUserNameDeps) {
   return {
     active,
     shown,
+    shownPlain,
     shownSteps,
     draftShowText,
     snapshotNote(mindId: string) {
