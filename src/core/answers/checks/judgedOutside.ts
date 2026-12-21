@@ -36,6 +36,7 @@ import {
   type WorkbookRowsApplying,
   type WorkbookSheetFraming,
   type WorkbookTableInput,
+  workbookBases,
   workbookItemKey,
   workbookReadBy,
   workbookRowsApplying,
