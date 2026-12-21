@@ -68,7 +68,7 @@ async function setUp(model: MockLanguageModelV4) {
   await core.reconcileDocuments();
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const meeting = await core.createMeeting();
-  return { core, record, meeting };
+  return { core, record, meeting, clock };
 }
 
 async function written(core: Core, result: ConversationAskResult): Promise<ConversationAnswer> {
@@ -87,10 +87,12 @@ const ask = async (core: Core, meetingId: string, text: string) =>
 describe("Asking during a call", { timeout: 60_000 }, () => {
   test("a Question from the meeting's Mind goes with the transcript up to now, and its Answer cites a line by time; the note is untouched", async () => {
     const calls: ModelCall[] = [];
-    const { core, record, meeting } = await setUp(listeningModel(calls));
+    const { core, record, meeting, clock } = await setUp(listeningModel(calls));
     await core.startMeeting({ meetingId: meeting.id });
     record(9 * SECOND, ["microphone"]);
     const early = await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+    // Line 0 creates and indexes the Document; lines 1–3 wait on the held clock's 20 s pace timer.
+    clock.advance(20_000);
     await vi.waitFor(
       async () => {
         const found = await core.searchPassages("eighteenth of November", { mode: "keyword" });

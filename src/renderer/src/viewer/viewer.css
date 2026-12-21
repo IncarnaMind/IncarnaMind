@@ -917,15 +917,28 @@
   .viewer-sheet-shape {
     @apply overflow-hidden border border-rule-strong bg-sheet p-2 font-sans text-ui leading-5 whitespace-pre-line text-ink;
   }
+  .viewer-sheet-chart {
+    @apply overflow-hidden bg-sheet;
+    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
+  }
+  .viewer-sheet-chart-svg {
+    @apply block;
+  }
   .viewer-sheet-placeholder {
-    @apply flex flex-col items-center justify-center gap-0.5 overflow-hidden bg-frame p-3 text-center font-sans;
+    @apply flex flex-col items-center justify-center gap-1 overflow-hidden bg-frame p-3 text-center font-sans;
     box-shadow: inset 0 0 0 1px var(--color-rule-strong);
   }
   .viewer-sheet-placeholder-kind {
     @apply text-small text-ink-meta;
   }
   .viewer-sheet-placeholder-title {
-    @apply max-w-full truncate text-ui text-ink-secondary;
+    @apply max-w-full truncate text-ui font-medium text-ink;
+  }
+  .viewer-sheet-placeholder-note {
+    @apply max-w-[260px] text-small leading-4 text-ink-secondary;
+  }
+  .viewer-sheet-chart-source {
+    @apply mt-1 rounded-md border border-rule-strong bg-sheet px-2.5 py-1 text-small leading-4 text-ink hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent;
   }
   .viewer-sheet-empty {
     @apply flex flex-1 items-center justify-center px-6 text-center text-ui text-ink-meta;
