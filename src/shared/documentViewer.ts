@@ -33,6 +33,9 @@ export function documentIdFromUrl(url: string): string | null {
 export const documentImageUrl = (documentId: string, path: string): string =>
   `${documentFileUrl(documentId)}${path.split("/").map(encodeURIComponent).join("/")}`;
 
+/** What starts the path of a picture found through a vault note's embed, never one written in a file. */
+export const EMBEDDED_PICTURE = "vault:";
+
 /** The Document and the picture's path a `documentImageUrl` names, or null if it isn't one. */
 export function documentImageFromUrl(url: string): { documentId: string; path: string } | null {
   const parsed = URL.parse(url);

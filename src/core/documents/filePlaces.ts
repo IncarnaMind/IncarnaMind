@@ -98,26 +98,30 @@ export function createFilePlaces(options: {
    */
   async function writeVaults(changes: readonly VaultChange[]): Promise<void> {
     const written = new Map<string, string[]>();
-    for (let from = 0; from < changes.length && !isClosed(); from += VAULT_NOTES_AT_ONCE) {
-      db.transaction(() => {
-        for (const { row, vaultRoot } of changes.slice(from, from + VAULT_NOTES_AT_ONCE)) {
-          const folder = row.linked_folder_id;
-          const there = db.get(
-            `SELECT 1 FROM documents
-             WHERE id = ? AND path = ? AND linked_folder_id = ? AND deleted_at IS NULL`,
-            [row.id, row.path, folder],
-          );
-          if (folder === null || !there) continue;
-          db.run("UPDATE documents SET vault_root = ? WHERE id = ?", [vaultRoot, row.id]);
-          syncVaultAliases(db, row.id);
-          const ids = written.get(folder);
-          if (ids) ids.push(row.id);
-          else written.set(folder, [row.id]);
-        }
-      });
-      await new Promise((resolve) => setImmediate(resolve));
+    try {
+      for (let from = 0; from < changes.length && !isClosed(); from += VAULT_NOTES_AT_ONCE) {
+        db.transaction(() => {
+          for (const { row, vaultRoot } of changes.slice(from, from + VAULT_NOTES_AT_ONCE)) {
+            const folder = row.linked_folder_id;
+            const there = db.get(
+              `SELECT 1 FROM documents
+               WHERE id = ? AND path = ? AND linked_folder_id = ? AND deleted_at IS NULL`,
+              [row.id, row.path, folder],
+            );
+            if (folder === null || !there) continue;
+            db.run("UPDATE documents SET vault_root = ? WHERE id = ?", [vaultRoot, row.id]);
+            syncVaultAliases(db, row.id);
+            const ids = written.get(folder);
+            if (ids) ids.push(row.id);
+            else written.set(folder, [row.id]);
+          }
+        });
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      // A batch that fails leaves the ones before it written.
+      if (!isClosed()) for (const ids of written.values()) options.vaultsChanged(ids);
     }
-    if (!isClosed()) for (const ids of written.values()) options.vaultsChanged(ids);
   }
 
   return { placeOf, writePlace, movePlace, writeVaults };

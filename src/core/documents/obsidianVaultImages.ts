@@ -4,6 +4,7 @@
  */
 import { readFile, realpath, stat } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join } from "node:path";
+import { EMBEDDED_PICTURE } from "../../shared/documentViewer";
 import { NotFoundError } from "../errors";
 import type { Database } from "../storage";
 import { isInside, openFile, parentOf, pathIn } from "./files";
@@ -167,16 +168,16 @@ export async function openImageBeside(documentPath: string, path: string): Promi
   return openPicture(target, imageType(path));
 }
 
-const EMBED = "vault:";
-
 /** What a resolved embed is opened by: its target, and the vault it was looked up in. */
 export const embeddedPicture = (vault: VaultPlace, target: string): string =>
-  `${EMBED}${JSON.stringify([vault.linkedFolderId, vault.vaultRoot, target])}`;
+  `${EMBEDDED_PICTURE}${JSON.stringify([vault.linkedFolderId, vault.vaultRoot, target])}`;
 
 /** Looked up again rather than taken from the request: the note may be in another vault by now. */
 async function openEmbedded(db: Database, documentId: string, picture: string) {
   const vault = await vaultPlaceOf(db, documentId);
-  const [linkedFolderId, vaultRoot, target] = JSON.parse(picture.slice(EMBED.length)) as unknown[];
+  const [linkedFolderId, vaultRoot, target] = JSON.parse(
+    picture.slice(EMBEDDED_PICTURE.length),
+  ) as unknown[];
   if (
     vault === null ||
     vault.linkedFolderId !== linkedFolderId ||
@@ -196,7 +197,7 @@ export async function openDocumentPicture(
   picture: string,
 ): Promise<OpenedPicture> {
   try {
-    return note.vault_root !== null && picture.startsWith(EMBED)
+    return note.vault_root !== null && picture.startsWith(EMBEDDED_PICTURE)
       ? await openEmbedded(db, note.id, picture)
       : await openImageBeside(note.path, picture);
   } catch (error) {

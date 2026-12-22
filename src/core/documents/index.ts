@@ -2378,7 +2378,8 @@ export function createDocuments(options: DocumentsOptions) {
         options.emitVaultsChanged(
           toDocuments(
             db.all<DocumentRow>(
-              `SELECT ${COLUMNS} FROM documents WHERE id IN (SELECT value FROM json_each(?))`,
+              `SELECT ${COLUMNS} FROM documents
+               WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
               [JSON.stringify(ids)],
             ),
           ),

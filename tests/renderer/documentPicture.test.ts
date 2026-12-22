@@ -9,6 +9,7 @@ test("a picture written in Markdown is one beside the file, never an address of 
     "/a.png",
     'vault:["folder","","a.png"]',
     "vault:a.png",
+    "vault%3A%5B%22folder%22%2C%22%22%2C%22a.png%22%5D",
   ]) {
     expect(pictureBeside(src), src).toBeNull();
   }
