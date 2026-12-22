@@ -98,7 +98,7 @@ import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
-import { offersCut } from "../cutPart";
+import { offersCut, offersCutSentence } from "../cutPart";
 import { useEdits } from "../editWithAi";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
@@ -693,6 +693,7 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
             cited={live.cited}
             fixes={!readOnly && !fileOnly && offersFixes(editor, claim)}
             notFound={!readOnly && offersNotFound(editor, claim)}
+            cutsSentence={!readOnly && offersCutSentence(editor, claim)}
             keep={!readOnly && offersKeepAsView(editor, claim)}
             corrections={corrections}
             editor={editor}
@@ -1428,6 +1429,7 @@ export function ClaimCard({
   cited,
   fixes,
   notFound,
+  cutsSentence,
   keep,
   corrections,
   editor,
@@ -1475,6 +1477,7 @@ export function ClaimCard({
   cited: readonly NumberedCitation[];
   fixes: boolean;
   notFound: boolean;
+  cutsSentence: boolean;
   keep: boolean;
   /** Each contradicted part's correction from the Documents, as `correctionsFor` finds them. */
   corrections: readonly PartCorrection[];
@@ -2029,7 +2032,7 @@ export function ClaimCard({
           render: () => <ChooseCitationAction mindId={mindId} claim={claim} onChosen={onOpen} />,
         },
       canEdit &&
-        notFound &&
+        cutsSentence &&
         verified === null && {
           key: "cut-sentence",
           testId: "claim-cut-sentence",

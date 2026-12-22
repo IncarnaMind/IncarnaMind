@@ -90,3 +90,5 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
         : null,
   };
 }
+
+export type FileShapes = ReturnType<typeof createFileShapes>;

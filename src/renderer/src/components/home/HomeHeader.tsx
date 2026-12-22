@@ -1,15 +1,14 @@
 import { formatLongDay, partOfDay } from "../../../../shared/dates";
-import { useHomeNeeds, useOwnMinds } from "../../home";
+import { useHomeNeeds } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../store";
 
 const linkClass =
   "rounded-sm text-ink underline-offset-2 hover:underline hover:decoration-rule-strong";
 
-export function HomeHeader({ now }: { now: Date }) {
+export function HomeHeader({ now, welcome }: { now: Date; welcome: boolean }) {
   const t = useT();
   const language = useLanguage();
-  const own = useOwnMinds().length;
   const { reading } = useHomeNeeds();
   const needs = [
     ...(reading > 0
@@ -35,7 +34,7 @@ export function HomeHeader({ now }: { now: Date }) {
           data-testid="home-line"
           className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-ui text-ink-secondary"
         >
-          {own === 0 ? (
+          {welcome ? (
             t("home.welcome")
           ) : (
             <>

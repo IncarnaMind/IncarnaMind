@@ -97,6 +97,7 @@ import { dataUrlOf, imageTypeOf } from "./images";
 import { type Relationship, relationshipOfType, relationshipsOf } from "./officePackage";
 import { ommlToLatex, standaloneOmml } from "./omml";
 import { equationFormSignature } from "./ommlNormalise";
+import { type ClosedControls, opensControl } from "./wordControls";
 import { readStyleTable } from "./wordStyleTable";
 import {
   child,
@@ -279,12 +280,15 @@ export function kindAt(file: PlaceFile, source: string, kind: WordAtomKind): boo
   }
 }
 
+/** `closed`: the content controls to keep as one Block each, as the Note read for has them (`closedControlsIn`). */
 export async function readWordDocument(
   pkg: WordPackage,
   review: WordReview,
+  closed: ClosedControls = new Set(),
 ): Promise<WordDocument> {
   try {
     const reader = await Reader.open(pkg, review);
+    reader.closedControls = closed;
     return reader.readDocument();
   } catch (error) {
     throw refusalOf(error);
@@ -673,6 +677,7 @@ class Reader {
   /** Each element name's elements, in document order: a place's element is at its number. */
   private readonly byName = new Map<string, XmlElement[]>();
   readonly origins = new Map<NodeJSON, XmlElement>();
+  closedControls: ClosedControls = new Set();
   private readonly merged = new Map<NodeJSON, XmlElement[]>();
   /** The run whose content is being read. */
   private currentRun: XmlElement | null = null;
@@ -1192,7 +1197,9 @@ class Reader {
           items.push({ node: this.table(element, inCell), list: null });
           break;
         case "w:sdt":
-          items.push({ node: this.blockControl(element), list: null });
+          if (opensControl(element) && !this.closedControls.has(this.place(element)))
+            this.collect(child(element, "w:sdtContent") ?? element, items, inCell);
+          else items.push({ node: this.blockControl(element), list: null });
           break;
         case "w:customXml":
           this.collect(element, items, inCell);
@@ -1220,7 +1227,7 @@ class Reader {
     }
   }
 
-  /** A block content control (a table of contents, a cover page, a form's section): kept as is. */
+  /** A block content control that isn't only text (a table of contents, a cover page, a date): kept as is. */
   private blockControl(sdt: XmlElement): NodeJSON {
     const gallery = descendants(child(sdt, "w:sdtPr") ?? sdt, "w:docPartGallery")[0]?.attrs[
       "w:val"

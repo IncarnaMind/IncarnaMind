@@ -23,8 +23,9 @@ import {
 } from "../../api";
 import { textBlocks } from "../../proposals/write";
 import { skippedIn } from "../../referenceChecks/list";
+import { textOf } from "./readText";
 import { inNamingRow, rowKeyOf } from "./rowResults";
-import { markedSentences, markSentence, textOf } from "./sentences";
+import { markedSentences, markSentence } from "./sentences";
 import { fileCheckLines, framingPartsReader } from "./standing";
 import { foundNoClaimIn } from "./textBox";
 

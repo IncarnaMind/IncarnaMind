@@ -3,7 +3,7 @@ import type { UnitText } from "../../../shared/units";
 import type { FileUnread, UnreadPicture } from "../../../shared/verification";
 import type { SlideOutline } from "../../documents/formats/pptx";
 import { couldHoldAChart, type DrawnPage } from "../../documents/largePictures";
-import type { WordCheckSource } from "./fileShapes";
+import type { FileShapes, WordCheckSource } from "./fileShapes";
 
 const onPages = (pages: readonly number[]): UnreadPicture[] =>
   pages.map((page) => ({ page, words: "" }));
@@ -55,13 +55,8 @@ function unreadOfPdf(
   return { pages, pictures: onPages(pictures) };
 }
 
-export interface LeftUnreadOptions {
-  /** What a PDF's pages draw besides their text; none for another kind of file, or when it can't be read again. */
-  readDrawnPages(documentId: string): Promise<ReadonlyMap<number, DrawnPage>>;
-}
-
 export async function leftUnreadOf(
-  options: LeftUnreadOptions,
+  options: Pick<FileShapes, "readDrawnPages">,
   documentId: string,
   {
     slides,

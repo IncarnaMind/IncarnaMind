@@ -1,0 +1,109 @@
+/** A Block's words as checks read them: a Word file's own tracked changes as if accepted (#4978). */
+import * as Y from "yjs";
+import { chartCheckText, readChart } from "../../../shared/charts";
+import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
+import {
+  CALCULATED_FIGURE_NODE,
+  CHART_NODE,
+  DOCUMENT_CHIP_NODE,
+  FOOTNOTE_NODE,
+  WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
+} from "../../api";
+import { plainText } from "../../mindText";
+import { layout } from "../../proposals/write";
+import { inlinePieces, isInText, isRemoved, type Run } from "./inlinePieces";
+
+/** A Block's whole text, an inline node as U+FFFC and a line break as "\n": what every place in it counts by. */
+export function textOf(element: Y.XmlElement): string {
+  if (element.nodeName === CHART_NODE) return chartCheckText(readChart(element.getAttributes()));
+  return layout(element)
+    .map(({ node }) =>
+      node instanceof Y.XmlText
+        ? (node.toDelta() as Run[])
+            .map((run) => (typeof run.insert === "string" ? run.insert : INLINE_NODE))
+            .join("")
+        : node.nodeName === "hardBreak"
+          ? "\n"
+          : INLINE_NODE,
+    )
+    .join("");
+}
+
+/** `textOf` with what a Word file's own tracked changes delete left out, and its places in `textOf` (#4978). */
+export interface ReadText {
+  text: string;
+  /** Where the character at `offset` starts in `textOf`. */
+  at(offset: number): number;
+  /** The offset of `textOf`'s `at`; null for a place in what is left out. */
+  offsetOf(at: number): number | null;
+  /** The text of `from`..`to` of `textOf`. */
+  within(from: number, to: number): string;
+}
+
+export function readTextOf(element: Y.XmlElement): ReadText {
+  const raw = textOf(element);
+  const removed = inlinePieces(element).filter((piece) => piece.kind === "removed");
+  if (removed.length === 0)
+    return {
+      text: raw,
+      at: (offset) => offset,
+      offsetOf: (at) => at,
+      within: (from, to) => raw.slice(from, to),
+    };
+  const starts: number[] = [];
+  let next = 0;
+  for (const { from, to } of [...removed, { from: raw.length, to: raw.length }]) {
+    for (; next < from; next++) starts.push(next);
+    next = Math.max(next, to);
+  }
+  const offsets = new Map(starts.map((at, offset) => [at, offset]));
+  return {
+    text: starts.map((at) => raw[at]).join(""),
+    at: (offset) => starts[offset] ?? raw.length,
+    offsetOf: (at) => offsets.get(at) ?? null,
+    within: (from, to) => starts.flatMap((at) => (at >= from && at < to ? [raw[at]] : [])).join(""),
+  };
+}
+
+/** The sentences of `read`, a Block's text, by their offsets in it. */
+export function sentenceSpansIn(element: Y.XmlElement, read: ReadText) {
+  if (element.nodeName === CHART_NODE) return [{ from: 0, to: 1 }];
+  return sentenceSpans(
+    read.text,
+    layout(element).flatMap(({ node, start }) =>
+      node instanceof Y.XmlElement && node.nodeName === CALCULATED_FIGURE_NODE
+        ? (read.offsetOf(start) ?? [])
+        : [],
+    ),
+  );
+}
+
+/** Nodes whose words aren't those of the nodes in them. */
+const SAID_WHOLE: ReadonlySet<string> = new Set([
+  CALCULATED_FIGURE_NODE,
+  DOCUMENT_CHIP_NODE,
+  FOOTNOTE_NODE,
+  WORD_ATOM_NODE,
+  WORD_BLOCK_NODE,
+]);
+
+/** `plainText`, with a Word file's own tracked changes accepted. */
+export function plainWords(node: Y.XmlElement | Y.XmlText): string {
+  if (node instanceof Y.XmlText)
+    return (node.toDelta() as Run[])
+      .map(({ insert, attributes }) =>
+        typeof insert === "string" && isInText(attributes) ? insert : "",
+      )
+      .join("");
+  if (isRemoved(node)) return "";
+  if (SAID_WHOLE.has(node.nodeName)) return plainText(node);
+  return node
+    .toArray()
+    .map((child) =>
+      child instanceof Y.XmlText || (child instanceof Y.XmlElement && isInText(child))
+        ? plainWords(child)
+        : "",
+    )
+    .join("");
+}

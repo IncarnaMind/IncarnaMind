@@ -15,6 +15,7 @@ import { KIND_LABELS } from "../fileInfo";
 import { useT } from "../i18n";
 import { pressCheckFrom } from "../itemCard";
 import { addedFilesRead } from "../itemCheck";
+import { useLastChecked, waitingFile } from "../lastChecked";
 import { useAppStore } from "../store";
 import { DocumentLineIcon } from "./icons";
 import { menuClass, menuItemClass } from "./ui";
@@ -25,8 +26,10 @@ export const addedActionClass =
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
 
-export const useAddedDraft = (ids: ReadonlySet<string>): Document | undefined =>
-  useAppStore((state) => addedDraft(state.documents, ids));
+export function useAddedDraft(ids: ReadonlySet<string>): Document | undefined {
+  const waiting = useLastChecked(waitingFile);
+  return useAppStore((state) => addedDraft(state.documents, ids, waiting));
+}
 
 /** Opens the file and checks it, once the files added with it are read. */
 export async function checkAdded(file: Document, ids: ReadonlySet<string>): Promise<void> {
@@ -67,8 +70,9 @@ export function usePickAdded(
 ): { button: ReactNode; menu: ReactNode } | null {
   const t = useT();
   const files = useAppStore(useShallow((state) => addedToPick(state.documents, ids)));
+  const draft = useAddedDraft(ids);
   const { buttonProps, menuProps, close } = usePopoverMenu();
-  if (files.length === 0) return null;
+  if (draft || files.length === 0) return null;
   const words = t("undo.checkOneAdded");
   return {
     button: (
@@ -107,7 +111,7 @@ export function usePickAdded(
   };
 }
 
-/** Check, with the file's name on a line of its own, when it was added with others. */
+/** Check, with the file's name on a line of its own, unless it is the only one added. */
 export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAddedDraft(ids);
   const pick = usePickAdded(ids, addedActionClass);
@@ -119,7 +123,7 @@ export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
       </span>
     );
   }
-  if (!file || ids.size === 1) return null;
+  if (!file || (ids.size === 1 && ids.has(file.id))) return null;
   return (
     <span className="-mb-1 -ml-1 flex">
       <CheckButton file={file} ids={ids} named />
@@ -160,7 +164,7 @@ export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
       >
         {label}
       </button>
-      {draft && file && (
+      {draft && draft === file && (
         <>
           <span aria-hidden="true">·</span>
           <CheckButton file={draft} ids={ids} named={false} />

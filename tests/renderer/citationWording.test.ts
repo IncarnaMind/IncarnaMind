@@ -19,8 +19,9 @@ import {
 } from "../../src/core/api";
 import { applyCitationWording, citationWordingFix } from "../../src/renderer/src/citationWording";
 import { CitationNumbers } from "../../src/renderer/src/editor/citationNumbers";
-import { ClaimChecks, paragraphPlaces } from "../../src/renderer/src/editor/claimChecks";
+import { ClaimChecks } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { paragraphPlaces } from "../../src/renderer/src/editor/paragraphPlaces";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import { useNotices } from "../../src/renderer/src/notices";
 import { useUndo } from "../../src/renderer/src/undo";

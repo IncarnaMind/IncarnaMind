@@ -1,4 +1,5 @@
 import type { LayoutChange, TabItem, WindowLayout } from "../core/api";
+import { documentOpensOver } from "./documentPlace";
 import { findOpenTab, oneTabEach, sameTabItem } from "./layoutReveal";
 
 const MAX_TAB_GROUPS = 3;
@@ -155,7 +156,7 @@ export function predictViewerBesideNote(
       } else if (where.in === "side") {
         target = neighborOrNew(groups, from, leftFirst);
       } else if (where.in === "beside") {
-        target = shown?.item.kind === "document" ? from : neighborOrNew(groups, from, leftFirst);
+        target = documentOpensOver(shown?.item) ? from : neighborOrNew(groups, from, leftFirst);
       } else {
         target = from;
       }

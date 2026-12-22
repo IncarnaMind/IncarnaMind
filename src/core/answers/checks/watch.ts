@@ -68,7 +68,7 @@ import {
   keptAsView,
   markedSentences,
   markSentence,
-  noteTextOf,
+  recordReadingOf,
   type SelectedSentence,
   selectedSentences,
   unmarkSentence,
@@ -288,9 +288,8 @@ export function createContradictionWatch(options: WatchOptions) {
       return [
         {
           blockId: sentence.blockId,
-          place: { blockId: sentence.blockId, from: sentence.from },
+          ...recordReadingOf(sentence),
           text: sentence.text,
-          noteText: noteTextOf(sentence),
           context: sentence.context,
           scope,
           ...checkedFigures(sentence),

@@ -12,12 +12,18 @@ const isPdfsAndWorkbook = (added: readonly Document[]): boolean => {
 /**
  * The file of an add the others were added for: its Word file, without one its deck, without either
  * its workbook. Undefined with several of that kind, or PDFs beside the workbook: no guess which is
- * the draft (#4972).
+ * the draft (#4972). A file whose check is `waiting` for something to check against comes first:
+ * they were added for it.
  */
 export function addedDraft(
   documents: readonly Document[],
   ids: ReadonlySet<string>,
+  waiting: string | null = null,
 ): Document | undefined {
+  if (waiting !== null && ids.size > 0 && !ids.has(waiting)) {
+    const waits = documents.find((each) => each.id === waiting);
+    if (waits) return waits;
+  }
   const added = documents.filter((each) => ids.has(each.id));
   if (isPdfsAndWorkbook(added)) return undefined;
   const kind = DRAFT_KINDS.find((each) => added.some((file) => file.kind === each));
