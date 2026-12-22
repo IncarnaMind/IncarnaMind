@@ -18,6 +18,7 @@ import {
   launchApp,
   openPrivacySettings,
   openSettings,
+  ownStepWords,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -133,7 +134,7 @@ async function lastSteps(window: Page): Promise<string[]> {
     await pointAndClick(window, toggle);
   }
   await expect(turn.getByTestId("own-step").first()).toBeVisible();
-  const steps = await turn.getByTestId("own-step").allTextContents();
+  const steps = await ownStepWords(turn);
   await fromConversationMenu(window, panel, "note-ask-fold");
   return steps;
 }
