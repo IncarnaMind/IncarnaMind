@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { dirname, extname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { cutAtWord } from "../shared/naming";
 
 /** Longest a file name made from a title gets, before its extension. */
@@ -190,11 +191,19 @@ export const replaceStageOf = (error: unknown): ReplaceFileStage | undefined =>
     ? replaceStages.get(error)
     : undefined;
 
+/** What Windows answers while another reader, our own window too, holds the file to replace. */
+const HELD = new Set(["EPERM", "EACCES", "EBUSY"]);
+
+/** How long a reader (the window after the last write, a virus scan) gets to finish with the file. */
+const HELD_WAIT_MS = 2_000;
+const HELD_AGAIN_MS = 50;
+
 /**
  * Replaces the file at `path` with `data`, written beside it first and then renamed over it, so a
  * reader sees the old file or the new one, never part of either. `stillSo` is asked right before
  * the rename; when it answers false, the file is left as it is and this returns false. `mode`: the
- * permissions the new file takes, the old one's.
+ * permissions the new file takes, the old one's. A file held open is tried again for a
+ * moment; when it is no longer so by then, the refusal is thrown, so the caller keeps its change.
  */
 export async function replaceFile(
   path: string,
@@ -216,13 +225,22 @@ export async function replaceFile(
     } catch (error) {
       throw markReplaceStage(error, "temp");
     }
-    if (!(await stillSo())) return false;
-    try {
-      await rename(temporary, path);
-    } catch (error) {
-      throw markReplaceStage(error, "rename");
+    let refused: unknown = null;
+    for (const until = Date.now() + HELD_WAIT_MS; ; ) {
+      if (!(await stillSo())) {
+        if (refused) throw refused;
+        return false;
+      }
+      try {
+        await rename(temporary, path);
+        return true;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        refused = markReplaceStage(error, "rename");
+        if (!HELD.has(code) || Date.now() >= until) throw refused;
+      }
+      await sleep(HELD_AGAIN_MS);
     }
-    return true;
   } finally {
     await rm(temporary, { force: true });
   }

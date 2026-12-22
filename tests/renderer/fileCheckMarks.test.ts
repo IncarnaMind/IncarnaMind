@@ -135,7 +135,10 @@ describe("a check's marks in a Word file's page", () => {
     await dom.unmount();
   });
 
-  const marksIn = async (html: string, sentences: readonly { text: string; cell?: boolean }[]) => {
+  const marksIn = async (
+    html: string,
+    sentences: readonly { text: string; cell?: boolean; row?: string; page?: number }[],
+  ) => {
     const { markChecksInDom } = await import("../../src/renderer/src/viewer/checkMarksInDom");
     const root = document.createElement("div");
     root.innerHTML = html;
@@ -149,11 +152,17 @@ describe("a check's marks in a Word file's page", () => {
       root,
       claims as unknown as Parameters<typeof markChecksInDom>[1],
       false,
-      (claim) => sentences[claim.sentence.from]?.cell === true,
+      (claim) => {
+        const { cell = false, row = null, page = null } = sentences[claim.sentence.from] ?? {};
+        return { inCell: cell, row, page };
+      },
     );
     return sentences.map((_, index) =>
       [...root.querySelectorAll<HTMLElement>(`mark[data-file-check="check-${index}"]`)].map(
-        (mark) => `${mark.closest("td") ? "cell" : "text"}: ${mark.textContent}`,
+        (mark) => {
+          const page = mark.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
+          return `${page ? `page ${page}` : mark.closest("td") ? "cell" : "text"}: ${mark.textContent}`;
+        },
       ),
     );
   };
@@ -181,6 +190,32 @@ describe("a check's marks in a Word file's page", () => {
     expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", cell: true }])).toEqual([
       ["text: Quarter"],
     ]);
+  });
+
+  const pdfPage = (number: number, ...lines: string[]) =>
+    `<section data-page-number="${number}">${lines.map((line) => `<span>${line}</span><br>`).join("")}</section>`;
+
+  test("a PDF's sentence is marked on its own page, not where its words stand first", async () => {
+    const pages =
+      pdfPage(2, "5 Money 8") +
+      pdfPage(8, "5 Money", "The service spent less.") +
+      pdfPage(9, "5 Money");
+    expect(
+      await marksIn(pages, [
+        { text: "5 Money", page: 8 },
+        { text: "The service spent less.", page: 8 },
+      ]),
+    ).toEqual([["page 8: 5 Money"], ["page 8: The service spent less."]]);
+    expect(await marksIn(pdfPage(2, "5 Money 8"), [{ text: "5 Money", page: 8 }])).toEqual([[]]);
+  });
+
+  test("a PDF's table row is marked at the row, not at its first word in the text above", async () => {
+    const pages = pdfPage(8, "Staff remain its largest cost.", "Staff", "2,410,000", "2,385,000");
+    expect(
+      await marksIn(pages, [
+        { text: "Staff", cell: true, row: "Staff 2,410,000 2,385,000", page: 8 },
+      ]),
+    ).toEqual([["page 8: Staff", "page 8: 2,410,000", "page 8: 2,385,000"]]);
   });
 });
 

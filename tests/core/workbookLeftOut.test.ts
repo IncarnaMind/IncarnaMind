@@ -82,6 +82,19 @@ describe("a figure right beside a total's range", () => {
 
   test.each<[string, Record<string, Rows>, string[]]>([
     [
+      "an amount with decimals",
+      {
+        Costs: [
+          ["", "Costs"],
+          ["Airport", 41000.25],
+          ["Harbour", 38000.5],
+          ["Railway Station", 52000.75],
+          ["All stations", "=SUM(B2:B3)"],
+        ],
+      },
+      ["Costs!B5: Railway Station (52000.75)"],
+    ],
+    [
       "a total across, by its column's heading",
       {
         Trips: [

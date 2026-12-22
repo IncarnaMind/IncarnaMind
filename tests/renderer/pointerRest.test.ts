@@ -1,6 +1,7 @@
 import { DOMParser } from "linkedom";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
+  escapeTakesOver,
   keyboardTakesOver,
   onKeyboardTakesOver,
   pointerMayAsk,
@@ -42,6 +43,15 @@ describe("the keyboard taking a card from the pointer", () => {
     trackPointer(at(40, 50, 1_100, "pointerover"));
     trackPointer(at(40, 50, 1_200, "pointermove"));
     expect(pointerMayAsk()).toBe(false);
+  });
+
+  test("after Esc a mark that was under the closed card gets nothing until the pointer moves (#4977)", () => {
+    trackPointer(at(40, 50, 990));
+    escapeTakesOver();
+    trackPointer(at(40, 50, 1_010, "pointerover"));
+    expect(pointerMayAsk()).toBe(false);
+    trackPointer(at(40, 51, 1_020));
+    expect(pointerMayAsk()).toBe(true);
   });
 
   test("one move takes the pointer's part back", () => {

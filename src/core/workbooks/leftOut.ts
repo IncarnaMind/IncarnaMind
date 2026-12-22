@@ -97,13 +97,16 @@ const at = (total: Pick<Total, "of" | "down" | "line">, index: number): Workbook
 
 const shownOf = (cell: WorkbookCell): string => (cell.worked ?? cell.shown).trim();
 
+/** The one point of an amount, which `DATE_LIKE` would read as a date's: "52000.50", not "3.5.2025". */
+const DECIMAL_POINT = /(?<=^[^.]*)\.(?=\d+[^\d.]*$)/;
+
 /** What sort of figure a cell shows, so a rate under a column of amounts isn't one of them; null for no figure. */
 function sortOf(cell: WorkbookCell | undefined): string | null {
   if (!cell) return null;
   const shown = shownOf(cell);
   if (typeof cell.saved !== "number" && !(cell.unsaved && /^[-(]?\p{Sc}?[\d,.]+\)?$/u.test(shown)))
     return null;
-  if (DATE_LIKE.test(shown)) return null;
+  if (DATE_LIKE.test(shown.replace(DECIMAL_POINT, ""))) return null;
   if (/[%％]/.test(shown)) return "%";
   return /\p{Sc}/u.exec(shown)?.[0] ?? "";
 }

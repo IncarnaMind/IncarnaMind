@@ -46,9 +46,10 @@ const BRIEF = buildPdf([
 
 /**
  * Window widths with the Document open beside the Note (two groups), between which the Document
- * pane widens across where the mark's label stops fitting.
+ * pane widens across where the mark's label stops fitting. The narrow one still holds two groups on
+ * Windows, where the last keeps the window buttons' room.
  */
-const TWO_GROUPS = { narrow: 1020, wide: 1600 };
+const TWO_GROUPS = { narrow: 1064, wide: 1600 };
 
 let dataDir: string;
 let sources: string;
