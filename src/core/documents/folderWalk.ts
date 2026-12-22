@@ -1,6 +1,7 @@
 import type { Stats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
+import { slots } from "../runs/stop";
 import {
   errorCodeOf,
   type FoundFile,
@@ -42,7 +43,8 @@ const nothingFound = (): WalkResult => ({
 
 /**
  * One by one, each file would wait for its own turn behind the reading of Documents: counting a
- * folder took as long as reading what was queued (#1741).
+ * folder took as long as reading what was queued (#1741). The limit is for the whole walk, so a
+ * wide tree doesn't fill the queue that reading a file waits in too.
  */
 const LOOKS_AT_ONCE = 64;
 
@@ -54,6 +56,7 @@ const LOOKS_AT_ONCE = 64;
  * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
+  const looks = slots(LOOKS_AT_ONCE);
   const consider = async (path: string, result: WalkResult, stats?: Stats): Promise<void> => {
     if (options.skip?.(path)) return;
     const name = basename(path);
@@ -63,25 +66,25 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       if (options.skip?.(target)) return;
       const kind = kindOf(target);
       if (!kind || options.ignore(relativePath(options.root, target))) return;
-      const info = stats ?? (await lstat(path));
+      const info = stats ?? (await looks.run(() => lstat(path)));
       if (!info.isFile()) return;
       result.files.push({ path: target, kind, size: 0, mtimeMs: info.mtimeMs, onlineOnly: true });
       return;
     }
     if (options.ignore(relativePath(options.root, path))) return;
-    const info = stats ?? (await lstat(path));
+    const info = stats ?? (await looks.run(() => lstat(path)));
     if (info.isDirectory()) {
       result.folders.push(path);
       let entries: string[];
       try {
-        entries = await readdir(path);
+        entries = await looks.run(() => readdir(path));
       } catch (error) {
         if (path === options.root) throw error;
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }
       for (let from = 0; from < entries.length; from += LOOKS_AT_ONCE) {
-        const looks = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
+        const batch = entries.slice(from, from + LOOKS_AT_ONCE).map(async (entry) => {
           const found = nothingFound();
           try {
             await consider(join(path, entry), found);
@@ -90,7 +93,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
           }
           return found;
         });
-        for (const found of await Promise.all(looks)) {
+        for (const found of await Promise.all(batch)) {
           for (const file of found.files) result.files.push(file);
           for (const each of found.unsupported) result.unsupported.push(each);
           for (const each of found.folders) result.folders.push(each);
