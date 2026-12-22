@@ -286,7 +286,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     // 3. Simplified Chinese — Boxes 2, 3, and 5 (including 1440 & 900 stills).
     await setLanguage(window, "zh-CN");
     // Same live turn switches language cleanly too.
-    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("Codex 核对了笔记");
+    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("Codex 已核对笔记");
     await expect(column).not.toContainText("查看了核对状态");
 
     // Disconnect Codex so Claude Code runs both the conversation and its background Check in ZH.
@@ -322,7 +322,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
 
     const foldZh = column.getByTestId("note-column-steps-toggle").last();
     await pointAndClick(window, foldZh);
-    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("核对了笔记");
+    await expect(column.getByTestId("note-column-tool-row").last()).toHaveText("已核对笔记");
     await expect(column).not.toContainText("查看了核对状态");
 
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -338,7 +338,7 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
     if ((await narrowFoldZh.getAttribute("aria-expanded")) === "false") {
       await pointAndClick(window, narrowFoldZh);
     }
-    await expect(narrowZh.getByTestId("note-column-tool-row").last()).toHaveText("核对了笔记");
+    await expect(narrowZh.getByTestId("note-column-tool-row").last()).toHaveText("已核对笔记");
     await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await checkCard(window);
     await shot(window, "conversation-check-900-zh");
