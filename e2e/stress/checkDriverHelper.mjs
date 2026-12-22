@@ -424,6 +424,18 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
   };
 
   const cfg0 = readCfg();
+  // As Claude Code 2.1.348 told plans an organization switched off (#4995).
+  if (cfg0.mode === "org-plan-off") {
+    const text =
+      "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access";
+    say({
+      type: "assistant",
+      error: "oauth_org_not_allowed",
+      message: { content: [{ type: "text", text }] },
+    });
+    finish(text, true);
+    return;
+  }
   if (cfg0.mode === "signed-out") {
     say({
       type: "assistant",
@@ -516,6 +528,19 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
     }
     if (cfg.holdFile) {
       while (existsSync(cfg.holdFile)) await sleep(60);
+    }
+    if (typeof cfg.limitAfter === "number" && round >= cfg.limitAfter) {
+      say({
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "rejected",
+          rate_limit_type: "five_hour",
+          ...(cfg.resetsAt && { resetsAt: Date.parse(cfg.resetsAt) / 1000 }),
+        },
+      });
+      say({ type: "system", subtype: "api_retry", error: "rate_limit", attempt: 1 });
+      finish("You've hit your limit · resets 2am", true);
+      return;
     }
     if (typeof cfg.batchDelayMs === "number" && cfg.batchDelayMs > 0) {
       await sleep(cfg.batchDelayMs);

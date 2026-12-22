@@ -19,6 +19,7 @@ const CHECK_STEP_PROBLEMS = new Set<string>([
   "no-answer",
   "plan-limit",
   "billing",
+  "org-plan-off",
   "timeout",
   "stalled",
   "compaction",

@@ -1,8 +1,7 @@
 /**
  * What a file's or a Canvas's card says when the User's own AI is asked to check it and refuses
- * before anything runs (#4244). Such a refusal is no failed check: the card keeps the Check pill
- * and opens with what the User can do, in the built-in check's sentence where it has one. Only a
- * run that started and broke shows Check failed.
+ * before anything runs (#4244): it opens with what the User can do, in the built-in check's
+ * sentence where it has one, and keeps the Check pill unless the program itself can't start (#4995).
  */
 import type { FileCheckResult, OwnAiCheckProblem, OwnAiCheckStart } from "../../core/api";
 import { runnerName } from "./askedAgent";
