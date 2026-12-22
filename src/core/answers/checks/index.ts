@@ -235,6 +235,7 @@ export interface ChecksOptions
     | "onStatus"
     | "readUnitsInPages"
     | "readTables"
+    | "readDrawnPages"
     | "readSlides"
     | "readWordBlocks"
     | "existingCheck"

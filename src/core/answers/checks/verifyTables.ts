@@ -14,98 +14,12 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import type { ScannedText } from "../../api";
-import type { PagePart } from "../../documents/extract";
-import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
+import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
-import { type DocumentPage, paragraphsOf } from "./claims";
 import { rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
 import { inTextBox } from "./textBox";
 import { firstCellText, tableGridHeadings } from "./verifyTableGrid";
 import { cellAround, cellBlockIdOf } from "./workbookCellTree";
-
-/** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
-export interface DocumentBlock {
-  node: NodeJSON;
-  pages: number[];
-}
-
-function scannedParts(page: ScannedText["pages"][number]): PagePart[] | null {
-  const rows = scannedRows(page.text, page.anchors, page.label?.scan?.turn ?? 0);
-  const tables = findTables(rows);
-  if (tables.length === 0) return null;
-  const lines = page.text.split("\n");
-  const parts: PagePart[] = [];
-  let at = 0;
-  for (const table of tables) {
-    const before = lines.slice(at, table.first).join("\n").trim();
-    if (before) parts.push({ kind: "text", text: before });
-    parts.push({ kind: "table", grid: table.grid });
-    at = table.last + 1;
-  }
-  const after = lines.slice(at).join("\n").trim();
-  if (after) parts.push({ kind: "text", text: after });
-  return parts;
-}
-
-/** The Blocks a PDF's text makes: its paragraphs, and its tables where its pages have them. */
-export function documentBlocks(
-  pages: readonly DocumentPage[],
-  tables: ReadonlyMap<number, PagePart[]>,
-  scanned: ScannedText["pages"],
-): DocumentBlock[] {
-  const blocks: { grid?: TableGrid; node?: NodeJSON; pages: number[] }[] = [];
-  for (const unit of pages) {
-    const scan = scanned.find((each) => each.page === unit.page);
-    const parts = tables.get(unit.page) ??
-      (scan && scannedParts(scan)) ?? [{ kind: "text" as const, text: unit.text }];
-    parts.forEach((part, index) => {
-      if (part.kind === "text") {
-        for (const { text, heading } of paragraphsOf([{ ...unit, text: part.text }])) {
-          blocks.push({
-            node: {
-              type: heading ? "heading" : "paragraph",
-              ...(heading && { attrs: { level: 2 } }),
-              content: [{ type: "text", text }],
-            },
-            pages: [unit.page],
-          });
-        }
-        return;
-      }
-      const last = blocks.at(-1);
-      // The page's first part, in the columns of the table that ended the page before: the same table.
-      if (index === 0 && last?.grid && last.grid.numeric.length === part.grid.numeric.length) {
-        const repeated = part.grid.headings.join("|") === last.grid.headings.join("|");
-        const headed = part.grid.headings.some((heading) => heading !== "");
-        if (repeated || !headed) {
-          last.grid = { ...last.grid, rows: [...last.grid.rows, ...part.grid.rows] };
-          last.pages.push(...part.grid.rows.map(() => unit.page));
-          return;
-        }
-      }
-      const headed = part.grid.headings.some((heading) => heading !== "");
-      const earlier = [...blocks].reverse().find((block) => block.grid);
-      // Over the page, with a running head between: a table with no headings of its own takes the one before's.
-      const carried =
-        !headed &&
-        earlier?.grid &&
-        earlier.pages.at(-1) === unit.page - 1 &&
-        earlier.grid.numeric.length === part.grid.numeric.length
-          ? earlier.grid.headings
-          : null;
-      const grid = carried ? { ...part.grid, headings: carried } : part.grid;
-      blocks.push({
-        grid,
-        pages: [...(headed || carried ? [unit.page] : []), ...part.grid.rows.map(() => unit.page)],
-      });
-    });
-  }
-  return blocks.map(({ grid, node, pages: shown }) => ({
-    node: grid ? tableNode(grid) : (node as NodeJSON),
-    pages: shown,
-  }));
-}
 
 const cell = (type: string, text: string, right: boolean | undefined): NodeJSON => ({
   type,

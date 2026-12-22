@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import { extractText, pdfTablePages } from "../../src/core/documents/extract";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";

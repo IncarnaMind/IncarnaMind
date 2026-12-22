@@ -158,7 +158,7 @@ export function HealthCard({
     }
     return card;
   };
-  const goToUnread = ({ at }: UnreadPlace) => {
+  const goToUnread = ({ at }: Pick<UnreadPlace, "at">) => {
     if (editor.isDestroyed) return;
     const { doc } = editor.state;
     const node = at < doc.content.size ? doc.nodeAt(at) : null;

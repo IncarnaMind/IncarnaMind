@@ -92,12 +92,14 @@ function CheckableFileButton({
             : undefined
         }
         goTo={(page, quote) =>
-          void useAppStore
-            .getState()
-            .openDocument(
-              { documentId: document.id, ...(page !== null && { pageFrom: page }), quote },
-              { as: "here" },
-            )
+          void useAppStore.getState().openDocument(
+            {
+              documentId: document.id,
+              ...(page !== null && { pageFrom: page }),
+              ...(quote !== null && { quote }),
+            },
+            { as: "here" },
+          )
         }
       />
     </span>

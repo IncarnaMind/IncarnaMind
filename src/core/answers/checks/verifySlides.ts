@@ -8,7 +8,8 @@ import type { SlideBox, SlideOutline } from "../../documents/formats/pptx";
 import { headingRowsOf, isFigure, join } from "../../documents/tableCells";
 import type { TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
-import { type DocumentBlock, tableNode } from "./verifyTables";
+import type { DocumentBlock } from "./documentBlocks";
+import { tableNode } from "./verifyTables";
 
 const lines = (text: string) =>
   text

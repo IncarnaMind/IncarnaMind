@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
-import { unreadPlacesOfChecked } from "../../src/core/answers/checks/unreadPlaces";
+import { unreadOfChecked } from "../../src/core/answers/checks/unreadPlaces";
 import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import { commentOnFirstWords } from "../../src/core/exports/unreadComment";
 import type { Language } from "../../src/core/language";
@@ -446,6 +446,6 @@ describe("what a check doesn't read", () => {
       paragraphOf(atom("textBox", EN.box)),
     ]);
     expect(checkedSentences(blocks)).toEqual([]);
-    expect(unreadPlacesOfChecked(blocks).map(({ kind }) => kind)).toContain("textBox");
+    expect(unreadOfChecked(blocks).places.map(({ kind }) => kind)).toContain("textBox");
   });
 });

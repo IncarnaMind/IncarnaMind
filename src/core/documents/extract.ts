@@ -4,8 +4,6 @@
  * worker: parsing a large PDF takes seconds. A PDF's scanned pages are read
  * from their pictures (#397), when reading is given.
  */
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
 import type { PDFPageProxy, TextItem } from "pdfjs-dist/types/src/display/api";
 import { readPdfPageText } from "../../shared/pdfFormText";
 import { CJK } from "../../shared/text";
@@ -31,6 +29,7 @@ import {
   pageMeasures,
 } from "./lineWrap";
 import { type FileAnnotation, readFileAnnotations } from "./pdfAnnotations";
+import { loadPdfJs, pdfjsDataUrls } from "./pdfjs";
 import { passwordProblem } from "./pdfPasswords";
 import { printedPageNames } from "./printedPages";
 import { scannedUnit } from "./scan/layout";
@@ -385,36 +384,13 @@ async function readFigure(
   };
 }
 
-type PdfJs = typeof import("pdfjs-dist/legacy/build/pdf.mjs");
-
-let pdfjs: Promise<PdfJs> | undefined;
-
-/** pdf.js's Node-compatible ("legacy") build, loaded on first use. */
-const loadPdfJs = () => {
-  pdfjs ??= import("pdfjs-dist/legacy/build/pdf.mjs");
-  return pdfjs;
-};
-
-/**
- * pdf.js reads character maps (for CJK fonts), standard font data, and the
- * decoders a scan's pictures may need (JPEG 2000, JBIG2) from its package folder.
- */
-function pdfjsDataUrls() {
-  const packageDir = dirname(createRequire(import.meta.url).resolve("pdfjs-dist/package.json"));
-  return {
-    cMapUrl: `${join(packageDir, "cmaps")}/`,
-    standardFontDataUrl: `${join(packageDir, "standard_fonts")}/`,
-    wasmUrl: `${join(packageDir, "wasm")}/`,
-  };
-}
-
 /** A scan's picture larger than this many pixels isn't drawn: reading it would take too much memory. */
 const MAX_PICTURE_PIXELS = 50_000_000;
 
 /** A footnote's mark is set clearly smaller than its line, and raised above its baseline (#2474). */
-const MARK_SIZE = 0.8;
+const MARK_SIZE = 0.85;
 const MARK_RAISE = 0.25;
-const MARK_AFTER_NUMBER = /[\p{Nd})）%]$/u;
+const MARK_FOLLOWS = /[\p{Nd})）%.!?。！？]["'”’」』]?$/u;
 const ALL_DIGITS = /^\d+$/;
 
 function printedLines(items: readonly object[]): PrintedLine[] {
@@ -453,7 +429,7 @@ function printedLines(items: readonly object[]): PrintedLine[] {
       ALL_DIGITS.test(placed.str.trim()) &&
       placed.fontSize <= size * MARK_SIZE &&
       placed.baseline - baseline >= placed.size * MARK_RAISE &&
-      MARK_AFTER_NUMBER.test(text);
+      MARK_FOLLOWS.test(text);
     text += mark ? shiftedDigits(read, true) : read;
     // A line set at an angle has no edges to compare, but its size still tells a heading from the
     // text under it, so only the edges are left out.
