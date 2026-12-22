@@ -303,9 +303,9 @@ class MarkdownWriter {
       case "rule":
         return "---";
       case "table":
-        return this.table(block.rows);
+        return this.table(block.rows, inner);
       case "chart":
-        return this.chart(block);
+        return this.chart(block, inner);
       case "image":
         return this.image(block.image, context, true);
       case "toc": {
@@ -375,17 +375,17 @@ class MarkdownWriter {
       .join("\n");
   }
 
-  private chart(block: Extract<Block, { kind: "chart" }>): string {
+  private chart(block: Extract<Block, { kind: "chart" }>, context: Context): string {
     if (this.agent) {
       const { kind, title } = block.chart;
       const fence = codeFence(CHART_FENCE, JSON.stringify({ kind, title }));
       if (block.ofTable) return fence;
-      return [this.table(block.table), fence, this.chartSources(block)]
+      return [this.table(block.table, context), fence, this.chartSources(block)]
         .filter((part) => part !== "")
         .join("\n\n");
     }
     const parts = [`*${escapeMarkdownText(this.labels.chart(block.chart.title), false)}*`];
-    const table = this.table(block.table);
+    const table = this.table(block.table, context);
     if (table) parts.push(table);
     const sources = this.chartSources(block);
     if (sources) parts.push(sources);
@@ -437,7 +437,7 @@ class MarkdownWriter {
    * and each column is aligned as its first row's cell is. A cell over
    * several columns or rows fills the first; the rest are left empty.
    */
-  private table(rows: Extract<Block, { kind: "table" }>["rows"]): string {
+  private table(rows: Extract<Block, { kind: "table" }>["rows"], { pending }: Context): string {
     const layout = tableLayout(rows);
     const { columns } = layout;
     const align: TableAlign[] = [];
@@ -447,7 +447,7 @@ class MarkdownWriter {
         if (index === 0) align.push(cell?.align ?? null);
         cells.push(
           cell && !continued
-            ? this.blocks(cell.content, { table: true }).replace(/\n+/g, "<br>")
+            ? this.blocks(cell.content, { table: true, pending }).replace(/\n+/g, "<br>")
             : "",
         );
         for (let more = 1; more < (cell?.colspan ?? 1); more++) {

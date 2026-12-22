@@ -4,6 +4,7 @@ import { getSchema, type JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { inspectPackage } from "../../eval/word/corpus";
 import type { CitationLocation, CitedSelection, CitedWork, Document } from "../../src/core/api";
+import { parseXml } from "../../src/core/documents/formats/xml";
 import { exportLabels } from "../../src/core/exports/labels";
 import { renderMarkdown } from "../../src/core/exports/markdown";
 import { renderPrintHtml } from "../../src/core/exports/printHtml";
@@ -281,6 +282,23 @@ describe("footnote numbers in Markdown, the PDF and the Note (#1381)", () => {
     expect(markdown.text).not.toContain("[^3]:");
   });
 
+  test("a Citation in a table of a waiting change has a footnote of its own in Markdown", () => {
+    const table = (waiting: boolean): Block =>
+      ({
+        kind: "table",
+        rows: [[{ content: [paragraph(words("Fee"), cited("A", "Contract, p. 1"))] }]],
+        ...(waiting ? { inserted: { author: "Kim", at: null } } : {}),
+      }) as Block;
+    const text = (waiting: boolean) =>
+      renderMarkdown(
+        "",
+        [paragraph(words("First"), cited("A", "Contract, p. 1")), table(waiting)],
+        exportLabels("en"),
+      ).text;
+    expect(numbersIn(text(false))).toEqual([1, 1]);
+    expect(numbersIn(text(true))).toEqual([1, 2]);
+  });
+
   test("the line that says who checked a style's note is text in Markdown, whatever the name", () => {
     const note: Inline = {
       ...(styled("Smith, Contract, p. 1.", "a") as Extract<Inline, { kind: "cite" }>),
@@ -365,6 +383,43 @@ describe("footnote numbers in Markdown, the PDF and the Note (#1381)", () => {
     expect(numbered.citations.map((c) => c.footnote)).toEqual([true, true, false, true, false]);
   });
 });
+
+/** The Word file of a Note whose lines each cite one page of one Document. */
+async function linesCiting(pages: readonly number[]) {
+  const core = startCore(await createTempDataFolder(), { now: manualClock().now });
+  const sources = await createTempDataFolder();
+  const [resume] = (await addAndProcess(core, [
+    await writeSourceFile(sources, "Resume.txt", "Eight years of product work."),
+  ])) as [Document];
+  const mind = await core.createMind({ title: "Summary" });
+  const client = await connectToMind(core, mind.id);
+  writeMind(
+    client,
+    pages.map((page, index) => ({
+      type: "paragraph",
+      content: [
+        text(`Line ${index + 1}`),
+        {
+          type: "citation",
+          attrs: {
+            passageId: `p-${index}`,
+            documentId: resume.id,
+            documentName: resume.name,
+            contentHash: resume.contentHash,
+            pageFrom: page,
+            pageTo: page,
+            quote: "Eight years of product work.",
+            check: "found",
+            checkReason: null,
+          },
+        },
+      ],
+    })),
+  );
+  await client.settled();
+  const files = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+  return { core, sources, files };
+}
 
 describe("a repeated footnote in Word (#1381)", () => {
   test("deleting the first citing sentence in fresh export and in Word round-trip leaves every NOTEREF pointing at a live bookmark", async () => {
@@ -479,10 +534,12 @@ describe("a repeated footnote in Word (#1381)", () => {
       `</w:body>`;
 
     let nextId = 10;
-    const repaired = repairOrphanedNoteRefs(baseXml, nextXml, () => nextId++, {
-      bodiesOpen: true,
-      renumbers: true,
-    });
+    const repaired = repairOrphanedNoteRefs(
+      { text: baseXml, root: parseXml(baseXml) },
+      nextXml,
+      () => nextId++,
+      { bodiesOpen: true, renumbers: true },
+    );
     expect(repaired.keptFootnotes.has("1")).toBe(true);
     // Unlocked NOTEREF updated from "1" to "2"; locked NOTEREF kept its saved display "1".
     const fields = [
@@ -498,38 +555,7 @@ describe("a repeated footnote in Word (#1381)", () => {
   });
 
   test("a file that numbers its footnotes its own way keeps the numbers its cross-references show", async () => {
-    const core = startCore(await createTempDataFolder(), { now: manualClock().now });
-    const sources = await createTempDataFolder();
-    const [resume] = (await addAndProcess(core, [
-      await writeSourceFile(sources, "Resume.txt", "Eight years of product work."),
-    ])) as [Document];
-    const mind = await core.createMind({ title: "Summary" });
-    const client = await connectToMind(core, mind.id);
-    writeMind(
-      client,
-      [1, 2, 1, 1, 2].map((page, index) => ({
-        type: "paragraph",
-        content: [
-          text(`Line ${index + 1}`),
-          {
-            type: "citation",
-            attrs: {
-              passageId: `p-${index}`,
-              documentId: resume.id,
-              documentName: resume.name,
-              contentHash: resume.contentHash,
-              pageFrom: page,
-              pageTo: page,
-              quote: "Eight years of product work.",
-              check: "found",
-              checkReason: null,
-            },
-          },
-        ],
-      })),
-    );
-    await client.settled();
-    const files = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+    const { core, sources, files } = await linesCiting([1, 2, 1, 1, 2]);
     const settings = "word/settings.xml";
     const document = "word/document.xml";
     /** The numbers shown once the first line, which holds footnote 1's own mark, is deleted. */
@@ -580,6 +606,112 @@ describe("a repeated footnote in Word (#1381)", () => {
         asInTheFile,
       ]);
     }
+  });
+
+  test("a cross-reference that becomes the footnote's mark leaves what stands around it, and a locked one is left alone", async () => {
+    const { core, sources, files } = await linesCiting([1, 1, 1]);
+    const document = "word/document.xml";
+    const begin = '<w:r><w:fldChar w:fldCharType="begin"/></w:r>';
+    const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const locked = '<w:r><w:fldChar w:fldCharType="begin" w:fldLock="1"/></w:r>';
+    const written = async (
+      name: string,
+      file: (xml: string) => string,
+      edit: (blocks: JSONContent[]) => JSONContent[],
+    ) => {
+      const bytes = buildZip(
+        [...files].map(([entry, data]) => ({
+          name: entry,
+          data: entry === document ? file(data.toString("utf8")) : data,
+        })),
+      );
+      const { mindId, client } = await importWordBytes(core, sources, fromAnotherComputer(bytes), {
+        name: `${name}.docx`,
+        origin: "own",
+      });
+      editMind(client, edit);
+      await client.settled();
+      const patched = await core.exportMind(mindId, { format: "docx" });
+      const now = unzip(patched.data);
+      const xml = part(now, document);
+      checkWellFormed(xml);
+      return {
+        problems: (await inspectPackage(patched.data)).problems,
+        paragraphs: xml.match(/<w:p>.*?<\/w:p>/gs) ?? [],
+        notes: Object.keys(footnotesOf(part(now, "word/footnotes.xml"))).length,
+        ...crossReferences(xml),
+      };
+    };
+    const firstLine = (blocks: JSONContent[]) => blocks.slice(1);
+
+    const around = await written(
+      "Words around",
+      (xml) =>
+        xml
+          .replace(
+            begin,
+            '<w:r><w:rPr><w:i/></w:rPr><w:t xml:space="preserve"> as held </w:t><w:fldChar w:fldCharType="begin"/></w:r>',
+          )
+          .replace(
+            end,
+            '<w:r><w:rPr><w:b/></w:rPr><w:fldChar w:fldCharType="end"/><w:t xml:space="preserve"> before the court</w:t></w:r>',
+          ),
+      firstLine,
+    );
+    expect(around.problems).toEqual([]);
+    expect(around.marks).toHaveLength(1);
+    expect(around.referenced).toEqual([around.bookmarks[0]?.name]);
+    expect(around.paragraphs[0]).toMatch(
+      /Line 2<\/w:t><\/w:r><w:bookmarkStart [^>]*><w:r><w:rPr><w:i\/><\/w:rPr><w:t xml:space="preserve"> as held <\/w:t><\/w:r><w:bookmarkStart [^>]*><w:r>.*<w:footnoteReference [^>]*><\/w:r><w:bookmarkEnd [^>]*><w:r><w:rPr><w:b\/><\/w:rPr><w:t xml:space="preserve"> before the court<\/w:t><\/w:r><w:bookmarkEnd [^>]*><\/w:p>$/,
+    );
+
+    const markOnly = await written(
+      "Mark only",
+      (xml) => xml,
+      ([line, ...rest]) => [
+        { ...line, content: line?.content?.filter((each) => each.type !== "footnote") },
+        ...rest,
+      ],
+    );
+    expect(markOnly.problems).toEqual([]);
+    expect(markOnly.paragraphs[0]).not.toContain('w:name="_Ref');
+    expect(markOnly.paragraphs[1]).toContain("w:footnoteReference");
+    expect(markOnly.marks).toHaveLength(1);
+    expect(markOnly.notes).toBe(1);
+    expect(markOnly.referenced).toEqual([markOnly.bookmarks[0]?.name]);
+
+    const firstLocked = await written(
+      "First locked",
+      (xml) => xml.replace(begin, locked),
+      firstLine,
+    );
+    expect(firstLocked.problems).toEqual([]);
+    expect(firstLocked.paragraphs[0]).toContain(locked);
+    expect(firstLocked.paragraphs[1]).toContain("w:footnoteReference");
+    expect(firstLocked.referenced).toEqual([firstLocked.bookmarks[0]?.name]);
+
+    const allLocked = await written(
+      "All locked",
+      (xml) => xml.replaceAll(begin, locked),
+      firstLine,
+    );
+    expect(allLocked.marks).toEqual([]);
+    expect(allLocked.notes).toBe(0);
+    expect(allLocked.referenced).toHaveLength(2);
+
+    const simple = await written(
+      "Simple field",
+      (xml) =>
+        xml.replace(
+          /<w:r><w:fldChar w:fldCharType="begin"\/><\/w:r><w:r><w:instrText[^>]*>([^<]*)<\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"\/><\/w:r>(<w:r>.*?<\/w:r>)<w:r><w:fldChar w:fldCharType="end"\/><\/w:r>/,
+          '<w:fldSimple w:instr="$1">$2</w:fldSimple>',
+        ),
+      firstLine,
+    );
+    expect(simple.problems).toEqual([]);
+    expect(simple.paragraphs[0]).not.toContain("w:fldSimple");
+    expect(simple.marks).toHaveLength(1);
+    expect(simple.referenced).toEqual([simple.bookmarks[0]?.name]);
   });
 });
 

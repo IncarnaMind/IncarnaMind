@@ -440,7 +440,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   try {
     text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
     ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(
-      base.text,
+      base,
       text,
       () => target.ids.take("annotation"),
       {

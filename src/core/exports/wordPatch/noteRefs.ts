@@ -6,46 +6,60 @@
  */
 import type { WordDocument } from "../../documents/formats/docxImport";
 import { relationshipOfType, relationshipsOf } from "../../documents/formats/officePackage";
-import { elements, local, parseXml, walk, type XmlElement } from "../../documents/formats/xml";
+import {
+  child,
+  elements,
+  local,
+  parseXml,
+  walk,
+  type XmlElement,
+} from "../../documents/formats/xml";
 import type { ZipArchive } from "../../documents/formats/zip";
+import {
+  applySplices,
+  closeTag,
+  endOf,
+  openTag,
+  parentsOf,
+  type Splice,
+  sliceOf,
+  startOf,
+} from "../packagePatch/text";
 import { bookmarked } from "../wordml";
+import { type Field, readFields, textIn } from "./readFields";
 
-interface BookmarkedNote {
-  name: string;
-  noteId: string;
-  refXml: string;
+interface NoteMarks {
+  /** The first footnote mark each bookmark holds, by the bookmark's name. */
+  bookmarked: Map<string, XmlElement>;
+  /** The start and end of every bookmark, by its name. */
+  ends: Map<string, XmlElement[]>;
+  /** The footnotes marked in the text, each once, in the order of their first marks. */
+  noteIds: string[];
 }
 
-const BOOKMARKED_REF =
-  /<w:bookmarkStart\b[^>]*\bw:id="(\d+)"[^>]*\bw:name="([^"]+)"[^>]*\/>(<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:footnoteReference\b[^>]*\bw:id="(\d+)"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>)<w:bookmarkEnd\b[^>]*\bw:id="\1"[^>]*\/>/g;
+const noteIdOf = (mark: XmlElement) => mark.attrs["w:id"] ?? "";
 
-/** Matches a complex field from its begin run through its end run. */
-const COMPLEX_FIELD =
-  /<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:fldChar\b[^>]*\bw:fldCharType="begin"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>(?:(?!<w:fldChar\b[^>]*\bw:fldCharType="begin")[\s\S])*?<w:r\b[^>]*>(?:(?!<\/w:r>).)*?<w:fldChar\b[^>]*\bw:fldCharType="end"[^>]*\/>(?:(?!<\/w:r>).)*?<\/w:r>/g;
-
-const NOTEREF_TARGET = /<w:instrText\b[^>]*>[^<]*\bNOTEREF\s+(\S+)/;
-
-function bookmarkedNotesIn(xml: string): Map<string, BookmarkedNote> {
-  const found = new Map<string, BookmarkedNote>();
-  for (const match of xml.matchAll(BOOKMARKED_REF)) {
-    const name = match[2];
-    const refXml = match[3];
-    const noteId = match[4];
-    if (name && refXml && noteId && !found.has(name)) {
-      found.set(name, { name, noteId, refXml });
+function noteMarksIn(root: XmlElement): NoteMarks {
+  const marks = new Map<string, XmlElement>();
+  const ends = new Map<string, XmlElement[]>();
+  const noteIds = new Set<string>();
+  const open = new Map<string, string>();
+  for (const element of walk(root)) {
+    const id = element.attrs["w:id"] ?? "";
+    const name = element.attrs["w:name"];
+    if (element.name === "w:bookmarkStart" && name && !ends.has(name)) {
+      open.set(id, name);
+      ends.set(name, [element]);
+    } else if (element.name === "w:bookmarkEnd") {
+      ends.get(open.get(id) ?? "")?.push(element);
+      open.delete(id);
+    } else if (element.name === "w:footnoteReference") {
+      noteIds.add(id);
+      for (const each of open.values()) if (!marks.has(each)) marks.set(each, element);
     }
   }
-  return found;
+  return { bookmarked: marks, ends, noteIds: [...noteIds] };
 }
-
-/** The footnotes marked in the text, each once, in the order of their first marks. */
-const noteIdsIn = (xml: string): string[] => [
-  ...new Set(
-    [...xml.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)].flatMap(
-      (match) => match[1] ?? [],
-    ),
-  ),
-];
 
 /** The values of `w:footnotePr` that number a file's footnotes 1, 2, 3… from its start to its end. */
 const PLAIN_NUMBERING: Readonly<Record<string, string>> = {
@@ -94,93 +108,147 @@ export async function countsFootnotesPlainly(
   }
 }
 
+/** A run of the file's with nothing in it but its footnote mark, and the mark's own sign if it has one. */
+function markRun(text: string, mark: XmlElement, run: XmlElement): string {
+  const look = child(run, "w:rPr");
+  const to = ownMark(mark) ? endOf(run) - closeTag(run).length : endOf(mark);
+  return `${openTag(text, run)}${look ? sliceOf(text, look) : ""}${text.slice(startOf(mark), to)}${closeTag(run)}`;
+}
+
+/** The runs a complex field begins and ends in; null for one whose runs aren't side by side. */
+function runsOf(field: Field, parents: ReadonlyMap<XmlElement, XmlElement>) {
+  const first = parents.get(field.begin);
+  const last = parents.get(field.end);
+  const around = first && parents.get(first);
+  return first?.name === "w:r" && last?.name === "w:r" && around && around === parents.get(last)
+    ? { first, last, around }
+    : null;
+}
+
+/** Whether a footnote mark can take a field's place: Word opens no file with one in a text box. */
+function canHoldMark(field: Field, parents: ReadonlyMap<XmlElement, XmlElement>): boolean {
+  for (let at = parents.get(field.begin); at; at = parents.get(at)) {
+    if (at.name === "w:txbxContent") return false;
+  }
+  return field.begin === field.end || runsOf(field, parents) !== null;
+}
+
 /**
- * Promotes the first surviving `NOTEREF` for each deleted bookmarked footnote mark back into a real
- * `<w:footnoteReference>`, returning the updated document XML and the footnote IDs that must stay.
- * When the footnotes marked are others than the file's, or in another order, the numbers its
- * `NOTEREF` fields show are written again.
+ * Puts `xml` in a field's place. What stands in its first run before it and in its last run after
+ * it stays, and so do the ends of bookmarks and comments between, but for the `moved` ones.
+ */
+function replaceField(
+  text: string,
+  field: Field,
+  parents: ReadonlyMap<XmlElement, XmlElement>,
+  moved: ReadonlySet<XmlElement>,
+  xml: string,
+): Splice {
+  const { begin, end } = field;
+  const runs = runsOf(field, parents);
+  if (!runs) return { from: startOf(begin), to: endOf(end), text: xml };
+  const { first, last, around } = runs;
+  const between = elements(around).filter(
+    (each) =>
+      startOf(each) >= endOf(first) &&
+      endOf(each) <= startOf(last) &&
+      /(?:Start|End)$/.test(each.name) &&
+      !moved.has(each),
+  );
+  const before = elements(first).some(
+    (each) => each.name !== "w:rPr" && endOf(each) <= startOf(begin),
+  );
+  const after = elements(last).some((each) => startOf(each) >= endOf(end));
+  const look = child(last, "w:rPr");
+  return {
+    from: before ? startOf(begin) : startOf(first),
+    to: after ? endOf(end) : endOf(last),
+    text: [
+      before ? closeTag(first) : "",
+      ...between.map((each) => sliceOf(text, each)),
+      xml,
+      after ? `${openTag(text, last)}${look ? sliceOf(text, look) : ""}` : "",
+    ].join(""),
+  };
+}
+
+/** Writes each footnote's number again where an unlocked `NOTEREF` shows it. */
+function renumbered(root: XmlElement, { bookmarked: marks, noteIds }: NoteMarks): Splice[] {
+  return readFields(root).flatMap((field) => {
+    const mark = field.type === "NOTEREF" && !field.locked && marks.get(field.bookmark ?? "");
+    if (!mark) return [];
+    return field.result
+      .filter((shown) => /^\s*\d+\s*$/.test(textIn(shown)))
+      .map((shown, at) => ({
+        from: shown.openEnd ?? endOf(shown),
+        to: endOf(shown) - closeTag(shown).length,
+        text: at === 0 ? String(noteIds.indexOf(noteIdOf(mark)) + 1) : "",
+      }));
+  });
+}
+
+/**
+ * Promotes, for each bookmarked footnote mark that is gone, the first surviving `NOTEREF` to it that
+ * isn't locked back into a real `<w:footnoteReference>`, returning the updated document XML and the
+ * footnote IDs that must stay. When the footnotes marked are others than the file's, or in another
+ * order, the numbers its `NOTEREF` fields show are written again.
  * `bodiesOpen`: whether a note whose own mark is gone may keep its text, which nothing in the Note
  * can say belongs to a Folder any more. `renumbers`: whether the numbers shown are 1, 2, 3….
  */
 export function repairOrphanedNoteRefs(
-  baseXml: string,
+  base: { text: string; root: XmlElement },
   nextXml: string,
   takeAnnotationId: () => number,
   { bodiesOpen, renumbers }: { bodiesOpen: boolean; renumbers: boolean },
 ): { text: string; keptFootnotes: Set<string>; addedFootnotes: number } {
   const keptFootnotes = new Set<string>();
-  let addedFootnotes = 0;
-  const baseBookmarks = bookmarkedNotesIn(baseXml);
-  if (baseBookmarks.size === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
+  const was = noteMarksIn(base.root);
+  if (was.bookmarked.size === 0) return { text: nextXml, keptFootnotes, addedFootnotes: 0 };
 
-  const liveBookmarks = new Set<string>();
-  for (const match of nextXml.matchAll(/<w:bookmarkStart\b[^>]*\bw:name="([^"]+)"/g)) {
-    if (match[1]) liveBookmarks.add(match[1]);
-  }
-  const existingNoteIds = new Set(noteIdsIn(nextXml));
-
-  // Group surviving NOTEREF fields whose target bookmark was deleted.
-  const orphaned = new Map<string, { start: number; end: number; xml: string }[]>();
-  for (const match of nextXml.matchAll(COMPLEX_FIELD)) {
-    const target = NOTEREF_TARGET.exec(match[0])?.[1];
-    if (!target || liveBookmarks.has(target) || !baseBookmarks.has(target)) continue;
-    const list = orphaned.get(target) ?? [];
-    list.push({ start: match.index, end: match.index + match[0].length, xml: match[0] });
-    orphaned.set(target, list);
+  const root = parseXml(nextXml);
+  const now = noteMarksIn(root);
+  const orphaned = new Map<string, Field[]>();
+  for (const field of readFields(root)) {
+    const name = field.type === "NOTEREF" ? field.bookmark : null;
+    if (!name || !was.bookmarked.has(name) || now.bookmarked.has(name)) continue;
+    orphaned.set(name, [...(orphaned.get(name) ?? []), field]);
   }
 
-  // Promote the first surviving NOTEREF of each orphaned bookmark.
-  const replacements: { start: number; end: number; text: string }[] = [];
-  for (const [name, fields] of orphaned) {
-    const info = baseBookmarks.get(name);
-    const first = fields[0];
-    if (!info || !first) continue;
-    const marked = existingNoteIds.has(info.noteId);
-    if (!marked && !bodiesOpen) continue;
-    if (!marked && !keptFootnotes.has(info.noteId)) addedFootnotes++;
-    keptFootnotes.add(info.noteId);
-    const replacement =
-      fields.length > 1 ? bookmarked(takeAnnotationId(), name, info.refXml) : info.refXml;
-    replacements.push({ start: first.start, end: first.end, text: replacement });
-  }
-  replacements.sort((a, b) => b.start - a.start);
-  let out = nextXml;
-  for (const r of replacements) out = out.slice(0, r.start) + r.text + out.slice(r.end);
-
-  const noteIds = noteIdsIn(out);
-  if (!renumbers || noteIds.join() === noteIdsIn(baseXml).join()) {
-    return { text: out, keptFootnotes, addedFootnotes };
-  }
-
-  // Recompute sequential 1-based numbers for every bookmarked footnote and refresh NOTEREF displays.
-  const order = new Map(noteIds.map((id, index) => [id, index + 1]));
-  const bookmarkNumber = new Map<string, number>();
-  for (const [name, info] of bookmarkedNotesIn(out)) {
-    const n = order.get(info.noteId);
-    if (n !== undefined) bookmarkNumber.set(name, n);
-  }
-  out = out.replace(COMPLEX_FIELD, (field) => {
-    if (/\bw:fldLock="(?:1|true|on)"/i.test(field)) return field;
-    const target = NOTEREF_TARGET.exec(field)?.[1];
-    const num = target ? bookmarkNumber.get(target) : undefined;
-    if (num === undefined) return field;
-    const sep = field.indexOf('fldCharType="separate"');
-    if (sep < 0) return field;
-    let written = false;
-    const refreshed = field
-      .slice(sep)
-      .replace(
-        /(<w:t\b[^>]*>)([^<]*)(<\/w:t>)/g,
-        (full, open: string, text: string, close: string) => {
-          if (!/^\d+$/.test(text.trim())) return full;
-          if (!written) {
-            written = true;
-            return `${open}${num}${close}`;
-          }
-          return `${open}${close}`;
-        },
-      );
-    return field.slice(0, sep) + refreshed;
+  const parents = parentsOf(root);
+  const baseParents = parentsOf(base.root);
+  const promoted = [...orphaned].flatMap(([name, fields]) => {
+    const mark = was.bookmarked.get(name);
+    const run = mark && baseParents.get(mark);
+    const field = fields.find((each) => !each.locked && canHoldMark(each, parents));
+    if (!mark || !run || !field) return [];
+    const noteId = noteIdOf(mark);
+    if (!bodiesOpen && !now.noteIds.includes(noteId)) return [];
+    keptFootnotes.add(noteId);
+    const named = fields.length > 1 || now.ends.has(name);
+    return [{ name, field, named, xml: markRun(base.text, mark, run) }];
   });
-  return { text: out, keptFootnotes, addedFootnotes };
+
+  const moved = new Set(promoted.flatMap(({ name }) => now.ends.get(name) ?? []));
+  const splices = promoted.map(({ name, field, named, xml }) =>
+    replaceField(
+      nextXml,
+      field,
+      parents,
+      moved,
+      named ? bookmarked(takeAnnotationId(), name, xml) : xml,
+    ),
+  );
+  for (const each of moved) {
+    const at = { from: startOf(each), to: endOf(each), text: "" };
+    if (!splices.some(({ from, to }) => from <= at.from && at.to <= to)) splices.push(at);
+  }
+  const text = applySplices(nextXml, splices);
+  const addedFootnotes = [...keptFootnotes].filter((id) => !now.noteIds.includes(id)).length;
+
+  const after = splices.length > 0 ? parseXml(text) : root;
+  const marks = splices.length > 0 ? noteMarksIn(after) : now;
+  if (!renumbers || marks.noteIds.join() === was.noteIds.join()) {
+    return { text, keptFootnotes, addedFootnotes };
+  }
+  return { text: applySplices(text, renumbered(after, marks)), keptFootnotes, addedFootnotes };
 }
