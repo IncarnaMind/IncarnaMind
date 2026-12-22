@@ -35,7 +35,7 @@ import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 import { transcribingCore } from "../helpers/transcription";
-import { importWordBytes } from "../helpers/wordMinds";
+import { fromAnotherComputer, importWordBytes } from "../helpers/wordMinds";
 import { buildZip } from "../helpers/zip";
 
 const tEn: Translate = (key, params) => translate("en", key, params);
@@ -415,32 +415,33 @@ describe("a repeated footnote in Word (#1381)", () => {
     expect(crossReferences(part(initFiles, "word/document.xml")).referenced).toHaveLength(8);
 
     // 2. Import that .docx into IncarnaMind, delete the first citing sentence, and re-export via wordPatch.
-    const importedPath = await writeSourceFile(
-      sources,
-      "候选人摘要.docx",
-      Buffer.from(initial.data),
-    );
-    const imported = await core.importWordFile({ path: importedPath, origin: "own" });
-    expect(imported.ok).toBe(true);
-    if (!imported.ok) throw new Error(`Word import failed: ${imported.refusal}`);
-    const wordClient = await connectToMind(core, imported.mind.id);
-    editMind(wordClient, (blocks) => blocks.slice(1));
-    await wordClient.settled();
+    const own = Buffer.from(initial.data);
+    for (const [name, bytes] of [
+      ["本机.docx", own],
+      ["另一台电脑.docx", fromAnotherComputer(own)],
+    ] as const) {
+      const { mindId, client: wordClient } = await importWordBytes(core, sources, bytes, {
+        name,
+        origin: "own",
+      });
+      editMind(wordClient, (blocks) => blocks.slice(1));
+      await wordClient.settled();
 
-    const patched = await core.exportMind(imported.mind.id, { format: "docx" });
-    expect((await inspectPackage(patched.data)).problems).toEqual([]);
-    const patchedFiles = unzip(patched.data);
-    for (const [name, content] of patchedFiles) {
-      if (name.endsWith(".xml") || name.endsWith(".rels"))
-        checkWellFormed(content.toString("utf8"));
+      const patched = await core.exportMind(mindId, { format: "docx" });
+      expect((await inspectPackage(patched.data)).problems).toEqual([]);
+      const patchedFiles = unzip(patched.data);
+      for (const [name, content] of patchedFiles) {
+        if (name.endsWith(".xml") || name.endsWith(".rels"))
+          checkWellFormed(content.toString("utf8"));
+      }
+      const patchedDoc = part(patchedFiles, "word/document.xml");
+      const patchedNotes = footnotesOf(part(patchedFiles, "word/footnotes.xml"));
+      expect(Object.keys(patchedNotes)).toHaveLength(2);
+      const refs = crossReferences(patchedDoc);
+      expect(refs.marks).toHaveLength(2);
+      expect(refs.referenced).toHaveLength(7);
+      expect(shownMarks(patchedDoc).map((each) => each.shows)).toEqual([1, 2, 1, 1, 2, 1, 1, 2, 1]);
     }
-    const patchedDoc = part(patchedFiles, "word/document.xml");
-    const patchedNotes = footnotesOf(part(patchedFiles, "word/footnotes.xml"));
-    expect(Object.keys(patchedNotes)).toHaveLength(2);
-    const refs = crossReferences(patchedDoc);
-    expect(refs.marks).toHaveLength(2);
-    expect(refs.referenced).toHaveLength(7);
-    expect(shownMarks(patchedDoc).map((each) => each.shows)).toEqual([1, 2, 1, 1, 2, 1, 1, 2, 1]);
 
     // 3. Delete the first citing sentence in the original Note and fresh-export: also 0 dangling NOTEREFs.
     editMind(client, (blocks) => blocks.slice(1));
@@ -533,6 +534,7 @@ describe("a repeated footnote in Word (#1381)", () => {
     const document = "word/document.xml";
     /** The numbers shown once the first line, which holds footnote 1's own mark, is deleted. */
     const shownAfterDeleting = async (
+      from: (bytes: Buffer) => Buffer,
       name: string,
       changed: string,
       before: RegExp,
@@ -544,7 +546,7 @@ describe("a repeated footnote in Word (#1381)", () => {
           data: entry === changed ? data.toString("utf8").replace(before, `${xml}$&`) : data,
         })),
       );
-      const { mindId, client: word } = await importWordBytes(core, sources, bytes, {
+      const { mindId, client: word } = await importWordBytes(core, sources, from(bytes), {
         name: `${name}.docx`,
         origin: "own",
       });
@@ -561,9 +563,11 @@ describe("a repeated footnote in Word (#1381)", () => {
     const inSection = (own: string) =>
       [document, /<w:pgSz\b/, `<w:footnotePr>${own}</w:footnotePr>`] as [string, RegExp, string];
 
-    expect(await shownAfterDeleting("Plain", ...inSettings('<w:numStart w:val="1"/>'))).toEqual([
-      2, 1,
-    ]);
+    for (const from of [(own: Buffer) => own, fromAnotherComputer]) {
+      expect(
+        await shownAfterDeleting(from, "Plain", ...inSettings('<w:numStart w:val="1"/>')),
+      ).toEqual([2, 1]);
+    }
     const asInTheFile = [1, 2];
     for (const [name, where] of [
       ["Starts at 5", inSettings('<w:numStart w:val="5"/>')],
@@ -571,7 +575,10 @@ describe("a repeated footnote in Word (#1381)", () => {
       ["Section in roman", inSection('<w:numFmt w:val="lowerRoman"/>')],
       ["Section restarts", inSection('<w:numRestart w:val="eachSect"/>')],
     ] as const) {
-      expect([name, await shownAfterDeleting(name, ...where)]).toEqual([name, asInTheFile]);
+      expect([name, await shownAfterDeleting(fromAnotherComputer, name, ...where)]).toEqual([
+        name,
+        asInTheFile,
+      ]);
     }
   });
 });

@@ -74,6 +74,7 @@ import {
   selfClosing,
   startOf,
 } from "../packagePatch/text";
+import type { WordCitationTracker } from "../wordCitationMarks";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -85,6 +86,7 @@ import {
 } from "../wordFurniture";
 import { Review, type ReviewChoices, trackInline } from "../wordReview";
 import { AtomPlan, copiedText } from "./atoms";
+import { annotateKeptCitations, recordKeptCitationBookmarks } from "./citationRoundTrip";
 import { styleWritten, type Written } from "./citations";
 import { DocumentPatch } from "./document";
 import { refreshFields } from "./fields";
@@ -138,6 +140,8 @@ export interface WordPatchInput {
   marks?: PrintedMarks;
   /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
   bodiesOpen: boolean;
+  /** Local bookmark tracker for Word Citation round-trip (#109). */
+  citationMarks?: (reserved: Iterable<string>) => WordCitationTracker | null;
 }
 
 export interface WordPatchResult {
@@ -198,6 +202,13 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     );
     return before.length !== now.size || before.some(([key]) => !now.has(key));
   };
+  const { kept: keptCitations, forceRewrite } = annotateKeptCitations(
+    doc,
+    base,
+    current,
+    yOf,
+    input.listed,
+  );
   const editedNodes = new Map<NodeJSON, boolean>();
   const edited = (node: NodeJSON) => {
     const known = editedNodes.get(node);
@@ -205,6 +216,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     const source = sourceOf(node);
     const element = yOf.get(node);
     const result =
+      forceRewrite.has(node) ||
       !source ||
       !element ||
       wordFingerprint(element) !== source.f ||
@@ -262,6 +274,8 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   const bookmarks = new Set<string>();
   await reserveIds(writer, target.ids, bookmarks);
   target.reserveBookmarks(bookmarks);
+  const citationTracker = input.citationMarks?.(bookmarks) ?? null;
+  if (citationTracker) recordKeptCitationBookmarks(base, keptCitations, plan, citationTracker);
   const review = new Review(
     input.review,
     target.ids,
@@ -278,6 +292,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     [],
     contents,
     noteChecks(readBlocks(input.blocks, input.readOptions)),
+    citationTracker ?? undefined,
   );
 
   // What is written new, read as the native export reads it, then its Citations styled together.
@@ -531,6 +546,7 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     furnitureParts: furnitureParts(base.structure.blocks, current),
   };
   const data = await writer.write(deflateRawSync, checkWellFormed);
+  citationTracker?.commit();
   if (
     writer.changedParts().length > 0 &&
     pkg.zip.names().some((name) => name.startsWith("_xmlsignatures/"))

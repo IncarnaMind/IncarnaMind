@@ -118,6 +118,8 @@ import {
 } from "./sharedPictures";
 import type { SharePicture } from "./sharePage";
 import { isUnverified, numberCitations, packPages, renderSourcePack } from "./sourcePack";
+import { type ThinEntries, thinEntries } from "./thinEntries";
+import type { WordCitationTracker } from "./wordCitationMarks";
 import type { ReviewChoices } from "./wordReview";
 import { INCARNAMIND } from "./wordReview";
 
@@ -185,6 +187,8 @@ export interface ExportsDependencies {
   keptInside?(mindId: string, documentId: string): string | null;
   /** Whether any kept-inside Folder exists outside this Note (#4059). */
   hasWall?(mindId: string): boolean;
+  /** Local bookmark tracker for Word Citation round-trip (#109). */
+  wordCitationTracker?(mindId: string, reserved?: Iterable<string>): WordCitationTracker | null;
   log: Logger;
   now(): string;
 }
@@ -942,6 +946,7 @@ export function createExports(deps: ExportsDependencies) {
           import("./docx"),
           withPictures(blocks, language, deps),
         ]);
+        const citationMarks = deps.wordCitationTracker?.(prepared.mindId) ?? undefined;
         ({ data, commented, checkComments, footnotes, aiTextMarked, lostComments } = renderDocx(
           drawn,
           {
@@ -955,8 +960,10 @@ export function createExports(deps: ExportsDependencies) {
             font: prepared.font,
             lineSpacing: prepared.lineSpacing,
             marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+            citationMarks,
           },
         ));
+        citationMarks?.commit();
       } else if (format === "html" || format === "share-page") {
         const [{ renderHtml }, drawn] = await Promise.all([
           import("./html"),
@@ -1079,6 +1086,8 @@ export function createExports(deps: ExportsDependencies) {
           comments: prepared.comments,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
           bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
+          citationMarks: (reserved) =>
+            deps.wordCitationTracker?.(prepared.mindId, reserved) ?? null,
         });
       deps.log.info("export.word", {
         notKept: report.notKept.length,
@@ -1103,37 +1112,6 @@ export function createExports(deps: ExportsDependencies) {
       doc.destroy();
     }
   }
-}
-
-interface ThinEntries {
-  format(request: CitationFormatRequest): Promise<FormattedCitations>;
-  documents: ReadonlySet<string>;
-}
-
-/**
- * The Documents the Saved line counts: those whose entry lacks authors or a date, so its words
- * are what is missing. A record missing only its title is written with the Document's name
- * instead, so it isn't counted (#1910).
- */
-function thinEntries(
-  format: (request: CitationFormatRequest) => Promise<FormattedCitations>,
-  documents: readonly (SourceDocument & Pick<Document, "reference">)[],
-): ThinEntries {
-  const counted = new Set<string>();
-  const byId = new Map(documents.map((document) => [document.id, document]));
-  return {
-    documents: counted,
-    async format(request) {
-      const formatted = await format(request);
-      for (const entry of formatted.bibliography) {
-        if (!entry.needsDetails || entry.documentId === null) continue;
-        const fields = byId.get(entry.documentId)?.reference?.fields;
-        if (fields && fields.authors.length > 0 && fields.issued !== "") continue;
-        counted.add(entry.documentId);
-      }
-      return formatted;
-    },
-  };
 }
 
 /** The User's own comments and replies among the comments a file couldn't keep (#328). */

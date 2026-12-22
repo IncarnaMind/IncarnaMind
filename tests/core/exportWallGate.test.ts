@@ -38,7 +38,7 @@ import { checkWellFormed, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
-import { importWordBytes } from "../helpers/wordMinds";
+import { fromAnotherComputer, importWordBytes } from "../helpers/wordMinds";
 
 const ASKED = "2026-10-12T14:30:00.000Z";
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
@@ -2043,7 +2043,9 @@ describe.each(["en", "zh-CN"] as const)(
       ]);
       await seedClient.settled();
       const bytes = Buffer.from((await fx.core.exportMind(seed.id, { format: "docx" })).data);
-      const imported = await importWordBytes(fx.core, fx.sources, bytes, { origin: "own" });
+      const imported = await importWordBytes(fx.core, fx.sources, fromAnotherComputer(bytes), {
+        origin: "own",
+      });
       imported.client.doc.transact(() => imported.client.blocks.delete(0, 1));
       await imported.client.settled();
 

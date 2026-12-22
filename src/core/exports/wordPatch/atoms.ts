@@ -26,6 +26,7 @@ import {
   wordAtomText,
 } from "../../../shared/wordFiles";
 import {
+  CITATION_NODE,
   FOOTNOTE_NODE,
   IMAGE_NODE,
   PAGE_BREAK_NODE,
@@ -36,7 +37,7 @@ import {
 } from "../../api";
 import { kindAt, type PlaceFile, placeHash } from "../../documents/formats/docxImport";
 import { type Counterpart, counterpartsOf } from "./mind";
-import { sourceOf } from "./paragraph";
+import { keptKindOf, sourceOf } from "./paragraph";
 
 /** Marks that come in pairs, by element: which pair, and which half. */
 const PAIRED: Readonly<Record<string, { family: string; half: "start" | "end" | "mark" }>> = {
@@ -229,6 +230,11 @@ function isAt(node: NodeJSON, file: PlaceFile, imported: NodeJSON | undefined): 
   if (node.type === FOOTNOTE_NODE) {
     const mark = node.attrs?.endnote === true ? "w:endnoteReference" : "w:footnoteReference";
     return element?.name === mark;
+  }
+  if (node.type === CITATION_NODE) {
+    return keptKindOf(node) === "field"
+      ? source !== null && kindAt(file, source, "field")
+      : element?.name === "w:footnoteReference";
   }
   if (node.type === PAGE_BREAK_NODE) {
     return element?.name === "w:br" && element.attrs["w:type"] === "page";

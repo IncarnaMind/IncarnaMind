@@ -10,7 +10,7 @@
  */
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readWordAtom } from "../../../shared/wordFiles";
-import { FOOTNOTE_NODE, WORD_ATOM_NODE } from "../../api";
+import { CITATION_NODE, FOOTNOTE_NODE, WORD_ATOM_NODE } from "../../api";
 import {
   type NoteKind,
   type NoteParagraph,
@@ -84,7 +84,13 @@ function noteOf(base: WordDocument, source: string): { kind: NoteKind; id: strin
 function noteMarks(blocks: readonly NodeJSON[], into: NodeJSON[] = []): NodeJSON[] {
   for (const node of blocks) {
     const kind = node.type === WORD_ATOM_NODE ? readWordAtom(node.attrs ?? {}).kind : null;
-    if (node.type === FOOTNOTE_NODE || kind === "footnote" || kind === "endnote") into.push(node);
+    if (
+      node.type === FOOTNOTE_NODE ||
+      (node.type === CITATION_NODE && sourceOf(node) !== null) ||
+      kind === "footnote" ||
+      kind === "endnote"
+    )
+      into.push(node);
     else noteMarks(node.content ?? [], into);
   }
   return into;

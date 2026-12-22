@@ -38,6 +38,15 @@ function bookmarkedNotesIn(xml: string): Map<string, BookmarkedNote> {
   return found;
 }
 
+/** The footnotes marked in the text, each once, in the order of their first marks. */
+const noteIdsIn = (xml: string): string[] => [
+  ...new Set(
+    [...xml.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)].flatMap(
+      (match) => match[1] ?? [],
+    ),
+  ),
+];
+
 /** The values of `w:footnotePr` that number a file's footnotes 1, 2, 3… from its start to its end. */
 const PLAIN_NUMBERING: Readonly<Record<string, string>> = {
   numFmt: "decimal",
@@ -88,6 +97,8 @@ export async function countsFootnotesPlainly(
 /**
  * Promotes the first surviving `NOTEREF` for each deleted bookmarked footnote mark back into a real
  * `<w:footnoteReference>`, returning the updated document XML and the footnote IDs that must stay.
+ * When the footnotes marked are others than the file's, or in another order, the numbers its
+ * `NOTEREF` fields show are written again.
  * `bodiesOpen`: whether a note whose own mark is gone may keep its text, which nothing in the Note
  * can say belongs to a Folder any more. `renumbers`: whether the numbers shown are 1, 2, 3….
  */
@@ -106,10 +117,7 @@ export function repairOrphanedNoteRefs(
   for (const match of nextXml.matchAll(/<w:bookmarkStart\b[^>]*\bw:name="([^"]+)"/g)) {
     if (match[1]) liveBookmarks.add(match[1]);
   }
-  const existingNoteIds = new Set<string>();
-  for (const match of nextXml.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)) {
-    if (match[1]) existingNoteIds.add(match[1]);
-  }
+  const existingNoteIds = new Set(noteIdsIn(nextXml));
 
   // Group surviving NOTEREF fields whose target bookmark was deleted.
   const orphaned = new Map<string, { start: number; end: number; xml: string }[]>();
@@ -120,7 +128,6 @@ export function repairOrphanedNoteRefs(
     list.push({ start: match.index, end: match.index + match[0].length, xml: match[0] });
     orphaned.set(target, list);
   }
-  if (orphaned.size === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
 
   // Promote the first surviving NOTEREF of each orphaned bookmark.
   const replacements: { start: number; end: number; text: string }[] = [];
@@ -136,19 +143,17 @@ export function repairOrphanedNoteRefs(
       fields.length > 1 ? bookmarked(takeAnnotationId(), name, info.refXml) : info.refXml;
     replacements.push({ start: first.start, end: first.end, text: replacement });
   }
-  if (replacements.length === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
   replacements.sort((a, b) => b.start - a.start);
   let out = nextXml;
   for (const r of replacements) out = out.slice(0, r.start) + r.text + out.slice(r.end);
 
-  if (!renumbers) return { text: out, keptFootnotes, addedFootnotes };
+  const noteIds = noteIdsIn(out);
+  if (!renumbers || noteIds.join() === noteIdsIn(baseXml).join()) {
+    return { text: out, keptFootnotes, addedFootnotes };
+  }
 
   // Recompute sequential 1-based numbers for every bookmarked footnote and refresh NOTEREF displays.
-  const order = new Map<string, number>();
-  for (const match of out.matchAll(/<w:footnoteReference\b[^>]*\bw:id="(\d+)"/g)) {
-    const id = match[1];
-    if (id && !order.has(id)) order.set(id, order.size + 1);
-  }
+  const order = new Map(noteIds.map((id, index) => [id, index + 1]));
   const bookmarkNumber = new Map<string, number>();
   for (const [name, info] of bookmarkedNotesIn(out)) {
     const n = order.get(info.noteId);
