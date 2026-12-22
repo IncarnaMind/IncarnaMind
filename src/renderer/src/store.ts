@@ -61,7 +61,7 @@ import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
-import { langReady, readSettings, writeSettings } from "./i18n";
+import { newestSettings, readSettings } from "./i18nLanguage";
 import {
   activeTabOf,
   createLayoutSlice,
@@ -1635,7 +1635,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ settingsOpen: false, settingsAt: null });
     },
 
-    saveSettings: async (patch) => set({ settings: await writeSettings(core, patch) }),
+    saveSettings: async (patch) => takeSettings(await core.updateSettings(patch)),
     updateSettings: (patch) => attempt(() => get().saveSettings(patch)),
 
     previewLayout(layout) {
@@ -2087,10 +2087,12 @@ function tickIndexed(): void {
     updateGettingStarted({ indexed: true });
 }
 
+const takeSettings = newestSettings<Settings>((settings) => useAppStore.setState({ settings }));
+
 // Settings can change outside this window (another window, or the core itself), so follow the core's event.
 core.on("settings.changed", (settings) => {
   pushed("settings");
-  void langReady(settings).then((ready) => useAppStore.setState({ settings: ready }));
+  void takeSettings(settings);
 });
 
 // The same for the list of Minds: created, renamed, deleted, or reordered by an edit.

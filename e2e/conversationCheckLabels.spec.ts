@@ -253,14 +253,12 @@ test("whole-Note check counts, step labels, different checker, and live post-rep
 
     // Ensure the conversation stays on Claude Code while Codex runs the background Check.
     const agentButton = column.getByTestId("note-ask-agent");
-    if ((await agentButton.count()) > 0 && (await agentButton.textContent()) !== "Claude Code") {
-      await pointAndClick(window, agentButton);
-      await pointAndClick(
-        window,
-        window.getByTestId("note-ask-agents").getByRole("menuitemradio", { name: "Claude Code" }),
-      );
-      await expect(agentButton).toHaveText("Claude Code");
-    }
+    await pointAndClick(window, agentButton);
+    await pointAndClick(
+      window,
+      window.getByTestId("note-ask-agents").getByRole("menuitemradio", { name: "Claude Code" }),
+    );
+    await expect(agentButton).toHaveText("Claude Code");
 
     const beforeLive = (await outcomesOf(window, liveMindId)).length;
     await pointAndClick(window, column.getByTestId("note-ask-input"));
