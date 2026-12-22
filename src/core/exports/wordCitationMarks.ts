@@ -96,7 +96,6 @@ export function parseStoredCitations(json: string): CitationAttributes[] | null 
 export interface StoredWordCitationRow {
   bookmark: string;
   expectedText: string;
-  citationsJson: string;
   citations: CitationAttributes[];
 }
 
@@ -121,7 +120,6 @@ export function lookupWordCitations(
     found.set(row.bookmark, {
       bookmark: row.bookmark,
       expectedText: row.expected_text,
-      citationsJson: row.citations_json,
       citations,
     });
   }
@@ -210,7 +208,6 @@ export function createWordCitationTracker(
     for (;;) {
       const candidate = `_im_${randomBytes(8).toString("hex")}`;
       if (used.has(candidate)) continue;
-      if (db.get("SELECT 1 FROM word_export_citations WHERE bookmark = ?", [candidate])) continue;
       used.add(candidate);
       return candidate;
     }

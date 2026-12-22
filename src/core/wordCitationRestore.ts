@@ -7,9 +7,8 @@
  *   footnote keeps its words and counts as changed.
  * - An unknown `_im_<16 hex>` bookmark around a footnote or `NOTEREF` stays as is and
  *   counts as unknown (no local record on this computer).
- * - A footnote without a `_im_*` bookmark restores only when its text matches the
- *   expected text of exactly one Citation or group whose `_im_*` bookmark matched in
- *   this same file (covering copies made in Word, which strips duplicate bookmarks).
+ * - A footnote or `NOTEREF` without its own `_im_*` bookmark stays as is, even with the
+ *   same text: a match alone would give its sentence the check of another one.
  * - A `_im_*` mark inside a tracked insertion (`w:ins`) stays the kept tracked-change
  *   atom and counts as tracked.
  */
@@ -193,18 +192,6 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
   let changed = 0;
   let unknown = 0;
   const toRestore = new Map<NodeJSON, { source: string; citations: CitationAttributes[] }>();
-  const matchedByText = new Map<string, Map<string, CitationAttributes[]>>();
-  const matchedByRef = new Map<string, CitationAttributes[]>();
-
-  const rememberMatch = (
-    expectedText: string,
-    citationsJson: string,
-    citations: CitationAttributes[],
-  ) => {
-    const fits = matchedByText.get(expectedText) ?? new Map<string, CitationAttributes[]>();
-    fits.set(citationsJson, citations);
-    matchedByText.set(expectedText, fits);
-  };
 
   for (const candidate of candidates) {
     if (!candidate.imBookmark) continue;
@@ -220,8 +207,6 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
       }
       toRestore.set(candidate.node, { source: candidate.source, citations: row.citations });
       restored += row.citations.length;
-      rememberMatch(row.expectedText, row.citationsJson, row.citations);
-      for (const ref of candidate.refBookmarks) matchedByRef.set(ref.toLowerCase(), row.citations);
     } else {
       const targetText = candidate.targetRef
         ? refTargetText.get(candidate.targetRef.toLowerCase())
@@ -233,27 +218,6 @@ export function restoreWordCitations(wordDoc: WordDocument, db: Database): numbe
       }
       toRestore.set(candidate.node, { source: candidate.source, citations: row.citations });
       restored += row.citations.length;
-      rememberMatch(row.expectedText, row.citationsJson, row.citations);
-    }
-  }
-
-  // Footnotes/NOTEREFs without a bookmark restore only when unambiguous against a known id in this file.
-  if (matchedByText.size > 0) {
-    for (const candidate of candidates) {
-      if (candidate.imBookmark) continue;
-      if (candidate.kind === "footnote") {
-        const fits = matchedByText.get(candidate.text);
-        if (fits?.size !== 1) continue;
-        const [citations] = fits.values();
-        if (!citations) continue;
-        toRestore.set(candidate.node, { source: candidate.source, citations });
-        restored += citations.length;
-      } else if (candidate.targetRef) {
-        const citations = matchedByRef.get(candidate.targetRef.toLowerCase());
-        if (!citations) continue;
-        toRestore.set(candidate.node, { source: candidate.source, citations });
-        restored += citations.length;
-      }
     }
   }
 

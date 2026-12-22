@@ -500,14 +500,13 @@ describe("Word export Citation round-trip (#109)", () => {
     await core.close();
   });
 
-  test("Word copy-paste (un-bookmarked footnote) restores only when unambiguous in the same file", async () => {
+  test("a footnote or cross-reference the User adds in Word stays as is, even with a Citation's words", async () => {
     const { core, docs } = await setupWithDocs([
       { name: "Guide.txt", text: "First fact in guide. Second fact in guide." },
     ]);
     const [guide] = docs;
     if (!guide) throw new Error("Expected document");
 
-    // Unambiguous copy: 1 known mark + 1 copied footnote without _im_* bookmark.
     const mind = await core.createMind({ title: "Copy" });
     const client = await connectToMind(core, mind.id);
     writeMind(client, [
@@ -515,58 +514,38 @@ describe("Word export Citation round-trip (#109)", () => {
         type: "paragraph",
         content: [text("Original."), citationNode(guide, "First fact in guide.")],
       },
+      {
+        type: "paragraph",
+        content: [text("Shared."), citationNode(guide, "First fact in guide.")],
+      },
     ]);
     const exported = await exportDocx(core, mind.id);
-    let copied = rewritePart(exported.data, "word/footnotes.xml", (xml) =>
+    const target = /NOTEREF\s+(\S+)/.exec(part(unzip(exported.data), "word/document.xml"))?.[1];
+    if (!target) throw new Error("Expected a shared footnote");
+    let edited = rewritePart(exported.data, "word/footnotes.xml", (xml) =>
       xml.replace(
         "</w:footnotes>",
         '<w:footnote w:id="99"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Guide, p. 1</w:t></w:r></w:p></w:footnote></w:footnotes>',
       ),
     );
-    copied = rewritePart(copied, "word/document.xml", (xml) =>
+    edited = rewritePart(edited, "word/document.xml", (xml) =>
       xml.replace(
         "</w:p>",
-        '<w:r><w:t xml:space="preserve"> Pasted.</w:t></w:r><w:r><w:footnoteReference w:id="99"/></w:r></w:p>',
+        `<w:r><w:t xml:space="preserve"> Typed by hand.</w:t></w:r><w:r><w:footnoteReference w:id="99"/></w:r><w:r><w:t xml:space="preserve"> See also.</w:t></w:r><w:fldSimple w:instr=" NOTEREF ${target} \\h "><w:r><w:t>1</w:t></w:r></w:fldSimple></w:p>`,
       ),
     );
-    const imported = await importWordBytes(core, await createTempDataFolder(), copied, {
+    const imported = await importWordBytes(core, await createTempDataFolder(), edited, {
       origin: "own",
     });
     expect(collectNodes(imported.client, CITATION_NODE)).toHaveLength(2);
-    expect(collectNodes(imported.client, FOOTNOTE_NODE)).toHaveLength(0);
-
-    // Ambiguous copy: two different quotes with identical footnote text "Guide, p. 1".
-    const mind2 = await core.createMind({ title: "Ambiguous" });
-    const client2 = await connectToMind(core, mind2.id);
-    writeMind(client2, [
-      {
-        type: "paragraph",
-        content: [text("One."), citationNode(guide, "First fact in guide.")],
-      },
-      {
-        type: "paragraph",
-        content: [text("Two."), citationNode(guide, "Second fact in guide.")],
-      },
-    ]);
-    const exp2 = await exportDocx(core, mind2.id);
-    let ambig = rewritePart(exp2.data, "word/footnotes.xml", (xml) =>
-      xml.replace(
-        "</w:footnotes>",
-        '<w:footnote w:id="99"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Guide, p. 1</w:t></w:r></w:p></w:footnote></w:footnotes>',
-      ),
-    );
-    ambig = rewritePart(ambig, "word/document.xml", (xml) =>
-      xml.replace(
-        "</w:p>",
-        '<w:r><w:t xml:space="preserve"> Ambiguous.</w:t></w:r><w:r><w:footnoteReference w:id="99"/></w:r></w:p>',
-      ),
-    );
-    const imp2 = await importWordBytes(core, await createTempDataFolder(), ambig, {
-      origin: "own",
-    });
-    // The two bookmarked marks restore; the ambiguous un-bookmarked copy stays a footnote.
-    expect(collectNodes(imp2.client, CITATION_NODE)).toHaveLength(2);
-    expect(collectNodes(imp2.client, FOOTNOTE_NODE)).toHaveLength(1);
+    const footnotes = collectNodes(imported.client, FOOTNOTE_NODE);
+    expect(footnotes).toHaveLength(1);
+    expect(JSON.stringify(footnotes[0])).toContain("Guide, p. 1");
+    const report = wordReportOf(imported.client.doc);
+    expect(report?.citations?.restored).toBe(2);
+    expect(report?.kept.field).toBe(1);
+    const again = await exportDocx(core, imported.mindId);
+    expect(Buffer.compare(edited, Buffer.from(again.data))).toBe(0);
     await core.close();
   });
 
