@@ -168,10 +168,7 @@ import {
   partReason,
   partTone,
   partVerdictText,
-  QuoteSource,
-  QuoteTarget,
   showsEveryQuote,
-  useOpenQuoteTitle,
 } from "./ClaimPartRows";
 import { ClaimScanEvidence, scanNotChecked, scanOpenOptions } from "./ClaimScanEvidence";
 import { confirmScanQuote, quoteToConfirm, ScanQuotesBeside } from "./ClaimScanQuotes";
@@ -218,6 +215,7 @@ import { Popover } from "./Popover";
 import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 import { isQuietFocus } from "./quietFocus";
 import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";

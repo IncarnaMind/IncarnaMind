@@ -38,16 +38,13 @@ import { type CitationDecision, partDecisions } from "./alreadyCited";
 import { CorrectionConflict, correctionLabel } from "./CorrectionOffer";
 import type { CardAction } from "./cardActions";
 import { useReadableQuote } from "./citationScan";
-import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
-
-export { QuoteSource, QuoteTarget, useOpenQuoteTitle };
-
 import type { ShownClaim } from "./claimChecks";
 import { placeWords } from "./claimSentenceMarks";
 import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 import { evidenceCheck, quotePlace } from "./quoteGroups";
 import { SignOffLine } from "./SignOff";
 import {
