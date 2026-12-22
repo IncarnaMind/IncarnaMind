@@ -154,7 +154,7 @@ describe("exporting a Mind to PDF", () => {
     );
     const docx = (await core.exportMind(mind.id, { format: "docx" })).data;
     expect(zipFingerprint(docx)).toBe(
-      "49d7c6a4517ced79e0b9006eb46ac0bd510afd8567f4af3f1f28824eb0a7cdc2",
+      "7471483531608c273cf32cfe49d8abfc4a3695c42d60d010348153750f3b147d",
     );
   });
 

@@ -71,6 +71,12 @@ const LOCAL_HEADER = 0x04034b50;
 const CENTRAL_HEADER = 0x02014b50;
 const END_OF_DIRECTORY = 0x06054b50;
 
+/** What of a Word file's parts is new with every export. */
+const RANDOM_NAMES: Readonly<Record<string, RegExp>> = {
+  "word/document.xml": /(?<=\b_im_)[0-9a-f]{16}\b/g,
+  "docProps/custom.xml": /(?<=<vt:lpwstr>)[0-9a-f]{32}(?=<)/g,
+};
+
 /**
  * A fingerprint of a ZIP archive as its writer made it: the SHA-256 of all its
  * bytes but the compressed ones, which depend on the build of zlib. Node's own
@@ -128,13 +134,15 @@ export function zipFingerprint(data: Uint8Array): string {
       throw new Error(`${name.toString("utf8")} isn't deflated as this Node deflates it.`);
     }
 
-    // Random `_im_<16 hex>` Citation bookmark names (#109) keep the same byte length; normalize
-    // after verifying the real entry's CRC and deflation so golden fingerprints stay deterministic.
+    // Random `_im_<16 hex>` Citation bookmark names (#109) and the file's id made from them (#4949)
+    // keep the same byte length; normalize after verifying the real entry's CRC and deflation so
+    // golden fingerprints stay deterministic.
     let hashedContent = content;
     let normalizedCrc: number | null = null;
-    if (name.toString("utf8") === "word/document.xml") {
+    const naming = RANDOM_NAMES[name.toString("utf8")];
+    if (naming) {
       const xml = content.toString("utf8");
-      const normalized = xml.replace(/\b_im_[0-9a-f]{16}\b/g, "_im_0000000000000000");
+      const normalized = xml.replace(naming, (each) => each.replace(/[0-9a-f]/g, "0"));
       if (normalized !== xml) {
         hashedContent = Buffer.from(normalized, "utf8");
         normalizedCrc = crc32(hashedContent) >>> 0;

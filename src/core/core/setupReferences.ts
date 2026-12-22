@@ -114,6 +114,7 @@ export function setupReferences(ctx: Stage16) {
       adapters.officeConverter ? await adapters.officeConverter.available() : false,
     mayRead: (mindId, documentId) =>
       ctx.mayRecheckFrom({ mindId, conversationId: null }, documentId),
+    readsAll: (mindId) => !ctx.hasWallOutside(mindId),
     recheckCitation: (input) => ctx.recheckIn(input),
   });
   bind({ wordImports });

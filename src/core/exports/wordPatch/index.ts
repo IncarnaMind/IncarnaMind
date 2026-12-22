@@ -74,7 +74,7 @@ import {
   selfClosing,
   startOf,
 } from "../packagePatch/text";
-import type { WordCitationTracker } from "../wordCitationMarks";
+import type { WordCitationTracker } from "../wordCitationTracker";
 import {
   FOOTER_CONTENT_TYPE,
   FOOTER_RELATIONSHIP,
@@ -548,10 +548,11 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
       editsTracked: true as const,
     }),
   };
-  const data = await writer.write(deflateRawSync, checkWellFormed);
+  const patched = await writer.write(deflateRawSync, checkWellFormed);
+  const data = (await citationTracker?.readBack(patched)) ?? patched;
   citationTracker?.commit();
   if (
-    writer.changedParts().length > 0 &&
+    (writer.changedParts().length > 0 || data !== patched) &&
     pkg.zip.names().some((name) => name.startsWith("_xmlsignatures/"))
   ) {
     report.notKept.push(signatureLoss);

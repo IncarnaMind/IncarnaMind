@@ -1,169 +1,39 @@
-/**
- * Reopening a Word file IncarnaMind saved restores its Citations (#109), through
- * the core's public interface: hidden `_im_<16 hex>` bookmarks in `.docx` backed
- * by local SQLite rows, byte-for-byte round-trip for untouched marks, text-change
- * protection, re-checking against changed/deleted Documents, note styles vs in-text
- * and list-at-the-end, tracked changes, and permanent Mind purge cleanup.
- */
-import { deflateRawSync } from "node:zlib";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import * as Y from "yjs";
 import {
   CITATION_NODE,
   type CitationAttributes,
-  type Core,
   FOOTNOTE_NODE,
-  type Logger,
   MIND_SETTINGS_FIELD,
   WORD_ATOM_NODE,
 } from "../../src/core";
-import { writeZip } from "../../src/core/documents/formats/zip";
 import { citationState } from "../../src/shared/citations";
 import { setCitationStyle } from "../../src/shared/mindCitationStyle";
 import { wordReportOf } from "../../src/shared/wordFiles";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
-import { addAndProcess, waitForDocuments, writeSourceFile } from "../helpers/documents";
+import { waitForDocuments, writeSourceFile } from "../helpers/documents";
 import { crossReferences, footnotesOf, part, unzip } from "../helpers/docx";
 import { recordingLog } from "../helpers/log";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, readMind, writeMind } from "../helpers/minds";
+import { connectToMind } from "../helpers/mindClient";
+import { editMind, writeMind } from "../helpers/minds";
 import { note, noteMark, paragraph, run, wordFile } from "../helpers/word";
+import {
+  changedEntries,
+  citationNode,
+  collectNodes,
+  countRows,
+  exportDocx,
+  LEDGER,
+  plainText,
+  rewritePart,
+  SURVEY,
+  setupWithDocs,
+  setupWithWall,
+  storedText,
+  text,
+  VERDICT,
+} from "../helpers/wordCitations";
 import { importWordBytes } from "../helpers/wordMinds";
-
-const LEDGER = "The ledger shows 9,931 crowns.";
-const SURVEY = "The north quay holds 42 boats.";
-const VERDICT = "The ledger gives a lower sum.";
-
-const text = (value: string): JSONContent => ({ type: "text", text: value });
-
-function citationNode(
-  doc: { id: string; name: string; contentHash: string | null },
-  quote: string,
-  page = 1,
-  more: Partial<CitationAttributes> = {},
-): JSONContent {
-  return {
-    type: CITATION_NODE,
-    attrs: {
-      passageId: "passage-1",
-      documentId: doc.id,
-      documentName: doc.name,
-      contentHash: doc.contentHash,
-      pageFrom: page,
-      pageTo: page,
-      location: { kind: "page", from: page, to: page },
-      quote,
-      check: "found",
-      checkReason: null,
-      ...more,
-    },
-  };
-}
-
-function collectNodes(client: MindClient, type: string): JSONContent[] {
-  const found: JSONContent[] = [];
-  readMind(client).descendants((node) => {
-    if (node.type.name === type) found.push(node.toJSON());
-  });
-  return found;
-}
-
-function plainText(content: JSONContent[] | undefined): string {
-  return (content ?? [])
-    .map((node) => (node.type === "hardBreak" ? "\n" : (node.text ?? "")))
-    .join("");
-}
-
-/** Rewrites one XML part inside a `.docx` package, keeping all other parts intact. */
-function rewritePart(
-  bytes: Uint8Array,
-  partName: string,
-  transform: (xml: string) => string,
-): Buffer {
-  const entries = unzip(bytes);
-  const current = entries.get(partName)?.toString("utf8");
-  if (current === undefined) throw new Error(`Missing part ${partName}`);
-  const out = [...entries.entries()].map(([name, data]) => ({
-    name,
-    data: name === partName ? transform(current) : data,
-  }));
-  return Buffer.from(writeZip(out, deflateRawSync));
-}
-
-/** The entries an export changed, added or left out. */
-function changedEntries(before: Uint8Array, after: Uint8Array): string[] {
-  const a = unzip(before);
-  const b = unzip(after);
-  const names = new Set([...a.keys(), ...b.keys()]);
-  return [...names].filter((name) => !a.get(name)?.equals(b.get(name) ?? Buffer.alloc(0))).sort();
-}
-
-function countRows(dataDir: string, mindId?: string): number {
-  const rows = mindId
-    ? queryDatabase(
-        dataDir,
-        "SELECT COUNT(*) AS n FROM word_export_citations WHERE mind_id = ? AND deleted_at IS NULL",
-        [mindId],
-      )
-    : queryDatabase(
-        dataDir,
-        "SELECT COUNT(*) AS n FROM word_export_citations WHERE deleted_at IS NULL",
-      );
-  return Number((rows[0] as { n: number }).n);
-}
-
-async function setupWithDocs(
-  files: readonly { name: string; text: string }[],
-  { clock = manualClock(), log }: { clock?: ReturnType<typeof manualClock>; log?: Logger } = {},
-) {
-  const dataDir = await createTempDataFolder();
-  const sourcesDir = await createTempDataFolder();
-  const core = startCore(dataDir, { now: clock.now, ...(log && { log }) });
-  const paths: string[] = [];
-  for (const file of files) {
-    paths.push(await writeSourceFile(sourcesDir, file.name, file.text));
-  }
-  const docs = await addAndProcess(core, paths);
-  return { core, dataDir, sourcesDir, docs, paths, clock };
-}
-
-/** Everything the new Note holds, in every state its document went through, as text. */
-const storedText = (client: MindClient): string =>
-  Buffer.from(Y.encodeStateAsUpdate(client.doc)).toString("utf8");
-
-/** A Library with a Folder that keeps its Documents inside, a ledger in it, and an open survey outside. */
-async function setupWithWall() {
-  const { core, dataDir, docs } = await setupWithDocs([
-    { name: "Ledger.txt", text: LEDGER },
-    { name: "Survey.txt", text: SURVEY },
-  ]);
-  const [ledger, survey] = docs;
-  if (!ledger || !survey) throw new Error("Expected two documents");
-  const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
-  await core.updateLibraryGroup(vault.id, { name: "Vault", description: "", keepInside: true });
-  const other = await core.createLibraryGroup({ name: "Other", description: "" });
-  await core.assignDocumentGroup(ledger.id, vault.id);
-  /** A Note in the Vault holding `content`, exported to Word. */
-  const exported = async (content: JSONContent[], style?: "chicago-notes") => {
-    const mind = await core.createMind({ title: "Accounts", folderId: vault.id });
-    const client = await connectToMind(core, mind.id);
-    if (style) {
-      client.doc.transact(() => {
-        setCitationStyle(client.doc.getMap(MIND_SETTINGS_FIELD), style);
-      });
-    }
-    writeMind(client, content);
-    return Buffer.from((await exportDocx(core, mind.id)).data);
-  };
-  const reopened = async (bytes: Buffer, folderId: string | null) =>
-    importWordBytes(core, await createTempDataFolder(), bytes, { origin: "own", folderId });
-  return { core, dataDir, ledger, survey, vault, other, exported, reopened };
-}
-
-async function exportDocx(core: Core, mindId: string, options: Record<string, unknown> = {}) {
-  return core.exportMind(mindId, { format: "docx", ...options });
-}
 
 describe("Word export Citation round-trip (#109)", () => {
   test("1. untouched file exports byte for byte with restored Citations in body, table cell, and shared footnote", async () => {
@@ -1047,7 +917,7 @@ describe("Word export Citation round-trip (#109)", () => {
     await core.close();
   });
 
-  test("a cross-reference whose footnote was deleted in Word counts as changed", async () => {
+  test("a cross-reference whose footnote was deleted in Word brings its Citation back, and the footnote counts as gone", async () => {
     const { core, exported, survey, reopened } = await setupWithWall();
     const bytes = await exported([
       { type: "paragraph", content: [text("First."), citationNode(survey, SURVEY)] },
@@ -1058,7 +928,11 @@ describe("Word export Citation round-trip (#109)", () => {
     );
     expect(part(unzip(without), "word/document.xml")).not.toContain("w:footnoteReference");
     const { client } = await reopened(without, null);
-    expect(wordReportOf(client.doc)?.citations).toMatchObject({ restored: 0, changed: 1 });
+    expect(wordReportOf(client.doc)?.citations).toMatchObject({
+      restored: 1,
+      changed: 0,
+      missing: 1,
+    });
     await core.close();
   });
 
