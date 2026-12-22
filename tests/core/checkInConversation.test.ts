@@ -292,4 +292,52 @@ describe("a file's Check where only a conversation checks (#4343)", () => {
     expect(read.mindId).toBe(check.targetId);
     expect(read.request).toContain(`My message is about my file “${title}” in IncarnaMind`);
   }, 90_000);
+
+  // protects=#4956: asked to fix what the check of the User's own file found, their AI is told it is a file, gives the sentences back in the chat and leaves the file alone; fails_when=the request says note, or asks for the file or a Note to be changed
+  it("asks for a file's sentences back, and leaves the file alone", async () => {
+    const links: string[] = [];
+    const run = makeRunner(checkEvery);
+    const { core, harbour, bay } = await setup(run.adapter, {
+      openLink: async (url) => {
+        links.push(url);
+      },
+    });
+    await core.setAgentsEnabled(true);
+    const { pairing, launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [bay.id],
+      propose: true,
+    });
+    await core.checkItem({ item: { kind: "file", documentId: harbour.id }, pairingId: "none" });
+    const { targetId: mindId } = await connectToFileCheck(core, harbour.id);
+    const agent = await connectLegacyAgent(launch);
+    const asked = async (words: readonly string[]) => {
+      await core.askAgent({
+        pairingId: pairing.id,
+        mindId,
+        ask: {
+          kind: "fix",
+          sentences: words.map((sentence) => ({ sentence, verdict: "contradicted" })),
+        },
+      });
+      const { request } = structured<{ request: string }>(
+        await agent.callTool({ name: "read_request", arguments: {} }),
+      );
+      return { line: new URL(links.at(-1) ?? "about:blank").searchParams.get("q"), request };
+    };
+
+    const one = await asked(["The ferry ran late."]);
+    expect(one.line).toMatch(
+      /^Correct the sentence IncarnaMind flagged in my file “.+”, and give it back to me here\.$/,
+    );
+    const both = await asked(["The ferry ran late.", "The pier closed."]);
+    expect(both.line).toMatch(/^Correct the 2 sentences IncarnaMind flagged in my file “.+”/);
+    expect(both.request).toContain("2. This sentence is contradicted by my Documents");
+    for (const { request } of [one, both]) {
+      expect(request).toMatch(/^In IncarnaMind, the check of my file “/);
+      expect(request).toContain("Don’t change the file");
+      expect(request).not.toMatch(/\bnote\b/);
+    }
+  }, 90_000);
 });

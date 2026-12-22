@@ -12,22 +12,6 @@ import { laidOutRecords } from "./conversationFilesNarrow";
 import type { ConversationFilesState } from "./conversationFilesState";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
-/**
- * Counts a conversation's idle time from its latest Send, when that Send laid nothing out (#4392);
- * false when nothing usable is recorded for it any more.
- */
-export async function touchRecorded(
-  state: ConversationFilesState,
-  conversationKey: string,
-  nowMs: number,
-): Promise<boolean> {
-  const entry = await state.get(conversationKey);
-  if (!entry || entry.pendingClear) return false;
-  if ((entry.lastUsedAt ?? 0) < nowMs)
-    await state.set(conversationKey, { ...entry, lastUsedAt: nowMs });
-  return true;
-}
-
 /** The conversations recorded in a folder inside the conversations folder; no other is ours to remove. */
 export async function recordedInside(
   state: ConversationFilesState,
@@ -115,7 +99,7 @@ export function recordedMethods(
         ? Promise.resolve(false)
         : work.track(
             enqueue(conversationKey, () =>
-              closed() ? Promise.resolve(false) : touchRecorded(state, conversationKey, nowMs),
+              closed() ? Promise.resolve(false) : state.touch(conversationKey, nowMs),
             ),
             conversationKey,
           ),

@@ -4,6 +4,7 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
+  EditFileAsNoteResult,
 } from "../answers/checks/itemTypes";
 import type { ConsentRequest, DataFlowStatus, RegisteredDataFlow } from "../dataFlowTypes";
 import type { UiUsageEvent } from "../usageEvents";
@@ -222,6 +223,11 @@ export interface ChecksCoreApi {
   checkStates(items: readonly CheckItem[]): Promise<CheckItemState[]>;
   /** A file's or a Canvas's version's check document, a file's current one when no hash is given; null when it has none. */
   readCheckDoc(item: Extract<CheckItem, { kind: "file" | "canvas" }>): Promise<CheckDoc | null>;
+  /**
+   * Edit as a note (#4956): a checked Word file's version as a Note in the file's Folder, every
+   * result on its sentence, or the Note already made of that check. Sends nothing.
+   */
+  editFileAsNote(item: Extract<CheckItem, { kind: "file" }>): Promise<EditFileAsNoteResult>;
   /**
    * What "Check for contradictions" would check in a Mind (#112): its cited
    * sentences, or why there is nothing to check. Sends nothing.
@@ -506,6 +512,7 @@ export const checksCoreApiMethods: Record<keyof ChecksCoreApi, true> = {
   stopItemCheck: true,
   checkStates: true,
   readCheckDoc: true,
+  editFileAsNote: true,
   planContradictionCheck: true,
   checkContradictions: true,
   planMindCheck: true,

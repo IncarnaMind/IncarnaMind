@@ -7,7 +7,13 @@
  * score-based closeness rule so rank order alone never surfaces unrelated Passages.
  */
 import type { Database } from "../storage";
-import { countMatchedTerms, filterCloseVectorHits, isKeywordHitClose } from "./closestCloseness";
+import {
+  countMatchedTerms,
+  filterCloseVectorHits,
+  isKeywordHitClose,
+  loadClosestPassages,
+} from "./closestCloseness";
+import type { EmbeddingSlot } from "./embeddingSlots";
 import { keywordQueryFromTerms, keywordTerms } from "./keywords";
 import {
   DOCUMENT_NAME_WEIGHT,
@@ -141,32 +147,6 @@ function scopedKeywordCandidates(
     .slice(0, HYBRID_CANDIDATES);
 }
 
-interface PassageRow {
-  seq: number;
-  passage_id: string;
-  document_id: string;
-  document_name: string;
-  content_hash: string;
-  page_from: number | null;
-  page_to: number | null;
-  position: number;
-  text: string;
-}
-
-function loadPassages(db: Database, seqs: readonly number[]): Map<number, PassageRow> {
-  if (seqs.length === 0) return new Map();
-  const rows = db.all<PassageRow>(
-    `SELECT p.seq, p.id AS passage_id, p.document_id, d.name AS document_name,
-       coalesce(p.content_hash, d.content_hash) AS content_hash,
-       p.page_from, p.page_to, p.position, p.text
-     FROM passages p JOIN documents d ON d.id = p.document_id
-     WHERE p.seq IN (SELECT value FROM json_each(?))
-       AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
-    [JSON.stringify(seqs)],
-  );
-  return new Map(rows.map((row) => [row.seq, row]));
-}
-
 function readinessOf(
   db: Database,
   documentIds: readonly string[],
@@ -189,6 +169,7 @@ export async function searchClosestPassages(deps: {
   readonly documentIds: readonly string[];
   readonly limit: number;
   readonly modelId: string;
+  readonly slot?: EmbeddingSlot;
   searchScope(documentIds: readonly string[] | undefined, sources: boolean): string[] | undefined;
   localQueryVector(query: string): Promise<Float32Array | null>;
   searchVectors(query: Float32Array, limit: number, documentIds?: readonly string[]): VectorHit[];
@@ -228,7 +209,7 @@ export async function searchClosestPassages(deps: {
   const totalPassages = catalog?.totalPassages ?? 0;
   const totalDocs = catalog?.totalNameRows ?? 0;
 
-  const rawBySeq = loadPassages(
+  const rawBySeq = loadClosestPassages(
     db,
     rawKeyword.map((each) => each.seq),
   );
@@ -261,13 +242,14 @@ export async function searchClosestPassages(deps: {
     closeVector.map((each) => each.seq),
   ]);
   const keywordOnly =
-    closeVector.length > 0 ? keywordOnlyPassages(db, lists[0] ?? [], deps.modelId) : undefined;
+    closeVector.length > 0
+      ? keywordOnlyPassages(db, lists[0] ?? [], deps.modelId, deps.slot)
+      : undefined;
   const fused = fuseRankings(lists, limit, keywordOnly);
   const missingSeqs = fused.filter((seq) => !rawBySeq.has(seq));
   if (missingSeqs.length > 0) {
-    for (const [seq, row] of loadPassages(db, missingSeqs)) rawBySeq.set(seq, row);
+    for (const [seq, row] of loadClosestPassages(db, missingSeqs)) rawBySeq.set(seq, row);
   }
-
   const hits: ClosestPassageHit[] = [];
   for (const seq of fused) {
     const row = rawBySeq.get(seq);
@@ -303,9 +285,14 @@ export function createClosestPassages(ctx: {
     text: string,
     mode: "hybrid",
     silent: boolean,
+    retryOnFlip?: boolean,
   ) => Promise<Float32Array | null>;
   readonly state: () => {
-    readonly model: { readonly id: string; isLocal?(): boolean };
+    readonly model: {
+      readonly id: string;
+      readonly activeSlot?: EmbeddingSlot;
+      isLocal?(): boolean;
+    };
     readonly closed: boolean;
   };
 }) {
@@ -321,10 +308,11 @@ export function createClosestPassages(ctx: {
       documentIds,
       limit,
       modelId: model.id,
+      slot: model.activeSlot ?? 0,
       searchScope: ctx.searchScope,
       localQueryVector: async (text) => {
         if (model.isLocal?.() === false || ctx.state().closed) return null;
-        const vec = await ctx.queryVector(text, "hybrid", true);
+        const vec = await ctx.queryVector(text, "hybrid", true, false);
         return ctx.state().closed ? null : vec;
       },
       searchVectors: (vector, count, scope) => ctx.vectors.search(vector, count, scope),

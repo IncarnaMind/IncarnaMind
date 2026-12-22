@@ -1,4 +1,4 @@
-import { FILE_CHECK_PREFIX } from "../answers/checks/fileChecks";
+import { FILE_CHECK_PREFIX } from "../../shared/fileCheckTarget";
 import type { Database } from "../storage";
 
 /**

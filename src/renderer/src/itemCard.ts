@@ -17,8 +17,12 @@ export function cardAfterPress(item: CheckItem): boolean {
  */
 export async function pressCheckFrom(item: CheckItem): Promise<void> {
   await pressCheck(item);
-  if (cardAfterPress(item)) useCardsWanted.setState({ [itemKey(item)]: true });
+  if (cardAfterPress(item)) openCardOf(item);
 }
+
+/** Opens the item's card, once its Check pill is drawn. */
+export const openCardOf = (item: CheckItem): void =>
+  useCardsWanted.setState({ [itemKey(item)]: true });
 
 export const useCardWanted = (key: string): boolean =>
   useCardsWanted((wanted) => wanted[key] === true);

@@ -16,7 +16,8 @@ import { readPartPlans } from "./claimParts";
 import { isRecord } from "./record";
 import { wordSourceOf } from "./wordFiles";
 
-const KEY = "verification";
+export const VERIFICATION_KEY = "verification";
+const KEY = VERIFICATION_KEY;
 
 /** A sentence of the document that makes a claim: its Block and its words. */
 export interface VerifiedClaim {
@@ -95,6 +96,18 @@ export interface Verification {
    */
   canvas?: { charts: number };
 }
+
+/** Whether a line of the file is one of the claims its check found. */
+export const matchesClaim = (
+  line: Pick<VerifiedClaim, "blockId" | "text"> & { occurrence: number },
+  claims: readonly VerifiedClaim[],
+): boolean =>
+  claims.some(
+    (claim) =>
+      claim.blockId === line.blockId &&
+      claim.text === line.text &&
+      (claim.occurrence ?? 0) === line.occurrence,
+  );
 
 function claimsOf(value: unknown): VerifiedClaim[] | null {
   if (!Array.isArray(value)) return null;

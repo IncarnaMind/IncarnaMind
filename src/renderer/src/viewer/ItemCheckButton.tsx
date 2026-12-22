@@ -7,12 +7,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
 import { cardStageOf } from "../editor/checkCardStage";
 import { type CardProblem, HealthCardBody } from "../editor/HealthCardBody";
-import { checkRows } from "../editor/healthCounts";
+import { type CheckRow, checkRows } from "../editor/healthCounts";
 import { Popover } from "../editor/Popover";
 import { ReferencesLine } from "../editor/ReferencesLine";
 import { useEveryCheckResult } from "../editor/useEveryCheckResult";
@@ -27,7 +28,7 @@ import {
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
-import { cardAfterPress, cardShown, useCardWanted } from "../itemCard";
+import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import {
   dismissItemOutcome,
   itemKey,
@@ -40,11 +41,13 @@ import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
+import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 
 export function ItemCheckButton({
   place,
   version,
   file,
+  wordFile = null,
   listKind,
   goTo,
   readPage,
@@ -55,6 +58,8 @@ export function ItemCheckButton({
   /** The file's current content hash; ignores any cached outcome recorded for an older version. */
   version?: string;
   file: FileCheckView | null;
+  /** A Word file's name: one that can be edited as a Note once checked. */
+  wordFile?: string | null;
   /** What the card lists, for an item without text to draw marks beside; null for none. */
   listKind: ListKind | null;
   /** Shows the item at the page a result came from, its words found there. */
@@ -88,6 +93,7 @@ export function ItemCheckButton({
   const [retryingRead, setRetryingRead] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
   const autoOpenOnEnd = useRef(false);
+  const lastShown = useRef<{ row: CheckRow; place: number } | null>(null);
   const targetRef = useRef<string | null>(null);
   targetRef.current = targetId;
 
@@ -125,6 +131,18 @@ export function ItemCheckButton({
       ? fileCheckProblem(outcome, t, language)
       : null;
   const shownAsked = asked !== null && !backgroundRun;
+  const asNote = useEditAsNote(
+    item,
+    wordFile !== null &&
+      counted.length > 0 &&
+      !progress &&
+      !unreadable &&
+      (!shownAsked || askedFailed)
+      ? (version ?? null)
+      : null,
+    { name: wordFile ?? "", onOpened: () => setOpen(false) },
+  );
+  const changed = useFileChanged(key) && !progress;
   const normalView = itemCheckButtonView(
     {
       state: evaluation?.state ?? null,
@@ -164,7 +182,12 @@ export function ItemCheckButton({
     );
   };
 
-  const runCheck = () => {
+  const health = evaluation?.health ?? null;
+  // Stopped, or some sentences left unreported: the next check goes on with those.
+  const unfinished =
+    health !== null && health.toCheck.length > health.failed.length + health.recheck.length;
+
+  const runCheck = (again = false) => {
     setOpen(false);
     autoOpenOnEnd.current = true;
     void (async () => {
@@ -173,7 +196,7 @@ export function ItemCheckButton({
         autoOpenOnEnd.current = false;
         return;
       }
-      const started = await pressCheck(item, undefined, page);
+      const started = await pressCheck(item, undefined, page, { again });
       if (useItemChecks.getState().outcomes[key]) {
         autoOpenOnEnd.current = false;
         if (cardAfterPress(item) && anchor.current) setOpen(true);
@@ -181,6 +204,16 @@ export function ItemCheckButton({
         autoOpenOnEnd.current = false;
       }
     })();
+  };
+  const checkNewVersion = () => {
+    forgetFileChanged(key);
+    if (item.kind !== "file" || !item.contentHash) return runCheck();
+    setOpen(false);
+    const current = { kind: "file", documentId: item.documentId } as const;
+    void useAppStore
+      .getState()
+      .openDocument({ documentId: item.documentId }, { as: "here" })
+      .then(() => pressCheckFrom(current));
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
@@ -192,22 +225,21 @@ export function ItemCheckButton({
   useEffect(() => {
     if (!cardWanted || !pill.current) return;
     cardShown(key);
-    if (!cardAfterPress(item)) return;
+    if (!cardAfterPress(item) && !changed) return;
     anchor.current = pill.current;
     setOpen(true);
-  }, [cardWanted, key, item]);
+  }, [cardWanted, changed, key, item]);
   const shownAt = (page: number | null, quote: string) => {
     setOpen(false);
     goTo(page, quote);
   };
 
-  const health = evaluation?.health ?? null;
   const stage =
     health && !unreadable
       ? cardStageOf({
           progress,
           state: evaluation?.state ?? null,
-          wholeCheck: evaluation?.wholeCheck ?? false,
+          wholeCheck: (evaluation?.wholeCheck ?? false) && !unfinished,
           health,
           problem: problem !== null || askedFailed,
         })
@@ -220,7 +252,7 @@ export function ItemCheckButton({
             ? {
                 label: t("checks.tryAgain"),
                 testId: "file-check-try-again",
-                onClick: readProblem ? retryRead : runCheck,
+                onClick: readProblem ? retryRead : () => runCheck(),
               }
             : problem.next === "add-documents"
               ? {
@@ -260,19 +292,39 @@ export function ItemCheckButton({
           action: {
             label: t("checks.tryAgain"),
             testId: "file-check-try-again",
-            onClick: runCheck,
+            onClick: () => runCheck(),
           },
           onClose: () => setOpen(false),
         }
-      : null;
+      : changed
+        ? {
+            text: t("checks.file.changed", { name: wordFile ?? "" }),
+            action: {
+              label: t("checks.file.checkNew"),
+              testId: "file-check-new-version",
+              onClick: checkNewVersion,
+            },
+            onClose: () => {
+              forgetFileChanged(key);
+              setOpen(false);
+            },
+          }
+        : null;
   const running = progress !== null;
-  const firstOf = (places: readonly number[]) => {
-    const first = places[0];
+  const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
-      (each) => first !== undefined && each.sentence.from <= first && first < each.sentence.to,
+      (each) => each.sentence.from <= place && place < each.sentence.to,
     );
-    const mark = claim && counted.find((each) => each.checkId === claim.check.id);
-    if (mark) shownAt(mark.page, mark.text);
+    return claim && counted.find((each) => each.checkId === claim.check.id);
+  };
+  const goToNext = (row: CheckRow, places: readonly number[]) => {
+    const last = lastShown.current?.row === row ? lastShown.current.place : -1;
+    const marked = places.filter((place) => markAt(place) !== undefined);
+    const next = marked.find((place) => place > last) ?? marked[0];
+    const mark = next === undefined ? undefined : markAt(next);
+    if (next === undefined || !mark) return;
+    lastShown.current = { row, place: next };
+    shownAt(mark.page, mark.text);
   };
 
   return (
@@ -301,10 +353,11 @@ export function ItemCheckButton({
             more={!running && more ? more(() => setOpen(false)) : undefined}
             rows={health && !unreadable ? checkRows(health) : []}
             neutralCount={listKind === "workbook"}
-            onRow={listKind ? null : (_row, places) => firstOf(places)}
+            onRow={listKind ? null : goToNext}
+            canGo={(places) => places.some((place) => markAt(place) !== undefined)}
             problem={cardProblem}
             everyResult={!unreadable && file && file.marks.length > 0 ? key : null}
-            onAgain={!running && !cardProblem ? runCheck : null}
+            onAgain={!running && !cardProblem ? () => runCheck(!unfinished) : null}
           >
             {!unreadable && note}
             {!unreadable && file && file.referencesLeftOut > 0 && (
@@ -322,6 +375,19 @@ export function ItemCheckButton({
                 file={file}
                 place={place}
                 neutralCount={listKind === "workbook"}
+                second={
+                  asNote && (
+                    <button
+                      type="button"
+                      data-testid="file-check-edit-as-note"
+                      disabled={asNote.working}
+                      className={buttonStyle("secondary", "sm")}
+                      onClick={asNote.run}
+                    >
+                      {t("checks.file.editAsNote")}
+                    </button>
+                  )
+                }
                 onAsked={() => setOpen(false)}
               />
             )}

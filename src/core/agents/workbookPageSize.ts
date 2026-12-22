@@ -171,6 +171,8 @@ export function fitWorkbookTaskPage<
   drawnSentences: readonly { cell?: string }[];
   hasSentSheets: boolean;
   besideWhole: boolean;
+  /** Cuts a first row too long for its share beside the sheets, and keeps the sheets as they are. */
+  cutRowBesideSheets?: boolean;
   fitWhole: (entries: Entry[]) => Fit;
   fitBeside: (entries: Entry[]) => Fit;
   fitFull: (entries: Entry[]) => Fit;
@@ -181,7 +183,8 @@ export function fitWorkbookTaskPage<
     // A sentence or first workbook row too long for its share beside the sheets still goes whole, with its sheets in parts (#4232).
     const retryFull =
       out.sentences.length === 0 ||
-      splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length);
+      (!options.cutRowBesideSheets &&
+        splitFirstWorkbookRow(out.sentences, entries, out.consumed, out.tooLong.length));
     return retryFull ? options.fitFull(entries) : out;
   };
   const first = fitFor(options.entries);
