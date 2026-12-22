@@ -1,7 +1,7 @@
 import type { Migration } from "./types";
 
 export const migration: Migration = {
-  version: 206,
+  version: 207,
   description:
     "Remember the sentence each saved Word Citation stood on, and which Citations each saved file held (#4949)",
   sql: `

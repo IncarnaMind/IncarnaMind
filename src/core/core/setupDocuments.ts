@@ -95,6 +95,7 @@ export function setupDocuments(ctx: Stage3) {
         for (const document of moved) late.fileInBoundFolder(document.id);
         events.emit("documents.moved", moved);
       },
+      emitVaultsChanged: (notes) => events.emit("documents.moved", notes),
       emitRemoved: (ids) => {
         events.emit("documents.removed", ids);
         batches.changed(ids);

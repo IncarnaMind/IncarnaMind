@@ -12,12 +12,21 @@
  * found in the source can be highlighted where it is rendered.
  */
 import {
-  type CellRange,
-  delimiterRow,
-  hasTablePipe,
-  type TableAlign,
-  tableCellRanges,
-} from "./markdownTables";
+  bareUrl,
+  bracketPairs,
+  closingDelimiter,
+  codeSpan,
+  destination,
+  isWordCharacter,
+} from "./markdownScanners";
+import { readTableBlock, type TableAlign } from "./markdownTables";
+import {
+  createVaultInlineState,
+  isVaultDefSkipped,
+  matchVaultInline,
+  parseCalloutLead,
+  type VaultInline,
+} from "./obsidianSyntax";
 
 /** The heading marker a converted file's reader writes: a tab after the #s, which a file's own
  * text rarely has (#762). Its other lines are the file's words, never Markdown structure. */
@@ -31,6 +40,7 @@ export type Inline =
   | { kind: "link"; href: string | null; children: Inline[] }
   /** `src` as written: a path beside the file, a web address, or a `data:` URL. */
   | { kind: "image"; src: string; alt: string }
+  | VaultInline
   /** A hard line break: two spaces or a backslash at the end of a line. */
   | { kind: "break" };
 
@@ -49,10 +59,17 @@ export type Block =
   /** `section`: a "#" heading that starts a section, as the file's Units count them (core/documents/formats/text). */
   | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; inlines: Inline[]; section: boolean }
   | { kind: "paragraph"; inlines: Inline[] }
-  | { kind: "quote"; blocks: Block[] }
+  | {
+      kind: "quote";
+      blocks: Block[];
+      /** Obsidian callout (`> [!note] Title`), only when `vault: true` (#576). */
+      callout?: { type: string; title: Inline[] | null };
+    }
   | { kind: "list"; ordered: boolean; start: number; items: ListItem[] }
   /** Shown verbatim in a monospaced font: code, with its language if it names one. */
   | { kind: "verbatim"; start: number; end: number; language?: string }
+  /** Obsidian `%%` block comment, shown muted with its `%%` (#576). */
+  | { kind: "vaultCommentBlock"; start: number; end: number }
   | { kind: "table"; align: Align[]; head: Inline[][]; rows: Inline[][][] }
   /** YAML front matter at the top of the file, shown as it is. */
   | { kind: "frontMatter"; start: number; end: number }
@@ -80,7 +97,6 @@ const DEFINITION =
 const BLANK = /^[ \t]*$/;
 const ESCAPABLE = /[!-/:-@[-`{-~]/;
 const SAFE_LINK = /^(?:https?:|mailto:)/i;
-const BARE_URL = /^(?:https?:\/\/|www\.)[^\s<]+/i;
 
 function splitLines(source: string): Line[] {
   const lines: Line[] = [];
@@ -121,6 +137,7 @@ interface Context {
   source: string;
   /** Reference link definitions, by their label in lower case. */
   definitions: Map<string, string>;
+  vault: boolean;
 }
 
 /** Whether a line starts a block, so it ends a paragraph before it. */
@@ -129,14 +146,6 @@ function interrupts(text: string): boolean {
   const item = LIST_ITEM.exec(text);
   // A numbered item interrupts a paragraph only if it starts at 1, and no empty item does.
   return !!item && text.slice(item[0].length).trim() !== "" && (!item[3] || item[3] === "1");
-}
-
-/** The cells of a table row, as ranges of the source, split at "|" outside code and escapes. */
-function tableCells(line: Line): CellRange[] {
-  return tableCellRanges(line.text).map(({ start, end }) => ({
-    start: line.start + start,
-    end: line.start + end,
-  }));
 }
 
 /**
@@ -158,7 +167,7 @@ function joinLines(context: Context, lines: readonly Line[]): Inline[] {
       } else if (/ {2,}$/.test(line.text)) hard = true;
     }
     while (end > start && /[ \t]/.test(context.source[end - 1] as string)) end--;
-    inlines.push(...parseInlines(context, start, end));
+    for (const inline of parseInlines(context, start, end)) inlines.push(inline);
     if (!last) {
       // The line break: a real character of the source, shown as a space, or a hard break.
       inlines.push(hard ? { kind: "break" } : { kind: "text", start: line.end, end: line.end + 1 });
@@ -167,32 +176,53 @@ function joinLines(context: Context, lines: readonly Line[]): Inline[] {
   return inlines;
 }
 
+const isCommentFence = (line: Line) => indentOf(line.text) < 4 && line.text.trim() === "%%";
+
+/** The line that closes a vault comment block opened at line `at`, or -1. */
+function commentBlockClose(lines: readonly Line[], at: number): number {
+  if (!isCommentFence(lines[at] as Line)) return -1;
+  let close = at + 1;
+  while (close < lines.length && !isCommentFence(lines[close] as Line)) close++;
+  return close < lines.length ? close : -1;
+}
+
 /** Reference definitions ("[label]: url") anywhere outside code, which links use. */
-function readDefinitions(lines: readonly Line[]): {
+function readDefinitions(
+  lines: readonly Line[],
+  vault: boolean,
+): {
   definitions: Map<string, string>;
   at: Set<number>;
 } {
   const definitions = new Map<string, string>();
   const at = new Set<number>();
   let fence: string | null = null;
-  lines.forEach((line) => {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as Line;
+    const commentClose = vault && fence === null ? commentBlockClose(lines, i) : -1;
+    if (commentClose >= 0) {
+      i = commentClose;
+      continue;
+    }
     const marker = FENCE.exec(line.text);
     if (fence !== null) {
       if (marker && line.text.trim().startsWith(fence) && /^[`~]+$/.test(line.text.trim()))
         fence = null;
-      return;
+      continue;
     }
     if (marker) {
       fence = (marker[1] as string)[0] === "`" ? "```" : "~~~";
-      return;
+      continue;
     }
     const definition = DEFINITION.exec(line.text);
     if (definition) {
       const label = (definition[1] as string).trim().toLowerCase();
-      if (!definitions.has(label)) definitions.set(label, definition[2] as string);
+      const target = definition[2] as string;
+      if (vault && isVaultDefSkipped(label, target)) continue;
+      if (!definitions.has(label)) definitions.set(label, target);
       at.add(line.start);
     }
-  });
+  }
   return { definitions, at };
 }
 
@@ -214,13 +244,17 @@ export function sectionHeadings(blocks: readonly Block[]): Map<Block, number> {
   return headings;
 }
 
-export function parseMarkdown(source: string, options: { literal?: boolean } = {}): Block[] {
+export function parseMarkdown(
+  source: string,
+  options: { literal?: boolean; vault?: boolean } = {},
+): Block[] {
   const lines = splitLines(source);
   // A converted file's text: its reader's headings (# and a tab) and otherwise the words as they
   // are. A line starting "# ", "- ", "> " or "```" is a paragraph there, not structure (#762).
   if (options.literal) return literalBlocks(lines);
-  const { definitions, at } = readDefinitions(lines);
-  const context: Context = { source, definitions };
+  const vault = options.vault === true;
+  const { definitions, at } = readDefinitions(lines, vault);
+  const context: Context = { source, definitions, vault };
   const blocks: Block[] = [];
   let from = 0;
   // Front matter: "---" on the first line, closed by "---" or "...", holding no "#" heading
@@ -239,12 +273,12 @@ export function parseMarkdown(source: string, options: { literal?: boolean } = {
       from = close + 1;
     }
   }
-  blocks.push(
-    ...parseBlocks(
-      context,
-      lines.slice(from).filter((line) => !at.has(line.start)),
-    ),
-  );
+  for (const block of parseBlocks(
+    context,
+    lines.slice(from).filter((line) => !at.has(line.start)),
+  )) {
+    blocks.push(block);
+  }
   return blocks;
 }
 
@@ -299,6 +333,13 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
       continue;
     }
 
+    const commentClose = context.vault ? commentBlockClose(lines, index) : -1;
+    if (commentClose >= 0) {
+      blocks.push({ kind: "vaultCommentBlock", start: line.start, end: lineAt(commentClose).end });
+      index = commentClose + 1;
+      continue;
+    }
+
     const fence = FENCE.exec(text);
     if (fence) {
       const marker = fence[1] as string;
@@ -349,33 +390,16 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
       continue;
     }
 
-    const below = lines[index + 1];
-    const align = hasTablePipe(text) && below ? delimiterRow(below.text) : null;
-    if (align) {
-      const head = tableCells(line);
-      if (head.length === align.length) {
-        const rows: Inline[][][] = [];
-        index += 2;
-        while (index < lines.length) {
-          const row = lineAt(index);
-          if (BLANK.test(row.text) || !hasTablePipe(row.text) || interrupts(row.text)) break;
-          const cells = tableCells(row);
-          rows.push(
-            align.map((_, column) => {
-              const cell = cells[column];
-              return cell ? parseInlines(context, cell.start, cell.end) : [];
-            }),
-          );
-          index++;
-        }
-        blocks.push({
-          kind: "table",
-          align,
-          head: head.map((cell) => parseInlines(context, cell.start, cell.end)),
-          rows,
-        });
-        continue;
-      }
+    const table = readTableBlock(lines, index, (t) => BLANK.test(t), interrupts);
+    if (table) {
+      blocks.push({
+        kind: "table",
+        align: table.align,
+        head: table.head.map((c) => parseInlines(context, c.start, c.end)),
+        rows: table.rows.map((r) => r.map((c) => (c ? parseInlines(context, c.start, c.end) : []))),
+      });
+      index = table.next;
+      continue;
     }
 
     if (QUOTE.test(text)) {
@@ -400,7 +424,23 @@ function parseBlocks(context: Context, lines: readonly Line[]): Block[] {
         } else break;
         index++;
       }
-      blocks.push({ kind: "quote", blocks: parseBlocks(context, inside) });
+      const lead =
+        context.vault && inside[0] ? parseCalloutLead(inside[0].text, inside[0].start) : null;
+      blocks.push(
+        lead
+          ? {
+              kind: "quote",
+              callout: {
+                type: lead.type,
+                title:
+                  lead.titleEnd > lead.titleStart
+                    ? parseInlines(context, lead.titleStart, lead.titleEnd)
+                    : null,
+              },
+              blocks: parseBlocks(context, inside.slice(1)),
+            }
+          : { kind: "quote", blocks: parseBlocks(context, inside) },
+      );
       continue;
     }
 
@@ -537,102 +577,19 @@ function parseList(
   };
 }
 
-const isWordCharacter = (char: string | undefined) => !!char && /[\p{L}\p{N}]/u.test(char);
-const isSpace = (char: string | undefined) => !char || /\s/u.test(char);
-
-/** The closing delimiter for emphasis opened at `from`, or -1. */
-function closingDelimiter(source: string, delimiter: string, from: number, end: number): number {
-  if (isSpace(source[from])) return -1;
-  let at = source.indexOf(delimiter, from);
-  while (at >= 0 && at + delimiter.length <= end) {
-    const single = delimiter.length === 1;
-    const doubled = single && (source[at + 1] === delimiter || source[at - 1] === delimiter);
-    const underscoreInsideWord =
-      delimiter[0] === "_" && isWordCharacter(source[at + delimiter.length]);
-    if (at > from && !isSpace(source[at - 1]) && !doubled && !underscoreInsideWord) return at;
-    at = source.indexOf(delimiter, at + delimiter.length);
-  }
-  return -1;
-}
-
-/** The `]` closing a bracket opened at `open`, with brackets inside balanced, or -1. */
-function closingBracket(source: string, open: number, end: number): number {
-  let depth = 0;
-  for (let at = open; at < end; at++) {
-    const char = source[at];
-    if (char === "\\") at++;
-    else if (char === "[") depth++;
-    else if (char === "]" && --depth === 0) return at;
-  }
-  return -1;
-}
-
-/** A link's destination after "](": up to its ")", with parentheses inside balanced. */
-function destination(
-  source: string,
-  open: number,
-  end: number,
-): { href: string; close: number } | null {
-  let at = open;
-  while (at < end && /[ \t]/.test(source[at] as string)) at++;
-  if (source[at] === "<") {
-    const close = source.indexOf(">", at);
-    if (close < 0 || close >= end) return null;
-    const after = source.indexOf(")", close);
-    return after >= 0 && after < end ? { href: source.slice(at + 1, close), close: after } : null;
-  }
-  let depth = 0;
-  const from = at;
-  for (; at < end; at++) {
-    const char = source[at] as string;
-    if (char === "\\") at++;
-    else if (char === "(") depth++;
-    else if (char === ")") {
-      if (depth === 0) break;
-      depth--;
-    } else if (/\s/.test(char)) break;
-  }
-  const href = source.slice(from, at);
-  // An optional title, then the ")".
-  const close = source.indexOf(")", at);
-  if (close < 0 || close >= end) return null;
-  const between = source.slice(at, close).trim();
-  if (between && !/^(?:"[^"]*"|'[^']*'|\([^)]*\))$/.test(between)) return null;
-  return { href, close };
-}
-
-/** A web address written as it is, without the punctuation after it. */
-function bareUrl(source: string, at: number, end: number): number {
-  const match = BARE_URL.exec(source.slice(at, end));
-  if (!match) return -1;
-  let url = match[0];
-  // Trailing punctuation, and a ")" with no "(" in the address, end a sentence, not the address.
-  for (;;) {
-    const trimmed = url.replace(/[.,:;!?"'*_~]+$/, "");
-    if (
-      trimmed.endsWith(")") &&
-      (trimmed.match(/\(/g) ?? []).length < (trimmed.match(/\)/g) ?? []).length
-    ) {
-      url = trimmed.slice(0, -1);
-      continue;
-    }
-    url = trimmed;
-    break;
-  }
-  return url.length > 0 ? at + url.length : -1;
-}
-
 /** Parses inline Markdown only (emphasis, code, links, images, escapes), keeping block prefixes as literal text (#3918). */
 export function parseInlineMarkdown(source: string): Inline[] {
-  return parseInlines({ source, definitions: new Map() }, 0, source.length);
+  return parseInlines({ source, definitions: new Map(), vault: false }, 0, source.length);
 }
 
 /** Parses the inline Markdown in `source` from `start` to `end`. */
 function parseInlines(context: Context, start: number, end: number): Inline[] {
-  const { source } = context;
+  const { source, vault } = context;
   const inlines: Inline[] = [];
   let textStart = start;
   let at = start;
+  let brackets: Map<number, number> | null = null;
+  const vaultState = vault ? createVaultInlineState() : null;
   const flush = (upTo: number) => {
     if (textStart < upTo) inlines.push({ kind: "text", start: textStart, end: upTo });
   };
@@ -648,21 +605,29 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     }
 
     if (char === "`") {
-      let run = 1;
-      while (source[at + run] === "`") run++;
-      const fence = "`".repeat(run);
-      let close = source.indexOf(fence, at + run);
-      while (close >= 0 && source[close + run] === "`")
-        close = source.indexOf(fence, close + run + 1);
-      if (close >= 0 && close + run <= end) {
+      const { ticks, close } = codeSpan(source, at, end);
+      if (close >= 0) {
         flush(at);
-        inlines.push({ kind: "code", start: at + run, end: close });
-        at = close + run;
+        inlines.push({ kind: "code", start: at + ticks, end: close });
+        at = close + ticks;
         textStart = at;
       } else {
-        at += run;
+        at += ticks;
       }
       continue;
+    }
+
+    if (vaultState) {
+      const hit = matchVaultInline(source, at, end, vaultState, (s, e) =>
+        parseInlines(context, s, e),
+      );
+      if (hit) {
+        flush(at);
+        inlines.push(hit.inline);
+        at = hit.next;
+        textStart = at;
+        continue;
+      }
     }
 
     if (char === "*" || char === "_" || (char === "~" && source[at + 1] === "~")) {
@@ -731,8 +696,9 @@ function parseInlines(context: Context, start: number, end: number): Inline[] {
     if (char === "[" || (char === "!" && source[at + 1] === "[")) {
       const image = char === "!";
       const open = image ? at + 1 : at;
-      const closeBracket = closingBracket(source, open, end);
-      if (closeBracket >= 0) {
+      brackets ??= bracketPairs(source, start, end);
+      const closeBracket = brackets.get(open);
+      if (closeBracket !== undefined) {
         let href: string | undefined;
         let after = closeBracket + 1;
         if (source[closeBracket + 1] === "(") {
