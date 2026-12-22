@@ -32,7 +32,7 @@ import type { DecorationSet } from "@tiptap/pm/view";
 import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
-import { everySentence } from "../../src/core/answers/checks/sentences";
+import { everySentence, markedSentences } from "../../src/core/answers/checks/sentences";
 import {
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
@@ -58,6 +58,7 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { offersFixSentence } from "../../src/renderer/src/fixSentence";
 import { askVerdictOf, cutSentence } from "../../src/renderer/src/unsupportedFixes";
 import { checkWithParts } from "../../src/shared/claimParts";
+import { checkForFootnote } from "../../src/shared/footnoteChecks";
 import { INLINE_NODE } from "../../src/shared/sentences";
 
 stubEditorDom();
@@ -142,6 +143,8 @@ const said = (text: string, attrs?: ClaimCheckAttributes): JSONContent => ({
   text,
   ...(attrs && { marks: [{ type: CLAIM_CHECK_MARK, attrs }] }),
 });
+/** A footnote's sentence with a check of its own. */
+const noted = (text: string, attrs: ClaimCheckAttributes) => said(text, checkForFootnote(attrs));
 const footnote = (id: string, ...content: JSONContent[]): JSONContent => ({
   type: FOOTNOTE_NODE,
   attrs: { id },
@@ -179,7 +182,7 @@ function editorWith(content: JSONContent[]) {
 const reported = ({ before, after, first, second }: Words) =>
   editorWith([
     said(before, check("body", before + INLINE_NODE)),
-    footnote("one", said(first, check("note", first)), said(second)),
+    footnote("one", noted(first, check("note", first)), said(second)),
     said(after),
   ]);
 
@@ -272,11 +275,50 @@ describe.each([
     ]);
   });
 
+  // protects=a result an earlier version wrote on the footnotes in a sentence says nothing of what they say, with that sentence as it was or edited since (#4978); fails_when=the footnote shows the body's result as its own
+  test("shows no result made for the sentence around it", () => {
+    const { editor, fragment } = editorWith([
+      said(words.before),
+      footnote("one", said(words.first), said(words.second)),
+      said(words.after),
+    ]);
+    const type = editor.schema.marks[CLAIM_CHECK_MARK];
+    if (!type) throw new Error("No check mark.");
+    const { pos, text } = noteOf(editor);
+    const written = editor.state.tr;
+    written.doc.nodesBetween(1, pos + text.length + 1, (node, at) => {
+      if (node.isText)
+        written.addMark(at, at + node.nodeSize, type.create(check("body", words.before)));
+    });
+    editor.view.dispatch(written);
+    const states = () => ({
+      window: shownClaims(editor.state).map(({ check: { id }, footnote: at }) => [id, at]),
+      core: markedSentences(fragment).map(({ check: { id }, element }) => [id, element.nodeName]),
+      toCheck: noteHealth(editor.state.doc, {
+        claims: shownClaims(editor.state),
+        citationCheck: (attributes) => attributes.check,
+        skipped: new Set(),
+        unexamined: new Set(),
+      }).toCheck.filter((at) => at > pos && at < pos + text.length + 2),
+    });
+    expect(states()).toEqual({
+      window: [["body", undefined]],
+      core: [["body", "paragraph"]],
+      toCheck: [pos + 1, expect.any(Number)],
+    });
+    editor.view.dispatch(editor.state.tr.removeMark(1, pos, type));
+    expect(states()).toEqual({
+      window: [],
+      core: [],
+      toCheck: [pos + 1, expect.any(Number)],
+    });
+  });
+
   // protects=cutting a footnote's only sentence takes the footnote and nothing of the page (#4978); fails_when=its paragraph goes with it
   test("is cut without the paragraph it is in", () => {
     const { editor } = editorWith([
       said(words.before),
-      footnote("one", said(words.first, check("note", words.first))),
+      footnote("one", noted(words.first, check("note", words.first))),
     ]);
     cutSentence(editor, claim(editor, "note"));
     expect(noteOf(editor).pos).toBe(-1);
@@ -372,6 +414,13 @@ test("its words are placed by the footnote's own id", () => {
       occurrence: 0,
     }),
   ).toMatchObject({ from: sentence.from, to: sentence.to, footnote: pos });
+});
+
+// protects=words from a footnote on into the page are no one place's, so no edit takes them (#4978); fails_when=the footnote's words alone are taken for all of them
+test("a selection that leaves the footnote is none to edit", () => {
+  const { editor } = reported(EN);
+  const { pos, text } = noteOf(editor);
+  expect(selectionForEdit(editor.state, { from: pos + 1, to: pos + text.length + 4 })).toBeNull();
 });
 
 test("a Citation of the sentence goes before its stop, not after the footnote's number", () => {

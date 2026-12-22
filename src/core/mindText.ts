@@ -58,6 +58,7 @@ import {
   readTableBinding,
   sameBinding,
 } from "../shared/figureRuns";
+import { madeForFootnote } from "../shared/footnoteChecks";
 import { type MessageKey, type MessageParams, translate } from "../shared/i18n";
 import { withoutInertBrackets } from "../shared/inertBrackets";
 import { citationLocation } from "../shared/locations";
@@ -1266,7 +1267,8 @@ function readInline(
           const ai =
             options.review !== undefined &&
             (options.wholeAnswerAi === true || GENERATED_MARK in attributes);
-          const checkId = readClaimCheck(countingCheckOf(attributes)?.attrs)?.id;
+          const check = readClaimCheck(countingCheckOf(attributes)?.attrs);
+          const checkId = inFootnote && !madeForFootnote(check) ? undefined : check?.id;
           const sentenceCheck =
             checkId === undefined ? undefined : options.sentenceChecks?.get(checkId);
           addText(content, {

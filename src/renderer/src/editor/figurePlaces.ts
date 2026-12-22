@@ -16,6 +16,7 @@ import { detectLanguage } from "../../../core/documents/textLanguage";
 import { readChart } from "../../../shared/charts";
 import { storedCheck } from "../../../shared/claimChecks";
 import { type FigureContext, figureContextOf, figureLanguageTag } from "../../../shared/figures";
+import { checkForFootnote } from "../../../shared/footnoteChecks";
 import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
 /** How a sentence writes its numbers, as the check read it (the core's `documentFigureContext`). */
@@ -102,7 +103,8 @@ export function writeSentenceCheck(
   span: FigurePlace,
   check: ClaimCheckAttributes,
 ): void {
-  const stored = storedCheck(check);
+  const ofFootnote = tr.doc.resolve(span.from).parent.type.name === FOOTNOTE_NODE;
+  const stored = storedCheck(ofFootnote ? checkForFootnote(check) : check);
   const owner = tr.doc.nodeAt(span.from);
   if (span.node && owner?.type.name === CHART_NODE) {
     tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: stored });

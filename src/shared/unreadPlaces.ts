@@ -7,7 +7,7 @@ import * as Y from "yjs";
 import { FOOTNOTE_NODE, WORD_ATOM_NODE } from "../core/api";
 import { claimSentenceFrame } from "./claimSentences";
 import { type InlineTextPiece, nodePiece, SAYS } from "./inlineText";
-import { namesASource, readNote } from "./noteSources";
+import { isOnlyASource, readNote } from "./noteSources";
 import { saidIn } from "./saidIn";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { type UnreadPlaceKind, unreadKindOf } from "./unreadKinds";
@@ -60,7 +60,7 @@ function placeOf(node: PlaceNode, around?: string): UnreadPlace | null {
   // A drawing's label is its alt text, which isn't on the page, and a note's is its number.
   const isNote = kind === "footnote" || kind === "endnote";
   const own = kind === "textBox" || isNote ? atom.text : atom.text || atom.label;
-  if (showsPrompt(atom) || (isNote && namesASource(own))) return null;
+  if (showsPrompt(atom) || (isNote && isOnlyASource(own))) return null;
   const words =
     saidIn(own) ?? (around !== undefined && saidIn(around) !== null ? own.trim() : null);
   return words === null ? null : { kind, at, words };

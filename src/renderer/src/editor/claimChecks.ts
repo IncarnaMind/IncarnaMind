@@ -45,6 +45,7 @@ import {
   workedOutOf,
 } from "../../../shared/claimChecks";
 import { firstReadingOf } from "../../../shared/claimParts";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
 import {
   type InlineTextPiece,
   inlineRange,
@@ -294,7 +295,8 @@ function ownChecksOf(block: ProseMirrorNode): readonly BlockCheck[] {
         ? checkOf(child.attrs[CLAIM_CHECK_MARK])
         : null;
     // As the core reads marks: a blank space never stretches one over the next sentence (#3541).
-    if (check && !(child.isText && child.text?.trim() === "")) {
+    const counts = block.type.name !== FOOTNOTE_NODE || madeForFootnote(check);
+    if (check && counts && !(child.isText && child.text?.trim() === "")) {
       const seen = found.get(check.id);
       if (seen) seen.to = to;
       else found.set(check.id, { check, from, to });

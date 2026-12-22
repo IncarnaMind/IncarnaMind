@@ -59,7 +59,11 @@ export function footnotePlaces(
         return;
       }
       const inTable = table || node.type.name === "table";
-      if (inTable && readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE])) return;
+      if (
+        readTableBinding(node.attrs[ANALYSIS_TABLE_ATTRIBUTE]) &&
+        (input.tableKept?.(node) ?? true)
+      )
+        return;
       node.forEach((child, offset) => {
         walk(child, pos + 1 + offset, inTable);
       });

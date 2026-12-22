@@ -20,6 +20,7 @@
  */
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readClaimCheck } from "../../../shared/claimChecks";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
 import { CLAIM_CHECK_MARK, FOOTNOTE_NODE, GENERATED_MARK } from "../../api";
 import type { Places } from "../../documents/formats/docxImport";
 import { elements, type XmlElement } from "../../documents/formats/xml";
@@ -91,8 +92,10 @@ export const failedOn = ({ sentence, noted = [] }: Token): FailedSentence[] =>
 const checkIn = (
   node: NodeJSON,
   checks: ReadonlyMap<string, FailedSentence> | undefined,
+  inFootnote = false,
 ): FailedSentence | undefined => {
   const mark = node.marks?.find(({ type }) => type === CLAIM_CHECK_MARK);
+  if (inFootnote && !madeForFootnote(mark?.attrs)) return undefined;
   return mark && checks?.get(readClaimCheck(mark.attrs)?.id ?? "");
 };
 
@@ -268,7 +271,7 @@ export function currentTokens(
       const mark = tokens[first];
       if (mark && node.type === FOOTNOTE_NODE)
         mark.noted = [
-          ...new Set((node.content ?? []).flatMap((each) => checkIn(each, checks) ?? [])),
+          ...new Set((node.content ?? []).flatMap((each) => checkIn(each, checks, true) ?? [])),
         ];
     }
   }

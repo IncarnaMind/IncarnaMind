@@ -65,6 +65,8 @@ describe("the places a check doesn't read", () => {
       footnote("Works cost £2.1 million. See annex.pdf. The council agreed."),
       1,
     ],
+    ["a fact with its source", footnote("Fares rose 7% in May, Harbour office, p. 4."), 0],
+    ["a Chinese fact with its source", footnote("工程费用为210万元，见附件.pdf。"), 0],
     ["a footnote with a link", footnote("See https://harbour.example/2026/annual-7."), 0],
     ["a footnote with a page", footnote("Harbour office, 2019, pp. 12–14."), 0],
     ["a footnote with a report's number", footnote("Report NE-2291 (2026), p. 4."), 0],

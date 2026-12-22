@@ -1868,6 +1868,10 @@ describe.each(["en", "zh-CN"] as const)(
       const openNoteOne = language === "zh-CN" ? "公开脚注一。" : "Open footnote one.";
       const openNoteThree = language === "zh-CN" ? "公开脚注三。" : "Open footnote three.";
 
+      const ofNote = checkMark([], "noted", "contradicted", confidentialNote, {
+        says: "Commentary 919 is wrong.",
+        judgedWith: { footnote: "1" },
+      });
       const noteBlocks: JSONContent[] = [
         paragraph(text("First point."), {
           type: FOOTNOTE_NODE,
@@ -1878,7 +1882,7 @@ describe.each(["en", "zh-CN"] as const)(
           type: FOOTNOTE_NODE,
           attrs: { id: randomUUID() },
           content: [
-            text(`${confidentialNote} `),
+            text(`${confidentialNote} `, [ofNote]),
             citationNode(fx.secretDoc, "found", fx.secretQuote),
           ],
         }),
@@ -1925,7 +1929,7 @@ describe.each(["en", "zh-CN"] as const)(
             if (child instanceof Y.XmlElement && child.nodeName === FOOTNOTE_NODE) {
               child.delete(0, child.length);
               const tNode = new Y.XmlText();
-              tNode.insert(0, `${confidentialNote} `);
+              tNode.insert(0, `${confidentialNote} `, { claimCheck: ofNote.attrs });
               const cite = new Y.XmlElement("citation");
               for (const [k, v] of Object.entries(
                 citationNode(fx.secretDoc, "found", fx.secretQuote).attrs ?? {},
@@ -1942,10 +1946,17 @@ describe.each(["en", "zh-CN"] as const)(
       // Positive control before walling: footnote commentary exports normally.
       const openMd = decode((await fx.core.exportMind(mind.id, { format: "markdown" })).data);
       expect(openMd).toContain(confidentialNote);
+      const commented = { commentFailedChecks: true };
+      const word = [mind.id, imported.mindId];
+      for (const id of word)
+        expect((await inspectDocx(fx.core, id, commented)).part("word/comments.xml")).not.toBe("");
 
       const folder = await fx.wallSecret();
       const keptInside =
         language === "zh-CN" ? "仅在“机密文件夹”内使用" : "Kept inside Private Folder";
+
+      for (const id of word)
+        expect((await inspectDocx(fx.core, id, commented)).part("word/comments.xml")).toBe("");
 
       // 1. Native Word (numbered and APA): entire footnote #2 body withheld; 3 sequential footnotes with no gap.
       for (const style of ["numbered", "apa"] as const) {

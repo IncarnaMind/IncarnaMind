@@ -1562,7 +1562,9 @@ export function ClaimCard({
   // An unsupported sentence keeps the nearest line when it says something different (#770).
   const differs = state === "unsupported" && check.evidence !== null;
   const editsFootnote =
-    claim.footnote !== undefined && (state === "contradicted" || state === "unsupported");
+    editor.isEditable &&
+    claim.footnote !== undefined &&
+    (state === "contradicted" || state === "unsupported");
   // The writer's own view gives what the Documents hold on it as its part's row (#3322).
   const ownView = state === "own-view";
   const partRows = ownView && check.parts?.length ? check.parts : claimPartRows(check);
