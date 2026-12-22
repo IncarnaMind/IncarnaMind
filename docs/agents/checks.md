@@ -28,13 +28,14 @@ Every push to `main` runs typecheck, lint and all eight unit test shards. A fail
 | Job | What it checks |
 |---|---|
 | Packaged app (macOS) | Ad-hoc signed: every engine module loads the way the app runs it (#1239), the real OCR reads upright and rotated scans (#1819), the real speech engine and model transcribe a meeting, and every other packaged spec below runs. In the same job (even when an earlier packaged step fails), **The sweep and the OS sandbox (macOS)** runs the tests of the sweep and the Seatbelt profile, which run only on macOS (`INCARNAMIND_TEST_ATTACH_VOLUME=1` lets the sandbox test attach a disk image; it is off by default, so a local run never mounts anything) |
-| Packaged app (Windows) | `npm run check:package`; the engines load; speech runs on the app's own ONNX Runtime library (#2152); an outside agent connects; secrets are kept; the first start adds the app to the login items (#3758); and, before packaging, the unit tests of how a write to Claude Code's own settings is known as Windows spells it (8.3 names, dots at a name's end, streams), which the Linux shards can't try (#3653) |
+| Packaged app (Windows) | `npm run check:package`; the engines load; speech runs on the app's own ONNX Runtime library (#2152); an outside agent connects; secrets are kept; the first start adds the app to the login items (#3758); a new User's first hour in English and Chinese (`firstHourJourney.packaged.ts`: first run, files, an Answer, Check, export, a meeting, quit, start again); and, before packaging, the unit tests of how a write to Claude Code's own settings is known as Windows spells it (8.3 names, dots at a name's end, streams), which the Linux shards can't try (#3653) |
+| Smoke specs (Windows) | A new User's way to a checked Word file, about 30 minutes: the first run, adding files, linking a folder, a Note, Check, a file's check, export to Word, a failed save, an outside AI's edit and Settings › AI. The specs are listed in `nightly.yml`; the rest of the suite runs there before a release ([the Windows sweep](#the-windows-sweep-before-a-release)) |
 | Packaged app (Linux) | The engines load, an outside agent connects, and the first start adds the app to the login items (#3758) |
 | Packaged startup, quit and updates (Windows) | One instance, startup, quitting and the update between two packaged versions (below) |
 | OS sandbox and bundled Python (Linux) | The OS sandbox's tests, with the sandbox required to start (the unit shards' newer image can't start it, so they skip them); and the Python and pandas the app bundles |
 | A red night shows itself | Keeps the "Nightly is red" issue true (below) |
 
-No check runs the smoke specs on macOS or Windows: run the ones a change needs there with [Run named specs](#run-named-specs).
+No check runs the smoke specs on macOS, nor more than that small set on Windows: run the ones a change needs there with [Run named specs](#run-named-specs).
 
 **Packaged startup, quit and updates** packages one built main twice, at the old and updated versions in `tests/fixtures/lifecycle-versions.json`, and checks both hold the same main before it runs the specs. Only these test packages start through `e2e/lifecycleMain.cjs`, which loads the test fixtures before the unchanged main; release builds keep `out/main/index.js`. Every launch gets temporary home and app-data folders, and cleanup touches only processes with the run's own tag. Installers and native dialogs are still fixtures.
 
@@ -83,7 +84,7 @@ node scripts/run-specs.mjs --os macos --repeat 3 e2e/undoPill.spec.ts e2e/scans.
   - On a failure it downloads the results to `test-results/specs-<os>-<run>/`. Read them before your next local Playwright run, which clears `test-results/`.
   - Every test's trace, video and window picture is kept, passed or not, in the `specs-<os>-<run id>` artifact for 7 days: `npx playwright show-trace <trace-….zip>`.
   - The recording slows the app a little, so a feel check time that fails only here is worth one run in CI before you chase it.
-- **Limits:** one run per branch and system at a time; a new dispatch cancels the one still going. macOS runners are few and the Nightly shares them, so ask for macOS only for what needs it. A run stops after 45 minutes. A green run here doesn't replace the pull request's checks.
+- **Limits:** one run per branch and system at a time; a new dispatch cancels the one still going. macOS runners are few and the Nightly shares them, so ask for macOS only for what needs it. A run stops after 70 minutes: on Windows `noteQuestions.spec.ts` alone takes about 47. A green run here doesn't replace the pull request's checks.
 
 A spec, here or on your computer, runs only on a test build made in your own worktree right before the run (`npx electron-vite build --mode test`), never on an `out/` you didn't just build. Any other build ignores the fakes, so a Meeting would record with the real microphone and download the real speech model; the launchers refuse to start one (#2941).
 
@@ -174,6 +175,10 @@ A new kind of object needs a menu (`registerMenu`) and a stage in the e2e (how t
 **Before a release,** try each first-class provider (ADR-0019) by hand once, with the cheapest model that answers: the ChatGPT plan (through the ChatGPT test profile below), Anthropic, OpenAI, Google, OpenRouter, Ollama (a local model and a cloud model), and, for mainland China, DeepSeek, Qwen (Alibaba Cloud Model Studio) and SiliconFlow. The `support` field in `src/core/providers/catalog/providers.ts` says which are first-class. Best-effort providers (Mistral, xAI, Kimi, GLM and an OpenAI-compatible server) have no release check. Models differ in how they follow instructions, cite and format, so this pass is where a problem with one provider shows up; file each as an issue.
 
 Before each release tag, also try the Copilot plan's sign-in through IncarnaMind's own GitHub app (#876), with a real GitHub account that has a Copilot plan, in a temporary home and data folder: sign in with the device code, see the models the plan lists, ask a Question and check the Answer cites, and watch the sign-in renew. A plan holder told "no Copilot plan" (GitHub answering `no_copilot_access`) means the check failed. #876 stays open until this check has run once.
+
+### The Windows sweep before a release
+
+`gh workflow run windows-sweep.yml --ref main` runs every smoke spec once on Windows, in 20 batches of about 25 minutes, six at a time. Run it before the release tag. Each batch's traces and videos are in its `specs-windows-sweep-<batch>-<run id>` artifact for 7 days. A few tests fail now and then on these slow machines (#1741): run a red one again with `node scripts/run-specs.mjs --os windows --repeat 3 e2e/<name>.spec.ts:<line>` before you call it a fault. What the first sweep found is in #4983.
 
 ### The upgrade pass before a release
 

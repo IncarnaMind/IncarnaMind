@@ -15,7 +15,7 @@
  * open and the Search scope, as the in-app assistant is given them. The line names the Document in
  * front; the rest waits in the request. Only what the asked agent can read now is named or kept.
  */
-import type { MessageKey, MessageParams } from "../../shared/i18n/types";
+import type { MessageKey } from "../../shared/i18n/types";
 import { parseLocation } from "../../shared/locations";
 import { mindName, quotedName, quoteOf as shortQuote } from "../../shared/naming";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
@@ -38,10 +38,9 @@ import {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { parseSearchScope } from "../scope";
 import { buildDeckEditRequest } from "./askDeckEdit";
+import { type Say, verdictOf, type WhereOf, whereWords } from "./askWhere";
 import { frontLinkFor, promptLinkFor } from "./clients";
 import type { RequestFixQuote, RequestNamed } from "./requests";
-
-type Say = (key: MessageKey, params?: MessageParams) => string;
 
 export interface AgentAskOptions {
   /** The agents the User can ask about this Note now (`createAgents().askable`). */
@@ -68,10 +67,9 @@ export interface AgentAskOptions {
   ): AgentRequest;
   /** The User asked this agent to check the Note (`createAgents().askedToCheck`, #3622). */
   askedToCheck(pairingId: string, mindId: string): void;
-  /**
-   * The file an outside agent handed over that the Note checks (#3412), with where in it the check
-   * a fix names is; null for a Note that checks none.
-   */
+  /** Where in the file a check's results are, by id: "slide 4". */
+  whereIn(mindId: string): WhereOf;
+  /** The file an outside agent handed over that the Note checks (#3412); null for a Note that checks none. */
   handedFile(mindId: string): HandedFileAsked | null;
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
@@ -121,8 +119,6 @@ export interface HandedFileAsked {
     | { kind: "note"; mindId: string; own: boolean; folderId: string | null }
     | { kind: "deletedNote"; folderId: string; title: string }
     | { kind: "text"; folderId: string };
-  /** Where in the file the claim a check result is on stands ("slide 4"); null when unknown. */
-  whereOf(checkId: string | null): string | null;
 }
 
 /** A request to the User's AI: the line they send, and what waits for the agent (null: nothing). */
@@ -133,8 +129,6 @@ export interface AgentRequestText {
   named?: RequestNamed;
   sentences: AgentRequest["sentences"];
 }
-
-const verdictOf = (asked: AskedSentence, say: Say) => say(`agents.ask.verdict.${asked.verdict}`);
 
 /** What the Documents say instead, for a sentence its check found a quote against (#3383). */
 const quoteOf = (asked: AskedSentence, say: Say) =>
@@ -185,6 +179,7 @@ export function agentRequest(
   meeting?: { transcriptId: string; propose: boolean; writeup?: string | null },
   file?: HandedFileAsked | null,
   looking: Looking = NOTHING_IN_SIGHT,
+  whereOf: WhereOf = () => null,
 ): AgentRequestText {
   if (ask.kind === "question" && note === null) {
     return questionRequest(null, ask.text, looking, say);
@@ -193,7 +188,7 @@ export function agentRequest(
   const title = quotedName(note.title);
   const named = { title, mindId: note.mindId };
   if (file && (ask.kind === "fix" || ask.kind === "note" || ask.kind === "question")) {
-    return fileRequest(file, note.mindId, ask, say);
+    return fileRequest(file, note.mindId, ask, whereOf, say);
   }
   const ofFile = fileCheckIdOf(note.mindId) !== null;
   switch (ask.kind) {
@@ -241,6 +236,7 @@ export function agentRequest(
         const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
           say(`agents.ask.request.${words}`, {
             ...named,
+            where: ofFile ? whereWords(whereOf, only, say) : "",
             sentence: quotedName(only.sentence),
             verdict: verdictOf(only, say),
             quote: quoteSlot(only, 0),
@@ -258,8 +254,9 @@ export function agentRequest(
           count: ask.sentences.length,
           sentences: ask.sentences
             .map((each, at) =>
-              say("agents.ask.request.fixAll.item", {
+              say(`agents.ask.request.${ofFile ? "fixMyFile" : "fixAll"}.item`, {
                 n: at + 1,
+                where: ofFile ? whereWords(whereOf, each, say) : "",
                 sentence: quotedName(each.sentence),
                 verdict: verdictOf(each, say),
                 quote: quoteSlot(each, at),
@@ -391,6 +388,7 @@ function fileRequest(
   file: HandedFileAsked,
   checkedIn: string,
   ask: Extract<AgentAsk, { kind: "fix" | "note" | "question" }>,
+  whereOf: WhereOf,
   say: Say,
 ): AgentRequestText {
   const title = quotedName(file.title);
@@ -421,16 +419,12 @@ function fileRequest(
     sentence: each.sentence,
     checkId: each.checkId ?? null,
   }));
-  const whereOf = (asked: AskedSentence) => {
-    const where = file.whereOf(asked.checkId ?? null);
-    return where ? say("agents.ask.request.fixFile.where", { where }) : "";
-  };
   const [only] = ask.sentences;
   if (only && ask.sentences.length === 1) {
     const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
       say(words.fix, {
         ...named,
-        where: whereOf(only),
+        where: whereWords(whereOf, only, say),
         sentence: quotedName(only.sentence),
         verdict: verdictOf(only, say),
         quote: quoteSlot(only, 0),
@@ -450,7 +444,7 @@ function fileRequest(
         .map((each, at) =>
           say("agents.ask.request.fixFile.item", {
             n: at + 1,
-            where: whereOf(each),
+            where: whereWords(whereOf, each, say),
             sentence: quotedName(each.sentence),
             verdict: verdictOf(each, say),
             quote: quoteSlot(each, at),
@@ -839,6 +833,7 @@ export function createAgentAsk(options: AgentAskOptions) {
                   : undefined,
                 note ? options.handedFile(note.mindId) : null,
                 looking,
+                note && gatedAsk.kind === "fix" ? options.whereIn(note.mindId) : undefined,
               );
       // Kept before the link opens: the User can send the line the moment the agent's app shows it.
       if (request !== null || named !== undefined) {

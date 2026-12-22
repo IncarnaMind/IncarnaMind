@@ -231,3 +231,10 @@ function leftHeading(row: readonly string[], covered: readonly boolean[], column
   while (at >= 0 && covered[at] === true) at--;
   return at >= 0 ? (row[at] ?? "").trim() : "";
 }
+
+/** Whether a line names a table or a picture by its number, as "Table 2" and "表2" do. */
+export const isCaption = (text: string): boolean =>
+  /^(?:table|figure|fig\.|表|图)\s*\d/i.test(text);
+
+export const median = (values: readonly number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];

@@ -106,12 +106,42 @@ jobs:
           # This runner is thrown away after the job: the login item's check may change its login
           # items (e2e/packaged/openAtLogin.packaged.ts).
           INCARNAMIND_LOGIN_ITEMS_ON_THROWAWAY_RUNNER: "1"
+      # The runner's screen is 1024 wide, narrower than any width the journey asks for.
+      - name: A screen as large as a laptop's
+        if: ${{ !cancelled() }}
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      # The models are the ones the speech check above restored or downloaded.
+      - name: A new User's first hour in the packaged app
+        if: ${{ !cancelled() }}
+        run: npm run test:packaged -- firstHourJourney.packaged.ts
+        env:
+          INCARNAMIND_MODEL_CACHE: ${{ runner.temp }}\incarnamind-packaged-models
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: packaged-windows
-          path: test-results/
+          path: |
+            test-results/
+            !test-results/first-hour-tmp/
           retention-days: 7
+
+  # The way of a new User on Windows, from the first run to a checked Word file. The Linux shards
+  # above can't see what only Windows does: its file locks, PowerShell, window buttons and fonts
+  # (#4983). Every spec there takes 8 hours, so the rest runs before a release (windows-sweep.yml).
+  specs-windows:
+    name: Smoke specs (Windows)
+    uses: ./.github/workflows/specs.yml
+    with:
+      os: windows
+      batch: -nightly
+      specs: >-
+        e2e/onboarding.spec.ts e2e/smoke.spec.ts e2e/firstRunWalk.spec.ts
+        e2e/firstRunYourAi.spec.ts e2e/newcomerPath.spec.ts e2e/addedDocuments.spec.ts
+        e2e/linkedFolders.spec.ts e2e/fileCheck.spec.ts e2e/checkButton.spec.ts
+        e2e/noteCheckCard.spec.ts e2e/foundPassageCitation.spec.ts e2e/verifyWithOwnAi.spec.ts
+        e2e/checkInConversation.spec.ts e2e/agentsSettings.spec.ts e2e/settings.spec.ts
+        e2e/export.spec.ts e2e/exportChecks.spec.ts e2e/savedWordFile.spec.ts
+        e2e/failedWrite.spec.ts e2e/aiWriteUndo.spec.ts e2e/lazyStartup.spec.ts
 
   packaged-linux:
     name: Packaged app (Linux)
@@ -251,7 +281,7 @@ jobs:
   # when every nightly is green again. Only a night the schedule started on main reports.
   red-night:
     name: A red night shows itself
-    needs: [ci, packaged-macos, packaged-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos]
+    needs: [ci, packaged-macos, packaged-windows, specs-windows, packaged-linux, lifecycle-windows, sandbox-and-python-linux, acp-real-macos]
     if: ${{ always() && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.repository == 'IncarnaMind/IncarnaMind' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

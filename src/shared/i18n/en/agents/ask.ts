@@ -116,7 +116,8 @@ export const messages = {
   "agents.ask.request.fixFileAll":
     "In IncarnaMind, the check of the file you handed over, {title} (version {version}, from {path}), says these {count} need a look:\n\n{sentences}\n\nFix each of them in the file from my Documents, change nothing else, and hand the file over again with hand_over_file.",
   "agents.ask.request.fixMyFile":
-    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
+    "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says this sentence {verdict}:\n\n{where}{sentence}{quote}\n\nGive me that sentence corrected from my Documents, here in chat. Don’t change the file, and don’t write a new one: I put the sentence in it myself. If my Documents don’t say enough to correct it, tell me so.",
+  "agents.ask.request.fixMyFile.item": "{n}. {where}This sentence {verdict}: {sentence}{quote}",
   "agents.ask.request.fixMyFileAll":
     "In IncarnaMind, the check of my file {title} (mindId: {mindId}) says these {count} sentences need a look:\n\n{sentences}\n\nGive me each of them corrected from my Documents, here in chat, under the same numbers. Don’t change the file, and don’t write a new one: I put the sentences in it myself. Where my Documents don’t say enough to correct one, tell me so.",
   "agents.ask.request.fixWordDeletedNote":

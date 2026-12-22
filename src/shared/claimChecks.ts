@@ -61,7 +61,7 @@ import { parseLocation } from "./locations";
 import { isRecord } from "./record";
 import { keepScanFields, readScanFields, withPageConfirmed } from "./scanConfirmed";
 import { folderScope, hasSearchScope, sameScope } from "./searchScope";
-import { comparableCheckSentence, comparableSentence, isClaim } from "./sentences";
+import { comparableCheckSentence, comparableSentence, hasWords, isClaim } from "./sentences";
 
 /**
  * The most sentences with Citations one write of the assistant's had checked before its reply
@@ -1363,7 +1363,7 @@ export function checkedSentence(input: {
   if (input.kept) return { kind: "kept" };
   if (
     input.skipped ||
-    (input.allLines ? !/[\p{L}\p{N}]/u.test(input.text) : !input.hasFigures && !isClaim(input.text))
+    (input.allLines ? !hasWords(input.text) : !input.hasFigures && !isClaim(input.text))
   )
     return { kind: "not-claim" };
   return { kind: "to-check", fresh: true, why: "none" };

@@ -144,6 +144,7 @@ describe("File check margin marks (#4245)", () => {
         { item: "otherColumn", top: 40, blockLeft: 300 },
       ],
       22,
+      0,
     );
     expect(spots.map(({ item, left }) => [item, left])).toEqual([
       ["outer", 78],
@@ -151,6 +152,19 @@ describe("File check margin marks (#4245)", () => {
       ["third", 34],
       ["nextLine", 78],
       ["otherColumn", 278],
+    ]);
+  });
+
+  test("keeps every mark of a line in the view when the page fills its width", () => {
+    const spots = layoutFileMarks(
+      ["first", "second", "third"].map((item) => ({ item, top: 40, blockLeft: 24 })),
+      22,
+      0,
+    );
+    expect(spots.map(({ item, left }) => [item, left])).toEqual([
+      ["first", 2],
+      ["second", 24],
+      ["third", 46],
     ]);
   });
 });
