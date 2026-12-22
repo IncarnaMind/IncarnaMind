@@ -27,10 +27,10 @@ const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>
   row.children.find((cell) => cellText(cell) !== "");
 
 function rowNodeAt(
-  editor: Pick<Editor, "state">,
+  doc: ProseMirrorNode,
   at: number,
 ): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
-  const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
+  const place = doc.resolve(Math.min(at, doc.content.size));
   for (let depth = place.depth - 1; depth > 0; depth--) {
     if (place.node(depth).type.name === "tableRow") {
       return { row: place.node(depth), cell: place.node(depth + 1) };
@@ -42,18 +42,28 @@ function rowNodeAt(
 const wordsOf = (row: ProseMirrorNode): string => row.children.map(cellText).join(" | ");
 
 /**
+ * The filled cells of the table row a file's result at `at` stands for, which is on the row's first
+ * one; null in any other cell and outside a table.
+ */
+export function checkedRowCells(doc: ProseMirrorNode, at: number): string[] | null {
+  const found = rowNodeAt(doc, at);
+  if (!found || firstCellOf(found.row) !== found.cell) return null;
+  return found.row.children.map(cellText).filter((words) => words !== "");
+}
+
+/**
  * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
  * null outside a table.
  */
 export function rowAt(editor: Pick<Editor, "state">, at: number): string | null {
-  const found = rowNodeAt(editor, at);
+  const found = rowNodeAt(editor.state.doc, at);
   return found && wordsOf(found.row);
 }
 
 /** The whole row a file's check gave this result to, which stands on its first cell; null for any other. */
 export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim): string | null {
   if (claim.check.judgedWith?.file === undefined) return null;
-  const found = rowNodeAt(editor, claim.sentence.from);
+  const found = rowNodeAt(editor.state.doc, claim.sentence.from);
   return found && firstCellOf(found.row) === found.cell ? wordsOf(found.row) : null;
 }
 
