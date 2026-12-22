@@ -1,4 +1,9 @@
-import type { NoteChangeApplied, NoteTurnEvent } from "../../core/api";
+import type {
+  NoteChangeApplied,
+  NoteStep,
+  NoteTurnEvent,
+  NoteTurnStepsEvent,
+} from "../../core/api";
 import type { ChangedMind } from "./changedMinds";
 import { describeError } from "./errors";
 import { currentTabOf } from "./layoutSlice";
@@ -94,6 +99,16 @@ export function patchEndedTurn<E>(
     }),
   } as E;
   return { endedByTurn: { ...state.endedByTurn, [event.turnId]: entry } };
+}
+
+/** Applies a steps-only post-turn update to an already shown turn trail, ignoring absent turns (#4138). */
+export function patchTurnSteps<T extends { conversationId: string; steps: NoteStep[] }>(
+  byTurn: Readonly<Record<string, T>>,
+  event: NoteTurnStepsEvent,
+): Readonly<Record<string, T>> {
+  const existing = byTurn[event.turnId];
+  if (!existing || existing.conversationId !== event.conversationId) return byTurn;
+  return { ...byTurn, [event.turnId]: { ...existing, steps: event.steps } };
 }
 
 /**

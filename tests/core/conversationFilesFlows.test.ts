@@ -241,7 +241,7 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
       const task = structured<{ task: string; sentences: { n: number }[] }>(
         await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: made.mindId } }),
       );
-      const reported = structured<{ counts: { supported: number; notChecked: number } }>(
+      const reported = structured<{ counts: { supported?: number; notChecked?: number } }>(
         await agent.callTool({
           name: "report_check",
           arguments: {
@@ -257,7 +257,7 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
       );
       return {
         kind: "finished",
-        reply: `${reported.counts.supported} supported, ${reported.counts.notChecked} not checked.`,
+        reply: `${reported.counts.supported ?? 0} supported, ${reported.counts.notChecked ?? 0} not checked.`,
       };
     });
     try {

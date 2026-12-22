@@ -121,17 +121,19 @@ export function apiLibrary(
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
       const notRemoved = meetings.dropPurged();
-      await closingWork.track(
-        Promise.all([
-          webPages.dropPurged(),
-          sources.dropPurged(),
-          wordImports.dropPurged(),
-          documents.dropPurged(),
-          canvases.dropPurged(),
-          ownAiConversations.dropPurged(),
-          ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
-        ]),
-      );
+      const removals: (Promise<unknown> | undefined)[] = [
+        webPages.dropPurged(),
+        sources.dropPurged(),
+        wordImports.dropPurged(),
+        documents.dropPurged(),
+        canvases.dropPurged(),
+        ownAiConversations.dropPurged(),
+        ...purged.map((mindId) => adapters.requestTraces?.remove(mindId)),
+      ];
+      for (const removal of removals) {
+        if (removal) closingWork.track(removal);
+      }
+      await Promise.all(removals);
       await closingWork.track(keptDecks.dropGone(documentLive, undefined, lifetime.signal));
       if (!lifetime.signal.aborted) transcripts?.dropPurged();
       // Said for these Notes only: one left from an earlier delete is retried, quietly, as at start.

@@ -68,18 +68,18 @@ export interface AgentCheckedClaim {
   parts?: AgentCheckedClaimPart[];
 }
 
-/** How many of a Note's sentences its page counts in each result. */
+/** How many of a Note's sentences its page counts in each non-empty result row (#4138). */
 export interface AgentCheckCounts {
-  /** How many sentences the Note's page counts as supported. */
-  supported: number;
-  /** How many need a look: unsupported, contradicted, or a quote not found. */
-  needLook: number;
-  /** How many weren't checked: no verdict, or one the User's wider check made on Documents this agent can't read. */
-  notChecked: number;
-  /** How many are supported by a Passage no Citation of theirs holds yet: the page's "can be cited". */
-  canBeCited: number;
-  /** How many sentences the check found to be the writer's own view (#3322): none needs a look. */
-  ownViews: number;
+  /** Supported by the Passage it cites; omitted when 0. */
+  supported?: number;
+  /** Need a look: unsupported, contradicted, or a quote not found; omitted when 0. */
+  needLook?: number;
+  /** Weren't checked: no verdict, or one on Documents this agent can't read; omitted when 0. */
+  notChecked?: number;
+  /** Supported by a Passage, with no Citation yet: the page's "can be cited"; omitted when 0. */
+  canBeCited?: number;
+  /** Writer's own views (#3322): none needs a look; omitted when 0. */
+  ownViews?: number;
 }
 
 /** A Note's results, counted as its page counts them. */
@@ -263,15 +263,11 @@ export interface CheckEnd {
   toLookMore?: number;
 }
 
-interface NoteCheckSummary extends Omit<CheckEnd, "counts"> {
-  counts: Omit<AgentCheckCounts, "canBeCited">;
-}
-
 export type AgentThisNoteCheck =
   | { status: "running"; progress?: { done: number; total: number } }
   | { status: "unavailable"; message: string }
-  | ({ status: "checked" } & NoteCheckSummary)
-  | ({ status: "failed" | "stopped"; message: string } & Partial<NoteCheckSummary>);
+  | ({ status: "checked" } & CheckEnd)
+  | ({ status: "failed" | "stopped"; message: string } & Partial<CheckEnd>);
 
 /** Sentences drawn from a shared check, with the workbook sheets this connection is still to be given (#3974). */
 export interface DrawnTask {

@@ -28,24 +28,24 @@ export function relaunchOptions(extra: string[] = []): RelaunchOptions {
 }
 
 /** The quit guard has committed: a failed installer must not leave that core running (#1448). */
-export function restartAfterFailedUpdate(
+export async function restartAfterFailedUpdate(
   app: Pick<App, "relaunch" | "exit">,
   showProblem: () => void,
-  closeCore: () => void,
+  closeCore: () => Promise<void> | void,
   recoveryId?: string,
-): void {
+): Promise<void> {
   try {
     showProblem();
   } finally {
-    exitAfterFailedUpdate(app, closeCore, { recoveryId });
+    await exitAfterFailedUpdate(app, closeCore, { recoveryId });
   }
 }
 
-export function exitAfterFailedUpdate(
+export async function exitAfterFailedUpdate(
   app: Pick<App, "relaunch" | "exit">,
-  closeCore: () => void,
+  closeCore: () => Promise<void> | void,
   restart: { recoveryId?: string } | null,
-): void {
+): Promise<void> {
   try {
     if (restart) {
       const args = [STARTED_AGAIN];
@@ -54,7 +54,7 @@ export function exitAfterFailedUpdate(
     }
   } finally {
     try {
-      closeCore();
+      await closeCore();
     } finally {
       app.exit(0);
     }

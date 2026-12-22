@@ -350,7 +350,7 @@ export async function openLibrary(options: LibraryOptions): Promise<Library> {
     ...(options.now && { now: options.now }),
   });
   const close = async () => {
-    core.close();
+    await core.close();
     if (options.keep) {
       log(`Kept the data folder ${dataDir}`);
       return;

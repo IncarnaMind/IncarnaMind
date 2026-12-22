@@ -288,7 +288,7 @@ test("a workbook checked cell by cell by the User's own AI: B2, same-row B3 & D3
         unconfirmed: [],
         unreported: [],
         next: translate("en", "agents.check.counted"),
-        counts: { supported: 0, needLook: 5, notChecked: 0, canBeCited: 9, ownViews: 0 },
+        counts: { needLook: 5, canBeCited: 9 },
       });
     } finally {
       await agent.close();

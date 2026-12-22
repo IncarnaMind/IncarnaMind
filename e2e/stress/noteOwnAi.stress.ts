@@ -1542,6 +1542,14 @@ test("N11: Note of 200 paragraphs (targeted edit, append with Citation, Undo, me
       const frames = await stopFrameProbe(window);
       const mem = await measureMemory(app);
 
+      // The window applies the change once the request has ended, so until then the saved Note holds
+      // the old words beside the new ones (#1741).
+      const old100 = lang === "zh" ? "第 100 段运营记录" : "Paragraph 100 operations record";
+      await expect
+        .poll(async () => (await readSavedNoteFingerprint(window, mindId)).fullText, {
+          timeout: 15_000,
+        })
+        .not.toContain(old100);
       beforeRestart = await readSavedNoteFingerprint(window, mindId);
       const n11Manifest = readExpectedManifest<ExpectedChangesManifest>(scenarioDir, `n11-${lang}`);
       const n11ExpectedBlocks: ExpectedNoteBlock[] = paragraphs.map((p) => ({
@@ -1568,7 +1576,7 @@ test("N11: Note of 200 paragraphs (targeted edit, append with Citation, Undo, me
       );
       const afterUndo = await readSavedNoteFingerprint(window, mindId);
       assertNoteIntegrity(afterUndo, {
-        exactFragments: [lang === "zh" ? "第 100 段运营记录" : "Paragraph 100 operations record"],
+        exactFragments: [old100],
         forbiddenFragments: [
           lang === "zh" ? "第 201 段（尾部追加总结）" : "Paragraph 201 (appended summary)",
         ],

@@ -88,7 +88,7 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
             logger.exception("app.updateProblemFailed", problemError),
           )
           .finally(() => quitWait.beforeOwnExit())
-          .finally(() => exitAfterFailedUpdate(app, () => core.close(), null));
+          .finally(() => exitAfterFailedUpdate(app, () => quitWait.closeBeforeOwnExit(), null));
         return;
       }
       if (!reopens) return;
@@ -110,7 +110,7 @@ export async function runReadyUpdates(params: CoreUpdateParams): Promise<void> {
                 noLink: true,
               });
             },
-            () => core.close(),
+            () => quitWait.closeBeforeOwnExit(),
             recoveryId,
           ),
         )

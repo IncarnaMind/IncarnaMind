@@ -116,6 +116,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
       events.emit("agents.noteTurn", turn);
       notesReady.turned(turn);
     },
+    stepsChanged: (steps) => events.emit("agents.noteTurnSteps", steps),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
     moded: (conversationId, mindId) => events.emit("agents.noteMode", { conversationId, mindId }),
     modeled: (conversationId, mindId) =>
@@ -146,6 +147,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     checksWritten: () => settings.get().user.checkAssistantWrites,
     checkThisNote: ownAiChecks.checkFromConversation,
     checkInProgress: ownAiChecks.checkInProgress,
+    toJudge: checks.toJudgeOutside,
     acquireShare: noteCheckShares.acquire,
     peekShare: noteCheckShares.peek,
     checkProgress: checks.progressOutside,
