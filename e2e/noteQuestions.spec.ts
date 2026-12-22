@@ -4374,8 +4374,13 @@ test("a command's card can be answered in the smallest window at 125% and 150%, 
     for (let press = 0; press < 40; press++) await window.keyboard.press("Shift+ArrowRight");
     const most = await divider.getAttribute("aria-valuemax");
     await expect.poll(() => divider.getAttribute("aria-valuenow")).toBe(most);
+    // The last group also keeps Windows' window buttons clear of its strip (#4163).
+    const beyondEnd = await groups
+      .nth(1)
+      .getByTestId("tab-strip")
+      .evaluate((strip) => Number.parseFloat(getComputedStyle(strip).paddingRight) - 4);
     await expect
-      .poll(async () => Math.round((await groups.nth(1).boundingBox())?.width ?? 0))
+      .poll(async () => Math.round(((await groups.nth(1).boundingBox())?.width ?? 0) - beyondEnd))
       .toBe(GROUP_MIN_WIDTH);
     await pointAndClick(window, groups.nth(1).getByTestId("mind-tab"));
     await expect(groups.nth(1)).toHaveAttribute("data-focused");
