@@ -75,9 +75,11 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     const document = options.document(item.documentId);
     const hash = versionOf(item);
-    await options.keepResults(document.id, hash);
-    let targetId =
-      fileChecks.find(document.id, hash)?.targetId ?? options.noteOfVersion(document.id, hash);
+    let targetId = targetOf(item);
+    if (targetId === null) {
+      await options.keepResults(document.id, hash);
+      targetId = targetOf(item);
+    }
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
       if (hash !== document.contentHash) {

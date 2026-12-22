@@ -21,6 +21,7 @@ import {
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { type SheetBuilder, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type PlainSlide, plainDeck } from "../helpers/pptx";
+import { paragraph, wordFile } from "../helpers/word";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
 
@@ -384,6 +385,36 @@ describe("results a checked file keeps (#4972)", () => {
     );
     expect(await resultsOf("Plan.xlsx")).toEqual(["100: supported", "999: contradicted"]);
     expect(await check("Plan.xlsx")).toEqual(["100", "250", "999"]);
+  }, 60_000);
+
+  // protects=#4972: a result read from a Document that is gone is asked about again, whatever the file kept; fails_when=an edit of the file makes a result look current whose source is gone
+  test("a source removed since asks for its results again", async () => {
+    await begin("Plan.xlsx", book());
+    await writeSourceFile(folder, "Copy.md", `${SOURCE} A copy.`);
+    await core.reconcileDocuments();
+    await waitForProcessing(core, [(await fileNamed("Copy.md")).id]);
+    await core.deleteDocument((await fileNamed("Survey.md")).id);
+    await save(
+      "Plan.xlsx",
+      book((sheet) => sheet.number("B3", 250)),
+    );
+    expect(await check("Plan.xlsx")).toEqual(["100", "250", "999"]);
+  }, 60_000);
+
+  // protects=#4972: a Word file's paragraphs keep their results as a workbook's figures do, wherever a new one pushes them; fails_when=an edit in Word loses every result, or a changed paragraph keeps its own
+  test("a Word file saved with one paragraph changed and one added keeps the others' results", async () => {
+    const page = (...lines: string[]) =>
+      wordFile({ body: lines.map((each) => paragraph(each)).join("") });
+    await begin("Plan.docx", page("Kestrel ran 100 trips.", "Heron ran 200.", "Dunlin ran 999."));
+    await save(
+      "Plan.docx",
+      page("Plover ran 14.", "Kestrel ran 100 trips.", "Heron ran 250.", "Dunlin ran 999."),
+    );
+    expect(await resultsOf("Plan.docx")).toEqual([
+      "Kestrel ran 100 trips.: supported",
+      "Dunlin ran 999.: contradicted",
+    ]);
+    expect(await check("Plan.docx")).toEqual(["Plover ran 14.", "Heron ran 250."]);
   }, 60_000);
 
   // protects=#4972: a check pressed at once on a new version keeps what a look at the file would, and a later look puts no older result over one the new version has; fails_when=the press asks about every line, or an edit's new result is replaced

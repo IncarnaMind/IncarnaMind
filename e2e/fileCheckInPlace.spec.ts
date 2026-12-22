@@ -3,7 +3,7 @@
  * marked without a press, and a mark, a cell or a row of the check card opens the sentence's own
  * card there, as in a Word file. Set INCARNAMIND_SCREENSHOTS to a folder to keep pictures.
  */
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
@@ -367,11 +367,15 @@ for (const [name, bytes] of [
   });
 }
 
-const berths = (rows: readonly string[]) => {
+/** A row a berth: its name, what is said of it and its length. */
+const berths = (rows: Readonly<Record<string, string>>) => {
   const book = new WorkbookBuilder();
-  const sheet = book.sheet("Berths");
-  rows.forEach((words, at) => {
-    sheet.text(`A${at + 1}`, words);
+  const sheet = book.sheet("Berths").text("A1", "Berth").text("B1", "Said").text("C1", "Metres");
+  Object.entries(rows).forEach(([name, said], at) => {
+    sheet
+      .text(`A${at + 2}`, name)
+      .text(`B${at + 2}`, said)
+      .number(`C${at + 2}`, said.length * 10);
   });
   return book.xlsx();
 };
@@ -383,16 +387,16 @@ test("a workbook changed in Excel keeps the results of its unchanged lines", asy
   const kept = "The north berth is wrong.";
   const { app, window } = await checked(
     "Berths.xlsx",
-    berths(["Berths", kept, "The south berth is wrong."]),
+    berths({ North: kept, South: "The south berth is wrong." }),
     "en",
   );
   try {
-    const marked = window.locator('td[data-check="look"]');
+    const marked = window.locator('td[data-check="look"]').filter({ hasText: "berth" });
     await expect(marked).toHaveText([kept, "The south berth is wrong."]);
     await writeOwnAiCheckConfig(scenarioDir, { truth: TRUTH, logFile });
     await writeFile(
       join(sources, "Berths.xlsx"),
-      berths(["Berths", "The east berth is wrong.", kept, "The south berth is dry."]),
+      berths({ East: "The east berth is wrong.", North: kept, South: "The south berth is dry." }),
     );
     await expect(window.getByText("The south berth is dry.")).toBeVisible();
     await expect(marked).toHaveText([kept]);
@@ -400,6 +404,12 @@ test("a workbook changed in Excel keeps the results of its unchanged lines", asy
     const check = window.getByTestId("file-check").getByTestId("note-check");
     await pointAndClick(window, check);
     await screenshot(window, "kept-sheet-card");
+    await pointAndClick(window, window.getByTestId("file-check-again"));
+    await expect(marked).toHaveCount(3, { timeout: 30_000 });
+    const asked = await readFile(logFile, "utf8");
+    expect(asked).toContain("The east berth is wrong.");
+    expect(asked).toContain("The south berth is dry.");
+    expect(asked, "an unchanged line is asked about once").not.toContain(kept);
   } finally {
     await app.close();
   }
@@ -416,10 +426,11 @@ test("a deck edited here keeps the results of its other lines", async () => {
     await window.keyboard.press("ControlOrMeta+A");
     await window.keyboard.type("The grouped crane is new.");
     await window.keyboard.press("Escape");
-    await expect(window.getByTestId("undo-line")).toBeVisible();
-    await screenshot(window, "kept-deck");
+    await expect(window.getByTestId("file-check")).toContainText("3 need a look");
     await expect(slide(2).locator(".claim-wash--unsupported")).toHaveText([TWICE, TWICE]);
+    await expect(slide(3).getByTestId("claim-mark")).toHaveCount(0);
     await expect(slide(3).locator(".claim-wash--unsupported")).toHaveCount(0);
+    await screenshot(window, "kept-deck");
   } finally {
     await app.close();
   }
