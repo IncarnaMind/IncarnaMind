@@ -207,8 +207,7 @@ export function evaluateCheck(
     ...(verification && { verification }),
     ...(headings && { headings: true }),
   });
-  const cited = headings ? nothingToCite(counted) : counted;
-  const health = verification?.slides ? withoutTitles(cited) : cited;
+  const health = withoutTitles(headings ? nothingToCite(counted) : counted, verification);
   return {
     health,
     state: noteStateOf(health, 0, 0, differsOf(verification)),

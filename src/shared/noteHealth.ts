@@ -50,8 +50,8 @@ export interface NoteHealth {
   unsupported: number[];
   contradicted: number[];
   toCheck: number[];
-  /** The parts of it that make no claim by their words, as a deck's titles (`deckTitles.ts`). */
-  bare?: number[];
+  /** The headings among it that hold no figure: a deck's own titles are left out (`deckTitles.ts`). */
+  titles?: number[];
   failed: number[];
   /** The failed checks running again cannot settle: a Citation kept inside another Folder. */
   uncheckable: number[];
@@ -123,6 +123,8 @@ export interface CountedSentence {
   }[];
   /** It is in a table cell. */
   inTable: boolean;
+  /** It is a heading, which a slide's own title is in its deck's check. */
+  heading?: boolean;
   state: CheckedSentence;
   /** The sentence sits in a Block an outside AI wrote or changed since the last whole check (#3862). */
   inUncheckedBlock?: boolean;
@@ -171,6 +173,7 @@ export function countSentence(
     claim,
     citations,
     inTable: table,
+    heading,
     state,
     kind,
     inUncheckedBlock,
@@ -223,8 +226,8 @@ export function countSentence(
     health.checkable++;
     lookFor(true);
     health.toCheck.push(from);
-    if (state.why === "none" && !table && !isClaim(text) && !holdsFigures(text))
-      health.bare = [...(health.bare ?? []), from];
+    if (heading && state.why === "none" && !holdsFigures(text))
+      health.titles = [...(health.titles ?? []), from];
     const cantSettle =
       (claim !== null && cantBeChecked(claim.shown)) ||
       (claim?.shown.state === "not-checked" && ANALYSIS_REASONS.has(claim.shown.reason));

@@ -988,6 +988,7 @@ export function readRecord(sources: RecordSources): {
         check: citationState(attributes, documents, sources.kept).check,
       })),
       inTable: false,
+      heading: sentence.element.nodeName === "heading",
       state: checkedSentence({
         text: isWorkbookCell ? workbookClaim : sentence.text,
         hasFigures: chart || (sentence.figures?.length ?? 0) > 0 || isWorkbookCell,
@@ -1016,7 +1017,7 @@ export function readRecord(sources: RecordSources): {
       );
     }
   }
-  const notChecked = checkRows(verification?.slides ? withoutTitles(uncounted) : uncounted)
+  const notChecked = checkRows(withoutTitles(uncounted, verification, checked.length))
     .filter(({ row }) => row === "toCheck" || row === "cantCheck")
     .reduce((sum, { places }) => sum + places.length, 0);
 
