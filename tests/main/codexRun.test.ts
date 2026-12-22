@@ -262,13 +262,12 @@ describe("a check run on the User's own Codex (#3639)", () => {
     expect(execOf()).toBeUndefined();
   });
 
-  // protects=the watch stops a run at anything but its words, its reasoning and the allowed Tools' calls, and at a line it can't read, each with its own reason; a plan's limit, which Codex names no category for, reads as a service error; a Codex that ends before its turn starts sent nothing, for the link; fails_when=an outside action or an unreadable line goes on, or a limit reads as the check's own failure
+  // protects=the watch stops a run at anything but its words, its reasoning and the allowed Tools' calls, and at a line it can't read, each with its own reason; an ending Codex names no category for reads as a service error; a Codex that ends before its turn starts sent nothing, for the link; fails_when=an outside action or an unreadable line goes on, or a limit reads as the check's own failure
   it.each([
     ["outside", "outside"],
     ["other-tool", "outside"],
     ["other-server", "outside"],
     ["unreadable", "unreadable"],
-    ["limit", "service"],
     ["late", "unsupported"],
     ["early-item", "unsupported"],
     ["resource-list-elsewhere", "outside"],
@@ -278,6 +277,19 @@ describe("a check run on the User's own Codex (#3639)", () => {
   ])("ends a run that shows %s", async (shown, reason) => {
     await mode(shown);
     await expect(run()).resolves.toEqual({ kind: "failed", reason });
+  });
+
+  // protects=a ChatGPT plan at its limit, told by Codex's own sentence alone, reads as that with when it resets, in this computer's time (#4995); fails_when=the User is sent to check their sign-in, or reads a wrong time
+  it("tells a plan's limit and when it resets", async () => {
+    await mode("limit");
+    const resets = new Date();
+    resets.setDate(resets.getDate() + 4);
+    resets.setHours(21, 51, 0, 0);
+    await expect(run()).resolves.toEqual({
+      kind: "failed",
+      reason: "plan-limit",
+      limit: { kind: "plan", resetsAt: resets.toISOString() },
+    });
   });
 
   // protects=a catalog the binary prints that IncarnaMind can't read, and a preflight that exits on a switch this Codex no longer knows (a feature renamed in a later release), each leave the check to the link before exec starts; fails_when=a run starts with a catalog or switches Codex didn't take
@@ -512,16 +524,20 @@ describe("a check run on the User's own Codex (#3639)", () => {
 });
 
 describe("whether Codex can run a check", () => {
-  // protects=Codex runs a check only at 0.170.0 or later and signed in, by `codex login status`'s exit code alone; an older one, one signed out and one not found go by the link with nothing said; fails_when=an untested Codex or a signed-out one starts a run, or one that isn't there asks for consent
+  // protects=Codex runs a check only at 0.170.0 or later and signed in, by `codex login status`'s exit code alone; an older one, one signed out and one not found say which (#4995); fails_when=an untested Codex or a signed-out one starts a run, or the User is told to install a Codex they have
   it("reads missing, too old, signed out and ready", async () => {
     const own = createOwnAi({ command: null, codexCommand: "codex" });
     await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });
     await mode("old");
     own.invalidatePreflight?.("codex");
-    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    await expect(own.status("codex")).resolves.toEqual({
+      kind: "too-old",
+      found: "0.169.0",
+      lowest: "0.170.0",
+    });
     await mode("signed-out");
     own.invalidatePreflight?.("codex");
-    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    await expect(own.status("codex")).resolves.toEqual({ kind: "signed-out" });
     shell.PATH = "/nowhere";
     own.invalidatePreflight?.("codex");
     await expect(own.installed("codex")).resolves.toBe(false);

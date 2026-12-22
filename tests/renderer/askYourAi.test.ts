@@ -24,6 +24,7 @@ import {
   type NoteRequestStart,
   type OwnAiCheckEnd,
   type OwnAiCheckProgress,
+  type OwnAiCheckQuiet,
   type OwnAiCheckStart,
   type SearchScope,
   type WindowLayout,
@@ -49,6 +50,8 @@ const bridge = {
   askedEnds: [] as ((end: AskedCheckEnd) => void)[],
   /** What the core tells the windows as that check's marks land (#3946). */
   counts: [] as ((progress: OwnAiCheckProgress) => void)[],
+  /** What the core tells the windows when that check's program goes silent (#4995). */
+  silences: [] as ((event: OwnAiCheckQuiet) => void)[],
   /** What the core tells the windows when the agents change. */
   changed: [] as (() => void)[],
   on: (event: string, listener: (activity: AgentActivity) => void) => {
@@ -60,6 +63,9 @@ const bridge = {
     }
     if (event === "agents.askedCheckEnded") {
       bridge.askedEnds.push(listener as unknown as (end: AskedCheckEnd) => void);
+    }
+    if (event === "agents.ownCheckQuiet") {
+      bridge.silences.push(listener as unknown as (event: OwnAiCheckQuiet) => void);
     }
     if (event === "agents.ownCheckProgress") {
       bridge.counts.push(listener as unknown as (progress: OwnAiCheckProgress) => void);
@@ -334,6 +340,7 @@ beforeEach(() => {
   bridge.opens = false;
   bridge.fronts = false;
   bridge.runsHere = [];
+  bridge.checkers = [];
   bridge.frontedAfter = [];
   useAgentAsked.setState({ byKey: {} });
   copied.length = 0;
@@ -962,11 +969,11 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     });
   };
 
-  async function askedLine() {
+  async function askedLine(waiting?: "rest" | "none") {
     const container = page.createElement("div", {});
     page.body.append(container);
     const root = createRoot(container);
-    await act(async () => root.render(createElement(AskedCheckLine, { mindId: MIND })));
+    await act(async () => root.render(createElement(AskedCheckLine, { mindId: MIND, waiting })));
     await act(async () => undefined);
     unmount = async () => {
       await act(() => root.unmount());
@@ -975,6 +982,17 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     const part = (testId: string) =>
       container.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null;
     return { container: container as unknown as HTMLElement, part };
+  }
+
+  /** The browser shows the popover; this DOM can't, so the ⌄'s menu hears that it opens. */
+  async function openMenu(container: HTMLElement) {
+    const menu = container.querySelector<HTMLElement>('[role="menu"]');
+    if (!menu) throw new Error("The asked line has no ⌄ menu.");
+    Object.assign(menu, { hidePopover: () => undefined, matches: () => false });
+    // The menu's opening can't be animated here, which motion reports through `reportError`.
+    Object.assign(view, { reportError: () => undefined });
+    const opens = Object.assign(new view.Event("beforetoggle"), { newState: "open" });
+    await act(async () => menu.dispatchEvent(opens));
   }
 
   // protects=from the press until the marks land the Note says in plain words that the AI was asked and the request is to be sent there, then that it is checking once that connection calls a Tool about the Note (read_request is not needed), and nothing once its report lands; a call about something else, or another AI's, changes nothing; fails_when=the line stays silent, says checking before the AI picked the Note up, or stays after the marks land
@@ -1099,14 +1117,7 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     expect(await askAgent(codex, MIND, { kind: "check" })).toBe(true);
     const { container, part } = await askedLine();
     expect(part("checks-asked")?.textContent).toBe("Asked Codex: send the request there.");
-    // The browser shows the popover; this DOM can't, so the ⌄'s menu hears that it opens.
-    const menu = container.querySelector<HTMLElement>('[role="menu"]');
-    if (!menu) throw new Error("The asked line has no ⌄ menu.");
-    Object.assign(menu, { hidePopover: () => undefined, matches: () => false });
-    // The menu's opening can't be animated here, which motion reports through `reportError`.
-    Object.assign(view, { reportError: () => undefined });
-    const opens = Object.assign(new view.Event("beforetoggle"), { newState: "open" });
-    await act(async () => menu.dispatchEvent(opens));
+    await openMenu(container);
     expect(part("checks-asked-line-continue")?.textContent).toBe("Continue in the open chat");
 
     bridge.asked = [];
@@ -1333,6 +1344,115 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
       expect(part("checks-asked-line-ask")?.textContent).toBe(again);
     },
   );
+
+  const claudeEnds = (end: Partial<OwnAiCheckEnd>) =>
+    act(async () => {
+      for (const listener of bridge.ends)
+        listener({
+          mindId: MIND,
+          pairingId: claude.id,
+          outcome: "failed",
+          problem: "plan-limit",
+          ...end,
+        });
+    });
+
+  // protects=where the program can't go on by itself, another that can check this Note is offered in words beside Check again, naming the rest when results are there, the others behind its ⌄ and those with no background check asked in their app last; the press checks the Note with that program (#4995); fails_when=a User whose plan ran out has to find the other program in Settings, or the press asks the one that failed
+  test.each([
+    ["en", "rest", "Check the rest with Codex", "Check the rest with OpenCode", "Ask Claude"],
+    ["en", undefined, "Check with Codex", "Check with OpenCode", "Ask Claude"],
+    ["zh-CN", "rest", "让 Codex 核对其余内容", "让 OpenCode 核对其余内容", "交给 Claude"],
+  ] as const)(
+    "another program is offered when this one's plan ran out (%s, %s)",
+    async (language, waiting, first, second, byApp) => {
+      const opencode = pairing("OpenCode", "opencode");
+      const app = pairing("Claude", "claude-desktop");
+      user(NO_MODEL, [claude, codex, opencode, app], language);
+      bridge.checkers = [claude, codex, opencode];
+      bridge.background = { kind: "started", pairing: claude };
+      await pressCheck({ kind: "note", mindId: MIND });
+      const { container, part } = await askedLine(waiting);
+      expect(part("checks-asked-line-with")).toBeNull();
+      await claudeEnds({ ...(waiting && { marked: true }), limit: { kind: "plan" } });
+      expect(part("checks-asked-line-with")?.textContent).toBe(first);
+      await openMenu(container);
+      const behind = [...page.querySelectorAll('[data-testid="checks-asked-line-other"]')].map(
+        (each) => (each as HTMLElement).textContent,
+      );
+      expect(behind).toEqual([second, byApp]);
+
+      bridge.background = { kind: "started", pairing: codex };
+      await act(async () => part("checks-asked-line-with")?.click());
+      await act(async () => undefined);
+      expect(bridge.inBackground.at(-1)).toEqual({ mindId: MIND, pairingId: codex.id });
+      expect(bridge.asked).toEqual([]);
+      expect(part("checks-asked")?.dataset.state).toBe("working");
+    },
+  );
+
+  // protects=a check that only needs another try, or with no other program that can check the Note, offers none; fails_when=an outage sends the User to another plan, or a press is offered that can only fail
+  test.each([
+    ["offline", true],
+    ["plan-limit", false],
+  ] as const)("no other program is offered: %s", async (problem, able) => {
+    user(NO_MODEL, [claude, codex], "en");
+    bridge.checkers = able ? [claude, codex] : [claude];
+    bridge.background = { kind: "started", pairing: claude };
+    await pressCheck({ kind: "note", mindId: MIND });
+    const { part } = await askedLine();
+    await claudeEnds({ problem });
+    expect(part("checks-asked-line-with")).toBeNull();
+    expect(part("checks-asked-line-ask")).not.toBeNull();
+  });
+
+  // protects=plans the organization switched off offer no other try, which can only fail, and Close brings the Note's Check back; fails_when=Check again is offered, or the User can't leave the line
+  test("plans switched off by the organization offer the other program and Close", async () => {
+    user(NO_MODEL, [claude, codex], "en");
+    bridge.checkers = [claude, codex];
+    bridge.background = { kind: "started", pairing: claude };
+    await pressCheck({ kind: "note", mindId: MIND });
+    const { container, part } = await askedLine();
+    await claudeEnds({ problem: "org-plan-off" });
+    expect(part("checks-asked-line-ask")).toBeNull();
+    expect(part("checks-asked-line-with")?.textContent).toBe("Check with Codex");
+    await act(async () => part("checks-asked-line-close")?.click());
+    expect(container.textContent).toBe("");
+  });
+
+  // protects=Codex signed out on this computer still can be asked in its app, which may be signed in (#4995); fails_when=the way that worked before is gone
+  test("Codex signed out keeps Ask in its app", async () => {
+    user(NO_MODEL, [codex], "en");
+    bridge.background = { kind: "problem", pairing: codex, problem: "signed-out" };
+    await pressCheck({ kind: "note", mindId: MIND });
+    const { part } = await askedLine();
+    expect(part("checks-asked-line-app")?.textContent).toBe("Ask Codex");
+    await act(async () => part("checks-asked-line-app")?.click());
+    await act(async () => undefined);
+    expect(bridge.asked).toEqual([{ pairingId: codex.id, mindId: MIND, ask: { kind: "check" } }]);
+  });
+
+  // protects=a program that says nothing for a minute is told in the card while its check runs, and no longer once it answers; the program's own sentence shows under ours when it ends (#4995); fails_when=the User watches a dead check with no word, or the line stays after an answer
+  test.each([
+    ["en", "No answer from Claude Code for a minute", "Claude Code said: The tide is out."],
+    ["zh-CN", "Claude Code 一分钟没有回应", "Claude Code 说：The tide is out."],
+  ] as const)("a silent program, then its own sentence (%s)", async (language, silent, said) => {
+    user(NO_MODEL, [claude], language);
+    bridge.background = { kind: "started", pairing: claude };
+    await pressCheck({ kind: "note", mindId: MIND });
+    const { part } = await askedLine();
+    const quiet = (is: boolean) =>
+      act(async () => {
+        for (const listener of bridge.silences)
+          listener({ mindId: MIND, pairingId: claude.id, quiet: is });
+      });
+    expect(part("checks-asked-silent")).toBeNull();
+    await quiet(true);
+    expect(part("checks-asked-silent")?.textContent).toBe(silent);
+    await quiet(false);
+    expect(part("checks-asked-silent")).toBeNull();
+    await claudeEnds({ problem: "service", said: "The tide is out." });
+    expect(part("checks-asked-said")?.textContent).toBe(said);
+  });
 
   // protects=the Chinese words for an AI that never came; fails_when=Chinese gets English words
   test("says it in Chinese too", async () => {

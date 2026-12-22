@@ -69,8 +69,8 @@ export const messages = {
   "agents.ownCheck.problem.plan-limit.other":
     "{agent} 已停止：你的 {agent} 订阅或 API 密钥已达用量上限。稍后再试。",
   "agents.ownCheck.quiet": "{agent} 一分钟没有回应",
-  "agents.ownCheck.resetsAt": "{why}将于 {time} 重置。",
-  "agents.ownCheck.resetsOn": "{why}将于 {time} 重置。",
+  "agents.ownCheck.resetsAt": "{why}重置时间：{time}。",
+  "agents.ownCheck.resetsOn": "{why}重置时间：{time}。",
   "agents.ownCheck.said": "{agent} 说：{words}",
   "agents.ownCheck.problem.reading": "文档仍在读取中，请过一分钟再点“核对”。",
   "agents.ownCheck.problem.refused": "这次核对已停止，因为同一份报告无法接受。再试一次。",
