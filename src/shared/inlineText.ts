@@ -16,6 +16,8 @@ export interface InlineAtom {
 
 export type InlineTextPiece =
   | { kind: "text"; text: string; from: number; to: number }
+  /** What a Word file's tracked change deletes: in the Block's raw text, but not read. */
+  | { kind: "removed"; text: string; from: number; to: number }
   | { kind: "citation" | "break"; from: number; to: number }
   | InlineAtom;
 
@@ -65,8 +67,12 @@ export function projectInlineText(pieces: readonly InlineTextPiece[]): InlineTex
   for (const piece of pieces) {
     const raw = projection.rawText.length;
     projection.rawText +=
-      piece.kind === "text" ? piece.text : piece.kind === "break" ? "\n" : INLINE_NODE;
-    if (piece.kind === "citation") continue;
+      piece.kind === "text" || piece.kind === "removed"
+        ? piece.text
+        : piece.kind === "break"
+          ? "\n"
+          : INLINE_NODE;
+    if (piece.kind === "citation" || piece.kind === "removed") continue;
     const words =
       piece.kind === "text"
         ? piece.text

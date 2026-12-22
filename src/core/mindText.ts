@@ -662,6 +662,8 @@ export interface PlainTextOptions {
   figureText?(element: Y.XmlElement): string;
   /** Wall-gated replacement for a `DOCUMENT_CHIP_NODE`'s name; null shows the name (#4936). */
   withheldDocumentChip?(element: Y.XmlElement): string | null;
+  /** Whether a Word file's own tracked changes read as if accepted, as checks read them (#4978). */
+  fileChangesAccepted?: boolean;
 }
 
 const hasTextChild = (children: readonly unknown[]): boolean =>
@@ -1558,9 +1560,15 @@ export function plainText(
 ): string {
   if (element instanceof Y.XmlText) {
     return (element.toDelta() as Run[])
-      .map((run) =>
-        typeof run.insert === "string" && !hasMarkIn(PROPOSAL_INSERT_MARK, run.attributes)
-          ? run.insert
+      .map(({ insert, attributes }) =>
+        typeof insert === "string" &&
+        (options?.fileChangesAccepted
+          ? readsAccepted([
+              ["insert", readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes))],
+              ["delete", readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, attributes))],
+            ])
+          : !hasMarkIn(PROPOSAL_INSERT_MARK, attributes))
+          ? insert
           : "",
       )
       .join("");
