@@ -71,7 +71,7 @@ export function HomePane() {
         <div
           className={`mx-auto w-full max-w-[760px] px-6 pb-24 @max-[760px]/home:px-4 ${empty ? "pt-[clamp(2rem,30vh-8rem,16rem)]" : "pt-10 @max-[760px]/home:pt-8"}`}
         >
-          <HomeHeader now={now} />
+          <HomeHeader now={now} welcome={minds.length === 0 && !hasDocuments} />
           <HomeAsk starting={starting} empty={empty} />
           {next && (
             <div className="mb-6">

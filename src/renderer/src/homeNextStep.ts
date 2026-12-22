@@ -11,13 +11,15 @@ export interface HomeNote {
   problem?: boolean;
 }
 
-/** A file handed over to be checked, its check kept with it (#4170). */
+/** A file handed over or added to be checked, its check kept with it (#4170). */
 export interface HomeFile {
   documentId: string;
   name: string;
-  /** When it was handed over or last checked, ISO 8601 UTC. */
+  /** When it came or was last checked, ISO 8601 UTC. */
   at: string;
   state: CheckItemState;
+  /** The files added with it: its check waits until they are read. */
+  addedWith?: ReadonlySet<string>;
 }
 
 export interface HomeSavedWord {
@@ -31,7 +33,7 @@ export type HomeNextStep =
   | { kind: "check" | "look"; file: HomeFile; count: number }
   | { kind: "exported"; saved: HomeSavedWord };
 
-/** A handed-over file's step: Check it, or look at what its check found; none while it runs. */
+/** A file's step: Check it, or look at what its check found; none while it runs. */
 function fileStepOf(file: HomeFile): HomeNextStep | null {
   const { state } = file;
   if (state.kind === "not-checked") return { kind: "check", file, count: 0 };
@@ -40,9 +42,9 @@ function fileStepOf(file: HomeFile): HomeNextStep | null {
 }
 
 /**
- * The one step Home offers, from the User's most recently updated note and the file their AI
- * handed over last. After the first export of a note of their own, only the note's check
- * states show, and an export this session stands in until it is opened.
+ * The one step Home offers, from the User's most recently updated note and the file last
+ * handed over or added to be checked. After the first export of a note of their own, only the
+ * note's check states show, and an export this session stands in until it is opened.
  */
 export function chooseHomeNextStep({
   note,
@@ -51,7 +53,6 @@ export function chooseHomeNextStep({
   saved,
 }: {
   note: HomeNote | null;
-  /** The file the User's AI handed over last, when there is one. */
   file?: HomeFile | null;
   exported: boolean;
   saved: HomeSavedWord | null;
