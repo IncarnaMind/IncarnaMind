@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { WORD_ATOM_NODE } from "../../../core/api";
+import { WORD_ATOM_NODE, WORD_CHANGE_ID } from "../../../core/api";
 import { wordAtomInSentence } from "../../../shared/wordFiles";
 import { underReview } from "./changePlacement";
 import type { ShownClaim } from "./claimChecks";
@@ -13,7 +13,12 @@ export function holdsWordValue(
   doc: ProseMirrorNode,
   { from, to }: { from: number; to: number },
 ): boolean {
-  let holds = underReview({ doc }, from, to);
+  let holds = underReview(
+    { doc },
+    from,
+    to,
+    (change) => change?.id.startsWith(WORD_CHANGE_ID) === true,
+  );
   doc.nodesBetween(from, to, (node) => {
     holds ||= node.type.name === WORD_ATOM_NODE && wordAtomInSentence(node.attrs) !== null;
     return !holds;
