@@ -14,6 +14,7 @@ import {
   holds,
   type PassageStatements,
   type Statement,
+  titleOf,
   YEAR,
 } from "./passageStatements";
 import { workbookFigureOf } from "./workbookFigureForms";
@@ -183,12 +184,28 @@ export function otherFigurePassages<P extends WorkbookPassageCandidate>(
       const location = locationOf(passage, found.given.text);
       const shown = around(passage.text ?? "", (found.at.start + found.at.end) / 2);
       const heading = headingAbove(statements.of(passage), found.given.start);
-      const isLabelled =
-        heading === undefined ||
-        location?.includes(heading.text.replace(/^[#\s]+/, "").trim()) === true;
+      const isLabelled = heading === undefined || location?.includes(titleOf(heading)) === true;
       const start = isLabelled ? shown.start : fromHeading(statements.of(passage), shown.start);
       return { passage, shown: { start, end: shown.end }, location };
     });
+}
+
+/**
+ * `formatWindow` for a part of a Passage that names, in its place, the heading the part is under
+ * where neither the place nor the part does: a PDF's or a plain text's place is a page or a line.
+ */
+export function underHeading<P extends WorkbookPassageCandidate>(
+  formatWindow: ReturnType<ResolveWorkbookPassagesDeps<P>["refreshScope"]>["formatWindow"],
+  { statements, passagesOf }: Pick<ResolveWorkbookPassagesDeps<P>, "statements" | "passagesOf">,
+): typeof formatWindow {
+  return (passage, window, foundLocation) => {
+    const formatted = formatWindow(passage, window, foundLocation);
+    if (formatted.location?.includes("§")) return formatted;
+    const heading = statements.headingOver(passage, window.start, passagesOf);
+    if (heading === undefined) return formatted;
+    const location = [formatted.location, `§ ${heading}`].filter(Boolean).join(" · ");
+    return { ...formatted, location };
+  };
 }
 
 /**

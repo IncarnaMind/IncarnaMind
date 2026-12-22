@@ -49,6 +49,8 @@ const EN: Words = {
     "Westbrook",
     "Oak Road",
     "Ferry Point",
+    "Quarry Bank",
+    "Lakeside",
   ]),
   filler: (k) =>
     `Paragraph ${k}: general commentary on weather, ticket halls, cleaning rotas and staff canteens across the whole network, with nothing on any one place.`,
@@ -94,6 +96,8 @@ const ZH: Words = {
     "西溪",
     "橡树路",
     "渡口",
+    "石场",
+    "湖畔",
   ],
   filler: (k) =>
     `第${"一二三四五六七八九十"[k % 10]}段：本段介绍整个网络的天气、售票大厅、清洁排班和员工食堂的一般情况，不涉及任何一个具体地点，仅供参考，方便读者了解背景。`,
@@ -125,16 +129,23 @@ interface Case {
   heading?: (words: Words) => string;
 }
 
-const underHeading = (which: keyof Words["headings"], wrapped?: boolean): Case => ({
-  name: `under a heading that says which figures these are (${which})`,
+const underHeading = (
+  which: keyof Words["headings"],
+  {
+    wrapped,
+    asides = 3,
+    inSection,
+  }: { wrapped?: boolean; asides?: number; inSection?: boolean } = {},
+): Case => ({
+  name: `under a heading that says which figures these are (${which}, ${asides} paragraphs above${inSection ? ", in a section" : ""})`,
   documents: (w, row, own, other) => [
     [
       w.agrees(row, own),
       w.namesRow(row),
       w.namesRow(row),
       [
-        `# ${w.headings[which]}`,
-        ...Array.from({ length: wrapped ? 2 : 3 }, () => w.aside),
+        inSection ? `# ${w.column}\n\n${w.headings[which]}` : `# ${w.headings[which]}`,
+        ...Array.from({ length: asides }, () => w.aside),
         w.agrees(row, other),
       ].join("\n\n"),
     ],
@@ -222,7 +233,9 @@ const CASES: Case[] = [
     given: false,
   },
   underHeading("year"),
-  underHeading("district", true),
+  underHeading("district", { wrapped: true }),
+  underHeading("district", { wrapped: true, asides: 12 }),
+  underHeading("district", { inSection: true }),
   underHeading("results"),
 ];
 

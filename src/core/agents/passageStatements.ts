@@ -52,6 +52,13 @@ function statementsOf(passage: string): Statement[] {
 }
 
 const MAX_KEPT_CHARS = 4_000_000;
+const MAX_PASSAGES_TO_HEADING = 10;
+
+export const titleOf = ({ text }: Statement): string =>
+  text
+    .replace(/^[#\s]+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
 
 /**
  * The statements of the Passages a check reads, split once however many cells ask, and by row
@@ -87,12 +94,7 @@ export class PassageStatements<P extends WorkbookPassageCandidate> {
     passagesOf: (documentId: string) => readonly P[],
     pace: () => Promise<void>,
   ): Promise<readonly P[]> {
-    const version = `${found.documentId}:${found.contentHash ?? ""}`;
-    const document = this.#documents.get(version) ?? {
-      passages: passagesOf(found.documentId),
-      naming: new Map<string, P[]>(),
-    };
-    this.#documents.set(version, document);
+    const document = this.#documentOf(found, passagesOf);
     const key = row.join(" ");
     const kept = document.naming.get(key);
     if (kept) return kept;
@@ -103,6 +105,36 @@ export class PassageStatements<P extends WorkbookPassageCandidate> {
     }
     document.naming.set(key, naming);
     return naming;
+  }
+
+  /**
+   * The heading above `start`, also one in an earlier Passage: a heading may end the Passage
+   * before the text it is over. Undefined where the part from `start` on shows it itself.
+   */
+  headingOver(
+    found: P,
+    start: number,
+    passagesOf: (documentId: string) => readonly P[],
+  ): string | undefined {
+    const inside = headingAbove(this.of(found), start);
+    if (inside) return inside.start === start ? undefined : titleOf(inside);
+    const { passages } = this.#documentOf(found, passagesOf);
+    const at = passages.findIndex(({ passageId }) => passageId === found.passageId);
+    for (let before = at - 1; before >= Math.max(0, at - MAX_PASSAGES_TO_HEADING); before--) {
+      const passage = passages[before];
+      const heading = passage && headingAbove(this.of(passage), Number.POSITIVE_INFINITY);
+      if (heading) return titleOf(heading);
+    }
+    return undefined;
+  }
+
+  #documentOf(found: P, passagesOf: (documentId: string) => readonly P[]) {
+    const version = `${found.documentId}:${found.contentHash ?? ""}`;
+    const kept = this.#documents.get(version);
+    if (kept) return kept;
+    const document = { passages: passagesOf(found.documentId), naming: new Map<string, P[]>() };
+    this.#documents.set(version, document);
+    return document;
   }
 }
 

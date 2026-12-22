@@ -29,7 +29,12 @@ import {
   figureQueryOf,
   shortenedPassagesOf,
 } from "./workbookFigurePassages";
-import { otherFigureFinder, otherFigurePassages, rowPassages } from "./workbookOtherFigures";
+import {
+  otherFigureFinder,
+  otherFigurePassages,
+  rowPassages,
+  underHeading,
+} from "./workbookOtherFigures";
 import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
@@ -231,6 +236,9 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
 
   await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
+  const formatUnderHeading = underHeading(state.formatWindow, deps);
+  const widened = (passage: P) => (start: number, end: number) =>
+    formatUnderHeading(passage, { start: fromHeading(statements.of(passage), start), end });
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
   for (let at = 0; at < sentences.length; at += 1) {
@@ -255,8 +263,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
         span: {
           start: win.start,
           end: win.end,
-          format: (start, end) =>
-            format(passage, { start: fromHeading(statements.of(passage), start), end }),
+          format: widened(passage),
         },
       };
     };
@@ -294,15 +301,9 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       deps.locationOf,
     );
     for (const { passage, shown, location } of correcting) {
-      const { formatWindow } = state;
       selected.push({
-        passage: formatWindow(passage, shown, location),
-        span: {
-          ...shown,
-          correcting: true,
-          format: (start, end) =>
-            formatWindow(passage, { start: fromHeading(statements.of(passage), start), end }),
-        },
+        passage: formatUnderHeading(passage, shown, location),
+        span: { ...shown, correcting: true, format: widened(passage) },
       });
     }
     const spans = new Map<AgentPassage, PassageWindowSpan>();
