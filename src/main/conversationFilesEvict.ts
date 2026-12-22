@@ -142,10 +142,15 @@ export async function clearOneConversationFolder(
   }
   if (options?.shouldAbort?.()) return "skipped";
 
-  // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing (#4392).
-  await deps.state
-    .delete(key)
-    .catch((error: unknown) => failedClear(error, [ownFolder, recorded.folder], deps.log));
+  const stateSaveFailed = (error: unknown) =>
+    failedClear(error, [ownFolder, recorded.folder], deps.log);
+  // Persist record removal BEFORE deleting the folder so a failed state save deletes nothing
+  // (#4392). A pending clear's record stays until its folder is gone, or a quit in between would
+  // forget the clear (#1741).
+  const alreadyDeleted = await deps.state.deleteUnlessPending(key).catch(async (error) => {
+    await stateSaveFailed(error);
+    return true;
+  });
 
   try {
     let anyRemoved = false;
@@ -172,18 +177,18 @@ export async function clearOneConversationFolder(
     if ((recordedSkipped || ownSkipped) && options?.shouldAbort?.()) {
       // A quit or a request stopped the removal, not a check of the folder: its record stays, so
       // the copies left are removed later rather than kept with nothing naming them (#4510).
-      await deps.state.set(key, recorded);
+      if (alreadyDeleted) await deps.state.set(key, recorded);
       return "skipped";
     }
     if (recordedSkipped) {
       const dirCheck = await verifySafeConversationDir(recorded.folder, root);
       const settled = await settleUnsafeRecordedSkip(deps, {
         key,
-        recorded,
+        recorded: alreadyDeleted ? recorded : { ...recorded, pendingClear: true },
         root,
         dirCheck,
         reasonOverride: "skipped-during-clear",
-        alreadyDeleted: true,
+        alreadyDeleted,
         shouldAbort: options?.shouldAbort,
         anyRemoved,
         unsafeTarget: { readManifest: readManifestStatus },
@@ -196,6 +201,7 @@ export async function clearOneConversationFolder(
     if (options?.shouldAbort?.() || (ownSkipped && options?.keepRecordOnSkip)) {
       return "skipped";
     }
+    if (!alreadyDeleted) await deps.state.delete(key).catch(stateSaveFailed);
     deps.knownKeys.delete(key);
     deps.knownFolders.delete(key);
     return anyRemoved ? "removed" : "already-absent";
