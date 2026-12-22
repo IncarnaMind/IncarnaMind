@@ -372,6 +372,40 @@ describe("what a total's result says afterwards", () => {
     await at.core.close();
   }, 60_000);
 
+  test("rows changed while the AI reads them are given again before its word on the total counts", async () => {
+    const site = (at: number) =>
+      `Site ${at}, ${"past the lighthouse and the old harbour wall ".repeat(2).trim()}`;
+    const sites = Array.from({ length: 20 }, (_, at) => [site(at), "21"]);
+    const rows = [["Site", "Boats"], ...sites, ["Total", "431"]];
+    const at = await checkTotals("note", "en", rows, none, { headed: true });
+    retype(at.client, site(0), "Site zero");
+    let asked = 0;
+    await at.check((line) => {
+      if (!line.sums) return [];
+      asked++;
+      expect(line.sums[0]?.rows.at(-1)).toMatch(/^… \d+ more$/u);
+      if (asked === 1) retype(at.client, site(19), "Site last");
+      return all(line);
+    });
+    expect(asked).toBe(2);
+    expect(await shownOn(at, "en", "431")).toMatchObject({ shown: { state: "supported" } });
+    await at.core.close();
+  }, 60_000);
+
+  test("a total its Documents contradict says in the check record that it doesn't add up too", async () => {
+    const at = await checkTotals("note", "en", sales("en", "410"), all, {
+      headed: true,
+      verdict: "contradicted",
+    });
+    const out = await createTempDataFolder();
+    await at.core.setOutputLocation(out);
+    const saved = await at.core.saveCheckRecord(at.mindId);
+    if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
+    const csv = readFileSync(join(out, saved.file.name.replace(/\.(pdf|csv)$/u, ".csv")), "utf8");
+    expect(csv).toContain("Doesn’t add up. The rows above add to 400; the total says 410.");
+    await at.core.close();
+  }, 60_000);
+
   test("two rows changed under a right total ask for a new check too", async () => {
     const at = await checkTotals("note", "en", sales("en", "400"), all, { headed: true });
     retype(at.client, "150", "160");

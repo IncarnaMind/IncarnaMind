@@ -7,7 +7,7 @@
  */
 import * as Y from "yjs";
 import { tableShownIn } from "../../shared/analysisTables";
-import { sumComment } from "../../shared/checkedSums";
+import { doesntAddUp, sumComment } from "../../shared/checkedSums";
 import { citationAttributesOf, citationState, citedLocation } from "../../shared/citations";
 import { partToCite } from "../../shared/citedNow";
 import {
@@ -814,7 +814,7 @@ export function readRecord(sources: RecordSources): {
     if (walledReason && sources.reach != null) {
       says = sources.t("agents.check.reasonKeptInside");
     }
-    if (verdictWord === "doesnt-add-up") {
+    if (verdictWord === "doesnt-add-up" || (result === "contradicted" && doesntAddUp(check))) {
       const alone = shown.state === "supported" && replacedDocs.length === 0;
       says = [sumComment(sources.t, check), alone ? null : says].filter(Boolean).join("\n");
     }

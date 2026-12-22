@@ -104,46 +104,58 @@ const reportFile = (lang: PromptLang, file: number): Buffer =>
     ].join(""),
   });
 
-/** A result on any cell of a row is on the whole row, as a file's check reads it. */
-function checksByRow(root: ProseMirrorNode) {
+type Check = ReturnType<typeof claimSpans>[number]["check"];
+
+/** Each table's rows with the results on them: one on any cell is on its whole row. */
+function checksByTable(root: ProseMirrorNode): Check[][][] {
   const spans = claimSpans(root, null);
-  const rows: { cells: string[]; checks: (typeof spans)[number]["check"][] }[] = [];
-  root.descendants((node, at) => {
-    if (node.type.name !== "tableRow") return true;
-    rows.push({
-      cells: node.children.map((cell) => cell.textContent.trim()),
-      checks: spans
-        .filter(({ from }) => from > at && from < at + node.nodeSize)
-        .map(({ check }) => check),
+  const tables: Check[][][] = [];
+  root.forEach((node, start) => {
+    if (node.type.name !== "table") return;
+    const rows: Check[][] = [];
+    node.forEach((row, offset) => {
+      const at = start + 1 + offset;
+      const on = spans.filter(({ from }) => from > at && from < at + row.nodeSize);
+      rows.push(on.map(({ check }) => check));
     });
-    return false;
+    tables.push(rows);
   });
-  return rows;
+  return tables;
 }
 
-/** What the file's check says of each case's total. */
+/**
+ * What the file's check says of each case's total: none where its tables aren't the cases'. A
+ * total that is right counts as called wrong where any row of its table is.
+ */
 export function readTotals(state: Uint8Array, cases: readonly TotalCase[]): TotalResult[] {
   const doc = new Y.Doc();
   try {
     Y.applyUpdate(doc, state);
     const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-    const rows = checksByRow(yXmlFragmentToProseMirrorRootNode(blocks, mindSchema));
+    const checks = checksByTable(yXmlFragmentToProseMirrorRootNode(blocks, mindSchema));
     const sumsOf = lineSumsReader(verificationOf(doc));
-    const asked = new Set<string>();
-    for (const block of blocks.createTreeWalker(
-      (node) => node instanceof Y.XmlElement && node.nodeName === "paragraph",
-    ))
-      for (const gap of sumsOf(block as Y.XmlElement)?.gaps ?? []) asked.add(gap.total);
-    return cases.map((each) => {
+    const isElement = (node: unknown, name: string): node is Y.XmlElement =>
+      node instanceof Y.XmlElement && node.nodeName === name;
+    const asked = blocks
+      .toArray()
+      .filter((node) => isElement(node, "table"))
+      .map((table) =>
+        [...table.createTreeWalker((node) => isElement(node, "paragraph"))].flatMap((block) =>
+          (sumsOf(block as Y.XmlElement)?.gaps ?? []).map((gap) => gap.total),
+        ),
+      );
+    if (checks.length !== cases.length || asked.length !== cases.length) return [];
+    return cases.map((each, at) => {
       const total = totalOf(each);
-      const checks = rows.flatMap((row) => (row.cells.includes(total) ? row.checks : []));
+      const rows = checks[at] ?? [];
+      const onTotal = rows.at(-1) ?? [];
       return {
         kind: each.kind,
         caption: each.caption,
         total,
-        marked: checks.length > 0,
-        asked: asked.has(total),
-        calledWrong: checks.some(doesntAddUp),
+        marked: onTotal.length > 0,
+        asked: asked[at]?.includes(total) ?? false,
+        calledWrong: (each.kind === "wrong" ? onTotal : rows.flat()).some(doesntAddUp),
       };
     });
   } finally {
