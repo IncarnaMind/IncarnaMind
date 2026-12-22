@@ -201,7 +201,11 @@ export function setupOwnAiChecks(ctx: Stage33) {
             null,
           ),
         );
-        return { checking: marks.checking, judged: marks.judged, look: marks.needLook.length, at };
+        // As the file's own card counts: what a check couldn't settle apart, a formula that differs in.
+        const look =
+          marks.needLook.filter(({ result }) => result !== "not-checked").length +
+          (marks.formulas?.differ.length ?? 0);
+        return { checking: marks.checking, judged: marks.judged, look, at };
       } catch (error) {
         if (error instanceof NotFoundError) return null;
         throw error;
