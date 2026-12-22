@@ -26,6 +26,7 @@ import {
   readStatedUnits,
   unsettledScales,
 } from "../../../shared/figures";
+import { type HeaderRow, readHeaderOver, readHeaderRow } from "../../../shared/headerRows";
 import { memoized, perBlockText } from "../../../shared/memo";
 import { targetHash } from "../../../shared/proposals";
 import { citedNameStretches, isNameNumber } from "../../../shared/sourceNames";
@@ -180,7 +181,7 @@ export interface TableLayout {
   captionRead?: HeaderRead;
   rows: TableRowLayout[];
   rowIndex: Map<Y.XmlElement, number>;
-  headerReads: Map<string, HeaderRead>;
+  headerReads: Map<number, { row: HeaderRow; under: Map<string, HeaderRead> }>;
 }
 
 /** A first column that numbers its rows: its cells are not the rows' names. */
@@ -279,26 +280,35 @@ function tableLayout(table: Y.XmlElement, layouts: Map<Y.XmlElement, TableLayout
 }
 
 /**
- * What a cell's header states, the caption read once for the table and the row's own headings once
- * for the row: a table of many cells reads its caption once, not once for each cell (#2523).
+ * What a cell's header states: the caption read once for the table and the row's words once for the
+ * row, so a table of many cells reads neither again for each of them (#2523, #4972).
  */
 function tableHeaderRead(
   layout: TableLayout,
-  rowHeader: string,
+  { row, column }: { row: number; column: number },
   note: FigureContext,
 ): HeaderRead | null {
-  if (!layout.caption) return rowHeader ? readHeader(rowHeader, note) : null;
-  const captionRead = layout.captionRead ?? readHeader(layout.caption, note);
-  layout.captionRead = captionRead;
-  if (!rowHeader) return captionRead;
-  const known = layout.headerReads.get(rowHeader);
+  const placed = layout.rows[row];
+  const words = [placed?.section, placed?.rowText].filter(Boolean).join("\n");
+  const heading = placed?.columnLabels[column] ?? "";
+  if (layout.caption) layout.captionRead ??= readHeader(layout.caption, note);
+  const captionRead = layout.captionRead ?? null;
+  if (!heading && !words) return captionRead;
+  let reads = layout.headerReads.get(row);
+  if (!reads) {
+    reads = { row: readHeaderRow(words, note), under: new Map() };
+    layout.headerReads.set(row, reads);
+  }
+  const known = reads.under.get(heading);
   if (known) return known;
-  const rowRead = readHeader(rowHeader, note);
-  const read: HeaderRead = {
-    statements: [...rowRead.statements, ...captionRead.statements],
-    periodColumns: rowRead.periodColumns || captionRead.periodColumns,
-  };
-  layout.headerReads.set(rowHeader, read);
+  const own = readHeaderOver(heading, reads.row, note);
+  const read: HeaderRead = captionRead
+    ? {
+        statements: [...own.statements, ...captionRead.statements],
+        periodColumns: own.periodColumns || captionRead.periodColumns,
+      }
+    : own;
+  reads.under.set(heading, read);
   return read;
 }
 
@@ -345,7 +355,6 @@ function tableContext(element: Y.XmlElement, layouts: Map<Y.XmlElement, TableLay
         ? `${rowHeader}\n${layout.caption}`
         : layout.caption
       : rowHeader,
-    rowHeader,
     layout,
   };
 }
@@ -530,7 +539,7 @@ function inSentence(
   const found: FigureOccurrence[] = readFigures(raw, {
     ...note,
     header: table?.header ?? null,
-    headerRead: table ? tableHeaderRead(table.layout, table.rowHeader, note) : null,
+    headerRead: table ? tableHeaderRead(table.layout, table.place, note) : null,
   })
     .filter((reading) => reading.start >= sentence.from && reading.end <= sentence.to)
     .filter((reading) => !inCitation(reading.start, reading.end))

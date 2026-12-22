@@ -234,7 +234,7 @@ export const isFootnoteAfterFigure = (text: string, start: number, end: number):
   MARK_AFTER_FIGURE.test(text.slice(start, end)) &&
   ENDS_FIGURE.test(text.slice(Math.max(0, start - 1), start));
 
-interface Prepared {
+export interface Prepared {
   /** The normalised text (./text, ADR-0009), one character per character read. */
   s: string;
   /** Where each character of `s` came from in the original text. */
@@ -262,7 +262,7 @@ interface Prepared {
  * the punctuation they are, so "增长3。5月" doesn't become 3.5.
  * Traditional characters read as simplified ones ("億" as "亿").
  */
-function prepare(text: string, midLine = false): Prepared {
+export function prepare(text: string, midLine = false): Prepared {
   const { units } = normaliseWithOffsets(text);
   let s = "";
   const from: number[] = [];
@@ -328,7 +328,7 @@ function countBefore(positions: readonly number[], at: number): number {
 }
 
 /** Where the line that `at` ends or is in starts: just after the last line break before `at`. */
-function lineStart({ breaks }: Prepared, at: number): number {
+export function lineStart({ breaks }: Prepared, at: number): number {
   const before = countBefore(breaks, at);
   return before === 0 ? 0 : (breaks[before - 1] as number) + 1;
 }
@@ -452,8 +452,20 @@ export function numberFormatting(
 
 // How a Document writes numbers ----------------------------------------------
 
-/** A language's separators, as Intl formats 1,234,567.5 in it; null for a language it doesn't know. */
+/** Each language's separators: a formatter is slow to make, and every figure's reading asks for them. */
+const separatorsByLanguage = new Map<string, Separators | null>();
+
 function languageSeparators(language: string): Separators | null {
+  let known = separatorsByLanguage.get(language);
+  if (known === undefined) {
+    known = readLanguageSeparators(language);
+    separatorsByLanguage.set(language, known);
+  }
+  return known;
+}
+
+/** A language's separators, as Intl formats 1,234,567.5 in it; null for a language it doesn't know. */
+function readLanguageSeparators(language: string): Separators | null {
   let format: Intl.NumberFormat;
   try {
     format = new Intl.NumberFormat(language);
@@ -803,7 +815,7 @@ const DOLLARS: Readonly<Record<string, string>> = {
 const YUAN: Readonly<Record<string, string>> = { TW: "TWD", HK: "HKD", MO: "MOP" };
 
 /** What the context settles, once per text. */
-interface Settled {
+export interface Settled {
   /** The decimal mark, or null when the language and the Document's numbers don't say, or disagree. */
   decimal: "." | "," | null;
   /** Whether a plain space groups thousands. */
@@ -859,7 +871,7 @@ function periodHeaderEnd(prepared: Prepared): number {
   return end;
 }
 
-function settle(context: FigureContext): Settled {
+export function settle(context: FigureContext): Settled {
   const byLanguage = context.language ? languageSeparators(context.language) : null;
   const byText = context.separators ?? null;
   const agree = !byLanguage || !byText || byLanguage.decimal === byText.decimal;
@@ -1399,7 +1411,7 @@ function fromRunStarts(s: string, sticky: RegExp): Span[] {
 }
 
 /** A stated unit in positions of the prepared text, its words as written. */
-interface Statement extends Span {
+export interface Statement extends Span {
   exponent: number;
   scaleWord: string | null;
   unit: FigureUnit;
@@ -1709,7 +1721,7 @@ function scaleBeforeException(bracket: string): boolean {
   return scale >= 0 && (exception < 0 || scale < exception);
 }
 
-function statementsIn(prepared: Prepared, text: string, settled: Settled): Statement[] {
+export function statementsIn(prepared: Prepared, text: string, settled: Settled): Statement[] {
   const { s } = prepared;
   const written = (at: [number, number] | undefined) =>
     at ? text.slice(prepared.from[at[0]], prepared.to[at[1] - 1]) : null;
@@ -3386,7 +3398,7 @@ function readingOf(draft: Draft, written?: Written, number: Digits = draft.core.
  * Stated units that read a figure alike, kept once: a report states 单位：万元 over each table,
  * and each figure has the one reading they all give (#2512).
  */
-function distinctStatements(statements: readonly Statement[]): Statement[] {
+export function distinctStatements(statements: readonly Statement[]): Statement[] {
   const seen = new Set<string>();
   return statements.filter(({ exponent, scaleWord, unit }) => {
     const key = JSON.stringify([exponent, scaleWord, unit]);
