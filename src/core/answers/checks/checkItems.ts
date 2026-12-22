@@ -48,16 +48,15 @@ export function createCheckItems(options: CheckItemsOptions) {
   const canvasCheckOf = (item: Extract<CheckItem, { kind: "canvas" }>) =>
     fileChecks.find(item.canvasId, String(item.version), "canvas");
 
+  const targetOfVersion = (documentId: string, hash: string): string | null =>
+    fileChecks.find(documentId, hash)?.targetId ?? options.noteOfVersion(documentId, hash);
+
   /** Where an item's check is kept: null for a file version or reply never checked. */
   const targetOf = (item: CheckItem): string | null => {
     if (item.kind === "note") return item.mindId;
     if (item.kind === "reply") return replyTargetId(item.turnId);
     if (item.kind === "canvas") return canvasCheckOf(item)?.targetId ?? null;
-    const hash = versionOf(item);
-    return (
-      fileChecks.find(item.documentId, hash)?.targetId ??
-      options.noteOfVersion(item.documentId, hash)
-    );
+    return targetOfVersion(item.documentId, versionOf(item));
   };
 
   /** A version seen without a check starts on what it keeps of the one before: "checkDoc.changed" says when. */
@@ -75,10 +74,10 @@ export function createCheckItems(options: CheckItemsOptions) {
   ): Promise<CheckItemStart> {
     const document = options.document(item.documentId);
     const hash = versionOf(item);
-    let targetId = targetOf(item);
+    let targetId = targetOfVersion(document.id, hash);
     if (targetId === null) {
       await options.keepResults(document.id, hash);
-      targetId = targetOf(item);
+      targetId = targetOfVersion(document.id, hash);
     }
     if (targetId === null) {
       // Only the version the Library holds now has its text to make a check of.
