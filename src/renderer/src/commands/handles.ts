@@ -181,6 +181,8 @@ interface ViewerActions {
   /** Find in Document inside a PDF viewer. */
   find: { open(): void };
   markdown: { documentId: string; source: boolean; toggle(): void };
+  /** A checked Word file that can be edited as a Note (#4956). */
+  editAsNote: { run(): void };
 }
 
 const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]> } = {
@@ -194,6 +196,7 @@ const viewerActions: { [K in keyof ViewerActions]: Map<string, ViewerActions[K]>
   deckProposal: new Map(),
   find: new Map(),
   markdown: new Map(),
+  editAsNote: new Map(),
 };
 
 /** The tab a viewer is drawn in: what the handle it lends the commands is filed under. */

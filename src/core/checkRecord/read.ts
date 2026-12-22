@@ -46,7 +46,7 @@ import {
   countTable,
   emptyHealth,
 } from "../../shared/noteHealth";
-import { readOpinionSentences, resolveOpinions } from "../../shared/opinions";
+import { isOpinion, readOpinionSentences, resolveOpinions } from "../../shared/opinions";
 import { workingAddsUp } from "../../shared/plainFigures";
 import { withPageConfirmed } from "../../shared/scanConfirmed";
 import { comparableSentence, INLINE_NODE, sentenceSpans } from "../../shared/sentences";
@@ -62,6 +62,7 @@ import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
+import { rowCoveredFor } from "../answers/checks/rowResults";
 import {
   checkedSentences,
   citationSentences,
@@ -953,12 +954,8 @@ export function readRecord(sources: RecordSources): {
         : skipped.has(sentenceKey(workbookClaim))
       : isSkippedLine(skipped, sentence.blockId, sentenceKey(sentence.text)) &&
         (workbookCells !== undefined || !inValueCell(sentence.figures))) ||
-    opinions.some(
-      (each) =>
-        each.blockId === sentence.blockId &&
-        each.text === sentence.text &&
-        each.occurrence === sentence.occurrence,
-    );
+    isOpinion(opinions, sentence);
+  const inCheckedRow = rowCoveredFor(fragment, skipped, reading);
   const uncounted = emptyHealth();
   let place = 0;
   for (const sentence of every) {
@@ -966,7 +963,8 @@ export function readRecord(sources: RecordSources): {
       checked.some(
         (mark) =>
           mark.element === sentence.element && mark.from < sentence.to && mark.to > sentence.from,
-      )
+      ) ||
+      inCheckedRow(sentence.element)
     )
       continue;
     const cellClaim = workbookCells ? tableClaim(sentence, workbookCells, tableCache) : null;

@@ -83,6 +83,7 @@ function CheckableFileButton({
         place={{ item, folderId }}
         version={contentHash ?? document.contentHash}
         file={file}
+        wordFile={document.kind === "docx" ? document.title : null}
         listKind={listKindOf(document)}
         more={
           document.kind === "docx" && file
