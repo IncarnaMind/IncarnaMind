@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
+import { xlsxOf } from "../tests/helpers/office";
+import { plainDeck } from "../tests/helpers/pptx";
 import { paragraph, wordFile } from "../tests/helpers/word";
 import { openDocumentFromAll } from "./all";
 import {
@@ -56,6 +58,7 @@ test.beforeEach(async () => {
         sourceQuote: "214,000 passengers",
         change: { replace: "412,000", with: "214,000" },
       },
+      { match: "412", verdict: "contradicted", sourceQuote: "214,000 passengers" },
       { match: "Dredging", verdict: "supported", sourceQuote: "42%" },
       { match: "freight van", verdict: "contradicted", sourceQuote: RAMPS },
       { match: "", verdict: "nothing to check" },
@@ -211,6 +214,68 @@ test("with two Word files added the line stays as it is", async () => {
     await app.close();
   }
 });
+
+const DECK = plainDeck([
+  { title: "Harbour in 2025", lines: [TRIPS, COST] },
+  { title: "Vans", lines: [VANS] },
+]);
+const BUDGET = xlsxOf([
+  {
+    name: "Harbour",
+    rows: [
+      ["Item", "2025"],
+      ["Passengers the ferry carried", 412_000],
+      ["Dredging, % of capital spend", 42],
+    ],
+  },
+]);
+
+for (const { draft, bytes, beside, title, asks, language } of [
+  {
+    draft: "Harbour deck.pptx",
+    bytes: DECK,
+    beside: { name: "Berths.xlsx", bytes: BUDGET },
+    title: "mind.noneOpen.checkDeck.title",
+    asks: false,
+    language: "en",
+  },
+  {
+    draft: "Harbour budget.xlsx",
+    bytes: BUDGET,
+    beside: { name: "Notes.md", bytes: "# Notes\n\nNothing about figures.\n" },
+    title: "mind.noneOpen.checkWorkbook.title",
+    asks: true,
+    language: "zh-CN",
+  },
+] as const) {
+  const name = draft.replace(/\.\w+$/, "");
+  // protects=a deck added without a Word file, and a workbook that is the one Office file added, are offered for Check on the add's line and the empty page, Ask staying on the line for a workbook, and the check ends with the file's card open (#4972); fails_when=either says only Ask or Start a note, the workbook loses its Ask, or the card waits for another press
+  test(`the draft among those added is offered for Check: ${draft}`, async () => {
+    test.setTimeout(120_000);
+    await writeFile(join(sources, draft), bytes);
+    await writeFile(join(sources, beside.name), beside.bytes);
+    const { app, window } = await launched(language);
+    try {
+      const check = translate(language, "undo.checkAdded", { name });
+      await added(window, files("Harbour facts.md", beside.name, draft));
+      const line = window.getByTestId("undo-line");
+      await expect(line.getByTestId("check-added-document")).toHaveText(check);
+      await expect(line.getByTestId("ask-added-documents")).toHaveCount(asks ? 1 : 0);
+      const page = window.getByTestId("mind-none-open");
+      await expect(page.getByRole("heading")).toHaveText(translate(language, title));
+      await expect(page.getByRole("button")).toHaveText([
+        check,
+        translate(language, "sidebar.newMind"),
+      ]);
+      await pointAndClick(window, page.getByTestId("empty-page-check"));
+      const button = window.getByTestId("file-check").getByTestId("note-check");
+      await expect(button).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+      await expect(window.getByTestId("file-check-card")).toBeVisible();
+    } finally {
+      await app.close();
+    }
+  });
+}
 
 // protects=when Claude Code isn't signed in, the file's card gives the way to sign in before Try again (#4956); fails_when=it offers only Try again, which gives the same answer
 test("a file's card with Claude Code signed out offers Sign in, then Try again", async () => {

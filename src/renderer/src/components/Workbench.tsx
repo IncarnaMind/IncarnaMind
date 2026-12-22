@@ -1,7 +1,8 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useState } from "react";
-import { currentTabOf, firstGroupLead, lastGroupTrail, useCardWidth } from "../layoutSlice";
+import { currentTabOf, useCardWidth } from "../layoutSlice";
 import { useOwnAiRead } from "../ownAiPanel";
 import { useAppStore } from "../store";
+import { firstGroupLead, lastGroupTrail } from "../stripEnds";
 import { focusTabContent } from "../tabFocus";
 import { PanelBoundary } from "./PanelBoundary";
 import { TabGroups } from "./tabs/TabGroups";

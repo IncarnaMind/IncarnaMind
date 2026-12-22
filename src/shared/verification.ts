@@ -274,6 +274,12 @@ function verificationFrom(
 export const verificationOf = (doc: Y.Doc): Verification | null =>
   readVerification(doc.getMap(MIND_SETTINGS_FIELD));
 
+/** Whether a Mind's document checks a workbook, without reading the record of all its cells. */
+export function checksWorkbook(doc: Y.Doc): boolean {
+  const stored = doc.getMap(MIND_SETTINGS_FIELD).get(KEY);
+  return isRecord(stored) && isRecord(stored.workbook);
+}
+
 /**
  * Whether a Block holds the verified document's text, not what the User wrote beside it: a PDF's
  * Block has its page, a Word file's was imported from the file.

@@ -4,14 +4,12 @@
  * random bookmark name; the Citation's Document, version, location and quote
  * stay here in SQLite and go when the Note they came from is purged for good.
  */
-import { randomBytes, randomUUID } from "node:crypto";
 import { parseQuotedWordsCheck } from "../../shared/citations";
 import { textForWord } from "../../shared/escaping";
 import { parseLocation } from "../../shared/locations";
 import { isRecord } from "../../shared/record";
 import { sorted } from "../../shared/wordFiles";
 import type { CitationAttributes, CitationCheck, CitationCheckReason } from "../api";
-import type { Logger } from "../logger";
 import type { Database } from "../storage";
 import { bookmarked, type WordIds } from "./wordml";
 
@@ -99,52 +97,73 @@ export interface StoredWordCitationRow {
   bookmark: string;
   expectedText: string;
   citations: CitationAttributes[];
+  /** The sentences the mark was saved on, as `WordCitationPlace.sentence` gives them. */
+  sentences: readonly string[];
 }
 
-/** Looks up known `_im_*` bookmarks across all live Notes. */
+/** A stored JSON list of strings; empty for one that isn't. */
+export function parseStringList(json: string): string[] {
+  try {
+    return optStringList(JSON.parse(json)) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The records of these `_im_*` bookmarks, newest first: a mark kept in a file two Notes were made
+ * from has one of each. A Note in Recently deleted still brings its file's Citations back, as it
+ * can come back itself; its records go when it is deleted for good.
+ */
 export function lookupWordCitations(
   db: Database,
   bookmarks: readonly string[],
-): Map<string, StoredWordCitationRow> {
+): Map<string, StoredWordCitationRow[]> {
   const unique = [...new Set(bookmarks.map(normalizeCitationBookmark))];
-  const found = new Map<string, StoredWordCitationRow>();
+  const found = new Map<string, StoredWordCitationRow[]>();
   if (unique.length === 0) return found;
-  const rows = db.all<{ bookmark: string; expected_text: string; citations_json: string }>(
-    `SELECT bookmark, expected_text, citations_json FROM word_export_citations
+  const rows = db.all<{
+    bookmark: string;
+    expected_text: string;
+    citations_json: string;
+    sentences_json: string;
+  }>(
+    `SELECT bookmark, expected_text, citations_json, sentences_json FROM word_export_citations
      WHERE bookmark IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL
      ORDER BY updated_at DESC, rowid DESC`,
     [JSON.stringify(unique)],
   );
   for (const row of rows) {
-    if (found.has(row.bookmark)) continue;
     const citations = parseStoredCitations(row.citations_json);
     if (!citations) continue;
-    found.set(row.bookmark, {
+    const known = found.get(row.bookmark) ?? [];
+    known.push({
       bookmark: row.bookmark,
       expectedText: row.expected_text,
       citations,
+      sentences: parseStringList(row.sentences_json),
     });
+    found.set(row.bookmark, known);
   }
   return found;
+}
+
+/**
+ * The marks the file was saved with, by the id it carries (./wordCitationFile); none for a file
+ * without one, or whose record was never kept: nothing is said to be gone from it.
+ */
+export function marksOfSavedFile(db: Database, fileId: string | null): string[] {
+  if (fileId === null) return [];
+  const row = db.get<{ bookmarks_json: string }>(
+    "SELECT bookmarks_json FROM word_export_files WHERE file_id = ? AND deleted_at IS NULL",
+    [fileId],
+  );
+  return row ? parseStringList(row.bookmarks_json) : [];
 }
 
 export interface WordCitationMarkAllocator {
   /** Reuses an existing bookmark for this Note when available, or allocates a fresh `_im_<16 hex>`. */
   allocate(expectedText: string, citations: readonly CitationAttributes[]): string;
-}
-
-export interface WordCitationTracker extends WordCitationMarkAllocator {
-  /** Ensures this Note owns a row for an untouched bookmark kept from its imported Word file. */
-  keepExisting(
-    bookmark: string,
-    expectedText: string,
-    citations: readonly CitationAttributes[],
-  ): void;
-  /**
-   * Persists any newly allocated or adopted rows once the file is written, unless the Note is gone
-   * for good. Never throws: a refused write is logged, and the file's new marks read as unknown.
-   */
-  commit(): void;
 }
 
 /** Plain footnote text matching what `docxImport` reads back from a `<w:footnote>` element. */
@@ -168,109 +187,4 @@ export function wrapCitationMark(
 ): string {
   if (!marks || citations.length === 0) return xml;
   return bookmarked(ids.take("annotation"), marks.allocate(expectedText, citations), xml);
-}
-
-interface PendingRow {
-  bookmark: string;
-  expectedText: string;
-  citationsJson: string;
-}
-
-/**
- * Allocates and reuses `_im_*` bookmarks for one Word export of `mindId`.
- * Reusing existing rows for the same `(expectedText, citationsJson)` keeps
- * repeated exports of an unchanged Note idempotent and avoids table bloat.
- */
-export function createWordCitationTracker(
-  db: Database,
-  mindId: string,
-  now: () => string,
-  log: Logger,
-  reserved: Iterable<string> = [],
-): WordCitationTracker {
-  const existingRows = db.all<{ bookmark: string; expected_text: string; citations_json: string }>(
-    `SELECT bookmark, expected_text, citations_json FROM word_export_citations
-     WHERE mind_id = ? AND deleted_at IS NULL
-     ORDER BY created_at ASC, rowid ASC`,
-    [mindId],
-  );
-  const byContent = new Map<string, string[]>();
-  const ownByBookmark = new Map<string, { expectedText: string; citationsJson: string }>();
-  for (const row of existingRows) {
-    const key = `${row.expected_text}\0${row.citations_json}`;
-    const list = byContent.get(key) ?? [];
-    list.push(row.bookmark);
-    byContent.set(key, list);
-    ownByBookmark.set(row.bookmark, {
-      expectedText: row.expected_text,
-      citationsJson: row.citations_json,
-    });
-  }
-  const used = new Set<string>();
-  for (const name of reserved) used.add(name.toLowerCase());
-  const pending = new Map<string, PendingRow>();
-
-  const freshBookmark = (): string => {
-    for (;;) {
-      const candidate = `_im_${randomBytes(8).toString("hex")}`;
-      if (used.has(candidate)) continue;
-      used.add(candidate);
-      return candidate;
-    }
-  };
-
-  return {
-    allocate(rawText, citations) {
-      const expectedText = normalizeWordFootnoteText(rawText);
-      const citationsJson = canonicalCitationsJson(citations);
-      const key = `${expectedText}\0${citationsJson}`;
-      const reusable = byContent.get(key)?.find((bookmark) => !used.has(bookmark));
-      if (reusable) {
-        used.add(reusable);
-        return reusable;
-      }
-      const bookmark = freshBookmark();
-      pending.set(bookmark, { bookmark, expectedText, citationsJson });
-      return bookmark;
-    },
-
-    keepExisting(rawBookmark, rawText, citations) {
-      const bookmark = normalizeCitationBookmark(rawBookmark);
-      used.add(bookmark);
-      const expectedText = normalizeWordFootnoteText(rawText);
-      const citationsJson = canonicalCitationsJson(citations);
-      const own = ownByBookmark.get(bookmark);
-      if (own && own.expectedText === expectedText && own.citationsJson === citationsJson) return;
-      pending.set(bookmark, { bookmark, expectedText, citationsJson });
-    },
-
-    commit() {
-      if (pending.size === 0) return;
-      const at = now();
-      try {
-        db.transaction(() => {
-          if (!db.get("SELECT 1 FROM minds WHERE id = ? AND purged_at IS NULL", [mindId])) return;
-          for (const row of pending.values()) {
-            db.run(
-              `INSERT INTO word_export_citations
-                 (id, mind_id, bookmark, expected_text, citations_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(mind_id, bookmark) DO UPDATE SET
-                 expected_text = excluded.expected_text,
-                 citations_json = excluded.citations_json,
-                 updated_at = excluded.updated_at,
-                 deleted_at = NULL`,
-              [randomUUID(), mindId, row.bookmark, row.expectedText, row.citationsJson, at, at],
-            );
-          }
-        });
-      } catch (error) {
-        log.error("export.citationMarksNotSaved", {
-          mindId,
-          marks: pending.size,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      }
-    },
-  };
 }

@@ -167,6 +167,8 @@ describe("evaluateFileCheck structure cache (#4232)", () => {
 
     expect(marked.marks).toHaveLength(1);
     expect(marked.marks[0]?.state).toBe("supported");
+    // Its cell has a result of its own, so the list gives the cell and not its row.
+    expect(marked.marks[0]?.row).toBeUndefined();
     expect(marked.cellNames).toBe(unmarked.cellNames);
     expect(marked.references).toBe(unmarked.references);
     expect(marked.cellNames["c-val"]).toBe("Vessels · Amount");

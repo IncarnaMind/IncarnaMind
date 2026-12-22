@@ -170,12 +170,13 @@ const isWorkbookCell = (
 };
 
 /**
- * Whether cell `column` is its row's label (`workbookRowLabel`) for an item cell to its right,
- * which carries it in its own claim: where `onlyLabelsItsRow` looks at the words.
+ * Whether cell `column` is its row's label (`workbookRowLabel`) for a cell to its right: an item,
+ * which carries it in its own claim, or a formula, worked out again and no claim of its own. Where
+ * `onlyLabelsItsRow` looks at the words.
  */
 export const labelsItsRow = (cells: readonly WorkbookRowCell[], column: number): boolean =>
   rowLabelColumn(cells, cells.length) === column &&
-  cells.some((_, at) => at > column && isWorkbookCell(cells, at));
+  cells.some((cell, at) => at > column && (cell.isFormula || isWorkbookCell(cells, at)));
 
 /**
  * Whether words would count in no prose table (no figure, and under `isClaim`'s three words), read
@@ -188,8 +189,8 @@ const labelWordsOnly = memoized(
 );
 
 /**
- * Whether `text` in cell `column` only labels its row: the cell is the row's label for an item to
- * its right (`labelsItsRow`), and it would not count in a prose table either.
+ * Whether `text` in cell `column` only labels its row: the cell is the row's label for an item or a
+ * formula to its right (`labelsItsRow`), and it would not count in a prose table either.
  */
 export const onlyLabelsItsRow = (
   cells: readonly WorkbookRowCell[],

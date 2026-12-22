@@ -44,7 +44,7 @@ const paragraph = (content: JSONContent): JSONContent => ({
 });
 const plain = (text: string): JSONContent => ({ type: "text", text });
 
-// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged keeps its own words (#4956); fails_when=the User's AI is asked to correct "Spring", or a Note's cell is named by its row
+// protects=a table row a file's check found wrong is named whole in the request to fix it and on its card, not by its first cell alone, while a cell a Note's own check judged and a sentence in a box keep their own words (#4956, #4967); fails_when=the User's AI is asked to correct "Spring", a Note's cell is named by its row, or a sentence by all the text of its box
 test("a row a file's check judged is named whole, any other result by its own words", () => {
   const file = { file: "f1" } as NonNullable<ClaimCheckAttributes["judgedWith"]>;
   const doc = schema.nodeFromJSON({
@@ -62,6 +62,20 @@ test("a row a file's check judged is named whole, any other result by its own wo
           content: cells.map((cell) => ({ type: "tableCell", content: [paragraph(cell)] })),
         })),
       },
+      {
+        type: "table",
+        content: [
+          {
+            type: "tableRow",
+            content: [
+              {
+                type: "tableCell",
+                content: [paragraph(checked("Tolls rose 3%.", file)), paragraph(plain("In May."))],
+              },
+            ],
+          },
+        ],
+      },
     ],
   });
   const { claims } = claimsOf(doc, {
@@ -74,6 +88,7 @@ test("a row a file's check judged is named whole, any other result by its own wo
   expect(claims.map((claim) => checkedRowWords(editor, claim))).toEqual([
     null,
     "Spring | 120",
+    null,
     null,
     null,
   ]);

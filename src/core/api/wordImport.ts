@@ -249,6 +249,8 @@ export interface WordImportReport {
     /** Marks naming a Document the Note may not read. */
     outOfReach: number;
     tracked: number;
+    /** Citations the file was saved with whose footnotes are no longer in it; absent when none is known (#4949). */
+    missing?: number;
   };
 }
 

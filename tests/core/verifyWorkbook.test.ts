@@ -207,16 +207,9 @@ describe("Check a workbook", () => {
 
     expect(result.result.kind).toBe("checked");
 
-    // Formula cells on the formula-only Total row (B4, C4) are excluded; non-formula text cells emit
-    // (#3920), but for a row's label, which only labels the figures beside it (#3506).
-    expect(sorted.flat()).toEqual([
-      "Plan",
-      RENT_2026,
-      RENT_2027,
-      SALARIES_2026,
-      SALARIES_2027,
-      "Item: Total",
-    ]);
+    // Nothing of the formula-only Total row is one: its figures are worked out again, and its label
+    // only labels them (#3506).
+    expect(sorted.flat()).toEqual(["Plan", RENT_2026, RENT_2027, SALARIES_2026, SALARIES_2027]);
   });
 
   test("a workbook that can't be read says so, and a sheet of formulas only is still checked", async () => {

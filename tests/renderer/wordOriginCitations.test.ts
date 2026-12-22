@@ -84,4 +84,22 @@ describe("wordFileTooltip citation restoration line (#109)", () => {
       "恢复了 12 个引用。2 处保留为脚注：文字在 Word 中改过。2 处保留为脚注：这台电脑上没有它们的记录。2 处保留为脚注：这篇笔记不能使用它们引用的文档。2 处保持原样：位于修订中。",
     );
   });
+
+  test("says how many Citations the file no longer holds (#4949)", () => {
+    const line = (missing: number, lang: "en" | "zh-CN") =>
+      wordFileTooltip(
+        {
+          ...baseReport,
+          citations: { restored: 2, changed: 0, unknown: 0, outOfReach: 0, tracked: 0, missing },
+        },
+        tFor(lang),
+        lang,
+      );
+    expect(line(1, "en")).toContain("2 Citations came back. 1 Citation is no longer in the file.");
+    expect(line(3, "en")).toContain(
+      "2 Citations came back. 3 Citations are no longer in the file.",
+    );
+    expect(line(1, "zh-CN")).toContain("恢复了 2 个引用。1 个引用已不在文件中。");
+    expect(line(3, "zh-CN")).toContain("恢复了 2 个引用。3 个引用已不在文件中。");
+  });
 });
