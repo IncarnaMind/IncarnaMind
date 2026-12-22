@@ -17,6 +17,7 @@ import {
 } from "../../src/core";
 import { createElement } from "../../src/core/answers/blocks";
 import { createFileChecks } from "../../src/core/answers/checks/fileChecks";
+import { createKeptResults } from "../../src/core/answers/checks/keptResults";
 import { markedSentences, markSentence } from "../../src/core/answers/checks/sentences";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { migrate, migrations, openDatabase, type SqlValue } from "../../src/core/storage";
@@ -310,6 +311,103 @@ function measureReportSaves(dataDir: string, documentId: string, contentHash: st
     db.close();
   }
 }
+
+describe("file check documents kept in memory (#4972)", () => {
+  // protects=an edited file's earlier check versions leave memory, except one being checked; fails_when=every version stays decoded, or a held version is thrown away while it is checked
+  test("one version of a file stays decoded, and a held one beside it until released", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "fc-memory.db"));
+    try {
+      migrate(db);
+      const checks = createFileChecks({
+        db,
+        now: () => "2026-12-20T00:00:00.000Z",
+        newId: randomUUID,
+      });
+      const version = (itemId: string, hash: string) => {
+        const { targetId } = checks.create(itemId, hash);
+        checks.content.edit(targetId, (blocks) => {
+          blocks.insert(0, [makeParagraph("p-1", `The report as ${hash}.`)]);
+        });
+        return targetId;
+      };
+      const docOf = (targetId: string) => checks.content.read(targetId, (blocks) => blocks.doc);
+      const [first, second, other] = [
+        version("doc-1", "v1"),
+        version("doc-1", "v2"),
+        version("doc-2", "v1"),
+      ];
+
+      const newer = docOf(second);
+      const otherFile = docOf(other);
+      const older = docOf(first);
+      expect(newer?.isDestroyed).toBe(true);
+      expect(docOf(first)).toBe(older);
+      expect(docOf(other)).toBe(otherFile);
+
+      const release = checks.hold(first);
+      const again = docOf(second);
+      expect(docOf(first)).toBe(older);
+      expect(docOf(second)).toBe(again);
+      release();
+      expect(older?.isDestroyed).toBe(true);
+      expect(docOf(second)).toBe(again);
+      checks.close();
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe("which check a new version keeps its results from (#4972)", () => {
+  // protects=a new version takes its results from the check made last among those with the newest result, and one no longer the file's takes none; fails_when=the older of two equal checks is copied, or a passed version is made a check
+  test("of two checks as new, the one made last; for a version the file left, none", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "fc-kept.db"));
+    try {
+      migrate(db);
+      const fileChecks = createFileChecks({
+        db,
+        now: () => "2026-12-20T00:00:00.000Z",
+        newId: randomUUID,
+      });
+      const checked = (contentHash: string) => {
+        const { targetId } = fileChecks.create("doc-1", contentHash);
+        fileChecks.content.edit(targetId, (blocks) => {
+          const line = makeParagraph("p-1", "Heron ran 200 trips.");
+          blocks.insert(0, [line]);
+          const mark = { ...makeMark("m-1", "supported"), judgedWith: { file: "same" } };
+          markSentence(line, 0, 20, mark);
+        });
+        return targetId;
+      };
+      checked("v1");
+      const last = checked("v2");
+      const copied: string[] = [];
+      const made: (string | undefined)[] = [];
+      const keepResults = createKeptResults({
+        fileChecks,
+        document: () => ({ contentHash: "v4", kind: "docx" }),
+        checks: {
+          makeCheck: async ({ contentHash }) => {
+            made.push(contentHash);
+            const { targetId } = fileChecks.create("doc-1", contentHash ?? "");
+            return { ok: true, targetId, documentId: "doc-1" };
+          },
+          carryChecks: (from) => copied.push(from),
+        },
+        log: { warn: (event) => expect.unreachable(event) },
+      });
+
+      await keepResults("doc-1", "v3");
+      expect(made).toEqual([]);
+      await keepResults("doc-1", "v4");
+      expect(made).toEqual(["v4"]);
+      expect(copied).toEqual([last]);
+      fileChecks.close();
+    } finally {
+      db.close();
+    }
+  });
+});
 
 describe("file check incremental updates (#4392)", () => {
   // protects=incremental file check saves append tiny Yjs deltas, fold on COMPACT_AFTER_UPDATES, soft-delete update rows on replace/discard, and roll back cleanly on write error (#4392); fails_when=a save rewrites file_checks.doc, fails to fold at threshold, leaves orphaned update rows, or keeps uncommitted in-memory state after a failed save
