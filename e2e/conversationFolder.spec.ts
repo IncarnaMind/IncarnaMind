@@ -31,6 +31,7 @@ import {
   setWindowSize,
   writeNote,
 } from "./app";
+import { installProgram, programAt } from "./program";
 
 /*
  * Where a Note's conversation on the User's own AI works (#3959): in the system's application-data
@@ -60,11 +61,7 @@ test.beforeEach(async () => {
   home = await realpath(await createDataFolder());
   bin = await realpath(await createDataFolder());
   for (const { command, fake } of CLIENTS) {
-    await writeFile(
-      join(bin, command),
-      `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", fake)}" "$@"\n`,
-    );
-    await chmod(join(bin, command), 0o755);
+    await installProgram(programAt(bin, command), join(__dirname, "fixtures", fake));
   }
 });
 test.afterEach(async () => {

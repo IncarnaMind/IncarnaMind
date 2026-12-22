@@ -98,6 +98,18 @@ export function setupAgentPrep(ctx: Stage29) {
         title: checkTargets.title(mindId),
       });
       const liveDocs = documents.names();
+      // A wide sheet's row holds many results, and is read once for them all (#4972).
+      const rowTexts = new Map<Y.XmlElement, string>();
+      const textOfRow = (row: Y.XmlElement): string => {
+        const known = rowTexts.get(row);
+        if (known !== undefined) return known;
+        const text = row
+          .toArray()
+          .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
+          .join(" | ");
+        rowTexts.set(row, text);
+        return text;
+      };
       let supported = 0;
       let checking = 0;
       let judged = 0;
@@ -153,12 +165,7 @@ export function setupAgentPrep(ctx: Stage29) {
                   ? say("agents.handOver.where.page", { n: page })
                   : null,
           text:
-            row instanceof Y.XmlElement && row.nodeName === "tableRow"
-              ? row
-                  .toArray()
-                  .map((cell) => (cell instanceof Y.XmlElement ? textOfBlock(cell) : ""))
-                  .join(" | ")
-              : sentence,
+            row instanceof Y.XmlElement && row.nodeName === "tableRow" ? textOfRow(row) : sentence,
           result,
           // Unknown reads may include a Document since deleted that was out of reach (#4080).
           says: readSet.unknown && reach !== null ? null : rawSays,

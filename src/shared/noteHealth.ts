@@ -19,6 +19,7 @@ import {
 import { ANALYSIS_REASONS } from "./figureChecks";
 import { sentenceKey } from "./mindCheck";
 import { isClaim } from "./sentences";
+import type { UnreadPlace } from "./unreadPlaces";
 
 /**
  * Where each part's sentences or Citations are, top to bottom: its count is
@@ -91,6 +92,8 @@ export interface NoteHealth {
   unchecked: number[];
   /** Sentences a check judged "nothing to check" that still sit in the Note (#4278). */
   skipped: number;
+  /** What no check reads though it says something (#4978); none when left out. */
+  unreadPlaces?: readonly UnreadPlace[];
 }
 
 /** A check that landed a verdict: an edit of its sentence is a re-check, not an upgrade of one that never ran. */

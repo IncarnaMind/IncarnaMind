@@ -105,7 +105,8 @@ export function HealthCardBody({
   testId,
   stage,
   more,
-  rows,
+  rows: counted,
+  formulasToLook = 0,
   neutralCount = false,
   onRow,
   canGo = (places) => places.length > 0,
@@ -120,6 +121,8 @@ export function HealthCardBody({
   /** The ⋯ menu at the head's right end (e.g. Word export with comments); omitted when none applies. */
   more?: ReactNode;
   rows: readonly { row: CheckRow; places: readonly number[] }[];
+  /** A workbook's formulas that need a look, counted with its cells; `children` lists them. */
+  formulasToLook?: number;
   /** Use neutral item counts rather than "sentences" (for workbooks in Chinese, #4853). */
   neutralCount?: boolean;
   /** Goes to the row's next sentence; none: the rows only count. */
@@ -137,6 +140,10 @@ export function HealthCardBody({
   const t = useT();
   const language = useLanguage();
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
+  const rows =
+    formulasToLook > 0 && !counted.some(({ row }) => row === "look")
+      ? [{ row: "look" as const, places: [] }, ...counted]
+      : counted;
   return (
     <>
       <CheckCardTitle stage={stage} more={more} />
@@ -161,7 +168,7 @@ export function HealthCardBody({
       {rows.length > 0 && (
         <div className="check-rows" data-testid={`${testId}-check-rows`}>
           {rows.map(({ row, places }) => {
-            const count = places.length;
+            const count = places.length + (row === "look" ? formulasToLook : 0);
             const table = neutralCount ? ITEM_ROW_WORDS : ROW_WORDS;
             const words = t(count === 1 ? `${table[row]}.one` : table[row], {
               count: format(count),
