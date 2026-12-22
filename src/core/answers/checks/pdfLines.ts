@@ -133,7 +133,9 @@ export function withoutPageLines(
 
 /** A line that ends in the number of a page, after dots or a space. */
 const ENTRY = /^(?<title>.*[^\s.·…⋯_—–-])(?<gap>[\s.·…⋯_—–-]+)(?<number>\d{1,4}|[ivxlc]+)$/iu;
-const LEADERS = /[.·…⋯_](?:\s*[.·…⋯_]){2}|…/u;
+const LEADERS = /[.·…⋯_](?:\s*[.·…⋯_]){2}|[…⋯]/u;
+/** Between two entries of a Chinese list of contents, whose lines a page's stored text runs together. */
+const RUN_TOGETHER = /(?<=[.·…⋯_]{2}\s*\d{1,4})\s*(?=\p{Script=Han})/u;
 /** This many lines that name headings and their pages are a list of contents. */
 const SEVERAL = 3;
 
@@ -215,7 +217,7 @@ export function withoutContents(
 ): ReadPart | null {
   if (page.kind !== "page") return part;
   if (part.kind === "text") {
-    const lines = part.text.split("\n");
+    const lines = part.text.split("\n").flatMap((line) => line.split(RUN_TOGETHER));
     const contents = listed(page.page, lines);
     if (!contents.includes(true)) return part;
     const text = lines.filter((_, index) => !contents[index]).join("\n");

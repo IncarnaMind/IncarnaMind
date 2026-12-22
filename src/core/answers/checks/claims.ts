@@ -101,6 +101,16 @@ export interface PageParagraph extends DocumentParagraph {
 
 const RULE = /^[\s_=*—–―─-]{3,}$/u;
 
+const NOTE_LINE = /^(\d{1,2}|[¹²³⁰⁴-⁹]+)\s*["“‘(]?[\p{Lu}\p{Script=Han}]/u;
+
+/** Whether `line` begins a footnote: with the number of a mark set on a word above it. */
+function beginsNote(line: string, above: readonly string[]): boolean {
+  const number = NOTE_LINE.exec(line)?.[1]?.normalize("NFKC");
+  if (!number) return false;
+  const mark = new RegExp(`[\\p{L}\\p{P}]${number}(?![\\p{L}\\p{N}%.,)])`, "u");
+  return above.some((each) => mark.test(each.normalize("NFKC")));
+}
+
 const linesOf = (text: string): string[] =>
   text
     .split("\n")
@@ -130,6 +140,7 @@ export function pageParagraphs(unit: DocumentPage, whole: string = unit.text): P
       underRule = true;
       return;
     }
+    if (current && previous && beginsNote(line, lines.slice(0, index))) end(previous);
     const short = widthOf(line) < full * SHORT;
     if (current && previous && short && HEADING.test(line) && !MID_SENTENCE.test(current))
       end(previous);
