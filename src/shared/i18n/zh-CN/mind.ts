@@ -15,6 +15,8 @@ export const messages = {
   "mind.noneOpen.check.title": "核对你的 Word 文件",
   "mind.noneOpen.checkDeck.body": "看看你的其他文件是否支持每一行。",
   "mind.noneOpen.checkDeck.title": "核对你的演示文稿",
+  "mind.noneOpen.checkOne.body": "看看你的其他文件是否支持它的内容。",
+  "mind.noneOpen.checkOne.title": "核对你的一个文件",
   "mind.noneOpen.checkWorkbook.body": "看看你的其他文件是否支持每个数字。",
   "mind.noneOpen.checkWorkbook.title": "核对你的工作簿",
   "mind.noneOpen.title": "新建一篇笔记",

@@ -18,7 +18,7 @@ import { expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import { DATABASE_FILE, MIND_CONTENT_FIELD } from "../../src/core";
 import { createElement } from "../../src/core/answers/blocks";
-import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
+import { documentBlocks } from "../../src/core/answers/checks/documentBlocks";
 import {
   checkFormulas,
   sheetCounts,

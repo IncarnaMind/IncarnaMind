@@ -7,13 +7,17 @@ import { readFile } from "node:fs/promises";
 import type { Logger } from "../../adapters";
 import type { Document } from "../../api";
 import { type PagePart, pdfTablePages } from "../../documents/extract";
-import { readWordStructure, type WordStructure } from "../../documents/formats/docxImport";
+import { readWordDocument, type WordStructure } from "../../documents/formats/docxImport";
 import { openWordPackage, reviewOf } from "../../documents/formats/docxPackage";
 import { extractPptx, type SlideOutline } from "../../documents/formats/pptx";
+import { wordPictures } from "../../documents/formats/wordPictures";
+import { type DrawnPage, pdfDrawnPages } from "../../documents/largePictures";
 
 /** A Word file's Blocks and package metadata, for checking and exporting back with comments (#110, #4170). */
 export interface WordCheckSource {
   structure: WordStructure;
+  /** Its large pictures, each by the words nearest it (#4992). */
+  pictures: string[];
   part: string;
   size: number;
 }
@@ -51,6 +55,13 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
             pdfTablePages(bytes, await pdfPassword(documentId)),
           )
         : null) ?? new Map(),
+    /** What a PDF's pages draw besides their text; none for another kind of file, or when it can't be read again. */
+    readDrawnPages: async (documentId: string): Promise<ReadonlyMap<number, DrawnPage>> =>
+      (document(documentId).kind === "pdf"
+        ? await readAgain(documentId, "verify.pictures_unread", async (bytes) =>
+            pdfDrawnPages(bytes, await pdfPassword(documentId)),
+          )
+        : null) ?? new Map(),
     /** A deck's slides; null for another kind of file, or when it can't be read again. */
     readSlides: async (documentId: string): Promise<SlideOutline[] | null> =>
       document(documentId).kind === "pptx"
@@ -68,8 +79,10 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
       document(documentId).kind === "docx"
         ? readAgain(documentId, "verify.word_unread", async (bytes) => {
             const pkg = await openWordPackage(bytes);
+            const read = await readWordDocument(pkg, await reviewOf(pkg));
             return {
-              structure: await readWordStructure(pkg, await reviewOf(pkg)),
+              structure: read.structure,
+              pictures: wordPictures(read),
               part: pkg.part,
               size: bytes.byteLength,
             };
@@ -77,3 +90,5 @@ export function createFileShapes({ document, filePath, pdfPassword, log }: FileS
         : null,
   };
 }
+
+export type FileShapes = ReturnType<typeof createFileShapes>;
