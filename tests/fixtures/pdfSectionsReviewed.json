@@ -1,0 +1,1564 @@
+{
+  "files": [
+    "eval/checks/received/Hartley Building progress report 3.pdf",
+    "eval/checks/received/Meridian Health Staffing proposal.pdf",
+    "eval/checks/received/冷链仓库第三方巡检报告.pdf",
+    "eval/checks/received/江城公交第三季度新闻稿.pdf",
+    "eval/checks/received/浙北乳品季度对账说明.pdf",
+    "eval/citations/documents/1995-2011年CERN土壤环境元素含量数据集.pdf",
+    "eval/citations/documents/中华人民共和国2024年国民经济和社会发展统计公报.pdf",
+    "eval/citations/documents/国家统计局关于修订2023年国内生产总值数据的公告.pdf",
+    "eval/citations/documents/指导案例2号 吴梅诉四川省眉山西城纸业有限公司买卖合同纠纷案.pdf",
+    "eval/data/Demonstrations Not Weights.pdf",
+    "eval/data/Norvath Assembly Annual Report 2022.pdf",
+    "eval/data/Tuning the Tuner.pdf",
+    "eval/data/Weighted Keys Shorter Paths.pdf",
+    "eval/data/What a Corpus Teaches.pdf",
+    "eval/data/real/FOMC Historical Minutes 13 June 1950.pdf",
+    "eval/data/real/World Development Report 2023 Overview.pdf",
+    "eval/data/real/scanned/CIA Reading Room record 22 October 1965.pdf",
+    "eval/data/real/中华人民共和国2023年国民经济和社会发展统计公报.pdf",
+    "eval/record-cites/documents/ECF No. 41 Robinson.pdf",
+    "eval/record-cites/documents/ECF No. 41.pdf",
+    "eval/record-cites/documents/Exhibit 7.pdf",
+    "eval/record-cites/documents/Regency Decl.pdf",
+    "eval/record-cites/documents/Regency Production.pdf",
+    "eval/record-cites/documents/Whitlock Deposition.pdf",
+    "eval/retrieval/fixtures/维基百科-可持续发展目标.pdf",
+    "eval/retrieval/fixtures/维基百科-大型语言模型.pdf",
+    "eval/retrieval/fixtures/维基百科-梯度下降法.pdf",
+    "eval/retrieval/fixtures/维基百科-注意力机制.pdf",
+    "eval/retrieval/fixtures/维基百科-环境、社会和公司治理.pdf",
+    "eval/retrieval/formats/files/Urban Heat in Six Districts.pdf",
+    "eval/retrieval/formats/files/城市绿地与夏季降温调查.pdf",
+    "resources/examples/credit/en/Northwind Retail · Q3 2026 results.pdf",
+    "resources/examples/credit/en/Northwind Retail · Senior facilities agreement (excerpt).pdf",
+    "resources/examples/credit/zh-CN/Northwind Retail · 2026 年第三季度业绩.pdf",
+    "resources/examples/credit/zh-CN/Northwind Retail · 优先级贷款协议（节选）.pdf",
+    "resources/examples/papers/en/Fine-Tuning or Retrieval (Ovadia et al., 2023).pdf",
+    "resources/examples/papers/en/Ragas (Es et al., 2023).pdf",
+    "resources/examples/papers/en/Self-RAG (Asai et al., 2023).pdf",
+    "resources/examples/papers/zh-CN/亲和超滤色谱-质谱筛选天然活性物质(徐勇兵等,2026).pdf",
+    "resources/examples/papers/zh-CN/生物亲和垂钓发现天然产物活性成分(曲清莉等,2026).pdf",
+    "resources/examples/papers/zh-CN/高效色谱材料在本草物质组中的应用(丰静等,2026).pdf",
+    "resources/examples/reports/en/Africa Economic Update, April 2026 (executive summary).pdf",
+    "resources/examples/reports/en/Latin America and the Caribbean Economic Update, April 2026 (executive summary).pdf",
+    "resources/examples/reports/en/South Asia Economic Update, April 2026 (executive summary).pdf",
+    "resources/examples/reports/zh-CN/2024年政府工作报告.pdf",
+    "resources/examples/reports/zh-CN/2026年政府工作报告.pdf",
+    "tests/fixtures/organize-fresh/files/f01-Scan_0003.pdf",
+    "tests/fixtures/organize-fresh/files/f02-signed vendor doc.pdf",
+    "tests/fixtures/organize-fresh/files/f03-Brightwater Supply - Oct.pdf",
+    "tests/fixtures/organize-fresh/files/f04-zhou_kaplan_delgado_2025_spacing.pdf",
+    "tests/fixtures/organize-fresh/files/f05-Harbor Coffee Roasters FY2025.pdf",
+    "tests/fixtures/organize-fresh/files/f21-电费通知单扫描.pdf",
+    "tests/fixtures/organize-fresh/files/f22-scan_0007.pdf",
+    "tests/fixtures/organize-fresh/files/f23-社区团购与生鲜消费_论文终稿.pdf",
+    "tests/fixtures/organize-fresh/files/f24-发票_20260905.pdf",
+    "tests/fixtures/organize/files/2025年度财务报表.pdf",
+    "tests/fixtures/organize/files/2026-03 Invoice Kestrel Labs.pdf",
+    "tests/fixtures/organize/files/2026年第一季度销售报告.pdf",
+    "tests/fixtures/organize/files/2604.01873v2.pdf",
+    "tests/fixtures/organize/files/Board minutes 2026-02.pdf",
+    "tests/fixtures/organize/files/BrewMaster 300 manual.pdf",
+    "tests/fixtures/organize/files/EVC-outlook-2026.pdf",
+    "tests/fixtures/organize/files/Employment Agreement - M. Okafor.pdf",
+    "tests/fixtures/organize/files/IMG_2201.pdf",
+    "tests/fixtures/organize/files/IMG_3307.pdf",
+    "tests/fixtures/organize/files/IMG_4410.pdf",
+    "tests/fixtures/organize/files/Mutual NDA - Alder Systems.pdf",
+    "tests/fixtures/organize/files/TR-2026-07.pdf",
+    "tests/fixtures/organize/files/TR2026-03.pdf",
+    "tests/fixtures/organize/files/download (3).pdf",
+    "tests/fixtures/organize/files/dzfp_044031900111_20260312.pdf",
+    "tests/fixtures/organize/files/main.pdf",
+    "tests/fixtures/organize/files/scan_0007.pdf",
+    "tests/fixtures/organize/files/scan_0042.pdf",
+    "tests/fixtures/organize/files/租赁合同-2026.pdf",
+    "tests/fixtures/organize/files/第三章.pdf",
+    "tests/fixtures/organize/files/说明书.pdf",
+    "tests/fixtures/revision-control/raster.pdf",
+    "tests/fixtures/revision-control/text.pdf",
+    "tests/fixtures/rotated-scans/rotated.pdf",
+    "tests/fixtures/rotated-scans/upright.pdf"
+  ],
+  "judged": {
+    "resources/examples/papers/zh-CN/亲和超滤色谱-质谱筛选天然活性物质(徐勇兵等,2026).pdf": [
+      {
+        "page": 1,
+        "offset": 245,
+        "line": "摘要 ：药用植物（包括中草药及其复方）是天然活性化合物的丰富来源 ，这些天然活性成分在人类健康的维护和疾病防治方面发挥着",
+        "judged": "page alone"
+      },
+      {
+        "page": 1,
+        "offset": 2540,
+        "line": "专论与综述 DOI：10.3724/SP.J.1123.2025.08020",
+        "judged": "page alone"
+      },
+      {
+        "page": 1,
+        "offset": 2808,
+        "line": "tial Funding of Zhejiang Province（No. ZJ2024149）.",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 1285,
+        "line": "Keywords： natural active substances； affinity ultrafiltratio",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 2227,
+        "line": "选 择 性 强、所 需 样 品 少、操 作 简 单 等 多 种 优 点 ，已 成为 当 前 非 常 重 要 的 生 物 ",
+        "judged": "page alone"
+      },
+      {
+        "page": 5,
+        "offset": 440,
+        "line": "LOX）和 肿 瘤 坏 死 因 子 - α（tumor necrosis factor-",
+        "judged": "right",
+        "named": "2.2.1 单方水平的单靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 5,
+        "offset": 485,
+        "line": "alpha，TNF-α）等 ；降 糖 活 性 所 涉 及 的 靶 点 包 括 α",
+        "judged": "right",
+        "named": "2.2.1 单方水平的单靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 5,
+        "offset": 1604,
+        "line": "Chen 等［15］以 COX-2 为 靶 点 ，利 用 AUF-LC-MS 技术从辣木叶中筛选出 15 种与 COX-",
+        "judged": "right",
+        "named": "2.2.1 单方水平的单靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 6,
+        "offset": 166,
+        "line": "近 年 来 ，利 用 AUF-LC-MS 进 行 双 靶 标 超 滤 筛选 的 研 究 越 来 越 多 。 例 如 ，D",
+        "judged": "right",
+        "named": "2.2.2 单方水平的双靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 6,
+        "offset": 2989,
+        "line": "-1-甲 氧 基 阿 朴 啡 和 异 鼠 李 素 -3-O-葡 萄 糖 苷 是 荷 叶中 潜 在 的 降 糖 、降 脂 ",
+        "judged": "right",
+        "named": "2.2.3 单方水平的多靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 7,
+        "offset": 1714,
+        "line": "图 5 大黄降糖、降脂和降高尿酸活性成分筛选的 AUF-LC-MS 研究示意图",
+        "judged": "right",
+        "named": "2.2.3 单方水平的多靶标 AUF-LC-MS 研究"
+      },
+      {
+        "page": 9,
+        "offset": 1179,
+        "line": "技 术 从 芍 药 甘 草 附 子 汤 复 方 中 筛 选 出 6 种 潜 在 的抗 炎 活 性 成 分 ，包 括 甘 ",
+        "judged": "right",
+        "named": "2.3"
+      },
+      {
+        "page": 11,
+        "offset": 766,
+        "line": "LC-MS 筛选研究大多集中于传统的一些降糖、降脂和 抗 炎 等 活 性 的 靶 点 ，对 于 一 些 新 颖 生 物 ",
+        "judged": "wrong",
+        "named": "2.3",
+        "printed": "4 天然活性物质筛选及 AUF-LC-MS 研究展望"
+      },
+      {
+        "page": 12,
+        "offset": 2079,
+        "line": "［63］ Liu Y，Li Y W，Muema F W，et al. J Funct Foods，2023，",
+        "judged": "wrong",
+        "named": "2.3",
+        "printed": "参考文献"
+      },
+      {
+        "page": 12,
+        "offset": 3274,
+        "line": "［80］ Yan T C，Yue Z X，Gu Y X，et al. J Food Compos Anal，",
+        "judged": "wrong",
+        "named": "2.3",
+        "printed": "参考文献"
+      }
+    ],
+    "resources/examples/papers/zh-CN/生物亲和垂钓发现天然产物活性成分(曲清莉等,2026).pdf": [
+      {
+        "page": 1,
+        "offset": 275,
+        "line": "摘要：天然产物是创新药物发现的重要源泉，其活性成分的高效、精准筛选是推动天然药物研发的关键。传统筛选方法步骤烦琐、周期长",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 0,
+        "line": "曲清莉，等：生物亲和垂钓技术在天然产物活性成分发现中的研究进展第 8 期",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 332,
+        "line": "the discussion along two primary dimensions：carrier material",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 1711,
+        "line": "the review compares three principal methodologies：physical a",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 2689,
+        "line": "higher binding affinity. Notably，these methods enable the on",
+        "judged": "page alone"
+      },
+      {
+        "page": 5,
+        "offset": 565,
+        "line": "硅 基 材 料 是 常 用 的 生 物 亲 和 垂 钓 材 料 ，一 般 分为 离 线 常 用 的 介 孔 二 氧 化 ",
+        "judged": "right",
+        "named": "1.2.3 硅基材料"
+      },
+      {
+        "page": 5,
+        "offset": 654,
+        "line": "介 孔 二 氧 化 硅 具 有 优 异 的 稳 定 性 、大 的 表 面 积和 高 孔 隙 率 ，被 广 泛 应 用 于",
+        "judged": "right",
+        "named": "1.2.3 硅基材料"
+      },
+      {
+        "page": 6,
+        "offset": 837,
+        "line": "Strep-tag Ⅱ定向固定膜受体，从丹参提取物中成功筛 选 出 3 种 潜 在 的 血 小 板 衍 生 生 长 因 ",
+        "judged": "right",
+        "named": "1.2.4 凝胶"
+      },
+      {
+        "page": 6,
+        "offset": 1698,
+        "line": "四 链 体 从 巴 豆 种 子 提 取 物 中 识 别 抗 肿 瘤 成 分 的 方法 ，这 种 芯 片 技 术 集 成 ",
+        "judged": "right",
+        "named": "1.2.5 微通道"
+      },
+      {
+        "page": 8,
+        "offset": 144,
+        "line": "此 外 ，也 有 研 究 将 固 相 微 萃 取 或 膜 分 离 和 靶 向垂钓技术结合起来，Huang 等［107］首",
+        "judged": "right",
+        "named": "1.2.7 其他"
+      },
+      {
+        "page": 8,
+        "offset": 2728,
+        "line": "适配体（Apt 2）和 His-tag 与 Ni-NTA 的二价亲和结合 技 术 ，提 供 了 具 有 选 择 性 构 ",
+        "judged": "right",
+        "named": "2.3 化学交联"
+      },
+      {
+        "page": 9,
+        "offset": 2283,
+        "line": "［11］ Bu Y，Hu Q，Bao T，et al. TrAC-Trends Anal Chem，2022，",
+        "judged": "wrong",
+        "named": "3 结论与展望",
+        "printed": "参考文献"
+      },
+      {
+        "page": 10,
+        "offset": 1064,
+        "line": "［45］ Chen X，Wu Y，Gu Y，et al. Food Funct，2023，14（1）：171",
+        "judged": "wrong",
+        "named": "3 结论与展望",
+        "printed": "参考文献"
+      },
+      {
+        "page": 10,
+        "offset": 2155,
+        "line": "［62］ Qu L，Jiao M，Zhang Z，et al. Chin Med，2025，20（1）：15",
+        "judged": "wrong",
+        "named": "3 结论与展望",
+        "printed": "参考文献"
+      },
+      {
+        "page": 11,
+        "offset": 998,
+        "line": "［105］ Hu Y-K，Ablat A，Bai X-L，et al. J Agric Food Chem，",
+        "judged": "wrong",
+        "named": "3 结论与展望",
+        "printed": "参考文献"
+      }
+    ],
+    "resources/examples/papers/zh-CN/高效色谱材料在本草物质组中的应用(丰静等,2026).pdf": [
+      {
+        "page": 1,
+        "offset": 182,
+        "line": "（1. 中国科学院大连化学物理研究所， 植物化学与天然药物全国重点实验室， 辽宁 大连 116023；",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 0,
+        "line": "丰 静，等：2020 年以来高效色谱材料的开发及其在本草物质组中的应用第 8 期",
+        "judged": "wrong",
+        "named": "3. Ganjiang Chinese Medicine Innovation Center，Nanchang…",
+        "printed": "Abstract"
+      },
+      {
+        "page": 2,
+        "offset": 329,
+        "line": "tematically summarizes recent advances in the development of",
+        "judged": "wrong",
+        "named": "3. Ganjiang Chinese Medicine Innovation Center，Nanchang…",
+        "printed": "Abstract"
+      },
+      {
+        "page": 2,
+        "offset": 1682,
+        "line": "nificantly improve the retention and separation efficiency o",
+        "judged": "wrong",
+        "named": "3. Ganjiang Chinese Medicine Innovation Center，Nanchang…",
+        "printed": "Abstract"
+      },
+      {
+        "page": 2,
+        "offset": 2642,
+        "line": "and terpenoids—as examples. These novel materials afford sig",
+        "judged": "wrong",
+        "named": "3. Ganjiang Chinese Medicine Innovation Center，Nanchang…",
+        "printed": "Abstract"
+      },
+      {
+        "page": 6,
+        "offset": 2229,
+        "line": "一 类 是 正 相 液 相 色 谱 的 传 统 固 定 相 ，如 裸 硅 胶 、氨基 、氰 基 和 二 醇 ；另 一 类",
+        "judged": "right",
+        "named": "1.2 亲水色谱分离材料"
+      },
+      {
+        "page": 6,
+        "offset": 2354,
+        "line": "尽管 HILIC 固定相种类丰富 ，但其在选择性和保留能 力 等 方 面 仍 存 在 改 进 空 间 。 近 年 来 ，",
+        "judged": "right",
+        "named": "1.2 亲水色谱分离材料"
+      },
+      {
+        "page": 7,
+        "offset": 656,
+        "line": "兼 具 优 异 亲 水 性 与 离 子 交 换 特 性 ，显 著 提 升 了 分 离选 择 性 。 Chen 等［20］",
+        "judged": "right",
+        "named": "1.2 亲水色谱分离材料"
+      },
+      {
+        "page": 7,
+        "offset": 2210,
+        "line": "pyridine，2-EP）、2-吡啶胺（2-picolylamine，2-PIC）、",
+        "judged": "right",
+        "named": "1.3 超临界流体色谱材料"
+      },
+      {
+        "page": 8,
+        "offset": 648,
+        "line": "SCX3），其 结 构 中 均 含 有 可 作 为 离 子 交 换 功 能 基 团的 磺 酸 基 。 通 过 调 控 烷",
+        "judged": "right",
+        "named": "1.3 超临界流体色谱材料"
+      },
+      {
+        "page": 8,
+        "offset": 2221,
+        "line": "近 年 来 ，开 发 新 型 固 定 相 以 改 善 生 物 碱 分 析 中常 见 的 峰 形 拖 尾 和 选 择 性 ",
+        "judged": "right",
+        "named": "2.1 生物碱"
+      },
+      {
+        "page": 9,
+        "offset": 2011,
+        "line": "PVP@SiO2 材 料 进 行 黄 酮 类 化 合 物 的 分 离 研 究 。 在以甲醇-水为流动相的体系中，基于线性",
+        "judged": "right",
+        "named": "2.2 黄酮"
+      },
+      {
+        "page": 11,
+        "offset": 148,
+        "line": "丹 参 醇 A、隐 丹 参 酮 、二 氢 丹 参 酮 Ⅰ 、新 隐 丹 参 酮 和丹参新醌 A）的高效分离分析。与 C1",
+        "judged": "right",
+        "named": "2.4 萜类"
+      },
+      {
+        "page": 13,
+        "offset": 1004,
+        "line": "［34］ Jin H L，Liu Y F，Guo Z M，et al. J Pharm Biomed Anal，",
+        "judged": "wrong",
+        "named": "4 总结与展望",
+        "printed": "参考文献"
+      },
+      {
+        "page": 13,
+        "offset": 2134,
+        "line": "Methods，and Applications. Ontario：JohnWiley & Sons，",
+        "judged": "wrong",
+        "named": "4 总结与展望",
+        "printed": "参考文献"
+      }
+    ],
+    "resources/examples/papers/en/Ragas (Es et al., 2023).pdf": [
+      {
+        "page": 1,
+        "offset": 570,
+        "line": "LLMs with knowledge from a reference textual",
+        "judged": "page alone"
+      },
+      {
+        "page": 1,
+        "offset": 2921,
+        "line": "et al., 2023), thus making it possible to use retrieval-",
+        "judged": "right",
+        "named": "1 Introduction"
+      },
+      {
+        "page": 1,
+        "offset": 3407,
+        "line": "practice, RAG systems are often evaluated in terms",
+        "judged": "right",
+        "named": "1 Introduction"
+      },
+      {
+        "page": 2,
+        "offset": 719,
+        "line": "ing strategy (Zhang et al., 2023). Recent analy-",
+        "judged": "right",
+        "named": "2 Related Work"
+      },
+      {
+        "page": 2,
+        "offset": 1747,
+        "line": "false. Rather than looking at the output probabil-",
+        "judged": "right",
+        "named": "2 Related Work"
+      },
+      {
+        "page": 3,
+        "offset": 1684,
+        "line": "text. To estimate faithfulness, we first use an LLM",
+        "judged": "right",
+        "named": "3 Evaluation Strategies"
+      },
+      {
+        "page": 3,
+        "offset": 2923,
+        "line": "The final faithfulness score, F , is then computed",
+        "judged": "right",
+        "named": "3 Evaluation Strategies"
+      },
+      {
+        "page": 3,
+        "offset": 2986,
+        "line": "|S| , where |V | is the number of statements",
+        "judged": "right",
+        "named": "3 Evaluation Strategies"
+      },
+      {
+        "page": 4,
+        "offset": 305,
+        "line": "help answer the following question. If no",
+        "judged": "right",
+        "named": "3 Evaluation Strategies"
+      },
+      {
+        "page": 4,
+        "offset": 1297,
+        "line": "2022⁵. In selecting these pages, we prioritised",
+        "judged": "right",
+        "named": "4 The WikiEval Dataset"
+      },
+      {
+        "page": 5,
+        "offset": 448,
+        "line": "rics proposed in Section 3 and the human assess-",
+        "judged": "right",
+        "named": "5 Experiments"
+      },
+      {
+        "page": 5,
+        "offset": 1845,
+        "line": "The second baseline, shown as GPT Ranking, in-",
+        "judged": "right",
+        "named": "5 Experiments"
+      },
+      {
+        "page": 5,
+        "offset": 3939,
+        "line": "closely aligned with human predictions, especially",
+        "judged": "right",
+        "named": "6 Conclusions"
+      },
+      {
+        "page": 6,
+        "offset": 3606,
+        "line": "Patrick S. H. Lewis, Ethan Perez, Aleksandra Pik-",
+        "judged": "page alone"
+      },
+      {
+        "page": 7,
+        "offset": 234,
+        "line": "How much knowledge can you pack into the param-",
+        "judged": "page alone"
+      }
+    ],
+    "resources/examples/papers/en/Fine-Tuning or Retrieval (Ovadia et al., 2023).pdf": [
+      {
+        "page": 1,
+        "offset": 552,
+        "line": "datasets to incorporate new information or refine",
+        "judged": "page alone"
+      },
+      {
+        "page": 1,
+        "offset": 3303,
+        "line": "through the use of in-context learning (ICL) (Chen et al.,",
+        "judged": "right",
+        "named": "1. Introduction"
+      },
+      {
+        "page": 1,
+        "offset": 3824,
+        "line": "edge source and incorporate it into generated text.",
+        "judged": "right",
+        "named": "1. Introduction"
+      },
+      {
+        "page": 2,
+        "offset": 1864,
+        "line": "Naturally, if the knowledge score LM,Q is higher for one",
+        "judged": "right",
+        "named": "2. Background"
+      },
+      {
+        "page": 2,
+        "offset": 3009,
+        "line": "exam. Therefore, any evaluation of knowledge in LLMs",
+        "judged": "right",
+        "named": "2. Background"
+      },
+      {
+        "page": 4,
+        "offset": 2333,
+        "line": "checkpoint of the original LLM and train it in a causal auto",
+        "judged": "right",
+        "named": "3.2. Fine-Tuning"
+      },
+      {
+        "page": 4,
+        "offset": 2395,
+        "line": "regressive manner, i.e., predicting the next token. One majo",
+        "judged": "right",
+        "named": "3.2. Fine-Tuning"
+      },
+      {
+        "page": 4,
+        "offset": 5138,
+        "line": "aims to enable us to test LLM proficiency in comprehending",
+        "judged": "right",
+        "named": "4.1. Task Selection and Rationale"
+      },
+      {
+        "page": 6,
+        "offset": 1332,
+        "line": "questions with only one correct answer. By specific, we",
+        "judged": "right",
+        "named": "4.3. Current Events Task Creation"
+      },
+      {
+        "page": 6,
+        "offset": 2763,
+        "line": "marking tool that currently serves as the industry standard",
+        "judged": "right",
+        "named": "5. Experiments and Results"
+      },
+      {
+        "page": 7,
+        "offset": 590,
+        "line": "parameter search. All models were trained on 4 NVIDIA",
+        "judged": "right",
+        "named": "5. Experiments and Results"
+      },
+      {
+        "page": 8,
+        "offset": 454,
+        "line": "improvements in our results, showcasing a direct correlation",
+        "judged": "right",
+        "named": "6. The Importance of Repetition"
+      },
+      {
+        "page": 10,
+        "offset": 537,
+        "line": "models how to reason. arXiv preprint arXiv:2311.11045,",
+        "judged": "page alone"
+      },
+      {
+        "page": 10,
+        "offset": 2784,
+        "line": "on named entity recognition. In NeurIPS 2022 Work-",
+        "judged": "page alone"
+      },
+      {
+        "page": 13,
+        "offset": 1968,
+        "line": "The mayoral election in Indianapolis took place on the 7th o",
+        "judged": "page alone"
+      }
+    ],
+    "resources/examples/papers/en/Self-RAG (Asai et al., 2023).pdf": [
+      {
+        "page": 1,
+        "offset": 1281,
+        "line": "reflection tokens makes the LM controllable during the infer",
+        "judged": "page alone"
+      },
+      {
+        "page": 3,
+        "offset": 1981,
+        "line": "and to generate with tree search, guided by LM-generated val",
+        "judged": "right",
+        "named": "2 RELATED WORK"
+      },
+      {
+        "page": 3,
+        "offset": 3757,
+        "line": "SELF-RAG is a framework that enhances the quality and factua",
+        "judged": "right",
+        "named": "3 SELF-RAG: LEARNING TO RETRIEVE, GENERATE AND CRITIQUE"
+      },
+      {
+        "page": 5,
+        "offset": 498,
+        "line": "<p>Of the fifty states, eleven are named after an individual",
+        "judged": "right",
+        "named": "3.2.1 TRAINING THE CRITIC MODEL"
+      },
+      {
+        "page": 5,
+        "offset": 4317,
+        "line": "training, we mask out the retrieved text chunks (surrounded ",
+        "judged": "right",
+        "named": "3.2.2 TRAINING THE GENERATOR MODEL"
+      },
+      {
+        "page": 10,
+        "offset": 913,
+        "line": "Efficiency and accuracy trade-off. Using our framework, prac",
+        "judged": "right",
+        "named": "5.2 ANALYSIS"
+      },
+      {
+        "page": 10,
+        "offset": 4182,
+        "line": "six tasks using multiple metrics demonstrate that SELF-RAG s",
+        "judged": "right",
+        "named": "6 CONCLUSION"
+      },
+      {
+        "page": 11,
+        "offset": 27,
+        "line": "This work aims to improve the factuality of LLM outputs, the",
+        "judged": "wrong",
+        "named": "6 CONCLUSION",
+        "printed": "ETHICAL CONCERNS"
+      },
+      {
+        "page": 12,
+        "offset": 1678,
+        "line": "Nitish Shirish Keskar, Bryan McCann, Lav R Varshney, Caiming",
+        "judged": "page alone"
+      },
+      {
+        "page": 13,
+        "offset": 523,
+        "line": "Hongyin Luo, Yung-Sung Chuang, Yuan Gong, Tianhua Zhang, Yoo",
+        "judged": "page alone"
+      },
+      {
+        "page": 15,
+        "offset": 625,
+        "line": "Jason Wei, Maarten Bosma, Vincent Zhao, Kelvin Guu, Adams We",
+        "judged": "page alone"
+      },
+      {
+        "page": 17,
+        "offset": 1265,
+        "line": "mation in the output is entailed by the evidence. We evaluat",
+        "judged": "right",
+        "named": "A.1 REFLECTION TOKENS"
+      },
+      {
+        "page": 19,
+        "offset": 521,
+        "line": "7: C predicts ISREL for each d ▷ Predict relevance of passag",
+        "judged": "right",
+        "named": "A.2 SELF-RAG TRAINING"
+      },
+      {
+        "page": 22,
+        "offset": 5362,
+        "line": "Output hey also are easily trained, obedient, and intelligen",
+        "judged": "wrong",
+        "named": "C.3 QUALITATIVE EXAMPLES",
+        "printed": "D FULL LIST OF INSTRUCTIONS AND DEMONSTRATIONS FOR GPT-4"
+      },
+      {
+        "page": 25,
+        "offset": 603,
+        "line": "Reference [1] Emperor Constantine then enacted the first Sun",
+        "judged": "wrong",
+        "named": "C.3 QUALITATIVE EXAMPLES",
+        "printed": "D FULL LIST OF INSTRUCTIONS AND DEMONSTRATIONS FOR GPT-4"
+      }
+    ],
+    "resources/examples/reports/zh-CN/2024年政府工作报告.pdf": [
+      {
+        "page": 2,
+        "offset": 0,
+        "line": "政补助⼒度，扩⼤救助保障对象范围。提⾼“⼀⽼⼀⼩”个⼈所得税专项附加扣除标准，6600多万纳税⼈受益。加强城镇⽼旧⼩区改",
+        "judged": "right",
+        "named": "一、2023年工作回顾"
+      },
+      {
+        "page": 2,
+        "offset": 484,
+        "line": "⼀年来，我们深⼊学习贯彻党的⼆⼗⼤和⼆⼗届⼆中全会精神，按照党中央决策部署，主要做了以下⼯作。",
+        "judged": "right",
+        "named": "一、2023年工作回顾"
+      },
+      {
+        "page": 3,
+        "offset": 1195,
+        "line": "在解决国际和地区热点问题中发挥积极建设性作⽤。中国为促进世界和平与发展作出了重要贡献。",
+        "judged": "right",
+        "named": "一、2023年工作回顾"
+      },
+      {
+        "page": 3,
+        "offset": 1245,
+        "line": "过去⼀年取得的成绩，根本在于习近平总书记领航掌舵，在于习近平新时代中国特⾊社会主义思想科学指引，是以习近平同志为核⼼的党",
+        "judged": "right",
+        "named": "一、2023年工作回顾"
+      },
+      {
+        "page": 5,
+        "offset": 981,
+        "line": "增强宏观政策取向⼀致性。围绕发展⼤局，加强财政、货币、就业、产业、区域、科技、环保等政策协调配合，把⾮经济性政策纳⼊宏观",
+        "judged": "right",
+        "named": "二、2024年经济社会发展总体要求和政策取向"
+      },
+      {
+        "page": 6,
+        "offset": 128,
+        "line": "党中央对今年⼯作作出了全⾯部署，我们要深⼊贯彻落实，紧紧抓住主要⽭盾，着⼒突破瓶颈制约，扎实做好各项⼯作。",
+        "judged": "right",
+        "named": "三、2024年政府工作任务"
+      },
+      {
+        "page": 7,
+        "offset": 0,
+        "line": "中⼩学教师⾮教学负担。办好特殊教育、继续教育，引导规范民办教育发展，⼤⼒提⾼职业教育质量。实施⾼等教育综合改⾰试点，优化",
+        "judged": "right",
+        "named": "三、（二）深入实施科教兴国战略，强化高质量发展的基础支撑"
+      },
+      {
+        "page": 8,
+        "offset": 1277,
+        "line": "放宽电信、医疗等服务业市场准⼊。扩⼤⿎励外商投资产业⽬录，⿎励外资企业境内再投资。落",
+        "judged": "right",
+        "named": "三、（五）扩大高水平对外开放，促进互利共赢"
+      },
+      {
+        "page": 9,
+        "offset": 263,
+        "line": "深化多双边和区域经济合作。推动落实已⽣效⾃贸协定，与更多国家和地区商签⾼标准⾃贸协定和投资协定。推进中国－东盟⾃贸区3.",
+        "judged": "right",
+        "named": "三、（五）扩大高水平对外开放，促进互利共赢"
+      },
+      {
+        "page": 10,
+        "offset": 943,
+        "line": "提⾼区域协调发展⽔平。充分发挥各地区⽐较优势，按照主体功能定位，积极融⼊和服务构建新发展格局。深⼊实施西部⼤开发、东北全",
+        "judged": "right",
+        "named": "三、（八）推动城乡融合和区域协调发展，大力优化经济布局"
+      },
+      {
+        "page": 11,
+        "offset": 146,
+        "line": "⼤⼒发展绿⾊低碳经济。推进产业结构、能源结构、交通运输结构、城乡建设发展绿⾊转型。落实全⾯节约战略，加快重点领域节能节⽔",
+        "judged": "right",
+        "named": "三、（九）加强生态文明建设，推进绿色低碳发展"
+      },
+      {
+        "page": 11,
+        "offset": 347,
+        "line": "建⽴碳⾜迹管理体系，扩⼤全国碳市场⾏业覆盖范围。深⼊推进能源⾰命，控制化⽯能源消费，",
+        "judged": "right",
+        "named": "三、（九）加强生态文明建设，推进绿色低碳发展"
+      },
+      {
+        "page": 13,
+        "offset": 752,
+        "line": "我们要继续全⾯准确、坚定不移贯彻“⼀国两制”、“港⼈治港”、“澳⼈治澳”、⾼度⾃治的⽅针，坚持依法治港治澳，落实“爱国者",
+        "judged": "right",
+        "named": "三、（十）切实保障和改善民生，加强和创新社会治理"
+      },
+      {
+        "page": 13,
+        "offset": 893,
+        "line": "我们要坚持贯彻新时代党解决台湾问题的总体⽅略，坚持⼀个中国原则和“九⼆共识”，坚决反对“台独”分裂和外来⼲涉，推动两岸关",
+        "judged": "right",
+        "named": "三、（十）切实保障和改善民生，加强和创新社会治理"
+      },
+      {
+        "page": 13,
+        "offset": 1137,
+        "line": "全球⽂明倡议，弘扬全⼈类共同价值，推动全球治理体系变⾰，推动构建⼈类命运共同体。",
+        "judged": "right",
+        "named": "三、（十）切实保障和改善民生，加强和创新社会治理"
+      }
+    ],
+    "resources/examples/reports/zh-CN/2026年政府工作报告.pdf": [
+      {
+        "page": 1,
+        "offset": 103,
+        "line": "2025年是很不平凡的⼀年。党的⼆⼗届四中全会胜利召开，擘画了未来五年我国发展的宏伟蓝图。我们隆重纪念中国⼈民抗⽇战争暨",
+        "judged": "right",
+        "named": "一、2025年工作回顾"
+      },
+      {
+        "page": 2,
+        "offset": 945,
+        "line": "三是进⼀步深化改⾰开放，畅通国民经济循环。扎实落实党的⼆⼗届三中全会改⾰部署。实施全国统⼀⼤市场建设指引，出台新版市场准",
+        "judged": "right",
+        "named": "一、2025年工作回顾"
+      },
+      {
+        "page": 2,
+        "offset": 1267,
+        "line": "四是统筹推进新型城镇化和乡村全⾯振兴，促进城乡区域协调发展。贯彻中央城市⼯作会议部署，培育发展现代化都市圈，加强城市规划",
+        "judged": "right",
+        "named": "一、2025年工作回顾"
+      },
+      {
+        "page": 3,
+        "offset": 1339,
+        "line": "2025年是“⼗四五”收官之年。过去5年，以习近平同志为核⼼的党中央团结带领全国各族⼈民，有效应对世纪疫情等超乎寻常的冲",
+        "judged": "right",
+        "named": "一、2025年工作回顾"
+      },
+      {
+        "page": 4,
+        "offset": 813,
+        "line": "在肯定成绩的同时，我们也清醒看到⾯临的困难和挑战。外部环境变化影响加深，地缘政治风险持续上升，世界经济动能疲弱，多边主义",
+        "judged": "right",
+        "named": "一、2025年工作回顾"
+      },
+      {
+        "page": 6,
+        "offset": 989,
+        "line": "提出这些预期⽬标，主要考虑是开局之年为调结构、防风险、促改⾰留出空间，为后期更好发展打牢基础。经济增长⽬标同2035年远",
+        "judged": "right",
+        "named": "三、2026年经济社会发展总体要求和政策取向"
+      },
+      {
+        "page": 7,
+        "offset": 66,
+        "line": "继续实施更加积极的财政政策。今年⾚字率拟按4%左右安排，⾚字规模5.89万亿元、⽐上年增加2300亿元。⼀般公共预算⽀出",
+        "judged": "right",
+        "named": "三、2026年经济社会发展总体要求和政策取向"
+      },
+      {
+        "page": 7,
+        "offset": 521,
+        "line": "继续实施适度宽松的货币政策。把促进经济稳定增长、物价合理回升作为货币政策的重要考量，灵活⾼效运⽤降准降息等多种政策⼯具，",
+        "judged": "right",
+        "named": "三、2026年经济社会发展总体要求和政策取向"
+      },
+      {
+        "page": 8,
+        "offset": 148,
+        "line": "充分挖掘释放有效投资潜⼒。聚焦新质⽣产⼒、新型城镇化、⼈的全⾯发展等重点领域，增强市场主导的有效投资增长动⼒，提⾼民⽣类",
+        "judged": "right",
+        "named": "四、（一）着力建设强大国内市场"
+      },
+      {
+        "page": 8,
+        "offset": 766,
+        "line": "培育壮⼤新兴产业和未来产业。实施产业创新⼯程，⿎励央企国企带头开放应⽤场景，打造集成电路、航空航天、⽣物医药、低空经济等",
+        "judged": "right",
+        "named": "四、（二）加紧培育壮大新动能"
+      },
+      {
+        "page": 9,
+        "offset": 843,
+        "line": "纵深推进全国统⼀⼤市场建设。制定全国统⼀⼤市场建设条例。完善统计、财税、考核等制度，规范地⽅政府经济促进⾏为，出台地⽅政",
+        "judged": "right",
+        "named": "四、（四）持续深化重点领域改革"
+      },
+      {
+        "page": 10,
+        "offset": 241,
+        "line": "（五）进⼀步扩⼤⾼⽔平对外开放。坚持合作共赢，稳步扩⼤制度型开放，拓展国际循环，",
+        "judged": "right",
+        "named": "四、（五）进一步扩大高水平对外开放"
+      },
+      {
+        "page": 11,
+        "offset": 110,
+        "line": "实施常态化精准帮扶。持续巩固拓展脱贫攻坚成果，把常态化帮扶纳⼊乡村振兴战略统筹实施，守牢不发⽣规模性返贫致贫底线。保持帮",
+        "judged": "right",
+        "named": "四、（六）扎实推进乡村全面振兴"
+      },
+      {
+        "page": 12,
+        "offset": 1283,
+        "line": "加强初婚初育家庭住房保障，⽀持多⼦⼥家庭改善性住房需求。完善⽣育保险制度和⽣育休假制度。深⼊开展托育服务补助⽰范试点，发",
+        "judged": "right",
+        "named": "四、（八）更大力度保障和改善民生"
+      },
+      {
+        "page": 13,
+        "offset": 875,
+        "line": "积极稳妥推进碳达峰碳中和。实施碳排放总量和强度双控制度，完善碳排放统计核算、碳⾜迹管理体系，进⼀步扩⼤碳排放权交易市场覆",
+        "judged": "right",
+        "named": "四、（九）加快推动全面绿色转型"
+      }
+    ],
+    "eval/data/Weighted Keys Shorter Paths.pdf": [
+      {
+        "page": 1,
+        "offset": 139,
+        "line": "Translation systems usually carry information along a sequen",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 30,
+        "line": "Recurrence ties each step of a computation to the one before",
+        "judged": "right",
+        "named": "1 Why leave recurrence behind"
+      },
+      {
+        "page": 2,
+        "offset": 126,
+        "line": "cannot be spread across accelerators as freely as a feed-for",
+        "judged": "right",
+        "named": "1 Why leave recurrence behind"
+      },
+      {
+        "page": 2,
+        "offset": 394,
+        "line": "This report makes the case that a sequence model does not ne",
+        "judged": "right",
+        "named": "1 Why leave recurrence behind"
+      },
+      {
+        "page": 2,
+        "offset": 648,
+        "line": "fewer operations than the recurrent baselines to reach the s",
+        "judged": "right",
+        "named": "1 Why leave recurrence behind"
+      },
+      {
+        "page": 4,
+        "offset": 260,
+        "line": "never ahead at the target it should be predicting.",
+        "judged": "right",
+        "named": "2.1 One lookup or several"
+      },
+      {
+        "page": 4,
+        "offset": 311,
+        "line": "Two ways of drawing on a sequence are compared in Table 1: t",
+        "judged": "right",
+        "named": "2.1 One lookup or several"
+      },
+      {
+        "page": 5,
+        "offset": 120,
+        "line": "would have to average them into a single view.",
+        "judged": "right",
+        "named": "2.2 Several heads at once"
+      },
+      {
+        "page": 6,
+        "offset": 357,
+        "line": "Fixed sinusoids were kept because they may carry over to seq",
+        "judged": "right",
+        "named": "3 Telling positions apart"
+      },
+      {
+        "page": 7,
+        "offset": 281,
+        "line": "All runs used a single machine holding twelve accelerator ca",
+        "judged": "right",
+        "named": "3.1"
+      },
+      {
+        "page": 8,
+        "offset": 369,
+        "line": "less sure of itself, but it gains accuracy and BLEU.",
+        "judged": "right",
+        "named": "4.1 Translation quality"
+      },
+      {
+        "page": 11,
+        "offset": 157,
+        "line": "On translation it trains faster than recurrent or convolutio",
+        "judged": "wrong",
+        "named": "5.1 A second task",
+        "printed": "6 Closing remarks"
+      },
+      {
+        "page": 12,
+        "offset": 162,
+        "line": "[2] L. Ba, J. Kiros and G. Hinton. Normalising layer inputs.",
+        "judged": "page alone"
+      },
+      {
+        "page": 14,
+        "offset": 170,
+        "line": "Loss falls more smoothly than in the recurrent baseline, and",
+        "judged": "right",
+        "named": "Appendix B: Loss curves"
+      },
+      {
+        "page": 15,
+        "offset": 110,
+        "line": "The large model used more dropout and a longer ramp than the",
+        "judged": "right",
+        "named": "Appendix C: Settings"
+      }
+    ],
+    "eval/data/What a Corpus Teaches.pdf": [
+      {
+        "page": 1,
+        "offset": 193,
+        "line": "taught with labelled data for each task.",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 460,
+        "line": "The model and the training loop are kept as plain as possibl",
+        "judged": "right",
+        "named": "1 Introduction"
+      },
+      {
+        "page": 3,
+        "offset": 22,
+        "line": "The corpus is built from the open web, and the model is trai",
+        "judged": "right",
+        "named": "2 Building the corpus"
+      },
+      {
+        "page": 4,
+        "offset": 201,
+        "line": "so that longer passages, which the comprehension and summari",
+        "judged": "right",
+        "named": "2.2 Reading bytes"
+      },
+      {
+        "page": 5,
+        "offset": 179,
+        "line": "Results are reported on the usual benchmarks for each task, ",
+        "judged": "wrong",
+        "named": "2.2 Reading bytes",
+        "printed": "3 What was measured"
+      },
+      {
+        "page": 9,
+        "offset": 386,
+        "line": "F1 on a reading comprehension set in the zero-shot setting, ",
+        "judged": "right",
+        "named": "3.5 Reading comprehension"
+      },
+      {
+        "page": 10,
+        "offset": 333,
+        "line": "To a degree it does. Reading comprehension, summarisation an",
+        "judged": "right",
+        "named": "3.2 Children's book test"
+      },
+      {
+        "page": 10,
+        "offset": 427,
+        "line": "any change to the parameters or the architecture for each ta",
+        "judged": "right",
+        "named": "3.2 Children's book test"
+      },
+      {
+        "page": 12,
+        "offset": 13,
+        "line": "Gains track model size, roughly linearly in the logarithm of",
+        "judged": "right",
+        "named": "3.4 Winograd"
+      },
+      {
+        "page": 13,
+        "offset": 23,
+        "line": "Repeated pages, pages that were mostly markup, and pages wit",
+        "judged": "right",
+        "named": "3.8 Question answering"
+      },
+      {
+        "page": 14,
+        "offset": 321,
+        "line": "Summarisation is harder, because something has to be left ou",
+        "judged": "right",
+        "named": "4.1 Model capacity"
+      },
+      {
+        "page": 15,
+        "offset": 334,
+        "line": "A model can be fluent and wrong. That is discussed below, an",
+        "judged": "right",
+        "named": "4.2 Data overlap"
+      },
+      {
+        "page": 17,
+        "offset": 318,
+        "line": "The report closes with the failure modes we could see and wi",
+        "judged": "right",
+        "named": "4.4 Bias"
+      },
+      {
+        "page": 21,
+        "offset": 35,
+        "line": "Repeated pages, pages that were mostly markup, and pages wit",
+        "judged": "right",
+        "named": "6 Evaluations of the largest model"
+      },
+      {
+        "page": 23,
+        "offset": 113,
+        "line": "[2] A. Author and B. Author. Byte-level alphabets for large ",
+        "judged": "page alone"
+      }
+    ],
+    "eval/retrieval/fixtures/维基百科-环境、社会和公司治理.pdf": [
+      {
+        "page": 1,
+        "offset": 1152,
+        "line": "雖然選擇投資於具社會責任的企業並⾮⼀新的概念，但資本市場的需求⽅⻑期以來⼀直無法提供如此的投資機會，⽽到 21",
+        "judged": "page alone"
+      },
+      {
+        "page": 4,
+        "offset": 626,
+        "line": "對於不同的產業，環境、社會和治理因素的相對重要性權重會有不同。⽽各種權重可能會隨時間⽽改變。例如根據研究⼈員 Nagy ",
+        "judged": "page alone"
+      },
+      {
+        "page": 7,
+        "offset": 562,
+        "line": "環境和治理指標對投資組合波動性產⽣相當⼤的負⾯影響，但對投資組合回報增⻑則產⽣有利影響，與⼀些研究結果⼀致。[73]根據",
+        "judged": "wrong",
+        "named": "2. 社會面：報告有關員工安全和健康、工作條件、多元共融以及衝突和人道主義"
+      },
+      {
+        "page": 8,
+        "offset": 1390,
+        "line": "盡責投資（RI）透過幾種⽅法控制其投資的配置：",
+        "judged": "wrong",
+        "named": "2. 社會面：報告有關員工安全和健康、工作條件、多元共融以及衝突和人道主義"
+      },
+      {
+        "page": 14,
+        "offset": 1443,
+        "line": "10. The Leon H. Sullivan Foundation. [2018-11-11]. （原始内容存档于 ",
+        "judged": "wrong",
+        "named": "10. The Leon H"
+      },
+      {
+        "page": 14,
+        "offset": 1656,
+        "line": "\"Triple Bottom Line\". Here's Why It's Time to Rethink",
+        "judged": "wrong",
+        "named": "12. Elkington, John. 25 Years Ago I Coined the Phrase"
+      },
+      {
+        "page": 15,
+        "offset": 749,
+        "line": "[2023-02-18]. （原始内容存档于 2023-02-18）.",
+        "judged": "wrong",
+        "named": "25. Fiduciary Duty in the 21st Century. UNEP FI"
+      },
+      {
+        "page": 16,
+        "offset": 1870,
+        "line": "m.com/sites/holcim/files/2023-01/sustainalytics-esg-",
+        "judged": "wrong",
+        "named": "49. Morningstar, Inc. (2023) \"Sustainalytics ESG Risk"
+      },
+      {
+        "page": 17,
+        "offset": 602,
+        "line": "122779. DOI: [10.1016/j.techfore.2023.122779]",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 18,
+        "offset": 1467,
+        "line": "star. 2021-01-28 [2021-01-29]. （原始内容存档于 2021-",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 20,
+        "offset": 1205,
+        "line": "200 多萬英鎊 . ⾦⾊財經 . 2023-09-12 [2024-01-16]. （原始内容存档于 2024-01-",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 20,
+        "offset": 3167,
+        "line": "Used to Tout Sustainability. The Wall Street Journal",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 22,
+        "offset": 446,
+        "line": "185. Kentucky banking group sues state's GOP attorney",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 22,
+        "offset": 2111,
+        "line": "03-11 [2023-04-27]. （原始内容存档于 2023-04-30）.",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      },
+      {
+        "page": 22,
+        "offset": 3670,
+        "line": "Economics and Management, 23(1), 218‐237. DOI:",
+        "judged": "wrong",
+        "named": "60. Right-wing activists pose challenge to ESG crusade"
+      }
+    ],
+    "eval/retrieval/fixtures/维基百科-大型语言模型.pdf": [
+      {
+        "page": 1,
+        "offset": 637,
+        "line": "LLM 源 于 早 期 的 统 计 语 ⾔ 模 型 、 神 经 概 率 语 ⾔ 模 型 和 循 环 神 经 ⽹ 络 。 ",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 1389,
+        "line": "詞元化⾸先需要确定⼀个词汇表，然后为每个词汇表条⽬任意但唯⼀地分配整数索引，最后将嵌⼊与整数索引关联。確定詞彙表的算法包",
+        "judged": "page alone"
+      },
+      {
+        "page": 3,
+        "offset": 258,
+        "line": "tokenizer: texts ->series of numerical \"tokens\"",
+        "judged": "page alone"
+      },
+      {
+        "page": 4,
+        "offset": 198,
+        "line": "“相关性”来计算⾃⼰的软权重。例如，⼩型（即 1.17",
+        "judged": "page alone"
+      },
+      {
+        "page": 4,
+        "offset": 763,
+        "line": "削弱对局部上下⽂的关注，⽽使上下⽂窗⼝变⼩可能会导致模型错过重要的⻓距离依赖关系。平衡它们是⼀个实验和特定领域的考虑问题",
+        "judged": "page alone"
+      },
+      {
+        "page": 8,
+        "offset": 671,
+        "line": "性别偏差是指这些模型产⽣的结果倾向于对⼀种性别产⽣不公平的偏⻅。这种偏差通常源于训练这些模型的数据。例如，⼤型语⾔模型通",
+        "judged": "page alone"
+      },
+      {
+        "page": 9,
+        "offset": 592,
+        "line": "Dhariwal, Prafulla; Neelakantan, Arvind;",
+        "judged": "page alone"
+      },
+      {
+        "page": 9,
+        "offset": 1147,
+        "line": "doi:10.1162/daed_a_01905. （原始内容存档于 2023-03-09）.",
+        "judged": "wrong",
+        "named": "4. Manning, Christopher D. Human"
+      },
+      {
+        "page": 10,
+        "offset": 1831,
+        "line": "doi:10.1162/089120103322711569. （原始内容存档于 2024-06-16）.",
+        "judged": "wrong",
+        "named": "10. Kilgarriff, Adam; Grefenstette, Gregory"
+      },
+      {
+        "page": 11,
+        "offset": 414,
+        "line": "16. Rogers, Anna; Kovaleva, Olga; Rumshisky,",
+        "judged": "wrong",
+        "named": "12. Resnik, Philip; Smith, Noah A. The Web as"
+      },
+      {
+        "page": 12,
+        "offset": 1495,
+        "line": "33. Petrov, Aleksandar; Malfa, Emanuele La;",
+        "judged": "wrong",
+        "named": "32. Yennie Jun"
+      },
+      {
+        "page": 13,
+        "offset": 648,
+        "line": "41. Li, Yuanzhi; Bubeck, Sébastien; Eldan,",
+        "judged": "wrong",
+        "named": "38. Lundberg, Scott. The Art of Prompt"
+      },
+      {
+        "page": 14,
+        "offset": 231,
+        "line": "55. Lepikhin, Dmitry; Lee, HyoukJoong; Xu,",
+        "judged": "wrong",
+        "named": "53. Jurafsky, Dan; Martin, James H. Speech"
+      },
+      {
+        "page": 15,
+        "offset": 1936,
+        "line": "76. Antol, Stanislaw; Agrawal, Aishwarya; Lu,",
+        "judged": "wrong",
+        "named": "58. Mittal, Aayush Mittal. LoRa, QLoRA and"
+      },
+      {
+        "page": 16,
+        "offset": 1869,
+        "line": "Elephant: Investigating Language Bias on",
+        "judged": "wrong",
+        "named": "58. Mittal, Aayush Mittal. LoRa, QLoRA and"
+      }
+    ],
+    "eval/citations/documents/中华人民共和国2024年国民经济和社会发展统计公报.pdf": [
+      {
+        "page": 1,
+        "offset": 528,
+        "line": "765583亿元，增长5.0%。第⼀产业增加值占国内⽣产总值⽐重为6.8%，第⼆产业增加值⽐重为",
+        "judged": "right",
+        "named": "一、综合"
+      },
+      {
+        "page": 5,
+        "offset": 248,
+        "line": "7.9%。⾼技术产业投资[16]⽐上年增长8.0%，制造业技术改造投资[17]增长8.0%。电⼦商务交易额",
+        "judged": "right",
+        "named": "一、综合"
+      },
+      {
+        "page": 7,
+        "offset": 367,
+        "line": "全年全部⼯业增加值405442亿元，⽐上年增长5.7%。规模以上⼯业增加值增长5.8%。",
+        "judged": "right",
+        "named": "三、工业和建筑业"
+      },
+      {
+        "page": 8,
+        "offset": 353,
+        "line": "家⽤电冰箱 万台 10395.7 8.3",
+        "judged": "right",
+        "named": "三、工业和建筑业"
+      },
+      {
+        "page": 11,
+        "offset": 485,
+        "line": "铁路 亿⼈公⾥ 15799.1 7.3",
+        "judged": "right",
+        "named": "四、服务业"
+      },
+      {
+        "page": 11,
+        "offset": 505,
+        "line": "公路 亿⼈公⾥ 5117.0 8.0",
+        "judged": "right",
+        "named": "四、服务业"
+      },
+      {
+        "page": 14,
+        "offset": 98,
+        "line": "采矿业 10.5 租赁和商务服务业 6.3",
+        "judged": "right",
+        "named": "六、固定资产投资"
+      },
+      {
+        "page": 15,
+        "offset": 868,
+        "line": "98589亿元，增长2.7%。对《区域全⾯经济伙伴关系协定》（RCEP）其他成员国[51]进出⼝额",
+        "judged": "right",
+        "named": "七、对外经济"
+      },
+      {
+        "page": 16,
+        "offset": 516,
+        "line": "集成电路 亿个 2981 11.6 11352 18.7",
+        "judged": "right",
+        "named": "七、对外经济"
+      },
+      {
+        "page": 18,
+        "offset": 43,
+        "line": "27.1%，折1162亿美元，下降28.8%。其中，共建“⼀带⼀路”国家（含通过部分⾃由港对华投资）对华新设外商投资企业",
+        "judged": "right",
+        "named": "七、对外经济"
+      },
+      {
+        "page": 24,
+        "offset": 0,
+        "line": "⽤户2.01亿户。年末⼴播节⽬综合⼈⼝覆盖率为99.7%，电视节⽬综合⼈⼝覆盖率为99.8%。全年⽣产电视剧115部34",
+        "judged": "right",
+        "named": "十一、文化旅游、卫生健康和体育"
+      },
+      {
+        "page": 26,
+        "offset": 160,
+        "line": "4.1%，四类、劣四类海⽔占12.2%。",
+        "judged": "right",
+        "named": "十二、资源、环境和应急管理"
+      },
+      {
+        "page": 30,
+        "offset": 329,
+        "line": "[44]社会领域投资包括教育，卫⽣和社会⼯作，⽂化、体育和娱乐业投资。",
+        "judged": "wrong",
+        "named": "十二、资源、环境和应急管理",
+        "printed": "注释"
+      },
+      {
+        "page": 31,
+        "offset": 255,
+        "line": "[58]全国中⼩企业股份转让系统挂牌公司累计筹资不含优先股，股票筹资按新增股份挂牌⽇统计。",
+        "judged": "wrong",
+        "named": "十二、资源、环境和应急管理",
+        "printed": "注释"
+      },
+      {
+        "page": 32,
+        "offset": 568,
+        "line": "[73]制造业产品质量合格率是指以产品质量检验为⼿段，按照规定的⽅法、程序和标准实施质量抽样检测，判定为质量合格的样品数",
+        "judged": "wrong",
+        "named": "十二、资源、环境和应急管理",
+        "printed": "注释"
+      }
+    ],
+    "eval/citations/documents/1995-2011年CERN土壤环境元素含量数据集.pdf": [
+      {
+        "page": 1,
+        "offset": 196,
+        "line": "Network，CERN）自 1988 年组建以来，在中国主要农田、森林、草原、荒漠、湿地生态系统中，按统一的规范，对与",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 60,
+        "line": "中国生态系统研究网络（CERN）专刊12www.csdata.org",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 199,
+        "line": "伟 周国逸 中国科学院华南植物园 33",
+        "judged": "page alone"
+      },
+      {
+        "page": 2,
+        "offset": 666,
+        "line": "华 包维楷 中国科学院成都生物研究所 15",
+        "judged": "page alone"
+      },
+      {
+        "page": 3,
+        "offset": 78,
+        "line": "CERN 站 观测人员 站长 所属研究所西双版纳站 沙丽清、李玉",
+        "judged": "page alone"
+      },
+      {
+        "page": 5,
+        "offset": 183,
+        "line": "土壤长期监测数据的 96 个字段，并新增 7 个字段，按类别共生成 6 张表，分别命名为中国土壤环境元素含量、台站信息、",
+        "judged": "right",
+        "named": "1.1 数据来源"
+      },
+      {
+        "page": 5,
+        "offset": 306,
+        "line": "台站名称使用官方提供的全称，在其所属院所的网站中查询得到。同时为了方便使用，增加一列在监测和研究中习惯使用的简称。台站代",
+        "judged": "right",
+        "named": "1.2.1 台站和样地的名称与代码的规范化"
+      },
+      {
+        "page": 6,
+        "offset": 110,
+        "line": "按发生层划分采样深度时，经常出现深度划分不规则的问题，影响了不同监测年份间和不同样地或台站间数据的可比性。本数据集提取上",
+        "judged": "right",
+        "named": "1.2.4 深度范围的规范化"
+      },
+      {
+        "page": 6,
+        "offset": 737,
+        "line": "（mg Mn/kg）、铜（mg Cu/kg）、锌（mg Zn/kg）、硼（mg B/kg）、钼（mg Mo/",
+        "judged": "right",
+        "named": "2.1 数据集结构"
+      },
+      {
+        "page": 7,
+        "offset": 1005,
+        "line": "施入碳量（kg C/ha）、施入氮量（kg N/ha）、施入磷量（kg P2O5/ha）、施入钾量（kg",
+        "judged": "right",
+        "named": "2.1 数据集结构"
+      },
+      {
+        "page": 8,
+        "offset": 95,
+        "line": "次数、标样测定的分析方法、所用仪器名称、测定人、审核人、备注，共计 16 个字段。标准样品编号字段记录的是经过国家质量监",
+        "judged": "right",
+        "named": "2.1 数据集结构"
+      },
+      {
+        "page": 9,
+        "offset": 276,
+        "line": "数据使用者从“中国土壤环境元素含量”表开始，需要了解禹城站的基本信息时，",
+        "judged": "right",
+        "named": "2.4 数据样例"
+      },
+      {
+        "page": 11,
+        "offset": 454,
+        "line": "内采样，在每个采样区内随机多点取样，形成一个混合样品，每次共获得 6 组样品。A、D、F、",
+        "judged": "right",
+        "named": "2.4 数据样例"
+      },
+      {
+        "page": 16,
+        "offset": 29,
+        "line": "1995 ～ 2011 年 CERN 土壤环境元素含量数据集",
+        "judged": "page alone"
+      },
+      {
+        "page": 16,
+        "offset": 1588,
+        "line": "(CERN); long-term locating and monitoring",
+        "judged": "page alone"
+      }
+    ]
+  }
+}
