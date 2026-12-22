@@ -56,7 +56,7 @@ export interface SearchEmbedder {
    * Makes the building model answer searches, if it can be used and `isFinished` still says so once
    * the changes before it are done. With `nothingToSearch`, whether it can be used doesn't matter.
    */
-  completeSwitch?(isFinished: () => boolean, nothingToSearch: boolean): Promise<boolean>;
+  completeSwitch?(isFinished: () => boolean, nothingToSearch: () => boolean): Promise<boolean>;
   drainSlot?(): EmbeddingSlot | null;
   clearDrainSlot?(slot: EmbeddingSlot): void;
   fullScanOwed?(): boolean;

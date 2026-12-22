@@ -71,10 +71,11 @@ export function createEmbeddingCoordinator(deps: EmbeddingCoordinatorDeps) {
   /** Lets the new model answer searches once every Document it can embed is done, and says whether it does now. */
   const finishSwitch = async (): Promise<boolean> => {
     if (deps.isClosed() || !model.isSwitching?.() || !isFinished()) return false;
-    const nothingToSearch = !db.get(
-      `SELECT 1 FROM documents
-       WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model') LIMIT 1`,
-    );
+    const nothingToSearch = () =>
+      !db.get(
+        `SELECT 1 FROM documents
+         WHERE deleted_at IS NULL AND status IN ('ready', 'embedding', 'waiting-for-model') LIMIT 1`,
+      );
     try {
       return (
         (await model.completeSwitch?.(() => !deps.isClosed() && isFinished(), nothingToSearch)) ===

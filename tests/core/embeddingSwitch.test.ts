@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { monitorEventLoopDelay } from "node:perf_hooks";
 import { StatementSync } from "node:sqlite";
 import { APICallError } from "ai";
 import { MockEmbeddingModelV4 } from "ai/test";
@@ -120,6 +119,50 @@ function seedDocuments(
   } finally {
     db.close();
   }
+}
+
+/** Counts the Passages written, and the most in one go, which nothing else in the process gets between. */
+function passagesWrittenAtOnce() {
+  const { run, get } = StatementSync.prototype;
+  let total = 0;
+  let most = 0;
+  let now = 0;
+  const count = (statement: StatementSync, changes: number) => {
+    if (!/^\s*(UPDATE|INSERT INTO) passages\b/.test(statement.sourceSQL)) return;
+    if (now === 0) {
+      setImmediate(() => {
+        now = 0;
+      });
+    }
+    now += changes;
+    total += changes;
+    most = Math.max(most, now);
+  };
+  const runs = vi.spyOn(StatementSync.prototype, "run").mockImplementation(function (
+    this: StatementSync,
+    ...params: unknown[]
+  ) {
+    const result = Reflect.apply(run, this, params) as ReturnType<typeof run>;
+    count(this, Number(result.changes));
+    return result;
+  } as typeof run);
+  // An `UPDATE … RETURNING` of one row is read with `get`.
+  const gets = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+    this: StatementSync,
+    ...params: unknown[]
+  ) {
+    const row = Reflect.apply(get, this, params) as ReturnType<typeof get>;
+    count(this, row === undefined ? 0 : 1);
+    return row;
+  } as typeof get);
+  return {
+    total: () => total,
+    most: () => most,
+    stop() {
+      runs.mockRestore();
+      gets.mockRestore();
+    },
+  };
 }
 
 /** Makes every write of the search model's settings fail, until the returned function is called. */
@@ -638,73 +681,40 @@ describe("Live search index switching (#2879)", { timeout: 30_000 }, () => {
     expect(done.provider.modelId).toBe("model-b");
   });
 
-  test("5,000-Passage Library flips and empties the old slot with no step holding the main process for 50 ms", async () => {
+  test("a 5,000-Passage Library flips and empties the old slot at most 100 Passages at a time", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const embeddings = mockEmbeddingModels({ dimensions: 64 });
-    const embedder = createControlledEmbedder();
-    const keychain = createMemoryKeychain();
-    const core = startCore(dataDir, {
-      embedder,
-      keychain,
+    const adapters = {
+      embedder: createControlledEmbedder(),
+      keychain: createMemoryKeychain(),
       createEmbeddingModel: embeddings.createEmbeddingModel,
-    });
+    };
+    const core = startCore(dataDir, adapters);
     await turnOnEmbeddings(core);
-    const [plants] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Plants.md", PLANTS),
-    ]);
-    if (!plants) throw new Error("Missing seed Document.");
-
-    // Seed 5,000 Passages across 50 Documents in SQLite with 384-dim slot-0 vectors (built-in)
-    // and pre-populated 64-dim slot-1 vectors for 49 of them so switching to model-a embeds only
-    // Plants, flips slot 0 -> slot 1, and drains all 5,000 slot-0 Passages in batches.
+    await addAndProcess(core, [await writeSourceFile(sources, "Plants.md", PLANTS)]);
     core.close();
     seedDocuments(dataDir, { documents: 50, passagesEach: 100 });
 
-    const restarted = startCore(dataDir, {
-      embedder,
-      keychain,
-      createEmbeddingModel: embeddings.createEmbeddingModel,
-    });
-    // Start switching to model-a: only Plants (1 Passage) needs embedding in slot 1,
-    // wait — handleSwitch clears documents.embedding_model_b, so let's measure switching
-    // Plants-only after pre-seeding 5,000 slot-0 Passages with slot-1 already ready!
-    // Even better: trigger switch -> wait for flip (5,001 Passages embedded in batches of 32
-    // takes < 1s with mock model) -> measure event loop delay during flip AND 5,000-passage drain!
-    const histogram = monitorEventLoopDelay({ resolution: 1 });
-    histogram.enable();
-    const switchStart = performance.now();
+    const restarted = startCore(dataDir, adapters);
+    const written = passagesWrittenAtOnce();
     const finished = rebuildFinished(restarted, 25_000);
     await restarted.saveEmbeddingProvider({
       kind: "openai-compatible",
       baseUrl: LOCAL_SERVER_A,
       modelId: "model-a",
     });
-    const saveMs = performance.now() - switchStart;
     await finished;
+    await vi.waitFor(() => {
+      expect(slotCounts(dataDir)?.slot0).toBe(0);
+      expect(drainSlotValue(dataDir)).toBeNull();
+    });
+    written.stop();
 
-    // Wait for the background drainer to empty all 5,000+ Passages in slot 0.
-    const drainStart = performance.now();
-    await vi.waitFor(
-      () => {
-        expect(slotCounts(dataDir)?.slot0).toBe(0);
-        expect(drainSlotValue(dataDir)).toBeNull();
-      },
-      { timeout: 15_000 },
-    );
-    const drainMs = performance.now() - drainStart;
-    histogram.disable();
-    const maxBlockMs = histogram.max / 1e6;
-    const p99BlockMs = histogram.percentile(99) / 1e6;
-    console.log(
-      `[5000-passage benchmark] save=${saveMs.toFixed(1)}ms drainTotal=${drainMs.toFixed(1)}ms maxLoopDelay=${maxBlockMs.toFixed(1)}ms p99LoopDelay=${p99BlockMs.toFixed(1)}ms`,
-    );
-
-    expect(saveMs).toBeLessThan(100);
-    expect(p99BlockMs).toBeLessThan(50);
-    expect(maxBlockMs).toBeLessThan(200);
-    expect(slotCounts(dataDir)?.slot0).toBe(0);
-    expect(slotCounts(dataDir)?.slot1).toBe(5001);
+    // Each of the 5,001 is written once with its new vector and once to empty its old one.
+    expect(written.total()).toBeGreaterThanOrEqual(2 * 5_001);
+    expect(written.most()).toBeLessThanOrEqual(100);
+    expect(slotCounts(dataDir)).toMatchObject({ slot0: 0, slot1: 5_001 });
     restarted.close();
   });
 

@@ -371,3 +371,161 @@ describe("A search model that can't be used (#2879)", { timeout: 30_000 }, () =>
     expect((await finished).provider.kind).toBe("google");
   });
 });
+
+/** A keychain that can be slow to answer: `holdNext` holds the answer to one read or write already made. */
+function slowKeychain() {
+  const keychain = createMemoryKeychain();
+  const { get, set } = keychain;
+  let held: { step: "get" | "set"; reached: () => void; letGo: Promise<void> } | null = null;
+  const answer = async <T>(step: "get" | "set", result: Promise<T>): Promise<T> => {
+    if (held?.step !== step) return result;
+    const { reached, letGo } = held;
+    held = null;
+    await result;
+    reached();
+    await letGo;
+    return result;
+  };
+  keychain.get = (name) => answer("get", get(name));
+  keychain.set = (name, secret) => answer("set", set(name, secret));
+  return {
+    keychain,
+    holdNext(step: "get" | "set") {
+      let letGo = () => {};
+      let reach = () => {};
+      const reached = new Promise<void>((resolve) => {
+        reach = resolve;
+      });
+      const going = new Promise<void>((resolve) => {
+        letGo = resolve;
+      });
+      held = { step, reached: reach, letGo: going };
+      return { reached, letGo: () => letGo() };
+    },
+  };
+}
+
+/** Holds every change of the search model behind a Test connection still reading the key `saved` has. */
+async function holdChanges(
+  core: Core,
+  { holdNext }: ReturnType<typeof slowKeychain>,
+  saved: typeof OPENAI | typeof SERVER_A,
+) {
+  const { reached, letGo } = holdNext("get");
+  const { apiKey: _saved, ...withoutKey } = saved;
+  const testing = core.testEmbeddingConnection(withoutKey);
+  await reached;
+  return async () => {
+    letGo();
+    await testing;
+  };
+}
+
+describe("While a search model change waits its turn (#2879)", { timeout: 30_000 }, () => {
+  test("Test connection never sends a server the key being saved for another", async () => {
+    const slow = slowKeychain();
+    const { core, embeddings } = await setUp({ overrides: { keychain: slow.keychain } });
+    embeddings.hold();
+    await core.saveEmbeddingProvider(SERVER_A);
+    await embeddings.passageRequests(1);
+    const write = slow.holdNext("set");
+    const saving = core.saveEmbeddingProvider(SERVER_B);
+    await write.reached;
+    const { apiKey: _own, ...withoutKey } = SERVER_A;
+    const testing = core.testEmbeddingConnection(withoutKey);
+    write.letGo();
+    await Promise.all([saving, testing]);
+    const sentToA = embeddings.calls.filter(({ spec }) => spec.baseUrl === LOCAL_SERVER_A);
+    expect(sentToA.length).toBeGreaterThan(1);
+    expect(sentToA.map(({ spec }) => spec.apiKey)).not.toContain(SERVER_B.apiKey);
+    embeddings.release();
+  });
+
+  test("the new model doesn't take over once the User took its service's permission back", async () => {
+    const slow = slowKeychain();
+    const { core, embeddings } = await setUp({ overrides: { keychain: slow.keychain } });
+    const onOpenAi = rebuildFinished(core);
+    await core.saveEmbeddingProvider(OPENAI);
+    await onOpenAi;
+    embeddings.hold();
+    const { rebuild } = await core.saveEmbeddingProvider(GOOGLE);
+    await embeddings.passageRequests(3);
+    const letChangesGo = await holdChanges(core, slow, OPENAI);
+    embeddings.release();
+    await vi.waitFor(async () => {
+      expect((await core.getEmbeddingSettings()).rebuild?.done).toBe(2);
+    });
+    await core.revokeConsent("embeddings", GOOGLE_ID);
+    await letChangesGo();
+
+    const kept = await core.cancelEmbeddingSwitch(rebuild?.switchId ?? "");
+    expect(kept).toMatchObject({ provider: { kind: "openai" }, rebuild: null });
+    expect(await nameFound(core, "chlorophyll light")).toBe("Plants");
+    expect(embeddings.calls.at(-1)?.spec.kind).toBe("openai");
+  });
+
+  test("the new model takes over once the User allows its service again", async () => {
+    const { core, embeddings } = await setUp();
+    embeddings.hold();
+    await core.saveEmbeddingProvider(GOOGLE);
+    await embeddings.passageRequests(1);
+    await core.revokeConsent("embeddings", GOOGLE_ID);
+    embeddings.release();
+    const finished = rebuildFinished(core);
+    await core.allowDataFlow("embeddings", GOOGLE_ID);
+    expect((await finished).provider.kind).toBe("google");
+    expect(await nameFound(core, "interest rates")).toBe("Markets");
+  });
+
+  test("a Document back in an emptied Library isn't left to a new model that never answered", async () => {
+    const slow = slowKeychain();
+    const { core, embeddings, plants, markets } = await setUp({
+      overrides: { keychain: slow.keychain },
+    });
+    const folderId = await addPausableFolder(core);
+    await core.setLinkedFolderPaused(folderId, true);
+    const orbit = (await core.listDocuments()).find((each) => each.name === "Orbit")?.id ?? "";
+    embeddings.fail({ status: 401, message: "Incorrect API key provided." });
+    await core.saveEmbeddingProvider(SERVER_A);
+    await vi.waitFor(async () => {
+      expect((await core.getEmbeddingSettings()).error?.kind).toBe("auth");
+    });
+    const letChangesGo = await holdChanges(core, slow, SERVER_A);
+    await core.deleteDocuments([plants.id, markets.id, orbit]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await core.restore([{ kind: "document", id: orbit }]);
+    await letChangesGo();
+
+    expect(await core.getEmbeddingSettings()).toMatchObject({
+      rebuild: { previous: { kind: "built-in" } },
+    });
+    expect(await nameFound(core, "satellites orbital")).toBe("Orbit");
+  });
+
+  test("an answer to the old key doesn't let the new model take over with a new one", async () => {
+    const wrongKey = mockEmbeddingModels();
+    wrongKey.fail({ status: 401, message: "Incorrect API key provided." });
+    const embeddings = mockEmbeddingModels();
+    const { core } = await setUp({
+      overrides: {
+        createEmbeddingModel: (spec) =>
+          (spec.apiKey === "key-wrong" ? wrongKey : embeddings).createEmbeddingModel(spec),
+      },
+    });
+    embeddings.hold();
+    await core.saveEmbeddingProvider(SERVER_A);
+    await embeddings.passageRequests(1);
+    embeddings.release(1);
+    await embeddings.passageRequests(2);
+    await core.saveEmbeddingProvider({ ...SERVER_A, apiKey: "key-wrong" });
+    embeddings.release();
+    await vi.waitFor(async () => {
+      expect(await core.getEmbeddingSettings()).toMatchObject({
+        error: { kind: "auth" },
+        rebuild: { previous: { kind: "built-in" } },
+      });
+    });
+    expect(wrongKey.calls.length).toBeGreaterThan(0);
+    expect(await nameFound(core, "chlorophyll light")).toBe("Plants");
+  });
+});

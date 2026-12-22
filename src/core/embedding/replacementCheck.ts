@@ -26,13 +26,19 @@ export async function modelAnswers(
 export function createReplacementCheck() {
   let answered = false;
   let asking: symbol | null = null;
+  let forgotten = 0;
 
   return {
     answered: () => answered,
-    passed(): void {
-      answered = true;
+    /** Starts a request of the model's own work; call what it returns once the model answered it. */
+    started(): () => void {
+      const before = forgotten;
+      return () => {
+        if (forgotten === before) answered = true;
+      };
     },
     forget(): void {
+      forgotten += 1;
       answered = false;
       asking = null;
     },

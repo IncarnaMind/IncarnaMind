@@ -127,8 +127,8 @@ export async function testEmbeddingProviderInput(
   }
   const { choice } = parsed;
   const service = embeddingServiceFor(choice.kind, choice.baseUrl);
-  deps.refuseCloudInLocalMode(service);
   const key = await deps.keyFor(parsed);
+  deps.refuseCloudInLocalMode(service);
   if (!key && embeddingKeyRequired(choice.kind)) {
     throw new InvalidInputError({
       key: "error.provider.keyMissing",

@@ -85,8 +85,10 @@ export function createActiveEmbedding(options: {
   let inUseStored = stored.inUse();
   let buildingRecord: StoredBuilding | null = stored.building();
   const buildSlot = () => otherSlot(activeSlot);
-  const ownKey = () => slotKeys.own(activeSlot);
-  const buildingOwnKey = () => slotKeys.own(buildSlot());
+  /** A slot's own key; none while it is shut, since it may then be another provider's. */
+  const keyOf = async (slot: EmbeddingSlot) => (slotKeys.isShut(slot) ? null : slotKeys.own(slot));
+  const ownKey = () => keyOf(activeSlot);
+  const buildingOwnKey = () => keyOf(buildSlot());
   const inOrder = createOrderQueue();
   if (inUseStored === null) inOrder(() => slotKeys.remove(activeSlot)).catch(console.error);
   if (!buildingRecord?.provider) inOrder(() => slotKeys.remove(buildSlot())).catch(console.error);
@@ -179,6 +181,13 @@ export function createActiveEmbedding(options: {
     }
     return error === null && modelAnswers(model, (next) => building === model && setError(next));
   };
+  /** Whether the replacement's service may still be sent what search needs. */
+  const replacementAllowed = () => {
+    const service = serviceOfStored(buildingRecord?.provider ?? null);
+    return (
+      service === null || (!localOnly() && consent.status("embeddings", service) === "accepted")
+    );
+  };
   const inUseUsableForQueries = () => {
     if (!enabled()) return false;
     if (buildingRecord?.inUseUnusable) return false;
@@ -251,12 +260,12 @@ export function createActiveEmbedding(options: {
 
   async function completeSwitch(
     isFinished: () => boolean,
-    nothingToSearch: boolean,
+    nothingToSearch: () => boolean,
   ): Promise<boolean> {
     const expected = building;
     const id = buildingRecord?.id;
     if (!expected || !id || signal.aborted) return false;
-    const mayTakeOver = () => nothingToSearch || replacementWorks();
+    const mayTakeOver = () => replacementAllowed() && (nothingToSearch() || replacementWorks());
     if (!mayTakeOver()) {
       replacement.ask(() => askReplacement(expected), notifyReady);
       return false;
@@ -329,8 +338,9 @@ export function createActiveEmbedding(options: {
     loadForQuery: async () => (inUseUsableForQueries() ? inUse.load() : false),
     embedPassages: async (documentName, texts) => {
       const model = primaryModel();
+      const passed = replacement.started();
       const vectors = await model.embedPassages(documentName, texts);
-      if (model === building) replacement.passed();
+      if (model === building) passed();
       return vectors;
     },
     embedQuery: async (query, background) => {
@@ -534,7 +544,8 @@ export function createActiveEmbedding(options: {
         createModel,
         signal,
         refuseCloudInLocalMode,
-        keyFor,
+        // In turn, so a save never puts another provider's key in the slot in between.
+        keyFor: (parsed) => inOrder(() => keyFor(parsed)),
       }),
 
     retry(): void {
