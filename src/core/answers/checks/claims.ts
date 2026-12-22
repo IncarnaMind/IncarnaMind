@@ -107,8 +107,12 @@ const NOTE_LINE = /^(\d{1,2}|[¹²³⁰⁴-⁹]+)\s*["“‘(]?[\p{Lu}\p{Script=
 function beginsNote(line: string, above: readonly string[]): boolean {
   const number = NOTE_LINE.exec(line)?.[1]?.normalize("NFKC");
   if (!number) return false;
-  const mark = new RegExp(`[\\p{L}\\p{P}]${number}(?![\\p{L}\\p{N}%.,)])`, "u");
-  return above.some((each) => mark.test(each.normalize("NFKC")));
+  const raised = [...number].map((digit) => "⁰¹²³⁴⁵⁶⁷⁸⁹"[Number(digit)]).join("");
+  const mark = new RegExp(
+    `(?<![⁰¹²³⁴-⁹])${raised}(?![⁰¹²³⁴-⁹])|(?<!\\d)[\\p{L}\\p{P}]${number}(?![\\p{L}\\p{N}%.,)])`,
+    "u",
+  );
+  return above.some((each) => mark.test(each));
 }
 
 const linesOf = (text: string): string[] =>

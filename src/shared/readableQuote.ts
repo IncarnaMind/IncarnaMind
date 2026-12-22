@@ -74,7 +74,7 @@ type QuoteTable = Pick<UnitTable, "headings" | "rows">;
 function rowEdges(text: string, tables: readonly QuoteTable[]): ReadonlySet<number> {
   const edges = new Set<number>();
   if (tables.length === 0) return edges;
-  const places = [...text.matchAll(/\S/gu)].map(({ index }) => index);
+  const places = [...text.matchAll(/\S/g)].map(({ index }) => index);
   const closed = text.replace(WHITESPACE_RUN, "");
   const inNumber = (at: number) =>
     /^\d[.,]?\d/u.test(text.slice(at - 1)) && /\S/u.test(text[at] ?? "");
