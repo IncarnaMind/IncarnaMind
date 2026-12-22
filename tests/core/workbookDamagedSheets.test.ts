@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { beforeAll, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import type { Document } from "../../src/core/api";
-import { PROCESSING_VERSION } from "../../src/core/documents/processing";
+import { CURRENT_SINCE } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
 import { documentFix } from "../../src/renderer/src/documentFix";
 import { translate } from "../../src/shared/i18n";
@@ -220,7 +220,7 @@ test("a workbook read before, its sheet cut short, is read again from the same b
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
     db.run("UPDATE documents SET processing_version = ?, unread_parts = NULL WHERE id = ?", [
-      BigInt(PROCESSING_VERSION - 1),
+      BigInt(CURRENT_SINCE.xlsx - 1),
       book.id,
     ]);
   } finally {

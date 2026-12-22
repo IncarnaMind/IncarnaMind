@@ -49,6 +49,19 @@ export function insertPassagesFast(
   });
 }
 
+/** Deletes the stored Pages of one Document version. */
+export function deletePages(
+  db: Database,
+  version: { documentId: string; contentHash: string },
+  at: string,
+): void {
+  db.run(
+    `UPDATE document_pages SET deleted_at = ?, updated_at = ?
+     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+    [at, at, version.documentId, version.contentHash],
+  );
+}
+
 /** Inserts stored Pages (`document_pages`) for one Document version. */
 export function insertPagesFast(
   db: Database,
