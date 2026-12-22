@@ -96,23 +96,25 @@ describe("a deck's titles in what its check counts (#4972)", () => {
     });
   }, 60_000);
 
-  // protects=#4972: a bullet with no verb that the User's AI gave no result stays "not checked", while the slide's own title it also left out is not counted; fails_when=the bullet goes unsaid and the card says all is supported, or the title is counted with it
+  // protects=#4972: a line the User's AI gave no result stays "not checked", a title that makes the slide's claim and a bullet of two words too, while a title that only names its slide is not counted; fails_when=such a line goes unsaid and the card says all is supported, or a slide's name is counted with it
   test.each([
     {
       name: "English",
-      title: "Harbour plan",
-      bullet: "Market leader in northern ports",
+      names: "Harbour plan",
+      claims: "Exports overtook imports in the north",
+      bullets: ["Market leader in northern ports", "Market leader"],
       claim: "The harbour has 14 berths.",
     },
     {
       name: "Chinese",
-      title: "港口规划",
-      bullet: "北部港口的市场领先者",
+      names: "港口规划",
+      claims: "北部地区出口超过进口",
+      bullets: ["北部港口的市场领先者", "市场领先"],
       claim: "港口共有14个泊位。",
     },
   ])(
-    "a bullet the AI left out stays not checked, its title doesn't ($name)",
-    async ({ title, bullet, claim }) => {
+    "a line the AI left out stays not checked, unless it only names its slide ($name)",
+    async ({ names, claims, bullets, claim }) => {
       let mindId = "";
       const left: string[] = [];
       const ownAi: OwnAiRunner = {
@@ -160,12 +162,18 @@ describe("a deck's titles in what its check counts (#4972)", () => {
       };
       const { core } = await startAgentsCore(checkingModel({}), { ownAi }, { modelSetUp: false });
       const files = await createSourceFolder();
-      const [both, titleOnly] = await addAndProcess(core, [
-        await writeSourceFile(files, "Both.pptx", plainDeck([{ title, lines: [bullet, claim] }])),
-        await writeSourceFile(files, "Title.pptx", plainDeck([{ title, lines: [claim] }])),
+      const decks = [
+        { title: names, lines: [claim], notChecked: 0 },
+        { title: claims, lines: [claim], notChecked: 1 },
+        ...bullets.map((bullet) => ({ title: names, lines: [bullet, claim], notChecked: 1 })),
+      ];
+      const [, ...added] = await addAndProcess(core, [
         await writeSourceFile(files, "Survey.md", claim),
+        ...(await Promise.all(
+          decks.map((slide, at) => writeSourceFile(files, `Deck ${at}.pptx`, plainDeck([slide]))),
+        )),
       ]);
-      if (!both || !titleOnly) throw new Error("The decks were not added.");
+      expect(added).toHaveLength(decks.length);
       const folder = await core.createLibraryGroup({ name: "Bay", description: "" });
       for (const each of await core.listDocuments())
         await core.assignDocumentGroup(each.id, folder.id);
@@ -190,16 +198,14 @@ describe("a deck's titles in what its check counts (#4972)", () => {
         return countedOf(core, documentId, folder.id);
       };
 
-      const withBullet = await checked(both.id);
-      expect(left).toEqual(expect.arrayContaining([title, bullet]));
-      expect(withBullet).toMatchObject({ supported: 1, notChecked: 1, record: 1 });
-      expect(withBullet.card).not.toBe("clean");
-      expect(await checked(titleOnly.id)).toMatchObject({
-        supported: 1,
-        notChecked: 0,
-        record: 0,
-        card: "clean",
-      });
+      for (const [at, { title, lines, notChecked }] of decks.entries()) {
+        left.length = 0;
+        const counted = await checked(added[at]?.id ?? "");
+        expect(new Set(left)).toEqual(new Set([title, ...lines.slice(0, -1)]));
+        expect(counted, title).toMatchObject({ supported: 1, notChecked, record: notChecked });
+        if (notChecked === 0) expect(counted.card).toBe("clean");
+        else expect(counted.card).not.toBe("clean");
+      }
     },
     60_000,
   );

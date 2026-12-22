@@ -367,15 +367,21 @@ export const comparableCheckSentence = (text: string): string =>
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
 const WORD = /[\p{L}\p{N}][\p{L}\p{N}'’.,-]*/gu;
 
+/** How many words a sentence has, and how many characters of Chinese, Japanese or Korean. */
+export function wordsIn(text: string): { words: number; cjk: number } {
+  const plain = comparableSentence(text);
+  return {
+    words: plain.replace(CJK, " ").match(WORD)?.length ?? 0,
+    cjk: plain.match(CJK)?.length ?? 0,
+  };
+}
+
 /**
  * Whether a sentence makes a claim worth a Citation, for note health: at
  * least three words, or four characters of Chinese, Japanese or Korean. A
  * word or two ("Thanks!", "Next steps") claims nothing.
  */
 export function isClaim(text: string): boolean {
-  const plain = comparableSentence(text);
-  const cjk = plain.match(CJK)?.length ?? 0;
-  if (cjk >= 4) return true;
-  const words = plain.replace(CJK, " ").match(WORD)?.length ?? 0;
-  return words + cjk >= 3;
+  const { words, cjk } = wordsIn(text);
+  return cjk >= 4 || words + cjk >= 3;
 }

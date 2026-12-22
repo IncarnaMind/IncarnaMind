@@ -16,8 +16,8 @@ import {
   foundElsewhere,
   supportedByOwnNotesOnly,
 } from "./claimChecks";
+import { onlyNames } from "./deckTitles";
 import { ANALYSIS_REASONS } from "./figureChecks";
-import { holdsFigures } from "./figures";
 import { sentenceKey } from "./mindCheck";
 import { isClaim } from "./sentences";
 
@@ -50,7 +50,7 @@ export interface NoteHealth {
   unsupported: number[];
   contradicted: number[];
   toCheck: number[];
-  /** The headings among it that hold no figure: a deck's own titles are left out (`deckTitles.ts`). */
+  /** The headings among it that claim nothing: a deck's own titles are left out (`deckTitles.ts`). */
   titles?: number[];
   failed: number[];
   /** The failed checks running again cannot settle: a Citation kept inside another Folder. */
@@ -226,7 +226,7 @@ export function countSentence(
     health.checkable++;
     lookFor(true);
     health.toCheck.push(from);
-    if (heading && state.why === "none" && !holdsFigures(text))
+    if (heading && state.why === "none" && onlyNames(text))
       health.titles = [...(health.titles ?? []), from];
     const cantSettle =
       (claim !== null && cantBeChecked(claim.shown)) ||
