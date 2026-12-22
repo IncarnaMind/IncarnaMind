@@ -6,6 +6,7 @@ import { useMinuteClock } from "../../minuteClock";
 import { rowsIn, useSelectionOrder } from "../../selection";
 import { allExamples, isOwnDocument, useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
+import { ActionProblemLine } from "../ActionProblemLine";
 import { CallOffersTip } from "./CallOffersTip";
 import { ComingUp } from "./ComingUp";
 import { FolderCards } from "./FolderCards";
@@ -80,6 +81,7 @@ export function HomePane() {
           <MeetingOfferLine />
           <CallOffersTip />
           <ComingUp now={now} />
+          <ActionProblemLine place="home" className="mb-4" />
           <RecentMinds now={now} states={notes} />
           <FolderCards now={now} />
         </div>

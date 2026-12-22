@@ -8,6 +8,7 @@ import { restoreItems, useDeleted, watchDeleted } from "../../recentlyDeleted";
 import { useRequests } from "../../requests";
 import { useSelectedOn, useSelection, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
+import { ActionProblemLine } from "../ActionProblemLine";
 import { ChevronRightLineIcon } from "../icons";
 import { buttonStyle } from "../ui";
 import { boxClass, DeletedRow } from "./DeletedRow";
@@ -44,7 +45,7 @@ export function AllDeleted() {
   useSelectionOrder("deleted", () =>
     open ? rows.map((item) => ({ kind: "deleted", id: item.id })) : [],
   );
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return <ActionProblemLine place="deleted" className="mt-3 mb-4" />;
   const heldIds = new Set(held.map((ref) => ref.id));
   const chosen = rows.filter((item) => heldIds.has(item.id));
   const chosenCount = formatCount(chosen.length, language);
@@ -63,8 +64,7 @@ export function AllDeleted() {
 
   const deletePermanently = (these: readonly DeletedItem[]) =>
     useRequests.getState().ask({ deletePermanently: { items: these, empty: false } });
-  const report = useAppStore.getState().reportError;
-  const restore = (these: readonly DeletedItem[]) => void restoreItems(these).catch(report);
+  const restore = (these: readonly DeletedItem[]) => void restoreItems(these);
 
   return (
     <section
@@ -101,6 +101,7 @@ export function AllDeleted() {
           </button>
         )}
       </div>
+      <ActionProblemLine place="deleted" className="mt-2" />
       {open && (
         <div className="mt-2">
           {chosen.length > 0 && (

@@ -22,6 +22,7 @@ import { type SelectionReader, SelectionReaderContext } from "../../viewer/selec
 import { steadyVersion, useHandVersions, wroteByHand } from "../../viewer/slides/handVersions";
 import { DocumentToolbar, type ViewerFrame, ViewerFrameContext } from "../../viewer/ViewerHeader";
 import { DocumentRemoved } from "../../viewer/ViewerMessage";
+import { ActionProblemLine } from "../ActionProblemLine";
 
 /** How far the User scrolls a preview, at least, to keep it: the jump to the quote doesn't count. */
 const KEEP_AFTER_SCROLL_PX = 120;
@@ -329,6 +330,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
                   }`}
                 >
                   <DocumentToolbar key={documentId} showingCited={showingCited}>
+                    <ActionProblemLine place="viewer" className="px-4 py-1.5" />
                     {!document ? (
                       <DocumentRemoved quote={target.quote} unlinked={unlinked} />
                     ) : viewingVersion ? (

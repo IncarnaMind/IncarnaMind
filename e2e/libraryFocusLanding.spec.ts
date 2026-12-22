@@ -15,11 +15,11 @@ import {
 } from "./app";
 
 /*
- * A change made from an item in All lands a round trip after the key, and the focus goes on from
- * the row only if the User hasn't put it somewhere else meanwhile (#1741): ⌘⌫ hands it to the
- * next item, and Move to… leaves it on the item, now in its Folder. Each core call is held, so the User
- * clicks the search before it lands, at a person's pace; then, held again with nothing else
- * focused, the focus goes on as before.
+ * A change made from an item in All shows at once (#231) and lands a round trip after the key, and
+ * the focus goes on from the row only if the User hasn't put it somewhere else meanwhile (#1741):
+ * ⌘⌫ hands it to the next item, and Move to… leaves it on the item, now in its Folder. Each core
+ * call is held, so the User clicks the search before it lands, at a person's pace; then, held
+ * again with nothing else focused, the focus goes on as before.
  */
 
 let dataDir: string;
@@ -87,8 +87,9 @@ test("⌘⌫ on an item in All leaves the focus where the User put it while the 
     await rowNamed(window, first).getByTestId("all-open").focus();
     await window.keyboard.press("ControlOrMeta+Backspace");
     const search = await clickSearch(window);
-    // Held, the delete hasn't landed: the row is still there.
-    await expect(rowNamed(window, first)).toHaveCount(1);
+    // Held, the delete hasn't landed, and the row is gone already (#231).
+    await expect(rowNamed(window, first)).toHaveCount(0);
+    await expect(search).toBeFocused();
     await controlReads(app, "core:deleteDocuments", { settle: "resolve" });
     await expect(undoLine).toContainText(`Moved “${first}” to Recently deleted`);
     await expect(rowNamed(window, first)).toHaveCount(0);
@@ -98,7 +99,8 @@ test("⌘⌫ on an item in All leaves the focus where the User put it while the 
     await controlReads(app, "core:deleteDocuments", { hold: 1 });
     await rowNamed(window, next).getByTestId("all-open").focus();
     await window.keyboard.press("ControlOrMeta+Backspace");
-    await expect(rowNamed(window, next)).toHaveCount(1);
+    await expect(rowNamed(window, next)).toHaveCount(0);
+    await expect(rowNamed(window, after).getByTestId("all-open")).toBeFocused();
     await controlReads(app, "core:deleteDocuments", { settle: "resolve" });
     await expect(undoLine).toContainText(`Moved “${next}” to Recently deleted`);
     await expect(rowNamed(window, next)).toHaveCount(0);
