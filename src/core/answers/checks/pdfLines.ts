@@ -29,14 +29,11 @@ export const squeezed = (text: string): string =>
 export const filledLines = (text: string): string[] =>
   text.split("\n").filter((line) => line.trim() !== "");
 
-function isItsNumber(line: string, page: DocumentPage, beside: string | undefined): boolean {
+/** A number alone, "412", may be a figure set large, so it has to be the page's own. */
+function isItsNumber(line: string, page: DocumentPage): boolean {
   if (!isPageNumber(normaliseText(line))) return false;
   const named = page.label?.printed ?? String(page.page);
-  return (
-    [...line.matchAll(/\d+/gu)].some(([number]) => number === named) ||
-    beside === undefined ||
-    endsSentence(beside)
-  );
+  return /\p{L}/u.test(line) || [...line.matchAll(/\d+/gu)].some(([number]) => number === named);
 }
 
 /** Lines this near a page's top or foot may be its running lines. */
@@ -110,7 +107,7 @@ export function withoutPageLines(
       const runs = running(line, page.page);
       const isOwn =
         runs !== null ||
-        isItsNumber(line, page, lines.at(at === 0 ? 1 : -2)) ||
+        isItsNumber(line, page) ||
         (stored !== "" && !stored.includes(squeezed(line)));
       if (!isOwn) break;
       drop();

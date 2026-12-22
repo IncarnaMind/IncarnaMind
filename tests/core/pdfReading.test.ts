@@ -280,6 +280,13 @@ describe.each(["en", "zh-CN"] as const)(
       for (const line of lines) expect(asked).toContain(packed(line));
     });
 
+    // protects=#4992: a sentence that begins with a figure on its own line at a page's top is asked with it, and a page's own number isn't; fails_when=the figure is taken for a page number and left out in silence
+    test("a figure on its own line at a page's top is asked with its sentence", async () => {
+      const rest = language === "en" ? "vans used the north ramp." : "辆货车使用北侧坡道。";
+      const asked = await askedOf([sheet(["412", rest], 1), sheet([rest], 2)]);
+      expect(asked).toBe(packed(`412${rest}${rest}`));
+    });
+
     // protects=#4992: a contents list isn't asked, by the numbers its pages print or by one shift where they print none, an entry worded otherwise than its heading included; fails_when=an entry is asked, or a figure among the entries isn't
     test.each([
       ["with printed page numbers", true],
