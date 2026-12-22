@@ -3337,29 +3337,6 @@ export function createAgentAccess(
           ...(rules.sent && { sent: rules.sent }),
         };
       }
-      if (tooLongItems.length > 0 && referenceOffer && referenceOffer.length > 0) {
-        const retry = directPage(
-          pairing,
-          mind,
-          every,
-          scopeMindId,
-          notRead,
-          runKey,
-          way,
-          lead,
-          around,
-          redo,
-          carried,
-        );
-        if (
-          retry.kind === "none" &&
-          tooLongNotice !== undefined &&
-          retry.tooLongNotice === undefined
-        ) {
-          return { ...retry, tooLongNotice };
-        }
-        return retry;
-      }
     }
     // The task of a page with nothing left is handed out too, and its report answered as the core
     // answers it.

@@ -10,10 +10,15 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { AgentCheckTask, AgentReported } from "../../src/core/agents/access";
 import { ANTIGRAVITY_RESULT_BYTES } from "../../src/core/agents/hostResultLimits";
-import { MIND_SETTINGS_FIELD } from "../../src/core/api";
+import {
+  CONTENT_SCHEMA_VERSION,
+  CONTENT_SCHEMA_VERSION_KEY,
+  MIND_SETTINGS_FIELD,
+} from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
+import { translate } from "../../src/shared/i18n";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
@@ -59,6 +64,8 @@ interface OwnAppOptions {
   lookUp?: boolean;
   /** Use an editable handed-over file Note so the User can edit Blocks while the model answers. */
   editableNote?: boolean;
+  /** A newer version of the app takes the file over once the first report made this many writes. */
+  newerAfterWrites?: number;
   /** Runs once right after the first page is drawn and before its report is sent. */
   beforeFirstReport?: (ctx: {
     mindId: string;
@@ -208,6 +215,22 @@ async function checkFileFromOwnApp(
             continue;
           }
         }
+        if (options.newerAfterWrites !== undefined) {
+          const newer = new Y.Doc();
+          Y.applyUpdate(newer, Y.encodeStateAsUpdate(client.doc));
+          const before = Y.encodeStateVector(newer);
+          newer
+            .getMap(MIND_SETTINGS_FIELD)
+            .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
+          const update = Y.encodeStateAsUpdate(newer, before);
+          newer.destroy();
+          let writes = 0;
+          const off = core.on("mind.update", (event) => {
+            if (event.mindId !== mindId || ++writes !== options.newerAfterWrites) return;
+            off();
+            void core.applyMindUpdate(mindId, update);
+          });
+        }
         const reportedRes = await call<AgentReported>("report_check", {
           mindId,
           task: page.task,
@@ -218,6 +241,11 @@ async function checkFileFromOwnApp(
           })),
           ...(references !== undefined && { references }),
         });
+        if (options.newerAfterWrites !== undefined) {
+          expect(reportedRes.isError, reportedRes.text).toBe(false);
+          lastReport = reportedRes.data;
+          break;
+        }
         if (reportedRes.isError) {
           // Refused (e.g. a prose sentence changed while answering): retry with a fresh draw.
           page = await drawFresh();
@@ -287,6 +315,13 @@ async function checkFileFromOwnApp(
   }
 }
 
+/** `count` entries long enough that a page of Antigravity's holds few beside its sentences. */
+const longEntriesOf = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, at) =>
+      `[${at + 1}] Aldridge, A., Bhatia, B. and Cole, M. (${2000 + (at % 24)}). Coastal sediment record ${at + 1} for the northern harbour berths, a survey over twenty years. Maritime Press, 14(2), 45-62.`,
+  );
 /** `count` entries, each three lines of a check. */
 const entriesOf = (count: number) =>
   Array.from(
@@ -517,15 +552,24 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
   });
 
   // protects=a page with room for no entry beside its last sentence doesn't end the check: what is left of the list goes as sentences or is asked about, none stranded; fails_when=the check says it is done while entries are neither judged nor left out
-  test("one sentence as long as a page, then forty entries: none is left undecided", async () => {
-    const huge = longSentence(7_500);
-    const entries = entriesOf(40);
-    const run = await checkFileFromOwnApp([huge, "# References", ...entries], reader);
-    expect(run.drawn).toContain(huge);
-    expect(run.leftOut + run.marked.length - 1).toBe(entries.length);
-    expect(run.counted.filter((line) => !run.drawn.includes(line))).toEqual([]);
-    expect(run.lastReport?.counts).toBeDefined();
-  });
+  test.each([false, true])(
+    "a list longer than its last sentence's page has room for: none is left undecided (again: %s)",
+    async (again) => {
+      const huge = longSentence(7_500);
+      const entries = longEntriesOf(60);
+      const run = await checkFileFromOwnApp(
+        ["# References", ...entries, "# Appendix", huge],
+        reader,
+        { again },
+      );
+      expect(run.drawn).toContain(huge);
+      const judged = entries.filter((entry) => run.drawn.some((line) => entry.startsWith(line)));
+      expect(judged.length).toBeGreaterThan(0);
+      expect(run.leftOut + judged.length).toBe(entries.length);
+      expect(run.counted.filter((line) => !run.drawn.includes(line))).toEqual([]);
+      expect(run.lastReport?.counts).toBeDefined();
+    },
+  );
 
   // protects=when a single sentence fills most of Antigravity's 10,000-byte bound, it is still checked and every remaining entry is either left out or checked (0 lost); fails_when=the sentence is marked too long or any entry is stranded
   test("a long sentence filling most of Antigravity's bound still goes, with zero entries lost", async () => {
@@ -542,6 +586,34 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     );
     expect(run.leftOut + checkedEntries.length).toBe(entries.length);
   });
+
+  // protects=a newer version of the app taking the file over while a report lands ends the check as it does with no list: the results stand, the report says why it ends, and no entry is left out; fails_when=the report's answer about the list has it refused, or an entry counts as left out
+  test.each([1, 2])(
+    "a newer version taking the file over after %i of a report's writes",
+    async (newerAfterWrites) => {
+      const run = await checkFileFromOwnApp(
+        ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE],
+        reader,
+        { newerAfterWrites, editableNote: true },
+      );
+      expect(run.lastReport?.next).toContain(translate("en", "error.mind.newerVersionEdit"));
+      expect(run.marked).toEqual(PROSE);
+      expect(run.leftOut).toBe(0);
+    },
+  );
+
+  // protects=when the only sentence left beside a list still waiting is too long for any page, the entries go on, each left out or checked; fails_when=the check ends with entries neither asked about nor judged
+  test("a sentence too long for any page, left alone with a waiting list, strands no entry", async () => {
+    const entries = longEntriesOf(60);
+    const run = await checkFileFromOwnApp(
+      ["# References", ...entries, longSentence(12_000)],
+      reader,
+    );
+    const judged = entries.filter((entry) => run.drawn.some((line) => entry.startsWith(line)));
+    expect(run.asked.length).toBeGreaterThan(0);
+    expect(run.leftOut + judged.length).toBe(entries.length);
+    expect(run.lastReport?.counts).toBeDefined();
+  }, 60_000);
 
   // protects=if every non-list sentence is too long for any page, the waiting reference entries are still checked instead of stranded; fails_when=the check ends with 0 entries checked and 0 left out
   test("when every non-list sentence is too long, waiting entries are still checked", async () => {
