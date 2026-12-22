@@ -24,6 +24,7 @@ import {
 import { bestPassagesSql, ownWordCounts, passagesHoldingOwn, rankedPageSql } from "./searchSql";
 import { queryTermSpecificity } from "./searchVocab";
 
+export { keywordOnlyPassages } from "./embeddingSlots";
 export {
   fuseRankingScores,
   fuseRankings,
@@ -566,21 +567,6 @@ export function distinctPassages(
  * (`modelId`), such as a Document's not yet embedded after embeddings were
  * turned on: only keyword search can rank them.
  */
-export function keywordOnlyPassages(
-  db: Database,
-  seqs: readonly number[],
-  modelId: string,
-): Set<number> {
-  if (seqs.length === 0) return new Set();
-  const rows = db.all<{ seq: number }>(
-    `SELECT p.seq FROM passages p JOIN documents d ON d.id = p.document_id
-     WHERE p.seq IN (SELECT value FROM json_each(?))
-       AND (p.embedding IS NULL OR d.embedding_model IS NOT ?)`,
-    [JSON.stringify(seqs), modelId],
-  );
-  return new Set(rows.map((row) => row.seq));
-}
-
 interface ResultRow {
   seq: number;
   passage_id: string;

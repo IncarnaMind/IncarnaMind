@@ -383,6 +383,7 @@ import {
 import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { withNamedWords } from "./updateCitationSpan";
+import { boundBeside, fitFigurePage } from "./workbookFigurePages";
 import {
   alignWorkbookRowBoundary,
   fitWorkbookDirectSheetCount,
@@ -2759,15 +2760,28 @@ export function createAgentAccess(
             sentSheets,
           )
         : null;
-      const fit = fitWorkbookTaskPage({
-        entries: read,
-        drawnSentences: drawn.value.sentences,
-        hasSentSheets: sentSheets !== undefined,
-        besideWhole: beside?.whole ?? false,
-        fitWhole: (entries) =>
-          fitWith({ sheets: sentSheets, sheetNotes }, bound, paged, entries, false),
-        fitBeside: (entries) => fitWith(paged, beside?.within ?? bound, paged, entries, false),
-        fitFull: (entries) => fitWith(paged, bound, paged, entries, true),
+      const fit = fitFigurePage(read, share.rowRest, (page, way) => {
+        let tookSheetsRoom = false;
+        const heldLine = way.withoutHeldLine
+          ? sharedFacts(share, { ...drawn.value, sentences: [], left: share.left }, false)
+          : undefined;
+        const whole = boundBeside(bound, heldLine);
+        const besideSheets = boundBeside(beside?.within ?? bound, heldLine);
+        const fitted = fitWorkbookTaskPage({
+          entries: page,
+          drawnSentences: page.map((each) => each.sentence),
+          hasSentSheets: sentSheets !== undefined,
+          besideWhole: beside?.whole ?? false,
+          cutRowBesideSheets: way.cutRowBesideSheets,
+          fitWhole: (entries) =>
+            fitWith({ sheets: sentSheets, sheetNotes }, whole, paged, entries, false),
+          fitBeside: (entries) => fitWith(paged, besideSheets, paged, entries, false),
+          fitFull: (entries) => {
+            tookSheetsRoom = sentSheets !== undefined;
+            return fitWith(paged, whole, paged, entries, true);
+          },
+        });
+        return { ...fitted, tookSheetsRoom };
       });
       if (fit.consumed < drawn.value.sentences.length) {
         deps.trim(mindId, task, share, fit.consumed);

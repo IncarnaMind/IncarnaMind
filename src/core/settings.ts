@@ -455,6 +455,11 @@ export function createSettings(
     };
   };
 
+  const writeDeviceOne = (key: string, value: unknown, at: string) => {
+    if (validatorFor(deviceScope, key)) throw new Error(`"${key}" is a device setting.`);
+    write(db, deviceScope.table, key, value, at);
+  };
+
   return {
     get,
 
@@ -485,9 +490,13 @@ export function createSettings(
       return value !== undefined ? parseSettingJson(value) : undefined;
     },
 
-    writeDeviceValue(key: string, value: unknown): void {
-      if (validatorFor(deviceScope, key)) throw new Error(`"${key}" is a device setting.`);
-      write(db, deviceScope.table, key, value, now());
+    writeDeviceValue: (key: string, value: unknown) => writeDeviceOne(key, value, now()),
+
+    writeDeviceValues(entries: Readonly<Record<string, unknown>>): void {
+      const at = now();
+      db.transaction(() => {
+        for (const [k, v] of Object.entries(entries)) writeDeviceOne(k, v, at);
+      });
     },
 
     /** Forgets a value `writeDeviceValue` kept, e.g. one a removed feature left behind. */

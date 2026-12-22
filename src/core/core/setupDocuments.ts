@@ -125,6 +125,7 @@ export function setupDocuments(ctx: Stage3) {
         ),
       // There is something to search now: the built-in reranking model downloads, if it reranks.
       onReady: () => late.prepareRerank(),
+      onRebuildProgress: () => late.rebuildMayHaveProgressed(),
       // Citations live in Minds, anywhere: in Answers, or copied into Notes; and in
       // conversations. Features other than Citations retain what they need too.
       citedUnits: (documentIds) => {
