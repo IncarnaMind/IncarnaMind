@@ -240,14 +240,12 @@ export function readAgainOnceQuiet(): void {
   void readOnceQuiet();
 }
 
+/** Counts a change as waiting until `work` has also put back what the core refused. */
 async function whileWaiting<T>(work: () => Promise<T>): Promise<T> {
   waiting += 1;
   sent += 1;
   try {
     return await work();
-  } catch (error) {
-    readingDue = true;
-    throw error;
   } finally {
     waiting -= 1;
     void readOnceQuiet();
@@ -292,11 +290,16 @@ export function reapplyPendingOverlays(): void {
  */
 export async function withOverlay<T>(overlay: () => void, work: () => Promise<T>): Promise<T> {
   activeOverlays.add(overlay);
-  try {
-    return await whileWaiting(work);
-  } finally {
-    activeOverlays.delete(overlay);
-  }
+  return whileWaiting(async () => {
+    try {
+      return await work();
+    } catch (error) {
+      readingDue = true;
+      throw error;
+    } finally {
+      activeOverlays.delete(overlay);
+    }
+  });
 }
 
 /**
@@ -312,29 +315,32 @@ export async function mutate<T>(options: MutateOptions<T>): Promise<MutateResult
   if (overlay) activeOverlays.add(overlay);
   control?._bindOverlay(stopOverlay);
   apply();
-  try {
-    const value = await whileWaiting(call);
-    stopOverlay();
-    control?._settle(true);
-    return { ok: true, value };
-  } catch (error) {
-    stopOverlay();
-    control?._settle(false);
-    if (control?.undone) {
-      control.onRefused?.();
+  return whileWaiting(async () => {
+    try {
+      const value = await call();
+      stopOverlay();
+      control?._settle(true);
+      return { ok: true, value };
+    } catch (error) {
+      readingDue = true;
+      stopOverlay();
+      control?._settle(false);
+      if (control?.undone) {
+        control.onRefused?.();
+        return { ok: false, error };
+      }
+      revert();
+      reapplyPendingOverlays();
+      control?.onRefused?.();
+      if (problem) {
+        const shown = problem(error);
+        if (shown) useActionProblems.getState().show(shown, error);
+      } else if (place) {
+        useActionProblems.getState().show(mutationProblem(place, error), error);
+      } else {
+        useNotices.getState().showError(error);
+      }
       return { ok: false, error };
     }
-    revert();
-    reapplyPendingOverlays();
-    control?.onRefused?.();
-    if (problem) {
-      const shown = problem(error);
-      if (shown) useActionProblems.getState().show(shown, error);
-    } else if (place) {
-      useActionProblems.getState().show(mutationProblem(place, error), error);
-    } else {
-      useNotices.getState().showError(error);
-    }
-    return { ok: false, error };
-  }
+  });
 }

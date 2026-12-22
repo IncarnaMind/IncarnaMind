@@ -252,6 +252,10 @@ export function watchDeleted(onChange: () => void): () => void {
     core.on("conversations.changed", onChange),
     core.on("library.changed", onChange),
     core.on("documents.removed", onChange),
+    // A Document's restore is told only as its status, as every step of reading one is.
+    core.on("document.status", ({ id }) => {
+      if (useDeleted.getState().items?.some((item) => item.id === id)) onChange();
+    }),
     core.on("canvases.changed", onChange),
     useUndo.subscribe((state, before) => {
       if (state.line !== before.line) onChange();

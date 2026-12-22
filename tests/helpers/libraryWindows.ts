@@ -30,6 +30,8 @@ export interface LibraryWindow {
   /** Refuses this window's next calls of a method, before the core sees them. */
   refuse(method: string, times?: number): void;
   refuseNothing(): void;
+  /** Answers every call still held. */
+  letGo(): void;
   /** How often this window called a method. */
   calls(method: string): number;
 }
@@ -50,7 +52,7 @@ export async function openLibraryWindows(count: number) {
 
   for (let at = 0; at < count; at += 1) {
     const listeners = new Set<{ event: string; run: Call }>();
-    const holds = new Map<string, Promise<void>>();
+    const holds = new Map<string, { answered: Promise<void>; answer: () => void }>();
     const refusals = new Map<string, number>();
     const called = new Map<string, number>();
     let wire: Promise<void> = Promise.resolve();
@@ -76,7 +78,7 @@ export async function openLibraryWindows(count: number) {
       called.set(method, (called.get(method) ?? 0) + 1);
       busy += 1;
       try {
-        await holds.get(method);
+        await holds.get(method)?.answered;
         await new Promise((resolve) => setImmediate(resolve));
         return await new Promise((resolve, reject) => {
           const left = refusals.get(method) ?? 0;
@@ -136,26 +138,27 @@ export async function openLibraryWindows(count: number) {
     const { useUndo } = await import("../../src/renderer/src/undo");
     const deleted = await import("../../src/renderer/src/recentlyDeleted");
     const { useActionProblems } = await import("../../src/renderer/src/mutate");
+    // As the Recently deleted page does while it is open.
+    deleted.watchDeleted(() => void deleted.useDeleted.getState().refresh());
     windows.push({
       store: useAppStore,
       undo: useUndo,
       deleted,
       problems: useActionProblems,
       hold(method) {
-        let release = () => {};
-        holds.set(
-          method,
-          new Promise<void>((resolve) => {
-            release = resolve;
-          }),
-        );
-        return () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const answer = () => {
           holds.delete(method);
-          release();
+          resolve();
         };
+        holds.set(method, { answered: promise, answer });
+        return answer;
       },
       refuse: (method, times = 1) => refusals.set(method, times),
       refuseNothing: () => refusals.clear(),
+      letGo: () => {
+        for (const { answer } of [...holds.values()]) answer();
+      },
       calls: (method) => called.get(method) ?? 0,
     });
   }

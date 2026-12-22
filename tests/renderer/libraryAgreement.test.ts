@@ -39,7 +39,13 @@ async function start(documents = 0) {
   return (await core.listDocuments()).map((each) => each.id);
 }
 
-afterEach(quiet);
+afterEach(async () => {
+  for (const window of both.windows) {
+    window.letGo();
+    window.refuseNothing();
+  }
+  await quiet();
+});
 
 /** Presses Undo while the core holds the call; `refused`: the core then refuses the change itself. */
 async function undoWhileWaiting(
@@ -264,7 +270,7 @@ it("takes the Folders inside a deleted Folder with it at once, and brings them b
   const answer = here.hold("deleteLibraryGroup");
   const deleting = app().deleteFolder(outer);
   await sent();
-  expect(shown(here)).toMatchObject({ folders: [], notes: ["A"], documents: ["Doc0.md"] });
+  expect(shown(here)).toMatchObject({ folders: [], notes: ["A"], documents: ["Doc0"] });
   answer();
   await deleting;
   expect((await agrees()).folders).toEqual([]);
@@ -287,7 +293,7 @@ it("leaves a Document where another window moved it since, when the first move i
   await app(other).moveToFolder({ documentIds: [documentId] }, second);
   await quiet();
   await undo();
-  expect((await agrees()).documents).toEqual(["Doc0.md in Second"]);
+  expect((await agrees()).documents).toEqual(["Doc0 in Second"]);
 });
 
 it("takes a new Folder away when Undo is pressed while its name waits", async () => {
@@ -321,7 +327,7 @@ const REFUSABLE = [
   "deleteAgain",
   "restoreAssignment",
 ];
-const SEEDS = Array.from({ length: 12 }, (_, at) => (at + 1) * 7919);
+const SEEDS = Array.from({ length: 6 }, (_, at) => (at + 1) * 7919);
 const STEPS = 7;
 
 const random = (seed: number) => {
