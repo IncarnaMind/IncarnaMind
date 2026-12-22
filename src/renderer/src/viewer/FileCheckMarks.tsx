@@ -16,6 +16,7 @@ import { markOf, markShown, type ShownClaim, shownClaims } from "../editor/claim
 import { FileCardContext } from "../editor/fileCardContext";
 import { layoutFileMarks, MARK_HEIGHT } from "../editor/marginMarks";
 import { InReplyContext, MindIdContext } from "../editor/mindContext";
+import { checkedRowCells } from "../editor/rowResults";
 import { type FileCheckMark, useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
 import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
@@ -80,6 +81,10 @@ function placeMarks(
   first: ReadonlyMap<string, HTMLElement>,
 ): PlacedMark[] {
   const origin = layer.getBoundingClientRect();
+  const view = layer.closest(".viewer-backdrop");
+  const leftEdge = view
+    ? view.getBoundingClientRect().left - view.scrollLeft - origin.left
+    : Number.NEGATIVE_INFINITY;
   const entries: {
     item: { claim: ShownClaim; shown: boolean };
     top: number;
@@ -97,7 +102,11 @@ function placeMarks(
       blockLeft: block.getBoundingClientRect().left - origin.left,
     });
   }
-  return layoutFileMarks(entries, MARK_ROOM).map(({ item, top, left }) => ({ ...item, top, left }));
+  return layoutFileMarks(entries, MARK_ROOM, leftEdge).map(({ item, top, left }) => ({
+    ...item,
+    top,
+    left,
+  }));
 }
 
 export function FileCheckMarks({
@@ -133,6 +142,7 @@ export function FileCheckMarks({
     item,
     folderId: useDocumentFolder(documentId),
   });
+  const pages = file?.verification?.pages;
   const [marks, setMarks] = useState<PlacedMark[]>([]);
   const [found, setFound] = useState<Drawn>(NOTHING_DRAWN);
   const results = file?.marks ?? NO_MARKS;
@@ -155,7 +165,11 @@ export function FileCheckMarks({
       text,
       claims.map(({ claim }) => claim),
       everyResult,
-      (claim) => claimInCell(editor.state.doc, claim),
+      (claim) => ({
+        inCell: claimInCell(editor.state.doc, claim),
+        row: checkedRowCells(editor.state.doc, claim.sentence.from)?.join(" ") ?? null,
+        page: (claim.place && pages?.[claim.place.blockId]) ?? null,
+      }),
     );
     setFound({ first, missing: missingOf(text, results, first, paged) });
     const place = () => setMarks(placeMarks(box, claims, first));

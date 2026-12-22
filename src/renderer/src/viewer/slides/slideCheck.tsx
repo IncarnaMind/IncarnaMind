@@ -215,7 +215,7 @@ function placeMarks(
   }
   // A result with no mark takes no room beside those that have one.
   onLines.sort((a, b) => Number(b.item.shown) - Number(a.item.shown));
-  const placed = layoutFileMarks(onLines, MARK_ROOM).map(({ item, top, left }) => ({
+  const placed = layoutFileMarks(onLines, MARK_ROOM, edge).map(({ item, top, left }) => ({
     ...item,
     top,
     left,
