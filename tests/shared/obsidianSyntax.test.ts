@@ -8,7 +8,11 @@ import {
 } from "../../src/shared/markdownParse";
 import { quoteInVaultUnits } from "../../src/shared/obsidianQuote";
 import { readFrontMatterAliases } from "../../src/shared/obsidianSyntax";
-import { plainMarkdownQuote, readableQuote, readableQuoteText } from "../../src/shared/readableQuote";
+import {
+  plainMarkdownQuote,
+  readableQuote,
+  readableQuoteText,
+} from "../../src/shared/readableQuote";
 
 function collectSlices(source: string, blocks: readonly Block[]): string[] {
   const out: string[] = [];
