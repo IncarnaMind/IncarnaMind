@@ -82,6 +82,7 @@ import {
   cellsOfCheckedRow,
   holdsStandingResult,
   isStandingRowClaim,
+  isTextBox,
   rowLeftOut,
 } from "./rowResults";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
@@ -455,6 +456,15 @@ function eachSentence(
         descend();
         return;
       }
+    }
+    if (input.headings === true && !workbook && node.type.name === "table" && isTextBox(node)) {
+      node.descendants((block, offset, parent) => {
+        if (parent?.type.name !== "tableCell")
+          return !UNCOUNTED.has(block.type.name) && !hasWaitingProposal(block);
+        walk(block, pos + 1 + offset, blockId, false, null);
+        return false;
+      });
+      return;
     }
     if (input.headings === true && !workbook && node.type.name === "tableRow") {
       if (node.firstChild?.type.name === "tableHeader") return;

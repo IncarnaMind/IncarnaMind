@@ -7,10 +7,17 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { Core } from "../../src/core";
+import { carriedCheckOf } from "../../src/core/answers/checks/carriedCheck";
 import { checkedSentences, markSentence } from "../../src/core/answers/checks/sentences";
-import type { CheckItem, OwnAiCheckEnd } from "../../src/core/api";
+import {
+  BLOCK_ID_ATTRIBUTE,
+  type CheckItem,
+  MIND_SETTINGS_FIELD,
+  type OwnAiCheckEnd,
+} from "../../src/core/api";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { keepCheckAsView } from "../../src/shared/claimParts";
+import { readVerification, writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -57,6 +64,55 @@ const REPORT = wordFile({
   ].join(""),
 });
 
+/** A report whose findings stand in a box, a table of one cell, with a one-column and an ordinary table. */
+const boxed = (heading: string, findings: readonly string[], steps: readonly string[]) =>
+  wordFile({
+    body: [
+      paragraph(VANS),
+      table([
+        [
+          paragraph(heading, { style: "Heading2" }) +
+            paragraph(findings.slice(0, 2).join(" ")) +
+            findings
+              .slice(2)
+              .map((text) => paragraph(text))
+              .join(""),
+        ],
+      ]),
+      paragraph(""),
+      table(steps.map((step) => [step])),
+      paragraph(""),
+      table([
+        ["Quarter", "Trips"],
+        ["Spring", "120"],
+      ]),
+    ].join(""),
+  });
+const BOXES = [
+  {
+    language: "English",
+    file: boxed(
+      "Key findings",
+      [TRIPS, "Dredging took 52% of annual capital spend.", "Two more piers open in 2027."],
+      ["The harbour office answers within 5 days.", "Tolls rose 3% in May."],
+    ),
+    wrong: "Dredging took 52% of annual capital spend.",
+    box: [TRIPS, "Dredging took 52% of annual capital spend.", "Two more piers open in 2027."],
+    steps: ["The harbour office answers within 5 days.", "Tolls rose 3% in May."],
+  },
+  {
+    language: "Chinese",
+    file: boxed(
+      "主要结论",
+      [ZH, "2025年渡轮共运送旅客21.4万人次。", "2027年将新开两座码头。"],
+      ["港务处在5天内答复。", "5月过路费上涨3%。"],
+    ),
+    wrong: "2025年渡轮共运送旅客21.4万人次。",
+    box: [ZH, "2025年渡轮共运送旅客21.4万人次。", "2027年将新开两座码头。"],
+    steps: ["港务处在5天内答复。", "5月过路费上涨3%。"],
+  },
+];
+
 const VERDICTS: readonly [RegExp, string][] = [
   [/ferry carried|渡轮/u, "supported"],
   [/^Weekday/u, "contradicted"],
@@ -72,7 +128,10 @@ interface Asked {
   passages: string[];
 }
 
-/** Claude Code as it checks: each sentence it is given by `verdict`, cited to a Passage it came with. */
+/**
+ * Claude Code as it checks: each sentence it is given by `verdict`, cited to a Passage it came with.
+ * It ends without a word on a sentence whose verdict is "unread".
+ */
 const checkingBy =
   (verdict: Verdict, asked: Asked) => async (agent: Agent, request: RunRequest) => {
     const mindId = mindIdOf(request);
@@ -88,14 +147,16 @@ const checkingBy =
       const reported = await called(agent, "report_check", {
         mindId,
         task: given.task,
-        results: (given.sentences ?? []).map(({ n, text, passages }) => {
+        results: (given.sentences ?? []).flatMap(({ n, text, passages }) => {
           const said = verdict(text, n);
+          if (said === "unread") return [];
           const cites = ["supported", "contradicted"].includes(said) ? handleFor(passages) : null;
           return { n, verdict: cites?.length === 0 ? "not found" : said, cites: cites ?? [] };
         }),
       });
       if (reported.refused) throw new Error(reported.text);
       given = reported.given;
+      if (given.sentences?.every(({ text, n }) => verdict(text, n) === "unread")) break;
     }
     return { kind: "finished", reply: "" } as const;
   };
@@ -228,6 +289,75 @@ describe("Edit as a note", () => {
     expect((await core.listMinds()).filter((mind) => mind.title.startsWith("Report"))).toHaveLength(
       1,
     );
+  });
+
+  // protects=each sentence of a one-cell box, and of a table with one column, is checked, marked and counted by itself, a wrong figure there is found, an ordinary table's row is still asked whole, and the Note made from the file keeps the results (#4967); fails_when=a box is passed over, asked as one row or left "not checked yet", or its results are lost or counted otherwise in the Note
+  test.each(BOXES)("the sentences in a box are checked one by one, $language", async (given) => {
+    const { core, files, coast, checked, asked } = await started((text) =>
+      text === given.wrong ? "contradicted" : text === given.box[0] ? "supported" : "not found",
+    );
+    const { document, check } = await checked(
+      await writeSourceFile(files, "Boxed.docx", given.file),
+    );
+    const lines = [...given.box, ...given.steps];
+    expect(asked.sentences.filter((text) => lines.includes(text))).toEqual(lines);
+    expect(asked.sentences).toContain("Spring — 120");
+    const states = new Map(
+      resultsIn(check).map(({ sentence, check: { state } }) => [sentence, state]),
+    );
+    expect(lines.map((line) => states.get(line))).toEqual([
+      "supported",
+      "contradicted",
+      ...Array<string>(3).fill("unsupported"),
+    ]);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    expect(file.health.contradicted).toHaveLength(1);
+
+    const made = await core.editFileAsNote({ kind: "file", documentId: document.id });
+    if (made.kind !== "opened") throw new Error(JSON.stringify(made));
+    expect(made.unplaced).toBe(0);
+    const client = await connectToMind(core, made.mind.id);
+    expect(resultsIn(client)).toEqual(resultsIn(check));
+    expect(await countsOf(core, client, made.mind.id, coast.id)).toEqual(file);
+  });
+
+  // protects=a check stored when a box's text was not read yet says its sentences are not checked, keeps the results it has, and the next Check reads only those sentences (#4967); fails_when=an old check shows a box as checked or as nothing to check, or checking again asks the whole file or leaves the box out
+  test("a check stored before boxes were read goes on with them", async () => {
+    const [given] = BOXES;
+    if (!given) throw new Error("No file with a box.");
+    const boxLines = [...given.box, ...given.steps];
+    let before = true;
+    const { core, files, coast, checked, press, asked } = await started((text) =>
+      before && boxLines.includes(text) ? "unread" : "not found",
+    );
+    const { document, check } = await checked(
+      await writeSourceFile(files, "Boxed.docx", given.file),
+    );
+    const results = resultsIn(check);
+    // As the check in the app kept it: the lines it read, among which a box's never were.
+    const settings = check.doc.getMap<unknown>(MIND_SETTINGS_FIELD);
+    const stored = readVerification(settings);
+    if (!stored) throw new Error("The file has no check.");
+    writeVerification(settings, {
+      ...stored,
+      claims: checkedSentences(check.blocks).map(({ element, check: { text } }) => ({
+        blockId: String(element.getAttribute(BLOCK_ID_ATTRIBUTE)),
+        text,
+      })),
+    });
+    expect((await countsOf(core, check, check.targetId, coast.id)).health.toCheck).toHaveLength(
+      boxLines.length,
+    );
+    expect(carriedCheckOf(check.blocks).leftOut).toEqual([]);
+
+    before = false;
+    asked.sentences.length = 0;
+    await press({ kind: "file", documentId: document.id });
+    expect(asked.sentences).toEqual(boxLines);
+    const now = await connectToFileCheck(core, document.id);
+    expect((await countsOf(core, now, now.targetId, coast.id)).health.toCheck).toEqual([]);
+    expect(resultsIn(now)).toEqual(expect.arrayContaining(results));
   });
 
   // protects=in the Note an edited sentence and an edited table row ask for a check again and nothing else does, the next sentence of the same paragraph included, and Check settles them with the file never given as evidence (#4956); fails_when=an edit leaves the row's old result standing, a row still counts as unchecked after its check, a sentence nobody touched is asked again, or the draft's own words come back as a Passage
