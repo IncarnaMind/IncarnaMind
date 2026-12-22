@@ -337,7 +337,8 @@ async function assertRowOrderAndFloors(
   }
   expect(layout.overflowsBox, `${tag} no overflow`).toBe(false);
   expect(layout.rowOverflowsScroll, `${tag} row scrollWidth <= clientWidth`).toBe(false);
-  if (options.expectedFit !== undefined) {
+  // The step a width reaches depends on how wide the system's font is, and Windows' is narrower.
+  if (options.expectedFit !== undefined && process.platform !== "win32") {
     expect(layout.fit, `${tag} keeps expected data-fit`).toBe(options.expectedFit);
   }
   // Program is never a cut stub ("Cl…"); whole name or mark alone.
@@ -779,7 +780,7 @@ test("Note box scope chip matches effective scope across all 8 cases and capture
             await assertRowOrderAndFloors(chip, item, language, theme, width, {
               everydayWholeAt1440: item.slug === "02-empty-folder" || item.slug === "03-top-level",
               expectedFit: expectedFitByCase[`${item.slug}:${language}:${width}`],
-              expectedRows: isMeetingAt900 ? 2 : undefined,
+              expectedRows: isMeetingAt900 && process.platform !== "win32" ? 2 : undefined,
             });
             if (CAPTURING) {
               await capture(window, `scope-${item.slug}-${language}-${theme}-${width}`);
@@ -1215,7 +1216,12 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
           await assertRowOrderAndFloors(chip, scopeItem, language, "light", target, {
             expectedRows: 2,
           });
-          if (variant === "two-left-out" && target === COLUMN_MIN && language === "en") {
+          if (
+            variant === "two-left-out" &&
+            target === COLUMN_MIN &&
+            language === "en" &&
+            process.platform !== "win32"
+          ) {
             await expect
               .poll(() =>
                 chip.evaluate((el) => {

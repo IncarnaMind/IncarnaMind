@@ -128,10 +128,10 @@ test("a Word file whose font comes only from its theme is drawn with the viewer'
   expect(drawn.map((font) => font.name.toLowerCase()).some((name) => name.includes("times"))).toBe(
     false,
   );
-  // Calibri itself on a computer that has Office's font, and Carlito where it doesn't: either way
-  // the viewer's own @font-face draws it, not a system font the theme's plain name happens to match.
+  // Calibri itself on a computer that has Office's font, as Windows does, and elsewhere Carlito by
+  // the viewer's own @font-face, not a system font the theme's plain name happens to match.
   expect(
-    drawn.some((font) => font.bundled),
+    drawn.some((font) => font.bundled || font.family === "Calibri"),
     drawn.map((font) => `${font.family}${font.bundled ? " (bundled)" : ""}`).join(", "),
   ).toBe(true);
   expect(

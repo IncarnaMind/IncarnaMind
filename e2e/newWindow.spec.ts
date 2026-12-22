@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { chmod, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, type TestInfo, test } from "@playwright/test";
 import { openDatabase } from "../src/core/storage";
@@ -42,6 +42,7 @@ import {
   installOwnAiDriverShim,
   writeOwnAiCheckConfig,
 } from "./ownAiStandIn";
+import { installProgram, programAt } from "./program";
 import { startAnotherCopy } from "./secondCopy";
 
 /*
@@ -80,11 +81,7 @@ test.beforeEach(async () => {
       `@echo off\r\n"${process.execPath}" "${fakeClaude}" %*\r\n`,
     );
   } else {
-    await writeFile(
-      join(bin, "claude"),
-      `#!/bin/sh\nexec "${process.execPath}" "${fakeClaude}" "$@"\n`,
-    );
-    await chmod(join(bin, "claude"), 0o755);
+    await installProgram(programAt(bin, "claude"), fakeClaude);
   }
 });
 
@@ -598,15 +595,11 @@ test("One Note in two windows syncs typing, waiting changes, running Checks with
 });
 
 test("A Note's own-AI conversation shows the same turns in two windows (#3937)", async () => {
-  test.skip(
-    process.platform === "win32",
-    "The stand-in for Claude Code uses a POSIX shell script.",
-  );
   test.setTimeout(180_000);
   await claudeCodeInHome(home);
   const { app, window: win1 } = await launchApp(dataDir, {
     home,
-    ownAi: join(bin, "claude"),
+    ownAi: programAt(bin, "claude"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },
@@ -647,16 +640,11 @@ test("A Note's own-AI conversation shows the same turns in two windows (#3937)",
 });
 
 test("A Note's OpenCode conversation shares live state across two windows and stops from either (#3937)", async () => {
-  test.skip(process.platform === "win32", "The stand-in for OpenCode uses a POSIX shell script.");
   test.setTimeout(180_000);
-  await writeFile(
-    join(bin, "opencode"),
-    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeOpenCode.mjs")}" "$@"\n`,
-  );
-  await chmod(join(bin, "opencode"), 0o755);
+  await installProgram(programAt(bin, "opencode"), join(__dirname, "fixtures", "fakeOpenCode.mjs"));
   const { app, window: win1 } = await launchApp(dataDir, {
     home,
-    ownOpenCode: join(bin, "opencode"),
+    ownOpenCode: programAt(bin, "opencode"),
     extraEnv: {
       INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
     },

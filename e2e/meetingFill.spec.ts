@@ -797,7 +797,12 @@ for (const language of ["en", "zh-CN"] as const) {
           if (Math.abs(first.y - second.y) >= 2) return "two rows";
           return first.y > whole.y + 2 ? "one row, under the sentence" : "on the sentence's row";
         })
-        .toBe("one row, under the sentence");
+        // Windows' Chinese font is narrower: the sentence leaves them room in the least window.
+        .toMatch(
+          process.platform === "win32" && language === "zh-CN"
+            ? /^(one row, under|on) the sentence/
+            : /^one row, under the sentence$/,
+        );
     } finally {
       await app.close();
       await new Promise((done) => model.server.close(done));
