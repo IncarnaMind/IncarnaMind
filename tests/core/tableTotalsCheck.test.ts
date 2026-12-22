@@ -156,7 +156,9 @@ async function checkTotals(
   let told = flags;
   let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "" };
   const own = runner(async (agent, request) => {
-    seen = await judge(agent, mindIdOf(request), told, verdict);
+    // A longer Note is shared out over several runs at once.
+    const { lines, rules } = await judge(agent, mindIdOf(request), told, verdict);
+    seen = { lines: [...seen.lines, ...lines], rules: seen.rules + rules };
     return { kind: "finished", reply: "" };
   });
   const { core } = await startAgentsCore(
