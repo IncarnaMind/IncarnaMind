@@ -174,6 +174,9 @@ export function createNoteRunSteps() {
       const entry = calls.get(id);
       if (!entry) return undefined;
       const { step, steps } = entry;
+      if (step.tool === "check_this_note" && step.check?.state === "checking") {
+        return steps;
+      }
       if (!failed && !recorded.has(step)) {
         if (!runningOnServer.has(step)) {
           discardCall(steps, step);
@@ -215,6 +218,13 @@ export function createNoteRunSteps() {
           delete step.going;
         }
         if ((step.kind === "call" || step.kind === "libraryIndex") && step.going) {
+          if (
+            step.kind === "call" &&
+            step.tool === "check_this_note" &&
+            step.check?.state === "checking"
+          ) {
+            continue;
+          }
           endTiming(step);
           if (step.kind === "call") delete step.startingPython;
           if (as === "failed") {

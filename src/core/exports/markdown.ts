@@ -35,12 +35,13 @@ import {
   delimiter,
   escapeLineStart,
   type MarkdownBlockRange,
+  type MarkdownHeadingEntry,
   notCriticMarkup,
   renderTopBlocksWithRanges,
 } from "./markdownRanges";
 import { chartCaptionMarkdown, citationSource, destination, runsMarkdown } from "./markdownSources";
 
-export type { MarkdownBlockRange };
+export type { MarkdownBlockRange, MarkdownHeadingEntry };
 export type MarkdownLabels = ExportLabels;
 
 interface Context {
@@ -66,6 +67,7 @@ export interface MarkdownExport {
   pictures: MarkdownPicture[];
   footnotes: number;
   blockRanges?: ReadonlyMap<string, MarkdownBlockRange>;
+  headings?: readonly MarkdownHeadingEntry[];
 }
 
 export interface MarkdownOptions {
@@ -127,7 +129,7 @@ export function renderMarkdown(
     text: `${parts.join("\n\n")}\n`,
     pictures,
     footnotes: footnotes.count(),
-    ...(ranged && { blockRanges: ranged.blockRanges }),
+    ...(ranged && { blockRanges: ranged.blockRanges, headings: ranged.headings }),
   };
 }
 

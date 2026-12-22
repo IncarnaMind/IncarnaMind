@@ -1,3 +1,4 @@
+import type { NoteStep } from "../agents/noteStep";
 import type { NoteWriteProblem } from "../agents/noteWriteProblems";
 import type { AGENT_TOOLS, AgentClientId } from "./agents";
 import type { HandedFile } from "./canvases";
@@ -73,6 +74,13 @@ export interface NoteDraftSnapshot {
   mode: NoteDraftMode;
   revision: number;
   parts: NoteDraftPart[];
+}
+
+/** Steps-only update for a turn whose background `check_this_note` settled after the turn ended (#4138). */
+export interface NoteTurnStepsEvent {
+  conversationId: string;
+  turnId: string;
+  steps: NoteStep[];
 }
 
 /** Live stream update pushed over `"agents.noteDraft"` (#4046). */
