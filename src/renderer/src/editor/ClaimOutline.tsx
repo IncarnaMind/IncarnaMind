@@ -1,7 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 import { useLayoutEffect, useState } from "react";
-import { claimByKey } from "./claimChecks";
+import { claimByKey, type ShownClaim } from "./claimChecks";
 import { type Box, lineBoxes } from "./lineBoxes";
 
 const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
@@ -16,6 +16,10 @@ const sameBoxes = (a: readonly Box[], b: readonly Box[]) =>
       box.height === other.height
     );
   });
+
+/** What of a check's sentence the Note draws: a footnote's number for the words of its text. */
+const outlined = (claim: ShownClaim | undefined) =>
+  claim?.footnote ? { ...claim.footnote, node: true as const } : claim?.sentence;
 
 /**
  * The 2px accent outline of a sentence whose check card is open, a box on each line it covers. It
@@ -59,7 +63,7 @@ export function ClaimOutline({
         ? rangeOf()
         : id === undefined
           ? null
-          : claimByKey(editor.state, id)?.sentence;
+          : outlined(claimByKey(editor.state, id));
       if (!sentence) {
         lastRange = null;
         setBoxes([]);

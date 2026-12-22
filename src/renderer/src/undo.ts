@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { CommandId } from "../../shared/commands";
 import { translate } from "../../shared/i18n";
+import type { BroughtIn } from "./addedDraft";
 import { describeError } from "./errors";
 import type { Words, WordsInLine } from "./lineNames";
 
@@ -10,7 +11,7 @@ import type { Words, WordsInLine } from "./lineNames";
  * the undo line ("Moved “Shortlist” to Finance · Undo", see `UndoLine`) and as
  * ⌘Z / Ctrl+Z outside text, which ⇧⌘Z / Ctrl+Shift+Z (or Ctrl+Y) does again.
  */
-export interface Undoable {
+export interface Undoable extends BroughtIn {
   /**
    * What happened, said plainly, in the words of the interface language when it is shown, so a
    * switch of language reaches a line already showing. A long name in it is cut in the middle.
@@ -38,7 +39,6 @@ export interface Undoable {
   shownAt?: string;
   /** Does it again once taken back. Without it, taking it back ends what can be redone. */
   redo?(): Promise<void>;
-  addedDocuments?: ReadonlySet<string>;
   also?: { label: Words; testId: string; run(): void };
 }
 

@@ -20,7 +20,8 @@
  */
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readClaimCheck } from "../../../shared/claimChecks";
-import { CLAIM_CHECK_MARK, GENERATED_MARK } from "../../api";
+import { madeForFootnote } from "../../../shared/footnoteChecks";
+import { CLAIM_CHECK_MARK, FOOTNOTE_NODE, GENERATED_MARK } from "../../api";
 import type { Places } from "../../documents/formats/docxImport";
 import { elements, type XmlElement } from "../../documents/formats/xml";
 import {
@@ -80,7 +81,23 @@ export interface Token {
   /** It is AI text. */
   ai: boolean;
   sentence?: FailedSentence;
+  /** A footnote's sentences whose check isn't good. */
+  noted?: FailedSentence[];
 }
+
+/** The sentences whose comments go on it. */
+export const failedOn = ({ sentence, noted = [] }: Token): FailedSentence[] =>
+  sentence ? [sentence, ...noted] : noted;
+
+const checkIn = (
+  node: NodeJSON,
+  checks: ReadonlyMap<string, FailedSentence> | undefined,
+  inFootnote = false,
+): FailedSentence | undefined => {
+  const mark = node.marks?.find(({ type }) => type === CLAIM_CHECK_MARK);
+  if (inFootnote && !madeForFootnote(mark?.attrs)) return undefined;
+  return mark && checks?.get(readClaimCheck(mark.attrs)?.id ?? "");
+};
 
 const BREAK = "\u0001break";
 let specials = 0;
@@ -219,10 +236,7 @@ export function currentTokens(
         node,
         textPendings(node, reading),
       );
-      const checkId = readClaimCheck(
-        node.marks?.find((mark) => mark.type === CLAIM_CHECK_MARK)?.attrs,
-      )?.id;
-      const sentence = checkId === undefined ? undefined : checks?.get(checkId);
+      const sentence = checkIn(node, checks);
       if (sentence) for (const token of made) token.sentence = sentence;
       tokens.push(...made);
     } else if (node.type === "hardBreak") {
@@ -237,6 +251,7 @@ export function currentTokens(
       if (isCollapsedCitation(node)) continue;
       const pending = nodePendings(node, reading);
       const source = sourceOf(node);
+      const first = tokens.length;
       if (source) {
         // A copy of a note, a page break or a picture, or one from another file, is written new.
         const inline = specialOf(node)[0] ?? null;
@@ -253,6 +268,11 @@ export function currentTokens(
           );
         } else tokens.push(...marked(textTokens(textOf(node), NO_MARKS, null), node, pending));
       }
+      const mark = tokens[first];
+      if (mark && node.type === FOOTNOTE_NODE)
+        mark.noted = [
+          ...new Set((node.content ?? []).flatMap((each) => checkIn(each, checks, true) ?? [])),
+        ];
     }
   }
   return tokens;
@@ -639,7 +659,7 @@ export function writeParagraph(
         piece &&
         (!samePendings(was.pending, now.pending) ||
           (isText(was) && !sameAsFile(was.marks, now.marks)) ||
-          (now.sentence !== undefined && review.choices.commentFailedChecks))
+          (failedOn(now).length > 0 && review.choices.commentFailedChecks))
       )
         piece.dirty = true;
       if (isText(was)) {

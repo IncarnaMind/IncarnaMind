@@ -26,6 +26,9 @@ export function holdsWordValue(
   return holds;
 }
 
-/** Whether a claim's sentence can be written anew as a whole. */
+/** Whether a claim's sentence can be written anew as a whole. An AI reads a footnote's as its number alone (#4978). */
 export const canRewrite = (editor: Editor, claim: ShownClaim): boolean =>
-  claim.kind !== "chart" && editor.isEditable && !holdsWordValue(editor.state.doc, claim.sentence);
+  claim.kind !== "chart" &&
+  !claim.footnote &&
+  editor.isEditable &&
+  !holdsWordValue(editor.state.doc, claim.sentence);

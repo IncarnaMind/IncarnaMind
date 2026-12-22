@@ -6,12 +6,17 @@ import { markTexts, textNodes, unmarkMarks, withoutFootnoteNumbers } from "./dom
 export const unmarkChecksInDom = (root: Element): void =>
   unmarkMarks(root, "mark[data-file-check]");
 
-const inCell = (node: Node): boolean => Boolean(node.parentElement?.closest("td, th"));
+/** Where a sentence stands in its file; a Word file's notes are drawn in a list under each page's text. */
+export type SentenceStand = "text" | "cell" | "note";
+
+const standOf = ({ parentElement }: Node): SentenceStand => {
+  if (parentElement?.closest("section.docx > ol")) return "note";
+  return parentElement?.closest("td, th") ? "cell" : "text";
+};
 
 /** Where the check read a claim's sentence. */
 export interface ClaimPlace {
-  /** A table's cell. */
-  inCell: boolean;
+  stand: SentenceStand;
   /** The words of the whole row its result stands for. */
   row: string | null;
   /** The file's page its line is on. */
@@ -23,10 +28,11 @@ const pageTexts = (root: Element, page: number): Text[] =>
 
 /**
  * Marks each claim's sentence in `root`, washed as the Note washes it; returns the first piece of
- * each, by check id. A row's claim is marked by its first cell's words alone, which may also stand
- * in the text around the table, so each kind is looked for in its own place first. A PDF draws only
- * the pages near the one in view, and its tables as loose text: a claim is looked for on its own
- * page, by its whole row first, and has no mark until that page is drawn.
+ * each, by check id. A row's claim is marked by its first cell's words alone, which may also stand in
+ * the text around the table, as a note's words may in the page's, so each is looked for where it
+ * stands first. A PDF draws only the pages near the one in view, and its tables as loose text: a
+ * claim is looked for on its own page, by its whole row first, and has no mark until that page is
+ * drawn.
  */
 export function markChecksInDom(
   root: HTMLElement,
@@ -87,12 +93,11 @@ export function markChecksInDom(
     );
     mark(wanted, nodes);
   }
-  const cells = new Set(anywhere.filter((claim) => places.get(claim)?.inCell));
-  mark([...cells], () => textNodes(root).filter(inCell));
-  mark(
-    anywhere.filter((claim) => !cells.has(claim)),
-    () => textNodes(root).filter((node) => !inCell(node)),
-  );
+  for (const stand of ["cell", "note", "text"] as const)
+    mark(
+      anywhere.filter((claim) => places.get(claim)?.stand === stand),
+      () => textNodes(root).filter((node) => standOf(node) === stand),
+    );
   mark(anywhere, () => textNodes(root));
   // A footnote inside a sentence draws its number there, which the check's text doesn't hold.
   mark(
