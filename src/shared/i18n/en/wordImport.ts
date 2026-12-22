@@ -5,6 +5,21 @@ export const messages = {
   "wordImport.asDocument": "Add as a Document instead",
   "wordImport.cancel": "Cancel",
   "wordImport.chooseAnother": "Choose another file…",
+  "wordImport.citations.changed.one": "1 stays as a footnote: its text was changed in Word.",
+  "wordImport.citations.changed.other":
+    "{count} stay as footnotes: their text was changed in Word.",
+  "wordImport.citations.outOfReach.one":
+    "1 stays as a footnote: this note can’t use the Document it cites.",
+  "wordImport.citations.outOfReach.other":
+    "{count} stay as footnotes: this note can’t use the Documents they cite.",
+  "wordImport.citations.restored.one": "1 Citation came back.",
+  "wordImport.citations.restored.other": "{count} Citations came back.",
+  "wordImport.citations.tracked.one": "1 stays as it is: it is inside a tracked change.",
+  "wordImport.citations.tracked.other":
+    "{count} stay as they are: they are inside tracked changes.",
+  "wordImport.citations.unknown.one": "1 stays as a footnote: this computer has no record of it.",
+  "wordImport.citations.unknown.other":
+    "{count} stay as footnotes: this computer has no record of them.",
   "wordImport.command": "Import a Word file…",
   "wordImport.convert": "Convert with LibreOffice",
   "wordImport.convertFailed":

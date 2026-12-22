@@ -18,6 +18,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  tokenColor,
 } from "./app";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
@@ -257,6 +258,12 @@ for (const [language, width] of [
     await expect(card.getByTestId("claim-already-chip")).toHaveCount(0);
     const openPlace = card.getByTestId("claim-open-place");
     await expect(openPlace).toHaveText(t("citation.open.page"));
+    await expect
+      .poll(() => where.getByTestId("claim-source").evaluate((el) => getComputedStyle(el).color))
+      .toBe(await tokenColor(window, "--color-ink-meta"));
+    await expect
+      .poll(() => openPlace.evaluate((el) => getComputedStyle(el).color))
+      .toBe(await tokenColor(window, "--color-accent"));
     await nothingClipped(window, card);
     await screenshot(window, `resting-no-quote-${language}-${width}`);
     // Its ⋯ offers nothing that writes a Citation either, and still opens the page first.

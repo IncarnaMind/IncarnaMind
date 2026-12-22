@@ -114,9 +114,11 @@ import type { PictureProblem } from "./web/pictures";
  * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
  * workbook's formula cells carry the value Excel saved or the one worked out
  * from its inputs, a sheet whose part ends inside a row is named damaged, and
- * a damaged sheet is cut after the last row read whole).
+ * a damaged sheet is cut after the last row read whole). 38: #4908 (a deck's
+ * chart text writes its dates as dates, gives a line without its own categories
+ * its columns' ones, and names what the outer level of its categories covers).
  */
-export const PROCESSING_VERSION = 37;
+export const PROCESSING_VERSION = 38;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -190,14 +192,15 @@ export const PROCESSING_VERSION = 37;
  * were, so a Citation made before still finds its quote (#3963). Version 37 only workbooks': a
  * formula cell that saved no value carries the one worked out from its inputs, a sheet whose part
  * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
- * before the damage, formulas with no saved value among them (#3963).
+ * before the damage, formulas with no saved value among them (#3963). Version 38 only decks', whose
+ * charts' text changes (#4908); a deck without charts comes out as it was, embeddings too.
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,
   text: 34,
   markdown: 34,
   docx: 27,
-  pptx: 27,
+  pptx: 38,
   xlsx: 37,
   csv: 34,
   image: 22,

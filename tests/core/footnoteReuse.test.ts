@@ -243,7 +243,7 @@ describe("a Word export of a Mind that cites a source again", () => {
   test("a Citation cited once leaves the document as it was: no bookmark, no field", async () => {
     const { document, footnotes } = await exportWith([1, 2]);
     expect(Object.keys(footnotes)).toEqual(["1", "2"]);
-    expect(document).not.toContain("bookmarkStart");
+    expect(document).not.toContain("_Ref");
     expect(document).not.toContain("fldChar");
   });
 

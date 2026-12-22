@@ -1,7 +1,6 @@
 import type { CitationAttributes, CitationLocation, ClaimCheckAttributes } from "../../../core/api";
 import type { LiveDocument } from "../../../shared/citations";
 import type { ClaimCheckShown } from "../../../shared/claimChecks";
-import { openKind } from "../../../shared/locations";
 import { useT } from "../i18n";
 import {
   QuoteWithUnsureWords,
@@ -10,7 +9,7 @@ import {
   useScannedQuote,
   useScannedText,
 } from "./citationScan";
-import { QuoteSource } from "./QuoteSource";
+import { QuoteSource, QuoteTarget, useOpenQuoteTitle } from "./QuoteSource";
 
 export type ScanNotChecked = "unsure-word" | "no-text";
 
@@ -56,6 +55,7 @@ export function ClaimScanEvidence({
   onOpen: (() => void) | null;
 }) {
   const t = useT();
+  const openTitle = useOpenQuoteTitle(documents);
   const scanned = useScannedQuote(evidence);
   const scannedText = useScannedText(evidence.documentId);
   const unsure = scanned?.unsure ?? evidence.unsure ?? [];
@@ -63,38 +63,40 @@ export function ClaimScanEvidence({
   return (
     <>
       <ScanLine scanned={scanLine} />
-      {quote && (
-        <figure className="citation-card-quote">
-          <figcaption className="sr-only">{t("citation.quote")}</figcaption>
-          {onOpen ? (
-            <button
-              type="button"
-              data-testid="claim-open-quote"
-              className="claim-quote-open"
-              title={t(`citation.open.${openKind(location)}`)}
-              onClick={onOpen}
-            >
-              <span data-testid="claim-quote" className="citation-card-wash">
-                <QuoteWithUnsureWords quote={quote} unsure={unsure} />
-              </span>
-            </button>
-          ) : (
-            <blockquote>
-              <span data-testid="claim-quote" className="citation-card-wash">
-                <QuoteWithUnsureWords quote={quote} unsure={unsure} />
-              </span>
-            </blockquote>
-          )}
-        </figure>
-      )}
-      <ScanPagePicture attributes={evidence} scanned={scannedText} />
-      <QuoteSource
-        citation={evidence}
-        location={location}
-        documents={documents}
-        testId="claim-source"
-        lineTestId="claim-where"
-      />
+      <QuoteTarget opens={Boolean(quote && onOpen)}>
+        {quote && (
+          <figure className="citation-card-quote">
+            <figcaption className="sr-only">{t("citation.quote")}</figcaption>
+            {onOpen ? (
+              <button
+                type="button"
+                data-testid="claim-open-quote"
+                className="claim-quote-open"
+                title={openTitle(evidence, location)}
+                onClick={onOpen}
+              >
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  <QuoteWithUnsureWords quote={quote} unsure={unsure} />
+                </span>
+              </button>
+            ) : (
+              <blockquote>
+                <span data-testid="claim-quote" className="citation-card-wash">
+                  <QuoteWithUnsureWords quote={quote} unsure={unsure} />
+                </span>
+              </blockquote>
+            )}
+          </figure>
+        )}
+        <ScanPagePicture attributes={evidence} scanned={scannedText} />
+        <QuoteSource
+          citation={evidence}
+          location={location}
+          documents={documents}
+          testId="claim-source"
+          lineTestId="claim-where"
+        />
+      </QuoteTarget>
     </>
   );
 }

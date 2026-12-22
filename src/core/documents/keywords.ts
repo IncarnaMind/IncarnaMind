@@ -22,6 +22,7 @@ import { normaliseText } from "../../shared/text";
 
 // The "zh" locale makes ICU use its Chinese and Japanese dictionary; other scripts split as usual.
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
+const sentenceSegmenter = new Intl.Segmenter("zh", { granularity: "sentence" });
 
 /** Keeps a pasted paragraph from becoming a huge query. */
 const MAX_TERMS = 64;
@@ -66,13 +67,6 @@ const SINGLE_HAN = /^[㐀-鿿]$/;
 const POSSESSIVE = /^(.+)'s$/;
 
 const MAX_BOUNDED_QUERY_CHARS = 2_000;
-
-/** Moves `end` off the middle of a UTF-16 surrogate pair so an emoji is never split. */
-function safeSliceEnd(text: string, end: number): number {
-  if (end <= 0 || end >= text.length) return end;
-  const prev = text.charCodeAt(end - 1);
-  return prev >= 0xd800 && prev <= 0xdbff ? end + 1 : end;
-}
 
 function scanTerms(
   query: string,
@@ -130,22 +124,69 @@ export function keywordTerms(query: string): string[] {
   return scanTerms(query, MAX_TERMS).terms;
 }
 
+const ASKS = /[?？]["'”’」』）)\]]*$/;
+
 /**
- * Bounds a pasted search query by distinct term count rather than position so questions anywhere
- * in a long request keep their terms, repeated boilerplate collapses once, and emojis stay whole
- * (#4915).
+ * What a long request asks past the terms `kept` from its start: its questions, or its sentences
+ * when it has none, the last ones up to `maxTerms` between them.
+ */
+function askedLate(query: string, kept: readonly string[], maxTerms: number): string {
+  const sentences = [...sentenceSegmenter.segment(query)]
+    .map((each) => each.segment.trim())
+    .filter((sentence) => sentence !== "");
+  const questions = sentences.filter((sentence) => ASKS.test(sentence));
+  const known = new Set(kept);
+  const late: string[] = [];
+  const terms = new Set<string>();
+  for (const sentence of (questions.length > 0 ? questions : sentences).reverse()) {
+    const own = scanTerms(sentence, maxTerms).terms;
+    if (own.every((term) => known.has(term))) continue;
+    if (late.length > 0 && new Set([...terms, ...own]).size > maxTerms) break;
+    for (const term of own) terms.add(term);
+    late.unshift(sentence);
+  }
+  return late.join("\n");
+}
+
+/** The start of `text` that holds its first `maxTerms` terms, with those terms. */
+function boundedStart(text: string, maxTerms: number): { text: string; terms: string[] } {
+  const { normalised, terms, cutoff } = scanTerms(text, maxTerms);
+  return { text: cutoff === null ? normalised : normalised.slice(0, cutoff), terms };
+}
+
+/** The terms alone, a line each, leaving out those that would pass the character limit. */
+function joinedTerms(terms: readonly string[]): string {
+  let joined = "";
+  for (const term of terms) {
+    const line = term.replaceAll(" ", "");
+    if (joined.length + line.length < MAX_BOUNDED_QUERY_CHARS) joined += `${line}\n`;
+  }
+  return joined.trimEnd();
+}
+
+/**
+ * Bounds a pasted search query by distinct term count rather than position, so repeated
+ * boilerplate collapses once and emojis stay whole (#4915). Past `maxTerms`, a question late in
+ * the request, or its end when it asks none, takes up to half of the terms; what stands between and
+ * isn't a question isn't searched for (#4936).
  */
 export function boundClosestQuery(query: string, maxTerms = MAX_TERMS): string {
   const { normalised, terms, cutoff } = scanTerms(query, maxTerms);
   if (terms.length === 0) return normalised.length <= MAX_BOUNDED_QUERY_CHARS ? query : "";
   if (cutoff === null) {
-    return query.length <= MAX_BOUNDED_QUERY_CHARS
-      ? query
-      : terms.map((term) => term.replaceAll(" ", "")).join("\n");
+    return query.length <= MAX_BOUNDED_QUERY_CHARS ? query : joinedTerms(terms);
   }
-  return cutoff <= MAX_BOUNDED_QUERY_CHARS
-    ? normalised.slice(0, safeSliceEnd(normalised, cutoff))
-    : terms.map((term) => term.replaceAll(" ", "")).join("\n");
+  const half = Math.floor(maxTerms / 2);
+  const late = askedLate(query, terms, half);
+  if (late === "") {
+    return cutoff <= MAX_BOUNDED_QUERY_CHARS ? normalised.slice(0, cutoff) : joinedTerms(terms);
+  }
+  const end = boundedStart(late, half);
+  const start = boundedStart(query, maxTerms - end.terms.length);
+  const bounded = `${start.text}\n${end.text}`;
+  return bounded.length <= MAX_BOUNDED_QUERY_CHARS
+    ? bounded
+    : joinedTerms([...new Set([...start.terms, ...end.terms])]);
 }
 
 /** Formats precomputed `keywordTerms` into an FTS5 OR query, or null when empty. */

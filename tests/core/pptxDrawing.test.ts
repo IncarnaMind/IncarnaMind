@@ -165,8 +165,18 @@ describe("the fixture deck", () => {
     );
 
     const comboItem = drawn(deck, 1).items.find((item) => item.kind === "chart");
-    expect(comboItem?.kind === "chart" && comboItem.chart?.kind).toBe("column");
-    expect(comboItem?.kind === "chart" && comboItem.chart?.series[0]?.values).toEqual([10, 20]);
+    expect(comboItem?.kind === "chart" && comboItem.chart?.kind).toBe("combo");
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series).toHaveLength(2);
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series[0]).toMatchObject({
+      kind: "column",
+      axis: "primary",
+      values: [10, 20],
+    });
+    expect(comboItem?.kind === "chart" && comboItem.chart?.series[1]).toMatchObject({
+      kind: "line",
+      axis: "secondary",
+      values: [1, 2],
+    });
 
     const logItem = drawn(deck, 2).items.find((item) => item.kind === "chart");
     expect(logItem?.kind === "chart" && logItem.chart?.kind).toBe("line");

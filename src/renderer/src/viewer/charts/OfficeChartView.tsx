@@ -31,6 +31,7 @@ function chartStyle(chart: ChartData): ChartStyle {
     axis: chart.axisColour ?? AXIS,
     label: (value, series, at) => formatWith(value, labelFormatFor(chart, series, at)),
     tick: (value) => formatWith(value, chart.axisFormat),
+    tickWith: (value, format) => formatWith(value, format),
   };
 }
 
@@ -131,11 +132,34 @@ export function OfficeChartView({
     ? chart.categories.map((name, at) => ({
         name,
         colour: chart.series[0]?.pointColours[at] ?? chart.series[0]?.colour ?? "#4472C4",
+        lineSwatch: false,
       }))
     : chart.series.map((series, index) => ({
         name: series.name || seriesLabel?.(index + 1) || "",
         colour: series.colour,
+        lineSwatch: chart.kind === "combo" && series.kind === "line",
       }));
+  const swatchEl = (
+    x: number,
+    y: number,
+    swatch: number,
+    entry: { colour: string; lineSwatch: boolean },
+  ) =>
+    entry.lineSwatch ? (
+      <>
+        <line
+          x1={x}
+          x2={x + swatch}
+          y1={y + swatch / 2}
+          y2={y + swatch / 2}
+          stroke={entry.colour}
+          strokeWidth={2.5}
+        />
+        <circle cx={x + swatch / 2} cy={y + swatch / 2} r={2.5} fill={entry.colour} />
+      </>
+    ) : (
+      <rect x={x} y={y} width={swatch} height={swatch} fill={entry.colour} />
+    );
   let legend: ReactNode = null;
   if (chart.legend && legendEntries.length > 0) {
     const swatch = size * 0.7;
@@ -152,7 +176,7 @@ export function OfficeChartView({
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: entries never reorder
           <g key={at}>
-            <rect x={at0} y={y} width={swatch} height={swatch} fill={entry.colour} />
+            {swatchEl(at0, y, swatch, entry)}
             <text x={at0 + swatch + 6} y={y + swatch} fontSize={size} fill={colour}>
               {entry.name}
             </text>
@@ -169,13 +193,7 @@ export function OfficeChartView({
       legend = legendEntries.map((entry, at) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: entries never reorder
         <g key={at}>
-          <rect
-            x={x}
-            y={startY + at * size * 1.5}
-            width={swatch}
-            height={swatch}
-            fill={entry.colour}
-          />
+          {swatchEl(x, startY + at * size * 1.5, swatch, entry)}
           <text
             x={x + swatch + 6}
             y={startY + at * size * 1.5 + swatch}

@@ -33,12 +33,20 @@ import { callTool } from "./canvases";
 
 const SHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
+/** Windows keeps its temp folder in AppData, where the app cites no file by its path. */
+async function createSourcesFolder(): Promise<string> {
+  if (process.platform !== "win32") return createDataFolder();
+  const folder = test.info().outputPath("sources");
+  await mkdir(folder, { recursive: true });
+  return folder;
+}
+
 let dataDir: string;
 let sources: string;
 let home: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
-  sources = await realpath(await createDataFolder());
+  sources = await realpath(await createSourcesFolder());
   home = await realpath(await createDataFolder());
 });
 test.afterEach(async () => {

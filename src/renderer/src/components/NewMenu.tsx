@@ -47,6 +47,7 @@ const ADD_DOCUMENTS: NewItem = {
 const NEW_ITEMS: readonly NewItem[] = [
   { id: "mind.new", testId: "plus-new-mind", icon: MindLineIcon },
   ADD_DOCUMENTS,
+  { id: "linkedFolder.add", testId: "plus-link-folder", icon: FolderLineIcon },
   { id: "folder.new", testId: "plus-new-folder", icon: FolderLineIcon },
   { id: "meeting.record", testId: "plus-record-meeting", icon: RecordingLineIcon },
   { id: "memo.record", testId: "plus-record-memo", icon: MicLineIcon, label: "memos.record.menu" },

@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { NoteAction, NoteAnswer, NoteKept, NoteRule, NoteSuggested } from "../core/api";
 import { object } from "./agentCommand";
+import { ruleFolder } from "./claudeCodeRuleFolder";
 import { agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
 import { searchActionOf } from "./ownSearch";
 
@@ -250,12 +251,8 @@ function ruleOf(rule: Record<string, unknown>, places: Places): NoteRule | null 
   const content = text(rule.ruleContent);
   if (tool === "") return null;
   if (tool === "WebSearch" && content === "") return { kind: "searches" };
-  // `//path/**` every file under that folder, `/path/**` the same inside the conversation's folder,
-  // as Claude Code writes a folder's rule.
-  const under = /^(\/?)(\/[^*]*?)\/\*\*$/.exec(content);
-  if (under && (tool === "Read" || tool === "Edit" || tool === "Write")) {
-    const [, absolute, path = ""] = under;
-    const folder = absolute ? path : resolve(places.folders[0] ?? "", `.${path}`);
+  const folder = ruleFolder(content, places.folders[0] ?? "");
+  if (folder !== null && (tool === "Read" || tool === "Edit" || tool === "Write")) {
     return { kind: "files", change: tool !== "Read", folder: folderOf(folder, places) };
   }
   if (tool === "Bash" && content !== "") {
