@@ -10,6 +10,7 @@ import {
   readFill,
 } from "./drawingml";
 import { seriesShowsDataLabels } from "./officeChartAxes";
+import { resolveSeriesLabelFormats } from "./officeChartLabels";
 import { resolveCategoryData } from "./officeChartText";
 import {
   type ChartData,
@@ -30,8 +31,6 @@ import {
   completeCachedNumbers,
   directSeries,
   formulaIn,
-  ownFormat,
-  pickLabelFormat,
 } from "./officeChartXml";
 import { child, elements, local, textOf, type XmlElement } from "./xml";
 
@@ -40,6 +39,7 @@ export type ReadSeriesOutcome =
       kind: "ok";
       series: ChartSeries[];
       categories: string[];
+      hasCategoryRange: boolean;
       dateSerials: (number | null)[];
       categoryFormat: string | null;
       totalPoints: number;
@@ -51,25 +51,6 @@ export type ReadSeriesOutcome =
       reason: ChartUnsupportedReason;
       sourceRange: ChartSourceRange | null;
     };
-
-function seriesLabelFormatOf(ser: XmlElement, group: XmlElement): string | null {
-  const serDLbls = child(ser, "dLbls");
-  if (serDLbls && child(serDLbls, "numFmt")) return ownFormat(serDLbls);
-  return ownFormat(child(group, "dLbls"));
-}
-
-function pointLabelFormatsOf(ser: XmlElement): Map<number, string> {
-  const out = new Map<number, string>();
-  const serDLbls = child(ser, "dLbls");
-  if (!serDLbls) return out;
-  for (const item of elements(serDLbls)) {
-    if (local(item.name) !== "dLbl") continue;
-    const at = numberAttr(child(item, "idx"), "val", -1);
-    const fmt = ownFormat(item);
-    if (at >= 0 && fmt !== null) out.set(at, fmt);
-  }
-  return out;
-}
 
 /** Reads every direct `<c:ser>` of `group`, resolving live workbook cells or falling back to caches. */
 export function readChartSeries(input: {
@@ -84,7 +65,7 @@ export function readChartSeries(input: {
   initialSource: ChartSourceRange | null;
   axisOwnFormat: string | null;
   axisSourceLinked: boolean;
-  dateAxisEl: XmlElement | undefined;
+  categoryAxisEl: XmlElement | undefined;
   seriesIndexOffset?: number;
   priorPoints?: number;
   comboMeta?: { kind: ChartSeriesKind; axis: "primary" | "secondary" };
@@ -100,6 +81,7 @@ export function readChartSeries(input: {
     : varyAttribute === "1" && allSeries.length === 1;
 
   let categories: string[] = [];
+  let hasCategoryRange = false;
   let dateSerials: (number | null)[] = [];
   let categoryFormat: string | null = null;
   let sourceRange: ChartSourceRange | null = input.initialSource;
@@ -185,12 +167,13 @@ export function readChartSeries(input: {
       return { kind: "error", reason: "too-many-points", sourceRange };
     }
     const cat = child(ser, "cat");
+    if (cat) hasCategoryRange = true;
     if (categories.length === 0 && cat) {
       const catRes = resolveCategoryData({
         cat,
         plotVisOnly,
         date1904,
-        dateAxisEl: input.dateAxisEl,
+        categoryAxisEl: input.categoryAxisEl,
         maxPoints,
         valOrientation,
         resolver,
@@ -229,25 +212,16 @@ export function readChartSeries(input: {
 
   const series: ChartSeries[] = pending.map((entry) => {
     const { ser, index, name, values, cellFormats, valFormats, seriesCacheFmt } = entry;
-    const ownSeriesFmt = seriesLabelFormatOf(ser, group);
-    const pointLabelFmts = pointLabelFormatsOf(ser);
-    const pointFormats = values.map((_, at) =>
-      pickLabelFormat({
-        label: pointLabelFmts.get(at) ?? ownSeriesFmt,
-        cell: cellFormats?.[at],
-        pointSaved: valFormats[at],
-        seriesSaved: seriesCacheFmt,
-        axis: labelAxisFallback,
-      }),
-    );
-    const uniformFormat = pointFormats.every((fmt) => fmt === pointFormats[0]);
-    const seriesLabelFormat =
-      pointFormats[0] ??
-      pickLabelFormat({
-        label: ownSeriesFmt,
-        seriesSaved: seriesCacheFmt,
-        axis: labelAxisFallback,
-      });
+    const formats = resolveSeriesLabelFormats({
+      ser,
+      group,
+      round,
+      valuesLength: values.length,
+      cellFormats,
+      valFormats,
+      seriesCacheFmt,
+      labelAxisFallback,
+    });
 
     const order = numberAttr(child(ser, "idx"), "val", (input.seriesIndexOffset ?? 0) + index);
     const fill = readFill(fillElement(child(ser, "spPr")), context);
@@ -280,8 +254,7 @@ export function readChartSeries(input: {
       values,
       colour,
       pointColours,
-      labelFormat: seriesLabelFormat,
-      ...(!uniformFormat && { pointFormats }),
+      ...formats,
       ...(hideMarkers && { markers: false }),
       ...(input.comboMeta && {
         kind: input.comboMeta.kind,
@@ -296,6 +269,7 @@ export function readChartSeries(input: {
     kind: "ok",
     series,
     categories,
+    hasCategoryRange,
     dateSerials,
     categoryFormat,
     totalPoints,

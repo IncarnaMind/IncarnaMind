@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Workbook } from "../../../core/documents/formats/grid";
+import { shortDatePattern } from "../../../core/documents/formats/numberDisplay";
 import {
   type ChartReadResult,
   readChartWithFallback,
@@ -89,7 +90,7 @@ export function useSheetCharts(
           return;
         }
       }
-      let loadedAny = false;
+      // Publish each chart as soon as its part finishes reading instead of waiting for the last one (#4925).
       for (const part of missing) {
         if (cancelled) return;
         let xml: string | null = null;
@@ -100,10 +101,10 @@ export function useSheetCharts(
         } catch {
           xml = null;
         }
+        if (xmlCacheRef.current?.bytes !== bytes) return;
         cache.set(part, xml);
-        loadedAny = true;
+        if (!cancelled) setXmlVersion((v) => v + 1);
       }
-      if (!cancelled && loadedAny) setXmlVersion((v) => v + 1);
     };
     void load();
     return () => {
@@ -131,10 +132,23 @@ export function useSheetCharts(
   const resolver = useMemo(
     () =>
       cellIndex && !waitingForWorked
-        ? createWorkbookChartResolver(workbook, worked, cellIndex)
+        ? createWorkbookChartResolver(
+            workbook,
+            worked,
+            cellIndex,
+            shortDatePattern(navigator.language),
+          )
         : null,
     [workbook, worked, cellIndex, waitingForWorked],
   );
+
+  const resolvedCacheRef = useRef<{
+    bytes: Uint8Array;
+    resolver: ReturnType<typeof createWorkbookChartResolver>;
+    colourContext: ReturnType<typeof workbookColourContext>;
+    byPart: Map<string, { xml: string | null; result: ChartReadResult }>;
+    lastMap: ReadonlyMap<string, ChartReadResult>;
+  } | null>(null);
 
   return useMemo(() => {
     // Depend on xmlVersion so freshly read parts resolve immediately.
@@ -144,32 +158,67 @@ export function useSheetCharts(
     }
     const cache = xmlCacheRef.current?.bytes === bytes ? xmlCacheRef.current.map : null;
     if (!cache) return EMPTY_RESULTS;
+    if (
+      !resolvedCacheRef.current ||
+      resolvedCacheRef.current.bytes !== bytes ||
+      resolvedCacheRef.current.resolver !== resolver ||
+      resolvedCacheRef.current.colourContext !== colourContext
+    ) {
+      resolvedCacheRef.current = {
+        bytes,
+        resolver,
+        colourContext,
+        byPart: new Map(),
+        lastMap: EMPTY_RESULTS,
+      };
+    }
+    const store = resolvedCacheRef.current;
     const resolved = new Map<string, ChartReadResult>();
     for (const part of parts) {
       if (!cache.has(part)) continue;
-      const xml = cache.get(part);
-      if (!xml) {
-        resolved.set(part, {
-          kind: "unsupported",
-          title: null,
-          chartType: null,
-          reason: "no-data",
-          source: null,
-        });
+      const xml = cache.get(part) ?? null;
+      const prior = store.byPart.get(part);
+      if (prior && prior.xml === xml) {
+        resolved.set(part, prior.result);
         continue;
       }
-      try {
-        resolved.set(part, readChartWithFallback(xml, colourContext, { resolver }));
-      } catch {
-        resolved.set(part, {
+      let result: ChartReadResult;
+      if (!xml) {
+        result = {
           kind: "unsupported",
           title: null,
           chartType: null,
           reason: "no-data",
           source: null,
-        });
+        };
+      } else {
+        try {
+          result = readChartWithFallback(xml, colourContext, { resolver });
+        } catch {
+          result = {
+            kind: "unsupported",
+            title: null,
+            chartType: null,
+            reason: "no-data",
+            source: null,
+          };
+        }
       }
+      store.byPart.set(part, { xml, result });
+      resolved.set(part, result);
     }
+    if (resolved.size === 0) return EMPTY_RESULTS;
+    if (resolved.size === store.lastMap.size) {
+      let same = true;
+      for (const [part, res] of resolved) {
+        if (store.lastMap.get(part) !== res) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return store.lastMap;
+    }
+    store.lastMap = resolved;
     return resolved;
   }, [bytes, parts, resolver, colourContext, xmlVersion, waitingForWorked]);
 }

@@ -283,6 +283,14 @@ export function planDateAxis(input: {
     }).text,
   });
   type Tick = ReturnType<typeof tickAt>;
+  // A format coarser than the step, such as `yyyy-mm` over days, names each change once; where
+  // every label reads the same they all stay, as Excel draws them (#4925).
+  const ticksAt = (serials: readonly number[]): Tick[] => {
+    const named = serials.map(tickAt);
+    return named.every((tick) => tick.label === named[0]?.label)
+      ? named
+      : named.filter((tick, at) => tick.label !== named[at - 1]?.label);
+  };
   const fits = (tick: Tick, before: Tick | undefined) =>
     !before ||
     Math.abs(tick.pos - before.pos) >=
@@ -290,7 +298,7 @@ export function planDateAxis(input: {
         ? fontSize * 1.35
         : (chartTextWidth(before.label, fontSize) + chartTextWidth(tick.label, fontSize)) / 2 + 8);
 
-  let ticks: Tick[] = [minSerial, maxSerial].map(tickAt);
+  let ticks: Tick[] = ticksAt([minSerial, maxSerial]);
   for (const serials of tickChoices({
     dateAxis,
     dates,
@@ -298,7 +306,7 @@ export function planDateAxis(input: {
     most: plotSpan / Math.max(1, fontSize),
   })) {
     if (serials.length === 0) continue;
-    ticks = serials.map(tickAt);
+    ticks = ticksAt(serials);
     if (ticks.every((tick, at) => fits(tick, ticks[at - 1]))) break;
   }
   const shown: Tick[] = [];
