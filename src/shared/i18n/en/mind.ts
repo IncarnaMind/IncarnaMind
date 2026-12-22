@@ -9,6 +9,8 @@ export const messages = {
   "mind.more": "More for {title}",
   "mind.moveTo": "Move to…",
   "mind.noneOpen.body": "A note is a notebook for a topic or project.",
+  "mind.noneOpen.check.body": "See whether your other files support each sentence.",
+  "mind.noneOpen.check.title": "Check your Word file",
   "mind.noneOpen.title": "Start a note",
   "mind.open": "Open",
   "mind.openTab": "Open in new tab",

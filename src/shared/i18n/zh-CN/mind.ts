@@ -11,6 +11,8 @@ export const messages = {
   "mind.more": "“{title}”的更多操作",
   "mind.moveTo": "移动到…",
   "mind.noneOpen.body": "笔记就是一个笔记本，每个主题或项目一个。",
+  "mind.noneOpen.check.body": "看看你的其他文件是否支持每一句话。",
+  "mind.noneOpen.check.title": "核对你的 Word 文件",
   "mind.noneOpen.title": "新建一篇笔记",
   "mind.open": "打开",
   "mind.openTab": "在新标签页中打开",

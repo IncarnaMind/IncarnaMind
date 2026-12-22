@@ -14,6 +14,8 @@ import {
   type Document,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
+  type TabItem,
+  type WindowLayout,
 } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { writeMindCheck } from "../../src/shared/mindCheck";
@@ -218,6 +220,7 @@ describe("file check counts at start and end (#4374)", () => {
     });
   };
 
+  let openMenu: Element | null = null;
   beforeEach(() => {
     vi.useFakeTimers();
     readCheckDocImpl = async () => null;
@@ -250,6 +253,14 @@ describe("file check counts at start and end (#4374)", () => {
       getPropertyValue: () => "",
     }));
     Object.defineProperty(document, "getSelection", { value: () => null, configurable: true });
+    // The test DOM doesn't know `:popover-open`.
+    const query = document.querySelector.bind(document);
+    vi.spyOn(document, "querySelector").mockImplementation((selector: string) =>
+      selector.includes(":popover-open") ? openMenu : query(selector),
+    );
+    openMenu = null;
+    vi.stubGlobal("HTMLInputElement", document.createElement("input").constructor);
+    vi.stubGlobal("HTMLTextAreaElement", document.createElement("textarea").constructor);
     Object.assign(window, {
       getSelection: () => null,
       reportError: () => undefined,
@@ -283,6 +294,13 @@ describe("file check counts at start and end (#4374)", () => {
     vi.useRealTimers();
   });
 
+  /** A window whose front tab shows this. */
+  const layoutShowing = (item: TabItem) =>
+    ({
+      focusedGroupId: "group",
+      groups: [{ id: "group", activeTabId: "tab", tabs: [{ id: "tab", item }] }],
+    }) as unknown as WindowLayout;
+
   async function mountButton(language: Language, doc: Document) {
     const { useAppStore } = await import("../../src/renderer/src/store");
     const { useConversations } = await import("../../src/renderer/src/conversations");
@@ -297,6 +315,7 @@ describe("file check counts at start and end (#4374)", () => {
         library: null,
         keptCitationTexts: [],
         settings: { language, device: {} } as never,
+        layout: layoutShowing({ kind: "document", documentId: doc.id }),
       });
     });
     const history: { state: string; words: string }[] = [];
@@ -910,6 +929,58 @@ describe("file check counts at start and end (#4374)", () => {
     expect(ui.button()?.getAttribute("data-state")).toBe("check");
     ui.stop();
   });
+
+  for (const { meanwhile, opens } of [
+    { meanwhile: "watching it", opens: true },
+    { meanwhile: "in another tab", opens: false },
+    { meanwhile: "typing", opens: false },
+    { meanwhile: "with a sentence's card open", opens: false },
+  ] as const) {
+    // protects=#4956: a check started from the added line or the empty page ends with the file's card open, as its own button's does, but not over what the User does meanwhile, nor later when they come back; fails_when=the card stays shut for a User who waited, or opens over another tab, a text being typed or a sentence's card
+    test(`a check pressed from elsewhere ends with its card ${opens ? "open" : "shut"} for a User ${meanwhile}`, async () => {
+      const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
+      const { useAppStore } = await import("../../src/renderer/src/store");
+      const doc = docxDocument("doc-end", "hash-end");
+      const targetId = "file:end";
+      const done = makeCheckDoc(doc.id, doc.contentHash, targetId, ["contradicted"], true);
+      readCheckDocImpl = () => Promise.resolve(done);
+      checkItemImpl = async () => ({
+        kind: "own-ai",
+        targetId,
+        start: { kind: "started", pairing: CLAUDE_PAIRING },
+      });
+      const ui = await mountButton("en", doc);
+      await act(() => pressCheckFrom({ kind: "file", documentId: doc.id }));
+      expect(ui.card()).toBeNull();
+      const field = document.createElement("textarea");
+      document.body.append(field);
+      if (meanwhile === "typing") {
+        Object.defineProperty(document, "activeElement", { value: field, configurable: true });
+      }
+      if (meanwhile === "with a sentence's card open") openMenu = field;
+      if (meanwhile === "in another tab") {
+        useAppStore.setState({ layout: layoutShowing({ kind: "mind", mindId: "other" }) });
+      }
+      emit("agents.ownCheck", {
+        mindId: targetId,
+        pairingId: CLAUDE_PAIRING.id,
+        outcome: "landed",
+        problem: null,
+      });
+      await flushMicrotasks();
+      if (opens) expect(ui.card()).not.toBeNull();
+      else expect(ui.card()).toBeNull();
+      field.remove();
+      openMenu = null;
+      Object.defineProperty(document, "activeElement", { value: null, configurable: true });
+      ui.stop();
+      if (!opens) {
+        const again = await mountButton("en", doc);
+        expect(again.card()).toBeNull();
+        again.stop();
+      }
+    });
+  }
 
   // protects=#4244: a file in no Folder has no Folder to add into, so its card keeps Try again; fails_when=the card offers an Add Documents that adds nowhere useful
   test("a file in no Folder keeps Try again", async () => {
