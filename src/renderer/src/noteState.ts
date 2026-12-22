@@ -271,9 +271,9 @@ export function notCheckedOf(state: NoteState): number {
   return state.notChecked > 0 ? state.notChecked : state.toCheck;
 }
 
-/** A workbook's formulas whose saved result differs, which `noteStateOf` counts as needing a look. */
+/** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
-  verification?.workbook?.differs.length ?? 0;
+  (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 

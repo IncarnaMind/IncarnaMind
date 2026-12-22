@@ -39,6 +39,22 @@ export interface FormulaDifference {
   worked: string;
 }
 
+/**
+ * A total whose range stops short of the figures right beside it (#4972): something to look at,
+ * since a figure can be left out on purpose.
+ */
+export interface FormulaLeftOut {
+  /** The paragraph of the total's cell in the Note. */
+  blockId: string;
+  cell: string;
+  /** The total's row in the file, from its label to the total, to go to. */
+  quote: string;
+  /** Each figure left out: what its row or column is called, and as the file shows it. */
+  figures: readonly { heading: string; shown: string }[];
+  /** How many more totals of the same row or column leave out the same. */
+  more: number;
+}
+
 /** What a checked workbook's sheet held, beside the claims its typed-in numbers make (#3278). */
 export interface WorkbookCheck {
   /** The sheet checked; "" for every sheet of the workbook (#3412). */
@@ -61,6 +77,8 @@ export interface WorkbookCheck {
   /** Formulas the engine can't work out, left as they are. */
   unchecked: number;
   differs: readonly FormulaDifference[];
+  /** Absent when none does, and in a Note checked before (#4972). */
+  leftOut?: readonly FormulaLeftOut[];
 }
 
 export interface Verification {
@@ -151,6 +169,24 @@ const textsOf = (value: Record<string, unknown>): Record<string, string> =>
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 
+function leftOutFrom(value: unknown): FormulaLeftOut[] {
+  if (
+    !isRecord(value) ||
+    typeof value.blockId !== "string" ||
+    typeof value.cell !== "string" ||
+    typeof value.quote !== "string" ||
+    !Array.isArray(value.figures)
+  )
+    return [];
+  const figures = value.figures.flatMap((each: unknown) =>
+    isRecord(each) && typeof each.heading === "string" && typeof each.shown === "string"
+      ? [{ heading: each.heading, shown: each.shown }]
+      : [],
+  );
+  const { blockId, cell, quote } = value;
+  return figures.length > 0 ? [{ blockId, cell, quote, figures, more: count(value.more) }] : [];
+}
+
 function readWorkbook(value: unknown): WorkbookCheck | undefined {
   if (!isRecord(value) || typeof value.sheet !== "string") return undefined;
   const differs = Array.isArray(value.differs)
@@ -174,6 +210,7 @@ function readWorkbook(value: unknown): WorkbookCheck | undefined {
     ...(value.unsaved !== undefined && { unsaved: count(value.unsaved) }),
     unchecked: count(value.unchecked),
     differs,
+    ...(Array.isArray(value.leftOut) && { leftOut: value.leftOut.flatMap(leftOutFrom) }),
   };
 }
 
@@ -262,6 +299,12 @@ export function writeVerification(settings: Y.Map<unknown>, verification: Verifi
         }),
         ...(verification.workbook.cells && { cells: { ...verification.workbook.cells } }),
         differs: verification.workbook.differs.map((each) => ({ ...each })),
+        ...(verification.workbook.leftOut && {
+          leftOut: verification.workbook.leftOut.map((each) => ({
+            ...each,
+            figures: each.figures.map((figure) => ({ ...figure })),
+          })),
+        }),
       },
     }),
     ...(verification.pictures !== undefined && { pictures: verification.pictures }),
