@@ -19,7 +19,7 @@ import { InReplyContext, MindIdContext } from "../editor/mindContext";
 import { checkedRowCells } from "../editor/rowResults";
 import { type FileCheckMark, useFileCheck } from "../fileCheck";
 import { useCheckEditor, useDocumentFolder } from "./checkEditor";
-import { markChecksInDom, unmarkChecksInDom } from "./checkMarksInDom";
+import { markChecksInDom, type SentenceStand, unmarkChecksInDom } from "./checkMarksInDom";
 import { nextToLook, placeShown, showClaim, useAskedPlaces, useFileCard } from "./fileClaims";
 import { columnLeft, type RunBox } from "./pageColumn";
 import { useVersionContentHash } from "./useDocumentFile";
@@ -68,14 +68,15 @@ interface PlacedMark {
   left: number;
 }
 
-/** Whether a claim's sentence stands in a table's cell of the document the check read. */
-const claimInCell = (doc: ProseMirrorNode, claim: ShownClaim): boolean => {
+/** Where a claim's sentence stands in the document the check read. */
+const standOf = (doc: ProseMirrorNode, claim: ShownClaim): SentenceStand => {
+  if (claim.footnote) return "note";
   const at = doc.resolve(claim.sentence.from);
   for (let depth = at.depth; depth > 0; depth--) {
     const { name } = at.node(depth).type;
-    if (name === "tableCell" || name === "tableHeader") return true;
+    if (name === "tableCell" || name === "tableHeader") return "cell";
   }
-  return false;
+  return "text";
 };
 
 /** How much of a sentence that runs over its page's end is on that page; null for any other. */
@@ -192,7 +193,7 @@ export function FileCheckMarks({
       claims.map(({ claim }) => claim),
       everyResult,
       (claim) => ({
-        inCell: claimInCell(editor.state.doc, claim),
+        stand: standOf(editor.state.doc, claim),
         row: checkedRowCells(editor.state.doc, claim.sentence.from)?.join(" ") ?? null,
         page: (claim.place && pages?.[claim.place.blockId]) ?? null,
         onPage: onItsPage(claim, overPages),

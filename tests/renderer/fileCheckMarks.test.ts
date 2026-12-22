@@ -139,7 +139,7 @@ describe("a check's marks in a Word file's page", () => {
     html: string,
     sentences: readonly {
       text: string;
-      cell?: boolean;
+      stand?: "cell" | "note";
       row?: string;
       page?: number;
       onPage?: number;
@@ -160,19 +160,19 @@ describe("a check's marks in a Word file's page", () => {
       false,
       (claim) => {
         const {
-          cell = false,
+          stand = "text",
           row = null,
           page = null,
           onPage = null,
         } = sentences[claim.sentence.from] ?? {};
-        return { inCell: cell, row, page, onPage };
+        return { stand, row, page, onPage };
       },
     );
     return sentences.map((_, index) =>
       [...root.querySelectorAll<HTMLElement>(`mark[data-file-check="check-${index}"]`)].map(
         (mark) => {
           const page = mark.closest<HTMLElement>("[data-page-number]")?.dataset.pageNumber;
-          return `${page ? `page ${page}` : mark.closest("td") ? "cell" : "text"}: ${mark.textContent}`;
+          return `${page ? `page ${page}` : mark.closest("td") ? "cell" : mark.closest("ol") ? "note" : "text"}: ${mark.textContent}`;
         },
       ),
     );
@@ -196,11 +196,22 @@ describe("a check's marks in a Word file's page", () => {
   test("a table row is marked in the table, not at the same word in the text above it", async () => {
     const page =
       "<p>Trips by quarter are set out below.</p><table><tr><td><p>Quarter</p></td><td><p>Trips</p></td></tr></table>";
-    expect(await marksIn(page, [{ text: "Quarter", cell: true }])).toEqual([["cell: Quarter"]]);
+    expect(await marksIn(page, [{ text: "Quarter", stand: "cell" }])).toEqual([["cell: Quarter"]]);
     // A PDF's page draws a table as loose text.
-    expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", cell: true }])).toEqual([
+    expect(await marksIn("<p>Quarter</p>", [{ text: "Quarter", stand: "cell" }])).toEqual([
       ["text: Quarter"],
     ]);
+  });
+
+  // protects=a footnote's sentence has its mark on its own words under the page, and the same words in the text keep theirs (#4978); fails_when=the footnote's result is drawn on the text above it
+  test("a footnote's sentence is marked in the footnote", async () => {
+    const words = "Counts leave out school trips.";
+    expect(
+      await marksIn(
+        `<section class="docx"><article><p>${words}<sup>1</sup></p></article><ol><li><p>${words}</p></li></ol></section>`,
+        [{ text: words, stand: "note" }, { text: `${words}\uFFFC` }],
+      ),
+    ).toEqual([[`note: ${words}`], [`text: ${words}`]]);
   });
 
   const pdfPage = (number: number, ...lines: string[]) =>
@@ -252,7 +263,7 @@ describe("a check's marks in a Word file's page", () => {
     const pages = pdfPage(8, "Staff remain its largest cost.", "Staff", "2,410,000", "2,385,000");
     expect(
       await marksIn(pages, [
-        { text: "Staff", cell: true, row: "Staff 2,410,000 2,385,000", page: 8 },
+        { text: "Staff", stand: "cell", row: "Staff 2,410,000 2,385,000", page: 8 },
       ]),
     ).toEqual([["page 8: Staff", "page 8: 2,410,000", "page 8: 2,385,000"]]);
   });
