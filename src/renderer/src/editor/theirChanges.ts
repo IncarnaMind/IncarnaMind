@@ -165,16 +165,24 @@ function lead(text: string): string {
 /** A change's card: its clause number, and its words with a few before and after them. */
 export function excerptOf(
   doc: ProseMirrorNode,
-  proposal: Pick<PendingProposal, "id" | "from" | "block" | "added" | "removed">,
+  proposal: Pick<PendingProposal, "id" | "from" | "block" | "ranges">,
 ): { clause: string | null; excerpt: ExcerptPart[] } {
   if (proposal.block) {
-    const node = doc.nodeAt(proposal.from);
-    const { number, rest } = splitNumber(
-      node ? blockText(node) : proposal.block === "insert" ? proposal.added : proposal.removed,
-    );
+    const words = { delete: "", insert: "" };
+    for (const { from, node: kind } of proposal.ranges) {
+      const block = kind ? doc.nodeAt(from) : null;
+      const text = block ? blockText(block) : "";
+      if (kind && text) words[kind] += words[kind] ? ` ${text}` : text;
+    }
+    const removed = splitNumber(words.delete);
+    const added = splitNumber(words.insert);
+    const renumbered = removed.number && added.number && removed.number !== added.number;
+    const excerpt: ExcerptPart[] = [];
+    push(excerpt, "delete", cut(renumbered ? words.delete : removed.rest, CHANGE_CHARACTERS));
+    push(excerpt, "insert", cut(renumbered ? words.insert : added.rest, CHANGE_CHARACTERS));
     return {
-      clause: number ?? clauseAt(doc, proposal.from + 1),
-      excerpt: [{ text: cut(rest, CHANGE_CHARACTERS), kind: proposal.block }],
+      clause: removed.number ?? added.number ?? clauseAt(doc, proposal.from + 1),
+      excerpt,
     };
   }
   const $from = doc.resolve(proposal.from);
