@@ -7,10 +7,43 @@ import {
   liveDocumentOf,
   shownDocumentName,
 } from "../../../shared/citations";
-import { formatLocation, locationSpeaker } from "../../../shared/locations";
+import { formatLocation, locationSpeaker, openKind } from "../../../shared/locations";
 import { MetaLine } from "../components/MetaLine";
 import { useLanguage, useT } from "../i18n";
 import { useKeptInsideOf } from "../turnWall";
+
+/** Wraps a clickable quote and its source line as one press target (#4933). */
+export function QuoteTarget({ opens, children }: { opens: boolean; children: ReactNode }) {
+  return opens ? <div className="claim-quote-target">{children}</div> : children;
+}
+
+/** The Document a quote is from, as its source line names it. */
+function useQuotedName(documents: readonly LiveDocument[] | null) {
+  const t = useT();
+  const language = useLanguage();
+  return (citation: CitationAttributes) =>
+    citedName(
+      {
+        ...citation,
+        documentName: shownDocumentName(citation, documents) || t("export.unnamedDocument"),
+      },
+      t,
+      language,
+    );
+}
+
+/**
+ * The title of the button a quote opens its source with. It names the Document in full, as the
+ * button lies over the source line, where a long name is cut (#4933).
+ */
+export function useOpenQuoteTitle(documents: readonly LiveDocument[] | null) {
+  const t = useT();
+  const nameOf = useQuotedName(documents);
+  return (citation: CitationAttributes | null, location: CitationLocation | null) => {
+    const open = t(`citation.open.${openKind(location)}`);
+    return citation ? `${open} · ${nameOf(citation)}` : open;
+  };
+}
 
 /**
  * A quote's Location line (#3715): who said it where the Document knows its speakers, the
@@ -36,21 +69,13 @@ export function QuoteSource({
   children?: ReactNode;
 }) {
   const t = useT();
-  const language = useLanguage();
   const keptInsideOf = useKeptInsideOf();
   const speakers = citedSpeakers(citation, documents);
   const who = location ? locationSpeaker(location, t, { speakers, quote: citation.quote }) : null;
   const place = location
     ? formatLocation(location, t, { speaker: false, speakers, quote: citation.quote })
     : null;
-  const name = citedName(
-    {
-      ...citation,
-      documentName: shownDocumentName(citation, documents) || t("export.unnamedDocument"),
-    },
-    t,
-    language,
-  );
+  const name = useQuotedName(documents)(citation);
   const live = documents ? liveDocumentOf(citation, documents) : undefined;
   const keptInside =
     keptInsideOf(live?.id ?? citation.documentId ?? null) ??
@@ -70,8 +95,11 @@ export function QuoteSource({
             {name}
           </span>,
           (place || children) && (
-            <span key="place" className="claim-source-place">
-              {place}
+            <span
+              key="place"
+              className={`claim-source-place${place ? " claim-source-place--text" : ""}`}
+            >
+              {place && <span className="claim-source-place-text">{place}</span>}
               {children}
             </span>
           ),
