@@ -51,7 +51,7 @@ interface Words {
   said: string;
   source: string;
   row: [string, string];
-  title: string;
+  date: string;
   placeholder: string;
   places: string;
 }
@@ -68,7 +68,7 @@ const EN: Words = {
   said: "The count leaves out school trips.",
   source: "Harbour office (2026), p. 4.",
   row: ["Spring", "120"],
-  title: "Annual report 2026",
+  date: "March 2026",
   placeholder: "Click or tap here to enter text.",
   places: "1 text box, 1 content control, 1 table inside a table, and 1 footnote",
 };
@@ -84,7 +84,7 @@ const ZH: Words = {
   said: "该数字不包括学校团体。",
   source: "港务处，《年度统计》，https://harbour.example。",
   row: ["春季", "120"],
-  title: "2026年度报告",
+  date: "2026年3月",
   placeholder: "单击或点击此处输入文字。",
   places: "1 个文本框、1 个内容控件、1 个嵌套表格和 1 条脚注",
 };
@@ -93,7 +93,7 @@ const reportOf = (words: Words) =>
   wordFile({
     footnotes: note("footnote", 2, [words.said]) + note("footnote", 3, [words.source]),
     body: [
-      paragraph(textBox([words.title])),
+      paragraph(textBox([words.date])),
       paragraph(
         `${run(words.trips[0])}${control(run(words.trips[1]))}${run(words.trips[2])}${noteMark("footnote", 2)}${tracked("del", 7, "Mira", words.deleted)}`,
       ),
@@ -142,7 +142,7 @@ describe("what a check doesn't read", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a value in a content control or a tracked change is asked in its sentence and a deleted sentence never is, and the card, the button, the Note made from the file, the check record and the Word file with comments all name what wasn't read (#4978); fails_when=a sentence is asked with a hole in it or with deleted words, a place with a sentence or a figure goes unnamed, a source, title, page number or empty control is named, or the file reads as all supported
+  // protects=a value in a content control or a tracked change is asked in its sentence and a deleted sentence never is, and the card, the button, the Note made from the file, the check record and the Word file with comments all name what wasn't read (#4978); fails_when=a sentence is asked with a hole in it or with deleted words, a place with a sentence or a figure goes unnamed, a source, a date, a page number or an empty control is named, or the file reads as all supported
   test.each([EN, ZH])("is named wherever the check is shown, $language", async (words) => {
     const { language } = words;
     const trips = words.trips.join("");
@@ -224,7 +224,104 @@ describe("what a check doesn't read", () => {
     expect(asked.sentences).toEqual(["The wave height is $h=2$ metres."]);
     const file = await countsOf(core, check, check.targetId, coast.id);
     expect(file.health.toCheck).toEqual([]);
-    expect(stateShown(file, "en").parts).toContain("Not read: 1 sentence with an equation");
+    expect(stateShown(file, "en").parts).toContain("Not read: 1 equation");
+  });
+
+  // protects=a control nobody filled in, in any language and also around a table's cell, is never part of what is asked, and its line is named as a field still to fill in (#4978); fails_when=a prompt is asked as the file's claim, or the line with it reads as checked
+  test.each([
+    {
+      language: "en" as const,
+      count: ["The vessel count was ", "[number of vessels]", " in 2025."],
+      spanish: ["El puerto movió ", "Haga clic o pulse aquí para escribir texto.", " toneladas."],
+      japanese: [
+        "2025年の取扱量は",
+        "ここをタップしてテキストを入力してください。",
+        "トンでした。",
+      ],
+      row: ["Berths", "[number of berths]"],
+      places: "4 content controls",
+    },
+    {
+      language: "zh-CN" as const,
+      count: ["2025年船舶数为", "【船舶数量】", "艘。"],
+      spanish: ["El puerto movió ", "Haga clic o pulse aquí para escribir texto.", " toneladas."],
+      japanese: [
+        "2025年の取扱量は",
+        "ここをタップしてテキストを入力してください。",
+        "トンでした。",
+      ],
+      row: ["泊位", "【泊位数量】"],
+      places: "4 个内容控件",
+    },
+  ])("a field still to fill in is named, never asked, $language", async (words) => {
+    const { language, count, spanish, japanese, row, places } = words;
+    const prompt = (content: string) =>
+      `<w:sdt><w:sdtPr><w:showingPlcHdr/><w:text/></w:sdtPr><w:sdtContent>${content}</w:sdtContent></w:sdt>`;
+    const { core, files, coast, checked, asked } = await checkedFilesCore(
+      EN.trips.join(""),
+      () => "supported",
+    );
+    await core.updateSettings({ user: { language } });
+    const line = ([before = "", inside = "", after = ""]: string[]) =>
+      paragraph(`${run(before)}${prompt(run(inside))}${run(after)}`);
+    const cellOf = (content: string) =>
+      `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${paragraph(content)}</w:tc>`;
+    const file = wordFile({
+      body: [
+        paragraph(EN.trips.join("")),
+        line(count),
+        line(spanish),
+        line(japanese),
+        prompt(paragraph(row[1] ?? "")),
+        `<w:tbl><w:tr>${cellOf(run(row[0] ?? ""))}${prompt(cellOf(run(row[1] ?? "")))}</w:tr></w:tbl>`,
+        paragraph(""),
+      ].join(""),
+    });
+    const { check } = await checked(await writeSourceFile(files, "Form.docx", file));
+    expect(asked.sentences).toEqual([EN.trips.join("")]);
+    const counts = await countsOf(core, check, check.targetId, coast.id);
+    expect(counts.health.toCheck).toEqual([]);
+    expect(stateShown(counts, language).parts).toContain(
+      translate(language, "unreadPlaces.notRead", { places }),
+    );
+    const { data } = await core.exportMind(check.targetId, { format: "docx" });
+    const xml = part(unzip(data), "word/document.xml");
+    expect(xml.match(/<w:showingPlcHdr\/>/gu)).toHaveLength(5);
+    expect(xml.split(row[1] ?? "")).toHaveLength(3);
+  });
+
+  // protects=a file whose check found no sentence to check still says in its record and in its Word file with comments what wasn't read, as its button does (#4978); fails_when=either says nothing of a text box nobody read
+  test("what wasn't read is named where no sentence was checked", async () => {
+    const { core, files, checked, asked } = await checkedFilesCore(EN.box, () => "supported");
+    const unfilled = `<w:sdt><w:sdtPr><w:showingPlcHdr/></w:sdtPr><w:sdtContent>${run("[name]")}</w:sdtContent></w:sdt>`;
+    const { check } = await checked(
+      await writeSourceFile(
+        files,
+        "Poster.docx",
+        wordFile({
+          body: `${paragraph(`${run("The pier opens for ")}${unfilled}`)}${paragraph(textBox([EN.box]))}`,
+        }),
+      ),
+    );
+    expect(asked.sentences).toEqual([]);
+    const places = "1 text box and 1 content control";
+    const out = await createTempDataFolder();
+    await core.setOutputLocation(out);
+    const record = await core.saveCheckRecord(check.targetId);
+    if (record.status !== "saved") throw new Error(record.status);
+    const csv = readdirSync(out).find((name) => name.endsWith(".csv"));
+    if (!csv) throw new Error("No record was saved.");
+    expect(parseCsv(readFileSync(join(out, csv), "utf8"))).toContainEqual([
+      translate("en", "unreadPlaces.heading"),
+      places,
+    ]);
+    const { data } = await core.exportMind(check.targetId, {
+      format: "docx",
+      commentFailedChecks: true,
+    });
+    expect(part(unzip(data), "word/comments.xml")).toContain(
+      translate("en", "unreadPlaces.word", { places }),
+    );
   });
 
   // protects=a check made when a control's value was a hole in its sentence no longer stands: the sentence asks for a check again, and what wasn't read stays named (#4978); fails_when=a verdict on words the sentence doesn't say still shows, or the line goes until the next check

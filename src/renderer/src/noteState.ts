@@ -104,7 +104,7 @@ export interface NoteState {
  * card and the Saved line name them in every state. Its green is the ✓ every place shows, Home's
  * row and both Check buttons alike: only with no sentence left to check and none a check couldn't
  * settle (#3986). `differs` counts a workbook's formulas whose saved result differs, which need a
- * look as its claims do (#3278).
+ * look as its claims do (#3278), also in one with nothing typed in to check.
  */
 export function noteStateOf(
   health: NoteHealth,
@@ -113,7 +113,7 @@ export function noteStateOf(
   differs = 0,
 ): NoteState | null {
   const unreadMatters = narrowUnread > 0;
-  if (health.checkable === 0) return null;
+  if (health.checkable === 0 && differs === 0) return null;
   const look = health.lookClaims.length + differs;
   const rows = checkRows(health);
   const rowCount = (name: CheckRow) => rows.find((each) => each.row === name)?.places.length ?? 0;
@@ -275,9 +275,9 @@ export function notCheckedOf(state: NoteState): number {
   return state.notChecked > 0 ? state.notChecked : state.toCheck;
 }
 
-/** A workbook's formulas whose saved result differs, which `noteStateOf` counts as needing a look. */
+/** A workbook's formulas that differ from their saved result or leave a figure out, which `noteStateOf` counts as needing a look. */
 export const differsOf = (verification: Verification | null): number =>
-  verification?.workbook?.differs.length ?? 0;
+  (verification?.workbook?.differs.length ?? 0) + (verification?.workbook?.leftOut?.length ?? 0);
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 

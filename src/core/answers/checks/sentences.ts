@@ -63,9 +63,9 @@ import {
   type FigureOccurrence,
   figuresInMind,
   headingAbove,
+  notedWords,
   readAbove,
   type TableLayout,
-  notedWords,
   tableCellContext,
   withAboveNow,
 } from "./figureOccurrences";

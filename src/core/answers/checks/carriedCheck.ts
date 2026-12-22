@@ -24,7 +24,7 @@ import {
 import { textBlocks } from "../../proposals/write";
 import { skippedIn } from "../../referenceChecks/list";
 import { textOf } from "./readText";
-import { inNamingRow, rowKeyOf } from "./rowResults";
+import { inRowNotAsked, rowKeyOf } from "./rowResults";
 import { markedSentences, markSentence } from "./sentences";
 import { fileCheckLines, framingPartsReader } from "./standing";
 import { foundNoClaimIn } from "./textBox";
@@ -61,8 +61,8 @@ function leftOutOf(blocks: Y.XmlFragment): string[] {
   const skipped = skippedIn(blocks);
   const marks = markedSentences(blocks);
   const rows = new Set(
-    textBlocks(blocks).flatMap(({ element }) =>
-      inNamingRow(element) ? (rowKeyOf(element) ?? []) : [],
+    textBlocks(blocks, { notes: true }).flatMap(({ element }) =>
+      inRowNotAsked(element) ? (rowKeyOf(element) ?? []) : [],
     ),
   );
   const read = new Set<string>();
@@ -113,7 +113,9 @@ export function carriedCheckOf(blocks: Y.XmlFragment): CarriedCheck {
 export function carryCheck(blocks: Y.XmlFragment, carried: CarriedCheck, title: string): number {
   const { doc } = blocks;
   if (!doc) return carried.results.length;
-  const byId = new Map(textBlocks(blocks).map(({ element }) => [idOf(element), element]));
+  const byId = new Map(
+    textBlocks(blocks, { notes: true }).map(({ element }) => [idOf(element), element]),
+  );
   const framing = framingPartsReader(title);
   const asNote = (element: Y.XmlElement, check: ClaimCheckAttributes): ClaimCheckAttributes =>
     check.judgedWith === undefined || element.nodeName === "heading" || rowKeyOf(element) !== null

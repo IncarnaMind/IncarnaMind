@@ -27,6 +27,7 @@ import {
 } from "../../src/core/answers/checks/verifyWorkbook";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { type Database, openDatabase, type SqlValue } from "../../src/core/storage";
+import { WorkbookEngine } from "../../src/core/workbooks/recalculate";
 import type { UnitLabel } from "../../src/shared/units";
 import { verificationOf } from "../../src/shared/verification";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -490,7 +491,8 @@ test("reads a 30 MB text Document (7,500 pages) and 30 MB workbook in bounded pa
       wbCountsMs.push(performance.now() - t0);
 
       const formulas: Awaited<ReturnType<typeof checkFormulas>>[] = [];
-      for (const s of model.sheets) formulas.push(await checkFormulas(model, s, null));
+      const engine = new WorkbookEngine(model);
+      for (const s of model.sheets) formulas.push(await checkFormulas(engine, s, null));
 
       t0 = performance.now();
       const tables = model.sheets.map((s, idx) => sheetTable(s, null, formulas[idx]?.worked));

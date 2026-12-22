@@ -100,6 +100,7 @@ import { useObjectMenu } from "../components/ObjectMenu";
 import { LineAction } from "../components/ProblemLine";
 import { applyCorrection, correctionsFor, type PartCorrection } from "../correctionFixes";
 import { reasonText, sentenceReasonText } from "../cost";
+import { offersCut } from "../cutPart";
 import { useEdits } from "../editWithAi";
 import { openFigureSchedule } from "../figures";
 import { useFindSources } from "../findSources";
@@ -134,7 +135,6 @@ import {
   offersUseFigure,
   searchedLess,
   sentenceOf,
-  uncoveredOf,
 } from "../unsupportedFixes";
 import { recordUsage } from "../usage";
 import {
@@ -1770,7 +1770,7 @@ export function ClaimCard({
   const findSourcesOffered = offersFindSources(editor, claim);
   const objectMenu = useObjectMenu({ kind: "check", id: check.id });
   const checkedIn = decided || awaiting || ownView || state === "unsupported";
-  const cuttable = fixes && uncoveredOf(claim) !== null;
+  const cuttable = fixes && offersCut(editor, claim);
   const pastCap = shown.state === "not-checked" && shown.reason === "too-many";
   // Review… is the Check, which asks the User to allow what checks send now (#2525); allowed
   // since, the sentence is only not checked.

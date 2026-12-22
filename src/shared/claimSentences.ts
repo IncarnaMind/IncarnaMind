@@ -6,7 +6,8 @@ import {
   projectInlineText,
   sliceInlineText,
 } from "./inlineText";
-import { beforeSource, ENDS_A_SENTENCE } from "./saidIn";
+import { readNote } from "./noteSources";
+import { ENDS_A_SENTENCE } from "./saidIn";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { workbookCellSpans } from "./workbookTable";
 
@@ -32,8 +33,8 @@ export interface ClaimSentenceFrame {
   pieces: readonly InlineTextPiece[];
   projection: InlineTextProjection;
   spans: ClaimSentenceSpan[];
-  /** The sentences left out of `spans` for a hole in them, each with where its first one is. */
-  holed: { from: number; to: number; text: string; hole: number }[];
+  /** The sentences left out of `spans` for a hole in them, each with where its holes are. */
+  holed: { from: number; to: number; text: string; holes: readonly number[] }[];
 }
 
 /**
@@ -44,8 +45,8 @@ function holesOf(
   { starts, text }: InlineTextProjection,
   pieces: readonly InlineTextPiece[],
   spans: readonly { from: number; to: number }[],
-): Map<number, number> {
-  const found = new Map<number, number>();
+): Map<number, number[]> {
+  const found = new Map<number, number[]>();
   const blank = (from: number, to: number) =>
     text.slice(from, to).replaceAll(INLINE_NODE, "").trim() === "";
   for (const piece of pieces) {
@@ -61,7 +62,7 @@ function holesOf(
               at < to &&
               !(blank(at, to) && ENDS_A_SENTENCE.test(text.slice(from, at).trimEnd())),
           );
-    if (index >= 0 && !found.has(index)) found.set(index, piece.from);
+    if (index >= 0) found.set(index, [...(found.get(index) ?? []), piece.from]);
   }
   return found;
 }
@@ -89,7 +90,7 @@ export function claimSentenceFrame(
   const rawSpans = workbookCell
     ? workbookCellSpans(text)
     : footnote
-      ? beforeSource(text)
+      ? readNote(text).asked
       : sentenceSpans(text);
   const holes = holesOf(projection, pieces, rawSpans);
   const holed: ClaimSentenceFrame["holed"] = [];
@@ -99,9 +100,9 @@ export function claimSentenceFrame(
     const sliced = sliceInlineText(projection, span.from, span.to);
     if (!range || !sliced || !holdsMark(projection, pieces, span.from, span.to)) return [];
     const { from, to } = range;
-    const hole = holes.get(index);
-    if (hole !== undefined) {
-      holed.push({ from, to, text: sliced.text, hole });
+    const inIt = holes.get(index);
+    if (inIt) {
+      holed.push({ from, to, text: sliced.text, holes: inIt });
       return [];
     }
     const next = projection.starts[all[index + 1]?.from ?? text.length] ?? Infinity;
