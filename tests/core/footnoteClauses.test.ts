@@ -35,6 +35,8 @@ import { scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 import { transcribingCore } from "../helpers/transcription";
+import { importWordBytes } from "../helpers/wordMinds";
+import { buildZip } from "../helpers/zip";
 
 const tEn: Translate = (key, params) => translate("en", key, params);
 const tZh: Translate = (key, params) => translate("zh-CN", key, params);
@@ -279,6 +281,17 @@ describe("footnote numbers in Markdown, the PDF and the Note (#1381)", () => {
     expect(markdown.text).not.toContain("[^3]:");
   });
 
+  test("the line that says who checked a style's note is text in Markdown, whatever the name", () => {
+    const note: Inline = {
+      ...(styled("Smith, Contract, p. 1.", "a") as Extract<Inline, { kind: "cite" }>),
+      checked: ["Checked by [Kim](https://example.com) *K* <b>, 3 Nov 2026", "1. Kim"],
+    };
+    const markdown = renderMarkdown("", [paragraph(words("One"), note)], exportLabels("en"));
+    expect(markdown.text).toContain(
+      "[^1]: Smith, Contract, p. 1.\n    Checked by \\[Kim\\](https://example.com) \\*K\\* \\<b>, 3 Nov 2026\n    1\\. Kim",
+    );
+  });
+
   test("verbatim note-style repeats share one number across Markdown, PDF, and Note while Bluebook Id. and Chicago short notes keep their own", () => {
     const blocks: Block[] = [
       paragraph(
@@ -465,7 +478,10 @@ describe("a repeated footnote in Word (#1381)", () => {
       `</w:body>`;
 
     let nextId = 10;
-    const repaired = repairOrphanedNoteRefs(baseXml, nextXml, () => nextId++);
+    const repaired = repairOrphanedNoteRefs(baseXml, nextXml, () => nextId++, {
+      bodiesOpen: true,
+      renumbers: true,
+    });
     expect(repaired.keptFootnotes.has("1")).toBe(true);
     // Unlocked NOTEREF updated from "1" to "2"; locked NOTEREF kept its saved display "1".
     const fields = [
@@ -478,6 +494,85 @@ describe("a repeated footnote in Word (#1381)", () => {
     expect(fields[0]?.[2]).toBe("2");
     expect(fields[1]?.[1]).toContain('w:fldLock="true"');
     expect(fields[1]?.[2]).toBe("1");
+  });
+
+  test("a file that numbers its footnotes its own way keeps the numbers its cross-references show", async () => {
+    const core = startCore(await createTempDataFolder(), { now: manualClock().now });
+    const sources = await createTempDataFolder();
+    const [resume] = (await addAndProcess(core, [
+      await writeSourceFile(sources, "Resume.txt", "Eight years of product work."),
+    ])) as [Document];
+    const mind = await core.createMind({ title: "Summary" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(
+      client,
+      [1, 2, 1, 1, 2].map((page, index) => ({
+        type: "paragraph",
+        content: [
+          text(`Line ${index + 1}`),
+          {
+            type: "citation",
+            attrs: {
+              passageId: `p-${index}`,
+              documentId: resume.id,
+              documentName: resume.name,
+              contentHash: resume.contentHash,
+              pageFrom: page,
+              pageTo: page,
+              quote: "Eight years of product work.",
+              check: "found",
+              checkReason: null,
+            },
+          },
+        ],
+      })),
+    );
+    await client.settled();
+    const files = unzip((await core.exportMind(mind.id, { format: "docx" })).data);
+    const settings = "word/settings.xml";
+    const document = "word/document.xml";
+    /** The numbers shown once the first line, which holds footnote 1's own mark, is deleted. */
+    const shownAfterDeleting = async (
+      name: string,
+      changed: string,
+      before: RegExp,
+      xml: string,
+    ) => {
+      const bytes = buildZip(
+        [...files].map(([entry, data]) => ({
+          name: entry,
+          data: entry === changed ? data.toString("utf8").replace(before, `${xml}$&`) : data,
+        })),
+      );
+      const { mindId, client: word } = await importWordBytes(core, sources, bytes, {
+        name: `${name}.docx`,
+        origin: "own",
+      });
+      editMind(word, (blocks) => blocks.slice(1));
+      await word.settled();
+      const patched = await core.exportMind(mindId, { format: "docx" });
+      expect((await inspectPackage(patched.data)).problems).toEqual([]);
+      const xmlNow = part(unzip(patched.data), document);
+      expect(crossReferences(xmlNow).marks).toHaveLength(2);
+      return crossReferences(xmlNow).results.map((each) => each.shows);
+    };
+    const inSettings = (own: string) =>
+      [settings, /<w:footnote w:id="-1"\/>/, own] as [string, RegExp, string];
+    const inSection = (own: string) =>
+      [document, /<w:pgSz\b/, `<w:footnotePr>${own}</w:footnotePr>`] as [string, RegExp, string];
+
+    expect(await shownAfterDeleting("Plain", ...inSettings('<w:numStart w:val="1"/>'))).toEqual([
+      2, 1,
+    ]);
+    const asInTheFile = [1, 2];
+    for (const [name, where] of [
+      ["Starts at 5", inSettings('<w:numStart w:val="5"/>')],
+      ["Restarts each page", inSettings('<w:numRestart w:val="eachPage"/>')],
+      ["Section in roman", inSection('<w:numFmt w:val="lowerRoman"/>')],
+      ["Section restarts", inSection('<w:numRestart w:val="eachSect"/>')],
+    ] as const) {
+      expect([name, await shownAfterDeleting(name, ...where)]).toEqual([name, asInTheFile]);
+    }
   });
 });
 

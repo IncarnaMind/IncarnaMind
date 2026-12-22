@@ -95,7 +95,7 @@ import {
   importedChangesWithin,
   mindJson,
 } from "./mind";
-import { repairOrphanedNoteRefs } from "./noteRefs";
+import { countsFootnotesPlainly, repairOrphanedNoteRefs } from "./noteRefs";
 import { notesSplices } from "./notes";
 import { currentTokens, sourceOf as keptSourceOf, type Token } from "./paragraph";
 import {
@@ -136,6 +136,8 @@ export interface WordPatchInput {
   comments?: readonly MindComment[];
   /** The page numbers and watermark the file carries (#1258). */
   marks?: PrintedMarks;
+  /** Whether a note of the file whose own mark is gone may keep its text (./noteRefs). */
+  bodiesOpen: boolean;
 }
 
 export interface WordPatchResult {
@@ -422,8 +424,15 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
   let addedFootnotes = 0;
   try {
     text = comments.placeReplies(docxWriter.finish(patch.write()), input.comments ?? [], review);
-    ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(base.text, text, () =>
-      target.ids.take("annotation"),
+    ({ text, keptFootnotes, addedFootnotes } = repairOrphanedNoteRefs(
+      base.text,
+      text,
+      () => target.ids.take("annotation"),
+      {
+        bodiesOpen: input.bodiesOpen,
+        renumbers:
+          text.includes("NOTEREF") && (await countsFootnotesPlainly(pkg.zip, pkg.part, base.root)),
+      },
     ));
     if (input.marks) {
       const marked = await writePageMarks(writer, pkg.part, text, input.marks);

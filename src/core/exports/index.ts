@@ -914,7 +914,7 @@ export function createExports(deps: ExportsDependencies) {
         documents,
       );
       if (format === "docx" && prepared.word) {
-        return exportIntoWord(prepared, prepared.word, thin);
+        return exportIntoWord(prepared, prepared.word, thin, named !== undefined);
       }
       if (format === "share-page" && prepared.options.citationCards) {
         return {
@@ -1048,6 +1048,8 @@ export function createExports(deps: ExportsDependencies) {
     prepared: Prepared,
     word: NonNullable<Prepared["word"]>,
     thin: ThinEntries,
+    /** An agent was given the Note's words, and nothing the User took out of it. */
+    forAgent: boolean,
   ): Promise<MindExport> {
     if (word.importing) throw new TranslatableError({ key: "error.export.wordImporting" });
     const { language, style, documents } = prepared;
@@ -1076,6 +1078,7 @@ export function createExports(deps: ExportsDependencies) {
           review: reviewChoices(prepared, true),
           comments: prepared.comments,
           marks: prepared.marks ?? DEFAULT_PRINTED_MARKS,
+          bodiesOpen: !prepared.gate.hidesUnknownReads && !forAgent,
         });
       deps.log.info("export.word", {
         notKept: report.notKept.length,

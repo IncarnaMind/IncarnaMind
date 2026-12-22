@@ -4,6 +4,10 @@
  * first surviving `NOTEREF` into the footnote mark (re-bookmarked if more `NOTEREF` fields remain)
  * and keeps the footnote entry alive in `word/footnotes.xml`.
  */
+import type { WordDocument } from "../../documents/formats/docxImport";
+import { relationshipOfType, relationshipsOf } from "../../documents/formats/officePackage";
+import { elements, local, parseXml, walk, type XmlElement } from "../../documents/formats/xml";
+import type { ZipArchive } from "../../documents/formats/zip";
 import { bookmarked } from "../wordml";
 
 interface BookmarkedNote {
@@ -34,14 +38,64 @@ function bookmarkedNotesIn(xml: string): Map<string, BookmarkedNote> {
   return found;
 }
 
+/** The values of `w:footnotePr` that number a file's footnotes 1, 2, 3… from its start to its end. */
+const PLAIN_NUMBERING: Readonly<Record<string, string>> = {
+  numFmt: "decimal",
+  numStart: "1",
+  numRestart: "continuous",
+};
+
+const attribute = (element: XmlElement, name: string) =>
+  Object.entries(element.attrs).find(([key]) => local(key) === name)?.[1];
+
+const ownMark = (reference: XmlElement) =>
+  ["1", "true", "on"].includes(attribute(reference, "customMarkFollows") ?? "");
+
+const numbersPlainly = (root: XmlElement): boolean => {
+  for (const element of walk(root)) {
+    const name = local(element.name);
+    if (name === "footnoteReference" && ownMark(element)) return false;
+    if (name !== "footnotePr") continue;
+    for (const each of elements(element)) {
+      const plain = PLAIN_NUMBERING[local(each.name)];
+      if (plain !== undefined && attribute(each, "val") !== plain) return false;
+    }
+  }
+  return true;
+};
+
+/**
+ * Whether the file's footnotes count 1, 2, 3… from its start to its end. A file whose settings or
+ * sections start or restart them elsewhere, or draw them as i, ii or *, has numbers only Word knows;
+ * so does one whose settings can't be read.
+ */
+export async function countsFootnotesPlainly(
+  zip: ZipArchive,
+  part: string,
+  document: WordDocument["root"],
+): Promise<boolean> {
+  if (!numbersPlainly(document)) return false;
+  const name = relationshipOfType(await relationshipsOf(zip, part), "/settings")?.target;
+  if (!name || !zip.has(name)) return true;
+  try {
+    const xml = await zip.readText(name);
+    return xml !== undefined && numbersPlainly(parseXml(xml));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Promotes the first surviving `NOTEREF` for each deleted bookmarked footnote mark back into a real
  * `<w:footnoteReference>`, returning the updated document XML and the footnote IDs that must stay.
+ * `bodiesOpen`: whether a note whose own mark is gone may keep its text, which nothing in the Note
+ * can say belongs to a Folder any more. `renumbers`: whether the numbers shown are 1, 2, 3….
  */
 export function repairOrphanedNoteRefs(
   baseXml: string,
   nextXml: string,
   takeAnnotationId: () => number,
+  { bodiesOpen, renumbers }: { bodiesOpen: boolean; renumbers: boolean },
 ): { text: string; keptFootnotes: Set<string>; addedFootnotes: number } {
   const keptFootnotes = new Set<string>();
   let addedFootnotes = 0;
@@ -74,15 +128,20 @@ export function repairOrphanedNoteRefs(
     const info = baseBookmarks.get(name);
     const first = fields[0];
     if (!info || !first) continue;
-    if (!keptFootnotes.has(info.noteId) && !existingNoteIds.has(info.noteId)) addedFootnotes++;
+    const marked = existingNoteIds.has(info.noteId);
+    if (!marked && !bodiesOpen) continue;
+    if (!marked && !keptFootnotes.has(info.noteId)) addedFootnotes++;
     keptFootnotes.add(info.noteId);
     const replacement =
       fields.length > 1 ? bookmarked(takeAnnotationId(), name, info.refXml) : info.refXml;
     replacements.push({ start: first.start, end: first.end, text: replacement });
   }
+  if (replacements.length === 0) return { text: nextXml, keptFootnotes, addedFootnotes };
   replacements.sort((a, b) => b.start - a.start);
   let out = nextXml;
   for (const r of replacements) out = out.slice(0, r.start) + r.text + out.slice(r.end);
+
+  if (!renumbers) return { text: out, keptFootnotes, addedFootnotes };
 
   // Recompute sequential 1-based numbers for every bookmarked footnote and refresh NOTEREF displays.
   const order = new Map<string, number>();

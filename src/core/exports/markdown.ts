@@ -578,7 +578,9 @@ class MarkdownWriter {
         // A style's note is a footnote of its own; verbatim repeats share one number (#1381).
         if (item.note && !context.note) {
           const marker = item.unverified ? ` ${this.labels.unverified}` : "";
-          const checked = item.checked?.length ? `\n${item.checked.join("\n")}` : "";
+          const checked = (item.checked ?? [])
+            .map((line) => `\n${escapeLineStart(escapeMarkdownText(line))}`)
+            .join("");
           const text = runsMarkdown(item.runs, false) + marker + checked;
           return `[^${this.footnotes.styledCite(item, text, context.pending === true)}]`;
         }
