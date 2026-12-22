@@ -272,8 +272,11 @@ for (const language of ["en", "zh"] as const) {
         for (const entry of list.getEntries() as (PerformanceEntry & {
           value: number;
           hadRecentInput: boolean;
+          sources: readonly { previousRect: DOMRectReadOnly }[];
         })[]) {
-          if (!entry.hadRecentInput) kept.cls += entry.value;
+          // An earlier reply that comes into view counts as a shift from nowhere: nothing moved.
+          const moved = entry.sources.some(({ previousRect }) => previousRect.width > 0);
+          if (moved && !entry.hadRecentInput) kept.cls += entry.value;
         }
       }).observe({ type: "layout-shift" });
     });
