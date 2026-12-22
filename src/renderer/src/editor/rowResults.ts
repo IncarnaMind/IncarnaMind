@@ -26,6 +26,10 @@ export const holdsStandingResult = (
 const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>
   row.children.find((cell) => cellText(cell) !== "");
 
+/** A table of one column, which a file's check reads as ordinary paragraphs, as the core does (`inTextBox`, #4967). */
+export const isTextBox = (table: ProseMirrorNode): boolean =>
+  table.children.every((row) => row.childCount === 1);
+
 function rowNodeAt(
   editor: Pick<Editor, "state">,
   at: number,
@@ -33,6 +37,7 @@ function rowNodeAt(
   const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
   for (let depth = place.depth - 1; depth > 0; depth--) {
     if (place.node(depth).type.name === "tableRow") {
+      if (isTextBox(place.node(depth - 1))) return null;
       return { row: place.node(depth), cell: place.node(depth + 1) };
     }
   }
@@ -43,7 +48,7 @@ const wordsOf = (row: ProseMirrorNode): string => row.children.map(cellText).joi
 
 /**
  * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
- * null outside a table.
+ * null outside a table and in a box.
  */
 export function rowAt(editor: Pick<Editor, "state">, at: number): string | null {
   const found = rowNodeAt(editor, at);

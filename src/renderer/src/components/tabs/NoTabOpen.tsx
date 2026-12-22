@@ -1,19 +1,27 @@
 import { useState } from "react";
+import type { DocumentKind } from "../../../../core/api";
+import type { MessageKey } from "../../../../shared/i18n";
 import { nameInLine } from "../../../../shared/naming";
 import { useT } from "../../i18n";
 import { useJustAdded } from "../../justAdded";
 import { useAppStore } from "../../store";
-import { checkAdded, useAddedWordFile } from "../AddedFileActions";
+import { checkAdded, useAddedDraft } from "../AddedFileActions";
 import { PlusLineIcon } from "../icons";
 import { buttonStyle } from "../ui";
 
-/** A window with no tab open: a way to start a Mind, or to check the one Word file just added. */
+const CHECK_WORDS: Partial<Record<DocumentKind, { title: MessageKey; body: MessageKey }>> = {
+  docx: { title: "mind.noneOpen.check.title", body: "mind.noneOpen.check.body" },
+  pptx: { title: "mind.noneOpen.checkDeck.title", body: "mind.noneOpen.checkDeck.body" },
+  xlsx: { title: "mind.noneOpen.checkWorkbook.title", body: "mind.noneOpen.checkWorkbook.body" },
+};
+
+/** A window with no tab open: a way to start a Mind, or to check the draft just added. */
 export function NoTabOpen() {
   const t = useT();
   const createMind = useAppStore((state) => state.createMind);
   const [creating, setCreating] = useState(false);
   const added = useJustAdded((state) => state.ids);
-  const draft = useAddedWordFile(added);
+  const draft = useAddedDraft(added);
   // A double-click's second press comes while the first Note is still being made: it makes
   // none (#2771).
   const newNote = async () => {
@@ -25,6 +33,7 @@ export function NoTabOpen() {
       setCreating(false);
     }
   };
+  const words = draft && CHECK_WORDS[draft.kind];
   const whole = draft && t("undo.checkAdded", { name: draft.name });
   return (
     <div
@@ -32,10 +41,10 @@ export function NoTabOpen() {
       className="flex h-full flex-col items-center justify-center gap-2 px-10 pb-11 text-center"
     >
       <h1 className="font-sans text-heading font-semibold text-ink">
-        {t(draft ? "mind.noneOpen.check.title" : "mind.noneOpen.title")}
+        {t(words?.title ?? "mind.noneOpen.title")}
       </h1>
       <p className="max-w-sm text-ui text-ink-secondary">
-        {t(draft ? "mind.noneOpen.check.body" : "mind.noneOpen.body")}
+        {t(words?.body ?? "mind.noneOpen.body")}
       </p>
       <div className="mt-3 flex max-w-full flex-wrap justify-center gap-2">
         {draft && (
