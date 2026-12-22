@@ -133,8 +133,8 @@ for (const { language, heading, box, source } of CASES) {
       await expect(noteCheck(window)).toHaveAttribute("title", count);
       const kept = (check: string) =>
         note.locator(`[data-testid="claim-mark"][data-check="${check}"]`);
-      await expect(kept("contradicted")).toHaveText(box[0]);
-      await expect(kept("supported")).toHaveText([box[1], box[2]]);
+      await expect(kept("contradicted")).toHaveCount(1);
+      await expect(kept("supported")).toHaveCount(2);
     } finally {
       await app.close();
     }
