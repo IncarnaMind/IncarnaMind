@@ -27,7 +27,7 @@ import { wholeCheckStands } from "./editor/checkCardStage";
 import { claimsOf, type ShownClaim } from "./editor/claimChecks";
 import { type NoteHealth, noteHealth } from "./editor/healthCounts";
 import { noteExtensions } from "./editor/noteSchema";
-import { type NoteState, noteStateOf } from "./noteState";
+import { differsOf, type NoteState, noteStateOf } from "./noteState";
 
 const NO_FOOTING: NoteFooting = new Map();
 
@@ -209,7 +209,7 @@ export function evaluateCheck(
   const health = headings ? nothingToCite(counted) : counted;
   return {
     health,
-    state: noteStateOf(health, 0, 0),
+    state: noteStateOf(health, 0, 0, differsOf(verification)),
     wholeCheck: wholeCheckStands(parsed.checkRun, health),
     claims,
     checkRun: parsed.checkRun,
