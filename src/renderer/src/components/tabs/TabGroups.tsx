@@ -21,7 +21,7 @@ import { useGroupsMerged } from "../../useWindowWidth";
 import { ExportDialog } from "../ExportDialog";
 import { ResizeRod } from "../ResizeRod";
 import { ShareDialog } from "../ShareDialog";
-import { NoTabOpen } from "./MindTab";
+import { NoTabOpen } from "./NoTabOpen";
 import { TabContent } from "./TabContent";
 import { TabStrip } from "./TabStrip";
 import { type DropTarget, type TabDrag, useTabDrag } from "./useTabDrag";

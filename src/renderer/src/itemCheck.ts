@@ -18,7 +18,7 @@ import { forgetAsked, heardOwnAiStart } from "./askedAgent";
 import { askFirstAgent } from "./askYourAi";
 import { dismissCheckProblem, setCheckProblem, stopCheck, withCheckAll } from "./checks";
 import { core } from "./core";
-import { type CheckedItem, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
+import { type CheckedItem, getItemTarget, noteItemTarget, readCheckDocNow } from "./fileCheckStore";
 import { translateNow } from "./i18n";
 import { startCheckAsking } from "./mindCheck";
 import { type OwnAiRefusal, ownAiRefusalOf } from "./ownAiRefusals";
@@ -211,6 +211,12 @@ async function follow(
 
 const versionedOf = (item: CheckedItem, hash?: string): CheckedItem =>
   item.kind === "file" && !item.contentHash && hash ? { ...item, contentHash: hash } : item;
+
+/** Reads the target of a check of the item as it is now, once the check has one. */
+export function checkTargetOf(item: CheckedItem): () => string | null {
+  const versioned = versionedOf(item, currentHashOf(item));
+  return () => getItemTarget(versioned);
+}
 
 /**
  * Checks the item, one press: its claims found and checked, as the core decides. `pairingId`:
