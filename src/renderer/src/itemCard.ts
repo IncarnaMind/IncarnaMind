@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type { CanvasPageText } from "../../core/api";
+import { checkAsked } from "./askedAgent";
+import { useVersionView } from "./components/versions/useVersions";
 import { dialogOrMenuOpen } from "./escapeDismiss";
 import { type CheckedItem, onOwnCheckSettled } from "./fileCheckStore";
 import { type CheckItem, checkTargetOf, itemKey, pressCheck, useItemChecks } from "./itemCheck";
@@ -18,7 +20,7 @@ export function cardAfterPress(item: CheckItem): boolean {
   return outcome !== undefined && outcome.kind !== "nothing";
 }
 
-/** Whether the User is still at the item, with nothing open over it and no words being typed. */
+/** Whether the User is still at the item as it is now, with nothing open over it and no words being typed. */
 function isWatching(item: CheckedItem): boolean {
   const tab = currentTabOf(useAppStore.getState().layout);
   const shown =
@@ -28,6 +30,7 @@ function isWatching(item: CheckedItem): boolean {
   return (
     tab !== null &&
     sameTabItem(tab.item, shown) &&
+    !(tab.id in useVersionView.getState().byTab) &&
     !dialogOrMenuOpen() &&
     !typesText(document.activeElement)
   );
@@ -54,7 +57,7 @@ export async function pressCheckFrom(
   });
   const started = await pressCheck(item, undefined, page, options);
   const outcome = useItemChecks.getState().outcomes[itemKey(item)];
-  if (outcome || !started) off();
+  if (outcome || !started || !checkAsked(target() ?? "")) off();
   if (outcome?.kind === "checked") openResults();
   else if (cardAfterPress(item)) openCardOf(item);
 }

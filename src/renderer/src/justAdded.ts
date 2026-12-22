@@ -19,3 +19,14 @@ useAppStore.subscribe(({ layout }, before) => {
   );
   if (front && !wasOpen) useJustAdded.setState({ ids: new Set() });
 });
+
+useAppStore.subscribe(({ documents }, before) => {
+  const { ids } = useJustAdded.getState();
+  if (documents === before.documents || ids.size === 0) return;
+  const removed = before.documents.filter(
+    ({ id }) => ids.has(id) && !documents.some((document) => document.id === id),
+  );
+  if (removed.length === 0) return;
+  const gone = new Set(removed.map(({ id }) => id));
+  useJustAdded.setState({ ids: new Set([...ids].filter((id) => !gone.has(id))) });
+});

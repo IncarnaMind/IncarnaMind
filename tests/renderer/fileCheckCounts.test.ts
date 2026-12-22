@@ -935,11 +935,15 @@ describe("file check counts at start and end (#4374)", () => {
     { meanwhile: "in another tab", opens: false },
     { meanwhile: "typing", opens: false },
     { meanwhile: "with a sentence's card open", opens: false },
+    { meanwhile: "reading an earlier version", opens: false },
   ] as const) {
-    // protects=#4956: a check started from the added line or the empty page ends with the file's card open, as its own button's does, but not over what the User does meanwhile, nor later when they come back; fails_when=the card stays shut for a User who waited, or opens over another tab, a text being typed or a sentence's card
+    // protects=#4956: a check started from the added line or the empty page ends with the file's card open, as its own button's does, but not over what the User does meanwhile, nor later when they come back; fails_when=the card stays shut for a User who waited, or opens over another tab, a text being typed, a sentence's card or an earlier version
     test(`a check pressed from elsewhere ends with its card ${opens ? "open" : "shut"} for a User ${meanwhile}`, async () => {
       const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
       const { useAppStore } = await import("../../src/renderer/src/store");
+      const { useVersionView } = await import(
+        "../../src/renderer/src/components/versions/useVersions"
+      );
       const doc = docxDocument("doc-end", "hash-end");
       const targetId = "file:end";
       const done = makeCheckDoc(doc.id, doc.contentHash, targetId, ["contradicted"], true);
@@ -961,6 +965,9 @@ describe("file check counts at start and end (#4374)", () => {
       if (meanwhile === "in another tab") {
         useAppStore.setState({ layout: layoutShowing({ kind: "mind", mindId: "other" }) });
       }
+      if (meanwhile === "reading an earlier version") {
+        useVersionView.setState({ byTab: { tab: {} as never } });
+      }
       emit("agents.ownCheck", {
         mindId: targetId,
         pairingId: CLAUDE_PAIRING.id,
@@ -972,6 +979,7 @@ describe("file check counts at start and end (#4374)", () => {
       else expect(ui.card()).toBeNull();
       field.remove();
       openMenu = null;
+      useVersionView.setState({ byTab: {} });
       Object.defineProperty(document, "activeElement", { value: null, configurable: true });
       ui.stop();
       if (!opens) {
@@ -981,6 +989,45 @@ describe("file check counts at start and end (#4374)", () => {
       }
     });
   }
+
+  // protects=#4956: a check stopped before the User's AI started it opens no card when a later one, not started from here, ends; fails_when=the stopped press still waits for an end and opens the card over the User
+  test("a check stopped before it started opens no card when another ends", async () => {
+    const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
+    const doc = docxDocument("doc-stopped", "hash-stopped");
+    const targetId = "file:stopped";
+    readCheckDocImpl = () =>
+      Promise.resolve(makeCheckDoc(doc.id, doc.contentHash, targetId, ["supported"], true));
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId,
+      start: { kind: "stopped", pairing: CLAUDE_PAIRING },
+    });
+    const ui = await mountButton("en", doc);
+    await act(() => pressCheckFrom({ kind: "file", documentId: doc.id }));
+    emit("agents.ownCheck", {
+      mindId: targetId,
+      pairingId: CLAUDE_PAIRING.id,
+      outcome: "landed",
+      problem: null,
+    });
+    await flushMicrotasks();
+    expect(ui.card()).toBeNull();
+    ui.stop();
+  });
+
+  // protects=#4956: the empty page's offer ends when its file is removed, and restoring the file later doesn't bring it back; fails_when=a file restored from Recently deleted is offered for a check as if just added
+  test("a removed file is no longer offered on the empty page", async () => {
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { useJustAdded } = await import("../../src/renderer/src/justAdded");
+    const draft = docxDocument("doc-draft", "hash-draft");
+    const other = docxDocument("doc-other", "hash-other");
+    useAppStore.setState({ documents: [draft, other] });
+    useJustAdded.setState({ ids: new Set([draft.id, other.id]) });
+    useAppStore.setState({ documents: [other] });
+    useAppStore.setState({ documents: [other, draft] });
+    expect([...useJustAdded.getState().ids]).toEqual([other.id]);
+    useJustAdded.setState({ ids: new Set() });
+  });
 
   // protects=#4244: a file in no Folder has no Folder to add into, so its card keeps Try again; fails_when=the card offers an Add Documents that adds nowhere useful
   test("a file in no Folder keeps Try again", async () => {
