@@ -529,6 +529,7 @@ function makeDryRunHelpers() {
   return {
     isChinese,
     extractHandles,
+    libraryHandles: loadLibraryHandles,
     findHandle,
     scopedSearch,
     requestPermission,
