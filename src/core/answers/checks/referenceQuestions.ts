@@ -6,8 +6,8 @@
 import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import {
   forgetReferenceAnswers,
+  leavesOut,
   leftOutKeys,
-  namedWhole,
   type ReferenceProposal,
   writeReferenceAnswers,
 } from "../../../shared/referenceEntries";
@@ -22,7 +22,6 @@ import {
   numberedAsks,
   type OfferedBlock,
   type OfferedEntry,
-  partsOf,
   type ReferenceAsk,
   type ReferenceAsked,
   type ReferenceQuestions,
@@ -156,29 +155,20 @@ function keepAnswer(
   answer: unknown,
 ): ReadonlySet<string> {
   if (!proposal) return new Set();
-  const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
   // No answer leaves the Blocks the page asked about to their shape alone for the lookup, whatever
   // an earlier page said of them; one about Blocks since changed leaves those so.
   if (!answered(asks, answer)) {
-    const asked = new Set(parts(asks).map(({ blockId }) => blockId));
+    const asked = new Set(asks.map(({ blockId }) => blockId));
     if (asked.size > 0)
       content.editSettings(mindId, (settings) => forgetReferenceAnswers(settings, asked));
     return new Set();
   }
-  const seen = asks.filter((each) =>
-    partsOf(each).every(({ blockId, full }) => proposal.texts.get(blockId) === full),
-  );
+  const seen = asks.filter(({ blockId, full }) => proposal.texts.get(blockId) === full);
   const shown = new Set(seen.map(({ blockId }) => blockId));
   const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
   if (seen.length > 0) {
-    const namedParts = parts(seen.filter(({ blockId }) => named.has(blockId)));
     content.editSettings(mindId, (settings) =>
-      writeReferenceAnswers(
-        settings,
-        parts(seen),
-        new Set(namedParts.map(({ blockId }) => blockId)),
-        proposal.texts,
-      ),
+      writeReferenceAnswers(settings, seen, named, proposal.texts),
     );
   }
   return named;
@@ -232,13 +222,12 @@ export function referenceQuestionsOf<L extends ListLine>(
       lines.every(
         (line) => line.blockId !== blockId || skipped.has(blockLineKey(blockId, line.key)),
       );
-    // A Block the User changed while the model answered was never shown as it is: its entry is
-    // checked whole.
+    // A Block the User changed while the model answered was never shown as it is: it is checked.
     let leaving = new Set<string>();
     let recorded = false;
     try {
       const named = keepAnswer(content, mindId, proposal, ask, answer);
-      if (proposal) leaving = namedWhole(proposal, named, out);
+      if (proposal) leaving = leavesOut(proposal, named, out);
       if (proposal && lines.some((line) => leaving.has(line.blockId))) {
         recorded = leaveOut(mindId, proposal, leaving, lines);
       }

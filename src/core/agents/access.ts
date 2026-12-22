@@ -2911,6 +2911,7 @@ export function createAgentAccess(
     around: (page: AgentCheckTask, facts?: string) => R,
     redo?: Redo,
     carried?: string,
+    tooLongBefore = 0,
   ): DirectPage<R> => {
     const existing = deps.checkRuns.direct.get(directKey(pairing.id, mind.id));
     if (way === "call" && existing) refs.forgetUnanswered(existing);
@@ -3040,7 +3041,14 @@ export function createAgentAccess(
       );
       return build(packed.sheets, packed.sheetsNext, sheetNotes);
     };
-    let tooLongNotice: string | undefined;
+    const tooLongText = (count: number) =>
+      count > 0
+        ? t(
+            count === 1 ? "agents.check.sentenceTooLong.one" : "agents.check.sentenceTooLong.other",
+            { count },
+          )
+        : undefined;
+    let tooLongNotice = tooLongText(tooLongBefore);
     if (pendingSentences.length > 0) {
       const initialSentSheets =
         sheets &&
@@ -3068,15 +3076,6 @@ export function createAgentAccess(
           redo,
           list.map((each) => ({ n: each.n, id: sentenceIdOf(each) })),
         );
-      const tooLongText = (count: number) =>
-        count > 0
-          ? t(
-              count === 1
-                ? "agents.check.sentenceTooLong.one"
-                : "agents.check.sentenceTooLong.other",
-              { count },
-            )
-          : undefined;
       // Every sentence is sized alone in a task of its own, all saying the same counts.
       const moreTexts = new Map<string, string | undefined>();
       const shown = ({ id: _id, ...sentence }: (typeof pendingSentences)[number]) => sentence;
@@ -3151,6 +3150,7 @@ export function createAgentAccess(
       // Sentences too long to fit whole on a page of their own without the rules are never cut: mark
       // Not checked ("too-long"), the same whichever page they would have been on (#3948).
       const tooLongItems: typeof pendingSentences = [];
+      const tooLongCount = () => tooLongBefore + tooLongItems.length;
       let eligible: typeof pendingSentences = [];
       // A sentence's task alone is written out as its frame's task with no sentence, the
       // sentence's JSON between the brackets: each part is sized once, and the sizes add
@@ -3179,13 +3179,13 @@ export function createAgentAccess(
         return size;
       };
       for (const sentence of pendingSentences) {
-        const alone = [envelopeOf(sentence, tooLongItems.length + 1), jsonSize(shown(sentence))];
+        const alone = [envelopeOf(sentence, tooLongCount() + 1), jsonSize(shown(sentence))];
         if (joinedFits(alone, bound)) eligible.push(sentence);
         else tooLongItems.push(sentence);
       }
       if (tooLongItems.length > 0) {
         markTooLongBatch(tooLongItems);
-        tooLongNotice = tooLongText(tooLongItems.length);
+        tooLongNotice = tooLongText(tooLongCount());
       }
       // Match the per-sentence size test against the exact final page envelope so a boundary
       // sentence never yields an empty `sentences: []` part first (#3941).
@@ -3210,7 +3210,7 @@ export function createAgentAccess(
             useSheets,
             sheetsNext,
             sheetNotes,
-            tooLongItems.length,
+            tooLongCount(),
             how === pointer ? said : leadOf(said, list),
           );
         };
@@ -3307,7 +3307,7 @@ export function createAgentAccess(
           if (firstTooLong) {
             tooLongItems.push(firstTooLong);
             markTooLongBatch([firstTooLong]);
-            tooLongNotice = tooLongText(tooLongItems.length);
+            tooLongNotice = tooLongText(tooLongCount());
           }
           eligible = restEligible;
           continue;
@@ -3353,7 +3353,7 @@ export function createAgentAccess(
       }
       // Every sentence the list waited for was too long: what waited goes on without them (#4244).
       if (tooLongItems.length > 0 && referenceOffer && referenceOffer.length > 0) {
-        const rest = directPage(
+        return directPage(
           pairing,
           mind,
           every,
@@ -3365,8 +3365,8 @@ export function createAgentAccess(
           around,
           redo,
           carried,
+          tooLongCount(),
         );
-        return rest.kind === "none" ? { ...rest, tooLongNotice } : rest;
       }
     }
     // The task of a page with nothing left is handed out too, and its report answered as the core

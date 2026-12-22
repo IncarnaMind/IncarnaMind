@@ -517,7 +517,7 @@ export const SENTENCE_CASES: readonly ListCase[] = [
   ],
 ];
 
-/** Sentences a paragraph of their own between two entries holds: none is the rest of the entry before it. */
+/** Sentences a paragraph of their own between two entries holds, some ending as an entry does: none is part of one. */
 export const BETWEEN = [
   RECOMMENDATION,
   "Recommendation: upgrade shore power at Berth 1 next year.",
@@ -532,6 +532,13 @@ export const BETWEEN = [
   "Conclusion",
   "ท่าเรือรับเรือ 511 ลำในปี 2025.",
   "부산항은 2025년에 511척의 선박을 받았다.",
+  "Our figures are on pp. 45-62.",
+  "Calls at Berth 1 rose by a third, 2023-2025.",
+  "See also doi:10.1000/xyz123.",
+  "See https://example.org/plan.",
+  "Thanks to Maritime Press and Springer.",
+  "Rotterdam, Hamburg and Antwerp.",
+  "No.",
 ] as const;
 export const ZH_BETWEEN = [
   ZH_RECOMMENDATION,
@@ -541,6 +548,9 @@ export const ZH_BETWEEN = [
   "是。",
   "收入。",
   "结论",
+  "这些数字由海洋出版社, 2020.",
+  "一号泊位接待了 511 艘船, 2023-2025.",
+  "建议见 https://example.org/plan",
 ] as const;
 
 /** What an entry broken over two paragraphs goes on into: the first, then the second. */

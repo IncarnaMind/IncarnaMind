@@ -266,16 +266,20 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     );
   });
 
-  // protects=an entry over two paragraphs, asked about for the lookup alone, is shown to the model with both, as the lookup would send them, and sent once the model names it; fails_when=the model is shown its first paragraph alone, or the entry isn't sent
-  test("an entry over two paragraphs is shown whole", async () => {
-    const first = "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:";
-    const { asked, lookedUp } = await checkFile(
-      ["# Harbour report", ...PROSE, "## References", first, "Springer,"],
-      reader,
-      { lookUp: true },
-    );
-    expect(asked).toEqual([`${first} Springer,`]);
-    expect(lookedUp).toHaveLength(1);
+  // protects=an entry over two paragraphs, asked about for the lookup alone, is asked about by each of them, and sent with those the model named: a sentence after it doesn't go out with it, nor keep it back; fails_when=the two are asked about as one, the entry isn't sent, or a paragraph the model didn't name is
+  test("an entry over two paragraphs is asked about by each and sent as far as it is named", async () => {
+    const lines = [
+      "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:",
+      "Springer,",
+    ];
+    const file = ["# Harbour report", ...PROSE, "## References", ...lines];
+    const whole = await checkFile(file, every, { lookUp: true });
+    expect(whole.asked).toEqual(lines);
+    expect(whole.toSend).toEqual([lines.join(" ")]);
+    expect(whole.lookedUp).toHaveLength(1);
+    const first = await checkFile(file, reader, { lookUp: true });
+    expect(first.toSend).toEqual([lines[0]]);
+    expect(first.sent.filter((request) => request.includes("Springer"))).toEqual([]);
   }, 60_000);
 
   // protects=an answer naming a number no line was asked by is no answer: the shape decides for that page, so real entries are still looked up, and none is left out of the sentence check on it; fails_when=a stray number makes every entry count as a sentence

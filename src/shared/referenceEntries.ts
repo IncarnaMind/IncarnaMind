@@ -8,12 +8,12 @@ import type * as Y from "yjs";
 import { MIND_SETTINGS_FIELD } from "../core/api";
 import { blockLineKey, blockTextKey } from "./mindCheck";
 import {
+  isCheckable,
   type ListBlock,
   type ListedReference,
   type ParsedReference,
   parsedReferences,
 } from "./referenceList";
-import { goesOnAsEntry } from "./referenceShape";
 
 /** Fewer entries side by side than this, and none is proposed: one alone may be a sentence. */
 const LEAST_RUN = 2;
@@ -24,26 +24,33 @@ export const SHOWN_CHARACTERS = 200;
 export const shownCharacters = (text: string): string[] => [...text.replace(/\s+/g, " ").trim()];
 
 export interface ReferenceProposal {
-  /** The entries proposed, in order, each with all its Blocks. */
+  /** Every entry the reference check may look up, in order: the model is asked about its Blocks. */
   entries: readonly ParsedReference[];
-  /** Every entry the reference check may look up, in order: the model is asked about each. */
-  candidates: readonly ParsedReference[];
-  /** What the lookup reads as the rest of an entry proposed without it: asked about for it alone. */
-  cutOff: readonly ParsedReference[];
-  /** Their Blocks: what would be left out were every one of them named. */
+  /** The Blocks a Check may leave out, each only when the model names it. */
   proposed: ReadonlySet<string>;
   /** Each Block's text, by id. */
   texts: ReadonlyMap<string, string>;
 }
 
+/** An entry's first Block and each straight after it, up to one `ends` it: `blocks` by id or key. */
+function upTo(blocks: readonly string[], ends: (block: string) => boolean): readonly string[] {
+  const end = blocks.findIndex((block, at) => at > 0 && ends(block));
+  return end < 0 ? blocks : blocks.slice(0, end);
+}
+
+/** The words of an entry's first `count` Blocks. */
+const wordsOf = (texts: readonly string[], count: number) => texts.slice(0, count).join(" ");
+
+/** Whether an entry can be looked up, however far it goes on. */
+const mayBeSent = ({ texts }: ParsedReference): boolean =>
+  texts.some((_, at) => isCheckable(wordsOf(texts, at + 1)));
+
 /**
- * The entries proposed, whole: one that starts in a Block that is an entry by itself, holds
- * nothing else and sits in a run of such entries, with each Block it goes on into when the next
- * entry of the run follows it; an entry is not proposed at all when one of those Blocks holds
- * anything else or is longer than the model is shown. A Block longer than that is proposed only
- * when it holds one entry alone, and one two entries share only when neither goes on into another.
- * An entry ends before a Block that opens with its list's own number or doesn't read as the rest of
- * an entry (`goesOnAsEntry`). Anything else, before the first entry or after the last, is checked.
+ * The Blocks a Check may leave out, for the model to name each by itself: one that is an entry by
+ * its shape, holds nothing else and sits in a run of such entries, and each Block between it and
+ * the next entry of the run that is no longer than the model is shown. A first Block longer than
+ * that is proposed only when it holds one entry alone, and one two entries share only when neither
+ * goes on into another. Anything else, before the first entry or after the last, is checked.
  */
 export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProposal | null {
   const { entries, other } = parsedReferences(blocks);
@@ -60,28 +67,17 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
       .flatMap(({ blockIds }) => blockIds)
       .filter((id) => (holders.get(id) ?? 0) > 1),
   );
-  const stands = entries.map(({ blockIds, checkable }) => {
-    const [first] = blockIds;
+  const stands = entries.map((entry) => {
+    const [first] = entry.blockIds;
     return (
       first !== undefined &&
-      checkable &&
+      mayBeSent(entry) &&
       !other.has(first) &&
       (shown(first) <= SHOWN_CHARACTERS || holders.get(first) === 1) &&
-      !blockIds.some((id) => sharedAcross.has(id))
+      !entry.blockIds.some((id) => sharedAcross.has(id))
     );
   });
-  const goesOnInto = (id: string) => !other.has(id) && shown(id) <= SHOWN_CHARACTERS;
-  const numbered = new Set(blocks.filter((block) => block.numbered).map(({ id }) => id));
-  const text = (id: string | undefined) => texts.get(id ?? "")?.trim() ?? "";
-  /** How many of an entry's Blocks are its own, before one that isn't the rest of it. */
-  const ownBlocks = (blockIds: readonly string[]) => {
-    const end = blockIds.findIndex(
-      (id, at) => at > 0 && (numbered.has(id) || !goesOnAsEntry(text(blockIds[at - 1]), text(id))),
-    );
-    return end < 0 ? blockIds.length : end;
-  };
-  const kept: ParsedReference[] = [];
-  const cutOff: ParsedReference[] = [];
+  const proposed = new Set<string>();
   for (let at = 0; at < entries.length; ) {
     let end = at;
     while (end < entries.length && stands[end] && entries[end]?.list === entries[at]?.list) {
@@ -89,28 +85,21 @@ export function referenceProposalOf(blocks: readonly ListBlock[]): ReferenceProp
     }
     const run = entries.slice(at, end);
     if (run.length >= LEAST_RUN) {
-      for (const [index, entry] of run.entries()) {
+      for (const [index, { blockIds }] of run.entries()) {
         // An entry goes on into its next Blocks only up to the next entry: after the last, they
         // may be prose.
-        if (index === run.length - 1) {
-          kept.push({ ...entry, blockIds: entry.blockIds.slice(0, 1) });
-          continue;
+        const between = index === run.length - 1 ? [] : blockIds.slice(1);
+        const [first = ""] = blockIds;
+        proposed.add(first);
+        for (const id of between) {
+          if (!other.has(id) && shown(id) <= SHOWN_CHARACTERS) proposed.add(id);
         }
-        const own = ownBlocks(entry.blockIds);
-        const blockIds = entry.blockIds.slice(0, own);
-        if (!blockIds.slice(1).every(goesOnInto)) continue;
-        kept.push({ ...entry, blockIds });
-        const rest = entry.blockIds.slice(own);
-        if (rest.length > 0) cutOff.push({ ...entry, blockIds: rest });
       }
     }
     at = Math.max(end, at + 1);
   }
-  const proposed = new Set(kept.flatMap(({ blockIds }) => blockIds));
-  const candidates = entries.filter((entry) => entry.checkable);
-  return proposed.size > 0 || candidates.length > 0
-    ? { entries: kept, candidates, cutOff, proposed, texts }
-    : null;
+  const lookedUp = entries.filter(mayBeSent);
+  return lookedUp.length > 0 ? { entries: lookedUp, proposed, texts } : null;
 }
 
 /**
@@ -144,7 +133,7 @@ export const standingBlocks = (
 };
 
 /**
- * How many proposed entries a check left out, as the file is now (#4244): those with a line left
+ * How many entries a check left out, as the file is now (#4244): those with a line left
  * out by its Block, each once, so no line is left out that the count doesn't hold. `keysOf`: a
  * Block's lines, by `sentenceKey`.
  */
@@ -153,24 +142,30 @@ export function entriesLeftOut(
   skipped: ReadonlySet<string>,
   keysOf: (blockId: string) => readonly string[],
 ): number {
-  const out = (id: string) => keysOf(id).some((key) => skipped.has(blockLineKey(id, key)));
+  const out = (id: string) =>
+    proposal?.proposed.has(id) && keysOf(id).some((key) => skipped.has(blockLineKey(id, key)));
   return (proposal?.entries ?? []).filter((entry) => entry.blockIds.some(out)).length;
 }
 
 /**
- * The Blocks an answer about the list leaves out (#4244): those `named` of each entry every Block
- * of which is named, or left out already (`out`), so an entry is left out whole or not at all.
+ * The Blocks an answer about the list leaves out (#4244): each proposed one that is `named`, but
+ * for those of an entry too short to look up as far as it is named, or left out already (`out`): a
+ * line left out of the sentences is one the lookup reads.
  */
-export function namedWhole(
+export function leavesOut(
   proposal: ReferenceProposal,
   named: ReadonlySet<string>,
   out: (blockId: string) => boolean,
 ): Set<string> {
-  return new Set(
+  const unread = new Set(
     proposal.entries
-      .filter(({ blockIds }) => blockIds.every((id) => named.has(id) || out(id)))
-      .flatMap(({ blockIds }) => blockIds.filter((id) => named.has(id))),
+      .filter(({ blockIds, texts }) => {
+        const own = upTo(blockIds, (id) => !named.has(id) && !out(id));
+        return !isCheckable(wordsOf(texts, own.length));
+      })
+      .flatMap(({ blockIds }) => blockIds),
   );
+  return new Set([...named].filter((id) => proposal.proposed.has(id) && !unread.has(id)));
 }
 
 /** Where a check keeps the model's answers about which reference-list Blocks are entries (#4382). */
@@ -230,39 +225,44 @@ export function forgetReferenceAnswers(
   settings.set(ANSWERS_KEY, { answered: kept(before.answered), named: kept(before.named) });
 }
 
-/** An entry the reference check may send, with the keys its model's answer is kept by. */
-export interface ReferenceCandidate extends ListedReference {
+/** An entry the reference check may send, with the keys its model's answers are kept by. */
+export interface ReferenceCandidate extends Pick<ParsedReference, "texts" | "shaped"> {
+  blockId: string;
   /** Each of its Blocks' `blockTextKey` as it reads now. */
   keys: readonly string[];
-  shaped: boolean;
 }
 
 /** Every entry of `blocks`' reference lists the reference check may send, in order. */
 export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
-  const texts = new Map(blocks.map((block) => [block.id, block.text]));
-  return parsedReferences(blocks).entries.flatMap(({ blockIds, text, checkable, shaped }) => {
-    const [blockId] = blockIds;
-    const keys = blockIds.map((id) => blockTextKey(id, texts.get(id) ?? ""));
-    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys }] : [];
-  });
+  const words = new Map(blocks.map((block) => [block.id, block.text]));
+  return parsedReferences(blocks)
+    .entries.filter(mayBeSent)
+    .flatMap(({ blockIds, texts, shaped }) => {
+      const [blockId] = blockIds;
+      const keys = blockIds.map((id) => blockTextKey(id, words.get(id) ?? ""));
+      return blockId === undefined ? [] : [{ blockId, texts, shaped, keys }];
+    });
 }
 
 /**
- * The entries the reference check sends (#4382): each the model named, every one of its Blocks by
- * the words it was shown; where the model has no answer about all of them as they read, each whose
- * shape is an entry's, so no line goes out by its place alone. `withheld`: how many of those with
- * no answer it doesn't send, any of which may be an entry.
+ * The entries the reference check sends (#4382): each whose first Block the model named, with the
+ * Blocks straight after it up to one it didn't, by the words it was shown; where the model has no
+ * answer about one of those as it reads, each whose shape is an entry's, so no line goes out by its
+ * place alone. `withheld`: how many of those with no answer it doesn't send, any of which may be an
+ * entry.
  */
 export function referencesToSend(
   candidates: readonly ReferenceCandidate[],
-  answers: ReferenceAnswers,
+  { answered, named }: ReferenceAnswers,
 ): { references: ListedReference[]; withheld: number } {
-  const all = (keys: readonly string[], of: ReadonlySet<string>) => keys.every((k) => of.has(k));
   let withheld = 0;
-  const sent = candidates.filter(({ keys, shaped }) => {
-    if (all(keys, answers.answered)) return all(keys, answers.named);
-    if (!shaped) withheld += 1;
-    return shaped;
+  const references = candidates.flatMap(({ blockId, keys, texts, shaped }) => {
+    const own = upTo(keys, (key) => answered.has(key) && !named.has(key));
+    const text = wordsOf(texts, own.length);
+    if (!isCheckable(text)) return [];
+    const known = own.every((key) => answered.has(key));
+    if (!known && !shaped) withheld += 1;
+    return (known ? own.every((key) => named.has(key)) : shaped) ? [{ blockId, text }] : [];
   });
-  return { references: sent.map(({ blockId, text }) => ({ blockId, text })), withheld };
+  return { references, withheld };
 }

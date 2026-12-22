@@ -76,8 +76,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(3);
   });
 
-  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits has the whole entry checked; fails_when=a wrapped entry counts twice, part of an entry is left out while the rest is checked, or an entry checked still counts
-  test("a wrapped entry counts once with all its lines; a line the model omits checks the entry", async () => {
+  // protects=a wrapped entry is one entry with its lines when the model names them all, and a line it omits is checked alone; fails_when=a wrapped entry counts twice, or a line the model didn't name goes unchecked
+  test("a wrapped entry counts once with all its lines; a line the model omits is checked", async () => {
     const wrapped = [
       "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:",
       "Springer,",
@@ -92,12 +92,12 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     const omitted = await checkFile(paragraphs, (asked) =>
       every(asked.filter(({ text }) => text !== "Springer,")),
     );
-    expect(omitted.checked).toEqual([...PROSE, ...wrapped.slice(0, 2)]);
-    expect(omitted.leftOut).toBe(2);
+    expect(omitted.checked).toEqual([...PROSE, "Springer,"]);
+    expect(omitted.leftOut).toBe(3);
   });
 
-  // protects=an entry is proposed whole or not at all: one that goes on into a Block longer than the model is shown is checked with it, and one that goes on into a short Block is left out with it, counted once; fails_when=part of an entry is left out while the rest is checked, or the count misses an entry left out
-  test("an entry going on into another Block is left out whole or checked whole", async () => {
+  // protects=an entry that goes on into a short Block is left out with it, counted once, and a Block after it longer than the model is shown is checked whatever the model says; fails_when=a Block the model saw only in part is left out, or the count misses an entry left out
+  test("an entry going on into another Block is left out with it, but for a long one", async () => {
     const middle = "[2] Bhatia, B. (2004). Harbour Dredging Survey.";
     const goingOn = (times: number) =>
       `journal of maritime sediment transport${", records of the northern quays".repeat(times)}, 8(1), 10-22.`;
@@ -114,16 +114,17 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(whole.checked).toEqual(PROSE);
     expect(whole.leftOut).toBe(3);
 
-    const none = await listed(long);
-    // Asked about for the lookup alone (#4382), with all its words, as long Blocks are shown: it is
-    // checked all the same.
-    expect(none.asked).toEqual([
+    const part = await listed(long);
+    // Asked about for the lookup alone (#4382), as long Blocks are shown: it is checked all the same.
+    expect(part.asked).toEqual([
       ALDRIDGE,
-      expect.stringMatching(/^\[2\] Bhatia.* … .*10-22\.$/),
+      middle,
+      expect.stringMatching(/^journal of maritime.* … .*10-22\.$/),
       COLE,
     ]);
-    expect(none.checked).toEqual([...PROSE, middle, long]);
-    expect(none.leftOut).toBe(2);
+    expect(part.checked).toEqual([...PROSE, long]);
+    expect(part.leftOut).toBe(3);
+    expect(part.toSend).toEqual([ALDRIDGE, `${middle} ${long}`, COLE]);
   });
 
   // protects=two short entries in one Block are asked about once and left out together, each counted; fails_when=the Block is asked about twice
@@ -170,7 +171,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(leftOut).toBe(2);
   });
 
-  // protects=a sentence that is a paragraph of its own between two entries is checked though the model names every line it is asked about, and the entries beside it are still left out; fails_when=it goes unchecked with the entry before it, or the card's count is off
+  // protects=a sentence that is a paragraph of its own between two entries, which the model doesn't name, is checked, and the entries beside it are still left out, counted and sent without its words; fails_when=it goes unchecked with the entry before it, the card's count is off, or the entry before it is neither checked nor looked up
   test.each([
     [
       "English",
@@ -188,16 +189,19 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     "a sentence between two entries is checked (%s)",
     async (_, before, [first, second], sentences) => {
       for (const sentence of sentences) {
-        const { checked, marked, leftOut } = await checkFile(
-          [...before, first, sentence, second],
-          every,
-        );
+        const { checked, marked, leftOut, toSend } = await checkFile([
+          ...before,
+          first,
+          sentence,
+          second,
+        ]);
         const judged = [...before.filter((line) => !line.startsWith("#")), sentence];
-        expect({ sentence, checked, marked, leftOut }).toEqual({
+        expect({ sentence, checked, marked, leftOut, toSend }).toEqual({
           sentence,
           checked: judged,
           marked: judged,
           leftOut: 2,
+          toSend: [first, second],
         });
       }
     },
@@ -238,9 +242,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
           lines,
           asked: expect.arrayContaining([ALDRIDGE, BHATIA]),
         });
-        expect(
-          asked.every((each) => each !== "Thanks." && lines.some((line) => line === each)),
-        ).toBe(true);
+        expect(asked.every((each) => lines.some((line) => line === each))).toBe(true);
         expect({ lines, checked }).toEqual({ lines, checked: [...PROSE, ...after] });
         expect(leftOut).toBe(2);
       }
@@ -311,8 +313,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(counts(none)).toEqual([...counts(run), ...counts(run)]);
   });
 
-  // protects=a sentence of the body repeated between two entries is checked in both places, whether or not the model names it; fails_when=one copy is left out
-  test("a sentence of the body repeated inside the list is checked in both places", async () => {
+  // protects=a sentence of the body repeated inside the list's run is left out there only when the model names it, and its copy in the body is checked either way; fails_when=leaving the copy in the list out skips the body's copy
+  test("a sentence of the body repeated inside the list is left out there alone", async () => {
     const said = "Sea levels at Berth 1 rose 4 cm in 2025.";
     const paragraphs = [
       "# Harbour report",
@@ -326,7 +328,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     ];
     const named = await checkFile(paragraphs, every);
     expect(named.asked).toContain(said);
-    expect(named.drawn.filter((line) => line === said)).toEqual([said, said]);
+    expect(named.drawn.filter((line) => line === said)).toEqual([said]);
     const notNamed = await checkFile(paragraphs);
     expect(notNamed.drawn.filter((line) => line === said)).toEqual([said, said]);
   });

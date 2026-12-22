@@ -234,16 +234,19 @@ async function harbour(
 }
 
 /** What a Note's or file's check left: the card's count, the sentences it counts and the marks. */
-function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
+export function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
   const root = readMind(client);
   const skipped = mindCheckOf(client.doc)?.skipped ?? [];
+  const { references, withheld } = referencesToSend(
+    referenceCandidatesOf(listBlocksOf(client.blocks)),
+    readReferenceAnswers(client.doc),
+  );
   return {
     leftOut: referencesLeftOutOf(root, skipped),
     /** The lines the card says may be references and aren't sent: those the model didn't answer about. */
-    withheld: referencesToSend(
-      referenceCandidatesOf(listBlocksOf(client.blocks)),
-      readReferenceAnswers(client.doc),
-    ).withheld,
+    withheld,
+    /** The entries Check references would send. */
+    toSend: references.map(({ text }) => text),
     /** The sentences the card counts, those the check left out aside, with no mark shown. */
     counted: sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
       ({ text }) => text,
@@ -287,7 +290,7 @@ export async function checkFile(
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const client = await connectToFileCheck(core, report.id);
     await client.settled();
-    const { leftOut, counted, marked, withheld } = countsOf(client);
+    const { leftOut, counted, marked, withheld, toSend } = countsOf(client);
     const looked = services ? await core.checkReferences(ends[0]?.mindId ?? "") : null;
     /** The paragraphs, headings aside, a sentence of which the model judged or carries a mark. */
     const judged = (texts: readonly string[]) =>
@@ -306,6 +309,7 @@ export async function checkFile(
       leftOut,
       counted,
       withheld,
+      toSend,
       /** The entries the reference check listed, as the User sees them. */
       lookedUp:
         looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],

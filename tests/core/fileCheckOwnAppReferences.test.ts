@@ -5,8 +5,6 @@
  * (#4244). Through the core's public interface, with a scripted own-app MCP client.
  */
 
-import { randomUUID } from "node:crypto";
-import { EditorState } from "@tiptap/pm/state";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import type { AgentCheckTask, AgentReported } from "../../src/core/agents/access";
@@ -16,24 +14,21 @@ import {
   CONTENT_SCHEMA_VERSION_KEY,
   MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
-import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
-import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { translate } from "../../src/shared/i18n";
-import { mindCheckOf } from "../../src/shared/mindCheck";
 import { writeVerification } from "../../src/shared/verification";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind } from "../helpers/mindClient";
-import { heading, note, readMind, writeMind } from "../helpers/minds";
+import { heading, note, writeMind } from "../helpers/minds";
 import { BETWEEN, ZH_BETWEEN } from "../helpers/referenceListCases";
 import {
   ALDRIDGE,
   type Answer,
   BHATIA,
   COLE,
+  countsOf,
   every,
   LOG,
   longSentence,
@@ -74,6 +69,8 @@ interface OwnAppOptions {
     abandon: () => void;
     /** Takes the Note's page again, reporting nothing. */
     draw: () => Promise<AgentCheckTask>;
+    /** The User asks for every sentence again, and the model takes its first page alone. */
+    beginAgain: () => Promise<AgentCheckTask>;
     /** The User asks for every sentence again, and the model checks them all, answering so. */
     checkAgain: (answer: Answer) => Promise<void>;
   }) => Promise<void>;
@@ -194,6 +191,13 @@ async function checkFileFromOwnApp(
       return res.data as AgentCheckTask;
     };
 
+    /** The next page that gives a sentence, past one of rules alone. */
+    const nextPage = async () => {
+      let fresh = await drawFresh();
+      while (fresh.sentences.length === 0 && fresh.more) fresh = await drawFresh(fresh.task);
+      return fresh;
+    };
+
     const checkOnce = async (answer: Answer) => {
       let page: AgentCheckTask = await drawFresh();
       for (let round = 0; round < 60; round += 1) {
@@ -218,10 +222,14 @@ async function checkFileFromOwnApp(
             abandon: () => {
               abandoned = true;
             },
-            draw: async () => {
-              let fresh = await drawFresh();
-              while (fresh.sentences.length === 0 && fresh.more)
-                fresh = await drawFresh(fresh.task);
+            draw: nextPage,
+            beginAgain: async () => {
+              await askForCheck();
+              again = true;
+              const fresh = await nextPage();
+              again = false;
+              late = true;
+              await askForCheck();
               return fresh;
             },
             checkAgain: async (other) => {
@@ -304,13 +312,7 @@ async function checkFileFromOwnApp(
     await checkOnce(answer);
 
     await client.settled();
-    const root = readMind(client);
-    const skipped = mindCheckOf(client.doc)?.skipped ?? [];
-    const leftOut = referencesLeftOutOf(root, skipped);
-    const counted = sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
-      ({ text }) => text,
-    );
-    const marked = claimSpans(root, null).map(({ sentence }) => sentence.text);
+    const { leftOut, counted, marked, withheld, toSend } = countsOf(client);
     const looked = services ? await core.checkReferences(mindId) : null;
     const judged = (texts: readonly string[]) =>
       paragraphs.filter(
@@ -325,6 +327,8 @@ async function checkFileFromOwnApp(
       marked: judged(marked),
       leftOut,
       counted,
+      withheld,
+      toSend,
       lookedUp:
         looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],
       sent: (services?.requests ?? []).map(({ path }) =>
@@ -336,6 +340,15 @@ async function checkFileFromOwnApp(
     await agent.close();
     core.close();
     await services?.close();
+  }
+}
+
+/** Gives the Note's paragraph that holds `said` the words `text`, as the User would. */
+function rewrite(blocks: Y.XmlFragment, said: string, text: string): void {
+  for (const child of blocks.toArray()) {
+    if (!(child instanceof Y.XmlElement) || !child.toString().includes(said)) continue;
+    child.delete(0, child.length);
+    child.insert(0, [new Y.XmlText(text)]);
   }
 }
 
@@ -446,8 +459,8 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(run.leftOut).toBe(2);
   });
 
-  // protects=a wrapped 3-entry list counts as 3 when named whole, and omitting one Block of a wrapped entry checks that entry whole; fails_when=wrapped entries miscount or leave half an entry unjudged
-  test("wrapped reference list stays 3 entries; omitting one line checks that entry whole", async () => {
+  // protects=a wrapped 3-entry list counts as 3, and a Block of a wrapped entry the model omits is checked alone; fails_when=wrapped entries miscount, or the omitted Block goes unjudged
+  test("wrapped reference list stays 3 entries; an omitted line is checked", async () => {
     const wrapped = [
       "Cole, M. (2019). Widgets and the tide. In: Journal of Maritime",
       "Springer,",
@@ -465,8 +478,8 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
       ["# Harbour report", ...PROSE, "# References", ...wrapped],
       (asked) => every(asked.filter(({ text }) => text !== "Springer,")),
     );
-    expect(partial.checked).toEqual([...PROSE, ...wrapped.slice(0, 2)]);
-    expect(partial.leftOut).toBe(2);
+    expect(partial.checked).toEqual([...PROSE, "Springer,"]);
+    expect(partial.leftOut).toBe(3);
   });
 
   // protects=abandoning a page before reporting forgets its asked entries so the next check_mind_yourself asks again; fails_when=abandoned entries are skipped or never re-asked
@@ -494,14 +507,7 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
       {
         editableNote: true,
         beforeFirstReport: async ({ edit }) => {
-          await edit((blocks) => {
-            for (const child of blocks.toArray()) {
-              if (child instanceof Y.XmlElement && child.toString().includes("Bhatia")) {
-                child.delete(0, child.length);
-                child.insert(0, [new Y.XmlText(`${BHATIA} ${added}`)]);
-              }
-            }
-          });
+          await edit((blocks) => rewrite(blocks, "Bhatia", `${BHATIA} ${added}`));
         },
       },
     );
@@ -518,14 +524,7 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
       {
         editableNote: true,
         beforeFirstReport: async ({ edit }) => {
-          await edit((blocks) => {
-            for (const child of blocks.toArray()) {
-              if (child instanceof Y.XmlElement && child.toString().includes("511 vessels")) {
-                child.delete(0, child.length);
-                child.insert(0, [new Y.XmlText(updated)]);
-              }
-            }
-          });
+          await edit((blocks) => rewrite(blocks, "511 vessels", updated));
         },
       },
     );
@@ -651,28 +650,31 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(run.leftOut).toBe(3);
   });
 
-  // protects=a sentence too long for any page, added while a list still waits, doesn't end the check: the page it leaves empty gives the entries instead; fails_when=the model is told nothing is left while entries are neither asked about nor judged
-  test("a sentence too long for any page, added while the list waits, doesn't end the check", async () => {
+  // protects=a sentence that grows too long for any page while a list still waits doesn't end the check: the page it leaves empty gives the entries instead, and the model is told of it; fails_when=the model is told nothing is left while entries are neither asked about nor judged, or isn't told of the sentence
+  test("a sentence grown too long for any page while the list waits doesn't end the check", async () => {
     const entries = longEntriesOf(300);
+    const said = "Berth 9 was dredged in May.";
     const fresh: AgentCheckTask[] = [];
-    const run = await checkFileFromOwnApp(["# References", ...entries], reader, {
-      client: "cursor",
-      editableNote: true,
-      reportOf: (page) => !page.references,
-      beforeFirstReport: async ({ edit, draw }) => {
-        await edit((blocks) => {
-          const added = new Y.XmlElement("paragraph");
-          added.setAttribute("id", randomUUID());
-          added.insert(0, [new Y.XmlText(longSentence(150_000))]);
-          blocks.insert(blocks.length, [added]);
-        });
-        fresh.push(await draw());
+    const run = await checkFileFromOwnApp(
+      ["# References", ...entries, "# Appendix", said],
+      reader,
+      {
+        client: "cursor",
+        editableNote: true,
+        reportOf: (page) => !page.references,
+        beforeFirstReport: async ({ edit, draw }) => {
+          await edit((blocks) => rewrite(blocks, said, longSentence(150_000)));
+          fresh.push(await draw());
+        },
       },
-    });
+    );
     const judged = entries.filter((entry) => run.drawn.some((line) => entry.startsWith(line)));
     expect(run.asked.length).toBeGreaterThan(0);
     expect(run.asked.length).toBeLessThan(entries.length);
     expect(fresh[0]?.sentences.length).toBeGreaterThan(0);
+    expect(fresh[0]?.more).toContain(
+      translate("en", "agents.check.sentenceTooLong.one", { count: 1 }),
+    );
     expect(run.leftOut + judged.length).toBe(entries.length);
   }, 60_000);
 
@@ -685,6 +687,31 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     );
     expect(run.marked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
     expect(run.leftOut).toBe(0);
+  });
+
+  // protects=a late report's answer still counts for the entries a check begun since hasn't asked about, each by the number its page gave it; fails_when=one entry asked about since makes the whole answer none, and the others are checked for it
+  test("a late answer still leaves out the entries no later check asked about", async () => {
+    const entries = longEntriesOf(36);
+    let since: readonly string[] = [];
+    const run = await checkFileFromOwnApp(
+      ["# Harbour report", ...PROSE, "# References", ...entries],
+      reader,
+      {
+        editableNote: true,
+        beforeFirstReport: async ({ edit, beginAgain }) => {
+          await edit((blocks) => {
+            const added = new Y.XmlElement("paragraph");
+            added.insert(0, [new Y.XmlText(longSentence(5_000))]);
+            blocks.insert(0, [added]);
+          });
+          since = ((await beginAgain()).references ?? []).map(({ text }) => text);
+        },
+      },
+    );
+    expect(run.asked).toEqual(entries);
+    expect(since.length).toBeGreaterThan(0);
+    expect(since.length).toBeLessThan(entries.length);
+    expect(run.leftOut).toBe(entries.length - since.length);
   });
 
   // protects=a late report's verdicts never mark lines a later check left out: a line is judged or left out, never both; fails_when=an entry counts as left out and carries a mark
@@ -741,7 +768,7 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     expect(bodyCopy.drawn.some((line) => ALDRIDGE.includes(line))).toBe(true);
   });
 
-  // protects=a sentence that is a paragraph of its own between two entries is checked though the model names every line it is asked about, and the entries beside it are still left out; fails_when=it goes unchecked with the entry before it, or the card's count is off
+  // protects=a sentence that is a paragraph of its own between two entries, which the model doesn't name, is checked, and the entries beside it are still left out, counted and sent without its words; fails_when=it goes unchecked with the entry before it, the card's count is off, or the entry before it is neither checked nor looked up
   test.each([
     [
       "English",
@@ -759,16 +786,19 @@ describe("a file checked from an AI's own app leaves its reference list out (#42
     "a sentence between two entries is checked (%s)",
     async (_, before, [first, second], sentences) => {
       for (const sentence of sentences) {
-        const { checked, marked, leftOut } = await checkFileFromOwnApp(
-          [...before, first, sentence, second],
-          every,
-        );
+        const { checked, marked, leftOut, toSend } = await checkFileFromOwnApp([
+          ...before,
+          first,
+          sentence,
+          second,
+        ]);
         const judged = [...before.filter((line) => !line.startsWith("#")), sentence];
-        expect({ sentence, checked, marked, leftOut }).toEqual({
+        expect({ sentence, checked, marked, leftOut, toSend }).toEqual({
           sentence,
           checked: judged,
           marked: judged,
           leftOut: 2,
+          toSend: [first, second],
         });
       }
     },

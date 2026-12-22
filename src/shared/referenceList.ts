@@ -124,10 +124,8 @@ export interface ParsedReference {
   blockIds: string[];
   /** Which list it is in, by the headings that start one. */
   list: number;
-  /** Its words, its Blocks' joined. */
-  text: string;
-  /** Whether the reference check may look it up: neither a web page nor too short to find. */
-  checkable: boolean;
+  /** What each of `blockIds` holds of it, in the same order. */
+  texts: string[];
   /** Whether its shape is an entry's too, as `byShape` reads it. */
   shaped: boolean;
 }
@@ -204,8 +202,8 @@ const shapedAsEntry = (text: string) =>
   ([DOI_IN_TEXT, ARXIV_IN_TEXT, WEB_ADDRESS].some((mark) => mark.test(text)) ||
     hasEntryParts(joinBrokenDoi(text)));
 
-/** A web page, which Crossref doesn't hold, would read as "not found". */
-function isCheckable(reference: string): boolean {
+/** A web page, which Crossref doesn't hold, would read as "not found", as would too few words. */
+export function isCheckable(reference: string): boolean {
   if (doiOf(reference) || arxivOf(reference)) return true;
   if (WEB_ADDRESS.test(reference)) return false;
   return titleWords(reference).length >= MIN_WORDS;
@@ -214,6 +212,7 @@ function isCheckable(reference: string): boolean {
 interface Part {
   blockId: string;
   heading: boolean;
+  numbered: boolean;
   text: string;
 }
 
@@ -224,7 +223,12 @@ function partsOf(blocks: readonly ListBlock[]): Part[] {
     return parts
       .map((part) => part.trim())
       .filter(Boolean)
-      .map((part) => ({ blockId: block.id, heading: block.heading, text: part }));
+      .map((part) => ({
+        blockId: block.id,
+        heading: block.heading,
+        numbered: block.numbered === true,
+        text: part,
+      }));
   });
 }
 
@@ -361,6 +365,7 @@ export const checkableReferences = (blocks: readonly ListBlock[]): ListedReferen
 /**
  * The entries the reference check reads, in order, and the Blocks that hold anything else as
  * well: a heading, words no entry was read from, or an entry its shape doesn't confirm (#4244).
+ * An entry ends before a Block that opens a numbered list's item.
  */
 export function parsedReferences(blocks: readonly ListBlock[]): {
   entries: ParsedReference[];
@@ -368,15 +373,29 @@ export function parsedReferences(blocks: readonly ListBlock[]): {
 } {
   const { parts, entries } = referenceEntries(blocks);
   const shaped = new Set(byShape(entries));
-  const read = new Set([...shaped].flatMap((entry) => entry.parts));
+  const ownParts = (entry: Entry): number[] => {
+    const end = entry.parts.findIndex((at) => {
+      const part = parts[at];
+      return part?.numbered && part.blockId !== entry.blockId;
+    });
+    return end < 0 ? entry.parts : entry.parts.slice(0, end);
+  };
+  const read = new Set([...shaped].flatMap(ownParts));
   return {
-    entries: entries.map((entry) => ({
-      blockIds: [...new Set(entry.parts.map((at) => parts[at]?.blockId ?? entry.blockId))],
-      list: entry.list,
-      text: entry.text,
-      checkable: isCheckable(entry.text),
-      shaped: shaped.has(entry),
-    })),
+    entries: entries.map((entry) => {
+      const texts = new Map<string, string>();
+      for (const at of ownParts(entry)) {
+        const { blockId = entry.blockId, text = "" } = parts[at] ?? {};
+        const before = texts.get(blockId);
+        texts.set(blockId, before === undefined ? text : `${before} ${text}`);
+      }
+      return {
+        blockIds: [...texts.keys()],
+        list: entry.list,
+        texts: [...texts.values()],
+        shaped: shaped.has(entry),
+      };
+    }),
     other: new Set(
       parts.filter((part, at) => isHeading(part) || !read.has(at)).map((part) => part.blockId),
     ),
