@@ -131,7 +131,10 @@ for (const { language, heading, box, source } of CASES) {
       const note = frontMind(window);
       await expect(note.getByTestId("mind-editor")).toContainText(box[2]);
       await expect(noteCheck(window)).toHaveAttribute("title", count);
-      await expect(note.getByTestId("claim-mark")).toHaveCount(1);
+      const kept = (check: string) =>
+        note.locator(`[data-testid="claim-mark"][data-check="${check}"]`);
+      await expect(kept("contradicted")).toHaveText(box[0]);
+      await expect(kept("supported")).toHaveText([box[1], box[2]]);
     } finally {
       await app.close();
     }
