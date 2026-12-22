@@ -60,7 +60,7 @@ export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAddedWordFile(ids);
   if (!file || ids.size === 1) return null;
   return (
-    <span className="-ml-1 flex">
+    <span className="-mb-1 -ml-1 flex">
       <CheckButton file={file} ids={ids} named />
     </span>
   );
