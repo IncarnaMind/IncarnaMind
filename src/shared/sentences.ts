@@ -22,8 +22,10 @@ export interface SentenceSpan {
 
 const isSpace = (char: string | undefined) => char !== undefined && /\s/u.test(char);
 
-/** Holds a letter or a digit: a stray mark or a lone Citation isn't a sentence. */
-/** A browser's PDF writes some Chinese characters as radicals, which are Han but not letters. */
+/**
+ * Holds a letter or a digit: a stray mark or a lone Citation isn't a sentence. A browser's PDF
+ * writes some Chinese characters as radicals, which are Han but not letters.
+ */
 export const hasWords = (text: string) => /[\p{L}\p{N}\p{Script=Han}]/u.test(text);
 
 /** A title or an abbreviation the segmenter takes for a sentence's end: "Mr. Smith", "Fig. 2". */
