@@ -5,6 +5,8 @@ export const messages = {
   "unreadPlaces.control.one": "1 content control",
   "unreadPlaces.endnote": "{count} endnotes",
   "unreadPlaces.endnote.one": "1 endnote",
+  "unreadPlaces.equation": "{count} sentences with an equation",
+  "unreadPlaces.equation.one": "1 sentence with an equation",
   "unreadPlaces.field": "{count} fields",
   "unreadPlaces.field.one": "1 field",
   "unreadPlaces.footnote": "{count} footnotes",

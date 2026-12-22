@@ -2,14 +2,16 @@ import { CALCULATED_FIGURE_NODE, CITATION_NODE, WORD_ATOM_NODE } from "../core/a
 import type { NodeJSON } from "./blockJson";
 import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { INLINE_NODE } from "./sentences";
-import { wordAtomInSentence } from "./wordFiles";
+import { readWordAtom, wordAtomInSentence } from "./wordFiles";
 
 export interface InlineAtom {
   kind: "atom";
   /** The words a check reads for it. */
   shown?: string;
-  /** Its words are a Word file's, which no check's mark can stand on (#4978). */
+  /** Its words are a node's, a Word file's or an equation's, which no check's mark can stand on (#4978). */
   word?: true;
+  /** It says something no words here say, so its sentence can't be read (#4978). */
+  hole?: true;
   from: number;
   to: number;
 }
@@ -29,7 +31,14 @@ export function atomPiece(
     const figure = readCalculatedFigureEvidence(attributes);
     return { kind: "atom", ...place, ...(figure && { shown: figure.figure.shown }) };
   }
-  const words = name === WORD_ATOM_NODE ? wordAtomInSentence(attributes) : null;
+  if (name === "inlineMath" && typeof attributes.latex === "string") {
+    // Without the spaces a sentence would end at.
+    const latex = attributes.latex.trim().replace(/([.!?])\s+/g, "$1");
+    return { kind: "atom", ...place, shown: latex && `$${latex}$`, word: true };
+  }
+  if (name !== WORD_ATOM_NODE) return { kind: "atom", ...place };
+  if (readWordAtom(attributes).kind === "equation") return { kind: "atom", ...place, hole: true };
+  const words = wordAtomInSentence(attributes);
   return { kind: "atom", ...place, ...(words !== null && { shown: words, word: true }) };
 }
 

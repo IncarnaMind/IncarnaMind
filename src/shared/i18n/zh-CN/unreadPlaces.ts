@@ -7,6 +7,8 @@ export const messages = {
   "unreadPlaces.control.one": "1 个内容控件",
   "unreadPlaces.endnote": "{count} 条尾注",
   "unreadPlaces.endnote.one": "1 条尾注",
+  "unreadPlaces.equation": "{count} 个含公式的句子",
+  "unreadPlaces.equation.one": "1 个含公式的句子",
   "unreadPlaces.field": "{count} 个域",
   "unreadPlaces.field.one": "1 个域",
   "unreadPlaces.footnote": "{count} 条脚注",

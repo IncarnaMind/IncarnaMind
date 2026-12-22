@@ -193,6 +193,35 @@ describe("what a check doesn't read", () => {
     expect(part(parts, "word/document.xml").match(/<w:sdt>/gu)).toHaveLength(4);
   });
 
+  // protects=an equation the app holds as text is asked in its sentence, and a sentence with one it can't read is named and never asked (#4978); fails_when=a sentence is asked with a hole where its equation is, or it goes unnamed
+  test("an equation is read with its sentence, or the sentence is named", async () => {
+    const equation = (...runs: string[]) =>
+      `<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">${runs
+        .map((words) => `<m:r><m:t>${words}</m:t></m:r>`)
+        .join("")}</m:oMath>`;
+    const { core, files, coast, checked, asked } = await checkedFilesCore(
+      "The wave height is h=2 metres.",
+      () => "supported",
+    );
+    const { check } = await checked(
+      await writeSourceFile(
+        files,
+        "Report.docx",
+        wordFile({
+          body: [
+            paragraph(`${run("The wave height is ")}${equation("h=2")}${run(" metres.")}`),
+            // The same equation written another way is kept as the file has it.
+            paragraph(`${run("The swell is ")}${equation("h", "=2")}${run(" metres.")}`),
+          ].join(""),
+        }),
+      ),
+    );
+    expect(asked.sentences).toEqual(["The wave height is $h=2$ metres."]);
+    const file = await countsOf(core, check, check.targetId, coast.id);
+    expect(file.health.toCheck).toEqual([]);
+    expect(stateShown(file, "en").parts).toContain("Not read: 1 sentence with an equation");
+  });
+
   // protects=a check made when a control's value was a hole in its sentence no longer stands: the sentence asks for a check again (#4978); fails_when=a verdict on words the sentence doesn't say still shows
   test("a result on a sentence with a hole no longer stands", async () => {
     const { core, files, coast, checked } = await checkedFilesCore(

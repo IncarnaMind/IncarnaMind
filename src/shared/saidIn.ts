@@ -17,7 +17,7 @@ const NOT_FIGURES = new RegExp(
   ].join("|"),
   "giu",
 );
-const ENDS_A_SENTENCE = /[.!?。！？؟।…]["'”’»)\]」』）]*$/u;
+export const ENDS_A_SENTENCE = /[.!?。！？؟।…]["'”’»)\]」』）]*$/u;
 /** Letters and digits enough to say something: "Approx." and "是。" say nothing alone. */
 const LEAST_WORDS = 3;
 const LEAST_CHARACTERS = 6;

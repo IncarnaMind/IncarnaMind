@@ -74,4 +74,28 @@ describe("the places a check doesn't read", () => {
       ),
     ).toEqual(["change"]);
   });
+
+  // protects=a sentence with an equation no words stand for is named once, wherever the equation is in it, and only that sentence (#4978); fails_when=a sentence asked with a hole goes unnamed, or the sentence beside it is named too
+  test("a sentence with an equation that has no words is named", () => {
+    const equation = atom("equation", "");
+    const named = (...content: NodeJSON[]) => {
+      const blocks = new Y.Doc().getXmlFragment("blocks");
+      blocks.insert(0, [createElement(paragraph(...content))]);
+      return unreadPlacesIn(blocks).map(({ kind, words }) => [kind, words]);
+    };
+    expect(
+      named(text("It fell in May. The toll is "), equation, text(" times "), equation, text(".")),
+    ).toEqual([["equation", "The toll is"]]);
+    expect(named(text("It fell in May. "), equation, text(" is the toll now."))).toEqual([
+      ["equation", "is the toll now."],
+    ]);
+    expect(named(text("It fell in May. "), equation)).toEqual([]);
+    expect(named(equation)).toEqual([]);
+    expect(named(text("where "), equation)).toEqual([]);
+    expect(named(text("The toll is given by "), equation)).toEqual([
+      ["equation", "The toll is given by"],
+    ]);
+    const written = { type: "inlineMath", attrs: { latex: "t = 1. 2" } };
+    expect(named(text("The toll is "), written, text(" times higher."))).toEqual([]);
+  });
 });
