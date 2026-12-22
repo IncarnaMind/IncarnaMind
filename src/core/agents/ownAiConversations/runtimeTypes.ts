@@ -84,8 +84,6 @@ export interface Live {
   told(): void;
   /** Keeps each request sent meanwhile that its AI hadn't taken as never sent. */
   unsent(): boolean;
-  /** Updates a settled reply's cached `checkDoc` while the conversation's run is still live. */
-  checkDocSaved(turnId: string, bytes: Uint8Array): void;
   /** Finalized steps, active duration, and reading coverage for the active turn if the run throws. */
   runRecord(): TurnRunRecord | undefined;
   /** Landed Note changes for the active turn, carried when `converse()` throws unexpectedly. */
