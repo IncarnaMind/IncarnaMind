@@ -1,7 +1,5 @@
-import { execFile } from "node:child_process";
 import { chmod, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { expectDocumentCount, expectDocumentFileStatus, openDocumentFromAll } from "./all";
@@ -203,16 +201,9 @@ async function cancelPicker(app: ElectronApplication, control: Locator) {
     .toBe(1);
 }
 
-/** Windows keeps no write bit on a folder: there, everyone is denied adding files and folders to it. */
-async function refuseNewFiles(folder: string): Promise<void> {
-  if (process.platform === "win32") {
-    await promisify(execFile)("icacls", [folder, "/deny", "*S-1-1-0:(WD,AD)"]);
-    return;
-  }
-  await chmod(folder, 0o555);
-}
-
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
+  // Windows has no write bit on a folder, and its runner may write even where everyone is denied.
+  test.skip(process.platform === "win32", "No folder can be made read-only here.");
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
@@ -222,7 +213,7 @@ test("an export that can't be saved says why in the Mind, and Change output loca
 
   const readOnly = join(sources, "readonly");
   await mkdir(readOnly);
-  await refuseNewFiles(readOnly);
+  await chmod(readOnly, 0o555);
   await useOutputLocation(window, readOnly);
   await interceptShowItemInFolder(app);
   await exportFromMenu(window);
