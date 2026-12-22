@@ -5,6 +5,7 @@
  * made. A check is reached by its target id, `file:<id>`, which never collides with a Note's id.
  */
 import * as Y from "yjs";
+import { FILE_CHECK_PREFIX, isFileCheckTarget } from "../../../shared/fileCheckTarget";
 import { type CheckedItemVersion, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../api";
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
@@ -12,12 +13,10 @@ import type { Database } from "../../storage/database";
 import { createYjsUpdateStore } from "../../storage/yjsUpdates";
 import { createFileCheckDocs, EMPTY_CHECK_DOC, KEPT_CHECK_DOCS } from "./fileCheckDocs";
 
-export const FILE_CHECK_PREFIX = "file:";
-
 export const fileTargetId = (checkId: string): string => `${FILE_CHECK_PREFIX}${checkId}`;
 
 export const fileCheckIdOf = (targetId: string): string | null =>
-  targetId.startsWith(FILE_CHECK_PREFIX) ? targetId.slice(FILE_CHECK_PREFIX.length) : null;
+  isFileCheckTarget(targetId) ? targetId.slice(FILE_CHECK_PREFIX.length) : null;
 
 /** What a check is of: a Document's version, by its content hash, or a Canvas's version. */
 export type CheckedItem = "document" | "canvas";

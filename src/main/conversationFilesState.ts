@@ -183,6 +183,14 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
     hasInvalidEntries = false;
   };
 
+  const drop = async (key: string): Promise<void> => {
+    const map = await load();
+    const next = new Map(map);
+    if (!next.delete(key) && !loadedCorrupt && !hasInvalidEntries) return;
+    await save(next);
+    loaded = next;
+  };
+
   return {
     get(key: string): Promise<RecordedConversationDir | null> {
       return serialize(async () => (await load()).get(key) ?? null);
@@ -264,13 +272,30 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       });
     },
 
-    delete(key: string): Promise<void> {
+    /** Counts idle time from `nowMs`; false when nothing is recorded, or a clear is pending. */
+    touch(key: string, nowMs: number): Promise<boolean> {
       return serialize(async () => {
         const map = await load();
-        const next = new Map(map);
-        if (!next.delete(key) && !loadedCorrupt && !hasInvalidEntries) return;
+        const entry = map.get(key);
+        if (!entry || entry.pendingClear) return false;
+        if ((entry.lastUsedAt ?? 0) >= nowMs) return true;
+        const next = new Map(map).set(key, { ...entry, lastUsedAt: nowMs });
         await save(next);
         loaded = next;
+        return true;
+      });
+    },
+
+    delete(key: string): Promise<void> {
+      return serialize(() => drop(key));
+    },
+
+    /** False, with the record kept, when a clear is pending for it. */
+    deleteUnlessPending(key: string): Promise<boolean> {
+      return serialize(async () => {
+        if ((await load()).get(key)?.pendingClear) return false;
+        await drop(key);
+        return true;
       });
     },
 

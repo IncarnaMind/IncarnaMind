@@ -552,6 +552,13 @@ export interface DocumentsCoreApi {
    */
   saveEmbeddingProvider(input: SaveEmbeddingProviderInput): Promise<EmbeddingSettings>;
   /**
+   * Keeps the model that still answers searches, instead of the one the switch `switchId` names
+   * (`EmbeddingRebuild.switchId`) builds. Chooses no service, so it allows nothing the User took
+   * back; does nothing once that switch is over or `canRevert` is false. Gives the settings as they
+   * are then.
+   */
+  cancelEmbeddingSwitch(switchId: string): Promise<EmbeddingSettings>;
+  /**
    * Embeds one fixed text, nothing of the User's. A cloud provider's
    * "embeddings" flow needs consent first, as for a chat provider's test.
    */
@@ -681,6 +688,7 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   downloadEmbeddingModel: true,
   getEmbeddingSettings: true,
   saveEmbeddingProvider: true,
+  cancelEmbeddingSwitch: true,
   testEmbeddingConnection: true,
   retryEmbedding: true,
   setLocalOnly: true,
