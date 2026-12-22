@@ -149,27 +149,16 @@ export function lookupWordCitations(
 }
 
 /**
- * The marks the saved file held that aren't among `present`, those it holds now. Which save a file
- * is isn't written in it, so it is taken to be the one with the fewest others: never more are said
- * to be gone than are.
+ * The marks the file was saved with, by the id it carries (./wordCitationFile); none for a file
+ * without one, or whose record was never kept: nothing is said to be gone from it.
  */
-export function marksGoneFromFile(db: Database, present: readonly string[]): string[] {
-  if (present.length === 0) return [];
-  const files = db.all<{ bookmarks_json: string }>(
-    `SELECT bookmarks_json FROM word_export_files
-     WHERE deleted_at IS NULL AND mind_id IN (
-       SELECT mind_id FROM word_export_citations
-       WHERE bookmark IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL)`,
-    [JSON.stringify(present)],
+export function marksOfSavedFile(db: Database, fileId: string | null): string[] {
+  if (fileId === null) return [];
+  const row = db.get<{ bookmarks_json: string }>(
+    "SELECT bookmarks_json FROM word_export_files WHERE file_id = ? AND deleted_at IS NULL",
+    [fileId],
   );
-  let fewest: string[] | null = null;
-  for (const file of files) {
-    const saved = new Set(parseStringList(file.bookmarks_json));
-    if (!present.every((name) => saved.has(name))) continue;
-    for (const name of present) saved.delete(name);
-    if (fewest === null || saved.size < fewest.length) fewest = [...saved];
-  }
-  return fewest ?? [];
+  return row ? parseStringList(row.bookmarks_json) : [];
 }
 
 export interface WordCitationMarkAllocator {

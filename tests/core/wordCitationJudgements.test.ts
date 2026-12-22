@@ -20,6 +20,7 @@ import { part, unzip } from "../helpers/docx";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind, writeMind } from "../helpers/minds";
 import {
+  changedEntries,
   citationNode,
   collectNodes,
   exportDocx,
@@ -450,6 +451,88 @@ describe("Every Citation lost in Word is counted (#4949)", () => {
       outOfReach: 0,
       tracked: 0,
     });
+    await core.close();
+  });
+
+  test("only the file's own record says a Citation is gone, whatever other saves held", async () => {
+    const { core, dataDir, survey, ledger, saved, reopened } = await setup();
+    const [full, , short] = three(survey, ledger);
+    if (!full || !short) throw new Error("Expected paragraphs");
+    const long = paragraph(text("The ledger is long."), citationNode(ledger, "9,931 crowns"));
+    const missing = async (bytes: Buffer) => reported((await reopened(bytes)).client)?.missing ?? 0;
+    const withoutShort = withoutParagraph("The ledger is short");
+
+    const { bytes: first, client, mindId } = await saved([full, short]);
+    writeMind(client, [full, short, long]);
+    const second = Buffer.from((await exportDocx(core, mindId)).data);
+    writeMind(client, [full, long]);
+    const third = Buffer.from((await exportDocx(core, mindId)).data);
+    for (const bytes of [first, second, third]) expect(await missing(bytes)).toBe(0);
+    expect(await missing(inDocument(first, withoutShort))).toBe(1);
+    // What is left is just what the third save held.
+    expect(await missing(inDocument(second, withoutShort))).toBe(1);
+    const emptied = inDocument(first, (xml) =>
+      withoutParagraph("The quay is full")(withoutShort(xml)),
+    );
+    expect(await missing(emptied)).toBe(2);
+
+    // The Note made from the file saves it with its own Citations as a file of its own.
+    const other = await reopened(inDocument(first, withoutShort));
+    expect(await missing(Buffer.from((await exportDocx(core, other.mindId)).data))).toBe(0);
+
+    queryDatabase(
+      dataDir,
+      "DELETE FROM word_export_files WHERE id = (SELECT id FROM word_export_files ORDER BY rowid LIMIT 1)",
+    );
+    expect(await missing(first)).toBe(0);
+    expect(await missing(inDocument(first, withoutShort))).toBe(0);
+    await core.close();
+  });
+
+  test("a file without an id of its own says nothing is gone", async () => {
+    const { core, survey, ledger, saved, reopened } = await setup();
+    const { bytes, client, mindId } = await saved(three(survey, ledger));
+    const own = part(unzip(bytes), "docProps/custom.xml");
+    expect(own).toMatch(/name="_im_file"><vt:lpwstr>[0-9a-f]{32}</);
+    const unnamed = rewritePart(bytes, "docProps/custom.xml", (xml) =>
+      xml.replace(/<property.*<\/property>/s, ""),
+    );
+    const cut = inDocument(unnamed, withoutParagraph("The ledger is short"));
+    expect(reported((await reopened(cut)).client)).not.toHaveProperty("missing");
+    // Saved again with the same Citations it is the same file, and without any it carries no id.
+    expect(
+      part(unzip(Buffer.from((await exportDocx(core, mindId)).data)), "docProps/custom.xml"),
+    ).toBe(own);
+    writeMind(client, [paragraph(text("The quay is full."))]);
+    expect(unzip((await exportDocx(core, mindId)).data).has("docProps/custom.xml")).toBe(false);
+    await core.close();
+  });
+
+  test("the id goes beside the properties a file has, and is left out once no Citation is", async () => {
+    const { core, survey, ledger, saved, reopened } = await setup();
+    const { bytes } = await saved(three(survey, ledger));
+    const client = `<op:property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="7" name="Client"><vt:lpwstr>Harbour &amp; Co</vt:lpwstr></op:property>`;
+    const withClient = rewritePart(
+      bytes,
+      "docProps/custom.xml",
+      (xml) =>
+        `${xml.slice(0, xml.indexOf("<Properties"))}<op:Properties xmlns:op="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${client}</op:Properties>`,
+    );
+    const again = await reopened(withClient);
+    const named = Buffer.from((await exportDocx(core, again.mindId)).data);
+    expect(changedEntries(withClient, named)).toEqual(["docProps/custom.xml"]);
+    expect(part(unzip(named), "docProps/custom.xml")).toContain(client);
+    expect(part(unzip(named), "docProps/custom.xml")).toMatch(/pid="8" name="_im_file"/);
+    const cut = inDocument(named, withoutParagraph("The ledger is short"));
+    const last = await reopened(cut);
+    expect(reported(last.client)).toMatchObject({ missing: 1 });
+    writeMind(last.client, [paragraph(text("The quay is full."))]);
+    const none = part(
+      unzip(Buffer.from((await exportDocx(core, last.mindId)).data)),
+      "docProps/custom.xml",
+    );
+    expect(none).toContain(client);
+    expect(none).not.toContain("_im_file");
     await core.close();
   });
 

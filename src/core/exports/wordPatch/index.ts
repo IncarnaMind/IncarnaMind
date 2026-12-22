@@ -545,11 +545,11 @@ export async function exportWordPatch(input: WordPatchInput): Promise<WordPatchR
     keptFurniture: keptFurniture(base.structure.blocks, current),
     furnitureParts: furnitureParts(base.structure.blocks, current),
   };
-  const data = await writer.write(deflateRawSync, checkWellFormed);
-  await citationTracker?.readBack(data);
+  const patched = await writer.write(deflateRawSync, checkWellFormed);
+  const data = (await citationTracker?.readBack(patched)) ?? patched;
   citationTracker?.commit();
   if (
-    writer.changedParts().length > 0 &&
+    (writer.changedParts().length > 0 || data !== patched) &&
     pkg.zip.names().some((name) => name.startsWith("_xmlsignatures/"))
   ) {
     report.notKept.push(signatureLoss);

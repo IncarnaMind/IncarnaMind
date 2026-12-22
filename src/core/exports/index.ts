@@ -962,7 +962,7 @@ export function createExports(deps: ExportsDependencies) {
             citationMarks,
           },
         ));
-        await citationMarks?.readBack(data);
+        if (citationMarks) data = await citationMarks.readBack(data);
         citationMarks?.commit();
       } else if (format === "html" || format === "share-page") {
         const [{ renderHtml }, drawn] = await Promise.all([

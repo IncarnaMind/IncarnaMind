@@ -12,6 +12,7 @@ import { openWordPackage, reviewOf } from "../documents/formats/docxPackage";
 import type { Logger } from "../logger";
 import type { Database } from "../storage";
 import { wordCitationPlaces } from "../wordCitationPlaces";
+import { citationFileId, citationFileIdOf, withCitationFileId } from "./wordCitationFile";
 import {
   canonicalCitationsJson,
   normalizeCitationBookmark,
@@ -29,10 +30,11 @@ export interface WordCitationTracker extends WordCitationMarkAllocator {
   ): void;
   /**
    * Reads the file written for the sentence each mark stands on, as opening it again will: the
-   * Note's own words can read otherwise in Word. Never throws: without it, the file's Citations
-   * come back without their judgements.
+   * Note's own words can read otherwise in Word. Returns the file to save, with the id its record
+   * goes by. Never throws: without a reading, the file's Citations come back without their
+   * judgements, and nothing is said to be gone from it.
    */
-  readBack(data: Uint8Array): Promise<void>;
+  readBack(data: Uint8Array): Promise<Uint8Array>;
   /**
    * Keeps the records once the file is written, unless the Note is gone for good. Never throws: a
    * refused write is logged, and the file's new marks read as unknown.
@@ -106,6 +108,36 @@ export function createWordCitationTracker(
     }
   };
 
+  /**
+   * The marks the file written holds, this Note's or not, each one's sentence added to its record.
+   * Only a file with this Note's marks, or that came with an id, is read.
+   */
+  const marksIn = async (data: Uint8Array): Promise<string[]> => {
+    try {
+      if (written.size === 0 && (await citationFileIdOf(data)) === null) return [];
+      const pkg = await openWordPackage(data);
+      const found = wordCitationPlaces(await readWordDocument(pkg, await reviewOf(pkg)));
+      const inFile = new Set(found.tracked);
+      for (const place of found.places) {
+        if (place.bookmark === null) continue;
+        inFile.add(place.bookmark);
+        const mark = written.get(place.bookmark);
+        if (!mark) continue;
+        const sentence = place.sentence();
+        if (mark.sentences.includes(sentence)) continue;
+        written.set(place.bookmark, { ...mark, sentences: [...mark.sentences, sentence] });
+      }
+      return [...inFile].sort();
+    } catch (error) {
+      log.error("export.citationSentencesNotRead", {
+        mindId,
+        marks: written.size,
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return [];
+    }
+  };
+
   return {
     allocate(rawText, citations) {
       const expectedText = normalizeWordFootnoteText(rawText);
@@ -121,32 +153,25 @@ export function createWordCitationTracker(
     },
 
     async readBack(data) {
-      if (written.size === 0) return;
+      fileMarks = await marksIn(data);
       try {
-        const pkg = await openWordPackage(data);
-        const found = wordCitationPlaces(await readWordDocument(pkg, await reviewOf(pkg)));
-        const inFile = new Set(found.tracked);
-        for (const place of found.places) {
-          const mark = place.bookmark === null ? undefined : written.get(place.bookmark);
-          if (!mark || place.bookmark === null) continue;
-          inFile.add(place.bookmark);
-          const sentence = place.sentence();
-          if (mark.sentences.includes(sentence)) continue;
-          written.set(place.bookmark, { ...mark, sentences: [...mark.sentences, sentence] });
-        }
-        fileMarks = [...inFile].filter((name) => written.has(name)).sort();
+        return await withCitationFileId(
+          data,
+          fileMarks.length > 0 ? citationFileId(fileMarks) : null,
+        );
       } catch (error) {
-        log.error("export.citationSentencesNotRead", {
+        fileMarks = [];
+        log.error("export.citationFileNotNamed", {
           mindId,
-          marks: written.size,
           error: error instanceof Error ? error.name : "unknown",
         });
+        return data;
       }
     },
 
     commit() {
       const changed = [...written].filter(([bookmark, record]) => own.get(bookmark) !== record);
-      if (written.size === 0) return;
+      if (written.size === 0 && fileMarks.length === 0) return;
       const at = now();
       try {
         db.transaction(() => {
@@ -175,21 +200,14 @@ export function createWordCitationTracker(
               ],
             );
           }
-          const bookmarks = JSON.stringify(fileMarks);
-          if (
-            fileMarks.length > 0 &&
-            !db.get(
-              `SELECT 1 FROM word_export_files
-               WHERE mind_id = ? AND bookmarks_json = ? AND deleted_at IS NULL`,
-              [mindId, bookmarks],
-            )
-          ) {
-            db.run(
-              `INSERT INTO word_export_files (id, mind_id, bookmarks_json, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?)`,
-              [randomUUID(), mindId, bookmarks, at, at],
-            );
-          }
+          if (fileMarks.length === 0) return;
+          db.run(
+            `INSERT INTO word_export_files
+               (id, mind_id, file_id, bookmarks_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(file_id, mind_id) DO NOTHING`,
+            [randomUUID(), mindId, citationFileId(fileMarks), JSON.stringify(fileMarks), at, at],
+          );
         });
       } catch (error) {
         log.error("export.citationMarksNotSaved", {

@@ -9,13 +9,13 @@ export const migration: Migration = {
     CREATE TABLE word_export_files (
       id TEXT PRIMARY KEY,
       mind_id TEXT NOT NULL,
+      file_id TEXT NOT NULL,
       bookmarks_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       deleted_at TEXT
     );
-    CREATE INDEX word_export_files_by_mind
-      ON word_export_files (mind_id)
-      WHERE deleted_at IS NULL;
+    CREATE UNIQUE INDEX word_export_files_by_file
+      ON word_export_files (file_id, mind_id);
   `,
 };

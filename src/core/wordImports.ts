@@ -222,8 +222,8 @@ export function createWordImports(options: WordImportsOptions) {
   const writers = new Map<string, Promise<boolean>>();
   /** Each import going on, resumed ones from before their package is read: whether it wrote every Block. */
   const going = new Map<string, Promise<boolean>>();
-  const restoreCitations = (document: WordDocument, mindId: string) =>
-    restoreCheckedCitations(document, db, {
+  const restoreCitations = (document: WordDocument, bytes: Uint8Array, mindId: string) =>
+    restoreCheckedCitations(document, bytes, db, log, {
       mayRead: (documentId) => options.mayRead(mindId, documentId),
       readsAll: () => options.readsAll(mindId),
       recheck: (each) => options.recheckCitation({ ...each, mindId }),
@@ -548,7 +548,7 @@ export function createWordImports(options: WordImportsOptions) {
         images: structure.report.images,
         kept: Object.values(structure.report.kept).reduce((sum, count) => sum + (count ?? 0), 0),
       });
-      const citations = await restoreCitations(document, mind.id);
+      const citations = await restoreCitations(document, bytes, mind.id);
       // The first batch is written before this returns, so the Mind never opens empty.
       start(mind.id, structure, citations, origin, 0);
       options.mindsChanged();
@@ -617,7 +617,7 @@ export function createWordImports(options: WordImportsOptions) {
           const bytes = await readFile(packagePath(sha256));
           const pkg = await openWordPackage(bytes);
           const wordDoc = await readWordDocument(pkg, await reviewOf(pkg));
-          const citations = await restoreCitations(wordDoc, mindId);
+          const citations = await restoreCitations(wordDoc, bytes, mindId);
           const { structure } = wordDoc;
           const { done, origin } = content.peek(mindId, (blocks) => ({
             done: blocks.doc ? wordImportDone(blocks.doc) : 0,

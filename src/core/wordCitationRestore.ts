@@ -17,18 +17,21 @@
  *   same text: a match alone would give its sentence the check of another one.
  * - A `_im_*` mark inside a tracked change that is kept as is, or around one, stays that atom and
  *   counts as tracked.
- * - The Citations of marks the file was saved with and no longer holds are counted as gone.
+ * - The Citations of marks the file was saved with and no longer holds are counted as gone, by the
+ *   record of that one save (./exports/wordCitationFile), or not at all.
  */
 import { randomUUID } from "node:crypto";
 import type { NodeJSON } from "../shared/blockJson";
 import { type Recheck, recheckCitations } from "../shared/noteBlocks";
 import { BLOCK_ID_ATTRIBUTE, CITATION_NODE, type CitationAttributes, FOOTNOTE_NODE } from "./api";
 import type { WordDocument, WordStructure } from "./documents/formats/docxImport";
+import { citationFileIdOf } from "./exports/wordCitationFile";
 import {
   lookupWordCitations,
-  marksGoneFromFile,
+  marksOfSavedFile,
   type StoredWordCitationRow,
 } from "./exports/wordCitationMarks";
+import type { Logger } from "./logger";
 import type { Database } from "./storage";
 import {
   withoutJudgement,
@@ -105,12 +108,14 @@ function countNotes(structure: WordStructure, node: NodeJSON, by: 1 | -1) {
  */
 function restoreWordCitations(
   wordDoc: WordDocument,
+  fileId: string | null,
   db: Database,
   reach: CitationReach,
 ): RestoredCitations {
   const { places, tracked } = wordCitationPlaces(wordDoc);
   const marks = places.filter((place) => place.bookmark !== null);
-  if (marks.length === 0 && tracked.size === 0) return NONE;
+  const saved = marksOfSavedFile(db, fileId);
+  if (marks.length === 0 && tracked.size === 0 && saved.length === 0) return NONE;
 
   const { structure } = wordDoc;
   const named = new Map<string, number>();
@@ -167,10 +172,7 @@ function restoreWordCitations(
     });
   if (toRestore.size > 0) structure.blocks = rewrite(structure.blocks);
 
-  const gone = marksGoneFromFile(
-    db,
-    [...named.keys(), ...tracked].filter((bookmark) => known.has(bookmark)),
-  );
+  const gone = saved.filter((bookmark) => !named.has(bookmark) && !tracked.has(bookmark));
   const missing = [...lookupWordCitations(db, gone).values()].reduce(
     (sum, [newest]) => sum + (newest?.citations.length ?? 0),
     0,
@@ -222,14 +224,25 @@ function restoreWordCitations(
   };
 }
 
-/** Restores a file's Citations (`restoreWordCitations`), each checked again against the Library. */
+/**
+ * Restores a file's Citations (`restoreWordCitations`), each checked again against the Library.
+ * `bytes`: the file as it was read, for the id it may carry.
+ */
 export async function restoreCheckedCitations(
   wordDoc: WordDocument,
+  bytes: Uint8Array,
   db: Database,
+  log: Logger,
   reach: CitationReach,
 ): Promise<RestoredCitations> {
   const { structure } = wordDoc;
-  const restored = restoreWordCitations(wordDoc, db, reach);
+  const fileId = await citationFileIdOf(bytes).catch((error: unknown) => {
+    log.warn("word.import.citationFileNotRead", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return null;
+  });
+  const restored = restoreWordCitations(wordDoc, fileId, db, reach);
   if (restored.count > 0) {
     const rechecked = await recheckCitations(structure.blocks, reach.recheck);
     structure.blocks = withStandingJudgements(structure.blocks, rechecked);
