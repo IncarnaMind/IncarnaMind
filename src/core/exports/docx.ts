@@ -1229,7 +1229,11 @@ export class DocxWriter {
           break;
         case "footnote":
           if (!context.note)
-            xml += this.noteApart(content[index - 1]) + this.userFootnote(item.content);
+            xml +=
+              this.noteApart(content[index - 1]) +
+              (this.review?.before(item) ?? "") +
+              this.userFootnote(item.content) +
+              (this.review?.after(item) ?? "");
           break;
         case "image":
           // A picture's relationship belongs to the document part, not to a footnote.

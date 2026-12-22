@@ -3,9 +3,10 @@
  * it. With a draft among them, Check takes Ask's place, or stands beside it for a workbook, which is
  * as often a source (#4972).
  */
+import { useMemo } from "react";
 import type { Document } from "../../../core/api";
 import { nameInLine } from "../../../shared/naming";
-import { addedDraft } from "../addedDraft";
+import { addedDraft, linkedDraft } from "../addedDraft";
 import { useAllView } from "../allView";
 import { commands } from "../commands/registry";
 import { useT } from "../i18n";
@@ -60,11 +61,25 @@ function CheckButton({
 export function CheckAddedFile({ ids }: { ids: ReadonlySet<string> }) {
   const file = useAddedDraft(ids);
   if (!file || (ids.size === 1 && ids.has(file.id))) return null;
+  return <CheckNamedFile file={file} ids={ids} />;
+}
+
+export function CheckNamedFile({ file, ids }: { file: Document; ids: ReadonlySet<string> }) {
   return (
     <span className="-mb-1 -ml-1 flex">
       <CheckButton file={file} ids={ids} named />
     </span>
   );
+}
+
+/** What a new Linked folder's line offers to check; null for a line of anything else. */
+export function useLinkedDraft(linkedFolderId: (() => string) | undefined) {
+  const documents = useAppStore((state) => state.documents);
+  const linked = useAppStore((state) =>
+    state.linkedFolders.find((each) => each.id === linkedFolderId?.()),
+  );
+  const waiting = useLastChecked(waitingFile);
+  return useMemo(() => linkedDraft(documents, linked, waiting), [documents, linked, waiting]);
 }
 
 export function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {

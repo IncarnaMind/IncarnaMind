@@ -144,7 +144,11 @@ export function exportLabels(language: Language): ExportLabels {
         return lines.join("\n");
       };
       const done = (overall: string) =>
-        [overall, ...(sentence.recordCites ?? []).map(citeText)]
+        [
+          sentence.inNote ? t("export.comment.sentence.inNote", { sentence: sentence.inNote }) : "",
+          overall,
+          ...(sentence.recordCites ?? []).map(citeText),
+        ]
           .filter((text) => text !== "")
           .join("\n");
       if (sentence.check === "record-cites") return done("");

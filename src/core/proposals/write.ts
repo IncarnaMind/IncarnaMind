@@ -321,21 +321,25 @@ const stringOf = (value: unknown) => (typeof value === "string" ? value : "");
 /** The paragraphs and headings of the Mind, in order, at any depth, with whether an Answer being written holds them. */
 export function textBlocks(
   blocks: Y.XmlFragment,
-  { charts = false }: { charts?: boolean } = {},
+  options?: { charts?: boolean; notes?: boolean },
 ): { element: Y.XmlElement; busy: boolean }[] {
-  return blocks.toArray().flatMap((child) => textBlocksOf(child, { charts }));
+  return blocks.toArray().flatMap((child) => textBlocksOf(child, options));
 }
 
-/** `textBlocks` of one of the Mind's top-level Blocks. */
+/** `textBlocks` of one of the Mind's top-level Blocks. `notes`: each footnote's text after what it stands in. */
 export function textBlocksOf(
   block: unknown,
-  { charts = false }: { charts?: boolean } = {},
+  { charts = false, notes = false }: { charts?: boolean; notes?: boolean } = {},
 ): { element: Y.XmlElement; busy: boolean }[] {
   const found: { element: Y.XmlElement; busy: boolean }[] = [];
   const visit = (child: unknown, busy: boolean) => {
     if (!(child instanceof Y.XmlElement) || NOT_EDITED.has(child.nodeName)) return;
     if (TEXT_BLOCKS.has(child.nodeName) || (charts && child.nodeName === CHART_NODE)) {
       found.push({ element: child, busy });
+      if (notes)
+        for (const each of child.toArray())
+          if (each instanceof Y.XmlElement && each.nodeName === FOOTNOTE_NODE)
+            found.push({ element: each, busy });
       return;
     }
     const answering =

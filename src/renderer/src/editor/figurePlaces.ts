@@ -2,7 +2,7 @@
  * Where a figure of a Note's schedule sits in the editor, and the one way a sentence's check is
  * written back onto it: pure, so the editor's check cards and the schedule's actions share it.
  */
-import type { Mark, Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Mark, MarkType, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { Transaction } from "@tiptap/pm/state";
 import {
   CALCULATED_FIGURE_NODE,
@@ -10,11 +10,13 @@ import {
   type CheckFigure,
   CLAIM_CHECK_MARK,
   type ClaimCheckAttributes,
+  FOOTNOTE_NODE,
 } from "../../../core/api";
 import { detectLanguage } from "../../../core/documents/textLanguage";
 import { readChart } from "../../../shared/charts";
 import { storedCheck } from "../../../shared/claimChecks";
 import { type FigureContext, figureContextOf, figureLanguageTag } from "../../../shared/figures";
+import { checkForFootnote } from "../../../shared/footnoteChecks";
 import { paragraphPlaces, readPlaces } from "./paragraphPlaces";
 
 /** How a sentence writes its numbers, as the check read it (the core's `documentFigureContext`). */
@@ -45,7 +47,7 @@ export function figurePlace(doc: ProseMirrorNode, figure: CheckFigure): FigurePl
         found = { from: pos, to: pos + node.nodeSize, node: true };
       return false;
     }
-    if (!node.isTextblock || node.attrs.id !== locator.from.blockId) return true;
+    if (!node.inlineContent || node.attrs.id !== locator.from.blockId) return true;
     const places = paragraphPlaces(node, pos);
     const from = places.starts[locator.from.offset];
     const to = places.ends[locator.to.offset - 1];
@@ -69,14 +71,29 @@ const markAllowedOn = (node: ProseMirrorNode, mark: Mark): boolean =>
       each.type !== mark.type && (each.type.excludes(mark.type) || mark.type.excludes(each.type)),
   );
 
-/** Adds `mark` over `from`..`to` only on text nodes whose other marks allow it (#3961). */
+/** Whether `node`, at `pos` in a stretch from `from`, is a footnote, whose text has checks of its own (#4978). */
+const isNoteWithin = (node: ProseMirrorNode, pos: number, from: number): boolean =>
+  node.type.name === FOOTNOTE_NODE && pos >= from;
+
+/** Takes the marks of `type` off the words from `from` to `to`, but not off their footnotes' texts. */
+export function removeOwnMark(tr: Transaction, from: number, to: number, type: MarkType): void {
+  const ranges: [number, number][] = [];
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.isInline && type.isInSet(node.marks))
+      ranges.push([Math.max(pos, from), Math.min(pos + node.nodeSize, to)]);
+    return !isNoteWithin(node, pos, from);
+  });
+  for (const [start, end] of ranges) tr.removeMark(start, end, type);
+}
+
+/** Adds `mark` over `from`..`to` only on text nodes whose other marks allow it (#3961), a footnote's text left out. */
 export function addMarkAllowed(tr: Transaction, from: number, to: number, mark: Mark): void {
   const ranges: [number, number][] = [];
   tr.doc.nodesBetween(from, to, (node, pos) => {
     if (node.isText && markAllowedOn(node, mark)) {
       ranges.push([Math.max(pos, from), Math.min(pos + node.nodeSize, to)]);
     }
-    return true;
+    return !isNoteWithin(node, pos, from);
   });
   for (const [start, end] of ranges) tr.addMark(start, end, mark);
 }
@@ -86,7 +103,8 @@ export function writeSentenceCheck(
   span: FigurePlace,
   check: ClaimCheckAttributes,
 ): void {
-  const stored = storedCheck(check);
+  const ofFootnote = tr.doc.resolve(span.from).parent.type.name === FOOTNOTE_NODE;
+  const stored = storedCheck(ofFootnote ? checkForFootnote(check) : check);
   const owner = tr.doc.nodeAt(span.from);
   if (span.node && owner?.type.name === CHART_NODE) {
     tr.setNodeMarkup(span.from, undefined, { ...owner.attrs, [CLAIM_CHECK_MARK]: stored });
@@ -98,9 +116,10 @@ export function writeSentenceCheck(
     node.isText && node.marks.some((mark) => mark.type === type && mark.attrs.id === check.id);
   let rewrite = false;
   let hasText = false;
-  tr.doc.nodesBetween(span.from, span.to, (node) => {
+  tr.doc.nodesBetween(span.from, span.to, (node, pos) => {
     if (marked(node)) rewrite = true;
     if (node.isText) hasText = true;
+    return !isNoteWithin(node, pos, span.from);
   });
   // A check written again keeps to the words it had: words typed into the sentence since keep
   // their own state. A sentence with no check yet gets it on all its words.
@@ -124,6 +143,7 @@ export function writeSentenceCheck(
       });
       owned = true;
     }
+    return !isNoteWithin(node, pos, span.from);
   });
   for (const [start, end] of ranges) tr.addMark(start, end, mark);
   for (const figure of figures) tr.setNodeMarkup(figure.pos, undefined, figure.attrs);

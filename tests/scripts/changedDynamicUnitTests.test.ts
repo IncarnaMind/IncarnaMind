@@ -129,9 +129,9 @@ describe("changed-dynamic-unit-tests", () => {
     ]);
     expect(forClaimPlace).toContain("tests/renderer/otherCallCitation.test.ts");
 
-    expect(findDynamicUnitTestsForChanges(["src/renderer/src/editor/CheckNotReady.tsx"])).toContain(
-      "tests/renderer/askedCheckEnded.test.ts",
-    );
+    expect(
+      findDynamicUnitTestsForChanges(["src/renderer/src/editor/AskedCheckLine.tsx"]),
+    ).toContain("tests/renderer/askedCheckEnded.test.ts");
     expect(findDynamicUnitTestsForChanges(["src/renderer/src/viewer/ImageView.tsx"])).toContain(
       "tests/renderer/viewerRefusals.test.ts",
     );

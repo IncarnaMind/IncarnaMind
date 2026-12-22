@@ -1,12 +1,14 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import type { MindCheckEarly } from "../../../core/api";
-import { sentencesOf } from "./healthCounts";
+import { FOOTNOTE_NODE, type MindCheckEarly } from "../../../core/api";
+import { sentencesOf } from "./paragraphSentences";
 import { positionOf } from "./proposalReview";
 
 export interface EarlySentenceRange {
   readonly key: string;
   readonly from: number;
   readonly to: number;
+  /** Where the footnote whose text holds it is. */
+  readonly footnote?: number;
 }
 
 /**
@@ -29,8 +31,7 @@ export function resolveEarlySentence(
   let found: EarlySentenceRange | null = null;
   doc.descendants((node, pos) => {
     if (found !== null) return false;
-    if (!node.isTextblock) return true;
-    if (node.attrs.id !== blockId) return false;
+    if (!node.inlineContent || node.attrs.id !== blockId) return !node.isLeaf;
     const match = sentencesOf(node).find(
       (each) => each.text === sentence.text && each.occurrence === wantOccurrence,
     );
@@ -38,7 +39,12 @@ export function resolveEarlySentence(
       const from = pos + match.from;
       const to = pos + match.to;
       if (to > from && to <= pos + node.nodeSize - 1) {
-        found = { key: `${blockId}:${wantOccurrence}:${sentence.text}`, from, to };
+        found = {
+          key: `${blockId}:${wantOccurrence}:${sentence.text}`,
+          from,
+          to,
+          ...(node.type.name === FOOTNOTE_NODE && { footnote: pos }),
+        };
       }
     }
     return false;

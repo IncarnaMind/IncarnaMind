@@ -13,6 +13,7 @@ import { carryChecks } from "../../src/core/answers/checks/carryChecks";
 import { rowKeyOf } from "../../src/core/answers/checks/rowResults";
 import { markedSentences } from "../../src/core/answers/checks/sentences";
 import { openDatabase } from "../../src/core/storage";
+import { madeForFootnote } from "../../src/shared/footnoteChecks";
 import { readMindCheck } from "../../src/shared/mindCheck";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { structured } from "../helpers/checkInConversation";
@@ -26,7 +27,7 @@ import {
 import { connectToFileCheck } from "../helpers/fileChecks";
 import { type SheetBuilder, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type PlainSlide, plainDeck } from "../helpers/pptx";
-import { paragraph, table, wordFile } from "../helpers/word";
+import { paragraph, run, table, wordFile } from "../helpers/word";
 
 const SOURCE = "Kestrel 100. Heron 200. Dunlin 300. The harbour has 14 berths.";
 
@@ -550,6 +551,31 @@ describe("results a checked file keeps (#4972)", () => {
     while (name instanceof Y.XmlElement && name.nodeName !== "paragraph") name = name.get(0);
     expect(run?.skipped).toContain(name instanceof Y.XmlElement && rowKeyOf(name));
     expect(await check("Plan.docx")).toEqual(["Kestrel ran 100.", "Dunlin ran 300."]);
+  }, 60_000);
+
+  // protects=#4978: a footnote keeps its result when the body is edited, still as the footnote's own and not its paragraph's; fails_when=an edit of the body has every footnote asked again, or its result comes back on the sentence it is noted on
+  test("a footnote keeps its result when the body of its Word file is edited", async () => {
+    const noted = `<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="2"/></w:r>`;
+    const page = (last: string) =>
+      wordFile({
+        body: paragraph(`${run("Kestrel ran 100 trips.")}${noted}`) + paragraph(last),
+        footnotes: `<w:footnote w:id="2">${paragraph("Heron ran 999 trips.")}</w:footnote>`,
+      });
+    const results = async () => {
+      const { blocks } = await connectToFileCheck(core, (await fileNamed("Plan.docx")).id);
+      return markedSentences(blocks).map(({ check }) => [
+        check.text.replace("\uFFFC", ""),
+        check.state,
+        madeForFootnote(check),
+      ]);
+    };
+    await begin("Plan.docx", page("Dunlin ran 300."));
+    await save("Plan.docx", page("Dunlin ran 14."));
+    expect(await results()).toEqual([
+      ["Kestrel ran 100 trips.", "supported", false],
+      ["Heron ran 999 trips.", "contradicted", true],
+    ]);
+    expect(await check("Plan.docx")).toEqual(["Dunlin ran 14."]);
   }, 60_000);
 
   // protects=#4972: a check pressed at once on a new version keeps what a look at the file would, and a later look puts no older result over one the new version has; fails_when=the press asks about every line, or an edit's new result is replaced
