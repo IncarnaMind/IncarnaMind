@@ -101,10 +101,18 @@ function dayTicks(from: number, maxSerial: number, step: number): number[] {
   return out;
 }
 
-/** Every `step` months from `anchor`, across the axis on both sides of it. */
-function monthTicks(anchor: number, step: number, range: TickRange): number[] {
+/** Every `step` months from `anchor`, across the axis on both sides of it, on a month's own date if it has one. */
+function monthTicks(
+  anchor: number,
+  step: number,
+  range: TickRange,
+  ownDates: ReadonlyMap<number, number>,
+): number[] {
   const { min, max, place, date1904 } = range;
-  const at = (count: number) => addMonths(anchor, count * step, date1904);
+  const at = (count: number) => {
+    const serial = addMonths(anchor, count * step, date1904);
+    return ownDates.get(monthOf(serial, date1904)) ?? serial;
+  };
   let count = Math.floor((monthOf(min, date1904) - monthOf(anchor, date1904)) / step);
   if (place(at(count)) < place(min)) count++;
   const out: number[] = [];
@@ -143,6 +151,10 @@ function* tickChoices(input: {
   const onePerMonth = base !== "days" || shortestGap(dates) >= SHORTEST_MONTH;
   const anchor = onePerMonth ? (dates[0] ?? min) : min;
   const months = monthOf(max, date1904) - monthOf(min, date1904);
+  const ownDates = new Map(
+    onePerMonth ? dates.map((date) => [monthOf(date, date1904), date] as const) : [],
+  );
+  const spacing = base === "days" && dates.every(Number.isInteger) ? commonStep(dates) : 0;
 
   const majorTimeUnit = dateAxis.majorTimeUnit ?? base;
   if (dateAxis.majorUnit !== undefined && (majorTimeUnit !== "days" || base === "days")) {
@@ -152,8 +164,16 @@ function* tickChoices(input: {
         if ((max - min) / step <= most) yield dayTicks(min, max, step);
       } else {
         const inMonths = Math.max(1, Math.round(majorTimeUnit === "years" ? step * 12 : step));
-        if (months / inMonths <= most) yield monthTicks(anchor, inMonths, range);
+        if (months / inMonths <= most) yield monthTicks(anchor, inMonths, range, ownDates);
       }
+    }
+  } else if (spacing > 1 && (!onePerMonth || spacing === SHORTEST_MONTH)) {
+    // Steps of the points' own spacing, such as a week, keep each label under a point.
+    const first = dates[0] ?? min;
+    for (const multiple of MULTIPLES) {
+      const step = spacing * multiple;
+      const from = first + Math.max(0, Math.ceil((min - first) / step)) * step;
+      if ((max - min) / step <= most) yield dayTicks(from, max, step);
     }
   } else if (onePerMonth) {
     const own =
@@ -161,8 +181,10 @@ function* tickChoices(input: {
         ? 12 * (commonStep(dates.map(range.place)) || 1)
         : commonStep(dates.map((date) => monthOf(date, date1904))) || 1;
     for (const step of [own, ...MONTH_STEPS.filter((each) => each > own && each % own === 0)]) {
-      if (months / step <= most) yield monthTicks(anchor, step, range);
+      if (months / step <= most) yield monthTicks(anchor, step, range, ownDates);
     }
+  } else if (max - min < 1) {
+    yield dates.filter((date) => date >= min && date <= max);
   } else {
     yield denseTicks(min, max, date1904);
   }
