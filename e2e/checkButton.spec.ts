@@ -27,6 +27,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  shotsFolder,
   slideSelect,
   tokenColor,
   writeNote,
@@ -45,10 +46,11 @@ import {
  * warning colour, which opens the card of results, or "Checked", quietly. Where the User's own AI
  * has just written into the Note, the same Check stands on the line above the input, beside Undo.
  * When the row runs out of room Version leaves it first, then Export; only then does Check give up
- * its word, keeping its mark and number, and it never goes into the ⋯ menu. A check that can't run yet says why from the same button, with the
- * way to fix it. The own-AI stand-in (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when
- * it shares three words with a line of a Document, and otherwise unsupported. Set
- * INCARNAMIND_SCREENSHOTS to a folder to also save full-window captures, light and dark.
+ * its word, keeping its mark and number, and it never goes into the ⋯ menu. A check that can't run
+ * yet says why from the same button, with the way to fix it. The own-AI stand-in
+ * (e2e/stress/noteOwnAiDriver.mjs) finds a sentence supported when it shares three words with a line
+ * of a Document, and otherwise unsupported. Set INCARNAMIND_SCREENSHOTS to a folder to also save
+ * full-window captures, light and dark; Run named specs keeps them with its results.
  */
 
 const TIDES = buildPdf([
@@ -129,9 +131,9 @@ const SIZES = [
   [900, 900],
 ] as const;
 
-/** Saves the whole window, light and dark, when INCARNAMIND_SCREENSHOTS names a folder for it. */
+/** Saves the whole window, light and dark, where there is a folder for it (`shotsFolder`). */
 async function shot(window: Page, name: string) {
-  const folder = process.env.INCARNAMIND_SCREENSHOTS;
+  const folder = shotsFolder();
   if (!folder) return;
   await mkdir(folder, { recursive: true });
   // The pointer off the controls, so no hover is captured as their look.
