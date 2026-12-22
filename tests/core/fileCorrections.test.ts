@@ -7,6 +7,7 @@ import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { docxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
+import { note, noteMark, run, table, wordFile } from "../helpers/word";
 
 const WORDS = {
   en: {
@@ -38,6 +39,7 @@ const WORDS = {
       "Sheet “Plan”, cell B2\nNow: North pier — Passengers: 421000\nNot found",
       "Sheet “Plan”, cell B3\nTotal · Passengers: saved 423,000, worked out 421,000",
     ],
+    tableRow: ["1. Now: North pier — 421; 7\nNot found", "1 not checked yet"],
     notRead: "Not read: page 3",
     kept: "Corrections: Report\n\n1. Now: The ferry carried 421,000 passengers in 2025.\nContradicted\nSource: Kept inside Private",
   },
@@ -67,6 +69,7 @@ const WORDS = {
       "工作表“Plan”，B2 单元格\n原文：北码头 — 旅客: 421000\n未找到",
       "工作表“Plan”，B3 单元格\n合计 · 旅客：保存的是 423,000，重新计算为 421,000",
     ],
+    tableRow: ["1. 原文：北码头 — 421; 7\n未找到", "1 句未核对"],
     notRead: "未读取：第 3 页",
     kept: "更正：Report\n\n1. 原文：2025年渡轮共运送旅客42.1万人次。\n与文档矛盾\n来源：仅在“Private”内使用",
   },
@@ -78,9 +81,11 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
     const files = await checkedFilesCore(words.facts, (text) =>
       text.includes(words.change.replace)
         ? { verdict: "contradicted", change: words.change }
-        : text === words.right || text === words.heading
-          ? "supported"
-          : "not found",
+        : text.startsWith(words.total)
+          ? "unread"
+          : text === words.right || text === words.heading
+            ? "supported"
+            : "not found",
     );
     await files.core.updateSettings({ user: { language } });
     return files;
@@ -132,6 +137,19 @@ describe.each(["en", "zh-CN"] as const)("a checked file's corrections, %s", (lan
       { text: words.missing },
     ]);
     expect(await correctionsOf("Report.docx", word)).toBe(words.corrections([null, words.under]));
+  });
+
+  // protects=#4992: a Word table's row is one line, read as the card reads it, and only a row the check never reached is said not to be checked; fails_when=a checked row's other cells count as not checked, or a footnote's number leaves a mark in the words
+  test("a Word file's table row stands once, and a row still waiting is counted once", async () => {
+    const file = wordFile({
+      footnotes: note("footnote", 2, [words.right]),
+      body: table([
+        [words.row, `${run("421")}${noteMark("footnote", 2)}`, "7"],
+        [words.total, "530", "9"],
+      ]),
+    });
+    const text = await correctionsOf("Report.docx", file);
+    expect(text.split("\n\n").slice(1)).toEqual(words.tableRow);
   });
 
   // protects=#4992: a workbook's figures and formulas are listed together by cell, a figure with its row and column; fails_when=a formula's result is missing or a cell is named without its sheet

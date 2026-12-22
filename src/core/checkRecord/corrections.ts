@@ -7,6 +7,7 @@
 import * as Y from "yjs";
 import { formulaResults } from "../../shared/formulaResults";
 import { quotedName } from "../../shared/naming";
+import { INLINE_NODE } from "../../shared/sentences";
 import { unreadPictureParts, unreadPlacesParts } from "../../shared/unreadWords";
 import { verificationOf } from "../../shared/verification";
 import { type FilePlace, filePlacesOf } from "../answers/checks/filePlaces";
@@ -30,7 +31,9 @@ interface Entry {
   lines: string[];
 }
 
-const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
+/** On one line, without the places a footnote's number or a picture holds in it. */
+const oneLine = (text: string): string =>
+  text.replaceAll(INLINE_NODE, "").replace(/\s+/gu, " ").trim();
 
 function placeText(place: FilePlace, t: Translator): string {
   switch (place.kind) {

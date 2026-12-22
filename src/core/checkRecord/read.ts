@@ -60,7 +60,7 @@ import { verificationOf } from "../../shared/verification";
 import { groupsOf, isProposed } from "../aiUseStatement/figures";
 import { nodeOf } from "../answers/blocks";
 import { inValueCell } from "../answers/checks/figureOccurrences";
-import { rowCoveredFor } from "../answers/checks/rowResults";
+import { rowCoveredFor, rowKeyOf } from "../answers/checks/rowResults";
 import {
   checkedSentences,
   citationSentences,
@@ -901,9 +901,10 @@ export function readRecord(sources: RecordSources): {
       inCheckedRow(sentence.element)
     )
       continue;
-    const cellClaim = workbookCells ? tableClaim(sentence, workbookCells, tableCache) : null;
-    if (cellClaim === "not-a-claim") continue;
-    const workbookClaim = cellClaim?.claim;
+    const tableRow = verification ? tableClaim(sentence, workbookCells, tableCache) : null;
+    if (tableRow === "not-a-claim") continue;
+    if (tableRow && !workbookCells && skipped.has(rowKeyOf(sentence.element) ?? "")) continue;
+    const workbookClaim = workbookCells && tableRow?.claim;
     const isWorkbookCell = perCellWorkbook && workbookClaim !== undefined;
     const chart = sentence.element.nodeName === CHART_NODE;
     const parent = sentence.element.parent;
@@ -926,7 +927,7 @@ export function readRecord(sources: RecordSources): {
         check: null,
         skipped: leftOut(sentence, workbookClaim),
         kept: false,
-        allLines: verification !== null && !inCell,
+        allLines: verification !== null && !(workbookCells && inCell),
       }),
     });
   }
