@@ -23,7 +23,7 @@ import { targetHash } from "../../../shared/proposals";
 import type { ReferenceProposal } from "../../../shared/referenceEntries";
 import { rowResultStands } from "../../../shared/rowResults";
 import { isClaim } from "../../../shared/sentences";
-import { matchesClaim, type Verification, verificationOf } from "../../../shared/verification";
+import { type Verification, verificationOf } from "../../../shared/verification";
 import {
   groupedWorkbookFigure,
   hashWorkbookTables,
@@ -135,6 +135,7 @@ import {
   workbookTablesFromBlocks,
 } from "./standing";
 import type { SumGap } from "./tableTotals";
+import { foundNoClaimIn } from "./textBox";
 import type { MindCheckScope } from "./verify";
 import { createTableCache, type TableCache } from "./verifyTables";
 import { cellAround } from "./workbookCellTree";
@@ -820,13 +821,12 @@ function linesOf(
 } {
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
   if (verification) {
-    const { claims } = verification;
     const sentences = cachedEverySentence(blocks, true);
     const allLines = fileCheckLines(blocks, verification, tableCache, sentences);
     const perCellWorkbook = isPerCellWorkbook(verification);
     const lines = allLines
       // Once the check has sorted the file, a line it found no claim in is no check's.
-      .filter((line) => claims === null || matchesClaim(line, claims))
+      .filter((line) => !foundNoClaimIn(line, verification))
       .map((line) => {
         const inWorkbookCell =
           perCellWorkbook && cellAround(line.element)?.nodeName === "tableCell";

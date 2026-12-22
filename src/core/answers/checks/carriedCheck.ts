@@ -12,7 +12,7 @@ import {
   sentenceKey,
   writeMindCheck,
 } from "../../../shared/mindCheck";
-import { matchesClaim, VERIFICATION_KEY, verificationOf } from "../../../shared/verification";
+import { VERIFICATION_KEY, verificationOf } from "../../../shared/verification";
 import {
   BLOCK_ID_ATTRIBUTE,
   type ClaimCheckAttributes,
@@ -26,6 +26,7 @@ import { skippedIn } from "../../referenceChecks/list";
 import { inNamingRow, rowKeyOf } from "./rowResults";
 import { markedSentences, markSentence, textOf } from "./sentences";
 import { fileCheckLines, framingPartsReader } from "./standing";
+import { foundNoClaimIn } from "./textBox";
 
 const RECORDS = [MIND_CHECK_READ_FIELD, MIND_CHECK_UNREAD_FIELD, MIND_SIGN_OFFS_FIELD] as const;
 
@@ -51,7 +52,7 @@ const idOf = (element: Y.XmlElement): string => {
 /**
  * What a file's check left out, by the keys a Note leaves it out by: a file's line is known by how
  * the check says it and a table row by its line, a Note's by its own words and by the row's cells.
- * A row the check never read, such as a one-cell box, is not left out: it still asks for a check.
+ * What the check never read is not left out: it still asks for a check.
  */
 function leftOutOf(blocks: Y.XmlFragment): string[] {
   const verification = blocks.doc ? verificationOf(blocks.doc) : null;
@@ -72,9 +73,7 @@ function leftOutOf(blocks: Y.XmlFragment): string[] {
     );
     const said = sentenceKey(line.said);
     const out =
-      !judged &&
-      (isSkippedLine(skipped, line.blockId, said) ||
-        (verification.claims !== null && !matchesClaim(line, verification.claims)));
+      !judged && (isSkippedLine(skipped, line.blockId, said) || foundNoClaimIn(line, verification));
     if (row !== null && !out) read.add(row);
     if (row !== null && out) rows.add(row);
     if (row === null && out) {

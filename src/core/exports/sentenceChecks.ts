@@ -8,6 +8,7 @@ import type { SourceDocument } from "../../shared/sources";
 import { verificationOf } from "../../shared/verification";
 import { checkedSentences } from "../answers/checks/sentences";
 import { readingOf } from "../answers/checks/standing";
+import { inTextBox } from "../answers/checks/textBox";
 import type { CitationAttributes, ExportMindOptions, RecordCiteResult, SearchScope } from "../api";
 
 /** Parsed export options: every choice filled in except optional comment overrides. */
@@ -212,7 +213,8 @@ export function failedSentences(
       failed.set(id, { ...(failed.get(id) ?? { id, check: "sums" }), sums });
     }
     const found = failed.get(id);
-    if (found && rowClaims && inTableCell(marked.element)) failed.set(id, { ...found, row: true });
+    if (found && rowClaims && inTableCell(marked.element) && !inTextBox(marked.element))
+      failed.set(id, { ...found, row: true });
   }
   return failed;
 }

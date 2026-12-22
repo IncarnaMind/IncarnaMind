@@ -78,7 +78,7 @@ export function FileCheckList({
                 </span>
                 <span className="check-row-text">
                   {place && <span className="file-check-place">{place}</span>}
-                  {mark.text}
+                  {mark.row ?? mark.text}
                 </span>
               </button>
             );

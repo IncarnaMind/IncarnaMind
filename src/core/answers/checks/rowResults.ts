@@ -11,11 +11,13 @@ import { verificationOf } from "../../../shared/verification";
 import { isWorkbookSectionRow } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes } from "../../api";
 import { checkedSentences, markedSentences, rowCellsOf } from "./sentences";
+import { inTextBox } from "./textBox";
 import { cellAround } from "./workbookCellTree";
 
 type RowResult = ReturnType<typeof checkedSentences>[number];
 
 function rowOf(element: Y.XmlElement): Y.XmlElement | null {
+  if (inTextBox(element)) return null;
   const row = cellAround(element)?.parent;
   return row instanceof Y.XmlElement && row.nodeName === "tableRow" ? row : null;
 }
