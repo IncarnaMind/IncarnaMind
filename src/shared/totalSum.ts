@@ -190,7 +190,7 @@ interface Column {
   cells: Cell[];
   /** The first row's figure where nothing marks that row as a heading: a part, or a year over the column. */
   first: Cell | null;
-  /** The heading holds a figure among other words and nothing marks it as one: "about 2000" may be a part. */
+  /** The first row may be a part that can't be read, as "about 2000" is where nothing marks a heading. */
   unread: boolean;
 }
 
@@ -226,7 +226,7 @@ function columnOf(rows: readonly TotalRow[], column: number, only: boolean): Col
     const figure = figureOf(text);
     if (cells.length === 0 && !figure && (text !== "" || row === 0)) {
       if (text) heading = text;
-      if (row === 0 && !marked) unread = /\d/u.test(text);
+      if (row === 0) unread = marked ? text !== "" : /\d/u.test(text);
       return;
     }
     const label = labelOf(slots, column);
