@@ -5,6 +5,7 @@
  * makes it wait again. The file's comments are the Note's comments, not
  * cards here (#328).
  */
+
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -13,13 +14,13 @@ import { readManifest, WORD_DIR } from "../../eval/word/corpus";
 import { mindOf } from "../../eval/word/exports";
 import { MIND_CONTENT_FIELD, MIND_PROPOSAL_REQUESTS_FIELD, WORD_CHANGE_ID } from "../../src/core";
 import { WordRefusedError } from "../../src/core/documents/formats/docxPackage";
+import { splitNumber } from "../../src/renderer/src/editor/changeExcerpt";
 import {
   initialsOf,
   keepDecisions,
   namesList,
   type ReviewItem,
   reviewItemsIn,
-  splitNumber,
   waitingChanges,
 } from "../../src/renderer/src/editor/theirChanges";
 import { authorShown, filterOf, shownIn } from "../../src/renderer/src/reviewPane";
@@ -30,6 +31,7 @@ import { createTempDataFolder, startCore } from "../helpers/core";
 import type { MindClient } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
 import { supplyRedline } from "../helpers/redline";
+import { importDrafts, noteOf } from "../helpers/redlines";
 import { commented, paragraph, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
@@ -44,7 +46,10 @@ const itemsOf = (client: MindClient) => reviewItemsIn(readMind(client), client.d
 
 /** A card as the pane shows it: who, the clause, its state, and its words, struck [-…-] and underlined {+…+}. */
 const card = (item: ReviewItem) =>
-  `${item.clause} · ${initialsOf(item.author)} · ${item.state}: ${item.excerpt
+  `${item.clause} · ${initialsOf(item.author)} · ${item.state}: ${words(item)}`;
+
+const words = (item: ReviewItem) =>
+  item.excerpt
     .map((part) =>
       part.kind === "insert"
         ? `{+${part.text}+}`
@@ -52,7 +57,7 @@ const card = (item: ReviewItem) =>
           ? `[-${part.text}-]`
           : part.text,
     )
-    .join("")}`;
+    .join("");
 
 /** Accepts or rejects changes as the editor does: in one step, keeping each one's card. */
 function decide(client: MindClient, ids: readonly string[], outcome: "accept" | "reject"): void {
@@ -64,6 +69,28 @@ function decide(client: MindClient, ids: readonly string[], outcome: "accept" | 
 }
 
 describe("the reviewing pane's cards", () => {
+  test("show a paragraph replaced whole as its old words struck and its new ones underlined (#1259)", async () => {
+    const core = startCore(await createTempDataFolder());
+    const draft = (margin: string, term: string) =>
+      wordFile({ body: [margin, term].map((each) => paragraph(each)).join("") });
+    const { document } = await importDrafts(
+      core,
+      draft("2.1 The Margin is 2.25%.", run("2.2 The term is three years.")),
+      draft(
+        run("2.1 The Margin is ") + run("2.50%", { b: true }) + run("."),
+        run("2.3 The term is ") + run("five years", { i: true }) + run("."),
+      ),
+    );
+    const { mind } = await core.compareWordVersions(document.id);
+    const doc = await noteOf(core, mind.id);
+    const items = reviewItemsIn(readMind({ blocks: doc.getXmlFragment(MIND_CONTENT_FIELD) }), doc);
+    expect(items.map((item) => `${item.clause}: ${words(item)}`)).toEqual([
+      "2.1: The Margin is [-2.25%-]{+2.50%+}.",
+      "2.2: [-2.2 The term is three years.-]{+2.3 The term is five years.+}",
+    ]);
+    core.close();
+  });
+
   test("list every change in the Mind's order: clause, initials and a few words around each change (#328)", async () => {
     const client = await imported(supplyRedline());
     expect(itemsOf(client).map(card)).toEqual([

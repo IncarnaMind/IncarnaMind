@@ -44,6 +44,7 @@ import {
 } from "./changeStepper";
 import { undoStackOf } from "./editorUndo";
 import { pendingDomSelection } from "./heldSelection";
+import { theirChangesSummary } from "./RedlineHeader";
 
 export { focusProposal };
 
@@ -284,14 +285,7 @@ function TheirChangesLine({
 }) {
   const t = useT();
   const language = useLanguage();
-  const names = namesList(
-    theirs.authors.map((author) => author ?? t("proposal.unknownAuthor")),
-    language,
-  );
-  const said =
-    theirs.count === 1
-      ? t("review.line.one", { names })
-      : t("review.line", { count: theirs.count, names });
+  const said = theirChangesSummary(doc, theirs.count, theirs.authors, language, t);
   return (
     <div className="proposals-bar-line" data-testid="their-changes-line">
       <PencilLineIcon className="proposals-bar-icon" />

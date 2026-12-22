@@ -42,6 +42,7 @@ registerMenu("document", [
   "document.openTab",
   "document.peek",
   "document.openMind",
+  "document.compareVersions",
   "document.ask",
   "document.startMind",
   "document.showAnnotations",

@@ -10,7 +10,7 @@ import {
   useRef,
 } from "react";
 import type { ShortcutKeys } from "../../../shared/commands";
-import { keysHere } from "../commands/keymap";
+import { redlineOf } from "../../../shared/redline";
 import { keysOn, pressed } from "../commands/keys";
 import {
   CheckLineIcon,
@@ -19,7 +19,6 @@ import {
   MoreLineIcon,
 } from "../components/icons";
 import {
-  buttonStyle,
   iconButtonClass,
   menuClass,
   menuItemClass,
@@ -28,7 +27,7 @@ import {
   segmentedClass,
 } from "../components/ui";
 import { usePopoverMenu } from "../components/usePopoverMenu";
-import { useLanguage, useT } from "../i18n";
+import { useT } from "../i18n";
 import {
   authorKey,
   authorShown,
@@ -39,7 +38,8 @@ import {
   shownIn,
   useReviewPanes,
 } from "../reviewPane";
-import { pendingIn } from "./proposalReview";
+import { editorDoc, pendingIn } from "./proposalReview";
+import { ACCEPT_KEYS, REJECT_KEYS, ReviewCard, type ShownReviewItem } from "./ReviewCard";
 import {
   decideInPane,
   decideSelected,
@@ -48,17 +48,9 @@ import {
   selectedChange,
   washSelected,
 } from "./reviewActions";
-import {
-  type ChangeItem,
-  type ExcerptPart,
-  initialsOf,
-  madeByLine,
-  type ReviewItem,
-  waitingChanges,
-} from "./theirChanges";
-import { withKeys } from "./withShortcut";
+import { type ReviewItem, waitingChanges } from "./theirChanges";
 
-type Shown = Omit<ChangeItem, "from" | "to">;
+type Shown = ShownReviewItem;
 
 // Places move with every key typed above them: without them, the cards redraw only when they change.
 const withoutPlace = ({ from: _from, to: _to, ...rest }: ReviewItem): Shown => rest;
@@ -79,9 +71,6 @@ function focusCard(
     button?.scrollIntoView({ block: "nearest" });
   });
 }
-
-const ACCEPT_KEYS = "CmdOrCtrl+Enter";
-const REJECT_KEYS = "CmdOrCtrl+Backspace";
 
 const pressedKeys = (keys: ShortcutKeys, event: KeyboardEvent<Element>) =>
   pressed(keysOn(keys, isMacOS()), event.nativeEvent, isMacOS());
@@ -105,10 +94,17 @@ export function ReviewPane({
 }) {
   const t = useT();
   const pane = useReviewPanes((state) => state.panes[mindId]);
+  const doc = editorDoc(editor);
+  const redline = doc !== null && redlineOf(doc) !== null;
   const items = useEditorState({
     editor,
     selector: ({ editor: current }) => itemsOf(current).map(withoutPlace),
   });
+  const waitingCount = useMemo(
+    () => items.filter((item) => item.kind === "change" && item.state === "waiting").length,
+    [items],
+  );
+  const showAuthorMenu = !redline || items.some((item) => item.author !== null);
   const filter = filterOf(pane, items);
   const who = authorShown(items, pane);
   const update = (patch: Partial<ReviewPaneState>) =>
@@ -252,6 +248,7 @@ export function ReviewPane({
       data-testid="review-pane"
       data-review-of={mindId}
       data-placement={over ? "over" : "beside"}
+      data-redline={redline || undefined}
       className={`review-pane ${over ? "review-pane--over" : ""}`}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing)
@@ -266,11 +263,17 @@ export function ReviewPane({
           filter={filter}
           onChange={(next) => update({ filter: next })}
         />
-        <AuthorMenu
-          items={items.filter((item) => filter === "all" || !isDecided(item))}
-          who={who}
-          onChange={(next) => update({ who: next })}
-        />
+        {showAuthorMenu ? (
+          <AuthorMenu
+            items={items.filter((item) => filter === "all" || !isDecided(item))}
+            who={who}
+            onChange={(next) => update({ who: next })}
+          />
+        ) : (
+          <span className="review-pane-count" data-testid="redline-remaining">
+            {t("redline.left", { count: waitingCount })}
+          </span>
+        )}
         <PaneMenu editor={editor} mindId={mindId} />
         <button
           ref={closeButton}
@@ -297,9 +300,10 @@ export function ReviewPane({
           onKeyDown={onListKey}
         >
           {shown.map((item, index) => (
-            <Card
+            <ReviewCard
               key={item.id}
               item={item}
+              hideAuthor={redline && item.author === null}
               selected={item.id === selected}
               tabbable={selected ? item.id === selected : index === 0}
               onSelect={() => selectCard(editor, mindId, item.id, { scroll: true })}
@@ -507,164 +511,6 @@ function PaneMenu({ editor, mindId }: { editor: Editor; mindId: string }) {
         )}
       </div>
     </>
-  );
-}
-
-function Excerpt({ parts, testId }: { parts: readonly ExcerptPart[]; testId: string }) {
-  return (
-    <span data-testid={testId} className="review-card-excerpt">
-      {parts.map((part, index) =>
-        part.kind === "insert" ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one excerpt, in order.
-          <ins key={index}>{part.text}</ins>
-        ) : part.kind === "delete" ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one excerpt, in order.
-          <del key={index}>{part.text}</del>
-        ) : (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one excerpt, in order.
-          <span key={index}>{part.text}</span>
-        ),
-      )}
-    </span>
-  );
-}
-
-const spoken = (parts: readonly ExcerptPart[], kind: ExcerptPart["kind"]) =>
-  parts
-    .filter((part) => part.kind === kind)
-    .map((part) => part.text)
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-function Card({
-  item,
-  selected,
-  tabbable,
-  onSelect,
-  onDecide,
-}: {
-  item: Shown;
-  selected: boolean;
-  tabbable: boolean;
-  onSelect(): void;
-  onDecide(outcome: "accept" | "reject"): void;
-}) {
-  const t = useT();
-  const language = useLanguage();
-  const made = madeByLine(item, t, language);
-  const removed = spoken(item.excerpt, "delete");
-  const added = spoken(item.excerpt, "insert");
-  // A field or a picture someone added or removed has no words to show: what it is instead.
-  const wordless =
-    removed === "" && added === ""
-      ? t(
-          item.excerpt.some((part) => part.kind === "delete")
-            ? "wordAtom.kind.deletion"
-            : "wordAtom.kind.insertion",
-        )
-      : null;
-  const what = wordless
-    ? wordless
-    : removed && added
-      ? t("proposal.announce.replace", { removed, added })
-      : added
-        ? t("proposal.announce.add", { added })
-        : t("proposal.announce.remove", { removed });
-  const status =
-    item.state === "accepted"
-      ? t("review.accepted")
-      : item.state === "rejected"
-        ? t("review.rejected")
-        : item.state === "kept"
-          ? t("review.kept")
-          : item.outOfDate
-            ? t("proposal.outOfDate")
-            : null;
-  return (
-    <li
-      data-testid="review-change"
-      data-state={item.state}
-      className="review-card"
-      data-selected={selected || undefined}
-    >
-      <button
-        type="button"
-        data-review-id={item.id}
-        tabIndex={tabbable ? 0 : -1}
-        aria-current={selected || undefined}
-        aria-label={[made, item.clause, what, status].filter(Boolean).join(t("review.separator"))}
-        title={made}
-        onClick={onSelect}
-        className="review-card-main"
-      >
-        <span className="review-card-initials" aria-hidden="true">
-          {initialsOf(item.author)}
-        </span>
-        <span className="review-card-body">
-          <span className="review-card-head">
-            {item.clause && (
-              <b data-testid="review-clause" className="review-card-clause">
-                {item.clause}
-              </b>
-            )}
-            {status && (
-              <span
-                data-testid="review-status"
-                title={item.state === "kept" ? t("review.kept.why") : undefined}
-                className="review-card-status"
-              >
-                {item.state === "accepted" && <CheckLineIcon />}
-                {item.state === "rejected" && <CloseLineIcon />}
-                {status}
-              </span>
-            )}
-          </span>
-          {wordless ? (
-            <span data-testid="review-excerpt" className="review-card-excerpt review-card-what">
-              {wordless}
-            </span>
-          ) : (
-            <Excerpt parts={item.excerpt} testId="review-excerpt" />
-          )}
-        </span>
-      </button>
-      {selected && item.state === "waiting" && (
-        <div className="review-card-actions">
-          <button
-            type="button"
-            data-testid="review-accept"
-            aria-disabled={item.outOfDate || undefined}
-            aria-keyshortcuts={isMacOS() ? "Meta+Enter" : "Control+Enter"}
-            title={
-              item.outOfDate
-                ? t("proposal.cantAccept.theirs")
-                : withKeys(t, t("proposal.accept"), keysHere(ACCEPT_KEYS))
-            }
-            onClick={(event) => {
-              if (event.detail <= 1 && !item.outOfDate) onDecide("accept");
-            }}
-            className={`${buttonStyle("secondary", "sm")} aria-disabled:cursor-default aria-disabled:opacity-50`}
-          >
-            <CheckLineIcon />
-            {t("proposal.accept")}
-          </button>
-          <button
-            type="button"
-            data-testid="review-reject"
-            aria-keyshortcuts={isMacOS() ? "Meta+Backspace" : "Control+Backspace"}
-            title={withKeys(t, t("proposal.reject"), keysHere(REJECT_KEYS))}
-            onClick={(event) => {
-              if (event.detail <= 1) onDecide("reject");
-            }}
-            className={buttonStyle("secondary", "sm")}
-          >
-            <CloseLineIcon />
-            {t("proposal.reject")}
-          </button>
-        </div>
-      )}
-    </li>
   );
 }
 

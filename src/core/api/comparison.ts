@@ -32,6 +32,12 @@ export type ImportWordFileResult =
     }
   | { ok: false; refusal: WordRefusalReason };
 
+/** What `compareWordVersions` opened (#1259): the redline Note and whether an existing one was reopened. */
+export interface CompareWordVersionsResult {
+  mind: Mind;
+  reused: boolean;
+}
+
 /** A Linked folder just linked, with the batch of the Documents its first scan adds. */
 export interface AddedLinkedFolder extends LinkedFolder {
   batchId: string;

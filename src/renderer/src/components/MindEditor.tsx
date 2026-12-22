@@ -27,6 +27,7 @@ import { lengthUnitFor } from "../../../shared/lengthUnits";
 import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { mindScopeOf } from "../../../shared/mindScope";
 import { fingerprintOfMind } from "../../../shared/mindState";
+import { redlineOf } from "../../../shared/redline";
 import { verificationOf } from "../../../shared/verification";
 import { takeClosedAgentChange } from "../agentNotes";
 import { showClosedAgentLine, syncHeldOutsideProposals } from "../appliedEdits";
@@ -96,6 +97,7 @@ import { PageMenu } from "../editor/PageMenu";
 import { ProposalBars, ProposalControls } from "../editor/ProposalBars";
 import { EXPORT_PICTURE_MAX_WIDTH, exportPictureMaxWidth } from "../editor/pictureResize";
 import { editorDoc, relabelProposals } from "../editor/proposalReview";
+import { RedlineHeader } from "../editor/RedlineHeader";
 import { ReferencesBlock } from "../editor/ReferencesBlock";
 import { ReviewFold, ReviewPane } from "../editor/ReviewPane";
 import { SelectionMenu } from "../editor/SelectionMenu";
@@ -1024,6 +1026,12 @@ function MindEditorView({
           }),
     [editor, mindId, readOnly],
   );
+  useEffect(() => {
+    if (readOnly) return;
+    if (redlineOf(doc) !== null && !useReviewPanes.getState().panes[mindId]) {
+      useReviewPanes.getState().open(mindId);
+    }
+  }, [doc, mindId, readOnly]);
   const reviewing = !readOnly && slots.reviewShown !== "closed";
   useEffect(() => followMindStyle(mindId, doc), [mindId, doc]);
   // ⌘K reaches Cite… as the "/" menu does.
@@ -1049,6 +1057,7 @@ function MindEditorView({
         {slots.top &&
           createPortal(
             <>
+              <RedlineHeader doc={doc} />
               <WordImportProgress doc={doc} />
               <OriginalNotAdded mindId={mindId} />
             </>,
@@ -1211,6 +1220,7 @@ const MindEditorBody = memo(function MindEditorBody({
         ref={frame}
         data-export-width={pageFrame.width}
         data-length-unit={pageFrame.unit}
+        data-redline={redlineOf(doc) !== null || undefined}
         className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
       >
         {wordLook && <style>{wordLook.css}</style>}

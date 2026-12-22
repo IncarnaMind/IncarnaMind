@@ -23,6 +23,8 @@ interface Requests {
   nameFolder: string | null;
   /** The Linked folder just linked: the sidebar shows where it is, and its row is washed for a moment (#763). */
   showLinked: string | null;
+  /** Which Document's two versions to compare, asked when none was chosen (#1259). */
+  compareVersions: true | null;
   ask(request: Partial<Omit<Requests, "ask" | "clear">>): void;
   clear(key: keyof Omit<Requests, "ask" | "clear">): void;
 }
@@ -36,6 +38,7 @@ export const useRequests = create<Requests>((set) => ({
   editFolder: null,
   nameFolder: null,
   showLinked: null,
+  compareVersions: null,
   ask: (request) => set(request),
   clear: (key) => set({ [key]: null }),
 }));

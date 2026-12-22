@@ -132,6 +132,7 @@ describe("Documents", { timeout: 30_000 }, () => {
         yourNote: null,
         found: null,
         importedAs: null,
+        earlierWordVersion: null,
         handedBy: null,
         citedBy: null,
         textEncoding: null,

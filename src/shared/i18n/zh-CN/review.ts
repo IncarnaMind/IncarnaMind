@@ -29,4 +29,16 @@ export const messages = {
   "review.separator": "，",
   "review.title": "审阅修订",
   "review.unresolved": "未处理",
+  "redline.choose": "比较 Word 文档的两个版本",
+  "redline.choose.drafts": "第 {from} 稿 → 第 {to} 稿",
+  "redline.choose.none": "没有匹配的、有较早版本的 Word 文档",
+  "redline.choose.search": "查找文档",
+  "redline.command": "比较两个版本…",
+  "redline.compareWith": "与第 {draft} 稿比较",
+  "redline.headerLine": "第 {from} 稿（{fromDate}）→ 第 {to} 稿（{toDate}）",
+  "redline.headerLine.wordsOnly":
+    "第 {from} 稿（{fromDate}）→ 第 {to} 稿（{toDate}）。只比较文字，不比较格式、脚注和图片。",
+  "redline.keywords": "banben xiuding bijiao 版本 修订 比较 红线 草稿",
+  "redline.left": "{count} 处待处理",
+  "redline.noteTitle": "{name}：第 {from} 稿 → 第 {to} 稿",
 } satisfies Record<keyof typeof english, string>;

@@ -26,6 +26,7 @@ export function apiMinds(
   | "removeMindSource"
   | "checkWordFile"
   | "importWordFile"
+  | "compareWordVersions"
   | "discardWordFile"
   | "addWordOriginal"
   | "convertWordFile"
@@ -82,6 +83,7 @@ export function apiMinds(
     usageData,
     wordConversions,
     wordImports,
+    wordRedlines,
     writableMind,
   } = ctx;
   return {
@@ -143,6 +145,7 @@ export function apiMinds(
         if (path !== null) await discardWordCopy(path);
       }
     },
+    compareWordVersions: (documentId) => wordRedlines.compareWordVersions(documentId),
     discardWordFile: async (pathInput) => {
       await discardWordCopy(filePathOf(pathInput));
     },

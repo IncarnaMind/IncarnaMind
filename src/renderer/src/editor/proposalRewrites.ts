@@ -2,6 +2,7 @@ import { type Editor, Extension } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import { WORD_CHANGE_ID } from "../../../core/api";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { NODE_CHARACTER } from "../../../shared/proposals";
 import {
@@ -42,6 +43,9 @@ export function changedBlocks(doc: ProseMirrorNode, applying: ReadonlySet<string
   const blocks: ChangedBlock[] = [];
   for (const proposal of proposalsIn(doc)) {
     if (applying.has(proposal.request)) continue;
+    // Word version redline diffs (#1259) always show deleted text struck beside inserted text,
+    // never folded into an AI-rewrite "Was: …" widget.
+    if (proposal.id.startsWith(`${WORD_CHANGE_ID}diff:`)) continue;
     const key = `proposal:${proposal.id}`;
     if (proposal.block) {
       for (const range of proposal.ranges) {

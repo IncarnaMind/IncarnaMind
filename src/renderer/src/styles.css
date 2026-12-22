@@ -1761,6 +1761,20 @@
     min-width: 0;
     padding: 8px 8px 8px 12px;
   }
+  .review-pane-count {
+    margin-left: auto;
+    font-size: var(--text-small);
+    line-height: 20px;
+    color: var(--color-ink-meta);
+    white-space: nowrap;
+  }
+  .mind-redline-line {
+    margin: 0 0 12px;
+    font-family: var(--font-sans);
+    font-size: var(--text-small);
+    line-height: 18px;
+    color: var(--color-ink-meta);
+  }
   .review-pane-who {
     display: flex;
     align-items: center;
@@ -1870,6 +1884,9 @@
   }
   .review-card-excerpt {
     display: -webkit-box;
+    /* Room for the last line's underline, which the clamp would cut off. */
+    margin-bottom: -2px;
+    padding-bottom: 2px;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -1901,6 +1918,9 @@
     display: flex;
     gap: 6px;
     padding: 0 8px 8px 38px;
+  }
+  [data-redline] .review-card-actions {
+    padding: 0 10px 8px 10px;
   }
   .review-card-what {
     color: var(--color-ink-meta);

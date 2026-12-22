@@ -1,3 +1,4 @@
+import { silentLogger } from "../activityLog";
 import { locateQuote, matchingOf, recheckCitation } from "../answers/citations";
 import { addCitedUnits, type CitedUnits } from "../answers/citedVersions";
 import { InvalidInputError, isRecord } from "../errors";
@@ -8,7 +9,10 @@ import { createLeftEmptyNotes } from "../leftEmptyNotes";
 import { parseCreateMindInput } from "../minds";
 import { ollamaBaseUrl } from "../providers/kinds";
 import { createLocalServers } from "../providers/localServers";
+import { createWordRedlines } from "../wordRedline";
 import type { Stage19 } from "./setupPrivacyTraffic";
+
+const UNCHANGED_NOTES_KEY = "notes.unchanged";
 
 export function setupStartup(ctx: Stage19) {
   const {
@@ -58,8 +62,38 @@ export function setupStartup(ctx: Stage19) {
     leftEmpty: () => leftEmptyNotes,
   });
   bind({ layouts });
-  const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
+  const parts = {
+    db,
+    content,
+    minds,
+    layouts,
+    recentlyDeleted,
+    removeMind,
+    unchanged: {
+      read: () => settings.readDeviceValue(UNCHANGED_NOTES_KEY),
+      write: (notes: object) =>
+        Object.keys(notes).length > 0
+          ? settings.writeDeviceValue(UNCHANGED_NOTES_KEY, notes)
+          : settings.deleteDeviceValue(UNCHANGED_NOTES_KEY),
+    },
+    now,
+  };
   const leftEmptyNotes = createLeftEmptyNotes(parts, () => late.ownAiConversations);
+  const wordRedlines = createWordRedlines({
+    db,
+    dataDir,
+    content,
+    minds,
+    document: (documentId) => documents.get(documentId),
+    folderOfDocument: (documentId) => ctx.library.folderOfDocument(documentId),
+    readVersionText: (documentId, contentHash) =>
+      documents.readVersionText({ documentId, contentHash, pageFrom: null, pageTo: null }),
+    language: () => settings.get().language,
+    mindsChanged,
+    watchUnchanged: (mindId, opts) => leftEmptyNotes.watchUnchanged(mindId, opts),
+    log: adapters.log ?? silentLogger,
+    now,
+  });
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
     source: adapters.paths.examples,
@@ -154,7 +188,16 @@ export function setupStartup(ctx: Stage19) {
   };
   const ollamaInstalled = async () => (await adapters.ollamaApp?.installed()) ?? false;
   const localServers = adapters.localServers ?? createLocalServers();
-  return { examples, firstRun, layouts, leftEmptyNotes, localServers, ollamaInstalled, ollamaUrl };
+  return {
+    examples,
+    firstRun,
+    layouts,
+    leftEmptyNotes,
+    localServers,
+    ollamaInstalled,
+    ollamaUrl,
+    wordRedlines,
+  };
 }
 
 export type Stage20 = Stage19 & ReturnType<typeof setupStartup>;

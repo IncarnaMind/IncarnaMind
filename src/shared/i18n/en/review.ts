@@ -27,4 +27,16 @@ export const messages = {
   "review.separator": ", ",
   "review.title": "Review changes",
   "review.unresolved": "Unresolved",
+  "redline.choose": "Compare two versions of a Word Document",
+  "redline.choose.drafts": "draft {from} → draft {to}",
+  "redline.choose.none": "No Word Document with an earlier version matches",
+  "redline.choose.search": "Find a Document",
+  "redline.command": "Compare two versions…",
+  "redline.compareWith": "Compare with draft {draft}",
+  "redline.headerLine": "Draft {from} ({fromDate}) → Draft {to} ({toDate})",
+  "redline.headerLine.wordsOnly":
+    "Draft {from} ({fromDate}) → Draft {to} ({toDate}): words only, not formatting, footnotes or pictures",
+  "redline.keywords": "redline versions diff changes word draft compare",
+  "redline.left": "{count} to review",
+  "redline.noteTitle": "{name}: draft {from} → draft {to}",
 } as const satisfies Record<string, string>;

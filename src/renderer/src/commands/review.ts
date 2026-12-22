@@ -8,6 +8,7 @@ import {
 } from "../editor/reviewActions";
 import { waitingChanges } from "../editor/theirChanges";
 import { useReviewables, useReviewPanes } from "../reviewPane";
+import { redlineCommands } from "./redline";
 import { type Command, type CommandContext, commands, offered } from "./registry";
 import { mindLiveShown, onlyOne } from "./targets";
 
@@ -141,4 +142,5 @@ export const reviewCommands: readonly Command[] = [
     reversible: true,
     ...decideAll("reject"),
   },
+  ...redlineCommands,
 ];

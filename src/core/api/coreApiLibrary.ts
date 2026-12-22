@@ -23,6 +23,7 @@ import type {
 import type { AddDocumentsResult } from "./citationRecords";
 import type { DeletedItem } from "./citations";
 import type {
+  CompareWordVersionsResult,
   ImportWordFileResult,
   MindComparison,
   OpenedMind,
@@ -228,6 +229,11 @@ export interface LibraryCoreApi {
    * next start). Someone else's document makes every Block third-party text (#78).
    */
   importWordFile(input: ImportWordFileInput): Promise<ImportWordFileResult>;
+  /**
+   * Opens a redline Note comparing the Word Document's current version with its immediately
+   * preceding readable version (#1259), reopening an existing live redline for the same pair.
+   */
+  compareWordVersions(documentId: string): Promise<CompareWordVersionsResult>;
   /**
    * Adds the original of a Mind imported from Word to the Library, in the Mind's Folder,
    * and links the two, as importing with `addOriginal` does (#720): for when that failed.
@@ -601,6 +607,7 @@ export const libraryCoreApiMethods: Record<keyof LibraryCoreApi, true> = {
   removeMindSource: true,
   checkWordFile: true,
   importWordFile: true,
+  compareWordVersions: true,
   addWordOriginal: true,
   convertWordFile: true,
   discardWordFile: true,
