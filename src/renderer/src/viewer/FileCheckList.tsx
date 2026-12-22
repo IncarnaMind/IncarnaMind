@@ -105,7 +105,8 @@ export function FileCheckList({
           pages={verification.pages}
           names={file.cellNames}
           goTo={(cell, page, quote) => {
-            if (!inPlace) return goTo(page, quote);
+            // A total that leaves out a figure holds no mark on the sheet: its row is lit as a quote.
+            if (!inPlace || cell === null) return goTo(page, quote);
             onShown();
             showCell(tab, cell);
           }}
@@ -125,7 +126,7 @@ function FileFormulas({
   workbook: WorkbookCheck;
   pages: Readonly<Record<string, number>>;
   names: Readonly<Record<string, string>>;
-  goTo(cell: string, page: number | null, quote: string): void;
+  goTo(cell: string | null, page: number | null, quote: string): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -185,7 +186,7 @@ function FileFormulas({
           cell={each.cell}
           name={nameOf(each)}
           state="unsupported"
-          onPress={() => goTo(addressOf(each), pages[each.blockId] ?? null, each.quote)}
+          onPress={() => goTo(null, pages[each.blockId] ?? null, each.quote)}
         >
           {t(each.more > 0 ? "verify.formulas.leftOut.more" : "verify.formulas.leftOut", {
             cell: nameOf(each),
