@@ -516,6 +516,51 @@ async function run(message) {
   const sayText = (text) =>
     say({ type: "assistant", message: { content: [{ type: "text", text }] } });
   const inNote = /^In their (?:untitled )?note\b/.test(prompt);
+  if (inNote && (mode === "check-this-note" || mode === "check-this-note-early")) {
+    let checked = await use("check_this_note", {});
+    if (mode === "check-this-note") {
+      while (checked?.status === "running") {
+        checked = await use("check_this_note", {});
+      }
+      const counts = checked?.counts ?? {};
+      const parts = [];
+      if (counts.supported)
+        parts.push(chinese ? `${counts.supported} 句已核实` : `${counts.supported} supported`);
+      if (counts.canBeCited)
+        parts.push(
+          chinese ? `${counts.canBeCited} 句可添加引用` : `${counts.canBeCited} can be cited`,
+        );
+      if (counts.needLook)
+        parts.push(
+          chinese
+            ? `${counts.needLook} 句需要留意`
+            : `${counts.needLook} ${counts.needLook === 1 ? "needs" : "need"} a look`,
+        );
+      if (counts.ownViews)
+        parts.push(chinese ? `${counts.ownViews} 句作者观点` : `${counts.ownViews} own view`);
+      if (counts.notChecked)
+        parts.push(chinese ? `${counts.notChecked} 句未核对` : `${counts.notChecked} not checked`);
+      const reply =
+        parts.length > 0
+          ? chinese
+            ? `核对结果：${parts.join("，")}。`
+            : `Check result: ${parts.join(", ")}.`
+          : chinese
+            ? "核对完成。"
+            : "Check finished.";
+      await agent.close();
+      say({ type: "result", subtype: "success", is_error: false, result: reply });
+      return;
+    }
+    await agent.close();
+    say({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: chinese ? "已在后台开始核对。" : "Check started in the background.",
+    });
+    return;
+  }
   if (inNote && mode === "request-trace") {
     process.stderr.write(`Scripted diagnostic ${process.env.INCARNAMIND_TEST_TRACE_VALUE}\n`);
     say({ type: "stream_event", event: { type: "message_start", message: { id: "model-1" } } });
@@ -1792,6 +1837,32 @@ async function run(message) {
     say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
     return;
   }
+  if (mode === "check-this-note") {
+    const found = await use("search", {
+      query: noteInChinese ? "渡轮 晚点 坡道" : "ferry crossing ramp late",
+    });
+    const cites = (await citesOf(found?.passages ?? [])).filter(Boolean);
+    const verdicts = ["supported", "supported", "contradicted"];
+    await reportEach((sentence, index) => {
+      const verdict = verdicts[index % verdicts.length];
+      return {
+        n: sentence.n,
+        verdict,
+        ...(cites.length > 0 && { cites: [cites[index % cites.length]] }),
+        explanation:
+          verdict === "contradicted"
+            ? noteInChinese
+              ? "港务长说明第二座坡道计划在 2027 年建成，而非 2029 年。"
+              : "The harbour master says the second ramp is planned for 2027, not 2029."
+            : noteInChinese
+              ? "访谈确认早班渡轮因货运车晚点。"
+              : "The interviews confirm freight vans delay the early ferry.",
+      };
+    });
+    await agent.close();
+    say({ type: "result", subtype: "success", is_error: false, result: "Checked." });
+    return;
+  }
   if (mode === "check-mixed" || mode === "check-good") {
     // Waits for the spec's step 1, then hands back verdicts resting on Citations it found:
     // "check-good" every sentence supported; "check-mixed" one each supported, partly supported
@@ -1828,6 +1899,11 @@ async function run(message) {
  * the answers Claude Code 2.1.331 suggested for that kind in real runs.
  */
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+
+/** The home folder as Claude Code's rules name it: on Windows `C:\Users\x` is `/c/Users/x`. */
+const RULE_HOME = (process.env.HOME ?? "")
+  .replace(/^([A-Z]):/i, (_, drive) => `/${drive.toLowerCase()}`)
+  .replaceAll("\\", "/");
 
 const QUESTIONS = {
   command: {
@@ -1885,9 +1961,7 @@ const QUESTIONS = {
     permission_suggestions: [
       {
         type: "addRules",
-        rules: [
-          { toolName: "Read", ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/**` },
-        ],
+        rules: [{ toolName: "Read", ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/**` }],
         behavior: "allow",
         destination: "session",
       },
@@ -1937,7 +2011,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",
@@ -2056,7 +2130,7 @@ const QUESTIONS = {
         rules: [
           {
             toolName: "Read",
-            ruleContent: `/${process.env.HOME ?? ""}/Documents/Kestrel Bay/board/**`,
+            ruleContent: `/${RULE_HOME}/Documents/Kestrel Bay/board/**`,
           },
         ],
         behavior: "allow",

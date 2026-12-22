@@ -1,11 +1,21 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type { EditorState } from "@tiptap/pm/state";
-import type { NoteComposedRequest, NoteSelectionBlock } from "../../core/api";
+import { CellSelection } from "@tiptap/pm/tables";
+import {
+  ANSWER_BLOCK,
+  BLOCK_ID_ATTRIBUTE,
+  CHART_NODE,
+  type NoteComposedRequest,
+  type NoteSelectionBlock,
+  PICTURE_NODE,
+  QUESTION_BLOCK,
+} from "../../core/api";
 import { InvalidInputError } from "../../core/errors";
 import type { Language } from "../../core/language";
 import { translate } from "../../shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../shared/noteAsk";
-import { NODE_CHARACTER } from "../../shared/proposals";
+import { NODE_CHARACTER, TEXT_BLOCKS } from "../../shared/proposals";
+import { isQuestionFolded } from "./editor/questionFold";
 
 /** Whether typed words or a selected quote exceeds `MAX_NOTE_ASK_CHARS` (#822). */
 export const isNoteAskOverLimit = (typed: string, quote = ""): boolean =>
@@ -63,29 +73,99 @@ export function caretOf(state: EditorState): string {
  */
 const leafOf = (node: ProseMirrorNode) => (node.type.name === "hardBreak" ? " " : NODE_CHARACTER);
 
+const NON_PROSE_BLOCKS: ReadonlySet<string> = new Set(["codeBlock", "blockMath", "horizontalRule"]);
+
+const isNamedWholeBlock = (name: string, isTop: boolean, inTable: boolean): boolean =>
+  !inTable &&
+  (NON_PROSE_BLOCKS.has(name) || (isTop && (name === PICTURE_NODE || name === CHART_NODE)));
+
 /**
- * The words selected in the Note, as a request's context: their text, and for each top-level
- * Block they are in its plain text before and after them, which a change inside leaves alone.
- * Null when nothing is selected.
+ * The words selected in the Note, as a request's context: their text, and for each named inner
+ * Block they are in (matching `namedBlocksOf` in core) its plain text before and after them,
+ * which a change inside leaves alone. Null when nothing is selected.
  */
 export function selectedForRequest(
   state: EditorState,
 ): { quote: string; selection: NoteSelectionBlock[] } | null {
-  const { from, to, empty } = state.selection;
-  if (empty) return null;
+  const { selection: pmSelection, doc } = state;
+  if (pmSelection.empty) return null;
   const selection: NoteSelectionBlock[] = [];
-  state.doc.forEach((node, offset) => {
-    const start = offset + 1;
-    const end = offset + node.nodeSize - 1;
-    if (end <= from || start >= to) return;
-    const blockId = node.attrs.id;
+  let skippedFolded = false;
+  const quoteParts: string[] = [];
+
+  const pushBlock = (node: ProseMirrorNode, pos: number, from: number, to: number) => {
+    const blockId = node.attrs[BLOCK_ID_ATTRIBUTE];
     if (typeof blockId !== "string" || blockId === "") return;
+    if (node.isLeaf) {
+      if (from <= pos && pos + node.nodeSize <= to) {
+        selection.push({ blockId, before: "", after: "" });
+      }
+      return;
+    }
+    if (node.content.size === 0) return;
+    const start = pos + 1;
+    const end = pos + node.nodeSize - 1;
+    if (end <= from || start >= to) return;
     selection.push({
       blockId,
-      before: state.doc.textBetween(start, Math.max(start, from), " ", leafOf),
-      after: state.doc.textBetween(Math.min(end, to), end, " ", leafOf),
+      before: doc.textBetween(start, Math.max(start, from), " ", leafOf),
+      after: doc.textBetween(Math.min(end, to), end, " ", leafOf),
     });
+    const piece = doc.textBetween(Math.max(start, from), Math.min(end, to), " ", "").trim();
+    if (piece !== "") quoteParts.push(piece);
+  };
+
+  const visit = (
+    node: ProseMirrorNode,
+    pos: number,
+    from: number,
+    to: number,
+    isTop: boolean,
+    inTable: boolean,
+  ) => {
+    if (pos + node.nodeSize <= from || pos >= to) return;
+    const name = node.type.name;
+    if (name === QUESTION_BLOCK) return;
+    if (
+      name === ANSWER_BLOCK &&
+      typeof node.attrs.questionId === "string" &&
+      isQuestionFolded(state, node.attrs.questionId)
+    ) {
+      skippedFolded = true;
+      return;
+    }
+    if (TEXT_BLOCKS.has(name) || isNamedWholeBlock(name, isTop, inTable)) {
+      pushBlock(node, pos, from, to);
+      return;
+    }
+    const nextInTable = inTable || name === "table";
+    let offset = pos + 1;
+    node.forEach((child) => {
+      visit(child, offset, from, to, false, nextInTable);
+      offset += child.nodeSize;
+    });
+  };
+
+  if (pmSelection instanceof CellSelection) {
+    pmSelection.forEachCell((cell, cellPos) => {
+      const from = cellPos + 1;
+      const to = cellPos + cell.nodeSize - 1;
+      let offset = from;
+      cell.forEach((child) => {
+        visit(child, offset, from, to, false, true);
+        offset += child.nodeSize;
+      });
+    });
+    const quote = quoteParts.join(" ").trim();
+    return quote !== "" && selection.length > 0 ? { quote, selection } : null;
+  }
+
+  const { from, to } = pmSelection;
+  doc.forEach((child, offset) => {
+    visit(child, offset, from, to, true, false);
   });
-  const quote = state.doc.textBetween(from, to, " ", "").trim();
+  const quote = skippedFolded
+    ? quoteParts.join(" ").trim()
+    : doc.textBetween(from, to, " ", "").trim();
   return quote !== "" && selection.length > 0 ? { quote, selection } : null;
 }

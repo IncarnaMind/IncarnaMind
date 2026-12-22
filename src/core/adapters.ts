@@ -1500,6 +1500,8 @@ export interface CoreAdapters {
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
    */
   ownAiCheckMs?: number;
+  /** Test-only: shorten `CHECK_WAIT_MS` before `check_this_note` returns `running` (#4138). */
+  agentCheckWaitMs?: number;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
   decisionOrigins?: Partial<Record<DecisionHost, string>>;
   /**

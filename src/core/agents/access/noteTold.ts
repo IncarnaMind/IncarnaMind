@@ -10,6 +10,7 @@ import { rowsSaid } from "./changeParse";
 import type { createCitationCore } from "./citationCore";
 import { MAX_TOLD } from "./constants";
 import type { createNotePaging } from "./notePaging";
+import { createGivenTracker } from "./noteToldGiven";
 import type { AdmittedPairing } from "./noteTypes";
 import { grantedFolders, reachedFolders } from "./reach";
 import type { createAccessScope } from "./scope";
@@ -25,7 +26,7 @@ export function createNoteTold(
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
   const { reaches } = notePagingMod;
-  const realReads = new Set<string>();
+  const realReads = new Map<string, Set<number> | null>();
   const conversationId = grant?.kind === "conversation" ? grant.front.conversationId : undefined;
   /** Keeps the version a pairing is told of a Note, the Blocks it names and its settled version. */
   const told = (
@@ -69,7 +70,19 @@ export function createNoteTold(
             readNumbers: update.readNumbers,
           })
         : { known: update.known, movedFrom: update.movedFrom };
-    if (update.act === "read") realReads.add(`${key}\u0001${note.version}`);
+    if (update.act === "read") {
+      const rk = `${key}\u0001${note.version}`;
+      if (update.readNumbers === null) {
+        realReads.set(rk, null);
+      } else {
+        const existingReal = realReads.get(rk);
+        if (existingReal !== null) {
+          const nextReal = existingReal ?? new Set<number>();
+          for (const n of update.readNumbers) nextReal.add(n);
+          realReads.set(rk, nextReal);
+        }
+      }
+    }
     const existing = kept?.told.find((each) => each.version === note.version);
     const createdEntry = {
       version: note.version,
@@ -127,47 +140,12 @@ export function createNoteTold(
       ...(nextByConv && { lastCallByConversation: nextByConv }),
     });
   };
-  /** Records a preloaded Note delivery and returns a rollback that undoes it if the turn fails (#4852). */
-  const toldGiven = (
-    key: string,
-    note: NamedNote,
-    settled: Settled,
-    readNumbers: readonly number[] | null,
-  ): (() => void) => {
-    const prior = deps.versions.get(key)?.told.find((each) => each.version === note.version);
-    const hadEntry = prior !== undefined;
-    const prevKnown = prior ? (prior.known === null ? null : new Set(prior.known)) : null;
-    const prevMovedFrom = prior?.movedFrom ?? null;
-    const version = note.version;
-    told(key, note, settled, { act: "given", readNumbers });
-    return () => {
-      if (realReads.has(`${key}\u0001${version}`)) return;
-      const state = deps.versions.get(key);
-      if (!state) return;
-      const idx = state.told.findIndex((each) => each.version === version);
-      if (idx < 0) return;
-      const current = state.told[idx];
-      if (!current) return;
-      if (!hadEntry) {
-        if (current.act !== "given") return;
-        const nextTold = state.told.filter((_, i) => i !== idx);
-        if (
-          nextTold.length === 0 &&
-          state.wrote === null &&
-          (state.lastCallByConversation?.size ?? 0) === 0
-        ) {
-          deps.versions.delete(key);
-        } else {
-          deps.versions.set(key, { ...state, told: nextTold });
-        }
-        return;
-      }
-      const nextTold = state.told.map((each, i) =>
-        i === idx ? { ...each, known: prevKnown, movedFrom: prevMovedFrom } : each,
-      );
-      deps.versions.set(key, { ...state, told: nextTold });
-    };
-  };
+  const toldGiven = createGivenTracker({
+    versions: deps.versions,
+    realReads,
+    recordGiven: (key, note, settled, readNumbers) =>
+      told(key, note, settled, { act: "given", readNumbers }),
+  });
   /** Whether the pairing reaches a Citation's Document, as `namedWords` reads it. */
   const reachesIn =
     (inScope: ReadonlySet<string>, live: readonly LiveDocument[]) =>

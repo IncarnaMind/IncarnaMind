@@ -510,6 +510,12 @@ if (mode.startsWith("check-call:")) {
       await use("check_mind_yourself", { mindId });
     }
   }
+  if (modeFile && existsSync(`${modeFile}.codex-gate`)) {
+    publish("codex-at", "1");
+    while (!existsSync(`${modeFile}.codex-release`)) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+  }
   await use("report_check", {
     mindId,
     task: given.task,

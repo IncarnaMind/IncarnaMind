@@ -299,12 +299,12 @@ export function createConversationLayOut(
           });
           await deps.afterLayout?.(conversationId);
         }
-        if (closing()) return null;
         if (isStale() || refused()) {
           plans.delete(conversationId);
           await removeQuietly(conversationId, "agents.conversationFiles.clearUnpublishedFailed");
           return null;
         }
+        if (closing()) return null;
         if (request.superseded()) return null;
         if (request.warm) warmed.set(conversationId, { inputsKey, generation: request.generation });
         return { libraryDir: synced.libraryDir, documentCount: documents.length };

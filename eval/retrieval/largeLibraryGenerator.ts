@@ -326,7 +326,7 @@ export async function generateLargeLibrary(size: number): Promise<GeneratedLibra
     dataDir,
     core,
     async close() {
-      core.close();
+      await core.close();
       await rm(rootDir, { recursive: true, force: true });
     },
   };

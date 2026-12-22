@@ -334,7 +334,7 @@ export async function replaySummaryRetention({
     if (!final.text) throw new Error("The stopped meeting has no summary text.");
     return { checkpoints, warm, atStop, final };
   } finally {
-    core.close();
     gate?.resolve();
+    await core.close();
   }
 }

@@ -167,7 +167,7 @@ export function createNoteReadWrite(
           throw new AgentRefusedError("invalid", t("agents.mind.fromOrOffset"));
         }
         if (input?.named === true) {
-          const rendered = renderNamedNote(pairing, id);
+          const rendered = renderNamedNote(pairing, id, false);
           const { mind, inScope, own, cited, note, settled, kept } = rendered;
           // Read in a later chat, its words alone don't say that none of them is checked (#3432).
           const left =
@@ -184,25 +184,26 @@ export function createNoteReadWrite(
           const from = resolveReadBoundary(note, input.from, "from", t);
           const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
+          const page = fittedNamedPage(
+            namedPagingHost,
+            {
+              mindId: mind.id,
+              title: clipLabel(rendered.title),
+              folder: clipLabel(folder?.name ?? ""),
+              version: note.version,
+              next,
+            },
+            note,
+            {
+              offset,
+              hasOffset: input?.offset !== undefined,
+              from,
+              to,
+            },
+          );
           const result = {
-            ...fittedNamedPage(
-              namedPagingHost,
-              {
-                mindId: mind.id,
-                title: clipLabel(rendered.title),
-                folder: clipLabel(folder?.name ?? ""),
-                version: note.version,
-                next,
-              },
-              note,
-              {
-                offset,
-                hasOffset: input?.offset !== undefined,
-                from,
-                to,
-              },
-            ),
-            ...kept,
+            ...page,
+            ...(kept.kept !== undefined ? keptLine(mind.id) : {}),
           };
           const wholeRead =
             from === undefined && to === undefined && offset === 0 && result.nextOffset === null;

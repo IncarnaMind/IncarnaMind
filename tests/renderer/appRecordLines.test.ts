@@ -106,7 +106,6 @@ describe("AI use statement app-written lines (#4872)", () => {
 
     // Home does not offer "N sentences not checked yet".
     const homeStep = chooseHomeNextStep({
-      hasDocuments: true,
       exported: true,
       saved: null,
       note: {

@@ -616,13 +616,17 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
         keptCitationTexts: [],
         folderId: coast.id,
       });
-      const done = structured<Task & { checked: { supported: number; needLook: number } }>(
-        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
-      );
+      const done = structured<
+        Task & { checked: { supported?: number; canBeCited?: number; needLook?: number } }
+      >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       return {
         page: Object.fromEntries(checkRows(health).map(({ row, places }) => [row, places.length])),
         left: done.sentences,
-        told: { supported: done.checked.supported, needLook: done.checked.needLook },
+        told: {
+          supported: done.checked.supported,
+          canBeCited: done.checked.canBeCited,
+          needLook: done.checked.needLook,
+        },
       };
     };
 
@@ -648,8 +652,9 @@ describe("an outside agent checks its Note with its own model (#3342)", () => {
       page: { look: 2, notYetCited: 1, ownViews: 1 },
       left: [],
       // A Supported sentence that cites nothing yet is "can be cited", for the agent too.
-      told: { supported: 0, needLook: 2 },
+      told: { needLook: 2, canBeCited: 1 },
     });
+    expect(onOneQuote.told.supported).toBeUndefined();
 
     const again = structured<Task>(
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
@@ -842,7 +847,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
     expect(done.sentences).toEqual([]);
-    expect(done.checked?.notChecked).toBe(0);
+    expect(done.checked).toBeDefined();
+    expect(done.checked?.notChecked).toBeUndefined();
     // The Note's page reads its marks the same way: none of them reads as changed.
     const shown = await marks(core, mindId, coast.id);
     expect(shown.find((each) => each.state === "own-view")?.text).toBe("Spring tides matter most.");
@@ -947,7 +953,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       judgedNow,
     }).claims;
     expect(done.sentences).toEqual([]);
-    expect(done.checked?.notChecked).toBe(0);
+    expect(done.checked).toBeDefined();
+    expect(done.checked?.notChecked).toBeUndefined();
     expect(uiClaims.map((c) => c.shown.state)).toEqual(["supported", "supported", "supported"]);
 
     // Also verify when the replacement second sentence is "nothing to check": stale marks must not
@@ -995,7 +1002,8 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       judgedNow: new Map(Object.entries((await core.judgedWithNow(mindId)).lines)),
     }).claims;
     expect(done2.sentences).toEqual([]);
-    expect(done2.checked?.notChecked).toBe(0);
+    expect(done2.checked).toBeDefined();
+    expect(done2.checked?.notChecked).toBeUndefined();
     expect(uiClaims2.map((c) => c.shown.state)).not.toContain("needs-recheck");
   });
 
@@ -1302,7 +1310,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       unconfirmed: [],
       unreported: [],
       next: COUNTED,
-      counts: { supported: 0, needLook: 0, notChecked: 2, canBeCited: 0, ownViews: 0 },
+      counts: { notChecked: 2 },
       toLook: [],
     });
 
@@ -1318,7 +1326,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       }
     >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
     expect(done.sentences).toEqual([]);
-    expect(done.checked).toMatchObject({ supported: 0, needLook: 0, notChecked: 2 });
+    expect(done.checked).toMatchObject({ notChecked: 2 });
+    expect(done.checked?.supported).toBeUndefined();
+    expect(done.checked?.needLook).toBeUndefined();
     expect(done.checked?.claims).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -2012,7 +2022,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         Task & { checked?: { supported: number; needLook: number; notChecked: number } }
       >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       expect(beforeTask.sentences).toEqual([]);
-      expect(beforeTask.checked).toMatchObject({ supported: 2, needLook: 0, notChecked: 0 });
+      expect(beforeTask.checked).toMatchObject({ supported: 2 });
+      expect(beforeTask.checked?.needLook).toBeUndefined();
+      expect(beforeTask.checked?.notChecked).toBeUndefined();
 
       const docs = await core.listDocuments();
       const beforeNoteState = readNoteState({
@@ -2188,7 +2200,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         }
       >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       expect(done.sentences).toEqual([]);
-      expect(done.checked).toMatchObject({ canBeCited: 3, needLook: 0, notChecked: 0 });
+      expect(done.checked).toMatchObject({ canBeCited: 3 });
+      expect(done.checked?.needLook).toBeUndefined();
+      expect(done.checked?.notChecked).toBeUndefined();
 
       const client = await connectToMind(core, mindId);
       const claims = await shownClaimsOf(mindId, client);
@@ -2503,7 +2517,9 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         Task & { checked?: { canBeCited: number; needLook: number; notChecked: number } }
       >(await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }));
       expect(done.sentences).toEqual([]);
-      expect(done.checked).toMatchObject({ canBeCited: 3, needLook: 0, notChecked: 0 });
+      expect(done.checked).toMatchObject({ canBeCited: 3 });
+      expect(done.checked?.needLook).toBeUndefined();
+      expect(done.checked?.notChecked).toBeUndefined();
 
       const docs = await core.listDocuments();
       const verification = verificationOf(client.doc);
