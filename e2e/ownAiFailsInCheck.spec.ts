@@ -186,3 +186,41 @@ test("a Note's check with plans switched off by the organization offers the othe
     await app.close();
   }
 });
+
+// protects=a Note's check that found something and left a sentence its program gave no usable result for is finished from its card, in English and Chinese (#5003); fails_when=the button says what it found and nothing on the card checks the rest
+test("a Note's check that left a sentence is finished from its card", async () => {
+  test.setTimeout(120_000);
+  const [first = "", second = ""] = LINES;
+  const wrong = { match: first, verdict: "contradicted", sourceQuote: first };
+  // Its sum uses a number its source doesn't hold, so Check leaves the second sentence.
+  const calls = { name: "calls", value: 999, sourceQuote: second };
+  const refused = {
+    match: second,
+    verdict: "supported",
+    sourceQuote: second,
+    working: { inputs: [calls], expression: "calls", figure: "307" },
+  };
+  await writeOwnAiCheckConfig(bin, { truth: [wrong, refused] });
+  const { app, window } = await launched();
+  try {
+    const mindId = await writeNote(window, "Harbour notes", [{ text: first }, { text: second }]);
+    await openFromAllByKey(window, `mind:${mindId}`);
+    await pointAndClick(window, noteCheck(window));
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "look", { timeout: 60_000 });
+    const again = window.getByTestId("check-card-again");
+    if (!(await again.isVisible())) await pointAndClick(window, noteCheck(window));
+    for (const language of ["zh-CN", "en"] as const) {
+      await setLanguage(window, language);
+      await expect(again).toHaveText(translate(language, "steps.check.checkTheRest"));
+      await shot(window, `check-the-rest-${language}`);
+    }
+    await writeOwnAiCheckConfig(bin, { truth: [wrong, ...truth.slice(1)] });
+    await pointAndClick(window, again);
+    await expect
+      .poll(async () => (await results(window)).sort(), { timeout: 60_000 })
+      .toEqual(["contradicted", "supported"]);
+    await expect(again).toHaveText(translate("en", "claim.checkAgain"));
+  } finally {
+    await app.close();
+  }
+});

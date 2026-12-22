@@ -6,9 +6,11 @@
  */
 import { describe, expect, test } from "vitest";
 import type { MindCheckRun } from "../../src/core/api";
+import { checkButtonOf } from "../../src/renderer/src/editor/checkButtonState";
 import {
   cardHeadWords,
   cardStageOf,
+  checkAgainOffer,
   rowShownAt,
   wholeCheckStands,
 } from "../../src/renderer/src/editor/checkCardStage";
@@ -476,4 +478,48 @@ describe("where the card says the Note's check stands", () => {
     if (stage === null) throw new Error("No stage.");
     expect(cardHeadWords(stage, (key) => translate("en", key), "en").words).toBe("Partly checked");
   });
+
+  // protects=#5003: a check that ran to its end and left some sentences has one way to check them: the Note's button while it reads Check, else Check the rest in the card, beside what the check found; fails_when=the button says what the check found and the card offers no check, so the rest can't be checked
+  test.each([
+    {
+      found: "something to look at",
+      lookClaims: [20],
+      unsupported: [20],
+      button: "look",
+      offer: "rest",
+    },
+    { found: "nothing to look at", lookClaims: [], unsupported: [], button: "check", offer: null },
+  ])(
+    "a check that left sentences and found $found: the rest is one press away",
+    ({ lookClaims, unsupported, button, offer }) => {
+      const left = health({
+        checkable: 3,
+        lookClaims,
+        unsupported,
+        toCheck: [40],
+        unchecked: [40],
+        supported: 1,
+        supportedAt: [1],
+        checkedAt: CHECKED_AT,
+      });
+      const state = noteStateOf(left);
+      const stage = stageOf(left, run());
+      expect(stage?.kind).toBe("partly-checked");
+      const view = checkButtonOf(
+        {
+          state,
+          running: null,
+          asked: null,
+          waiting: false,
+          justChecked: false,
+          wholeCheck: wholeCheckStands(run(), left),
+          ranToEnd: true,
+        },
+        (key) => translate("en", key),
+        "en",
+      );
+      expect(view?.kind).toBe(button);
+      expect(checkAgainOffer(stage, view?.kind === "check", state?.notChecked ?? 0)).toBe(offer);
+    },
+  );
 });

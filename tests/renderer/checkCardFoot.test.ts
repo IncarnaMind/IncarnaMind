@@ -145,14 +145,14 @@ interface FootProps {
   mindId: string;
   askingMind: boolean;
   planned: Planned | null;
-  again: number | null;
+  again: number | "rest" | null;
 }
 
 let root: Root | null = null;
 let container: HTMLElement;
 let Foot: ComponentType<FootProps>;
 
-async function render(at: Planned | null, again: number | null = null) {
+async function render(at: Planned | null, again: number | "rest" | null = null) {
   await act(() =>
     root?.render(
       createElement(Foot, {
@@ -238,6 +238,10 @@ test("once done, a quiet Check again, or Check N new", async () => {
   await render(planned, 1);
   expect(container.querySelector('[data-testid="check-card-again"]')?.textContent).toBe(
     "checks.checkNew.one",
+  );
+  await render(planned, "rest");
+  expect(container.querySelector('[data-testid="check-card-again"]')?.textContent).toBe(
+    "steps.check.checkTheRest",
   );
 });
 
