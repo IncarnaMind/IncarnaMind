@@ -183,7 +183,7 @@ function mountDom(
     cancelAnimationFrame: (id: number) => clearTimeout(id),
     getComputedStyle: () => ({ fontStyle: "", fontWeight: "", fontSize: "", fontFamily: "" }),
   });
-  Object.assign(window, { incarnamind: delegatedBridge });
+  Object.assign(window, { incarnamind: delegatedBridge, incarnamindFiles: { titleBar: "inset" } });
 }
 
 let answerIds = 0;
