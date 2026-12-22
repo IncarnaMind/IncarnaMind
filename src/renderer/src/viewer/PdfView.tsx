@@ -564,7 +564,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   }, [findOpen]);
 
   /** Scrolls so `page` starts at the top of the view. */
-  const scrollToPage = useCallback(
+  const goToPage = useCallback(
     (page: number) => {
       const container = scroller.current;
       const element = pageElements.current[clamp(page, 1, pageCount) - 1];
@@ -597,9 +597,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     onPageDrawn,
     cancelJump,
     cancelIfMoved,
-  } = usePdfPageJump(scroller, pageCount, scrollToPage, keepUsersPlace, onPainted);
+  } = usePdfPageJump(scroller, pageCount, goToPage, keepUsersPlace, onPainted);
 
-  const goToPage = scrollToPage;
   const goToPageAsked = useCallback(
     (page: number) => {
       keepUsersPlace();

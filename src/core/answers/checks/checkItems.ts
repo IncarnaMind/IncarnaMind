@@ -18,67 +18,13 @@ import type {
   CheckItemInput,
   CheckItemStart,
   CheckItemState,
-  Document,
-  FileCheckResult,
   OwnAiCheckStart,
-  RunningNoteCheck,
 } from "../../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
-import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
-import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
+import type { CheckItemsOptions } from "./checkItemsOptions";
 import { publicFileCheckMade } from "./verifyUnits";
-
-/** What the marks of a check's document count. */
-export interface CheckMarks {
-  checking: number;
-  judged: number;
-  look: number;
-  /** The newest result's time. */
-  at: string | null;
-}
-
-export interface CheckItemsOptions {
-  fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
-  document(documentId: string): Document;
-  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
-  /** Resolves once a new version of a checked file holds the results that still speak for it. */
-  keepResults(documentId: string, contentHash: string): Promise<void>;
-  /** A Canvas's title and newest version; null once it is removed. */
-  canvas(canvasId: string): { title: string; version: number } | null;
-  /**
-   * The file's check, one press, on IncarnaMind's own model. With `keep`, a line whose result
-   * still stands isn't asked about again.
-   */
-  checkTarget(
-    request: FileCheckRequest,
-    stop: AbortSignal,
-    keep: boolean,
-  ): Promise<FileCheckResult>;
-  /** Whether no model is set up in IncarnaMind, so the User's own AI checks. */
-  noModelSetUp(): Promise<boolean>;
-  cancel(requestId: string): void;
-  runningBuiltIn(): RunningNoteCheck[];
-  ownAi: {
-    check: OwnAiNoteCheckStart;
-    checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
-    stop(targetId: string): void;
-    stopReply(turnId: string): void;
-    running(): readonly { mindId: string }[];
-  };
-  /** Where no program of the User's runs a background Check: the Note's conversation (#4343). */
-  inConversation(): ConversationChecks | undefined;
-  /** The marks of a check's document, a Note's or a file's; null when there is none. */
-  marksOf(targetId: string): CheckMarks | null;
-  /** The Note a version an agent handed over was checked in, before checks were kept with files. */
-  noteOfVersion(documentId: string, contentHash: string): string | null;
-  /** A Note's whole document, as one update. */
-  noteState(mindId: string): Uint8Array;
-  /** Whether a Note holds a file's check, made before checks were kept with files. */
-  checksFile(mindId: string): boolean;
-}
 
 interface PressedCheck {
   requestId: string;

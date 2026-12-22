@@ -24,9 +24,11 @@ import type { MakeFileCheckInput, MakeFileCheckResult } from "./verify";
 export interface KeptResultsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofDocuments" | "content">;
   document(documentId: string): Document;
-  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
-  /** Copies the results of one check's lines onto the lines of another that read the same. */
-  carryChecks(fromTargetId: string, toTargetId: string): number;
+  checks: {
+    makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
+    /** Copies the results of one check's lines onto the lines of another that read the same. */
+    carryChecks(fromTargetId: string, toTargetId: string): number;
+  };
   log: Pick<Logger, "warn">;
 }
 
@@ -85,14 +87,14 @@ export function createKeptResults(options: KeptResultsOptions) {
       .ofDocuments([documentId])
       .find(({ targetId }) => holdsResults(targetId));
     if (!before) return;
-    const made = await options.makeCheck({
+    const made = await options.checks.makeCheck({
       documentId,
       contentHash,
       ...(document.kind === "xlsx" && { allSheets: true }),
     });
     if (!made.ok) return;
     const carry = () => {
-      options.carryChecks(before.targetId, made.targetId);
+      options.checks.carryChecks(before.targetId, made.targetId);
       carryRun(content, before.targetId, made.targetId);
     };
     if (content.batch) content.batch(made.targetId, carry);
