@@ -28,6 +28,7 @@ import type {
   NoteTurnReading,
   NoteUnseenTurn,
 } from "../../core/api";
+import { isFileCheckTarget } from "../../shared/fileCheckTarget";
 import { quoteCheckAfterEdit } from "../../shared/fixRequest";
 import { proposalRequestOf } from "../../shared/proposals";
 import {
@@ -459,12 +460,17 @@ export const useNoteAgentName = (mindId: string): string =>
     nameIn,
   );
 
-/** Whether the Note shows its input: only the User's own AI asks, and one of its agents can run so. */
+/**
+ * Whether the Note shows its input: only the User's own AI asks, and one of its agents can run so.
+ * A file's check has no conversation to show it in.
+ */
 export const useNoteAskShown = (mindId: string): boolean =>
-  missingProgram.useNoteAskShownFor(mindId, true, useBackgroundAgent(mindId));
+  missingProgram.useNoteAskShownFor(mindId, true, useBackgroundAgent(mindId)) &&
+  !isFileCheckTarget(mindId);
 
 export const noteAskShownNow = (mindId: string): boolean =>
-  backgroundAgentNow(mindId) !== null || missingProgram.missingPairingNow(mindId) !== null;
+  !isFileCheckTarget(mindId) &&
+  (backgroundAgentNow(mindId) !== null || missingProgram.missingPairingNow(mindId) !== null);
 
 /** Active conversation id and live ask state for `mindId`'s background agent. */
 export const useActiveConversation = (mindId: string) =>

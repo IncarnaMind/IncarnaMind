@@ -455,8 +455,24 @@ function eachSentence(
         descend();
         return;
       }
-      if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
     }
+    if (input.headings === true && !workbook && node.type.name === "tableRow") {
+      if (node.firstChild?.type.name === "tableHeader") return;
+      const cells: { at: number; words: string; claimed: boolean }[] = [];
+      node.forEach((cell, offset) => {
+        const at = pos + 1 + offset;
+        const claimed =
+          claimOverlapping(input.claims, disjointClaims, at, at + cell.nodeSize) !== null;
+        cells.push({ at, words: cellText(cell), claimed });
+      });
+      const claimed = cells.some((cell) => cell.claimed);
+      if (!claimed && isWorkbookSectionRow(cells.map((cell) => cell.words))) return;
+      const first = cells.find((cell) => cell.words !== "");
+      for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
+      descend();
+      return;
+    }
+    if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
     if (
       node.type.name === "paragraph" &&
       holdsTableMarker(node) &&
