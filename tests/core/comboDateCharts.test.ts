@@ -223,4 +223,25 @@ describe("combo charts, dual axes, date axes, and full chart text (#4908)", () =
     expect(wbSvg).toContain(">2024-03-01<");
     expect(wbSvg).not.toContain("2020-");
   });
+
+  // protects=an axis takes its number format from a group that shows a series; fails_when=a group whose rows are all hidden leaves the shown one's axis without its format
+  test("a group whose series are all hidden gives the axis no format", async () => {
+    const group = (tag: string, column: string, code: string, extra = "") =>
+      `<c:${tag}>${extra}<c:ser><c:tx><c:v>${column}</c:v></c:tx><c:val><c:numRef><c:f>Data!$${column}$1:$${column}$2</c:f>${numCache([1, 2], code)}</c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:${tag}>`;
+    const xml = `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart>${chartTitleXml("Spend")}<c:plotArea>${group("barChart", "A", "General", '<c:barDir val="col"/>')}${group("lineChart", "B", "yyyy-mm-dd")}<c:catAx><c:axId val="1"/></c:catAx><c:valAx><c:axId val="2"/><c:numFmt formatCode="General" sourceLinked="1"/></c:valAx></c:plotArea><c:plotVisOnly val="1"/></c:chart></c:chartSpace>`;
+    const bytes = buildWorkbookBytes(
+      '<cols><col min="1" max="1" width="9" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1" s="1"><v>45292</v></c></row><row r="2"><c r="A2"><v>2</v></c><c r="B2" s="1"><v>45293</v></c></row></sheetData>',
+      xml,
+      false,
+      "yyyy-mm-dd",
+    );
+    const read = await readWorkbookChartPart(
+      openPackage(bytes),
+      "xl/charts/chart1.xml",
+      await readWorkbook(bytes, undefined, {}),
+    );
+    if (read.kind !== "chart") throw new Error(`Not drawn: ${read.reason}`);
+    expect(read.data.series.map((series) => series.name)).toEqual(["B"]);
+    expect(read.data.axisFormat).toBe("yyyy-mm-dd");
+  });
 });

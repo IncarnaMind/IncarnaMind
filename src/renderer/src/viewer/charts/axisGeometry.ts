@@ -6,6 +6,7 @@ import {
   type AxisSeriesEntry,
   type PlotBox,
   seriesValueAt,
+  stackOf,
   type ValueAxisGeometry,
 } from "./axisSeries";
 import type { AxisTicks } from "./chartScale";
@@ -25,7 +26,7 @@ export function rangeForAxis(
   const unstacked: AxisSeriesEntry[] = [];
   for (const entry of entries) {
     if (entry.grouping === "stacked" || entry.grouping === "percentStacked") {
-      const key = `${entry.kind}:${entry.axis}`;
+      const key = stackOf(entry);
       const list = stackGroups.get(key) ?? [];
       list.push(entry);
       stackGroups.set(key, list);

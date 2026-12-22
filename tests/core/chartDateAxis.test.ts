@@ -5,7 +5,7 @@
  */
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { DATABASE_FILE, type Document } from "../../src/core";
+import { type Core, DATABASE_FILE, type Document } from "../../src/core";
 import { extractPptx } from "../../src/core/documents/formats/pptx";
 import { openDatabase } from "../../src/core/storage";
 import {
@@ -271,6 +271,31 @@ describe("a time axis names each point as its cell does (#4908)", () => {
     expect(limited).toEqual(free);
   });
 
+  // protects=a step no axis can be named by, as a damaged file or another program may write, leaves the axis named as if the file gave none; fails_when=the window hangs, or no point is named
+  test.each(["days", "months", "years"])(
+    "a step in %s too small or too large to use",
+    async (unit) => {
+      const charts = [
+        { categories: MONTH_ENDS },
+        { categories: [45292, 45293, 45294] },
+        { categories: [45322] },
+        { categories: [45322, 45322, 45322] },
+      ].flatMap((dates) =>
+        (["column", "line"] as const).map((kind) => ({ ...dates, kind, format: "yyyy-mm-dd" })),
+      );
+      for (const chart of charts) {
+        const own = await drawn(chart);
+        for (const step of [1e-300, 1e-20, Number.MAX_VALUE]) {
+          const svgs = await drawn({ ...chart, axis: major(step, unit) });
+          for (const each of ["slide", "sheet"] as const) {
+            const labels = marks(svgs[each]).labels.map((label) => label.text);
+            expect(labels).toEqual(marks(own[each]).labels.map((label) => label.text));
+          }
+        }
+      }
+    },
+  );
+
   // protects=years and other plain numbers on a c:dateAx read as written; fails_when=2018 is drawn as 10 July 1905
   test("numbers whose format isn't a date's stay numbers", async () => {
     const years = { categories: [2018, 2020, 2021, 2024], format: "General" };
@@ -338,7 +363,39 @@ const twoLevelDeck = buildSlideBytes(
   ),
 );
 
+/** Changes a closed data folder as an earlier version of the app left it. */
+const changesTo =
+  (dataDir: string) =>
+  (sql: string, ...values: string[]) => {
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    db.run(sql, values);
+    db.close();
+  };
+
+const seriesXml = (name: string, categories: string, values: string) =>
+  `<c:ser><c:tx><c:v>${name}</c:v></c:tx><c:cat>${categories}</c:cat><c:val>${values}</c:val></c:ser>`;
+
 describe("a slide chart's text for search and the AI (#4908)", () => {
+  // protects=plain numbers of a group on an axis of its own stay numbers beside a group over dates; fails_when=2018 reads as 10 July 1905
+  test("each group reads its categories by its own axis", async () => {
+    const xml = chartSpace(
+      `<c:lineChart>${seriesXml("Level", `<c:numRef>${numCache([45322, 45351], "General")}</c:numRef>`, `<c:numRef>${numCache([10, 20])}</c:numRef>`)}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:barChart><c:barDir val="col"/>${seriesXml("Staff", `<c:numRef>${numCache([2018, 2019], "General")}</c:numRef>`, `<c:numRef>${numCache([3, 4])}</c:numRef>`)}<c:axId val="3"/><c:axId val="4"/></c:barChart><c:dateAx><c:axId val="1"/><c:numFmt formatCode="mmm-yy" sourceLinked="0"/></c:dateAx><c:valAx><c:axId val="2"/></c:valAx><c:catAx><c:axId val="3"/></c:catAx><c:valAx><c:axId val="4"/></c:valAx>`,
+    );
+    const { units } = await extractPptx(buildSlideBytes(xml));
+    expect(units[0]?.text).toContain("Level\n2024-01-31: 10, 2024-02-29: 20");
+    expect(units[0]?.text).toContain("Staff\n2018: 3, 2019: 4");
+    expect(chartSvg(await slideChart(buildSlideBytes(xml)))).not.toContain("1905");
+  });
+
+  // protects=a category the chart saves no value for can be found; fails_when="Budget" is missing from the slide's text
+  test("keeps a category without a value", async () => {
+    const xml = chartSpace(
+      `<c:barChart>${seriesXml("Spend", `<c:strRef>${strCache(["Actual", "Budget"])}</c:strRef>`, `<c:numRef>${numCache([10])}</c:numRef>`)}</c:barChart>`,
+    );
+    const { units } = await extractPptx(buildSlideBytes(xml));
+    expect(units[0]?.text).toContain("Actual: 10, Budget: ");
+  });
+
   // protects=the text says what the axes measure and which year a quarter is of; fails_when="USD millions" or "FY2023" can't be found
   test("keeps the axis titles and the outer level of two-level categories", async () => {
     const { units } = await extractPptx(twoLevelDeck);
@@ -376,11 +433,7 @@ describe("a slide chart's text for search and the AI (#4908)", () => {
       [cited.id]: monthsBefore,
       [free.id]: monthsBefore,
     };
-    const change = (sql: string, ...values: string[]) => {
-      const db = openDatabase(join(dataDir, DATABASE_FILE));
-      db.run(sql, values);
-      db.close();
-    };
+    const change = changesTo(dataDir);
     for (const [id, text] of Object.entries(before)) {
       change("UPDATE document_pages SET text = ? WHERE document_id = ?", text, id);
       change("UPDATE passages SET text = ? WHERE document_id = ?", text, id);
@@ -423,6 +476,63 @@ describe("a slide chart's text for search and the AI (#4908)", () => {
     expect(await check(levels, "USD millions")).toBe("found");
     expect(await check(levels, "Q1: 41, Q2: 44, Q1: 47, Q2: 52")).toBe("found");
     expect(await check(levels, "Costs Q1: 31, Q2: 33")).toBe("found");
+    third.close();
+  });
+
+  // protects=a Citation quoting a deck's earlier text is found when that version of the file comes back after another was read; fails_when=the version is stored as it reads now, or its search text and its slide's differ
+  test("a Citation of an earlier version is found when that version of the deck comes back", async () => {
+    const dataDir = await createTempDataFolder();
+    const sources = await createSourceFolder();
+    const deck = (months: number[]) =>
+      dateChart({ categories: months, format: "mmm-yy", axis: MONTHS }).slide;
+    const [january, march] = [deck([45322, 45351]), deck([45382, 45412])];
+    const first = startCore(dataDir);
+    const file = await writeSourceFile(sources, "Months.pptx", january);
+    const [months] = (await addAndProcess(first, [file])) as [Document];
+    first.close();
+
+    const before = "Readings\nLevel\n45322: 10, 45351: 20";
+    const change = changesTo(dataDir);
+    change("UPDATE document_pages SET text = ?", before);
+    change("UPDATE passages SET text = ?", before);
+
+    const second = startCore(dataDir);
+    const mind = await second.createMind({ title: "Levels by month" });
+    const client = await connectToMind(second, mind.id);
+    const quote = "45322: 10, 45351: 20";
+    writeMind(client, [{ type: "paragraph", content: [await citationOf(second, months, quote)] }]);
+    await client.settled();
+    const textOf = async (core: Core) => (await core.readDocumentText(months.id)).pages[0]?.text;
+    const readAgain = async (bytes: Uint8Array) => {
+      await writeSourceFile(sources, "Months.pptx", bytes);
+      await second.reconcileDocuments();
+      await waitForProcessing(second, [months.id]);
+    };
+    await readAgain(march);
+    expect(await textOf(second)).toContain("2024-03-31: 10, 2024-04-30: 20");
+    expect(await second.searchPassages("45322")).toHaveLength(0);
+
+    await readAgain(january);
+    const expectKept = async (core: Core) => {
+      expect(await textOf(core)).toBe(before);
+      expect((await core.searchPassages("45322"))[0]?.documentId).toBe(months.id);
+      expect(await core.searchPassages("Readings")).toHaveLength(1);
+      const recheck = await core.recheckCitation({
+        documentId: months.id,
+        quote,
+        pageFrom: 1,
+        pageTo: 1,
+        mindId: null,
+      });
+      expect(checkedResult(recheck).check).toBe("found");
+    };
+    await expectKept(second);
+    second.close();
+
+    change("UPDATE documents SET processing_version = 37");
+    const third = startCore(dataDir);
+    await waitForProcessing(third, [months.id]);
+    await expectKept(third);
     third.close();
   });
 });
