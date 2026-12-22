@@ -9,6 +9,7 @@
 
 import * as Y from "yjs";
 import {
+  CITATION_NODE,
   FOOTNOTE_NODE,
   MIND_WORD_FIELD,
   MIND_WORD_SOURCES_FIELD,
@@ -248,6 +249,13 @@ export function observeWordFile(doc: Y.Doc, listener: () => void): () => void {
  * it, its Word look (given later to earlier imports, which mustn't count as an edit).
  */
 const NOT_CONTENT = new Set(["id", "includeInContext", PROPOSAL_ATTRIBUTE, WORD_LOOK_ATTRIBUTE]);
+const NOT_CITATION_CONTENT = new Set([
+  ...NOT_CONTENT,
+  "check",
+  "checkReason",
+  "unsure",
+  "pageChecked",
+]);
 const NOT_TEXT_CONTENT = new Set([WORD_RUN_MARK, WORD_TAB_MARK]);
 /** Mark attributes that are how a link opens, not where it leads. */
 const NOT_MARK_CONTENT = new Set(["target", "rel", "class"]);
@@ -312,7 +320,8 @@ function canonical(node: Y.XmlElement | Y.XmlText, rejoin = true, root = true): 
           .toArray()
           .filter((child) => child instanceof Y.XmlElement || child instanceof Y.XmlText)
           .map((child) => canonical(child as Y.XmlElement | Y.XmlText, rejoin, false));
-  return [node.nodeName, sorted(node.getAttributes(), NOT_CONTENT), children];
+  const skip = node.nodeName === CITATION_NODE ? NOT_CITATION_CONTENT : NOT_CONTENT;
+  return [node.nodeName, sorted(node.getAttributes(), skip), children];
 }
 
 /**

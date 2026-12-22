@@ -1803,7 +1803,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           );
           return convFiles.conversationPrompt(
             options.conversationFiles,
-            options.titleOf(mindId),
+            (options.titleForAi ?? options.titleOf)(mindId),
             mindId,
             wordsNow,
             "",
@@ -3721,7 +3721,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         );
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
-          options.titleOf(mindId),
+          (options.titleForAi ?? options.titleOf)(mindId),
           mindId,
           wordsNow,
           promptQuote,

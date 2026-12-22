@@ -7921,6 +7921,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           fileName: "Report.docx",
           data: new Uint8Array([1, 2, 3]),
           unreached: () => null,
+          keepMarks: () => undefined,
         }),
         saveWordFile: async () => ({
           kind: "saved",

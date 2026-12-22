@@ -17,6 +17,7 @@ import { createExports, type ExportsDependencies } from "../exports";
 import type { NoteReader } from "../exports/agentWordFiles";
 import { createComparisonExport } from "../exports/comparisonExport";
 import { textOnlyDocuments } from "../exports/sharedPictures";
+import { createWordCitationTracker } from "../exports/wordCitationMarks";
 import type { Stage12 } from "./setupCheckHelpers";
 
 export function setupExports(ctx: Stage12) {
@@ -97,6 +98,10 @@ export function setupExports(ctx: Stage12) {
     keptInside: (mindId, documentId) =>
       mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
     hasWall: (mindId) => hasWallOutside(mindId),
+    wordCitationTracker: (mindId, reserved) =>
+      ctx.db.get("SELECT 1 FROM minds WHERE id = ? AND deleted_at IS NULL", [mindId])
+        ? createWordCitationTracker(ctx.db, mindId, now, adapters.log ?? silentLogger, reserved)
+        : null,
     log: adapters.log ?? silentLogger,
     now,
   });

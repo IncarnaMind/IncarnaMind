@@ -78,6 +78,7 @@ export function createCoreConversationFilesHooks(
     };
     liveTranscripts?(): readonly LiveMeetingTranscript[];
     minds: { list(): readonly Mind[] };
+    gatedAutoTitle?(mind: Mind): string;
     mindMarkdown(
       mindId: string,
       footnote: (attributes: Record<string, unknown>) => Footnote,
@@ -149,6 +150,7 @@ export function createCoreConversationFilesHooks(
           ),
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
+        ...(deps.gatedAutoTitle && { gatedAutoTitle: deps.gatedAutoTitle }),
         readUnits: (documentId) =>
           unitsUnlessDeleted(() => deps.documents.readUnits(documentId).units),
         currentDocumentHash: (documentId) =>

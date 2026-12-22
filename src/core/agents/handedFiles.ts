@@ -20,16 +20,11 @@ import type {
 } from "../api";
 import { NOT_IN_A_FOLDER_ID } from "../api";
 import type { AdmittedPairing } from "./access";
+import { clip } from "./access/text";
 import type { CallHears } from "./askedChecks";
 import { assertHandedPathAllowed, assertNotLibraryCopyPath } from "./conversationFilesFormat";
 import { AgentRefusedError, MAX_PATH_CHARS, text } from "./refusals";
-import {
-  DEFAULT_RESULT_BOUND,
-  fitWhile,
-  type ResultBound,
-  resultFits,
-  safeSlice,
-} from "./resultBound";
+import { DEFAULT_RESULT_BOUND, fitWhile, type ResultBound, resultFits } from "./resultBound";
 
 /** The largest file one hand-over reads. */
 export const MAX_HANDED_BYTES = 50 * 1024 * 1024;
@@ -44,9 +39,6 @@ const CLAIM_TEXT_CHARS = 300;
 const CLAIM_SAYS_CHARS = 1_000;
 const HOUR_MS = 3_600_000;
 const MB = 1024 * 1024;
-
-const clip = (value: string, max: number) =>
-  value.length <= max ? value : `${safeSlice(value, max - 1).trimEnd()}…`;
 
 /** A file's name without its folder or extension, at most a title's length. */
 export const handedTitleOf = (path: string): string => {
@@ -159,6 +151,8 @@ export interface PlannedHandOver<T> {
    * the hand-over reads it, after every wait, and again before `kept`.
    */
   stillAllowed?(pairing: AdmittedPairing): void;
+  /** Runs once nothing can take the hand-over back any more. */
+  settled?(): void;
 }
 
 /** What handing a file over did: the item, its version, and the Note its check is in. */
@@ -482,6 +476,7 @@ export function createHandedFileTool(context: HandedFileToolContext) {
         // Once a file is written where the User asked, Stop cannot undo the hand-over (#3653).
         if (!saved) context.notStopped(hears);
         done.settle();
+        planned.settled?.();
         if (done.fresh !== false) {
           if (tool === "hand_over_file") context.onHandedFile?.(done.file.kind);
           context.onHandedFix?.(done.file.id, done.mindId, `${done.file.id}:${done.version}`);

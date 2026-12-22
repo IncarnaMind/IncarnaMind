@@ -43,7 +43,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
     hosted,
     hostedConsent,
     hostedNoteStatus,
-    hostedOwnTitleOf,
+    hostedTitles,
     isTickedOnlyOwnAi,
     library,
     lifetime,
@@ -126,7 +126,7 @@ export function setupOwnAiConversations(ctx: Stage34) {
         "agents.noteConversationsChanged",
         conversationId === undefined ? {} : { conversationId },
       ),
-    titleOf: hostedOwnTitleOf,
+    ...hostedTitles,
     noteEmpty: (mindId) =>
       minds.list().some((each) => each.id === mindId) &&
       content.peek(mindId, isEmptyNoteForFirstWrite),

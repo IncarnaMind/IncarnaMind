@@ -20,16 +20,7 @@
  */
 import type { NodeJSON } from "../../../shared/blockJson";
 import { readClaimCheck } from "../../../shared/claimChecks";
-import { readWordAtom } from "../../../shared/wordFiles";
-import {
-  CLAIM_CHECK_MARK,
-  FOOTNOTE_NODE,
-  GENERATED_MARK,
-  IMAGE_NODE,
-  PAGE_BREAK_NODE,
-  WORD_ATOM_NODE,
-  type WordAtomKind,
-} from "../../api";
+import { CLAIM_CHECK_MARK, GENERATED_MARK } from "../../api";
 import type { Places } from "../../documents/formats/docxImport";
 import { elements, type XmlElement } from "../../documents/formats/xml";
 import {
@@ -54,6 +45,7 @@ import {
 } from "../packagePatch/text";
 import { dateAttribute, escapeXml, type WordIds } from "../wordml";
 import { changeClose, changeTag, type Review, type Tracking, trackInline } from "../wordReview";
+import { isCollapsedCitation, keptKindOf, sourceOf } from "./citationRoundTrip";
 import {
   marksOf,
   NO_MARKS,
@@ -65,6 +57,8 @@ import {
 } from "./mind";
 import { marksOfRun, Properties, runPropertiesFor, withoutFormatChange } from "./properties";
 import { diffTokens } from "./tokenDiff";
+
+export { keptKindOf, sourceOf };
 
 /** One thing in a paragraph's text: a character, a line break, something kept as is, or new. */
 export interface Token {
@@ -190,27 +184,6 @@ export function baseTokens(
   return tokens;
 }
 
-/** Nodes the document had that keep their XML in a `source`, as atoms do. */
-const SOURCED: ReadonlySet<string> = new Set([IMAGE_NODE, FOOTNOTE_NODE, PAGE_BREAK_NODE]);
-
-/** Where a node kept from the document came from: an atom's, an imported picture's, note's or page break's. */
-export function sourceOf(node: NodeJSON): string | null {
-  if (node.type === WORD_ATOM_NODE) return readWordAtom(node.attrs ?? {}).source;
-  if (SOURCED.has(node.type)) {
-    const source = node.attrs?.source;
-    return typeof source === "string" && source !== "" ? source : null;
-  }
-  return null;
-}
-
-/** What a node with a source is, as what is kept as is is written once (`AtomPlan`). */
-export function keptKindOf(node: NodeJSON): WordAtomKind {
-  if (node.type === IMAGE_NODE) return "picture";
-  if (node.type === PAGE_BREAK_NODE) return "pageBreak";
-  if (node.type === FOOTNOTE_NODE) return node.attrs?.endnote === true ? "endnote" : "footnote";
-  return readWordAtom(node.attrs ?? {}).kind;
-}
-
 /**
  * A paragraph's text as it is now. `specialOf` reads what the native writer
  * writes (Citations, footnotes, maths, a new picture); other inline nodes
@@ -261,6 +234,7 @@ export function currentTokens(
         ),
       );
     } else {
+      if (isCollapsedCitation(node)) continue;
       const pending = nodePendings(node, reading);
       const source = sourceOf(node);
       if (source) {
