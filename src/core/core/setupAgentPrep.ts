@@ -72,7 +72,7 @@ export function setupAgentPrep(ctx: Stage29) {
   function handedMarks(
     mindId: string,
     reach: ReadonlySet<string> | null,
-  ): Omit<HandedMarks, "needLook"> & { needLook: (FoundClaim & { checkId: string })[] } {
+  ): Omit<HandedMarks, "needLook" | "left"> & { needLook: (FoundClaim & { checkId: string })[] } {
     const say = (key: MessageKey, params?: MessageParams) =>
       translate(settings.get().language, key, params);
     const handed = handedFiles.ofMind(mindId)?.file.kind;

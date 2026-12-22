@@ -13,11 +13,13 @@ import type { ClaimCheckAttributes } from "../../api";
 import type { CheckContent } from "./fileChecks";
 import { everySentence, markedSentences, markSentence, type SelectedSentence } from "./sentences";
 import {
+  fileCheckLines,
   isPerCellWorkbook,
   judgedWithOf,
   resolveWorkbookBasisFromBlocks,
   workbookTablesFromBlocks,
 } from "./standing";
+import { asLeft } from "./uncheckedText";
 import { createTableCache } from "./verifyTables";
 
 /** The states of a result a check landed. */
@@ -131,6 +133,7 @@ export function carryChecks(
   const to = content.readSettings(toMindId, readVerification);
   if (!to) return 0;
   let carriedSkips: string[] = [];
+  let left = asLeft([]);
   const carried = content.edit(toMindId, (blocks) => {
     const tableCache = createTableCache();
     const resolvedTo = isPerCellWorkbook(to)
@@ -199,17 +202,21 @@ export function carryChecks(
       const left = checks.filter(({ id }) => !passedOver.has(id));
       if (left.length > 0) moved.set(reading, left);
     }
-    if (moved.size === 0) return count;
+    const leftCells: SelectedSentence[] = [];
     for (const sentence of unmatched) {
       const item = resolvedTo?.items.get(itemKeyOf(sentence));
-      const check = item && moved.get(item.readsAs())?.shift();
-      if (!check) continue;
+      const check = item && moved.size > 0 ? moved.get(item.readsAs())?.shift() : undefined;
+      if (!item || !check) {
+        if (item && !item.skipped && !markOn(own, sentence)) leftCells.push(sentence);
+        continue;
+      }
       const { rows: _, ...judgedWith } = check.judgedWith ?? {};
       take(sentence, { ...check, judgedWith: { ...judgedWith, file: item.basisHash } });
     }
+    left = asLeft(fileCheckLines(blocks, to, tableCache, leftCells));
     return count;
   });
-  if (carriedSkips.length > 0) {
+  if (carriedSkips.length > 0 || left.uncheckedBlocks.length > 0) {
     content.editSettings(toMindId, (settings) => {
       const previous = readMindCheck(settings);
       writeMindCheck(settings, {
@@ -218,8 +225,7 @@ export function carryChecks(
         stop: previous?.stop ?? null,
         skipped: [...new Set([...(previous?.skipped ?? []), ...carriedSkips])],
         unexamined: previous?.unexamined ?? [],
-        ...(previous?.unchecked && { unchecked: previous.unchecked }),
-        ...(previous?.uncheckedBlocks && { uncheckedBlocks: previous.uncheckedBlocks }),
+        ...left,
       });
     });
   }

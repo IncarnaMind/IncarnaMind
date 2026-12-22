@@ -125,6 +125,20 @@ export function rowShownAt(stage: CardStage | null, row: CheckRow): boolean {
   }
 }
 
+/**
+ * What the card's quiet press offers: the new and edited sentences by their number once the check
+ * is done, 0 for Check again, or the rest of a check that left some, where the button says what it
+ * found and so isn't the Check itself (#5003).
+ */
+export function checkAgainOffer(
+  stage: CardStage | null,
+  buttonChecks: boolean,
+  notChecked: number,
+): number | "rest" | null {
+  if (stage?.kind === "done" || stage?.kind === "clean") return notChecked;
+  return stage?.kind === "partly-checked" && !buttonChecks ? "rest" : null;
+}
+
 /** Whether only sentences edited since the check wait: it read them all, and says Checked. */
 export const onlyEdited = (stage: Extract<CardStage, { kind: "partly-checked" }>): boolean =>
   stage.edited > 0 && stage.edited === stage.sentences;

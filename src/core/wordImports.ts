@@ -760,7 +760,7 @@ export function createWordImports(options: WordImportsOptions) {
           let plan: LookPlan | null;
           try {
             // Planned inside the edit so it applies to the content it was planned on.
-            plan = content.edit(mindId, (blocks) => {
+            plan = content.upgrade(mindId, (blocks) => {
               const doc = blocks.doc;
               if (!doc) return null;
               const look = wordLookOf(doc);
@@ -824,7 +824,7 @@ export function createWordImports(options: WordImportsOptions) {
           return;
         }
         const { structure } = await readFor(mindId, bytes);
-        const converted = content.edit(mindId, (blocks) =>
+        const converted = content.upgrade(mindId, (blocks) =>
           blocks.doc ? convertWordParts(blocks.doc, blocks, structure) : null,
         );
         if (converted) log.info("word.parts.converted", { mindId, ...converted });

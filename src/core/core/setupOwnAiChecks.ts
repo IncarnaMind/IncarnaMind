@@ -23,7 +23,6 @@ import { createCheckItems } from "../answers/checks/checkItems";
 import { createCheckMarks } from "../answers/checks/checkMarks";
 import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { holdWhileChecked } from "../answers/checks/heldWhileChecked";
-import { createKeptResults } from "../answers/checks/keptResults";
 import { type AgentPairing, CONTENT_SCHEMA_VERSION } from "../api";
 import { meetingRecord } from "../meetings";
 import type { Stage33 } from "./setupMeetingBriefs";
@@ -51,6 +50,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     gatedAutoTitle,
     handedMarks,
     hasWallOutside,
+    keepResults,
     late,
     library,
     lifetime,
@@ -167,7 +167,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
     fileChecks,
     document,
     makeCheck: (input) => checks.makeCheck(input),
-    keepResults: createKeptResults({ fileChecks, checks, document, log }),
+    keepResults,
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: holdWhileChecked(fileChecks, events.on, (request, signal, keep) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal, keep })),
