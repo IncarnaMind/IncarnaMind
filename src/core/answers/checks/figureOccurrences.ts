@@ -26,7 +26,12 @@ import {
   readStatedUnits,
   unsettledScales,
 } from "../../../shared/figures";
-import { type HeaderRow, readHeaderOver, readHeaderRow } from "../../../shared/headerRows";
+import {
+  type HeaderRow,
+  readHeaderOver,
+  readHeaderRow,
+  withCaption,
+} from "../../../shared/headerRows";
 import { memoized, perBlockText } from "../../../shared/memo";
 import { targetHash } from "../../../shared/proposals";
 import { citedNameStretches, isNameNumber } from "../../../shared/sourceNames";
@@ -301,13 +306,7 @@ function tableHeaderRead(
   }
   const known = reads.under.get(heading);
   if (known) return known;
-  const own = readHeaderOver(heading, reads.row, note);
-  const read: HeaderRead = captionRead
-    ? {
-        statements: [...own.statements, ...captionRead.statements],
-        periodColumns: own.periodColumns || captionRead.periodColumns,
-      }
-    : own;
+  const read = withCaption(readHeaderOver(heading, reads.row, note), captionRead);
   reads.under.set(heading, read);
   return read;
 }

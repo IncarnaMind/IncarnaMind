@@ -99,3 +99,12 @@ export function readHeaderOver(
     periodColumns: settled.periodColumns || row.alone.periodColumns,
   };
 }
+
+/** What a table's cell reads from its own headings and then from the table's caption. */
+export const withCaption = (own: HeaderRead, caption: HeaderRead | null): HeaderRead =>
+  caption
+    ? {
+        statements: [...own.statements, ...caption.statements],
+        periodColumns: own.periodColumns || caption.periodColumns,
+      }
+    : own;
