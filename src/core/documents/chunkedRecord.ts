@@ -83,7 +83,7 @@ export function createChunkedRecorder(deps: {
         );
         if (batch.length > 0) {
           deps.db.run(
-            `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
+            `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
              WHERE seq IN (SELECT value FROM json_each(?))`,
             [at, at, JSON.stringify(batch.map((row) => row.seq))],
           );

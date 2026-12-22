@@ -14,6 +14,7 @@ export function apiProviders(
   | "downloadTextRecognitionModel"
   | "getEmbeddingSettings"
   | "saveEmbeddingProvider"
+  | "cancelEmbeddingSwitch"
   | "testEmbeddingConnection"
   | "retryEmbedding"
   | "setLocalOnly"
@@ -75,6 +76,10 @@ export function apiProviders(
     getEmbeddingSettings: () => embeddingSettings(),
     saveEmbeddingProvider: async (input) => {
       await embedding.save(input);
+      return embeddingSettings();
+    },
+    cancelEmbeddingSwitch: async (switchId) => {
+      await embedding.cancel(switchId);
       return embeddingSettings();
     },
     testEmbeddingConnection: (input) => loggingTest("embedding")(embedding.test(input)),
