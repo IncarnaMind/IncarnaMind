@@ -48,7 +48,7 @@ export function softDeleteStaged(
   const hashes = stagedHashesOf(db, documentId, contentHash);
   const at = now();
   db.run(
-    `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
+    `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL, embedding_b = NULL
      WHERE document_id = ? AND deleted_at IS NULL`,
     [at, at, documentId],
   );

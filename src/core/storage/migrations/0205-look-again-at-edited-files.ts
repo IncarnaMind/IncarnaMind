@@ -1,7 +1,7 @@
 import type { Migration } from "./types";
 
 export const migration: Migration = {
-  version: 206,
+  version: 205,
   description: "Compare once more the files whose newest version may never have been read (#4952)",
   sql: `
       -- Stopped between noting a file's new time and queueing its reading, the app kept the old

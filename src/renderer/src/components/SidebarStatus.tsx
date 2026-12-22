@@ -32,7 +32,7 @@ import {
 import { failedEverySource, useDownloadSources } from "./DownloadSources";
 import { CloseLineIcon } from "./icons";
 import { useMeetingsLeftApartDetails } from "./MeetingsLeftApart";
-import { embeddingProviderLabel, testErrorKey } from "./providers/shared";
+import { embeddingProviderLabel, embeddingRebuildTooltip, testErrorKey } from "./providers/shared";
 import { useSkippedFilesDetails } from "./SkippedFilesLine";
 import { rowActionButtonClass } from "./sidebarRows";
 import { useTip } from "./useTip";
@@ -748,22 +748,12 @@ function useStatuses(): Status[] {
 
   const rebuild = embedding?.rebuild;
   if (rebuild) {
-    const title = t("embeddingProviders.rebuild.title", {
-      done: rebuild.done,
-      total: rebuild.total,
-    });
-    const reason =
-      rebuild.reason === "local-mode"
-        ? `${t("embeddingProviders.rebuild.localMode")}\n`
-        : rebuild.reason === "key-removed"
-          ? `${t("embeddingProviders.rebuild.keyRemoved")}\n`
-          : "";
     statuses.push({
       testId: "embedding-rebuild-notice",
       tone: "progress",
       short: t("status.rebuilding"),
       figure: `${rebuild.done}/${rebuild.total}`,
-      full: `${reason}${title}\n${t("embeddingProviders.rebuild.note")}`,
+      full: embeddingRebuildTooltip(rebuild, t),
     });
   }
 

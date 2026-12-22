@@ -145,7 +145,7 @@ describe("An edited file whose reading was cut off (#4952)", { timeout: 60_000 }
        WHERE document_id = (SELECT id FROM documents WHERE path = ?)`,
       [join(folder, "Lease.pdf")],
     );
-    db.run("DELETE FROM schema_migrations WHERE version = 206");
+    db.run("DELETE FROM schema_migrations WHERE version = 205");
     db.close();
 
     const read = new Set<string>();
