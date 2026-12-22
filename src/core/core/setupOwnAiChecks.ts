@@ -166,6 +166,7 @@ export function setupOwnAiChecks(ctx: Stage33) {
   const checkItems = createCheckItems({
     fileChecks,
     document,
+    readAgain: (documentId) => ctx.handedOnDisk.readAgain(documentId),
     makeCheck: (input) => checks.makeCheck(input),
     keepResults,
     canvas: (canvasId) => canvases.get(canvasId),

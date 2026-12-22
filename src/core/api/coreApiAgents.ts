@@ -27,6 +27,7 @@ import type {
   HandedFileOfMind,
   KeptDeckStates,
 } from "./canvases";
+import type { SavedFile } from "./exports";
 import type {
   NoteHeldEditInput,
   NoteMode,

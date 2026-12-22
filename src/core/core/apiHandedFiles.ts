@@ -41,9 +41,7 @@ export function apiHandedFiles(
       if (contentHash === null) await handedOnDisk.readAgain(documentId);
       const document = documents.get(documentId);
       const wanted = contentHash ?? document.contentHash;
-      const version = handedFiles
-        .versions(file.id)
-        .findLast((each) => each.contentHash === wanted);
+      const version = handedFiles.versions(file.id).findLast((each) => each.contentHash === wanted);
       if (!version && wanted !== document.contentHash) {
         throw new NotFoundError({ key: "error.versions.unknownVersion" });
       }
