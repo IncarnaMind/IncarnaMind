@@ -169,13 +169,10 @@ export function keepFigureViews(
     if (!span) throw new Error(translateNow("figures.changed"));
     if (seen.has(span.check.id)) continue;
     seen.add(span.check.id);
+    const target = { ...span, ...(span.kind === "chart" && { node: true as const }) };
     const previous = span.check;
     if (previous.parts) {
-      writeSentenceCheck(
-        tr,
-        { ...span, ...(span.kind === "chart" && { node: true as const }) },
-        keepCheckAsView(previous, chosen),
-      );
+      writeSentenceCheck(tr, target, keepCheckAsView(previous, chosen));
       continue;
     }
     const { figures: _figures, remainder: _remainder, kept: _kept, ...basis } = previous;
@@ -202,11 +199,7 @@ export function keepFigureViews(
           ? { remainder: previous.remainder }
           : {}),
     };
-    writeSentenceCheck(
-      tr,
-      { ...span, ...(span.kind === "chart" && { node: true as const }) },
-      next,
-    );
+    writeSentenceCheck(tr, target, next);
   }
   return {
     tr,

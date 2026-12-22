@@ -69,8 +69,7 @@ const EN: Words = {
   row: ["Spring", "120"],
   title: "Annual report 2026",
   placeholder: "Click or tap here to enter text.",
-  places:
-    "1 text box, 1 content control, 1 table inside a table, 2 sentences with tracked changes, and 1 footnote",
+  places: "1 text box, 1 content control, 1 table inside a table, and 1 footnote",
 };
 const ZH: Words = {
   language: "zh-CN",
@@ -86,7 +85,7 @@ const ZH: Words = {
   row: ["春季", "120"],
   title: "2026年度报告",
   placeholder: "单击或点击此处输入文字。",
-  places: "1 个文本框、1 个内容控件、1 个嵌套表格、2 个含修订的句子和 1 条脚注",
+  places: "1 个文本框、1 个内容控件、1 个嵌套表格和 1 条脚注",
 };
 
 const reportOf = (words: Words) =>
@@ -148,7 +147,7 @@ describe("what a check doesn't read", () => {
     const trips = words.trips.join("");
     const cost = words.cost[0] + words.cost[2] + words.cost[3];
     const { core, files, coast, checked, asked } = await checkedFilesCore(
-      `${trips}\n\n${cost}\n\n${words.row.join(" — ")}`,
+      `${trips}\n\n${cost}\n\n${words.added}\n\n${words.row.join(" — ")}`,
       () => "supported",
     );
     await core.updateSettings({ user: { language } });
@@ -156,7 +155,7 @@ describe("what a check doesn't read", () => {
       await writeSourceFile(files, "Report.docx", reportOf(words)),
     );
     const lines = asked.sentences.map((text) => text.replace(/￼+$/u, ""));
-    expect(lines).toEqual([trips, words.row.join(" — "), "A — B"]);
+    expect(lines).toEqual([trips, cost, words.added, words.row.join(" — "), "A — B"]);
     expect(lines.join(" ")).not.toContain(words.cost[1]);
     expect(lines.join(" ")).not.toContain(words.deleted);
 

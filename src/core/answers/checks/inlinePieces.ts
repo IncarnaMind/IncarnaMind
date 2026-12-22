@@ -2,17 +2,14 @@
 import * as Y from "yjs";
 import type { WaitingProposalRange } from "../../../shared/claimSentences";
 import { type InlineTextPiece, nodePiece } from "../../../shared/inlineText";
-import { markValueOf } from "../../../shared/markKeys";
-import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
-import { changeForChecks } from "../../../shared/wordChanges";
 import {
-  PROPOSAL_ATTRIBUTE,
-  PROPOSAL_DELETE_MARK,
-  PROPOSAL_INSERT_MARK,
-  type ProposalAttribute,
-  type ProposalRef,
-} from "../../api";
+  changeForChecks,
+  changesOnNode,
+  changesOnText,
+  type TextChange,
+} from "../../../shared/wordChanges";
+import { PROPOSAL_ATTRIBUTE } from "../../api";
 import { layout } from "../../proposals/write";
 
 export interface Run {
@@ -26,21 +23,14 @@ interface Stretch {
   node: Y.XmlText | Y.XmlElement;
   from: number;
   to: number;
-  changes: { kind: ProposalAttribute["kind"]; ref: ProposalRef | null }[];
+  changes: TextChange[];
 }
 
-const changesOnText = (attributes: Record<string, unknown> | undefined): Stretch["changes"] => [
-  { kind: "insert", ref: readProposalRef(markValueOf(PROPOSAL_INSERT_MARK, attributes)) },
-  { kind: "delete", ref: readProposalRef(markValueOf(PROPOSAL_DELETE_MARK, attributes)) },
-];
+const changeOn = (element: Y.XmlElement): TextChange[] =>
+  changesOnNode({ [PROPOSAL_ATTRIBUTE]: element.getAttribute(PROPOSAL_ATTRIBUTE) });
 
-function changeOn(element: Y.XmlElement): Stretch["changes"] {
-  const change = readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE));
-  return change ? [{ kind: change.kind, ref: change }] : [];
-}
-
-const changesAround = (element: Y.XmlElement): Stretch["changes"] => {
-  const found: Stretch["changes"] = [];
+const changesAround = (element: Y.XmlElement): TextChange[] => {
+  const found: TextChange[] = [];
   for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent)
     found.push(...changeOn(at));
   return found;
@@ -70,9 +60,7 @@ function stretchesOf(element: Y.XmlElement): Stretch[] {
 export function isInText(on: Y.XmlElement | Record<string, unknown> | undefined): boolean {
   const changes = on instanceof Y.XmlElement ? changeOn(on) : changesOnText(on);
   const change = changeForChecks(changes);
-  return change === "waiting"
-    ? changes.every(({ kind, ref }) => kind === "delete" || ref === null)
-    : change === null;
+  return change === "waiting" ? changes.every(({ kind }) => kind === "delete") : change === null;
 }
 
 /** Whether a Word file's own tracked change deletes a Block, or what holds it. */
@@ -95,10 +83,8 @@ export function inlinePieces(element: Y.XmlElement): InlineTextPiece[] {
   return pieces;
 }
 
-const waitingIn = (changes: Stretch["changes"]): string[] =>
-  changes.flatMap((change) =>
-    change.ref && changeForChecks([change]) === "waiting" ? [change.ref.id] : [],
-  );
+const waitingIn = (changes: TextChange[]): string[] =>
+  changes.flatMap((change) => (changeForChecks([change]) === "waiting" ? [change.ref.id] : []));
 
 /** Where changes made in the app still wait for the User. */
 export function waitingProposalRanges(element: Y.XmlElement): WaitingProposalRange[] {

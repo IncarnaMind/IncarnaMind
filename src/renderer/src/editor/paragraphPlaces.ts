@@ -1,6 +1,6 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { INLINE_NODE } from "../../../shared/sentences";
-import { changeOf } from "./changesForChecks";
+import { changeOf } from "../../../shared/wordChanges";
 
 /** A paragraph's text as checks read it, and where it is in the document. */
 export interface ParagraphPlaces {

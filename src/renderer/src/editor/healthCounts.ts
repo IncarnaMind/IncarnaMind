@@ -58,6 +58,7 @@ import { INLINE_NODE, onlyNamesItsTable } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
 import { unreadPlacesOf } from "../../../shared/unreadPlaces";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
+import { changeOf } from "../../../shared/wordChanges";
 import {
   importedSheetPages,
   isOnlyWorkedOutRow,
@@ -69,7 +70,6 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import { changeOf } from "./changesForChecks";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
 import type { KeptPlace } from "./keptMarks";

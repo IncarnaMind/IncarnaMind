@@ -8,6 +8,7 @@ import { atomPiece } from "../../../shared/inlineText";
 import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
+import { changeOf } from "../../../shared/wordChanges";
 import {
   type CellTree,
   workbookCellBlockId,
@@ -22,7 +23,6 @@ import {
   workbookCellRowNumber,
 } from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
-import { changeOf } from "./changesForChecks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 
 /** Words or a node a change adds: not the Mind's until it is accepted. */
