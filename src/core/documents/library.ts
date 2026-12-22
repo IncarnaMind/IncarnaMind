@@ -51,6 +51,7 @@ import { InvalidInputError, NotFoundError } from "../errors";
 import { type Folders, folderIdFor } from "../folders";
 import type { Database } from "../storage";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
+import { createFilePlaces, onlyVaultDiffers, type VaultChange } from "./filePlaces";
 import {
   createIgnore,
   type FileIdentity,
@@ -73,7 +74,7 @@ import {
   unknownKindReason,
 } from "./files";
 import { createFolderAccess } from "./folderAccess";
-import { walk } from "./folderWalk";
+import { vaultRootAbove, walk } from "./folderWalk";
 import {
   canOpen,
   closeInSize,
@@ -88,7 +89,6 @@ import {
   isRecoveredFromFailure,
   type PassRequest,
   PLACE_COLUMNS,
-  type Place,
   placeDiffers,
   placeValues,
   queryDocumentsUnder,
@@ -119,13 +119,14 @@ export interface FileRow {
   file_device: string | null;
   file_number: string | null;
   file_created_ns: string | null;
+  vault_root: string | null;
   created_at: string;
   updated_at: string;
 }
 
 const FILE_COLUMNS = `id, path, name, kind, content_hash, size, file_mtime_ms, file_status,
   linked_folder_id, folder_id, source_kind, relative_path, status, failure_reason,
-  file_device, file_number, file_created_ns, created_at, updated_at`;
+  file_device, file_number, file_created_ns, vault_root, created_at, updated_at`;
 
 export { FORGET_FILE_IDENTITY, IDENTITY_COLUMNS, identityValues };
 
@@ -182,6 +183,8 @@ export interface LibraryHooks {
   remove(documentIds: string[], at: string): void;
   /** A Linked folder was paused (hold its queued work) or resumed (queue it again). */
   paused(linkedFolderId: string, paused: boolean): void;
+  /** The Obsidian vault these notes of one Linked folder are in came or went (#576). */
+  vaultsChanged(documentIds: string[]): void;
   foldersChanged(): void;
   linkedFoldersChanged(list: LinkedFolder[]): void;
   /** Asks iCloud Drive to download the file an ".icloud" stub stands for. Optional. */
@@ -526,28 +529,12 @@ export function createLibrary(options: LibraryOptions) {
   /** The live Documents at `path` or inside it. */
   const documentsUnder = (path: string) => queryDocumentsUnder<FileRow>(db, FILE_COLUMNS, path);
 
-  /**
-   * Where a file belongs: its Linked folder, its path there and its Folder;
-   * else its path in the data folder; else nowhere but itself, added on its own.
-   */
-  const placeOf = (path: string, owner: LinkedFolderRow | null): Place => {
-    if (owner) {
-      const relative = relativePath(owner.path, path);
-      return {
-        linkedFolderId: owner.id,
-        folderId: folderIdFor(owner.id, parentOf(relative)),
-        sourceKind: "linked-folder",
-        relativePath: relative,
-      };
-    }
-    const kept = insideDataFolder(path);
-    return {
-      linkedFolderId: null,
-      folderId: null,
-      sourceKind: kept === null ? "file" : "data-folder",
-      relativePath: kept,
-    };
-  };
+  const { placeOf, writePlace, movePlace, writeVaults } = createFilePlaces({
+    db,
+    insideDataFolder,
+    vaultsChanged: hooks.vaultsChanged,
+    isClosed: () => closed,
+  });
 
   /**
    * The User removed the Document at this path from this Linked folder: its
@@ -572,8 +559,17 @@ export function createLibrary(options: LibraryOptions) {
     announced: Set<string>;
     moved: Set<string>;
     folders: Set<string>;
+    vaults: VaultChange[];
     added?: (documentId: string) => void;
   }
+
+  const noChanges = (added?: Changes["added"]): Changes => ({
+    announced: new Set(),
+    moved: new Set(),
+    folders: new Set(),
+    vaults: [],
+    ...(added && { added }),
+  });
 
   function setFileStatus(row: FileRow, status: string, changes: Changes): void {
     if (row.file_status === status) return;
@@ -599,7 +595,7 @@ export function createLibrary(options: LibraryOptions) {
     changes: Changes,
     explicitPath = false,
   ): Promise<boolean> {
-    const place = placeOf(row.path, file.owner);
+    const place = placeOf(row.path, file.owner, file.vaultRoot);
     const placeChanged = placeDiffers(row, place);
     const unchanged = row.size === file.size && row.file_mtime_ms === file.mtimeMs;
     const hashedAt = hashedAtMs.get(row.id) ?? Date.parse(row.updated_at);
@@ -613,11 +609,15 @@ export function createLibrary(options: LibraryOptions) {
         return true;
       }
       if (closed) return true;
-      if (placeChanged || row.file_status !== "available") {
-        db.run(
-          `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
-           WHERE id = ?`,
-          [...placeValues(place), now(), row.id],
+      if (placeChanged && row.file_status === "available" && onlyVaultDiffers(row, place)) {
+        changes.vaults.push({ row, vaultRoot: place.vaultRoot });
+      } else if (placeChanged || row.file_status !== "available") {
+        writePlace(row, place, () =>
+          db.run(
+            `UPDATE documents SET ${PLACE_COLUMNS}, file_status = 'available', updated_at = ?
+             WHERE id = ?`,
+            [...placeValues(place), now(), row.id],
+          ),
         );
         changes.announced.add(row.id);
       }
@@ -644,39 +644,44 @@ export function createLibrary(options: LibraryOptions) {
     if (!current || current.path !== row.path) return true; // removed or moved meanwhile
     const newVersion = hashed.contentHash !== current.content_hash;
     const recovered = isRecoveredFromFailure(newVersion, current.status, current.failure_reason);
-    if (
-      newVersion ||
-      fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity)
-    ) {
-      db.run(
-        `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
-           ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
-         WHERE id = ?`,
-        [
-          hashed.size,
-          file.mtimeMs,
-          ...placeValues(place),
-          ...identityValues(identity),
-          now(),
-          row.id,
-        ],
-      );
-    }
-    if (recovered) {
-      db.run(
-        `UPDATE documents SET failure_reason = NULL, failure_message = NULL
-         WHERE id = ? AND status <> 'failed'`,
-        [row.id],
-      );
-    }
+    const seenAnew =
+      newVersion || fileMetadataChanged(current, hashed.size, file.mtimeMs, placeChanged, identity);
+    // One write: stopped between noting the file as seen and queueing its reading, the app would
+    // never compare it again (#4952).
+    db.transaction(() => {
+      if (seenAnew) {
+        writePlace(current, place, () =>
+          db.run(
+            `UPDATE documents SET size = ?, file_mtime_ms = ?, file_status = 'available',
+             ${PLACE_COLUMNS}, ${IDENTITY_COLUMNS}, updated_at = ?
+           WHERE id = ?`,
+            [
+              hashed.size,
+              file.mtimeMs,
+              ...placeValues(place),
+              ...identityValues(identity),
+              now(),
+              row.id,
+            ],
+          ),
+        );
+      }
+      if (recovered) {
+        db.run(
+          `UPDATE documents SET failure_reason = NULL, failure_message = NULL
+           WHERE id = ? AND status <> 'failed'`,
+          [row.id],
+        );
+      }
+      // Its text replaces the old one's in search once indexed.
+      if (newVersion) hooks.process(row.id, true, hashed.contentHash);
+    });
     // A new version is announced as it is queued; a modified time that moved alone, as it was.
     const shown = placeChanged || recovered || current.file_status !== "available";
     if (shown) changes.announced.add(row.id);
     else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
-    // A new version is processed; its text replaces the old one's in search once indexed.
-    if (newVersion) hooks.process(row.id, true, hashed.contentHash);
-    else if (current.status === "queued" || current.status === "extracting") {
+    if (!newVersion && (current.status === "queued" || current.status === "extracting")) {
       hooks.stillQueued(row.id, hashed.contentHash);
     }
     return true;
@@ -886,28 +891,31 @@ export function createLibrary(options: LibraryOptions) {
     const current = documentById(row.id);
     const there = documentAt(file.path);
     if (!current || current.path !== row.path || (there && there.id !== row.id)) return false;
-    const place = placeOf(file.path, file.owner);
+    const place = placeOf(file.path, file.owner, file.vaultRoot);
     // A name that was the file's name follows the file; one the User chose stays.
     const name = row.name === nameFromPath(row.path) ? nameFromPath(file.path) : row.name;
-    db.run(
-      `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
-         size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
-       WHERE id = ? AND deleted_at IS NULL`,
-      [
-        file.path,
-        ...placeValues(place),
-        seen.size,
-        file.mtimeMs,
-        name,
-        ...identityValues(seen.identity),
-        now(),
-        row.id,
-      ],
-    );
-    changes.announced.add(row.id);
-    noteMoved(row, place, changes);
-    if (name !== row.name) hooks.renamed(row.id);
-    if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+    // One write, as in `checkKnown` (#4952).
+    writePlace(current, place, () => {
+      db.run(
+        `UPDATE documents SET path = ?, ${PLACE_COLUMNS}, file_status = 'available',
+           size = ?, file_mtime_ms = ?, name = ?, ${IDENTITY_COLUMNS}, updated_at = ?
+         WHERE id = ? AND deleted_at IS NULL`,
+        [
+          file.path,
+          ...placeValues(place),
+          seen.size,
+          file.mtimeMs,
+          name,
+          ...identityValues(seen.identity),
+          now(),
+          row.id,
+        ],
+      );
+      changes.announced.add(row.id);
+      noteMoved(row, place, changes);
+      if (name !== row.name) hooks.renamed(row.id);
+      if (seen.newVersion || current.status === "queued") hooks.process(row.id);
+    });
     // A copy in the data folder isn't needed once the original is linked: the old layout's, or a
     // handed file's, whose versions keep what was handed over (#3499).
     if (isLegacyCopy(options.dataDir, row.path) || handedCopy) {
@@ -961,7 +969,7 @@ export function createLibrary(options: LibraryOptions) {
     const there = documentAt(file.path);
     if (there) return there.id;
     if (closed || (!explicit && !ownerStillActive(file.owner))) return undefined;
-    const place = placeOf(file.path, file.owner);
+    const place = placeOf(file.path, file.owner, file.vaultRoot);
     const id = randomUUID();
     const at = now();
     db.transaction(() =>
@@ -1124,7 +1132,7 @@ export function createLibrary(options: LibraryOptions) {
     readAppsFolders();
     missingBefore = missingNow;
     missingNow = new Set();
-    const changes: Changes = { announced: new Set(), moved: new Set(), folders: new Set() };
+    const changes = noChanges();
     const linked = liveFolders();
     /** Documents looked at, by path, and files found there, by path. */
     const known = new Map<string, FileRow>();
@@ -1304,7 +1312,7 @@ export function createLibrary(options: LibraryOptions) {
         },
         insertInTransaction: (file, hashed, identity) => {
           if (!ownerStillActive(file.owner) || documentAt(file.path)) return null;
-          const place = placeOf(file.path, file.owner);
+          const place = placeOf(file.path, file.owner, file.vaultRoot);
           const id = randomUUID();
           insertDocumentRow(db, {
             id,
@@ -1361,6 +1369,7 @@ export function createLibrary(options: LibraryOptions) {
       const owner = row.linked_folder_id ? (ownerOf(row.path, linked) ?? null) : null;
       await gone(row, owner, changes);
     }
+    await writeVaults(changes.vaults);
     if (closed) return;
     finish(changes, scanned);
   }
@@ -1589,11 +1598,7 @@ export function createLibrary(options: LibraryOptions) {
         // Taken now rather than at its first scan, so unlinking it straight away takes them too.
         for (const document of documentsUnder(path)) {
           if (!appsOwn && inAppsFolder(document.path)) continue;
-          db.run(`UPDATE documents SET ${PLACE_COLUMNS}, updated_at = ? WHERE id = ?`, [
-            ...placeValues(placeOf(document.path, owner)),
-            at,
-            document.id,
-          ]);
+          movePlace(document, owner, at);
           taken.push(document.id);
         }
       });
@@ -1621,8 +1626,8 @@ export function createLibrary(options: LibraryOptions) {
       const keep = new Set<string>(keepInput);
       stopWatcher(row.id);
       const at = now();
-      const live = db.all<{ id: string; path: string }>(
-        "SELECT id, path FROM documents WHERE linked_folder_id = ? AND deleted_at IS NULL",
+      const live = db.all<Pick<FileRow, "id" | "path" | "vault_root">>(
+        "SELECT id, path, vault_root FROM documents WHERE linked_folder_id = ? AND deleted_at IS NULL",
         [row.id],
       );
       const ids = live.filter((each) => !keep.has(each.id)).map((each) => each.id);
@@ -1636,11 +1641,7 @@ export function createLibrary(options: LibraryOptions) {
           row.id,
         ]);
         for (const document of kept) {
-          db.run(`UPDATE documents SET ${PLACE_COLUMNS}, updated_at = ? WHERE id = ?`, [
-            ...placeValues(placeOf(document.path, null)),
-            at,
-            document.id,
-          ]);
+          movePlace(document, null, at);
         }
         foldersChanged = folders.removeAll(row.id, at);
       });
@@ -1848,12 +1849,7 @@ export function createLibrary(options: LibraryOptions) {
     ): Promise<(string | { skipped: SkippedFile["reason"] })[]> {
       begin();
       return (async () => {
-        const changes: Changes = {
-          announced: new Set(),
-          moved: new Set(),
-          folders: new Set(),
-          added,
-        };
+        const changes = noChanges(added);
         const results: (string | { skipped: SkippedFile["reason"] })[] = [];
         const linked = liveFolders();
         const twins = repeatedNames(paths);
@@ -1888,6 +1884,8 @@ export function createLibrary(options: LibraryOptions) {
             mtimeMs: info.mtimeMs,
             onlineOnly: false,
             owner,
+            vaultRoot:
+              owner && kind === "markdown" ? await vaultRootAbove(owner.path, dirname(real)) : null,
           };
           const existing = documentAt(real);
           if (existing) {
@@ -1903,6 +1901,7 @@ export function createLibrary(options: LibraryOptions) {
             (await addFound(file, [], changes, true, twins)) ?? { skipped: "unreadable" },
           );
         }
+        await writeVaults(changes.vaults);
         finish(changes, new Set());
         return results;
       })().finally(end);
@@ -1937,7 +1936,7 @@ export function createLibrary(options: LibraryOptions) {
           return false;
         }
         if (closed) return false;
-        const changes: Changes = { announced: new Set(), moved: new Set(), folders: new Set() };
+        const changes = noChanges();
         const file: Found = {
           path: real,
           kind,
