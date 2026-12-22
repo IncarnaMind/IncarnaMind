@@ -7,6 +7,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { CanvasPageText } from "../../../core/api";
 import { useAskedAgent } from "../askedAgent";
+import { buttonStyle } from "../components/ui";
 import { checkCardPlacing } from "../editor/CheckBadge";
 import { CheckButton } from "../editor/CheckButton";
 import { checkButtonOf } from "../editor/checkButtonState";
@@ -27,7 +28,7 @@ import {
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
-import { cardAfterPress, cardShown, useCardWanted } from "../itemCard";
+import { cardAfterPress, cardShown, pressCheckFrom, useCardWanted } from "../itemCard";
 import {
   dismissItemOutcome,
   itemKey,
@@ -40,11 +41,13 @@ import type { CheckPlace } from "./checkEditor";
 import { FileAskAll } from "./FileAskAll";
 import { FileCheckList, type ListKind } from "./FileCheckList";
 import { fileCheckProblem, itemCheckButtonView } from "./fileCheckProblem";
+import { forgetFileChanged, useEditAsNote, useFileChanged } from "./useEditAsNote";
 
 export function ItemCheckButton({
   place,
   version,
   file,
+  wordFile = null,
   listKind,
   goTo,
   readPage,
@@ -55,6 +58,8 @@ export function ItemCheckButton({
   /** The file's current content hash; ignores any cached outcome recorded for an older version. */
   version?: string;
   file: FileCheckView | null;
+  /** A Word file's name: one that can be edited as a Note once checked. */
+  wordFile?: string | null;
   /** What the card lists, for an item without text to draw marks beside; null for none. */
   listKind: ListKind | null;
   /** Shows the item at the page a result came from, its words found there. */
@@ -126,6 +131,18 @@ export function ItemCheckButton({
       ? fileCheckProblem(outcome, t, language)
       : null;
   const shownAsked = asked !== null && !backgroundRun;
+  const asNote = useEditAsNote(
+    item,
+    wordFile !== null &&
+      counted.length > 0 &&
+      !progress &&
+      !unreadable &&
+      (!shownAsked || askedFailed)
+      ? (version ?? null)
+      : null,
+    { name: wordFile ?? "", onOpened: () => setOpen(false) },
+  );
+  const changed = useFileChanged(key) && !progress;
   const normalView = itemCheckButtonView(
     {
       state: evaluation?.state ?? null,
@@ -188,6 +205,16 @@ export function ItemCheckButton({
       }
     })();
   };
+  const checkNewVersion = () => {
+    forgetFileChanged(key);
+    if (item.kind !== "file" || !item.contentHash) return runCheck();
+    setOpen(false);
+    const current = { kind: "file", documentId: item.documentId } as const;
+    void useAppStore
+      .getState()
+      .openDocument({ documentId: item.documentId }, { as: "here" })
+      .then(() => pressCheckFrom(current));
+  };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
     if (view.kind === "check" && outcome?.kind !== "nothing") runCheck();
@@ -198,10 +225,10 @@ export function ItemCheckButton({
   useEffect(() => {
     if (!cardWanted || !pill.current) return;
     cardShown(key);
-    if (!cardAfterPress(item)) return;
+    if (!cardAfterPress(item) && !changed) return;
     anchor.current = pill.current;
     setOpen(true);
-  }, [cardWanted, key, item]);
+  }, [cardWanted, changed, key, item]);
   const shownAt = (page: number | null, quote: string) => {
     setOpen(false);
     goTo(page, quote);
@@ -269,7 +296,20 @@ export function ItemCheckButton({
           },
           onClose: () => setOpen(false),
         }
-      : null;
+      : changed
+        ? {
+            text: t("checks.file.changed", { name: wordFile ?? "" }),
+            action: {
+              label: t("checks.file.checkNew"),
+              testId: "file-check-new-version",
+              onClick: checkNewVersion,
+            },
+            onClose: () => {
+              forgetFileChanged(key);
+              setOpen(false);
+            },
+          }
+        : null;
   const running = progress !== null;
   const markAt = (place: number) => {
     const claim = evaluation?.claims.find(
@@ -335,6 +375,19 @@ export function ItemCheckButton({
                 file={file}
                 place={place}
                 neutralCount={listKind === "workbook"}
+                second={
+                  asNote && (
+                    <button
+                      type="button"
+                      data-testid="file-check-edit-as-note"
+                      disabled={asNote.working}
+                      className={buttonStyle("secondary", "sm")}
+                      onClick={asNote.run}
+                    >
+                      {t("checks.file.editAsNote")}
+                    </button>
+                  )
+                }
                 onAsked={() => setOpen(false)}
               />
             )}

@@ -4,6 +4,7 @@ import { infoLabelKey, userFile } from "../fileInfo";
 import { useInfo } from "../info";
 import type { ObjectRef } from "../objects";
 import { useAppStore } from "../store";
+import { viewerHandleInUse } from "./handles";
 import type { Command, CommandContext } from "./registry";
 import { documentsOf, targetsOf } from "./targets";
 
@@ -30,6 +31,8 @@ function infoOf(ctx: CommandContext): ObjectRef | undefined {
   if (ref?.kind === "folder") return rest.length === 0 ? ref : undefined;
   return fileOf(ctx)?.ref;
 }
+
+const checkedWordFile = () => viewerHandleInUse("editAsNote", useAppStore.getState().layout);
 
 /** What had the focus, or else the object's row, so the panel opens beside it and closing it returns there. */
 function anchorOf(ref: ObjectRef): HTMLElement | null {
@@ -72,5 +75,14 @@ export const fileCommands: readonly Command[] = [
       // After the menu has closed and given the focus back.
       if (ref) requestAnimationFrame(() => useInfo.getState().open(ref, anchorOf(ref)));
     },
+  },
+  {
+    id: "check.editAsNote",
+    label: "checks.file.editAsNote",
+    group: "main",
+    when: () => checkedWordFile() !== null,
+    reversible: true,
+    assistant: false,
+    run: () => checkedWordFile()?.run(),
   },
 ];

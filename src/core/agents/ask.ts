@@ -195,6 +195,7 @@ export function agentRequest(
   if (file && (ask.kind === "fix" || ask.kind === "note" || ask.kind === "question")) {
     return fileRequest(file, note.mindId, ask, say);
   }
+  const ofFile = fileCheckIdOf(note.mindId) !== null;
   switch (ask.kind) {
     case "meeting":
       if (!meeting) throw new NotFoundError({ key: "error.agent.meetingUnavailable" });
@@ -216,14 +217,12 @@ export function agentRequest(
       };
     case "question":
       return questionRequest(note, ask.text, looking, say);
-    case "check": {
-      const file = fileCheckIdOf(note.mindId) !== null;
+    case "check":
       return {
-        line: say(file ? "agents.ask.line.checkFile" : "agents.ask.line.check", { title }),
-        request: say(file ? "agents.ask.request.checkFile" : "agents.ask.request.check", named),
+        line: say(ofFile ? "agents.ask.line.checkFile" : "agents.ask.line.check", { title }),
+        request: say(ofFile ? "agents.ask.request.checkFile" : "agents.ask.request.check", named),
         sentences: [],
       };
-    }
     case "note":
       return {
         line: say("agents.ask.line.note", { title }),
@@ -235,10 +234,12 @@ export function agentRequest(
         sentence: each.sentence,
         checkId: each.checkId ?? null,
       }));
+      // A file is the User's own: the agent gives its sentences back and leaves it alone (#4956).
+      const words = ofFile ? "fixMyFile" : "fix";
       const [only] = ask.sentences;
       if (only && ask.sentences.length === 1) {
         const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
-          say("agents.ask.request.fix", {
+          say(`agents.ask.request.${words}`, {
             ...named,
             sentence: quotedName(only.sentence),
             verdict: verdictOf(only, say),
@@ -246,13 +247,13 @@ export function agentRequest(
           }),
         );
         return {
-          line: say("agents.ask.line.fix", { title }),
+          line: say(`agents.ask.line.${words}`, { title }),
           ...rendered,
           sentences,
         };
       }
       const rendered = renderFixWithQuotes(ask.sentences, say, (quoteSlot) =>
-        say("agents.ask.request.fixAll", {
+        say(`agents.ask.request.${words}All`, {
           ...named,
           count: ask.sentences.length,
           sentences: ask.sentences
@@ -268,7 +269,7 @@ export function agentRequest(
         }),
       );
       return {
-        line: say("agents.ask.line.fixAll", { title, count: ask.sentences.length }),
+        line: say(`agents.ask.line.${words}All`, { title, count: ask.sentences.length }),
         ...rendered,
         sentences,
       };

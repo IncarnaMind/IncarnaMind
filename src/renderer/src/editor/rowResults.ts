@@ -1,0 +1,94 @@
+/**
+ * What a Note made from a checked file counts as the file's check did (#4956), as the core reads it
+ * (`answers/checks/rowResults`): a table row by the one result on its first cell, and a heading the
+ * check judged.
+ */
+import type { Editor } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import { rowResultStands, rowSkipKey } from "../../../shared/rowResults";
+import type { ShownClaim } from "./claimChecks";
+import { claimOverlapping, claimsWithin } from "./claimLookup";
+import type { KeptPlace } from "./keptMarks";
+import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
+import { cellText } from "./workbookCells";
+
+/** A result a file's check gave, that still stands. */
+export const isStandingRowClaim = (claim: ShownClaim): boolean =>
+  claim.check.judgedWith?.file !== undefined && rowResultStands(claim.shown);
+
+export const holdsStandingResult = (
+  node: ProseMirrorNode,
+  pos: number,
+  claims: readonly ShownClaim[],
+  disjoint: boolean,
+): boolean => claimsWithin(claims, disjoint, pos, pos + node.nodeSize).some(isStandingRowClaim);
+
+const firstCellOf = (row: ProseMirrorNode): ProseMirrorNode | undefined =>
+  row.children.find((cell) => cellText(cell) !== "");
+
+function rowNodeAt(
+  editor: Pick<Editor, "state">,
+  at: number,
+): { row: ProseMirrorNode; cell: ProseMirrorNode } | null {
+  const place = editor.state.doc.resolve(Math.min(at, editor.state.doc.content.size));
+  for (let depth = place.depth - 1; depth > 0; depth--) {
+    if (place.node(depth).type.name === "tableRow") {
+      return { row: place.node(depth), cell: place.node(depth + 1) };
+    }
+  }
+  return null;
+}
+
+const wordsOf = (row: ProseMirrorNode): string => row.children.map(cellText).join(" | ");
+
+/**
+ * The table row the text at `at` is in, its cells as the agent is told them: "Fuel | 4,215 | 3,900";
+ * null outside a table.
+ */
+export function rowAt(editor: Pick<Editor, "state">, at: number): string | null {
+  const found = rowNodeAt(editor, at);
+  return found && wordsOf(found.row);
+}
+
+/** The whole row a file's check gave this result to, which stands on its first cell; null for any other. */
+export function checkedRowWords(editor: Pick<Editor, "state">, claim: ShownClaim): string | null {
+  if (claim.check.judgedWith?.file === undefined) return null;
+  const found = rowNodeAt(editor, claim.sentence.from);
+  return found && firstCellOf(found.row) === found.cell ? wordsOf(found.row) : null;
+}
+
+/** Whether the last check read the row and found nothing to check in it, as it reads now. */
+export function rowLeftOut(row: ProseMirrorNode, skipped: ReadonlySet<string>): boolean {
+  const id: unknown = firstCellOf(row)?.firstChild?.attrs[BLOCK_ID_ATTRIBUTE];
+  return typeof id === "string" && skipped.has(rowSkipKey(id, row.children.map(cellText)));
+}
+
+/** The places of a row's cells that its result covers: each with no mark of its own. */
+export function cellsOfCheckedRow(
+  row: ProseMirrorNode,
+  pos: number,
+  { claims, kept = [] }: { claims: readonly ShownClaim[]; kept?: readonly KeptPlace[] },
+  disjoint: boolean,
+  skipped: ReadonlySet<string>,
+): number[] {
+  const first = firstCellOf(row);
+  const cells: { cell: ProseMirrorNode; at: number; claim: ShownClaim | null }[] = [];
+  row.forEach((cell, offset) => {
+    const at = pos + 1 + offset;
+    cells.push({ cell, at, claim: claimOverlapping(claims, disjoint, at, at + cell.nodeSize) });
+  });
+  const keptIn = (place: (typeof cells)[number] | undefined) =>
+    place
+      ? kept.filter((mark) => mark.from < place.at + place.cell.nodeSize && mark.to > place.at)
+      : [];
+  const head = cells.find((each) => each.cell === first);
+  const covered =
+    head?.claim?.check.judgedWith?.file !== undefined
+      ? rowResultStands(head.claim.shown)
+      : keptIn(head).some((mark) => mark.standsForRow) || rowLeftOut(row, skipped);
+  return covered
+    ? cells
+        .filter((each) => each.claim === null && keptIn(each).length === 0)
+        .map((each) => each.at)
+    : [];
+}

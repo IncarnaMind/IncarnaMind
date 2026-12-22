@@ -75,8 +75,15 @@ import {
 } from "../../../shared/workbookTable";
 import { keptSpans, type ShownClaim, shownClaims } from "./claimChecks";
 import { chartClaimAt, claimOverlapping, claimsDisjoint, claimsWithin } from "./claimLookup";
+import type { KeptPlace } from "./keptMarks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
 import { skippedOn } from "./referenceBlocks";
+import {
+  cellsOfCheckedRow,
+  holdsStandingResult,
+  isStandingRowClaim,
+  rowLeftOut,
+} from "./rowResults";
 import { cellText, workbookRowCells, workbookTablesFromDoc } from "./workbookCells";
 
 export { CHECK_ROWS, type CheckRow, checkRows, type NoteHealth } from "../../../shared/noteHealth";
@@ -123,7 +130,7 @@ export interface SentenceInput {
   /** Unchanged sentences the app wrote from its own record (AI use statement, #4872). */
   appRecordLines?: ReadonlySet<string>;
   /** The marks the User keeps as their own view, at their places. */
-  kept?: readonly KeptMark[];
+  kept?: readonly KeptPlace[];
   omitted?: readonly KeptMark[];
   /** Whether the Note keeps the run a bound table names; one it lost is counted as a typed table. */
   tableKept?: (table: ProseMirrorNode) => boolean;
@@ -209,18 +216,6 @@ const holdsTableMarker = (paragraph: ProseMirrorNode): boolean => {
   });
   return holds;
 };
-
-const STANDING_ROW_STATES: ReadonlySet<ShownClaim["shown"]["state"]> = new Set([
-  "supported",
-  "unsupported",
-  "contradicted",
-  "own-view",
-]);
-
-const isStandingRowClaim = (claim: ShownClaim): boolean =>
-  claim.check.judgedWith?.file !== undefined &&
-  (STANDING_ROW_STATES.has(claim.shown.state) ||
-    (claim.shown.state === "not-checked" && claim.shown.reason === "library-unsettled"));
 
 /** A paragraph's sentence a check reads, its places counted from the paragraph's own position. */
 interface ParagraphSentence {
@@ -348,9 +343,11 @@ function eachSentence(
           importedSheetPages(verification?.pages),
         )
       : null;
+  const inNote = verification === null && workbook === null && input.headings !== true;
   const formulaIds = workbook ? new Set(workbook.formulaBlocks) : null;
   const typedIds = workbook?.typedBlocks ? new Set(workbook.typedBlocks) : null;
   const skippedCells = new Set<number>();
+  const rowStarts = new Set<number>();
   const workbookCells = new Map<
     number,
     { colHeading: string; column: number; rowCells: WorkbookRowCell[] }
@@ -370,7 +367,10 @@ function eachSentence(
         walk(child, pos + 1 + offset, blockId, nextTable, nextCellPos);
       });
     };
-    const isHeading = input.headings === true && node.type.name === "heading";
+    const isHeading =
+      node.type.name === "heading" &&
+      (input.headings === true ||
+        (inNote && holdsStandingResult(node, pos, input.claims, disjointClaims)));
     if ((UNCOUNTED.has(node.type.name) && !isHeading) || hasWaitingProposal(node)) return;
     // An Analysis's own table and its caption are its run's, never sentences to check (#2378).
     if (
@@ -467,10 +467,17 @@ function eachSentence(
       });
       const claimed = cells.some((cell) => cell.claimed);
       if (!claimed && isWorkbookSectionRow(cells.map((cell) => cell.words))) return;
+      if (!claimed && rowLeftOut(node, skipped)) return;
       const first = cells.find((cell) => cell.words !== "");
       for (const cell of cells) if (cell !== first && !cell.claimed) skippedCells.add(cell.at);
+      if (first && cells.some((cell) => cell !== first && cell.words !== ""))
+        rowStarts.add(first.at);
       descend();
       return;
+    }
+    if (inNote && node.type.name === "tableRow") {
+      for (const cell of cellsOfCheckedRow(node, pos, input, disjointClaims, skipped))
+        skippedCells.add(cell);
     }
     if (node.type.name === "tableCell" && skippedCells.has(pos)) return;
     if (
@@ -573,7 +580,8 @@ function eachSentence(
         // As the core sends it: a value cell's figure is never left out by another sentence's words.
         skipped: skippedByWorkbook || keptOn(input.omitted ?? [], { from, to, text: words }),
         kept: keptOn(kept, { from, to, text: words }),
-        allLines: input.headings === true && !table,
+        allLines:
+          input.headings === true && (!table || (cellPos !== null && rowStarts.has(cellPos))),
       });
       visit({
         from,

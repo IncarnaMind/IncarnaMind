@@ -239,6 +239,9 @@ export function createCheckItems(options: CheckItemsOptions) {
   };
 
   return {
+    /** Where the check of a file's version is kept; null when it was never checked. */
+    targetOf: (given: unknown): string | null => targetOf(parseItem(given)),
+
     /** The one Check of an item: who checks it, and where its result is kept. */
     async checkItem(given: unknown): Promise<CheckItemStart> {
       const input = isRecord(given) ? (given as Partial<CheckItemInput>) : {};

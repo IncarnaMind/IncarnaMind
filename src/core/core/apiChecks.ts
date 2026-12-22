@@ -2,6 +2,7 @@ import { fingerprintOfBlocks } from "../../shared/mindState";
 import { judgedNow } from "../answers/checks/standing";
 import { InvalidInputError, isRecord } from "../errors";
 import { inFlow } from "../timing/flows";
+import { setupFileNotes } from "./setupFileNotes";
 import type { Stage36 } from "./setupFinalWiring";
 import type { Core } from "./types";
 
@@ -25,6 +26,7 @@ export function apiChecks(
   | "stopItemCheck"
   | "checkStates"
   | "readCheckDoc"
+  | "editFileAsNote"
   | "planContradictionCheck"
   | "checkContradictions"
   | "planMindCheck"
@@ -81,6 +83,7 @@ export function apiChecks(
     userLibraryVersion,
     withWholeTableRelease,
   } = ctx;
+  const fileNotes = setupFileNotes(ctx);
   return {
     suggestNext: (request) => inFlow("suggestion", () => suggestions.suggest(request)),
     cancelSuggestion: async (requestId) => suggestions.cancel(requestId),
@@ -107,6 +110,7 @@ export function apiChecks(
     stopItemCheck: async (item) => checkItems.stopItemCheck(item),
     checkStates: async (items) => checkItems.checkStates(items),
     readCheckDoc: async (item) => checkItems.readCheckDoc(item),
+    editFileAsNote: (item) => fileNotes.edit(item),
     planContradictionCheck: (mindId) => checks.planContradictionCheck(mindId),
     checkContradictions: (input) =>
       inFlow("contradictions", () =>
