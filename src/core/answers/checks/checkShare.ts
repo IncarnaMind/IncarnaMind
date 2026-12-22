@@ -70,6 +70,8 @@ export interface CheckShare {
   firstDrawClaimed: boolean;
   /** The reference-list Blocks its pages asked the model about (#4244). */
   references?: ReferenceQuestions;
+  /** The Passages still due to each cell of a workbook row cut over two pages, by cell (#4232). */
+  readonly rowRest: Map<string, ReadonlySet<string>>;
 }
 
 export const newCheckShare = (): CheckShare => ({
@@ -85,4 +87,5 @@ export const newCheckShare = (): CheckShare => ({
   next: 1,
   everyParties: new Set(),
   firstDrawClaimed: false,
+  rowRest: new Map(),
 });

@@ -6,12 +6,7 @@
  * lower-ranked Documents/Passages, contradictions, and byte-bound-tight wide rows.
  */
 import { beforeAll, describe, expect, it } from "vitest";
-import type { AgentCheckSentence, AgentPassage } from "../../src/core/agents/access";
-import {
-  selectPassagesForWorkbookCell,
-  workbookFigureQueryTerms,
-  workbookPassagesCoverCell,
-} from "../../src/core/agents/workbookCellCover";
+import { workbookFigureOf } from "../../src/core/agents/workbookFigureForms";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -104,6 +99,7 @@ async function runShape(shape: ShapeInput): Promise<{
   lostPairs: number;
   pages: number;
   lostDetails: string[];
+  documentsOf: Map<string, string[]>;
 }> {
   const drawn: DrawnCell[] = [];
   let pages = 0;
@@ -205,7 +201,8 @@ async function runShape(shape: ShapeInput): Promise<{
       }
     }
   }
-  return { cells: drawn.length, expectedPairs, lostPairs, pages, lostDetails };
+  const documentsOf = new Map(drawn.map((each) => [each.cell, each.passageDocs]));
+  return { cells: drawn.length, expectedPairs, lostPairs, pages, lostDetails, documentsOf };
 }
 
 const fillerBlock = (tag: string, count = 25) =>
@@ -567,75 +564,185 @@ function buildNoRowLabelShapes(): ShapeInput[] {
   return shapes;
 }
 
-const makePassage = (passageId: string, text: string): AgentPassage => ({
-  passageId,
-  documentId: `doc-${passageId}`,
-  document: `Doc ${passageId}`,
-  location: "p. 1",
-  text,
-});
+/** Rates whose percent form is a whole number many notices hold, and a Document that says otherwise. */
+const CROWDED = [
+  { name: "Discount", rate: 0.18, item: "18", otherwise: "0.21" },
+  { name: "Rebate", rate: 0.05, item: "5", otherwise: "0.07" },
+  { name: "Margin", rate: 0.1, item: "10", otherwise: "0.15" },
+];
+
+function crowdedShape(labelled: boolean, notices: number): ShapeInput {
+  const filler =
+    "for the harbour board and its committee to read before the annual review of the draft, with its annexes, the minutes of the spring session and the list of members who sent their regrets";
+  const rows = labelled
+    ? [
+        {
+          r: 1,
+          cells: [
+            { ref: "A1", text: "Item" },
+            { ref: "B1", text: "Value" },
+          ],
+        },
+        ...CROWDED.map(({ name, rate }, i) => ({
+          r: i + 2,
+          cells: [
+            { ref: `A${i + 2}`, text: name },
+            { ref: `B${i + 2}`, num: rate },
+          ],
+        })),
+      ]
+    : [
+        { r: 1, cells: CROWDED.map(({ name }, i) => ({ ref: `${"ABC"[i]}1`, text: name })) },
+        { r: 2, cells: CROWDED.map(({ rate }, i) => ({ ref: `${"ABC"[i]}2`, num: rate })) },
+      ];
+  return {
+    name: `${labelled ? "row labels" : "no row labels"}, ${notices} notices`,
+    xlsx: buildFormattedSheetXlsx("Rates", rows),
+    docs: CROWDED.flatMap(({ name, item, otherwise }) => [
+      { name: `Final_${name}.md`, content: `# Final\n\nThe ${name} is ${otherwise}.\n` },
+      ...Array.from({ length: notices }, (_, k) => ({
+        name: `Notice${k + 1}_${name}.md`,
+        content: `# Notice\n\n${["Minutes", "Agenda", "Circular", "Memo"][k]} on the ${name}, item ${item}, ${filler}.\n`,
+      })),
+    ]),
+    expected: Object.fromEntries(
+      CROWDED.map(({ name, otherwise }, i) => [
+        labelled ? `Rates!B${i + 2}` : `Rates!${"ABC"[i]}2`,
+        [`${name} is ${otherwise}`],
+      ]),
+    ),
+  };
+}
+
+/** Ten figures in one row, each with a Document that agrees, one about its column and one that corrects it. */
+function correctedWideRow(): ShapeInput {
+  const wb = new WorkbookBuilder();
+  const sheet = wb.sheet("Wide");
+  const docs: ShapeInput["docs"] = [];
+  const expected: ShapeInput["expected"] = {};
+  for (const [i, column] of [..."ABCDEFGHIJ"].entries()) {
+    const metric = `Metric_${i + 1}`;
+    const value = 7100 + i * 137;
+    const lines = (word: string, named: number) =>
+      Array.from(
+        { length: 16 },
+        (_, k) =>
+          `${k < named ? metric : "The office"} ${word} line ${k + 1} discussing regional reporting standards and compliance checks.`,
+      ).join(" ");
+    sheet.text(`${column}1`, metric).number(`${column}2`, value);
+    expected[`Wide!${column}2`] = [`confirmed value was ${value}`];
+    docs.push(
+      {
+        name: `Agrees_${i + 1}.md`,
+        content: `# ${metric} Value\n\n${metric} confirmed value was ${value}. ${lines("audit", 16)}\n`,
+      },
+      {
+        name: `Corrects_${i + 1}.md`,
+        content: `# Correction\n\n${metric} corrected value was ${value + 40}. ${lines("correction", 1)}\n`,
+      },
+      {
+        name: `About_${i + 1}.md`,
+        content: `# ${metric} Commentary\n\n${metric} overview: ${lines("schedule", 16)}\n`,
+      },
+    );
+  }
+  return { name: "Wide row with corrections", xlsx: wb.xlsx(), docs, expected };
+}
 
 describe("workbook Check without row labels (#4232)", () => {
-  it("generates equivalent numeric query variants without perturbing small plain integers", () => {
-    expect(workbookFigureQueryTerms("11")).toEqual([]);
-    expect(workbookFigureQueryTerms("205")).toEqual([]);
-    expect(workbookFigureQueryTerms("2025")).toEqual([]);
-    expect(workbookFigureQueryTerms("1,200")).toEqual(["1200"]);
-    expect(workbookFigureQueryTerms("1,200.0")).toEqual(["1200", "1,200"]);
-    expect(workbookFigureQueryTerms("2400")).toEqual(["2,400"]);
-    expect(workbookFigureQueryTerms("12%")).toEqual(["0.12"]);
-    expect(workbookFigureQueryTerms("12.0%")).toEqual(["12", "0.12"]);
-    expect(workbookFigureQueryTerms("12.5%")).toEqual(["0.125"]);
-    expect(workbookFigureQueryTerms("0.18")).toEqual(["18"]);
-    expect(workbookFigureQueryTerms("0.125")).toEqual(["12.5"]);
-    // 100% never injects bare "1" into FTS5 queries.
-    expect(workbookFigureQueryTerms("100%")).toEqual([]);
+  it.each([
+    ["1,200", ["1200"]],
+    ["1,200.0", ["1200", "1,200"]],
+    ["GBP 500,000", ["500000"]],
+    ["2400", ["2,400"]],
+    ["417", []],
+    ["12%", ["0.12"]],
+    ["12.0%", ["12%", "0.12"]],
+    ["12％", ["0.12"]],
+    ["120%", ["1.2"]],
+    ["1.2", ["120%"]],
+    ["0.18", ["18%"]],
+    ["0.07", ["7%"]],
+    ["0.125", ["12.5%"]],
+  ])("searches for %s as %j too", (cell, forms) => {
+    expect(workbookFigureOf(cell)?.otherForms).toEqual(forms);
   });
 
-  it("matches equivalent numeric formats and orders covering Passages first when a cell has no row label", () => {
-    const commaCell: AgentCheckSentence = { n: 1, text: "1,200", cell: "Grid!A1" };
-    expect(workbookPassagesCoverCell(commaCell, [makePassage("p1", "Revenue was 1200.")])).toBe(
-      true,
-    );
-    expect(workbookPassagesCoverCell(commaCell, [makePassage("p1", "Revenue was 1,200.00.")])).toBe(
-      true,
-    );
+  it.each(["0", "1", "100", "0%", "100%", "1.00", "2025", "2,025", "Route 66"])(
+    "looks for no other form of %s",
+    (cell) => {
+      expect(workbookFigureOf(cell)).toBeNull();
+    },
+  );
 
-    const pctCell: AgentCheckSentence = { n: 2, text: "12%", cell: "Grid!C1" };
-    expect(workbookPassagesCoverCell(pctCell, [makePassage("p1", "Ratio stood at 0.12.")])).toBe(
-      true,
-    );
-    expect(
-      workbookPassagesCoverCell(pctCell, [makePassage("p1", "Effective rate was 12.0%.")]),
-    ).toBe(true);
-    // Without a row label, bare "12" without a percent marker does not falsely cover "12%".
-    expect(workbookPassagesCoverCell(pctCell, [makePassage("p1", "See Section 12 above.")])).toBe(
-      false,
-    );
-
-    const decCell: AgentCheckSentence = { n: 3, text: "0.18", cell: "Grid!D1" };
-    expect(workbookPassagesCoverCell(decCell, [makePassage("p1", "Discount was 18%.")])).toBe(true);
-    expect(
-      workbookPassagesCoverCell(decCell, [makePassage("p1", "Discount was 18 percent.")]),
-    ).toBe(true);
-    expect(workbookPassagesCoverCell(decCell, [makePassage("p1", "Section 18 applies.")])).toBe(
-      false,
-    );
-
-    const fullPctCell: AgentCheckSentence = { n: 4, text: "100%", cell: "Grid!E1" };
-    expect(workbookPassagesCoverCell(fullPctCell, [makePassage("p1", "Section 1 note.")])).toBe(
-      false,
-    );
-    expect(workbookPassagesCoverCell(fullPctCell, [makePassage("p1", "Coverage 100%.")])).toBe(
-      true,
-    );
-
-    // Ordering for a no-row-label cell puts covering Passages first while keeping non-covering Passages.
-    const noise = { passage: makePassage("noise", "Revenue was 1500.") };
-    const match = { passage: makePassage("match", "Revenue was 1200.") };
-    const ordered = selectPassagesForWorkbookCell(commaCell, [noise, match]);
-    expect(ordered.map((each) => each.passage.passageId)).toEqual(["match", "noise"]);
+  it.each([
+    ["1,200", "Revenue was 1200.", "1200"],
+    ["1200", "Revenue was 1,200.00 in all.", "1,200.00"],
+    ["1200", "Revenue was 11,200.", null],
+    ["1200", "Revenue was 1,200,000.", null],
+    ["1200", "Revenue was 1200.5.", null],
+    ["12%", "A ratio of 0.12 was used.", "0.12"],
+    ["12%", "It stood at 12 percent.", "12 percent"],
+    ["12%", "See Section 12 above.", null],
+    ["12%", "It stood at 12.5%.", null],
+    ["0.18", "The rebate was 18 %.", "18 %"],
+    ["0.18", "See item 18 above.", null],
+    ["0.18", "It stood at 0.18%.", null],
+  ])("finds %s in “%s” as %s", (cell, text, written) => {
+    const at = workbookFigureOf(cell)?.find(text);
+    expect(at ? text.slice(at.start, at.end) : null).toBe(written);
   });
+
+  it.each([
+    [false, 3],
+    [false, 4],
+    [true, 3],
+    [true, 4],
+  ])(
+    "gives the Document that says otherwise (row labels %s, %i notices)",
+    async (labelled, notices) => {
+      const { lostDetails, expectedPairs } = await runShape(crowdedShape(labelled, notices));
+      expect(lostDetails).toEqual([]);
+      expect(expectedPairs).toBe(3);
+    },
+    60_000,
+  );
+
+  it("gives a cell no Document that holds only the digits of its percent form", async () => {
+    const { documentsOf } = await runShape({
+      name: "bare digits",
+      xlsx: buildFormattedSheetXlsx("Rates", [{ r: 1, cells: [{ ref: "A1", num: 0.18 }] }]),
+      docs: [
+        { name: "Percent.md", content: "# Terms\n\nThe rebate stood at 18% all year.\n" },
+        { name: "Item.md", content: "# Agenda\n\nThe board read item 18 of the list.\n" },
+      ],
+      expected: {},
+    });
+    expect(documentsOf.get("Rates!A1")).toEqual(["Percent"]);
+  }, 60_000);
+
+  it("shows the figure of a long Chinese Passage, which has no spaces to be cut at", async () => {
+    const filler = "港口委员会在春季会议上讨论了泊位安排与潮汐预报并要求各部门提交书面意见".repeat(
+      12,
+    );
+    const { lostDetails } = await runShape({
+      name: "Chinese Passage",
+      xlsx: buildFormattedSheetXlsx("Rates", [{ r: 1, cells: [{ ref: "A1", num: 0.18 }] }]),
+      docs: [{ name: "决议.md", content: `# 决议\n\n${filler}，返利率为18%，${filler}。\n` }],
+      expected: { "Rates!A1": ["返利率为18%"] },
+    });
+    expect(lostDetails).toEqual([]);
+  }, 60_000);
+
+  it("keeps the Documents that correct a wide row's figures beside those that agree", async () => {
+    const { lostDetails, documentsOf } = await runShape(correctedWideRow());
+    expect(lostDetails).toEqual([]);
+    const corrected = [..."ABCDEFGHIJ"].filter((column, i) =>
+      documentsOf.get(`Wide!${column}2`)?.includes(`Corrects_${i + 1}`),
+    );
+    expect(corrected.slice(0, 2)).toEqual(["A", "B"]);
+    expect(corrected.length).toBeGreaterThanOrEqual(7);
+  }, 60_000);
 
   it("loses 0 (cell, Passage) pairs across all no-row-label workbook shapes through core.checkItem", async () => {
     const shapes = buildNoRowLabelShapes();

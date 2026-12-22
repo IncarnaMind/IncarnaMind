@@ -9,7 +9,6 @@ import { keywordTerms } from "../documents/keywords";
 import type { AgentCheckFrame, AgentCheckSentence, AgentPassage } from "./access";
 import {
   CHECK_PASSAGE_SEARCH_PARAMETERS,
-  CHECK_SEARCHED_PASSAGES,
   type DiversePassageCandidate,
   selectSearchedCheckPassages,
 } from "./diversePassages";
@@ -18,11 +17,16 @@ import {
   passageHoldsRow,
   selectPassagesForWorkbookCell,
   stripCiteMarkers,
-  textCoversWorkbookCell,
   textHoldsRow,
-  workbookFigureQueryTerms,
   workbookPassagesCoverCell,
 } from "./workbookCellCover";
+import { workbookFigureOf } from "./workbookFigureForms";
+import {
+  FIGURE_SEARCH_PARAMETERS,
+  type FigurePassages,
+  figureQueryOf,
+  shortenedPassagesOf,
+} from "./workbookFigurePassages";
 import { hasWorkbookCells } from "./workbookPageSize";
 
 export { stripCiteMarkers, workbookPassagesCoverCell };
@@ -37,6 +41,8 @@ export interface WorkbookSentencePassages extends SentencePassages {
   readonly spans?: ReadonlyMap<AgentPassage, PassageWindowSpan>;
   /** Passages that hold the sentence's row label (never dropped to keep a row on one page). */
   readonly required?: ReadonlySet<AgentPassage>;
+  /** Of a cell without a row label, what holds its figure, beside `passages` (#4232). */
+  readonly figure?: FigurePassages;
 }
 
 export interface WorkbookPassageCandidate extends DiversePassageCandidate {
@@ -93,6 +99,11 @@ function memoizedWindowOf<P extends WorkbookPassageCandidate>(
     return hit;
   };
 }
+
+const byRank = <P extends DiversePassageCandidate>(passages: readonly P[]): P[] =>
+  [...passages].sort(
+    (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
+  );
 
 const TURN_YIELD_MS = 15;
 
@@ -169,28 +180,30 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
   let turnStarted = Date.now();
-  const queries = sentences.map((sentence) => {
-    const base = searchTextForSentence(sentence, deps.frameById);
-    if (!sentence.cell || base === "") return base;
-    const extra = workbookFigureQueryTerms(sentence.text);
-    return extra.length > 0 ? `${base} ${extra.join(" ")}` : base;
-  });
+  const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
   const byQuery = new Map<string, readonly P[]>();
-  const found: (readonly P[])[] = [];
-  for (const query of queries) {
-    if (deps.scope.length === 0 || query === "") {
-      found.push([]);
-      continue;
-    }
-    const cached = byQuery.get(query);
-    if (cached !== undefined) {
-      found.push(cached);
-      continue;
-    }
+  const searched = async (
+    query: string,
+    params: typeof CHECK_PASSAGE_SEARCH_PARAMETERS,
+  ): Promise<readonly P[]> => {
+    if (deps.scope.length === 0 || query === "") return [];
+    const key = `${params.candidates}:${query}`;
+    const cached = byQuery.get(key);
+    if (cached !== undefined) return cached;
     turnStarted = await yieldTurnIfLong(turnStarted);
-    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-    byQuery.set(query, hits);
-    found.push(hits);
+    const hits = await deps.search(query, deps.scope, params);
+    byQuery.set(key, hits);
+    return hits;
+  };
+  const found: (readonly P[])[] = [];
+  for (const query of queries) found.push(await searched(query, CHECK_PASSAGE_SEARCH_PARAMETERS));
+  const figures = sentences.map((sentence) =>
+    sentence.cell && !sentence.row?.trim() ? workbookFigureOf(sentence.text) : null,
+  );
+  const foundByForm: (readonly P[])[] = [];
+  for (const [at, sentence] of sentences.entries()) {
+    const query = figureQueryOf(sentence, figures[at] ?? null);
+    foundByForm.push(await searched(query, FIGURE_SEARCH_PARAMETERS));
   }
 
   await yieldTurnIfLong(turnStarted);
@@ -226,20 +239,16 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     const formatted: FormattedPassageWithSpan[] = basePicked.map(formatItem);
     // Keep every in-scope Document that holds this row's label even when the generic 3-Passage
     // selector filled its slots from earlier Documents (e.g. 2 from A + 1 from B, correction in C).
-    // Without a row label, rescue lower-ranked Passages holding the cell's figure (up to the
-    // searched-Passage limit) so header-noise Passages never crowd out the figure's own Passage.
-    const pickedIds = new Set(basePicked.map((each) => each.passageId));
     if (sentence.row?.trim()) {
+      const pickedIds = new Set(basePicked.map((each) => each.passageId));
       const docsWithRow = new Set(
         formatted
           .filter((item) => passageHoldsRow(item.passage, sentence))
           .map((item) => item.passage.documentId),
       );
-      const sortedRest = [...inScopeCandidates]
-        .filter((each) => !pickedIds.has(each.passageId) && !docsWithRow.has(each.documentId))
-        .sort(
-          (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
-        );
+      const sortedRest = byRank(inScopeCandidates).filter(
+        (each) => !pickedIds.has(each.passageId) && !docsWithRow.has(each.documentId),
+      );
       for (const candidate of sortedRest) {
         if (docsWithRow.has(candidate.documentId)) continue;
         if (candidate.text !== undefined && !textHoldsRow(candidate.text, sentence.row)) continue;
@@ -249,44 +258,27 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
           docsWithRow.add(candidate.documentId);
         }
       }
-    } else if (sentence.cell) {
-      const coveredDocs = new Set(
-        formatted
-          .filter((item) => workbookPassagesCoverCell(sentence, [item.passage]))
-          .map((item) => item.passage.documentId),
-      );
-      if (coveredDocs.size < CHECK_SEARCHED_PASSAGES) {
-        const sortedRest = [...inScopeCandidates]
-          .filter((each) => !pickedIds.has(each.passageId) && !coveredDocs.has(each.documentId))
-          .sort(
-            (a, b) => (a.rank ?? Number.POSITIVE_INFINITY) - (b.rank ?? Number.POSITIVE_INFINITY),
-          );
-        for (const candidate of sortedRest) {
-          if (coveredDocs.size >= CHECK_SEARCHED_PASSAGES) break;
-          if (coveredDocs.has(candidate.documentId)) continue;
-          if (candidate.text !== undefined && !textCoversWorkbookCell(candidate.text, sentence))
-            continue;
-          const item = formatItem(candidate);
-          if (workbookPassagesCoverCell(sentence, [item.passage])) {
-            formatted.push(item);
-            coveredDocs.add(candidate.documentId);
-          }
-        }
-      }
     }
     const selected = selectPassagesForWorkbookCell(sentence, formatted);
     const spans = new Map<AgentPassage, PassageWindowSpan>();
     const required = new Set<AgentPassage>();
     for (const item of selected) {
       spans.set(item.passage, item.span);
-      if (
-        sentence.row?.trim()
-          ? passageHoldsRow(item.passage, sentence)
-          : sentence.cell !== undefined && workbookPassagesCoverCell(sentence, [item.passage])
-      ) {
-        required.add(item.passage);
-      }
+      if (passageHoldsRow(item.passage, sentence)) required.add(item.passage);
     }
+    const figure = figures[at];
+    const shortened =
+      figure &&
+      shortenedPassagesOf(
+        figure,
+        sentence.column,
+        basePicked.map((passage) => ({ passage, shown: windowOf(passage) })),
+        [...byRank(inScopeCandidates), ...byRank(foundByForm[at] ?? [])].filter((each) =>
+          state.inScope.has(each.documentId),
+        ),
+        state.formatWindow,
+      );
+    for (const [passage, span] of shortened?.spans ?? []) spans.set(passage, span);
     const entry = ofCitations[at];
     for (const cited of entry?.cited ?? []) required.add(cited);
     resolved.push({
@@ -295,6 +287,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
       cites: entry?.cites ?? [],
       spans,
       required,
+      ...(shortened && { figure: shortened }),
     });
   }
   return resolved;
