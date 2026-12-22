@@ -304,9 +304,8 @@ function tableHeaderRead(
     reads = { row: readHeaderRow(words, note), under: new Map() };
     layout.headerReads.set(row, reads);
   }
-  const known = reads.under.get(heading);
-  if (known) return known;
-  const read = withCaption(readHeaderOver(heading, reads.row, note), captionRead);
+  const read =
+    reads.under.get(heading) ?? withCaption(readHeaderOver(heading, reads.row, note), captionRead);
   reads.under.set(heading, read);
   return read;
 }
