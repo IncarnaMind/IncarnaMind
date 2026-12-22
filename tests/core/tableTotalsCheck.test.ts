@@ -9,7 +9,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import type { Core } from "../../src/core";
+import type { Core, Printer } from "../../src/core";
 import type { SumGap } from "../../src/core/answers/checks/tableTotals";
 import type { Language } from "../../src/core/language";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
@@ -24,6 +24,7 @@ import { connectToFileCheck } from "../helpers/fileChecks";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { type Agent, called, mindIdOf, runner } from "../helpers/ownRunShared";
+import { fakePrinter } from "../helpers/printer";
 import { paragraph, table, wordFile } from "../helpers/word";
 
 beforeAll(async () => {
@@ -151,7 +152,11 @@ async function checkTotals(
   language: Language,
   rows: Rows,
   flags: (line: Drawn) => number[] = all,
-  { headed = false, verdict = "supported" } = {},
+  {
+    headed = false,
+    verdict = "supported",
+    printer,
+  }: { headed?: boolean; verdict?: string; printer?: Printer } = {},
 ): Promise<Checked> {
   let told = flags;
   let seen: Awaited<ReturnType<typeof judge>> = { lines: [], rules: "" };
@@ -163,7 +168,7 @@ async function checkTotals(
   });
   const { core } = await startAgentsCore(
     checkingModel({}, []),
-    route === "own-app" ? {} : { ownAi: own.adapter },
+    { ...(route !== "own-app" && { ownAi: own.adapter }), ...(printer && { printer }) },
     { modelSetUp: false },
   );
   const sources = await createSourceFolder();
@@ -447,7 +452,8 @@ describe("what a total's result says afterwards", () => {
   }, 60_000);
 
   test("the Figures list, the check record and the Word file's comment say it too", async () => {
-    const at = await checkTotals("note", "en", sales("en", "410"), all, { headed: true });
+    const { printed, printer } = fakePrinter();
+    const at = await checkTotals("note", "en", sales("en", "410"), all, { headed: true, printer });
     const { rows } = await at.core.getFigureSchedule(at.mindId);
     expect(rows.find((row) => row.reading.chars === "410")?.footing[0]).toMatchObject({
       agrees: false,
@@ -460,6 +466,13 @@ describe("what a total's result says afterwards", () => {
     if (saved.status !== "saved") throw new Error(`Not saved: ${saved.status}`);
     const csv = readFileSync(join(out, saved.file.name.replace(/\.(pdf|csv)$/u, ".csv")), "utf8");
     expect(csv).toContain("Doesn’t add up. The rows above add to 400; the total says 410.");
+    // Its own table says it, so the record doesn't give it as what a Document says, or tick it.
+    const [record = ""] = (printed.at(-1)?.body ?? "")
+      .split('<div class="record-item">')
+      .filter((item) => item.includes("The rows above add to 400; the total says 410."));
+    expect(record).toContain("<b>Doesn’t add up</b>");
+    expect(record).not.toContain("What it says");
+    expect(record).not.toContain("m5 12.5 4.5 4.5L19 7.5");
 
     const exported = await at.core.exportMind(at.mindId, {
       format: "docx",

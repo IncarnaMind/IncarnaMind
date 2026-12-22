@@ -27,5 +27,13 @@ const SHAPES: Readonly<Record<Result, string>> = {
   gone: '<path d="M7 12h10"/>',
 };
 
-export const shapeOf = (result: Result): string =>
-  `<svg viewBox="0 0 32 24" width="17" height="13" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SHAPES[result]}</svg>`;
+const drawn = (shape: string): string =>
+  `<svg viewBox="0 0 32 24" width="17" height="13" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape}</svg>`;
+
+export const shapeOf = (result: Result): string => drawn(SHAPES[result]);
+
+/** A total that doesn't add up needs a look, whatever the Documents say of it (#2994). */
+export const shapeOfItem = (item: RecordItem): string =>
+  item.kind === "sentence" && item.verdictWord === "doesnt-add-up"
+    ? drawn(BANG)
+    : shapeOf(item.result);

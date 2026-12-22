@@ -174,6 +174,8 @@ export type SentenceItem = RecordItemFields & {
   result: SentenceResult;
   /** The check's specific head verdict word when the card names one ("overstated", "partly-supported", "units-may-differ" or "doesnt-add-up"). */
   verdictWord?: HeadVerdictWord;
+  /** That its total doesn't add up, and how (#2994): said by its own table, not by a Document. */
+  gap?: string;
   /** The User kept the sentence as it is against this result (`RecordSources.listKept`). */
   kept?: true;
   /** Why no verdict shows, for a sentence that is Not checked. */
@@ -816,10 +818,8 @@ export function readRecord(sources: RecordSources): {
     if (walledReason && sources.reach != null) {
       says = sources.t("agents.check.reasonKeptInside");
     }
-    if (verdictWord === "doesnt-add-up" || (result === "contradicted" && doesntAddUp(check))) {
-      const alone = shown.state === "supported" && replacedDocs.length === 0;
-      says = [sumComment(sources.t, check), alone ? null : says].filter(Boolean).join("\n");
-    }
+    const gap =
+      verdictWord === "doesnt-add-up" || (result === "contradicted" && doesntAddUp(check));
     if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
       evidence = { ...evidence, quote: null };
     const canShowToCite =
@@ -857,6 +857,7 @@ export function readRecord(sources: RecordSources): {
         : null,
       origin,
       says,
+      ...(gap && { gap: sumComment(sources.t, check) }),
       evidence,
       ...(moreEvidence.length > 0 && { moreEvidence }),
       ...(replacedDocs.length > 0 && { replaced: replacedDocs }),

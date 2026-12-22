@@ -22,7 +22,7 @@ afterEach(async () => {
   await rm(temp, { recursive: true, force: true, maxRetries: 5 });
 });
 
-async function dryRun(): Promise<CheckTotalsReport> {
+async function dryRun(program: string): Promise<CheckTotalsReport> {
   const home = join(temp, "home");
   await mkdir(home);
   const failure: unknown = await promisify(execFile)(
@@ -32,7 +32,7 @@ async function dryRun(): Promise<CheckTotalsReport> {
       "--import",
       "./eval/ownAiLive/tsLoader.mjs",
       "eval/ownAiLive/profile.ts",
-      ...["--program", "claude-code", "--shapes", "check-totals", "--langs", "en,zh", "--dry-run"],
+      ...["--program", program, "--shapes", "check-totals", "--langs", "en,zh", "--dry-run"],
       ...["--data-dir", join(temp, "data"), "--out", join(temp, "report.md")],
     ],
     {
@@ -63,20 +63,27 @@ const one = (more: Partial<TotalResult>): TotalResult => ({
 });
 
 describe("check-totals", () => {
-  it("asks about each doubtful total in both languages, and counts what the program said", async () => {
-    const { runs } = await dryRun();
-    expect(runs.map((run) => run.errors)).toEqual(Array(2 * FILES_PER_LANG).fill([]));
-    for (const lang of ["en", "zh"]) {
-      const totals = runs.filter((run) => run.lang === lang).flatMap((run) => run.totals);
-      expect(countTotals(totals)).toEqual({
-        wrong: 22,
-        caught: 22,
-        right: 31,
-        rightAsked: 22,
-        calledWrong: 0,
-      });
-    }
-  }, 180_000);
+  it.each([
+    ["the app runs its Check", "claude-code"],
+    ["it checks a file in its own app", "antigravity"],
+  ])(
+    "asks about each doubtful total in both languages where %s",
+    async (_, program) => {
+      const { runs } = await dryRun(program);
+      expect(runs.map((run) => run.errors)).toEqual(Array(2 * FILES_PER_LANG).fill([]));
+      for (const lang of ["en", "zh"]) {
+        const totals = runs.filter((run) => run.lang === lang).flatMap((run) => run.totals);
+        expect(countTotals(totals)).toEqual({
+          wrong: 22,
+          caught: 22,
+          right: 31,
+          rightAsked: 22,
+          calledWrong: 0,
+        });
+      }
+    },
+    180_000,
+  );
 
   it("names a total called wrong that isn't, and a wrong one it missed", () => {
     const totals = [

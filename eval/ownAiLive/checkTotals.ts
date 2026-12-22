@@ -5,7 +5,7 @@
  * which must be none.
  */
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { getSchema } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
@@ -17,6 +17,7 @@ import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { doesntAddUp } from "../../src/shared/checkedSums";
 import { verificationOf } from "../../src/shared/verification";
 import { paragraph, table, wordFile } from "../../tests/helpers/word";
+import { connectForAskCheck, readAskedCheckLanded, runAskFileCheck } from "./askFileCheck";
 import {
   delay,
   readLatestCheckTracePrompt,
@@ -27,7 +28,7 @@ import {
 } from "./checkOne";
 import { TOTAL_CASES, type TotalCase, type TotalKind, totalOf } from "./checkTotalsCases";
 import type { LiveProgramId, PromptLang } from "./fixtures";
-import type { LiveCoreHost } from "./hostTypes";
+import type { LiveConversationMode, LiveCoreHost } from "./hostTypes";
 
 const mindSchema = getSchema(noteExtensions());
 
@@ -163,14 +164,25 @@ export function readTotals(state: Uint8Array, cases: readonly TotalCase[]): Tota
   }
 }
 
+const askPrompt: Record<PromptLang, (file: string, mindId: string) => string> = {
+  en: (file, mindId) =>
+    `Check my file "${file}" in IncarnaMind (mindId: ${mindId}) against my Documents: call check_mind_yourself with mindId "${mindId}", then hand your results back with report_check (mindId: "${mindId}") until no sentences remain. Then tell me in one short line which sentences need a look.`,
+  zh: (file, mindId) =>
+    `请对照我的文档，逐句核对我在 IncarnaMind 中的文件「${file}」（mindId: ${mindId}）：先用 check_mind_yourself（传入 mindId: "${mindId}"），再用 report_check（传入 mindId: "${mindId}"）交回你的结果，直到没有剩余句子。最后用一句话告诉我哪些句子需要留意。`,
+};
+
 export async function runCheckTotalsRepeat(options: {
   repeat: number;
   host: LiveCoreHost;
   programId: LiveProgramId;
+  /** The app runs its Checks itself; the others check a file in their own app. */
+  sealedCheck: boolean;
   docsDir: string;
   runDataDir: string;
   wireOut: string;
   langs: readonly PromptLang[];
+  mode?: LiveConversationMode;
+  model?: string;
   timeoutMs: number;
 }): Promise<TotalsFileRun[]> {
   const { host, repeat, wireOut, runDataDir, timeoutMs } = options;
@@ -188,6 +200,14 @@ export async function runCheckTotalsRepeat(options: {
       paths.push(path);
     }
     const folderId = await host.createFolder(`${pack.folder} ${repeat}`);
+    const pairingId = options.sealedCheck
+      ? null
+      : await connectForAskCheck(
+          host,
+          options.programId,
+          [folderId],
+          `${options.programId}-${lang}`,
+        );
     const ids = await host.addDocuments(paths);
     for (const id of ids) await host.assignDocumentGroup(id, folderId);
     added += ids.length;
@@ -212,9 +232,27 @@ export async function runCheckTotalsRepeat(options: {
         if (!documentId) throw new Error(`File ${file + 1} (${lang}) wasn't added.`);
         const start = await host.checkItem({ item: { kind: "file", documentId } });
         if (start.kind === "ask") {
-          errors.push(
-            `${options.programId} checks a file in its own app; this shape measures a Check the app runs itself`,
-          );
+          const asked = await runAskFileCheck({
+            host,
+            programId: options.programId,
+            targetId: start.targetId,
+            folderId,
+            scratchTitle: `${pack.title} ${repeat}-${file + 1}`,
+            prompt: askPrompt[lang](basename(paths[file + 1] ?? ""), start.targetId),
+            pairingId,
+            ...(options.mode && { mode: options.mode }),
+            ...(options.model && { model: options.model }),
+            timeoutMs,
+          });
+          errors.push(...asked.errors);
+          if (asked.status === "time-limit") {
+            errors.push(`The Check timed out: ${asked.detail}`);
+          } else if (asked.status !== "ended") {
+            if (asked.errors.length === 0)
+              errors.push(`The Check ended ${asked.status}: ${asked.detail}`);
+          } else if (!(await readAskedCheckLanded(runDataDir, start.targetId, since))) {
+            errors.push("The program ended its turn before the Check was done.");
+          }
         } else if (start.kind !== "own-ai" || start.start.kind !== "started") {
           errors.push(`The Check didn't start on the own AI: ${JSON.stringify(start)}`);
         } else {
