@@ -125,7 +125,6 @@ describe("#4818 stored reply Citations reach guards", () => {
         agentName: () => "Claude Code",
       } as never,
       db: fakeDb as never,
-      running: new Map(),
       lastEnded: new Map(),
       tellEndAgain: () => {},
     });

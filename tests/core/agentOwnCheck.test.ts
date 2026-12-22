@@ -847,6 +847,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
     );
     expect(done.sentences).toEqual([]);
+    expect(done.checked).toBeDefined();
     expect(done.checked?.notChecked).toBeUndefined();
     // The Note's page reads its marks the same way: none of them reads as changed.
     const shown = await marks(core, mindId, coast.id);
@@ -952,6 +953,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       judgedNow,
     }).claims;
     expect(done.sentences).toEqual([]);
+    expect(done.checked).toBeDefined();
     expect(done.checked?.notChecked).toBeUndefined();
     expect(uiClaims.map((c) => c.shown.state)).toEqual(["supported", "supported", "supported"]);
 
@@ -1000,6 +1002,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       judgedNow: new Map(Object.entries((await core.judgedWithNow(mindId)).lines)),
     }).claims;
     expect(done2.sentences).toEqual([]);
+    expect(done2.checked).toBeDefined();
     expect(done2.checked?.notChecked).toBeUndefined();
     expect(uiClaims2.map((c) => c.shown.state)).not.toContain("needs-recheck");
   });
